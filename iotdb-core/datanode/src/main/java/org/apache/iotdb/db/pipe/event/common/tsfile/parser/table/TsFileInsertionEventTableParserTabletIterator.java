@@ -89,7 +89,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   private final TsFileSequenceReader metadataReader;
   private final IMetadataQuerier metadataQuerier;
   private final TsFileMetadata fileMetadata;
-  private final Iterator<Map.Entry<String, TableSchema>> filteredTableSchemaIterator;
+  private final List<Map.Entry<String, TableSchema>> filteredTableSchemaList;
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
 
   // For memory control
@@ -118,14 +118,14 @@ public class TsFileInsertionEventTableParserTabletIterator
   private final boolean hasMods;
   private final long chunkBaseline;
   private final long metadataBaseline;
-  private long pendingMetadataBytes;
   private final Map<String, ModsOperationUtil.ModsInfo> deviceFieldMods = new HashMap<>();
 
-  // Record the metadata information of the currently read Table
-  private Iterator<Pair<IDeviceID, MetadataIndexNode>> deviceMetaIterator;
-  private Iterator<AbstractAlignedChunkMetadata> chunkMetadataList;
-  private IDeviceID pendingDeviceID;
-  private List<AbstractAlignedChunkMetadata> pendingAlignedChunkMetadataList;
+  // All selected chunk groups in physical file order, so the parser reads chunks in the same order
+  // as the TsFile layout even when a file contains multiple tables or devices.
+  private List<ChunkGroupTask> chunkGroupTasks;
+  private boolean chunkGroupTasksBuilt;
+  private int nextChunkGroupTaskIndex;
+
   private AbstractAlignedChunkMetadata currentChunkMetadata;
   private Binary[] encodedDeviceTags;
   private Chunk timeChunk;
@@ -133,6 +133,13 @@ public class TsFileInsertionEventTableParserTabletIterator
   private long timePageBytes;
 
   private record Field(int logicalIndex, IChunkMetadata metadata) {}
+
+  private record ChunkGroupTask(
+      String tableName,
+      TableSchema tableSchema,
+      IDeviceID deviceID,
+      AbstractAlignedChunkMetadata group,
+      ModsOperationUtil.ModsInfo timeModsInfo) {}
 
   private List<Field> fields;
 
@@ -230,11 +237,10 @@ public class TsFileInsertionEventTableParserTabletIterator
     this.metadataReader = metadataReader;
     this.metadataQuerier = new MetadataQuerierByFileImpl(metadataReader);
     fileMetadata = this.metadataQuerier.getWholeFileMetadata();
-    final List<Map.Entry<String, TableSchema>> tableSchemaList =
-        new ArrayList<>(fileMetadata.getTableSchemaMap().size());
+    filteredTableSchemaList = new ArrayList<>(fileMetadata.getTableSchemaMap().size());
     for (final Map.Entry<String, TableSchema> entry : fileMetadata.getTableSchemaMap().entrySet()) {
       if (predicate.test(entry)) {
-        tableSchemaList.add(entry);
+        filteredTableSchemaList.add(entry);
       }
     }
 
@@ -250,7 +256,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         fileMetadata.getBloomFilter() == null
             ? 0
             : fileMetadata.getBloomFilter().getRetainedSizeInBytes();
-    for (Map.Entry<String, TableSchema> tableSchemaEntry : tableSchemaList) {
+    for (Map.Entry<String, TableSchema> tableSchemaEntry : filteredTableSchemaList) {
       tableSchemaSize +=
           tableSchemaEntry.getKey().length()
               + PipeMemoryWeightUtil.calculateTableSchemaBytesUsed(tableSchemaEntry.getValue());
@@ -258,8 +264,6 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (tableSchemaSize > allocatedMemoryBlockForTableSchema.getMemoryUsageInBytes()) {
       this.allocatedMemoryBlockForTableSchema.forceResize(tableSchemaSize);
     }
-
-    filteredTableSchemaIterator = tableSchemaList.iterator();
   }
 
   @Override
@@ -279,15 +283,8 @@ public class TsFileInsertionEventTableParserTabletIterator
         if (advanceSubset() || advanceChunkGroup()) {
           continue;
         }
-        if (pendingDeviceID != null
-            || (deviceMetaIterator != null && deviceMetaIterator.hasNext())) {
-          advanceDevice();
-        } else if (filteredTableSchemaIterator.hasNext()) {
-          advanceTable();
-        } else {
-          close();
-          return false;
-        }
+        close();
+        return false;
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
       // Memory pressure is not a failure of the parse: the pipe relieves it and retries the same
@@ -330,96 +327,74 @@ public class TsFileInsertionEventTableParserTabletIterator
     return true;
   }
 
-  private boolean advanceChunkGroup() {
-    if (chunkMetadataList == null) {
+  private boolean advanceChunkGroup() throws IOException {
+    if (!chunkGroupTasksBuilt) {
+      buildChunkGroupTasks();
+    }
+    if (nextChunkGroupTaskIndex >= chunkGroupTasks.size()) {
+      releaseDevice();
       return false;
     }
-    if (chunkMetadataList.hasNext()) {
-      currentChunkMetadata = chunkMetadataList.next();
-      return true;
-    }
-    releaseDevice();
-    return false;
+    final ChunkGroupTask task = chunkGroupTasks.get(nextChunkGroupTaskIndex++);
+    prepareTable(task.tableName(), task.tableSchema());
+    prepareDevice(task.deviceID(), task.timeModsInfo());
+    currentChunkMetadata = task.group();
+    return true;
   }
 
-  private static void shrinkTo(
-      final TsFileInsertionEventParserMemoryBlock block, final long bytes) {
-    if (block.getMemoryUsageInBytes() > bytes) {
-      block.forceResize(bytes);
+  private void buildChunkGroupTasks() throws IOException {
+    if (chunkGroupTasksBuilt) {
+      return;
     }
-  }
-
-  private void releaseDevice() {
-    metadataReader.clearCachedDeviceMetadata();
-    chunkMetadataList = null;
-    pendingAlignedChunkMetadataList = null;
-    pendingDeviceID = null;
-    deviceFieldMods.clear();
-    modsInfoList = null;
-    timeModsInfo = null;
-    encodedDeviceTags = null;
-    deviceID = null;
-    shrinkTo(allocatedMemoryBlockForChunkMeta, metadataBaseline);
-  }
-
-  private void releaseChunkGroup() {
-    closePendingSubsetBoundaryChunk();
-    fields = null;
-    offset = 0;
-    if (timeChunk != null) {
-      timeChunk.close();
-      timeChunk = null;
-    }
-    timeChunkSize = 0;
-    timePageBytes = 0;
-    shrinkTo(allocatedMemoryBlockForChunk, chunkBaseline);
-  }
-
-  private void advanceDevice() throws IOException {
-    if (pendingDeviceID == null) {
-      pendingDeviceID = deviceMetaIterator.next().getLeft();
-    }
-    if (pendingAlignedChunkMetadataList == null) {
-      deviceID = pendingDeviceID;
-      timeModsInfo = ModsOperationUtil.initializeTimeMods(deviceID, modifications, true);
-      final List<AbstractAlignedChunkMetadata> groups = new ArrayList<>();
-      pendingMetadataBytes = 0;
-      for (final AbstractAlignedChunkMetadata group :
-          metadataReader.getAlignedChunkMetadata(deviceID, false)) {
-        if (group == null) {
-          throw new PipeException(DataNodePipeMessages.TABLE_MODEL_TSFILE_PARSING_DOES_NOT_SUPPORT);
+    final List<ChunkGroupTask> tasks = new ArrayList<>();
+    long metadataBytes = 0L;
+    for (final Map.Entry<String, TableSchema> entry : filteredTableSchemaList) {
+      final String taskTableName = entry.getKey();
+      final TableSchema taskTableSchema = entry.getValue();
+      final MetadataIndexNode tableRoot = fileMetadata.getTableMetadataIndexNode(taskTableName);
+      final Iterator<Pair<IDeviceID, MetadataIndexNode>> deviceIterator =
+          metadataQuerier.deviceIterator(tableRoot, null);
+      while (deviceIterator.hasNext()) {
+        final IDeviceID taskDeviceID = deviceIterator.next().getLeft();
+        final ModsOperationUtil.ModsInfo taskTimeMods =
+            ModsOperationUtil.initializeTimeMods(taskDeviceID, modifications, true);
+        for (final AbstractAlignedChunkMetadata group :
+            metadataReader.getAlignedChunkMetadata(taskDeviceID, false)) {
+          if (group == null) {
+            throw new PipeException(
+                DataNodePipeMessages.TABLE_MODEL_TSFILE_PARSING_DOES_NOT_SUPPORT);
+          }
+          if (group.getEndTime() < startTime
+              || group.getStartTime() > endTime
+              || (hasMods
+                  && coversRequestedRange(
+                      taskTimeMods, group.getStartTime(), group.getEndTime()))) {
+            continue;
+          }
+          tasks.add(
+              new ChunkGroupTask(
+                  taskTableName, taskTableSchema, taskDeviceID, group, taskTimeMods));
+          metadataBytes += PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(group);
         }
-        if (group.getEndTime() < startTime
-            || group.getStartTime() > endTime
-            || isTimeDeletedByMods(group.getStartTime(), group.getEndTime())) {
-          continue;
-        }
-        groups.add(group);
-        pendingMetadataBytes += PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(group);
+        metadataReader.clearCachedDeviceMetadata();
       }
-      groups.sort(
-          Comparator.comparingLong(group -> group.getTimeChunkMetadata().getOffsetOfChunkHeader()));
-      pendingAlignedChunkMetadataList = groups;
     }
-    if (allocatedMemoryBlockForChunkMeta.getMemoryUsageInBytes() < pendingMetadataBytes) {
-      allocatedMemoryBlockForChunkMeta.forceResize(pendingMetadataBytes);
+    tasks.sort(
+        Comparator.comparingLong(
+            task -> task.group().getTimeChunkMetadata().getOffsetOfChunkHeader()));
+    if (allocatedMemoryBlockForChunkMeta.getMemoryUsageInBytes() < metadataBytes) {
+      allocatedMemoryBlockForChunkMeta.forceResize(metadataBytes);
     }
-
-    encodedDeviceTags = TabletColumnUtils.encodeDeviceTags(deviceID, deviceIdSize);
-    chunkMetadataList = pendingAlignedChunkMetadataList.iterator();
-    pendingDeviceID = null;
-    pendingAlignedChunkMetadataList = null;
+    chunkGroupTasks = tasks;
+    chunkGroupTasksBuilt = true;
   }
 
-  private void advanceTable() throws IOException {
-    final Map.Entry<String, TableSchema> entry = filteredTableSchemaIterator.next();
-    tableName = tabletStringInternPool.intern(entry.getKey());
-    final TableSchema tableSchema = entry.getValue();
-    // The table name has changed, set to false
+  private void prepareTable(final String nextTableName, final TableSchema tableSchema) {
+    if (nextTableName.equals(tableName)) {
+      return;
+    }
+    tableName = tabletStringInternPool.intern(nextTableName);
     isSameTableName = false;
-
-    final MetadataIndexNode tableRoot = fileMetadata.getTableMetadataIndexNode(tableName);
-    deviceMetaIterator = metadataQuerier.deviceIterator(tableRoot, null);
 
     final int columnSchemaSize = tableSchema.getColumnSchemas().size();
     dataTypeList = new ArrayList<>(columnSchemaSize);
@@ -436,9 +411,6 @@ public class TsFileInsertionEventTableParserTabletIterator
         final String measurementName = internMeasurementName(schema);
         if (ColumnCategory.TAG.equals(columnCategory)) {
           if (schema.getType() != TSDataType.STRING) {
-            // The table model only accepts STRING tag columns (see
-            // TableHeaderSchemaValidator), and the device id encodes a tag as the string
-            // form of its value, so a column of another type cannot be restored here
             throw new PipeException(
                 String.format(
                     DataNodePipeMessages
@@ -457,6 +429,49 @@ public class TsFileInsertionEventTableParserTabletIterator
       }
     }
     deviceIdSize = dataTypeList.size();
+  }
+
+  private void prepareDevice(
+      final IDeviceID nextDeviceID, final ModsOperationUtil.ModsInfo nextTimeModsInfo) {
+    if (nextDeviceID.equals(deviceID)) {
+      return;
+    }
+    deviceFieldMods.clear();
+    deviceID = nextDeviceID;
+    timeModsInfo = nextTimeModsInfo;
+    encodedDeviceTags = TabletColumnUtils.encodeDeviceTags(deviceID, deviceIdSize);
+    isSameDeviceID = false;
+  }
+
+  private static void shrinkTo(
+      final TsFileInsertionEventParserMemoryBlock block, final long bytes) {
+    if (block.getMemoryUsageInBytes() > bytes) {
+      block.forceResize(bytes);
+    }
+  }
+
+  private void releaseDevice() {
+    metadataReader.clearCachedDeviceMetadata();
+    deviceFieldMods.clear();
+    modsInfoList = null;
+    timeModsInfo = null;
+    encodedDeviceTags = null;
+    deviceID = null;
+    isSameDeviceID = false;
+    shrinkTo(allocatedMemoryBlockForChunkMeta, metadataBaseline);
+  }
+
+  private void releaseChunkGroup() {
+    closePendingSubsetBoundaryChunk();
+    fields = null;
+    offset = 0;
+    if (timeChunk != null) {
+      timeChunk.close();
+      timeChunk = null;
+    }
+    timeChunkSize = 0;
+    timePageBytes = 0;
+    shrinkTo(allocatedMemoryBlockForChunk, chunkBaseline);
   }
 
   @Override
@@ -984,7 +999,6 @@ public class TsFileInsertionEventTableParserTabletIterator
     pendingTablet = null;
     pendingTabletDeviceTags = null;
     currentChunkMetadata = null;
-    deviceMetaIterator = null;
     try {
       closeDirectReader();
     } finally {
@@ -992,6 +1006,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         releaseChunkGroup();
       } finally {
         releaseDevice();
+        chunkGroupTasks = null;
       }
     }
   }

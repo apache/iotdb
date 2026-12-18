@@ -67,6 +67,73 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
   private static final int ROW_COUNT = 4_000;
 
   @Test
+  public void testMultipleTablesAndDevicesAreReadInPhysicalChunkOrder() throws Exception {
+    final File file =
+        new File(Files.createTempDirectory("table-physical-order").toFile(), "multi.tsfile");
+    final List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("tag0", TSDataType.STRING),
+            new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+    final List<String> columnNames = Arrays.asList("tag0", "s0");
+    final List<TSDataType> dataTypes = Arrays.asList(TSDataType.STRING, TSDataType.INT64);
+    final List<ColumnCategory> categories = Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD);
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      for (int table = 0; table < 2; ++table) {
+        writer.registerTableSchema(new TableSchema("t" + table, schemas, categories));
+      }
+      for (int round = 0; round < 2; ++round) {
+        for (int table = 0; table < 2; ++table) {
+          for (int device = 0; device < 2; ++device) {
+            final Tablet tablet = new Tablet("t" + table, columnNames, dataTypes, categories, 2);
+            for (int row = 0; row < 2; ++row) {
+              tablet.addTimestamp(row, round * 2L + row);
+              tablet.addValue(row, 0, "d" + device);
+              tablet.addValue(row, 1, (long) table * 100 + device);
+            }
+            writer.writeTable(tablet);
+            writer.flush();
+          }
+        }
+      }
+    }
+
+    final List<Long> bodyOffsets = new ArrayList<>();
+    try (final TsFileSequenceReader reader =
+            new TsFileSequenceReader(file.getAbsolutePath()) {
+              @Override
+              public ByteBuffer readChunk(final long position, final int dataSize)
+                  throws IOException {
+                bodyOffsets.add(position);
+                return super.readChunk(position, dataSize);
+              }
+            };
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                Long.MIN_VALUE,
+                Long.MAX_VALUE)) {
+      int rows = 0;
+      while (iterator.hasNext()) {
+        rows += iterator.next().getRowSize();
+      }
+      Assert.assertEquals(16, rows);
+    }
+    Assert.assertEquals(16, bodyOffsets.size());
+    for (int i = 1; i < bodyOffsets.size(); ++i) {
+      Assert.assertTrue(
+          "chunk body offsets must follow physical file order: " + bodyOffsets,
+          bodyOffsets.get(i - 1) < bodyOffsets.get(i));
+    }
+  }
+
+  @Test
   public void testRootPrefixedTableNameIsParsed() throws Exception {
     final File file =
         new File(Files.createTempDirectory("root-table").toFile(), "root-table.tsfile");
