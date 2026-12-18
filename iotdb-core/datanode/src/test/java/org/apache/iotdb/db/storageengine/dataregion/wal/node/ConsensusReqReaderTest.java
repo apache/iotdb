@@ -18,6 +18,7 @@
  */
 package org.apache.iotdb.db.storageengine.dataregion.wal.node;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
@@ -134,7 +135,7 @@ public class ConsensusReqReaderTest {
    * _3-3-1.wal: 3,4 <br>
    * _4-4-1.wal: 4 <br>
    * _5-4-1.wal: 4,4,5 <br>
-   * _6-5-1.wal: 6 <br>
+   * _6-5-1.wal: empty <br>
    * 1 - InsertRowNode, 2 - InsertRowsOfOneDeviceNode, 3 - InsertRowsNode, 4 -
    * InsertMultiTabletsNode, 5 - InsertTabletNode, 6 - InsertRowNode
    */
@@ -155,21 +156,26 @@ public class ConsensusReqReaderTest {
     // _1-1-1.wal
     insertRowsNode = getInsertRowsNode(devicePath);
     insertRowsNode.setSearchIndex(2);
+    insertRowsNode.setLastFragment(false);
     walNode.log(0, insertRowsNode); // 2
     walNode.log(0, insertRowsNode); // 2
+    insertRowsNode.setLastFragment(true);
     walNode.log(0, insertRowsNode); // 2
     walNode.rollWALFile();
     // _2-2-1.wal
     insertRowNode = getInsertRowNode(devicePath);
     insertRowNode.setSearchIndex(3);
+    insertRowNode.setLastFragment(false);
     walNode.log(0, insertRowNode); // 3
     walNode.log(0, insertRowNode); // 3
     walNode.rollWALFile();
     // _3-3-1.wal
     insertRowNode.setTargetPath(new PartialPath(devicePath + "test"));
+    insertRowNode.setLastFragment(true);
     walNode.log(0, insertRowNode); // 3
     insertTabletNode = getInsertTabletNode(devicePath, new long[] {4});
     insertTabletNode.setSearchIndex(4);
+    insertTabletNode.setLastFragment(false);
     walNode.log(
         0,
         insertTabletNode,
@@ -186,26 +192,34 @@ public class ConsensusReqReaderTest {
         0,
         insertTabletNode,
         Collections.singletonList(new int[] {0, insertTabletNode.getRowCount()})); // 4
+    insertTabletNode.setLastFragment(true);
     walNode.log(
         0,
         insertTabletNode,
         Collections.singletonList(new int[] {0, insertTabletNode.getRowCount()})); // 4
     insertTabletNode = getInsertTabletNode(devicePath, new long[] {5});
     insertTabletNode.setSearchIndex(5);
+    insertTabletNode.setLastFragment(false);
     walNode.log(
         0,
         insertTabletNode,
         Collections.singletonList(new int[] {0, insertTabletNode.getRowCount()})); // 5
     walNode.rollWALFile();
-    // _6-5-1.wal
-    insertRowNode = getInsertRowNode(devicePath);
-    insertRowNode.setSearchIndex(6);
-    walNode.log(0, insertRowNode); // 6
+  }
+
+  private void logLastInsertTabletFragmentForSearchIndex5() throws IllegalPathException {
+    InsertTabletNode insertTabletNode = getInsertTabletNode(devicePath, new long[] {5});
+    insertTabletNode.setSearchIndex(5);
+    walNode.log(
+        0,
+        insertTabletNode,
+        Collections.singletonList(new int[] {0, insertTabletNode.getRowCount()}));
   }
 
   @Test
   public void scenario01TestGetReqIterator01() throws Exception {
     simulateFileScenario01();
+    logLastInsertTabletFragmentForSearchIndex5();
     walNode.rollWALFile();
 
     IndexedConsensusRequest request;
@@ -246,7 +260,7 @@ public class ConsensusReqReaderTest {
     }
     Assert.assertTrue(iterator.hasNext());
     request = iterator.next();
-    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertEquals(2, request.getRequests().size());
     for (IConsensusRequest innerRequest : request.getRequests()) {
       planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
       Assert.assertTrue(planNode instanceof InsertTabletNode);
@@ -281,7 +295,7 @@ public class ConsensusReqReaderTest {
               iterator.waitForNextReady();
               Assert.assertTrue(iterator.hasNext());
               IndexedConsensusRequest req = iterator.next();
-              Assert.assertEquals(1, req.getRequests().size());
+              Assert.assertEquals(2, req.getRequests().size());
               for (IConsensusRequest innerRequest : req.getRequests()) {
                 PlanNode node =
                     WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
@@ -293,8 +307,12 @@ public class ConsensusReqReaderTest {
 
     Thread.sleep(500);
     walNode.rollWALFile();
+    logLastInsertTabletFragmentForSearchIndex5();
     InsertRowNode insertRowNode = getInsertRowNode(devicePath);
-    walNode.log(0, insertRowNode); // put -1 after 6
+    insertRowNode.setSearchIndex(6);
+    insertRowNode.setLastFragment(true);
+    walNode.log(0, insertRowNode);
+    walNode.rollWALFile();
     Assert.assertTrue(future.get());
     checkThread.shutdown();
   }
@@ -318,6 +336,88 @@ public class ConsensusReqReaderTest {
   }
 
   @Test
+  public void testReqIteratorCollectsAllFragmentsBeforeApplyingBufferLimit() throws Exception {
+    final int previousWalBufferSize = config.getWalBufferSize();
+    final int previousWalEntrySizeLimit = config.getWalEntrySizeLimitInByte();
+    final long partitionBoundary =
+        CommonDescriptor.getInstance().getConfig().getTimePartitionInterval();
+    try {
+      final InsertTabletNode insertTabletNode =
+          getInsertTabletNode(devicePath, new long[] {partitionBoundary - 1, partitionBoundary});
+      insertTabletNode.setSearchIndex(1);
+      insertTabletNode.setLastFragment(false);
+      walNode.log(0, insertTabletNode, Collections.singletonList(new int[] {0, 1}));
+      insertTabletNode.setLastFragment(true);
+      walNode.log(0, insertTabletNode, Collections.singletonList(new int[] {1, 2}));
+
+      final InsertRowNode followingInsertRowNode = getInsertRowNode(devicePath);
+      followingInsertRowNode.setSearchIndex(2);
+      walNode.log(0, followingInsertRowNode);
+      walNode.rollWALFile();
+
+      config.setWalBufferSize(1);
+      config.setWalEntrySizeLimitInByte(1024 * 1024);
+      final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+      Assert.assertTrue(iterator.hasNext());
+      final IndexedConsensusRequest fragmentedRequest = iterator.next();
+      Assert.assertEquals(1L, fragmentedRequest.getSearchIndex());
+      Assert.assertEquals(2, fragmentedRequest.getRequests().size());
+      final PlanNode firstFragment =
+          WALEntry.deserializeForConsensus(
+              fragmentedRequest.getRequests().get(0).serializeToByteBuffer());
+      final PlanNode secondFragment =
+          WALEntry.deserializeForConsensus(
+              fragmentedRequest.getRequests().get(1).serializeToByteBuffer());
+      Assert.assertTrue(firstFragment instanceof InsertTabletNode);
+      Assert.assertEquals(partitionBoundary - 1, ((InsertTabletNode) firstFragment).getTimes()[0]);
+      Assert.assertTrue(secondFragment instanceof InsertTabletNode);
+      Assert.assertEquals(partitionBoundary, ((InsertTabletNode) secondFragment).getTimes()[0]);
+
+      Assert.assertTrue(iterator.hasNext());
+      Assert.assertEquals(2L, iterator.next().getSearchIndex());
+      Assert.assertFalse(iterator.hasNext());
+    } finally {
+      config.setWalBufferSize(previousWalBufferSize);
+      config.setWalEntrySizeLimitInByte(previousWalEntrySizeLimit);
+    }
+  }
+
+  @Test
+  public void testReqIteratorRetainsIncompleteFragmentsBetweenBatches() throws Exception {
+    final long partitionBoundary =
+        CommonDescriptor.getInstance().getConfig().getTimePartitionInterval();
+    final InsertTabletNode firstFragment =
+        getInsertTabletNode(devicePath, new long[] {partitionBoundary - 1, partitionBoundary});
+    firstFragment.setSearchIndex(1);
+    firstFragment.setLastFragment(false);
+    walNode.log(0, firstFragment, Collections.singletonList(new int[] {0, 1}));
+    walNode.rollWALFile();
+
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    Assert.assertFalse(iterator.hasNext());
+
+    final InsertTabletNode lastFragment =
+        getInsertTabletNode(devicePath, new long[] {partitionBoundary - 1, partitionBoundary});
+    lastFragment.setSearchIndex(1);
+    walNode.log(0, lastFragment, Collections.singletonList(new int[] {1, 2}));
+    walNode.rollWALFile();
+
+    Assert.assertTrue(iterator.hasNext());
+    final IndexedConsensusRequest request = iterator.next();
+    Assert.assertEquals(1L, request.getSearchIndex());
+    Assert.assertEquals(2, request.getRequests().size());
+    final PlanNode firstPlanNode =
+        WALEntry.deserializeForConsensus(request.getRequests().get(0).serializeToByteBuffer());
+    final PlanNode lastPlanNode =
+        WALEntry.deserializeForConsensus(request.getRequests().get(1).serializeToByteBuffer());
+    Assert.assertTrue(firstPlanNode instanceof InsertTabletNode);
+    Assert.assertEquals(partitionBoundary - 1, ((InsertTabletNode) firstPlanNode).getTimes()[0]);
+    Assert.assertTrue(lastPlanNode instanceof InsertTabletNode);
+    Assert.assertEquals(partitionBoundary, ((InsertTabletNode) lastPlanNode).getTimes()[0]);
+    Assert.assertFalse(iterator.hasNext());
+  }
+
+  @Test
   public void scenario01TestGetReqIterator03() throws Exception {
     simulateFileScenario01();
     ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(5);
@@ -334,7 +434,7 @@ public class ConsensusReqReaderTest {
               PlanNode planNode;
               Assert.assertTrue(iterator.hasNext());
               request = iterator.next();
-              Assert.assertEquals(1, request.getRequests().size());
+              Assert.assertEquals(2, request.getRequests().size());
               for (IConsensusRequest innerRequest : request.getRequests()) {
                 planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
                 Assert.assertTrue(planNode instanceof InsertTabletNode);
@@ -354,11 +454,12 @@ public class ConsensusReqReaderTest {
 
     Thread.sleep(500);
     walNode.rollWALFile();
+    logLastInsertTabletFragmentForSearchIndex5();
     InsertRowNode insertRowNode = getInsertRowNode(devicePath);
-    walNode.log(0, insertRowNode); // put -1 after 6
+    insertRowNode.setSearchIndex(6);
+    insertRowNode.setLastFragment(true);
+    walNode.log(0, insertRowNode);
     walNode.rollWALFile();
-    insertRowNode = getInsertRowNode(devicePath);
-    walNode.log(0, insertRowNode); // put -1 after 6
     Assert.assertTrue(future.get());
     checkThread.shutdown();
   }
@@ -366,6 +467,7 @@ public class ConsensusReqReaderTest {
   @Test
   public void scenario01TestGetReqIterator04() throws Exception {
     simulateFileScenario01();
+    logLastInsertTabletFragmentForSearchIndex5();
     walNode.rollWALFile();
 
     IndexedConsensusRequest request;
@@ -401,7 +503,7 @@ public class ConsensusReqReaderTest {
     }
     Assert.assertTrue(iterator.hasNext());
     request = iterator.next();
-    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertEquals(2, request.getRequests().size());
     for (IConsensusRequest innerRequest : request.getRequests()) {
       planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
       Assert.assertTrue(planNode instanceof InsertTabletNode);
@@ -413,6 +515,7 @@ public class ConsensusReqReaderTest {
   @Test
   public void scenario01TestGetReqIterator05() throws Exception {
     simulateFileScenario01();
+    logLastInsertTabletFragmentForSearchIndex5();
     walNode.rollWALFile();
 
     IndexedConsensusRequest request;
@@ -421,7 +524,7 @@ public class ConsensusReqReaderTest {
 
     Assert.assertTrue(iterator.hasNext());
     request = iterator.next();
-    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertEquals(2, request.getRequests().size());
     for (IConsensusRequest innerRequest : request.getRequests()) {
       planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
       Assert.assertTrue(planNode instanceof InsertTabletNode);
@@ -456,7 +559,7 @@ public class ConsensusReqReaderTest {
     }
     Assert.assertTrue(iterator.hasNext());
     request = iterator.next();
-    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertEquals(2, request.getRequests().size());
     for (IConsensusRequest innerRequest : request.getRequests()) {
       planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
       Assert.assertTrue(planNode instanceof InsertTabletNode);
@@ -554,13 +657,16 @@ public class ConsensusReqReaderTest {
     // _2-1-1.wal
     deleteDataNode = getDeleteDataNode(devicePath);
     deleteDataNode.setSearchIndex(2);
+    deleteDataNode.setLastFragment(false);
     walNode.log(0, deleteDataNode); // 2
     walNode.log(0, deleteDataNode); // 2
+    deleteDataNode.setLastFragment(true);
     walNode.log(0, deleteDataNode); // 2
     walNode.rollWALFile();
     // _3-2-1.wal
     deleteDataNode = getDeleteDataNode(devicePath);
     deleteDataNode.setSearchIndex(3);
+    deleteDataNode.setLastFragment(false);
     walNode.log(0, deleteDataNode); // 3
     walNode.log(0, deleteDataNode); // 3
     walNode.rollWALFile();
@@ -571,6 +677,7 @@ public class ConsensusReqReaderTest {
     // _5-3-1.wal
     deleteDataNode = getDeleteDataNode(devicePath);
     deleteDataNode.setSearchIndex(3);
+    deleteDataNode.setLastFragment(true);
     walNode.log(0, deleteDataNode); // 3
     deleteDataNode = getDeleteDataNode(devicePath);
     deleteDataNode.setSearchIndex(5);
@@ -585,6 +692,7 @@ public class ConsensusReqReaderTest {
     walNode.log(0, deleteDataNode); // 7
     deleteDataNode = getDeleteDataNode(devicePath);
     deleteDataNode.setSearchIndex(8);
+    deleteDataNode.setLastFragment(false);
     walNode.log(0, deleteDataNode); // 8
     walNode.rollWALFile();
     new File(logDirectory, "_6-5-1.wal").delete();
@@ -600,6 +708,7 @@ public class ConsensusReqReaderTest {
     // _9-8-1.wal
     deleteDataNode = getDeleteDataNode(devicePath);
     deleteDataNode.setSearchIndex(8);
+    deleteDataNode.setLastFragment(false);
     walNode.log(0, deleteDataNode); // 8
   }
 
@@ -646,10 +755,13 @@ public class ConsensusReqReaderTest {
       Assert.assertEquals(5, ((DeleteDataNode) planNode).getSearchIndex());
     }
     Assert.assertFalse(iterator.hasNext());
+    DeleteDataNode lastDeleteDataNode = getDeleteDataNode(devicePath);
+    lastDeleteDataNode.setSearchIndex(8);
+    walNode.log(0, lastDeleteDataNode);
     walNode.rollWALFile();
     Assert.assertTrue(iterator.hasNext());
     request = iterator.next();
-    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertEquals(2, request.getRequests().size());
     for (IConsensusRequest innerRequest : request.getRequests()) {
       planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
       Assert.assertTrue(planNode instanceof DeleteDataNode);
@@ -669,10 +781,13 @@ public class ConsensusReqReaderTest {
     PlanNode planNode;
 
     Assert.assertFalse(iterator.hasNext());
+    DeleteDataNode lastDeleteDataNode = getDeleteDataNode(devicePath);
+    lastDeleteDataNode.setSearchIndex(8);
+    walNode.log(0, lastDeleteDataNode);
     walNode.rollWALFile();
     Assert.assertTrue(iterator.hasNext());
     request = iterator.next();
-    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertEquals(2, request.getRequests().size());
     for (IConsensusRequest innerRequest : request.getRequests()) {
       planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
       Assert.assertTrue(planNode instanceof DeleteDataNode);
@@ -700,7 +815,7 @@ public class ConsensusReqReaderTest {
     }
     Assert.assertTrue(iterator.hasNext());
     request = iterator.next();
-    Assert.assertEquals(1, request.getRequests().size());
+    Assert.assertEquals(2, request.getRequests().size());
     for (IConsensusRequest innerRequest : request.getRequests()) {
       planNode = WALEntry.deserializeForConsensus(innerRequest.serializeToByteBuffer());
       Assert.assertTrue(planNode instanceof DeleteDataNode);
@@ -749,6 +864,7 @@ public class ConsensusReqReaderTest {
           new MeasurementSchema("s5", TSDataType.BOOLEAN),
           new MeasurementSchema("s6", TSDataType.TEXT)
         });
+    insertRowNode.setLastFragment(true);
     return insertRowNode;
   }
 
@@ -812,6 +928,7 @@ public class ConsensusReqReaderTest {
 
     insertRowsNode.addOneInsertRowNode(insertRowNode, 1);
 
+    insertRowsNode.setLastFragment(true);
     return insertRowsNode;
   }
 
@@ -852,31 +969,37 @@ public class ConsensusReqReaderTest {
       bitMaps[i].mark(i % times.length);
     }
 
-    return new InsertTabletNode(
-        new PlanNodeId(""),
-        new PartialPath(devicePath),
-        false,
-        new String[] {"s1", "s2", "s3", "s4", "s5", "s6"},
-        dataTypes,
-        new MeasurementSchema[] {
-          new MeasurementSchema("s1", TSDataType.DOUBLE),
-          new MeasurementSchema("s2", TSDataType.FLOAT),
-          new MeasurementSchema("s3", TSDataType.INT64),
-          new MeasurementSchema("s4", TSDataType.INT32),
-          new MeasurementSchema("s5", TSDataType.BOOLEAN),
-          new MeasurementSchema("s6", TSDataType.TEXT)
-        },
-        times,
-        bitMaps,
-        columns,
-        times.length);
+    InsertTabletNode insertTabletNode =
+        new InsertTabletNode(
+            new PlanNodeId(""),
+            new PartialPath(devicePath),
+            false,
+            new String[] {"s1", "s2", "s3", "s4", "s5", "s6"},
+            dataTypes,
+            new MeasurementSchema[] {
+              new MeasurementSchema("s1", TSDataType.DOUBLE),
+              new MeasurementSchema("s2", TSDataType.FLOAT),
+              new MeasurementSchema("s3", TSDataType.INT64),
+              new MeasurementSchema("s4", TSDataType.INT32),
+              new MeasurementSchema("s5", TSDataType.BOOLEAN),
+              new MeasurementSchema("s6", TSDataType.TEXT)
+            },
+            times,
+            bitMaps,
+            columns,
+            times.length);
+    insertTabletNode.setLastFragment(true);
+    return insertTabletNode;
   }
 
   private DeleteDataNode getDeleteDataNode(String devicePath) throws IllegalPathException {
-    return new DeleteDataNode(
-        new PlanNodeId(""),
-        Collections.singletonList(new MeasurementPath(devicePath, "**")),
-        Long.MIN_VALUE,
-        Long.MAX_VALUE);
+    DeleteDataNode deleteDataNode =
+        new DeleteDataNode(
+            new PlanNodeId(""),
+            Collections.singletonList(new MeasurementPath(devicePath, "**")),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE);
+    deleteDataNode.setLastFragment(true);
+    return deleteDataNode;
   }
 }
