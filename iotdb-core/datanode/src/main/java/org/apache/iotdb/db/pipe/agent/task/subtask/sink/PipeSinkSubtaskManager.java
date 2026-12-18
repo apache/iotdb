@@ -498,7 +498,7 @@ public class PipeSinkSubtaskManager {
         Arrays.asList(
             PipeSinkConstant.CONNECTOR_IOTDB_PARALLEL_TASKS_KEY,
             PipeSinkConstant.SINK_IOTDB_PARALLEL_TASKS_KEY),
-        PipeSinkConstant.SINGLE_THREAD_DEFAULT_SINK.contains(connectorKey)
+        PipeSinkConstant.isSingleThreadDefaultSink(connectorKey)
             ? 1
             : PipeSinkConstant.CONNECTOR_IOTDB_PARALLEL_TASKS_DEFAULT_VALUE);
   }

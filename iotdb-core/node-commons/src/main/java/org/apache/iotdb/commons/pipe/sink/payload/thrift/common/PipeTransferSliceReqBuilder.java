@@ -60,7 +60,33 @@ public final class PipeTransferSliceReqBuilder {
       final int bodySizeLimit)
       throws IOException {
     final int startIndexInBody = sliceIndex * bodySizeLimit;
-    final int endIndexInBody = Math.min((sliceIndex + 1) * bodySizeLimit, originalReq.body.limit());
+    final int endIndexInBody =
+        startIndexInBody + Math.min(bodySizeLimit, originalReq.body.limit() - startIndexInBody);
+    final PipeTransferSliceReq sliceReq =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            sliceOrderId,
+            originalReq.getType(),
+            sliceIndex,
+            sliceCount,
+            originalReq.body.duplicate(),
+            startIndexInBody,
+            endIndexInBody);
+    if (originalReq.isSetCrc32()) {
+      PipeTransferIntegrityUtils.setCrc32(sliceReq);
+    }
+    return sliceReq;
+  }
+
+  public static PipeTransferSliceReq buildSliceReq(
+      final TPipeTransferReq originalReq,
+      final long sliceOrderId,
+      final int sliceIndex,
+      final int sliceCount,
+      final int bodySizeLimit)
+      throws IOException {
+    final int startIndexInBody = sliceIndex * bodySizeLimit;
+    final int endIndexInBody =
+        startIndexInBody + Math.min(bodySizeLimit, originalReq.body.limit() - startIndexInBody);
     final PipeTransferSliceReq sliceReq =
         PipeTransferSliceReq.toTPipeTransferReq(
             sliceOrderId,
