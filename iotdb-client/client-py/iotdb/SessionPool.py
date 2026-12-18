@@ -18,12 +18,14 @@
 import logging
 import multiprocessing
 import time
+from contextlib import suppress
 from queue import Queue
 from threading import Lock
 
 from tzlocal import get_localzone_name
 
 from iotdb.Session import Session
+from iotdb.utils.exception import IoTDBConnectionException
 
 DEFAULT_MULTIPIE = 5
 DEFAULT_FETCH_SIZE = 5000
@@ -139,7 +141,6 @@ class SessionPool(object):
         if self.__closed:
             raise ConnectionError("SessionPool has already been closed.")
 
-        should_create = False
         start = time.time()
 
         session = self.__poll_session()
@@ -147,7 +148,6 @@ class SessionPool(object):
             with self.__lock:
                 if self.__pool_size < self.__max_pool_size:
                     self.__pool_size += 1
-                    should_create = True
                     break
                 else:
                     if time.time() - start > self.__wait_timeout_in_ms:
@@ -159,15 +159,26 @@ class SessionPool(object):
                     time.sleep(1)
             session = self.__poll_session()
 
-        if should_create:
-            try:
-                session = self.__construct_session()
-            except Exception as e:
-                with self.__lock:
-                    self.__pool_size -= 1
-                raise e
+        try:
+            if session is None:
+                return self.__construct_session()
 
-        return session
+            # USE changes the server-side database for the lifetime of the connection.
+            if (
+                self.sql_dialect == "table"
+                and self.database is not None
+                and (session.database or "").lower() != self.database.lower()
+            ):
+                database = self.database.replace('"', '""')
+                session.execute_non_query_statement(f'USE "{database}"')
+            return session
+        except Exception:
+            with self.__lock:
+                self.__pool_size -= 1
+            if session is not None:
+                with suppress(IoTDBConnectionException):
+                    session.close()
+            raise
 
     def put_back(self, session: Session):
 

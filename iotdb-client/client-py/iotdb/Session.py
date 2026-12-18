@@ -1622,6 +1622,7 @@ class Session(object):
                 raise IoTDBConnectionException(self.connection_error_msg()) from None
 
         rpc_utils.verify_success(resp.status)
+        self.__update_database(sql, resp.database)
         return SessionDataSet(
             sql=sql,
             column_name_list=resp.columns,
@@ -1660,19 +1661,26 @@ class Session(object):
             else:
                 raise IoTDBConnectionException(self.connection_error_msg()) from None
 
-        previous_db = self.database
-        if resp.database is not None:
-            self.database = resp.database
-        if previous_db != self.database and self.__endpoint_to_connection is not None:
-            iterator = iter(self.__endpoint_to_connection.items())
-            for entry in list(iterator):
-                endpoint, connection = entry
-                if connection != self.__default_connection:
-                    try:
-                        connection.change_database(sql)
-                    except Exception as e:
-                        self.__endpoint_to_connection.pop(endpoint)
-        return rpc_utils.verify_success(resp.status)
+        result = rpc_utils.verify_success(resp.status)
+        self.__update_database(sql, resp.database)
+        return result
+
+    def __update_database(self, sql, database):
+        # All three statement RPCs can execute USE and return the selected database.
+        if database is None or database == self.database:
+            return
+        self.database = database
+        if self.__endpoint_to_connection is None:
+            return
+        for endpoint, connection in list(self.__endpoint_to_connection.items()):
+            if connection is self.__default_connection:
+                continue
+            try:
+                connection.change_database(sql)
+            except Exception:
+                self.__endpoint_to_connection.pop(endpoint)
+                if connection is not None and connection.transport is not None:
+                    connection.transport.close()
 
     def execute_statement(self, sql: str, timeout=0):
         request = TSExecuteStatementReq(
@@ -1692,6 +1700,7 @@ class Session(object):
                 raise IoTDBConnectionException(self.connection_error_msg()) from None
 
         rpc_utils.verify_success(resp.status)
+        self.__update_database(sql, resp.database)
         if resp.columns:
             return SessionDataSet(
                 sql=sql,
@@ -2571,9 +2580,10 @@ class SessionConnection(object):
 
     def change_database(self, sql):
         try:
-            self.client.executeUpdateStatementV2(
+            resp = self.client.executeUpdateStatementV2(
                 TSExecuteStatementReq(self.session_id, sql, self.statement_id)
             )
+            rpc_utils.verify_success(resp.status)
         except TTransport.TException as e:
             raise IoTDBConnectionException(
                 "failed to change database",

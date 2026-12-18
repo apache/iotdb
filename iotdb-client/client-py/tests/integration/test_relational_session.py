@@ -16,6 +16,8 @@
 # under the License.
 #
 
+from contextlib import closing
+
 import numpy as np
 
 from iotdb.table_session import TableSession, TableSessionConfig
@@ -32,6 +34,34 @@ def test_session():
 
 def test_session_pool():
     session_test(True)
+
+
+def test_table_session_pool_restores_configured_database():
+    with IoTDBContainer("iotdb:dev") as db:
+        nodes = [f"{db.get_container_host_ip()}:{db.get_exposed_port(6667)}"]
+        with closing(TableSession(TableSessionConfig(node_urls=nodes))) as setup:
+            for name in ("pool_a", "pool_b"):
+                setup.execute_non_query_statement(f"CREATE DATABASE {name}")
+                setup.execute_non_query_statement(
+                    f"CREATE TABLE {name}.t (v INT32 FIELD)"
+                )
+
+        config = TableSessionPoolConfig(
+            node_urls=nodes, database="pool_a", max_pool_size=1
+        )
+        with closing(TableSessionPool(config)) as pool:
+            with closing(pool.get_session()) as first:
+                first.execute_non_query_statement("USE pool_b")
+
+            with closing(pool.get_session()) as second:
+                second.execute_non_query_statement(
+                    "INSERT INTO t(time, v) VALUES (1, 42)"
+                )
+                for name, expected in (("pool_a", 1), ("pool_b", 0)):
+                    with second.execute_query_statement(
+                        f"SELECT count(*) FROM {name}.t"
+                    ) as rows:
+                        assert rows.next().get_fields()[0].get_long_value() == expected
 
 
 def session_test(use_session_pool=False):
