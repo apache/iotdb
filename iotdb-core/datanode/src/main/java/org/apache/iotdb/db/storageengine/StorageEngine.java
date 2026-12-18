@@ -76,6 +76,8 @@ import org.apache.iotdb.db.storageengine.dataregion.flush.CompressionRatio;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy.DirectFlushPolicy;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
+import org.apache.iotdb.db.storageengine.dataregion.utils.tableDiskUsageIndex.TableDiskUsageIndex;
 import org.apache.iotdb.db.storageengine.dataregion.wal.WALManager;
 import org.apache.iotdb.db.storageengine.dataregion.wal.exception.WALException;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALFormatException;
@@ -554,15 +556,80 @@ public class StorageEngine implements IService {
             String.valueOf(dataRegionId.getId()),
             fileFlushPolicy,
             databaseName);
-    WRITING_METRICS.createFlushingMemTableStatusMetrics(dataRegionId);
-    WRITING_METRICS.createDataRegionMemoryCostMetrics(dataRegion);
-    WRITING_METRICS.createActiveMemtableCounterMetrics(dataRegionId);
-    dataRegion.setCustomFlushListeners(customFlushListeners);
-    dataRegion.setCustomCloseFileListeners(customCloseFileListeners);
-    // The previous region's cleanup has completed before a new storage lifecycle starts.
-    DeletionResourceManager.onRegionCreated(dataRegionId.getId());
-    PipeInsertionDataNodeListener.getInstance().onRegionCreated(dataRegionId.getId());
-    return dataRegion;
+    boolean deletionResourceManagerNotified = false;
+    boolean pipeInsertionListenerNotified = false;
+    try {
+      WRITING_METRICS.createFlushingMemTableStatusMetrics(dataRegionId);
+      WRITING_METRICS.createDataRegionMemoryCostMetrics(dataRegion);
+      WRITING_METRICS.createActiveMemtableCounterMetrics(dataRegionId);
+      dataRegion.setCustomFlushListeners(customFlushListeners);
+      dataRegion.setCustomCloseFileListeners(customCloseFileListeners);
+      // The previous region's cleanup has completed before a new storage lifecycle starts.
+      DeletionResourceManager.onRegionCreated(dataRegionId.getId());
+      deletionResourceManagerNotified = true;
+      PipeInsertionDataNodeListener.getInstance().onRegionCreated(dataRegionId.getId());
+      pipeInsertionListenerNotified = true;
+      return dataRegion;
+    } catch (RuntimeException | Error e) {
+      cleanUpFailedDataRegionCreation(dataRegion, dataRegionId, e);
+      if (deletionResourceManagerNotified) {
+        runCleanupOnFailure(
+            e, () -> DeletionResourceManager.markRegionDeleted(dataRegionId.getId()));
+      }
+      if (pipeInsertionListenerNotified) {
+        runCleanupOnFailure(
+            e,
+            () ->
+                PipeInsertionDataNodeListener.getInstance()
+                    .releaseDataRegion(dataRegionId.getId()));
+      }
+      throw e;
+    }
+  }
+
+  private void cleanUpFailedDataRegionCreation(
+      DataRegion dataRegion, DataRegionId dataRegionId, Throwable failure) {
+    runCleanupOnFailure(failure, dataRegion::markDeleted);
+    runCleanupOnFailure(failure, dataRegion::abortCompaction);
+    runCleanupOnFailure(failure, dataRegion::closeAllResources);
+    if (dataRegion.isTableModel()) {
+      runCleanupOnFailure(
+          failure,
+          () ->
+              TableDiskUsageIndex.getInstance()
+                  .remove(dataRegion.getDatabaseName(), dataRegionId.getId()));
+    }
+    runCleanupOnFailure(
+        failure,
+        () ->
+            FileTimeIndexCacheRecorder.getInstance()
+                .removeFileTimeIndexCache(dataRegionId.getId()));
+    runCleanupOnFailure(
+        failure, () -> WRITING_METRICS.removeDataRegionMemoryCostMetrics(dataRegionId));
+    runCleanupOnFailure(
+        failure, () -> WRITING_METRICS.removeFlushingMemTableStatusMetrics(dataRegionId));
+    runCleanupOnFailure(
+        failure, () -> WRITING_METRICS.removeActiveMemtableCounterMetrics(dataRegionId));
+    runCleanupOnFailure(
+        failure,
+        () ->
+            FileMetrics.getInstance()
+                .deleteRegion(dataRegion.getDatabaseName(), dataRegion.getDataRegionIdString()));
+    runCleanupOnFailure(
+        failure,
+        () ->
+            CompressionRatio.getInstance()
+                .removeDataRegionRatio(String.valueOf(dataRegionId.getId())));
+  }
+
+  private static void runCleanupOnFailure(Throwable failure, Runnable cleanup) {
+    try {
+      cleanup.run();
+    } catch (RuntimeException | Error cleanupFailure) {
+      if (cleanupFailure != failure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+    }
   }
 
   /** This function is just for unit test. */

@@ -39,6 +39,7 @@ import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionParams;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionPBTreeImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowDatabaseMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.memory.ReleaseFlushMonitor;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
@@ -54,6 +55,7 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
@@ -74,6 +76,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 
 public class DataNodeRegionManagerDirectBufferLeakTest {
@@ -444,6 +447,7 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
           if (Files.isRegularFile(databaseDir)) {
             Files.delete(databaseDir);
           }
+          Files.createDirectories(databaseDir.resolve(String.valueOf(schemaRegionId.getId())));
           schemaRegion.deleteSchemaRegion();
         }
       } finally {
@@ -454,6 +458,68 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
           config.setSchemaDir(originalSchemaDir);
           EnvironmentUtils.recursiveDeleteFolder(schemaRoot.toString());
         }
+      }
+    }
+    assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+  }
+
+  @Test
+  public void failedMemoryRegionReinitializationClearsComponentsAndKeepsBufferReservation()
+      throws Exception {
+    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalConsensus = config.getSchemaRegionConsensusProtocolClass();
+    final String originalSchemaDir = config.getSchemaDir();
+    final Path schemaRoot = Files.createTempDirectory("memory-region-reinitialization-test");
+    final Path databaseDir = schemaRoot.resolve(DATABASE);
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+    final long bufferSize = config.getSchemaRatisConsensusLogAppenderBufferSizeMax();
+    final SchemaRegionId schemaRegionId = new SchemaRegionId(9110);
+    SchemaRegionMemoryImpl schemaRegion = null;
+    config.setSchemaRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+    config.setSchemaDir(schemaRoot.toString());
+    try {
+      schemaRegion =
+          new SchemaRegionMemoryImpl(
+              new SchemaRegionParams(
+                  DATABASE,
+                  schemaRegionId,
+                  SchemaEngine.getInstance().getSchemaEngineStatistics()));
+      final long reservedMemory = SystemInfo.getInstance().getDirectBufferMemoryCost();
+      assertEquals(baseline + bufferSize, reservedMemory);
+
+      final Field mTreeField = SchemaRegionMemoryImpl.class.getDeclaredField("mTree");
+      mTreeField.setAccessible(true);
+      final MTreeBelowDatabaseMemoryImpl mTree =
+          spy((MTreeBelowDatabaseMemoryImpl) mTreeField.get(schemaRegion));
+      mTreeField.set(schemaRegion, mTree);
+
+      final Field initializedField = SchemaRegionMemoryImpl.class.getDeclaredField("initialized");
+      initializedField.setAccessible(true);
+      initializedField.setBoolean(schemaRegion, false);
+      EnvironmentUtils.recursiveDeleteFolder(databaseDir.toString());
+      Files.createFile(databaseDir);
+      try {
+        schemaRegion.init();
+        fail("Expected schema directory initialization to fail");
+      } catch (SchemaDirCreationFailureException expected) {
+        // The database path is a file, so init cannot create the schema region directory.
+      }
+
+      verify(mTree).clear();
+      assertEquals(reservedMemory, SystemInfo.getInstance().getDirectBufferMemoryCost());
+    } finally {
+      try {
+        if (schemaRegion != null) {
+          if (Files.isRegularFile(databaseDir)) {
+            Files.delete(databaseDir);
+          }
+          Files.createDirectories(databaseDir.resolve(String.valueOf(schemaRegionId.getId())));
+          schemaRegion.deleteSchemaRegion();
+        }
+      } finally {
+        config.setSchemaRegionConsensusProtocolClass(originalConsensus);
+        config.setSchemaDir(originalSchemaDir);
+        EnvironmentUtils.recursiveDeleteFolder(schemaRoot.toString());
       }
     }
     assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());

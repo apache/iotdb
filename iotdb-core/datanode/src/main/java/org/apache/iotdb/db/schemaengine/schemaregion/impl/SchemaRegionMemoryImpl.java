@@ -312,13 +312,16 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
       }
       initialized = true;
     } catch (final MetadataException | RuntimeException | Error e) {
+      try {
+        clear();
+      } catch (final RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
+      }
       if (reservedBufferMemoryInThisInvocation) {
         try {
-          clear();
+          releaseRatisLogAppenderBuffer();
         } catch (final RuntimeException | Error cleanupException) {
           e.addSuppressed(cleanupException);
-        } finally {
-          releaseRatisLogAppenderBuffer();
         }
       }
       throw e;
