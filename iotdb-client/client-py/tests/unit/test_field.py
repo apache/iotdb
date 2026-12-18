@@ -43,3 +43,27 @@ def test_blob_string_preserves_all_bytes(data, expected):
     assert str(field) == expected
     assert field.get_binary_value() == data
     assert bytes.fromhex(formatted[2:]) == data
+
+
+@pytest.mark.parametrize(
+    "precision, value",
+    [
+        ("ms", 1700000000123),
+        ("us", 1700000000123456),
+        ("ns", 1700000000123456789),
+    ],
+)
+def test_copy_preserves_timestamp_precision_and_timezone(precision, value):
+    original = Field(
+        TSDataType.TIMESTAMP, value, timezone="Asia/Shanghai", precision=precision
+    )
+    expected = original.get_timestamp_value()
+
+    copied = Field.copy(original)
+
+    assert copied is not original
+    assert copied.get_long_value() == value
+    assert copied.get_timestamp_value() == expected
+    assert copied.get_timestamp_value().tz == expected.tz
+    assert copied.get_object_value(TSDataType.TIMESTAMP) == expected
+    assert str(copied) == str(original)
