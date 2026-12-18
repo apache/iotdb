@@ -30,6 +30,8 @@ import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.Reader;
+import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -177,7 +179,12 @@ public abstract class AbstractImportData extends AbstractDataTool implements Run
   }
 
   protected static void writeFailedSqlStatements(File file, List<String> statements) {
-    if (statements.isEmpty()) {
+    writeFailedSqlStatements(file, statements, Charset.defaultCharset(), -1);
+  }
+
+  protected static void writeFailedSqlStatements(
+      File file, List<String> statements, Charset charset, long retryOffset) {
+    if (statements.isEmpty() && retryOffset < 0) {
       return;
     }
     Path report = getFailedFilePath(file);
@@ -185,10 +192,17 @@ public abstract class AbstractImportData extends AbstractDataTool implements Run
       if (failedFileDirectory != null) {
         Files.createDirectories(report.toAbsolutePath().getParent());
       }
-      try (FileWriter writer = new FileWriter(report.toFile())) {
+      try (FileWriter writer = new FileWriter(report.toFile(), charset)) {
         for (String statement : statements) {
           writer.write(statement);
           writer.write('\n');
+        }
+        // Keep rejected statements line-delimited, then copy the unparsed SQL verbatim for repair.
+        if (retryOffset >= 0) {
+          try (Reader source = Files.newBufferedReader(file.toPath(), charset)) {
+            skipToRetryOffset(source, file, retryOffset);
+            source.transferTo(writer);
+          }
         }
       }
     } catch (IOException e) {
@@ -196,6 +210,27 @@ public abstract class AbstractImportData extends AbstractDataTool implements Run
       ioTPrinter.println(
           String.format(
               CliMessages.EXCEPTION_CANNOT_DUMP_FAIL_RESULT_BECAUSE_ARG_5C6E82E0, e.getMessage()));
+    }
+  }
+
+  static void skipToRetryOffset(Reader source, File file, long retryOffset) throws IOException {
+    long skipped = 0;
+    while (skipped < retryOffset) {
+      long count = source.skip(retryOffset - skipped);
+      if (count > 0) {
+        skipped += count;
+      } else if (source.read() != -1) {
+        // A reader can make no progress on skip even when input remains.
+        skipped++;
+      } else {
+        throw new IOException(
+            String.format(
+                CliMessages
+                    .EXCEPTION_CANNOT_RESUME_READING_ARG_AT_CHARACTER_ARG_REACHED_EOF_AT_CHARACTER_ARG_BF590775,
+                file,
+                retryOffset,
+                skipped));
+      }
     }
   }
 
