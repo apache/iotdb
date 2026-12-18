@@ -35,6 +35,7 @@ import org.slf4j.LoggerFactory;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -48,8 +49,9 @@ import java.util.function.Predicate;
  *
  * <p>Moquette notifies interceptors asynchronously on its own thread pool, while its authenticator
  * is called synchronously before CONNACK is sent. The session is therefore created and logged in
- * during authentication so that it exists before a client can publish. Interceptor notifications
- * are only used to release sessions after a connection ends.
+ * during authentication so that it exists before a client can publish. The asynchronous connect
+ * notification confirms successful handshakes, while a timeout releases sessions for connections
+ * that do not complete.
  *
  * <p>Disconnect notifications can be delivered after a newer connection with the same client ID has
  * already authenticated. A notification is therefore ignored when it belongs to a different user,
@@ -67,14 +69,19 @@ public final class MqttSessionRegistry {
    */
   static final long DEFAULT_CLEANUP_DELAY_MILLIS = 1000L;
 
+  /** Maximum time to wait for Moquette's asynchronous connect notification after authentication. */
+  static final long DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS = 30000L;
+
   private final SessionManager sessionManager;
   private final SqlDialect sqlDialect;
   private final Predicate<String> isClientConnected;
   private final LongConsumer queryCleanup;
   private final long cleanupDelayMillis;
+  private final long connectCompletionTimeoutMillis;
   private final ScheduledExecutorService cleanupExecutor;
   private final ConcurrentHashMap<String, MqttClientSession> clientIdToSessionMap =
       new ConcurrentHashMap<>();
+  private final Set<MqttClientSession> pendingConnections = ConcurrentHashMap.newKeySet();
 
   public MqttSessionRegistry(IoTDBConfig config, Predicate<String> isClientConnected) {
     this(
@@ -82,7 +89,8 @@ public final class MqttSessionRegistry {
         resolveSqlDialect(config),
         isClientConnected,
         queryId -> Coordinator.getInstance().cleanupQueryExecution(queryId),
-        DEFAULT_CLEANUP_DELAY_MILLIS);
+        DEFAULT_CLEANUP_DELAY_MILLIS,
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
   }
 
   MqttSessionRegistry(
@@ -91,11 +99,28 @@ public final class MqttSessionRegistry {
       Predicate<String> isClientConnected,
       LongConsumer queryCleanup,
       long cleanupDelayMillis) {
+    this(
+        sessionManager,
+        sqlDialect,
+        isClientConnected,
+        queryCleanup,
+        cleanupDelayMillis,
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
+  }
+
+  MqttSessionRegistry(
+      SessionManager sessionManager,
+      SqlDialect sqlDialect,
+      Predicate<String> isClientConnected,
+      LongConsumer queryCleanup,
+      long cleanupDelayMillis,
+      long connectCompletionTimeoutMillis) {
     this.sessionManager = sessionManager;
     this.sqlDialect = sqlDialect;
     this.isClientConnected = isClientConnected;
     this.queryCleanup = queryCleanup;
     this.cleanupDelayMillis = cleanupDelayMillis;
+    this.connectCompletionTimeoutMillis = connectCompletionTimeoutMillis;
     this.cleanupExecutor =
         Executors.newSingleThreadScheduledExecutor(
             runnable -> {
@@ -138,8 +163,44 @@ public final class MqttSessionRegistry {
     if (previous != null) {
       // A concurrent connection registered the session for this client ID first.
       closeSession(session);
+      return true;
+    }
+    pendingConnections.add(session);
+    try {
+      cleanupExecutor.schedule(
+          () -> cleanupIncompleteConnection(clientId, session),
+          connectCompletionTimeoutMillis,
+          TimeUnit.MILLISECONDS);
+    } catch (RejectedExecutionException e) {
+      pendingConnections.remove(session);
+      if (clientIdToSessionMap.remove(clientId, session)) {
+        closeSession(session);
+      }
+      return false;
     }
     return true;
+  }
+
+  /** Marks the session as belonging to a connection that completed its CONNECT handshake. */
+  public void connectionEstablished(String clientId, String username) {
+    MqttClientSession session = getSession(clientId);
+    if (session != null && username != null && username.equals(session.getUsername())) {
+      pendingConnections.remove(session);
+    }
+  }
+
+  private void cleanupIncompleteConnection(String clientId, MqttClientSession session) {
+    if (clientIdToSessionMap.get(clientId) != session || !pendingConnections.contains(session)) {
+      return;
+    }
+    if (isClientConnected.test(clientId)) {
+      // The asynchronous connect notification may still be queued on Moquette's interceptor pool.
+      scheduleCleanup(clientId, session, cleanupDelayMillis);
+      return;
+    }
+    if (pendingConnections.remove(session) && clientIdToSessionMap.remove(clientId, session)) {
+      closeSession(session);
+    }
   }
 
   /**
@@ -184,8 +245,23 @@ public final class MqttSessionRegistry {
       // A newer connection completed its handshake during the grace period.
       return;
     }
+    if (pendingConnections.contains(session)) {
+      // Wait for the connection-completion timeout before deciding whether this session is stale.
+      scheduleCleanup(clientId, session, connectCompletionTimeoutMillis);
+      return;
+    }
     if (clientIdToSessionMap.remove(clientId, session)) {
+      pendingConnections.remove(session);
       closeSession(session);
+    }
+  }
+
+  private void scheduleCleanup(String clientId, MqttClientSession session, long delayMillis) {
+    try {
+      cleanupExecutor.schedule(
+          () -> cleanupIfDisconnected(clientId, session), delayMillis, TimeUnit.MILLISECONDS);
+    } catch (RejectedExecutionException e) {
+      // The registry is shutting down; its sessions are closed by shutdown().
     }
   }
 
@@ -216,6 +292,7 @@ public final class MqttSessionRegistry {
   }
 
   private void closeSession(MqttClientSession session) {
+    pendingConnections.remove(session);
     try {
       sessionManager.removeCurrSessionForMqtt(session);
       sessionManager.closeSession(session, queryCleanup);
@@ -230,6 +307,7 @@ public final class MqttSessionRegistry {
   /** Stops pending cleanup tasks and closes all remaining sessions. */
   public void shutdown() {
     cleanupExecutor.shutdownNow();
+    pendingConnections.clear();
     List<MqttClientSession> sessions = new ArrayList<>();
     for (String clientId : new ArrayList<>(clientIdToSessionMap.keySet())) {
       MqttClientSession session = clientIdToSessionMap.remove(clientId);

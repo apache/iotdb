@@ -47,6 +47,7 @@ import org.apache.iotdb.mqtt.i18n.MqttMessages;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import io.moquette.interception.AbstractInterceptHandler;
+import io.moquette.interception.messages.InterceptConnectMessage;
 import io.moquette.interception.messages.InterceptDisconnectMessage;
 import io.moquette.interception.messages.InterceptPublishMessage;
 import io.netty.buffer.ByteBuf;
@@ -85,6 +86,11 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
   @Override
   public String getID() {
     return "iotdb-mqtt-broker-listener";
+  }
+
+  @Override
+  public void onConnect(InterceptConnectMessage msg) {
+    sessionRegistry.connectionEstablished(msg.getClientID(), msg.getUsername());
   }
 
   @Override

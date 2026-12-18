@@ -28,6 +28,8 @@ import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.StatementExecutionException;
+import org.apache.iotdb.service.rpc.thrift.TSConnectionInfo;
+import org.apache.iotdb.service.rpc.thrift.TSConnectionType;
 
 import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.RowRecord;
@@ -43,6 +45,11 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -104,6 +111,87 @@ public class IoTDBMQTTServiceJsonIT {
 
   private static String newClientId() {
     return "client-" + UUID.randomUUID().toString().substring(0, 16);
+  }
+
+  private static ISession openSessionOnMqttNode() throws Exception {
+    DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
+    return EnvFactory.getEnv().getSessionConnection(List.of(dataNodeWrapper.getIpAndPortString()));
+  }
+
+  private static TSConnectionInfo findMqttConnection(ISession session, String clientId)
+      throws Exception {
+    for (TSConnectionInfo info : session.fetchAllConnections().getConnectionInfoList()) {
+      if (info.getType() == TSConnectionType.MQTT_BASED
+          && clientId.equals(info.getConnectionId())) {
+        return info;
+      }
+    }
+    return null;
+  }
+
+  private static byte[] createMqtt5ConnectWithInvalidWill(
+      String clientId, String username, String password) {
+    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    writeUtf8(body, "MQTT");
+    body.write(5);
+    body.write(0xC6); // Clean start, Will, username, and password.
+    body.write(0);
+    body.write(60);
+    body.write(0); // No CONNECT properties.
+
+    writeUtf8(body, clientId);
+    body.write(2); // Will properties length.
+    body.write(1); // Payload Format Indicator.
+    body.write(1); // UTF-8 payload.
+    writeUtf8(body, "will/test");
+    body.write(0);
+    body.write(1);
+    body.write(0xFF); // Invalid UTF-8 for the declared payload format.
+    writeUtf8(body, username);
+    writeBinary(body, password.getBytes(StandardCharsets.UTF_8));
+
+    byte[] variableHeaderAndPayload = body.toByteArray();
+    ByteArrayOutputStream packet = new ByteArrayOutputStream();
+    packet.write(0x10); // CONNECT packet.
+    writeVariableByteInteger(packet, variableHeaderAndPayload.length);
+    packet.writeBytes(variableHeaderAndPayload);
+    return packet.toByteArray();
+  }
+
+  private static void writeUtf8(ByteArrayOutputStream output, String value) {
+    writeBinary(output, value.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static void writeBinary(ByteArrayOutputStream output, byte[] value) {
+    output.write((value.length >>> 8) & 0xFF);
+    output.write(value.length & 0xFF);
+    output.writeBytes(value);
+  }
+
+  private static void writeVariableByteInteger(ByteArrayOutputStream output, int value) {
+    do {
+      int digit = value % 128;
+      value /= 128;
+      if (value > 0) {
+        digit |= 0x80;
+      }
+      output.write(digit);
+    } while (value > 0);
+  }
+
+  private static int readVariableByteInteger(InputStream input) throws Exception {
+    int value = 0;
+    int multiplier = 1;
+    int digit;
+    do {
+      digit = input.read();
+      if (digit < 0) {
+        throw new IllegalStateException("MQTT packet ended before its remaining length was read");
+      }
+      value += (digit & 0x7F) * multiplier;
+      multiplier *= 128;
+    } while ((digit & 0x80) != 0);
+    return value;
   }
 
   @After
@@ -582,6 +670,49 @@ public class IoTDBMQTTServiceJsonIT {
       if (immediateConnection.isConnected()) {
         immediateConnection.disconnect();
       }
+    }
+  }
+
+  /**
+   * A valid login with an invalid MQTT 5 Will is rejected after authentication and before a
+   * successful CONNACK. Its IoTDB session must be released after the connection-completion timeout.
+   */
+  @Test
+  public void testSessionReleasedWhenConnectIsRejectedAfterAuthentication() throws Exception {
+    String clientId = newClientId();
+    DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
+    try (ISession session = openSessionOnMqttNode();
+        Socket socket = new Socket()) {
+      socket.connect(
+          new InetSocketAddress(
+              System.getProperty("RemoteIp", dataNodeWrapper.getIp()),
+              dataNodeWrapper.getMqttPort()),
+          10000);
+      socket.setSoTimeout(10000);
+      socket.getOutputStream().write(createMqtt5ConnectWithInvalidWill(clientId, USER, PASSWORD));
+      socket.getOutputStream().flush();
+
+      InputStream input = socket.getInputStream();
+      assertEquals(0x20, input.read()); // CONNACK packet.
+      int remainingLength = readVariableByteInteger(input);
+      byte[] connAck = input.readNBytes(remainingLength);
+      assertEquals(remainingLength, connAck.length);
+      assertTrue(connAck.length >= 3);
+      assertEquals(0x99, connAck[1] & 0xFF); // Payload format invalid.
+
+      Awaitility.await("the authenticated session is registered before CONNECT is rejected")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () -> {
+                TSConnectionInfo info = findMqttConnection(session, clientId);
+                return info != null && USER.equals(info.getUserName());
+              });
+
+      Awaitility.await("the session from the incomplete MQTT connection is released")
+          .atMost(45, TimeUnit.SECONDS)
+          .pollInterval(200, TimeUnit.MILLISECONDS)
+          .until(() -> findMqttConnection(session, clientId) == null);
     }
   }
 }
