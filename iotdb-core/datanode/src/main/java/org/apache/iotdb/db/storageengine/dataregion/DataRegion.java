@@ -3862,7 +3862,7 @@ public class DataRegion implements IDataRegionForQuery {
     if (config.getWalMode() == WALMode.DISABLE) {
       return Collections.emptyList();
     }
-    // A relational deletion is persisted as one WAL entry for its search index.
+    // Each processor logs a complete copy of the table deletion.
     deleteDataNode.setLastFragment(true);
     List<WALFlushListener> walFlushListeners = new ArrayList<>();
     Set<TsFileProcessor> involvedProcessors = new HashSet<>();
@@ -3918,11 +3918,10 @@ public class DataRegion implements IDataRegionForQuery {
         .setSearchIndex(templateDeleteDataNode.getSearchIndex())
         .setPhysicalTime(templateDeleteDataNode.getPhysicalTime())
         .setNodeId(templateDeleteDataNode.getNodeId())
-        .setSyncIndex(templateDeleteDataNode.getSyncIndex());
-    // Preserve the caller's final-path marker, and complete standalone single-path deletes.
-    deleteDataNode.setLastFragment(
-        templateDeleteDataNode.isLastFragment()
-            || templateDeleteDataNode.getPathList().size() == 1);
+        .setSyncIndex(templateDeleteDataNode.getSyncIndex())
+        .setLastFragment(
+            templateDeleteDataNode.isLastFragment()
+                || templateDeleteDataNode.getPathList().size() == 1);
     for (Map.Entry<Long, TsFileProcessor> entry : workSequenceTsFileProcessors.entrySet()) {
       if (TimePartitionUtils.satisfyPartitionId(
           templateDeleteDataNode.getDeleteStartTime(),

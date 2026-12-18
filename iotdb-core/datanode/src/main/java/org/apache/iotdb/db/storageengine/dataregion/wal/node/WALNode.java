@@ -88,9 +88,6 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 import java.util.stream.Collectors;
 
@@ -818,188 +815,99 @@ public class WALNode implements IWALNode {
         }
       }
 
-      // find file contains search index
-      while (WALFileUtils.parseStatusCode(filesToSearch[currentFileIndex].getName())
-          == WALFileStatus.CONTAINS_NONE_SEARCH_INDEX) {
-        currentFileIndex++;
-        if (currentFileIndex >= filesToSearch.length - 1) {
-          needUpdatingFilesToSearch = true;
-          return false;
-        }
-      }
-
-      /* ------ find all nodes from all wal file ------ */
-
-      AtomicReference<List<IConsensusRequest>> tmpNodes = new AtomicReference<>(pendingNodes);
-      AtomicBoolean currentSearchIndexComplete = new AtomicBoolean(pendingSearchIndexComplete);
-      AtomicBoolean notFirstFile = new AtomicBoolean(false);
-      AtomicBoolean hasCollectedSufficientData = new AtomicBoolean(false);
-      // V3: track writer progress metadata for current entry group
-      AtomicLong currentEntryLocalSeq = new AtomicLong(pendingEntryLocalSeq);
-      AtomicLong currentEntryPhysicalTime = new AtomicLong(pendingEntryPhysicalTime);
-      AtomicLong currentEntryNodeId = new AtomicLong(pendingEntryNodeId);
-      AtomicBoolean currentEntryContainsUserData = new AtomicBoolean(pendingEntryContainsUserData);
-
-      AtomicLong currentSearchIndexMemorySize = new AtomicLong(pendingMemorySize);
-      long memorySize = pendingMemorySize;
-
-      // try to collect current tmpNodes to insertNodes, return true if successfully collect an
-      // insert node
-      Runnable tryToCollectInsertNodeAndBumpIndex =
-          () -> {
-            if (!tmpNodes.get().isEmpty() && currentSearchIndexComplete.get()) {
-              long localSeq = currentEntryLocalSeq.get();
-              IndexedConsensusRequest req =
-                  (localSeq >= 0)
-                      ? new IndexedConsensusRequest(nextSearchIndex, localSeq, tmpNodes.get())
-                      : new IndexedConsensusRequest(nextSearchIndex, tmpNodes.get());
-              req.setContainsUserData(currentEntryContainsUserData.get())
-                  .setPhysicalTime(currentEntryPhysicalTime.get())
-                  .setNodeId((int) currentEntryNodeId.get());
-              insertNodes.add(req);
-              tmpNodes.set(new ArrayList<>());
-              currentEntryContainsUserData.set(false);
-              currentSearchIndexMemorySize.set(0);
-              nextSearchIndex++;
-              if (notFirstFile.get()) {
-                hasCollectedSufficientData.set(true);
-              }
-            }
-          };
-
+      long batchMemorySize = 0;
+      boolean firstFile = true;
       COLLECT_FILE_LOOP:
       for (; currentFileIndex < filesToSearch.length - 1; currentFileIndex++) {
-        // cannot find any in this file, so all slices of last plan node are found
-        if (WALFileUtils.parseStatusCode(filesToSearch[currentFileIndex].getName())
-            == WALFileStatus.CONTAINS_NONE_SEARCH_INDEX) {
-          tryToCollectInsertNodeAndBumpIndex.run();
-          if (currentFileIndex + 1 < filesToSearch.length) {
-            resumeFileVersion =
-                WALFileUtils.parseVersionId(filesToSearch[currentFileIndex + 1].getName());
-            resumeEntryIndex = 0;
-            resumeLogicalPosition = 0;
-          }
+        final File file = filesToSearch[currentFileIndex];
+        // A legacy request's separator can roll into a file with no searchable entries.
+        if (pendingNodes.isEmpty()
+            && WALFileUtils.parseStatusCode(file.getName())
+                == WALFileStatus.CONTAINS_NONE_SEARCH_INDEX) {
           continue;
         }
-        final long currentFileVersion =
-            WALFileUtils.parseVersionId(filesToSearch[currentFileIndex].getName());
-        try (WALByteBufReader walByteBufReader =
-            new WALByteBufReader(filesToSearch[currentFileIndex])) {
-          if (currentFileVersion == resumeFileVersion
-              && !walByteBufReader.skipToEntryIndex(resumeEntryIndex, resumeLogicalPosition)) {
-            // The file may have been replaced while a broken WAL file was being recovered.
+        final long currentFileVersion = WALFileUtils.parseVersionId(file.getName());
+        try (WALByteBufReader reader = new WALByteBufReader(file)) {
+          if (currentFileVersion != resumeFileVersion
+              || !reader.skipToEntryIndex(resumeEntryIndex, resumeLogicalPosition)) {
+            resumeFileVersion = currentFileVersion;
             resumeEntryIndex = 0;
             resumeLogicalPosition = 0;
           }
-          while (walByteBufReader.hasNext()) {
-            ByteBuffer buffer = walByteBufReader.next();
-            resumeFileVersion = currentFileVersion;
-            resumeEntryIndex = walByteBufReader.getCurrentEntryIndex() + 1;
-            resumeLogicalPosition += buffer.remaining();
-            WALEntryType type = WALEntryType.valueOf(buffer.get());
-            if (type.needSearch()) {
-              // see WALInfoEntry#serialize, entry type + memtable id + plan node type
-              buffer.position(WALInfoEntry.FIXED_SERIALIZED_SIZE + PlanNodeType.BYTES);
-              final long encodedSearchIndex = buffer.getLong();
-              final long currentWalEntryIndex = SearchNode.extractSearchIndex(encodedSearchIndex);
-              final boolean isLastFragment = SearchNode.isLastFragment(encodedSearchIndex);
-              buffer.clear();
-              if (currentWalEntryIndex == -1) {
-                // WAL entry of targetIndex has been fully collected, so put them into insertNodes
-                tryToCollectInsertNodeAndBumpIndex.run();
-              } else if (currentWalEntryIndex < nextSearchIndex) {
-                // WAL entry is outdated, do nothing, continue to see next WAL entry
-              } else {
-                // Equal indexes extend the active group. A later index first emits it if complete
-                // or discards its incomplete fragments.
-                if (currentWalEntryIndex > nextSearchIndex) {
-                  // currentWalEntryIndex > targetIndex
-                  // WAL entry of targetIndex has been fully collected, put them into insertNodes
-                  tryToCollectInsertNodeAndBumpIndex.run();
-                  if (!currentSearchIndexComplete.get()) {
-                    // Do not combine a partial entry with the next search index.
-                    memorySize -= currentSearchIndexMemorySize.get();
-                    tmpNodes.set(new ArrayList<>());
-                    currentEntryContainsUserData.set(false);
-                    currentSearchIndexComplete.set(true);
-                    currentSearchIndexMemorySize.set(0);
-                  }
-                  if (currentWalEntryIndex != nextSearchIndex) {
-                    logger.warn(
-                        StorageEngineMessages
-                            .STORAGE_LOG_THE_SEARCH_INDEX_OF_NEXT_WAL_ENTRY_SHOULD_BE_BUT_ACTUALLY_177BF8AF,
-                        nextSearchIndex,
-                        currentWalEntryIndex);
-                    nextSearchIndex = currentWalEntryIndex;
-                  }
-                }
-                currentEntryLocalSeq.set(walByteBufReader.getCurrentEntryLocalSeq());
-                currentEntryPhysicalTime.set(walByteBufReader.getCurrentEntryPhysicalTime());
-                currentEntryNodeId.set(walByteBufReader.getCurrentEntryNodeId());
-                currentEntryContainsUserData.set(
-                    currentEntryContainsUserData.get() || containsUserData(type));
-                if (type == WALEntryType.OBJECT_FILE_NODE) {
-                  final WALEntry walEntry =
-                      WALEntry.deserialize(
-                          new DataInputStream(new ByteArrayInputStream(buffer.array())));
-                  // The entry carries no content, only where it lives: serialize() reads it back.
-                  final ObjectNode objectNode = (ObjectNode) walEntry.getValue();
-                  tmpNodes.get().add(new IoTConsensusRequest(objectNode.serialize()));
-                  memorySize += objectNode.getMemorySize();
-                  currentSearchIndexMemorySize.addAndGet(objectNode.getMemorySize());
-                } else if (type == WALEntryType.LOAD_TSFILE_CONSENSUS_NODE) {
-                  final WALEntry walEntry =
-                      WALEntry.deserialize(
-                          new DataInputStream(new ByteArrayInputStream(buffer.array())));
-                  // A lagging IoT consensus V1 follower is fed with this. The entry holds only the
-                  // payload
-                  // references, so the request reads the payloads back when it is sent.
-                  final LoadPieceConsensusRequest loadRequest =
-                      new LoadPieceConsensusRequest((LoadTsFileConsensusNode) walEntry.getValue());
-                  tmpNodes.get().add(loadRequest);
-                  memorySize += loadRequest.getSerializedSize();
-                  currentSearchIndexMemorySize.addAndGet(loadRequest.getSerializedSize());
-                } else {
-                  tmpNodes.get().add(new IoTConsensusRequest(buffer));
-                  memorySize += buffer.remaining();
-                  currentSearchIndexMemorySize.addAndGet(buffer.remaining());
-                }
-                currentSearchIndexComplete.set(isLastFragment);
-                if (isLastFragment) {
-                  tryToCollectInsertNodeAndBumpIndex.run();
-                }
+          while (reader.hasNext()) {
+            final ByteBuffer entry = reader.next();
+            final WALEntryType type = WALEntryType.valueOf(entry.get(0));
+            // WALInfoEntry stores the encoded index after the entry header and plan node type.
+            final long encodedSearchIndex =
+                type.needSearch()
+                    ? entry.getLong(WALInfoEntry.FIXED_SERIALIZED_SIZE + PlanNodeType.BYTES)
+                    : SearchNode.NO_CONSENSUS_INDEX;
+            final long index = SearchNode.extractSearchIndex(encodedSearchIndex);
+
+            // A separator-only file can be reclaimed independently. The next local index also
+            // proves that all paths of the previous tree deletion have been written.
+            if (pendingTreeDelete && index > nextSearchIndex) {
+              batchMemorySize += collectPendingRequest();
+              if (!firstFile || batchMemorySize > config.getWalBufferSize()) {
+                // Leave the cursor before this entry so the next batch starts with the new index.
+                break COLLECT_FILE_LOOP;
               }
+            }
+
+            resumeEntryIndex = reader.getCurrentEntryIndex() + 1;
+            resumeLogicalPosition += entry.remaining();
+            // Older writers used an explicit separator instead of a last-fragment bit.
+            // A separator after a marked fragment has no pending request to complete.
+            if (type == WALEntryType.CONTINUOUS_SAME_SEARCH_INDEX_SEPARATOR_NODE
+                && !pendingNodes.isEmpty()) {
+              batchMemorySize += collectPendingRequest();
+            } else if (index != SearchNode.NO_CONSENSUS_INDEX && index >= nextSearchIndex) {
+              if (index > nextSearchIndex) {
+                // Never promote an incomplete insert to a complete request on an index gap.
+                discardPendingRequest();
+                logger.warn(
+                    StorageEngineMessages
+                        .STORAGE_LOG_THE_SEARCH_INDEX_OF_NEXT_WAL_ENTRY_SHOULD_BE_BUT_ACTUALLY_177BF8AF,
+                    nextSearchIndex,
+                    index);
+                nextSearchIndex = index;
+              }
+              appendFragment(reader, type, entry);
+              if (!isLastFragment(type, encodedSearchIndex)) {
+                continue;
+              }
+              batchMemorySize += collectPendingRequest();
             } else {
-              tryToCollectInsertNodeAndBumpIndex.run();
+              continue;
             }
             // A single logical request may exceed walBufferSize. This is a known boundary, and
             // the request is kept intact until all of its fragments have been read.
-            if (memorySize > config.getWalBufferSize()) {
-              tryToCollectInsertNodeAndBumpIndex.run();
-            }
-            if ((memorySize > config.getWalBufferSize() && currentSearchIndexComplete.get())
-                || hasCollectedSufficientData.get()) {
+            if (!firstFile || batchMemorySize > config.getWalBufferSize()) {
               break COLLECT_FILE_LOOP;
             }
           }
         } catch (Exception e) {
-          brokenFileId = WALFileUtils.parseVersionId(filesToSearch[currentFileIndex].getName());
-          logger.error(
-              StorageEngineMessages
-                  .STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079,
-              filesToSearch[currentFileIndex],
-              e);
+          brokenFileId = currentFileVersion;
+          if (pendingNodes.isEmpty()) {
+            logger.error(
+                StorageEngineMessages
+                    .STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079,
+                file,
+                e);
+          } else {
+            // Known limitation: a skipped file may contain middle fragments. Keep the readable
+            // fragments so a later end marker can still advance replication for this peer.
+            logger.error(
+                StorageEngineMessages
+                    .LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230,
+                file,
+                pendingSearchIndex,
+                e);
+          }
         }
-        if (currentFileIndex + 1 < filesToSearch.length) {
-          resumeFileVersion =
-              WALFileUtils.parseVersionId(filesToSearch[currentFileIndex + 1].getName());
-          resumeEntryIndex = 0;
-          resumeLogicalPosition = 0;
-        }
-        notFirstFile.set(true);
+        firstFile = false;
       }
 
-      // update file index and version id
       if (currentFileIndex >= filesToSearch.length - 1) {
         needUpdatingFilesToSearch = true;
         resumeFileVersion =
@@ -1008,21 +916,73 @@ public class WALNode implements IWALNode {
         resumeLogicalPosition = 0;
       }
 
-      pendingNodes = tmpNodes.get();
-      pendingSearchIndexComplete = currentSearchIndexComplete.get();
-      pendingSearchIndex = pendingNodes.isEmpty() ? -1 : nextSearchIndex;
-      pendingMemorySize = currentSearchIndexMemorySize.get();
-      pendingEntryLocalSeq = currentEntryLocalSeq.get();
-      pendingEntryPhysicalTime = currentEntryPhysicalTime.get();
-      pendingEntryNodeId = currentEntryNodeId.get();
-      pendingEntryContainsUserData = currentEntryContainsUserData.get();
-
       // update iterator
       if (!insertNodes.isEmpty()) {
         itr = insertNodes.listIterator();
         return true;
       }
       return false;
+    }
+
+    private void appendFragment(WALByteBufReader reader, WALEntryType type, ByteBuffer entry)
+        throws IOException {
+      if (type == WALEntryType.OBJECT_FILE_NODE) {
+        // Object WAL entries reference the file. Serialization reads the content back.
+        final ObjectNode objectNode =
+            (ObjectNode)
+                WALEntry.deserialize(new DataInputStream(new ByteArrayInputStream(entry.array())))
+                    .getValue();
+        pendingNodes.add(new IoTConsensusRequest(objectNode.serialize()));
+        pendingMemorySize += objectNode.getMemorySize();
+      } else if (type == WALEntryType.LOAD_TSFILE_CONSENSUS_NODE) {
+        // Keep LOAD references until dispatch, but count the payload against the batch limit.
+        final LoadTsFileConsensusNode node =
+            (LoadTsFileConsensusNode)
+                WALEntry.deserialize(new DataInputStream(new ByteArrayInputStream(entry.array())))
+                    .getValue();
+        final LoadPieceConsensusRequest request = new LoadPieceConsensusRequest(node);
+        pendingNodes.add(request);
+        pendingMemorySize += request.getSerializedSize();
+      } else {
+        pendingNodes.add(new IoTConsensusRequest(entry));
+        pendingMemorySize += entry.remaining();
+      }
+      pendingSearchIndex = nextSearchIndex;
+      pendingTreeDelete = type == WALEntryType.DELETE_DATA_NODE;
+      pendingEntryLocalSeq = reader.getCurrentEntryLocalSeq();
+      pendingEntryPhysicalTime = reader.getCurrentEntryPhysicalTime();
+      pendingEntryNodeId = reader.getCurrentEntryNodeId();
+      pendingEntryContainsUserData |= containsUserData(type);
+    }
+
+    /** Transfer the complete group to this batch and return its size in bytes. */
+    private long collectPendingRequest() {
+      final IndexedConsensusRequest request =
+          pendingEntryLocalSeq >= 0
+              ? new IndexedConsensusRequest(pendingSearchIndex, pendingEntryLocalSeq, pendingNodes)
+              : new IndexedConsensusRequest(pendingSearchIndex, pendingNodes);
+      request
+          .setContainsUserData(pendingEntryContainsUserData)
+          .setPhysicalTime(pendingEntryPhysicalTime)
+          .setNodeId((int) pendingEntryNodeId);
+      insertNodes.add(request);
+      final long size = pendingMemorySize;
+      nextSearchIndex = pendingSearchIndex + 1;
+      pendingNodes = new ArrayList<>();
+      resetPendingState();
+      return size;
+    }
+
+    private void discardPendingRequest() {
+      pendingNodes.clear();
+      resetPendingState();
+    }
+
+    private void resetPendingState() {
+      pendingTreeDelete = false;
+      pendingSearchIndex = -1;
+      pendingMemorySize = 0;
+      pendingEntryContainsUserData = false;
     }
 
     private boolean containsUserData(WALEntryType type) {
@@ -1034,7 +994,7 @@ public class WALNode implements IWALNode {
 
     @Override
     public IndexedConsensusRequest next() {
-      if (itr == null && !hasNext()) {
+      if (!hasNext()) {
         throw new NoSuchElementException();
       }
 
@@ -1085,6 +1045,11 @@ public class WALNode implements IWALNode {
 
     @Override
     public void skipTo(long targetIndex) {
+      // LogDispatcher seeks at every batch boundary. Once the batch is exhausted, the cursor
+      // and any pending fragments already point at the next sequential request.
+      if (targetIndex == nextSearchIndex && (itr == null || !itr.hasNext())) {
+        return;
+      }
       if (targetIndex < nextSearchIndex) {
         logger.warn(
             StorageEngineMessages

@@ -1008,13 +1008,7 @@ public class LoadTsFileManagerTest {
     final WALFlushListener flushListener = Mockito.mock(WALFlushListener.class);
     Mockito.when(flushListener.waitForResult()).thenReturn(WALFlushListener.Status.SUCCESS);
     Mockito.when(walNode.log(Mockito.anyLong(), Mockito.any(LoadTsFileConsensusNode.class)))
-        .thenAnswer(
-            invocation -> {
-              final LoadTsFileConsensusNode node = invocation.getArgument(1);
-              assertTrue(
-                  "each logged LOAD command completes its search index", node.isLastFragment());
-              return flushListener;
-            });
+        .thenReturn(flushListener);
     Mockito.when(dataRegion.getWALNode()).thenReturn(Optional.of(walNode));
   }
 

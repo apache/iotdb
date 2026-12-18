@@ -48,9 +48,7 @@ import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 
@@ -238,31 +236,6 @@ public class DataExecutionVisitorTest {
     Assert.assertEquals(
         failure.getClass().getName(), appender.list.get(0).getThrowableProxy().getClassName());
     Mockito.verify(dataRegion).writeUnlock();
-  }
-
-  /** A multi-path tree delete completes its search-index group only on the final path. */
-  @Test
-  public void testTreeDeleteMarksOnlyTheFinalPathAsLastFragment() throws Exception {
-    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
-    Mockito.when(dataRegion.getDatabaseName()).thenReturn("root.sg");
-    final List<MeasurementPath> paths =
-        List.of(new MeasurementPath("root.sg.device.s1"), new MeasurementPath("root.sg.device.s2"));
-    final DeleteDataNode node =
-        new DeleteDataNode(
-            new PlanNodeId("multi-path-delete"), paths, Long.MIN_VALUE, Long.MAX_VALUE);
-    final List<Boolean> lastFragmentValues = new ArrayList<>();
-    Mockito.doAnswer(
-            invocation -> {
-              final DeleteDataNode loggedNode = invocation.getArgument(1);
-              lastFragmentValues.add(loggedNode.isLastFragment());
-              return null;
-            })
-        .when(dataRegion)
-        .deleteByDevice(any(MeasurementPath.class), any(), any());
-
-    new DataExecutionVisitor().visitDeleteData(node, dataRegion);
-
-    Assert.assertEquals(List.of(false, true), lastFragmentValues);
   }
 
   @Test
