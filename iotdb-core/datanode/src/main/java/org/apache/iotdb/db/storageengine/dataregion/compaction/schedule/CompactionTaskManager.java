@@ -265,15 +265,20 @@ public class CompactionTaskManager implements IService {
    */
   public synchronized boolean addTaskToWaitingQueue(AbstractCompactionTask compactionTask)
       throws InterruptedException {
-    if (init
-        && !candidateCompactionTaskQueue.contains(compactionTask)
-        && !isTaskRunning(compactionTask)
-        && compactionTask.setSourceFilesToCompactionCandidate()
-        && compactionTask.getCompactionConfigVersion() >= getCurrentCompactionConfigVersion()) {
-      candidateCompactionTaskQueue.put(compactionTask);
-      return true;
+    if (!init
+        || candidateCompactionTaskQueue.contains(compactionTask)
+        || isTaskRunning(compactionTask)
+        || compactionTask.getCompactionConfigVersion() < getCurrentCompactionConfigVersion()
+        || !compactionTask.setSourceFilesToCompactionCandidate()) {
+      return false;
     }
-    return false;
+    try {
+      candidateCompactionTaskQueue.put(compactionTask);
+    } catch (InterruptedException | RuntimeException e) {
+      compactionTask.resetCompactionCandidateStatusForAllSourceFiles();
+      throw e;
+    }
+    return true;
   }
 
   private boolean isTaskRunning(AbstractCompactionTask task) {
