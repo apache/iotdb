@@ -207,7 +207,6 @@ import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLHandshakeException;
 
-import java.net.SocketException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -856,17 +855,11 @@ public class ConfigNodeClient extends AbstractConfigNodeClient<ConfigNodeClient>
     if (!(transport instanceof TimeoutChangeableTransport socketTransport)) {
       return client.getLatestRegionRouteMap();
     }
-    final int previousTimeout;
-    try {
-      previousTimeout = socketTransport.getTimeOut();
-    } catch (SocketException e) {
-      throw new TTransportException(e);
-    }
     socketTransport.setTimeout(timeoutMs);
     try {
       return client.getLatestRegionRouteMap();
     } finally {
-      socketTransport.setTimeout(previousTimeout);
+      socketTransport.setTimeout(property.getConnectionTimeoutMs());
     }
   }
 

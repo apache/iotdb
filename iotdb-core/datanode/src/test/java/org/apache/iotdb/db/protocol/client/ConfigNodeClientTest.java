@@ -28,6 +28,8 @@ import org.apache.iotdb.confignode.rpc.thrift.TDataPartitionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDataPartitionTableResp;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionRouteMapResp;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.TimeoutChangeableTSnappyFramedTransport;
+import org.apache.iotdb.rpc.TimeoutChangeableTransport;
 
 import org.apache.thrift.TException;
 import org.apache.thrift.transport.TTransportException;
@@ -44,6 +46,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -227,6 +231,43 @@ public class ConfigNodeClientTest {
     verify(service, times(2)).getLatestRegionRouteMap();
   }
 
+  @Test
+  public void testRetryRestoresConfiguredSocketTimeout() throws Exception {
+    IConfigNodeRPCService.Iface service = mock(IConfigNodeRPCService.Iface.class);
+    TTransportException transportFailure =
+        new TTransportException(TTransportException.TIMED_OUT, "socket timeout");
+    TRegionRouteMapResp successResponse =
+        new TRegionRouteMapResp()
+            .setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+    when(service.getLatestRegionRouteMap()).thenThrow(transportFailure).thenReturn(successResponse);
+    AtomicInteger connections = new AtomicInteger();
+    AtomicLong nanos = new AtomicLong();
+    ThriftClientProperty property =
+        new ThriftClientProperty.Builder().setConnectionTimeoutMs(60_000).build();
+    ConfigNodeClient client =
+        newClient(service, connections, 2, nanosToWait -> nanos.addAndGet(nanosToWait), property);
+    AtomicInteger socketTimeout = new AtomicInteger(property.getConnectionTimeoutMs());
+    TimeoutChangeableTSnappyFramedTransport transport =
+        mock(TimeoutChangeableTSnappyFramedTransport.class);
+    when(transport.getTimeOut()).thenAnswer(invocation -> socketTimeout.get());
+    doAnswer(
+            invocation -> {
+              socketTimeout.set((Integer) invocation.getArgument(0));
+              return null;
+            })
+        .when(transport)
+        .setTimeout(anyInt());
+    Field transportField = AbstractConfigNodeClient.class.getDeclaredField("transport");
+    transportField.setAccessible(true);
+    transportField.set(client, transport);
+
+    assertSame(successResponse, client.getLatestRegionRouteMap(nanos::get));
+
+    assertEquals(property.getConnectionTimeoutMs(), socketTimeout.get());
+    assertEquals(2, connections.get());
+    verify(service, times(2)).getLatestRegionRouteMap();
+  }
+
   private ConfigNodeClient newClient(
       IConfigNodeRPCService.Iface service, AtomicInteger connections, int allowedConnections)
       throws Exception {
@@ -239,11 +280,24 @@ public class ConfigNodeClientTest {
       int allowedConnections,
       LongConsumer routeWait)
       throws Exception {
+    return newClient(
+        service,
+        connections,
+        allowedConnections,
+        routeWait,
+        new ThriftClientProperty.Builder().build());
+  }
+
+  private ConfigNodeClient newClient(
+      IConfigNodeRPCService.Iface service,
+      AtomicInteger connections,
+      int allowedConnections,
+      LongConsumer routeWait,
+      ThriftClientProperty property)
+      throws Exception {
     ConfigNodeClient client =
         new ConfigNodeClient(
-            Collections.singletonList(new TEndPoint("127.0.0.1", 10710)),
-            new ThriftClientProperty.Builder().build(),
-            null) {
+            Collections.singletonList(new TEndPoint("127.0.0.1", 10710)), property, null) {
           @Override
           public void syncLatestConfigNodeList() {
             // Keep the test candidates independent of the process-wide ConfigNodeInfo.
@@ -260,6 +314,9 @@ public class ConfigNodeClientTest {
           @Override
           public void connect(TEndPoint endpoint, int timeoutMs) {
             assertTrue("Unexpected reconnect", connections.incrementAndGet() <= allowedConnections);
+            if (transport instanceof TimeoutChangeableTransport socketTransport) {
+              socketTransport.setTimeout(timeoutMs);
+            }
           }
         };
     Field field = AbstractConfigNodeClient.class.getDeclaredField("client");
