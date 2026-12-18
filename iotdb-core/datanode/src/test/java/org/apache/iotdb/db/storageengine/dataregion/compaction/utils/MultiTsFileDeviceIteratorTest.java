@@ -31,6 +31,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.Compacti
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
@@ -145,7 +146,12 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
       }
     }
     new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0)
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO)
         .start();
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);
     try (TsFileSequenceReader reader =
@@ -493,7 +499,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadChunkCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -648,7 +654,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadChunkCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -798,7 +804,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -948,7 +954,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -1108,7 +1114,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new FastCompactionPerformer(false),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -1258,7 +1264,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new FastCompactionPerformer(false),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);

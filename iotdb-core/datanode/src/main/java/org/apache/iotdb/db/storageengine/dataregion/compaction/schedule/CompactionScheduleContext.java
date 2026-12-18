@@ -28,6 +28,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.IUnseqCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.SettleCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDeviceTimeIndex;
 import org.apache.iotdb.db.utils.EncryptDBUtils;
@@ -49,6 +50,8 @@ public class CompactionScheduleContext {
   private int submitCrossSpaceCompactionTaskNum = 0;
   private int submitInsertionCrossSpaceCompactionTaskNum = 0;
   private int submitSettleCompactionTaskNum = 0;
+
+  protected int selectedTaskCount;
 
   // region info
   private int fullyDirtyFileNum = 0;
@@ -138,6 +141,19 @@ public class CompactionScheduleContext {
         break;
     }
   }
+
+  /** Hook called before compaction selection for one time partition begins. */
+  public void beginPartitionCompactionSelection(TsFileManager tsFileManager, long timePartition) {
+    selectedTaskCount = 0;
+  }
+
+  /** Hook that records selector-produced candidates before queue submission. */
+  public void recordSelectedCompactionTaskCount(int count) {
+    selectedTaskCount += count;
+  }
+
+  /** Hook called after all regular compaction selectors have completed for one time partition. */
+  public void finishPartitionCompactionSelection(TsFileManager tsFileManager, long timePartition) {}
 
   public void updateTTLInfo(AbstractCompactionTask task) {
     switch (task.getCompactionTaskType()) {

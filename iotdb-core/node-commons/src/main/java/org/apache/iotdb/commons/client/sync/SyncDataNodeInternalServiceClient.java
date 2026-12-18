@@ -19,7 +19,9 @@
 
 package org.apache.iotdb.commons.client.sync;
 
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.ClientManager;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.factory.ThriftClientFactory;
@@ -28,12 +30,15 @@ import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.mpp.rpc.thrift.IDataNodeRPCService;
+import org.apache.iotdb.mpp.rpc.thrift.TPinQueryReadReq;
+import org.apache.iotdb.mpp.rpc.thrift.TUnpinQueryReadReq;
 import org.apache.iotdb.rpc.DeepCopyRpcTransportFactory;
 import org.apache.iotdb.rpc.TConfigurationConst;
 import org.apache.iotdb.rpc.TimeoutChangeableTransport;
 
 import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
+import org.apache.thrift.TException;
 import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransportException;
 
@@ -87,6 +92,47 @@ public class SyncDataNodeInternalServiceClient extends IDataNodeRPCService.Clien
   public void setTimeout(int timeout) {
     // the same transport is used in both input and output
     ((TimeoutChangeableTransport) (getInputProtocol().getTransport())).setTimeout(timeout);
+  }
+
+  public TSStatus pinQueryRead(TConsensusGroupId regionId, String pinId, long waitMs, long ttlMs)
+      throws TException {
+    int previousTimeout;
+    try {
+      previousTimeout = getTimeout();
+    } catch (SocketException e) {
+      throw new TException(e);
+    }
+    try {
+      setTimeout(rpcTimeoutForWait(waitMs));
+      return pinQueryRead(
+              new TPinQueryReadReq()
+                  .setRegionId(regionId)
+                  .setPinId(pinId)
+                  .setWaitMs(waitMs)
+                  .setTtlMs(ttlMs))
+          .getStatus();
+    } finally {
+      setTimeout(previousTimeout);
+    }
+  }
+
+  public static final long RENEW_QUERY_READ_PIN = -1L;
+
+  public TSStatus renewQueryRead(TConsensusGroupId regionId, String pinId, long ttlMs)
+      throws TException {
+    return pinQueryRead(regionId, pinId, RENEW_QUERY_READ_PIN, ttlMs);
+  }
+
+  public TSStatus unpinQueryRead(TConsensusGroupId regionId, String pinId) throws TException {
+    return unpinQueryRead(new TUnpinQueryReadReq().setRegionId(regionId).setPinId(pinId))
+        .getStatus();
+  }
+
+  private int rpcTimeoutForWait(long waitMs) {
+    if (waitMs >= Integer.MAX_VALUE - 1_000L) {
+      return Integer.MAX_VALUE;
+    }
+    return (int) Math.max(1_000, Math.max(0, waitMs) + 1_000);
   }
 
   @TestOnly

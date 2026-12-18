@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.confignode.manager.subscription;
 
+import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.AlterTopicPlan;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.CreateTopicPlan;
@@ -32,6 +33,7 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -42,6 +44,27 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 public class SubscriptionCoordinatorTest {
+
+  @Test
+  public void testDisabledSubscriptionDoesNotInitializeMetaSyncers() throws Exception {
+    Assert.assertFalse(SubscriptionConfig.getInstance().getSubscriptionEnabled());
+
+    final SubscriptionCoordinator coordinator =
+        new SubscriptionCoordinator(Mockito.mock(ConfigManager.class), new SubscriptionInfo());
+
+    coordinator.startSubscriptionMetaSync();
+    coordinator.stopSubscriptionMetaSync();
+
+    Assert.assertNull(getFieldValue(coordinator, "subscriptionMetaSyncer"));
+    Assert.assertNull(getFieldValue(coordinator, "subscriptionOwnerLeaseSyncer"));
+  }
+
+  private static Object getFieldValue(final Object target, final String fieldName)
+      throws ReflectiveOperationException {
+    final Field field = target.getClass().getDeclaredField(fieldName);
+    field.setAccessible(true);
+    return field.get(target);
+  }
 
   @Test
   public void testTopicAlterationLockSerializesOnlyTheSameTopic() throws Exception {

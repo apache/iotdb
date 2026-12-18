@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.tsfile;
 
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModFileManagement;
 import org.apache.iotdb.db.storageengine.dataregion.modification.PartitionLevelModFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
@@ -38,7 +39,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -59,7 +60,9 @@ public class TsFileManager {
   private final TreeMap<Long, ModFileManagement> modFileManagementMap = new TreeMap<>();
 
   private volatile boolean allowCompaction = true;
-  private final AtomicLong currentCompactionTaskSerialId = new AtomicLong(0);
+
+  // Per-DataRegion enqueue sequence used for fair cross-Region compaction scheduling.
+  private final AtomicInteger currentCompactionTaskSerialId = new AtomicInteger(0);
 
   public TsFileManager(String databaseName, String dataRegionId, String dataRegionSysDir) {
     this.databaseName = databaseName;
@@ -497,10 +500,6 @@ public class TsFileManager {
     this.dataRegionId = dataRegionId;
   }
 
-  public long getNextCompactionTaskId() {
-    return currentCompactionTaskSerialId.getAndIncrement();
-  }
-
   public boolean hasNextTimePartition(long timePartition, boolean sequence) {
     try {
       return sequence
@@ -531,6 +530,12 @@ public class TsFileManager {
     } finally {
       readUnlock();
     }
+  }
+
+  public CompactionTaskSerialID getNextCompactionTaskId() {
+    return new CompactionTaskSerialID(
+        CompactionTaskSerialID.nextGlobalSerialId(),
+        currentCompactionTaskSerialId.getAndIncrement());
   }
 
   public long getMaxFileTimestampOfUnSequenceFile() {

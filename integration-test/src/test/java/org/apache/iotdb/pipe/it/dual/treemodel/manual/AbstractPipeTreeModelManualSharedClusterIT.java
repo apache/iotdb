@@ -144,11 +144,7 @@ public abstract class AbstractPipeTreeModelManualSharedClusterIT
   private static void deleteTreeDatabases(final BaseEnv env) throws SQLException {
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
-      final List<String> databases = TestUtils.showUserDatabasesWithRetry(statement, false);
-      for (final String database : databases) {
-        TestUtils.deleteDatabaseWithRetry(statement, database);
-      }
-      TestUtils.waitForDatabasesAbsent(statement, databases);
+      TestUtils.cleanUserDatabases(statement, false);
     }
   }
 

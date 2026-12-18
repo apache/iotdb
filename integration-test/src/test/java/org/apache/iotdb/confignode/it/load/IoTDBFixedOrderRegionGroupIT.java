@@ -109,6 +109,13 @@ public class IoTDBFixedOrderRegionGroupIT {
         statement.execute("CREATE TIMESERIES " + DATABASE + ".d0.s INT64");
         insert(statement, DATABASE + ".d0", 1);
         awaitBothLeaders(client, nodes, nodes.get(0));
+
+        // An initial Ratis leader transfer can succeed after its RPC times out. The leader
+        // checks cannot tell whether RouteBalancer's 20-second failure backoff is still active.
+        // Allow 5 extra seconds before making the primary read-only.
+        TimeUnit.SECONDS.sleep(25);
+        awaitBothLeaders(client, nodes, nodes.get(0));
+
         statement.execute("SET SYSTEM TO READONLY ON LOCAL");
         awaitBothLeaders(client, nodes, nodes.get(1));
         statement.execute("SET SYSTEM TO RUNNING ON LOCAL");

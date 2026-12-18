@@ -37,7 +37,6 @@ import org.junit.rules.ExternalResource;
 
 import java.sql.Connection;
 import java.sql.Statement;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.Assert.assertEquals;
@@ -141,11 +140,7 @@ public abstract class AbstractPipeTreeModelSharedClusterIT extends AbstractPipeD
   private static void deleteTreeDatabases(final BaseEnv env) throws Exception {
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
-      final List<String> databases = TestUtils.showUserDatabasesWithRetry(statement, false);
-      for (final String database : databases) {
-        TestUtils.deleteDatabaseWithRetry(statement, database);
-      }
-      TestUtils.waitForDatabasesAbsent(statement, databases);
+      TestUtils.cleanUserDatabases(statement, false);
     }
   }
 }

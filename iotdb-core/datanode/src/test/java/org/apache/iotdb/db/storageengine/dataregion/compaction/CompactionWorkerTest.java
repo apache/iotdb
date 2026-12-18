@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.compaction;
 
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
@@ -92,7 +93,7 @@ public class CompactionWorkerTest {
             unsequenceFiles,
             null,
             1024L * 1024L * 1024L * 50L,
-            0);
+            CompactionTaskSerialID.ZERO);
     CrossSpaceCompactionTask taskMock = Mockito.spy(task);
     Mockito.doReturn(true).when(taskMock).start();
     CountDownLatch statusResetLatch = new CountDownLatch(1);
@@ -161,7 +162,13 @@ public class CompactionWorkerTest {
       tsFileManager.addAll(unsequenceFiles, false);
       CrossSpaceCompactionTask task =
           new CrossSpaceCompactionTask(
-              0L, tsFileManager, sequenceFiles, unsequenceFiles, null, 1000, 0);
+              0L,
+              tsFileManager,
+              sequenceFiles,
+              unsequenceFiles,
+              null,
+              1000,
+              CompactionTaskSerialID.ZERO);
       CrossSpaceCompactionTask taskMock = Mockito.spy(task);
       Mockito.doReturn(true).when(taskMock).start();
       CountDownLatch statusResetLatch = new CountDownLatch(1);
@@ -229,7 +236,13 @@ public class CompactionWorkerTest {
     // fail to check valid when tsfile manager is not allowed to compaction in cross task
     CrossSpaceCompactionTask task =
         new CrossSpaceCompactionTask(
-            0L, tsFileManager, sequenceFiles, unsequenceFiles, null, 1000, 0);
+            0L,
+            tsFileManager,
+            sequenceFiles,
+            unsequenceFiles,
+            null,
+            1000,
+            CompactionTaskSerialID.ZERO);
     CrossSpaceCompactionTask taskMock = Mockito.spy(task);
     CountDownLatch statusResetLatch = new CountDownLatch(1);
     Mockito.doAnswer(
@@ -281,7 +294,8 @@ public class CompactionWorkerTest {
 
     // fail to check valid when tsfile manager is not allowed to compaction in inner task
     InnerSpaceCompactionTask innerTask =
-        new InnerSpaceCompactionTask(0L, tsFileManager, sequenceFiles, true, null, 0L);
+        new InnerSpaceCompactionTask(
+            0L, tsFileManager, sequenceFiles, true, null, CompactionTaskSerialID.ZERO);
     InnerSpaceCompactionTask innerTaskMock = Mockito.spy(innerTask);
     CountDownLatch statusResetLatch = new CountDownLatch(1);
     Mockito.doAnswer(

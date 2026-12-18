@@ -27,6 +27,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.event.common.deletion.PipeDeleteDataNodeEvent;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeInsertNodeTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeRemainingEventAndTimeOperator;
@@ -232,9 +233,9 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
           event.decreaseReferenceCount(PipeRealtimeDataRegionHybridSource.class.getName(), false);
           break;
         }
-        // USING_BOTH indicates that there are discarded events previously. In this case, we need
-        // to delay the progress report to the TsFile event, to avoid losing data.
-        event.skipReportOnCommit();
+        // A later tablet, including any parsed output, must wait for the missing TsFile data.
+        ((PipeInsertNodeTabletInsertionEvent) event.getEvent())
+            .skipReportOnCommitAndGeneratedEvents();
         pendingQueue.offer(event);
         break;
       case EMPTY:

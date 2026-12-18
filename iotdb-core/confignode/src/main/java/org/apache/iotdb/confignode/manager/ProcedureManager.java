@@ -2487,8 +2487,11 @@ public class ProcedureManager {
   }
 
   public TSStatus topicMetaSync() {
+    return topicMetaSync(new TopicMetaSyncProcedure());
+  }
+
+  public TSStatus topicMetaSync(final TopicMetaSyncProcedure procedure) {
     try {
-      TopicMetaSyncProcedure procedure = new TopicMetaSyncProcedure();
       executor.submitProcedure(procedure);
       TSStatus status = waitingProcedureFinished(procedure);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
@@ -2538,8 +2541,11 @@ public class ProcedureManager {
   }
 
   public TSStatus consumerGroupMetaSync() {
+    return consumerGroupMetaSync(new ConsumerGroupMetaSyncProcedure());
+  }
+
+  public TSStatus consumerGroupMetaSync(final ConsumerGroupMetaSyncProcedure procedure) {
     try {
-      ConsumerGroupMetaSyncProcedure procedure = new ConsumerGroupMetaSyncProcedure();
       executor.submitProcedure(procedure);
       TSStatus status = waitingProcedureFinished(procedure);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
@@ -2555,8 +2561,11 @@ public class ProcedureManager {
   }
 
   public TSStatus commitProgressSync() {
+    return commitProgressSync(new CommitProgressSyncProcedure());
+  }
+
+  public TSStatus commitProgressSync(final CommitProgressSyncProcedure procedure) {
     try {
-      CommitProgressSyncProcedure procedure = new CommitProgressSyncProcedure();
       executor.submitProcedure(procedure);
       TSStatus status = waitingProcedureFinished(procedure);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {

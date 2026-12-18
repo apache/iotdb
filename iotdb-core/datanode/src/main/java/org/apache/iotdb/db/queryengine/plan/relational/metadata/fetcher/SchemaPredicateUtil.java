@@ -56,6 +56,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public class SchemaPredicateUtil {
@@ -102,6 +103,109 @@ public class SchemaPredicateUtil {
           TableDeviceSchemaFetcher.convertTagValuesToDeviceID(table.getTableName(), values));
     }
     return devices;
+  }
+
+  // Reuse the common bindings for all disjunctions in a conjunction. The residual filter
+  // still checks every outer predicate, including constraints that cannot supply a TAG.
+  static final class ExactTagTuple {
+    private final String tableName;
+    private final Map<String, Integer> tagOrdinals = new HashMap<>();
+    private final Function<String, Integer> lookupOrdinal;
+    private final String[] commonValues;
+    private final boolean[] commonBound;
+    private final String[] values;
+    private final boolean[] bound;
+
+    ExactTagTuple(TsTable table, List<Expression> predicates) {
+      tableName = table.getTableName();
+      lookupOrdinal = table::getTagColumnOrdinal;
+      values = new String[table.getTagNum()];
+      // A bound SQL NULL is distinct from a TAG missing from this arm.
+      bound = new boolean[values.length];
+      for (Expression predicate : predicates) {
+        bind(predicate);
+      }
+      commonValues = values.clone();
+      commonBound = bound.clone();
+    }
+
+    Set<IDeviceID> getDeviceIds(LogicalExpression disjunction) {
+      // Validate first so even a late fuzzy arm can fall back without allocating device IDs.
+      if (values.length == 0
+          || disjunction.getOperator() != LogicalExpression.Operator.OR
+          || !collect(disjunction, null)) {
+        return Collections.emptySet();
+      }
+      Set<IDeviceID> devices = new LinkedHashSet<>();
+      collect(disjunction, devices);
+      return devices;
+    }
+
+    private boolean collect(Expression arm, Set<IDeviceID> devices) {
+      if (arm instanceof LogicalExpression logical
+          && logical.getOperator() == LogicalExpression.Operator.OR) {
+        for (int i = 0; i < logical.getTerms().size(); i++) {
+          if (!collect(logical.getTerms().get(i), devices)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      System.arraycopy(commonValues, 0, values, 0, values.length);
+      System.arraycopy(commonBound, 0, bound, 0, bound.length);
+      if (!bind(arm)) {
+        return false;
+      }
+      if (devices != null) {
+        devices.add(TableDeviceSchemaFetcher.convertTagValuesToDeviceID(tableName, values));
+        return true;
+      }
+      for (boolean present : bound) {
+        if (!present) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private boolean bind(Expression expression) {
+      if (expression instanceof LogicalExpression logical
+          && logical.getOperator() == LogicalExpression.Operator.AND) {
+        for (int i = 0; i < logical.getTerms().size(); i++) {
+          if (!bind(logical.getTerms().get(i))) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (expression instanceof IsNullPredicate isNull) {
+        return bindTag(isNull.getValue(), null);
+      }
+      if (!(expression instanceof ComparisonExpression equality)
+          || equality.getOperator() != ComparisonExpression.Operator.EQUAL) {
+        return false;
+      }
+      if (equality.getRight() instanceof StringLiteral literal) {
+        return bindTag(equality.getLeft(), literal.getValue());
+      }
+      return equality.getLeft() instanceof StringLiteral literal
+          && bindTag(equality.getRight(), literal.getValue());
+    }
+
+    private boolean bindTag(Expression column, String value) {
+      if (!(column instanceof SymbolReference symbol)) {
+        return false;
+      }
+      int index = tagOrdinals.computeIfAbsent(symbol.getName(), lookupOrdinal);
+      if (index < 0
+          || index >= bound.length
+          || (bound[index] && !Objects.equals(values[index], value))) {
+        return false;
+      }
+      bound[index] = true;
+      values[index] = value;
+      return true;
+    }
   }
 
   // The schema filter visitor assumes simple string predicates. Keep computed expressions and

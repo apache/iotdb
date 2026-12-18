@@ -209,6 +209,37 @@ public class SyncDataNodeClientPool {
         .setMessage(ConfigNodeMessages.ALL_RETRY_FAILED_DUE_TO + lastException.getMessage());
   }
 
+  public Object sendSyncRequestToDataNodeWithRetry(
+      TEndPoint endPoint, Object req, CnToDnSyncRequestTypeExtension requestType) {
+    return sendExtensionSyncRequest(endPoint, req, requestType, DEFAULT_RETRY_NUM);
+  }
+
+  public Object sendSyncRequestToDataNodeWithGivenRetry(
+      TEndPoint endPoint, Object req, CnToDnSyncRequestTypeExtension requestType, int retryNum) {
+    return sendExtensionSyncRequest(endPoint, req, requestType, retryNum);
+  }
+
+  private Object sendExtensionSyncRequest(
+      TEndPoint endPoint, Object req, CnToDnSyncRequestTypeExtension requestType, int retryNum) {
+    Objects.requireNonNull(requestType);
+    Throwable lastException = new TException();
+    for (int retry = 0; retry < retryNum; retry++) {
+      try (SyncDataNodeInternalServiceClient client = clientManager.borrowClient(endPoint)) {
+        return requestType.execute(client, req);
+      } catch (Exception e) {
+        lastException = e;
+        if (retry != retryNum - 1) {
+          LOGGER.warn(
+              ConfigNodeMessages.FAILED_ON_DATANODE_RETRYING, requestType, endPoint, retry + 1);
+          doRetryWait(retry);
+        }
+      }
+    }
+    LOGGER.error(ConfigNodeMessages.FAILED_ON_DATANODE, requestType, endPoint, lastException);
+    return new TSStatus(TSStatusCode.INTERNAL_REQUEST_RETRY_ERROR.getStatusCode())
+        .setMessage(ConfigNodeMessages.ALL_RETRY_FAILED_DUE_TO + lastException.getMessage());
+  }
+
   private Object executeSyncRequest(
       CnToDnSyncRequestType requestType, SyncDataNodeInternalServiceClient client, Object req)
       throws Exception {

@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterN
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNotNullPredicate;
@@ -51,10 +52,12 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSetResult;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.ExpressionSymbolInliner;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlanTester;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.FetchDevice;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.ITableCache;
 
@@ -62,10 +65,13 @@ import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Binary;
+import org.junit.AfterClass;
 import org.junit.Assert;
+import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -79,6 +85,19 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.PlanNodeSe
 public class SchemaPredicateUtilTest {
 
   private static final String[] PREFIX = new String[] {"root", "db", "table"};
+
+  private static int previousDataNodeId;
+
+  @BeforeClass
+  public static void setUpDataNodeId() {
+    previousDataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
+    IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
+  }
+
+  @AfterClass
+  public static void restoreDataNodeId() {
+    IoTDBDescriptor.getInstance().getConfig().setDataNodeId(previousDataNodeId);
+  }
 
   @Test
   public void testCompactExpandedNonLeadingInAndOr() {
@@ -127,15 +146,6 @@ public class SchemaPredicateUtilTest {
 
   @Test
   public void testTupleInReachesDeviceLookupWithoutExpansion() {
-    int previousId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
-    try {
-      assertTupleDeviceLookup();
-    } finally {
-      IoTDBDescriptor.getInstance().getConfig().setDataNodeId(previousId);
-    }
-  }
-
-  private static void assertTupleDeviceLookup() {
     List<Expression> pushed = new ArrayList<>();
     PlanTester tester =
         new PlanTester(
@@ -151,6 +161,26 @@ public class SchemaPredicateUtilTest {
                 return super.indexScan(name, List.of(), attributes, context, planNodeId);
               }
             });
+    SqlParser parser = new SqlParser();
+    // Only a positive conjunct on every TAG can restrict the device lookup.
+    for (String predicate :
+        List.of(
+            "(tag1,tag2) IN (('a','b'))",
+            "(tag1,tag2,tag1) IN (('a','b','a'))",
+            "(tag1,tag2,attr1) IN (('a','b','c'))",
+            "(tag1,tag2,tag3) NOT IN (('a','b','c'))",
+            "(tag1,tag2,tag3) IN (('a','b','c')) OR s1 > 1")) {
+      PlanNode plan =
+          tester.createPlan("select s1 from testdb.table1 where " + predicate).getRootNode();
+      Assert.assertTrue(predicate, pushed.isEmpty());
+      FilterNode filter = searchFrom(plan).whereIsInstanceOfAny(FilterNode.class).findOnlyElement();
+      Assert.assertEquals(
+          predicate,
+          parser.createExpression(predicate, ZoneId.systemDefault()),
+          ExpressionSymbolInliner.inlineSymbols(
+              symbol -> new Identifier(symbol.getName()), filter.getPredicate()));
+    }
+
     String query = "select s1 from testdb.table1 t where (t.tag3, t.tag1, t.tag2) in ";
     String first = "('c','a','b')";
     PlanNode root = tester.createPlan(query + "(" + first + ")").getRootNode();
@@ -224,9 +254,7 @@ public class SchemaPredicateUtilTest {
     MPPQueryContext context = new MPPQueryContext(new QueryId(database));
     tables.preUpdateTable(database, table, null);
     tables.commitUpdateTable(database, table.getTableName(), null, null);
-    int previousId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
     try {
-      IoTDBDescriptor.getInstance().getConfig().setDataNodeId(1);
       cache.putAttributes(database, two, Map.of("city", city));
       // Reject a cached device with a missing label without fetching it again.
       List<DeviceEntry> hits = new ArrayList<>();
@@ -267,7 +295,6 @@ public class SchemaPredicateUtilTest {
       Assert.assertTrue(prepareDeviceQuery(table, filtered, database, hits) instanceof ShowDevice);
       Assert.assertTrue(hits.isEmpty());
     } finally {
-      IoTDBDescriptor.getInstance().getConfig().setDataNodeId(previousId);
       context.releaseAllMemoryReservedForFrontEnd();
       cache.invalidate(database);
       tables.invalid(database);
@@ -296,6 +323,95 @@ public class SchemaPredicateUtilTest {
   }
 
   @Test
+  public void testTupleResidualsRequiringSchemaRegion() {
+    TsTable table = createTable();
+    SymbolReference tag = new SymbolReference("meterinfoid");
+    SymbolReference other = new SymbolReference("cardno");
+    StringLiteral value = new StringLiteral("m");
+    for (Expression predicate :
+        List.of(
+            new ComparisonExpression(ComparisonExpression.Operator.IS_DISTINCT_FROM, tag, value),
+            new InPredicate(tag, new InListExpression(List.of(value, new NullLiteral()))),
+            new BetweenPredicate(tag, other, value),
+            new BetweenPredicate(tag, value, other),
+            new LikePredicate(tag, other, null))) {
+      Assert.assertFalse(
+          predicate.toString(), SchemaPredicateUtil.canFilterDevice(predicate, table, List.of()));
+    }
+  }
+
+  @Test
+  public void testIncompleteKeyAtEitherEndOfLargeDisjunction() {
+    TsTable table = createTable();
+    List<Expression> arms = new ArrayList<>();
+    for (int i = 0; i < 492; i++) {
+      arms.add(LogicalExpression.and(equal("meterinfoid", "m" + i), equal("cardno", "c" + i)));
+    }
+    Expression complete = new LogicalExpression(LogicalExpression.Operator.OR, arms);
+    FetchDevice request =
+        (FetchDevice)
+            prepareDeviceQuery(table, List.of(complete), "complete_keys", new ArrayList<>());
+    Assert.assertEquals(arms.size(), request.getPartitionKeyList().size());
+    for (int index : List.of(0, arms.size() - 1)) {
+      Expression original = arms.set(index, equal("cardno", "only"));
+      Expression predicate = new LogicalExpression(LogicalExpression.Operator.OR, arms);
+      List<DeviceEntry> hits = new ArrayList<>();
+      ShowDevice statement =
+          (ShowDevice) prepareDeviceQuery(table, List.of(predicate), "incomplete_keys", hits);
+      Assert.assertSame(predicate, statement.getTagFuzzyPredicate());
+      Assert.assertNull(statement.getPartitionKeyList());
+      Assert.assertTrue(hits.isEmpty());
+      arms.set(index, original);
+    }
+  }
+
+  @Test
+  public void testDisjunctionPreservesTagPairsAndNulls() {
+    TsTable table = createTable();
+    Expression first = LogicalExpression.and(equal("cardno", "1"), equal("meterinfoid", "a"));
+    Expression second =
+        LogicalExpression.and(
+            new ComparisonExpression(
+                ComparisonExpression.Operator.EQUAL,
+                new StringLiteral("b"),
+                new SymbolReference("meterinfoid")),
+            new IsNullPredicate(new SymbolReference("cardno")));
+    Expression or = LogicalExpression.or(first, LogicalExpression.or(second, first));
+    List<DeviceEntry> hits = new ArrayList<>();
+    FetchDevice cold = (FetchDevice) prepareDeviceQuery(table, List.of(or), "paired_tags", hits);
+    Assert.assertEquals(
+        List.of(
+            convertTagValuesToDeviceID("table", new String[] {"a", "1"}),
+            convertTagValuesToDeviceID("table", new String[] {"b", null})),
+        cold.getPartitionKeyList());
+    Assert.assertTrue(hits.isEmpty());
+  }
+
+  @Test
+  public void testDisjunctionRequiresExactTagsInEveryArm() {
+    TsTable table = createTable();
+    table.addColumnSchema(new AttributeColumnSchema("label", TSDataType.STRING));
+    Expression valid = LogicalExpression.and(equal("cardno", "1"), equal("meterinfoid", "a"));
+    for (Expression invalid :
+        List.of(
+            equal("cardno", "1"),
+            LogicalExpression.and(valid, equal("label", "l")),
+            LogicalExpression.and(valid, equal("cardno", "2")),
+            LogicalExpression.and(valid, new IsNullPredicate(new SymbolReference("cardno"))),
+            LogicalExpression.and(valid, new IsNotNullPredicate(new SymbolReference("cardno"))),
+            LogicalExpression.and(
+                valid,
+                new ComparisonExpression(
+                    ComparisonExpression.Operator.EQUAL,
+                    new SymbolReference("cardno"),
+                    new NullLiteral())))) {
+      LogicalExpression or = LogicalExpression.or(valid, invalid);
+      Assert.assertTrue(
+          new SchemaPredicateUtil.ExactTagTuple(table, List.of(or)).getDeviceIds(or).isEmpty());
+    }
+  }
+
+  @Test
   public void testTupleInRequiresCompleteTagKeys() {
     TsTable table = createTable();
     table.addColumnSchema(new AttributeColumnSchema("label", TSDataType.STRING));
@@ -307,6 +423,7 @@ public class SchemaPredicateUtilTest {
         List.of(
             new Row(List.of(meter)),
             new Row(List.of(meter, meter)),
+            new Row(List.of(meter, new StringLiteral("cardno"))),
             new Row(List.of(meter, new SymbolReference("label"))))) {
       Assert.assertTrue(
           SchemaPredicateUtil.getTupleDeviceIds(new InPredicate(columns, list), table).isEmpty());
@@ -314,6 +431,7 @@ public class SchemaPredicateUtilTest {
     Row columns = new Row(List.of(meter, card));
     for (Expression invalid :
         List.of(
+            new StringLiteral("m"),
             new Row(List.of(new StringLiteral("m"))),
             new Row(List.of(new StringLiteral("m"), new NullLiteral())),
             new Row(List.of(meter, card)))) {

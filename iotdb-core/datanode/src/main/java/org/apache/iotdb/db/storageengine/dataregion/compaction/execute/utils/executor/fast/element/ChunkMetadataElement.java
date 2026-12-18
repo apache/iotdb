@@ -35,6 +35,8 @@ public class ChunkMetadataElement {
 
   public boolean isLastChunk;
 
+  public boolean isFullyDeletedAfterRewrite;
+
   public FileElement fileElement;
 
   public Chunk chunk;

@@ -440,6 +440,37 @@ public class SessionPoolIT {
     // session.
   }
 
+  @Test
+  public void testSetTimeZoneOnExistingSessions() throws Exception {
+    ISessionPool pool = EnvFactory.getEnv().getSessionPool(2);
+    try {
+      pool.setTimeZone("UTC");
+      String device = database + ".d1";
+      pool.executeNonQueryStatement(
+          "INSERT INTO " + device + "(time,s1) VALUES (0,1),(28800000,2)");
+      String sql = "SELECT s1 FROM " + device + " WHERE time = 1970-01-01T08:00:00";
+      assertTimestampOnBothSessions(pool, sql, TimeUnit.HOURS.toMillis(8));
+
+      pool.setTimeZone("Asia/Shanghai");
+      assertTimestampOnBothSessions(pool, sql, 0L);
+    } finally {
+      pool.close();
+    }
+  }
+
+  private void assertTimestampOnBothSessions(ISessionPool pool, String sql, long expected)
+      throws IoTDBConnectionException, StatementExecutionException {
+    // Hold the first result open so the second query must use a different session.
+    try (SessionDataSetWrapper first = pool.executeQueryStatement(sql);
+        SessionDataSetWrapper second = pool.executeQueryStatement(sql)) {
+      for (SessionDataSetWrapper result : List.of(first, second)) {
+        assertTrue(result.hasNext());
+        assertEquals(expected, result.next().getTimestamp());
+        assertFalse(result.hasNext());
+      }
+    }
+  }
+
   // Pool setters update their corresponding observable configuration values.
   @Test
   public void testSetters() {

@@ -27,6 +27,7 @@ import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
@@ -427,7 +428,7 @@ public class CrossSpaceCompactionWithFastPerformerTest {
                     mergeResource.getUnseqFiles(),
                     new FastCompactionPerformer(true),
                     0,
-                    0);
+                    CompactionTaskSerialID.ZERO);
             Assert.assertTrue(compactionTask.start());
             List<TsFileResource> targetTsfileResourceList = new ArrayList<>();
             for (TsFileResource seqResource : seqResources) {
@@ -728,7 +729,7 @@ public class CrossSpaceCompactionWithFastPerformerTest {
                     mergeResource.getUnseqFiles(),
                     new FastCompactionPerformer(true),
                     0,
-                    0);
+                    CompactionTaskSerialID.ZERO);
             Assert.assertTrue(compactionTask.start());
             List<TsFileResource> targetTsfileResourceList = new ArrayList<>();
             for (TsFileResource seqResource : seqResources.subList(1, 4)) {
@@ -1028,7 +1029,7 @@ public class CrossSpaceCompactionWithFastPerformerTest {
                     mergeResource.getUnseqFiles(),
                     new FastCompactionPerformer(true),
                     0,
-                    0);
+                    CompactionTaskSerialID.ZERO);
             Assert.assertTrue(compactionTask.start());
             List<TsFileResource> targetTsfileResourceList = new ArrayList<>();
             for (TsFileResource seqResource : seqResources.subList(1, 4)) {

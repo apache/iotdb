@@ -33,6 +33,12 @@ public interface HistogramSnapshot extends IMetric {
   /** Get the size of values in snapshot. */
   int size();
 
+  /** Whether the percentile window contains any recorded values. */
+  default boolean hasSamples() {
+    // Preserve the existing behavior for external implementations that do not expose window state.
+    return true;
+  }
+
   /** Get mean value in values. */
   double getMean();
 
