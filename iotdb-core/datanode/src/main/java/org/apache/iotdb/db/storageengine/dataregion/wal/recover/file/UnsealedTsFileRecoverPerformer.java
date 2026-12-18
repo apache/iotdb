@@ -270,6 +270,8 @@ public class UnsealedTsFileRecoverPerformer extends AbstractTsFileRecoverPerform
     // skip update info when this TsFile is not crashed
     if (hasCrashed()) {
       IMemTable recoveryMemTable = walRedoer.getRecoveryMemTable();
+      // Redo paths do not preserve insertion-time accounting, so use the final TVList contents.
+      recoveryMemTable.recalculateMemSizeFromTVLists();
       // update time map
       Map<IDeviceID, IWritableMemChunkGroup> memTableMap = recoveryMemTable.getMemTableMap();
       for (Map.Entry<IDeviceID, IWritableMemChunkGroup> deviceEntry : memTableMap.entrySet()) {
