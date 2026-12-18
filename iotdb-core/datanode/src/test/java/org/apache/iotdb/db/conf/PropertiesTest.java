@@ -43,6 +43,49 @@ import java.util.Properties;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 public class PropertiesTest {
+  /** The MQTT TsFile topic prefix is off (empty) by default and loaded trimmed. */
+  @Test
+  public void testMqttTsFileTopicPrefixConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final String originalValue = descriptor.getConfig().getMqttTsFileTopicPrefix();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals("", new IoTDBConfig().getMqttTsFileTopicPrefix());
+      Assert.assertEquals(
+          "", ConfigurationFileUtils.getConfigurationDefaultValue("mqtt_tsfile_topic_prefix"));
+
+      properties.setProperty("mqtt_tsfile_topic_prefix", " tsfile ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals("tsfile", descriptor.getConfig().getMqttTsFileTopicPrefix());
+    } finally {
+      descriptor.getConfig().setMqttTsFileTopicPrefix(originalValue);
+    }
+  }
+
+  /** The tablet conversion threshold for MQTT TsFiles is off (-1) by default and loaded. */
+  @Test
+  public void testMqttTsFileTabletConversionThresholdConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final long originalValue = descriptor.getConfig().getMqttTsFileTabletConversionThresholdBytes();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals(-1L, new IoTDBConfig().getMqttTsFileTabletConversionThresholdBytes());
+      Assert.assertEquals(
+          "-1",
+          ConfigurationFileUtils.getConfigurationDefaultValue(
+              "mqtt_tsfile_tablet_conversion_threshold_bytes"));
+
+      properties.setProperty("mqtt_tsfile_tablet_conversion_threshold_bytes", " 65536 ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals(
+          65536L, descriptor.getConfig().getMqttTsFileTabletConversionThresholdBytes());
+    } finally {
+      descriptor.getConfig().setMqttTsFileTabletConversionThresholdBytes(originalValue);
+    }
+  }
+
   /**
    * Verifies that WAL file-list caching defaults on, supports startup override, and is
    * restart-only.

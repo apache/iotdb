@@ -125,6 +125,15 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   /** The mqtt message payload formatter. */
   private String mqttPayloadFormatter = "json";
 
+  /** Topic prefix whose MQTT messages are complete TsFiles handed to active loading. Empty: off. */
+  private String mqttTsFileTopicPrefix = "";
+
+  /**
+   * Tablet conversion threshold in bytes passed with every TsFile handed over from the MQTT TsFile
+   * topic; a file at or below it is inserted as tablets. Negative: off, no attribute is passed.
+   */
+  private long mqttTsFileTabletConversionThresholdBytes = -1;
+
   /** The mqtt save data path */
   private String mqttDataPath = "data/";
 
@@ -2917,6 +2926,23 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public void setMqttHandlerPoolSize(int mqttHandlerPoolSize) {
     this.mqttHandlerPoolSize = mqttHandlerPoolSize;
+  }
+
+  public String getMqttTsFileTopicPrefix() {
+    return mqttTsFileTopicPrefix;
+  }
+
+  public void setMqttTsFileTopicPrefix(String mqttTsFileTopicPrefix) {
+    this.mqttTsFileTopicPrefix = mqttTsFileTopicPrefix == null ? "" : mqttTsFileTopicPrefix;
+  }
+
+  public long getMqttTsFileTabletConversionThresholdBytes() {
+    return mqttTsFileTabletConversionThresholdBytes;
+  }
+
+  public void setMqttTsFileTabletConversionThresholdBytes(
+      long mqttTsFileTabletConversionThresholdBytes) {
+    this.mqttTsFileTabletConversionThresholdBytes = mqttTsFileTabletConversionThresholdBytes;
   }
 
   public String getMqttPayloadFormatter() {

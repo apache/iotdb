@@ -293,6 +293,9 @@ public class IoTDBConstant {
   public static final String MQTT_PAYLOAD_FORMATTER_NAME = "mqtt_payload_formatter";
   public static final String MQTT_DATA_PATH = "mqtt_data_path";
   public static final String MQTT_MAX_MESSAGE_SIZE = "mqtt_max_message_size";
+  public static final String MQTT_TSFILE_TOPIC_PREFIX = "mqtt_tsfile_topic_prefix";
+  public static final String MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES =
+      "mqtt_tsfile_tablet_conversion_threshold_bytes";
 
   // thrift
   public static final int DEFAULT_FETCH_SIZE = 5000;

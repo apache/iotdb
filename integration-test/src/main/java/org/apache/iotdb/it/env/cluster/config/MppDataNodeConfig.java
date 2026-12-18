@@ -147,6 +147,12 @@ public class MppDataNodeConfig extends MppBaseConfig implements DataNodeConfig {
   }
 
   @Override
+  public DataNodeConfig setMqttTsFileTopicPrefix(String mqttTsFileTopicPrefix) {
+    setProperty("mqtt_tsfile_topic_prefix", String.valueOf(mqttTsFileTopicPrefix));
+    return this;
+  }
+
+  @Override
   public DataNodeConfig setMqttHandlerPoolSize(int mqttHandlerPoolSize) {
     setProperty("mqtt_handler_pool_size", String.valueOf(mqttHandlerPoolSize));
     return this;
