@@ -42,7 +42,13 @@ import org.powermock.reflect.Whitebox;
 
 import java.util.List;
 
-@PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
+@PowerMockIgnore({
+  "com.sun.org.apache.xerces.*",
+  "javax.xml.*",
+  "org.xml.*",
+  "javax.management.*",
+  "org.apache.tsfile.*"
+})
 @RunWith(PowerMockRunner.class)
 @PrepareForTest({DataRegion.class, StorageEngine.class})
 public class StorageEngineTest {

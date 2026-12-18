@@ -367,8 +367,26 @@ public class SchemaEngine {
     final ISchemaRegionParams schemaRegionParams =
         new SchemaRegionParams(database, schemaRegionId, schemaEngineStatistics);
     final ISchemaRegion schemaRegion = schemaRegionLoader.createSchemaRegion(schemaRegionParams);
-    schemaMetricManager.addSchemaRegionMetric(
-        schemaRegionId.getId(), schemaRegion.getSchemaRegionMetric());
+    try {
+      schemaMetricManager.addSchemaRegionMetric(
+          schemaRegionId.getId(), schemaRegion.getSchemaRegionMetric());
+    } catch (RuntimeException | Error e) {
+      try {
+        schemaMetricManager.removeSchemaRegionMetric(schemaRegionId.getId());
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      try {
+        schemaRegion.deleteSchemaRegion();
+      } catch (MetadataException | RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      throw e;
+    }
     return schemaRegion;
   }
 

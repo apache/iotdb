@@ -35,6 +35,7 @@ import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
 import org.apache.iotdb.db.exception.DataRegionException;
 import org.apache.iotdb.db.exception.metadata.SchemaDirCreationFailureException;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
+import org.apache.iotdb.db.schemaengine.metric.SchemaMetricManager;
 import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionParams;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionMemoryImpl;
@@ -72,8 +73,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -405,6 +408,48 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
       config.setSchemaRegionConsensusProtocolClass(originalConsensus);
       config.setSchemaDir(originalSchemaDir);
       Files.deleteIfExists(schemaDirBlocker);
+    }
+  }
+
+  @Test
+  public void failedSchemaRegionMetricRegistrationCleansUpRegion() throws Exception {
+    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalConsensus = config.getSchemaRegionConsensusProtocolClass();
+    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+    final long bufferSize = config.getSchemaRatisConsensusLogAppenderBufferSizeMax();
+    final SchemaRegionId schemaRegionId = new SchemaRegionId(9111);
+    final SchemaEngine schemaEngine = SchemaEngine.getInstance();
+    final Field metricManagerField = SchemaEngine.class.getDeclaredField("schemaMetricManager");
+    metricManagerField.setAccessible(true);
+    final SchemaMetricManager originalMetricManager =
+        (SchemaMetricManager) metricManagerField.get(schemaEngine);
+    final SchemaMetricManager failingMetricManager = spy(originalMetricManager);
+    final IllegalStateException failure =
+        new IllegalStateException("injected schema region metric registration failure");
+    config.setSchemaRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+    metricManagerField.set(schemaEngine, failingMetricManager);
+    doAnswer(
+            invocation -> {
+              invocation.callRealMethod();
+              throw failure;
+            })
+        .when(failingMetricManager)
+        .addSchemaRegionMetric(eq(schemaRegionId.getId()), any());
+    try {
+      try {
+        schemaEngine.createSchemaRegionAndReportNew(DATABASE, schemaRegionId);
+        fail("Expected schema region metric registration to fail");
+      } catch (IllegalStateException expected) {
+        assertSame(failure, expected);
+      }
+
+      assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+      assertNull(schemaEngine.getSchemaRegion(schemaRegionId));
+      assertNull(schemaEngine.getSchemaRegionMetric(schemaRegionId.getId()));
+      verify(failingMetricManager).removeSchemaRegionMetric(schemaRegionId.getId());
+    } finally {
+      metricManagerField.set(schemaEngine, originalMetricManager);
+      config.setSchemaRegionConsensusProtocolClass(originalConsensus);
     }
   }
 
