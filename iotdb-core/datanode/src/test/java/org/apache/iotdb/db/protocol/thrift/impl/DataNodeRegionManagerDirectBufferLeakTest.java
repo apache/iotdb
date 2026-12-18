@@ -427,11 +427,11 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
       final long reservedMemory = SystemInfo.getInstance().getDirectBufferMemoryCost();
       assertEquals(baseline + bufferSize, reservedMemory);
 
-      schemaRegion.clear();
       EnvironmentUtils.recursiveDeleteFolder(databaseDir.toString());
       Files.createFile(databaseDir);
       try {
-        schemaRegion.init();
+        new SchemaRegionPBTreeImpl(
+            new SchemaRegionParams(DATABASE, schemaRegionId, new CachedSchemaEngineStatistics()));
         fail("Expected PBTree reinitialization to fail");
       } catch (SchemaDirCreationFailureException expected) {
         // The database path is a file, so init cannot create the schema region directory.
