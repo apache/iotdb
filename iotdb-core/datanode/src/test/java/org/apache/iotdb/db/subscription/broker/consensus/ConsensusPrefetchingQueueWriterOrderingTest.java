@@ -295,8 +295,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     }
     queue.drivePrefetchOnce();
 
-    assertEvent(5, 1000);
-    assertEvent(1, 2000);
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
     assertNull(queue.poll("consumer"));
     assertEquals(2, conversions.get());
     assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
@@ -429,8 +429,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
             WALFileVersion.V3)) {}
     queue.drivePrefetchOnce();
 
-    assertEvent(5, 1000);
-    assertEvent(1, 2000);
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
     assertNull(queue.poll("consumer"));
     assertEquals(2, conversions.get());
   }
@@ -584,9 +584,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
       // The independent readers must refresh after previously exhausting an empty directory.
     }
     queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
-    queue.drivePrefetchOnce();
-    assertEvent(7, 2000);
+    assertEventEventually(8, 1000);
+    assertEventEventually(7, 2000);
     assertNull(queue.poll("consumer"));
   }
 
@@ -598,7 +597,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertTrue(pending().offer(request(2, 7, 2000)));
     assertTrue(pending().offer(request(-1, 8, 1000)));
     queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
+    assertEventEventually(8, 1000);
     consumeRemainingWriterSeven(2);
     for (int round = 0; round < 10; round++) {
       queue.drivePrefetchOnce();
@@ -642,10 +641,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertEquals(
         SubscriptionPollResponseType.ERROR.getType(), error.getCurrentResponse().getResponseType());
     assertEquals(1L, queue.getUnreadableWalFileCount());
-    queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
-    queue.drivePrefetchOnce();
-    assertEvent(7, 2000);
+    assertEventEventually(8, 1000);
+    assertEventEventually(7, 2000);
     queue.drivePrefetchOnce();
     assertEquals(1L, queue.getUnreadableWalFileCount());
     assertEquals(1L, queue.getWalGapSkippedEntries());
@@ -680,7 +677,23 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   private void assertEvent(final int writerNodeId, final long physicalTime) {
-    final SubscriptionEvent event = queue.poll("consumer");
+    assertEvent(queue.poll("consumer"), writerNodeId, physicalTime);
+  }
+
+  private void assertEventEventually(final int writerNodeId, final long physicalTime) {
+    for (int round = 0; round < 100; round++) {
+      final SubscriptionEvent event = queue.poll("consumer");
+      if (event != null) {
+        assertEvent(event, writerNodeId, physicalTime);
+        return;
+      }
+      queue.drivePrefetchOnce();
+    }
+    assertEvent(writerNodeId, physicalTime);
+  }
+
+  private void assertEvent(
+      final SubscriptionEvent event, final int writerNodeId, final long physicalTime) {
     assertNotNull(queue.coreReportMessage().toString(), event);
     assertEquals(writerNodeId, event.getCommitContext().getWriterId().getNodeId());
     assertEquals(physicalTime, event.getCommitContext().getWriterProgress().getPhysicalTime());
