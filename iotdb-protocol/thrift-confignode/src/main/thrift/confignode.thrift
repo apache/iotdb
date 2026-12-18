@@ -941,6 +941,7 @@ struct TDropPipeReq {
     1: required string pipeName
     2: optional bool ifExistsCondition
     3: optional bool isTableModel
+    4: optional bool asyncCleanup
 }
 
 // Deprecated, restored for compatibility
@@ -960,6 +961,26 @@ struct TShowPipeReq {
 struct TShowPipeResp {
   1: required common.TSStatus status
   2: optional list<TShowPipeInfo> pipeInfoList
+}
+
+// Optional isTableModel to leave room for potential total exhibition
+struct TShowPipeProceduresReq {
+  1: required string userName
+  2: optional bool isTableModel
+}
+
+struct TShowPipeProceduresResp {
+  1: required common.TSStatus status
+  2: optional list<TPipeProcedureInfo> pipeProcedureInfoList
+}
+
+struct TPipeProcedureInfo {
+  1: required i64 procedureId
+  2: optional string pipeName
+  3: required string operation
+  4: required string state
+  5: required string progress
+  6: optional string errorMessage
 }
 
 struct TPipeConfigTransferReq {
@@ -2050,6 +2071,9 @@ service IConfigNodeRPCService {
 
   /** Show Pipe by name, if name is empty, show all Pipe */
   TShowPipeResp showPipe(TShowPipeReq req)
+
+  /** Show Pipe Procedures by User Name and tree/table */
+  TShowPipeProceduresResp showPipeProcedures(TShowPipeProceduresReq req)
 
   /** Get all pipe information. It is used for DataNode registration and restart */
   TGetAllPipeInfoResp getAllPipeInfo()

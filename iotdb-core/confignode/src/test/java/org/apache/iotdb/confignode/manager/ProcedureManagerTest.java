@@ -25,6 +25,7 @@ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
@@ -41,6 +42,7 @@ import org.apache.iotdb.confignode.procedure.impl.region.RegionMigrateProcedure;
 import org.apache.iotdb.confignode.procedure.impl.region.RegionMigrationPlan;
 import org.apache.iotdb.confignode.procedure.impl.schema.table.DropTableProcedure;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterOrDropTableReq;
+import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
@@ -175,6 +177,20 @@ public class ProcedureManagerTest {
     Assert.assertEquals(
         TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(),
         PROCEDURE_MANAGER.waitingProcedureFinished(procedure, 0).getCode());
+  }
+
+  @Test
+  public void testPipeCreateTimeoutBeforeSubmissionIsReportedAsNotSubmitted() {
+    final ProcedureManager.PipeOperationSubmissionResult result =
+        PROCEDURE_MANAGER.createPipeWithSubmissionResult(
+            new TCreatePipeReq("pipe", new HashMap<>()), System.nanoTime() - 1);
+
+    Assert.assertFalse(result.submitted());
+    Assert.assertEquals(
+        TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode(), result.status().getCode());
+    Assert.assertArrayEquals(
+        new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED},
+        result.status().getResponseData());
   }
 
   @Test

@@ -81,6 +81,11 @@ public class CreatePipeProcedureV2Test {
     Mockito.when(taskInfo.checkBeforeCreatePipe(request)).thenReturn(true);
     final CreatePipeProcedureV2 procedure =
         new CreatePipeProcedureV2(request, new AtomicReference<>(taskInfo));
+    final TCreatePipeReq clientRequest = request.deepCopy();
+    final CreatePipeProcedureV2 clientProcedure =
+        new CreatePipeProcedureV2(clientRequest, new AtomicReference<>(taskInfo));
+    clientProcedure.markAsClientOperation();
+    final TCreatePipeReq beforeValidation = clientRequest.deepCopy();
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
     final ConfigManager configManager = Mockito.mock(ConfigManager.class);
@@ -118,6 +123,14 @@ public class CreatePipeProcedureV2Test {
                 PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY));
     Mockito.verify(permissionManager).login4Pipe("user", "raw-password");
     Mockito.verify(permissionManager).login4Pipe("sink-user", "raw-sink-password");
+
+    // Client validation must publish the same normalized values without mutating the request
+    // already visible to concurrent progress queries.
+    assertTrue(clientProcedure.executeFromValidateTask(env));
+    assertEquals(beforeValidation, clientRequest);
+    final PipeStaticMeta validated = clientProcedure.getPipeStaticMetaForVisibility();
+    assertEquals(request.getExtractorAttributes(), validated.getSourceParameters().getAttribute());
+    assertEquals(request.getConnectorAttributes(), validated.getSinkParameters().getAttribute());
   }
 
   @Test
@@ -274,6 +287,7 @@ public class CreatePipeProcedureV2Test {
                 .setExtractorAttributes(extractorAttributes)
                 .setProcessorAttributes(processorAttributes)
                 .setConnectorAttributes(connectorAttributes));
+    proc.markAsClientOperation();
 
     try {
       proc.serialize(outputStream);
@@ -283,6 +297,7 @@ public class CreatePipeProcedureV2Test {
           (CreatePipeProcedureV2) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc2);
+      assertTrue(proc2.isClientOperation());
     } catch (Exception e) {
       fail();
     }

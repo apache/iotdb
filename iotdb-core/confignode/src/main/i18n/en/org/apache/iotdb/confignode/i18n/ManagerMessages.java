@@ -215,6 +215,8 @@ public final class ManagerMessages {
       "Failed to submit async consensus pipe creation for {}: {}";
   public static final String FAILED_TO_SUBMIT_ASYNC_CONSENSUS_PIPE_DROP_FOR =
       "Failed to submit async consensus pipe drop for {}: {}";
+  public static final String LOG_FAILED_TO_SUBMIT_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_ARG_E5BDCC5B =
+      "Failed to submit asynchronous Pipe cleanup drop for {}: {}";
   public static final String FAILED_TO_SYNC_CONSUMER_GROUP_META_RESULT_STATUS =
       "Failed to sync consumer group meta. Result status: {}.";
   public static final String FAILED_TO_SYNC_PIPE_META_RESULT_STATUS =
@@ -484,6 +486,8 @@ public final class ManagerMessages {
       "Submitted async consensus pipe creation: {}";
   public static final String SUBMITTED_ASYNC_CONSENSUS_PIPE_DROP =
       "Submitted async consensus pipe drop: {}";
+  public static final String LOG_SUBMITTED_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_35D70950 =
+      "Submitted asynchronous Pipe cleanup drop for {}";
   public static final String SUBMIT_REMOVEAINODEPROCEDURE_SUCCESSFULLY =
       "Submit RemoveAINodeProcedure successfully, {}";
   public static final String SUBMIT_REMOVECONFIGNODEPROCEDURE_SUCCESSFULLY =
@@ -1084,6 +1088,14 @@ public final class ManagerMessages {
       "Table deletion task %s has been submitted for asynchronous execution. Query information_schema.drop_table_procedures to check its progress.";
   public static final String MESSAGE_THE_ASYNCHRONOUS_TIMESERIES_DELETION_QUEUE_IS_FULL_ARG_WAITING_TASKS_RETRY_LATER_93F6F407 =
       "The asynchronous timeseries deletion queue is full (%s waiting tasks). Retry later.";
+  public static final String MESSAGE_THE_ASYNCHRONOUS_PIPE_OPERATION_QUEUE_IS_FULL_ARG_WAITING_PROCEDURES_RETRY_LATER_BAB7D2CD =
+      "The asynchronous Pipe operation queue is full (%d waiting procedures). Retry later.";
+  public static final String MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_PROGRESS_6AC02BBF =
+      "The Pipe operation %s for pipe %s timed out before submission. Query information_schema.pipe_procedures to check progress.";
+  public static final String MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_ITS_PROGRESS_22134E66 =
+      "Pipe operation %s timed out (procedureId=%d). It is waiting in the Pipe operation queue. Query information_schema.pipe_procedures to check its progress.";
+  public static final String MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_FOR_PROGRESS_PROCEDUREID_ARG_CE60F370 =
+      "Pipe operation %s for pipe %s has been persisted by ConfigNode. DataNodes are applying it. Query information_schema.pipe_procedures for progress (procedureId=%d).";
   public static final String MESSAGE_SOME_OTHER_ASYNCHRONOUS_TASK_IS_DELETING_TARGET_TIMESERIES_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_AND_RETRY_LATER_A799B41E =
       "Some other asynchronous task is deleting target timeseries. Use SHOW DELETE TIMESERIES PROGRESS to check its progress and retry later.";
 }

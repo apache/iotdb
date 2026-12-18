@@ -31,6 +31,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class AlterPipeProcedureV3Test {
@@ -57,6 +58,7 @@ public class AlterPipeProcedureV3Test {
     req.setIsReplaceAllExtractorAttributes(false);
     req.setIsTableModel(true);
     AlterPipeProcedureV2 proc = new AlterPipeProcedureV2(req);
+    proc.markAsClientOperation();
 
     try {
       proc.serialize(outputStream);
@@ -66,6 +68,7 @@ public class AlterPipeProcedureV3Test {
           (AlterPipeProcedureV2) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc3);
+      assertTrue(proc3.isClientOperation());
     } catch (Exception e) {
       fail();
     }

@@ -57,6 +57,9 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.DatabaseSchemaSta
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteTimeSeriesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetRegionIdStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeProceduresStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.AlterTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.BatchActivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSchemaTemplateStatement;
@@ -148,6 +151,22 @@ public class StatementGeneratorTest {
           SemanticException.class,
           () -> StatementGenerator.createStatement(statement, ZonedDateTime.now().getOffset()));
     }
+  }
+
+  @Test
+  public void testPipeProceduresKeywordAndIdentifier() {
+    final ZoneId zoneId = ZonedDateTime.now().getOffset();
+    assertTrue(
+        StatementGenerator.createStatement("SHOW PIPE PrOcEdUrEs", zoneId)
+            instanceof ShowPipeProceduresStatement);
+    final ShowPipesStatement show =
+        (ShowPipesStatement) StatementGenerator.createStatement("SHOW PIPE `procedures`", zoneId);
+    assertEquals("procedures", show.getPipeName());
+    final CreatePipeStatement create =
+        (CreatePipeStatement)
+            StatementGenerator.createStatement(
+                "CREATE PIPE procedures WITH SINK ('sink'='do-nothing-sink')", zoneId);
+    assertEquals("procedures", create.getPipeName());
   }
 
   @Test

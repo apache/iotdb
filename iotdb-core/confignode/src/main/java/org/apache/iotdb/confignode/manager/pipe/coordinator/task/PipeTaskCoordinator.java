@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
@@ -32,6 +33,7 @@ import org.apache.iotdb.confignode.consensus.response.pipe.task.PipeTableResp;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.ProcedureManager;
 import org.apache.iotdb.confignode.manager.pipe.agent.PipeConfigNodeAgent;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
@@ -51,8 +53,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -131,6 +136,7 @@ public class PipeTaskCoordinator {
   }
 
   private TSStatus createDoubleLivingPipe(final TCreatePipeReq req) {
+    final long deadline = ProcedureManager.newPipeOperationDeadline();
     final PipeParameters sourceParameters = new PipeParameters(req.getExtractorAttributes());
     final TSStatus validationStatus = validateDoubleLivingPipeParameters(sourceParameters);
     if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != validationStatus.getCode()) {
@@ -161,10 +167,15 @@ public class PipeTaskCoordinator {
       return RpcUtils.getStatus(TSStatusCode.PIPE_ERROR, e.getMessage());
     }
 
+    final ProcedureManager manager = configManager.getProcedureManager();
     TSStatus firstStatus = RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
     if (shouldCreateFirstPipe) {
-      firstStatus = configManager.getProcedureManager().createPipe(firstReq);
-      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != firstStatus.getCode()) {
+      final ProcedureManager.PipeOperationSubmissionResult firstResult =
+          manager.createPipeWithSubmissionResult(firstReq, deadline);
+      firstStatus = firstResult.status();
+      if (firstStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          && !(firstResult.submitted()
+              && firstStatus.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode())) {
         return firstStatus;
       }
     }
@@ -172,17 +183,61 @@ public class PipeTaskCoordinator {
       return firstStatus;
     }
 
-    final TSStatus secondStatus = configManager.getProcedureManager().createPipe(secondReq);
+    // A queued first CREATE can still succeed. If the shared deadline has expired, the
+    // second submission fails immediately and cleanup is queued behind the first CREATE.
+    final ProcedureManager.PipeOperationSubmissionResult secondResult =
+        manager.createPipeWithSubmissionResult(secondReq, deadline);
+    final TSStatus secondStatus = secondResult.status();
     if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == secondStatus.getCode()) {
-      return secondStatus;
+      return firstStatus.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
+          ? firstStatus
+          : combinePipeOperationSuccessStatuses(firstStatus, secondStatus);
     }
-    if (shouldCreateFirstPipe) {
-      configManager
-          .getProcedureManager()
-          .dropPipe(
-              firstReq.getPipeName(), SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect));
+    if (shouldCreateFirstPipe
+        && (!secondResult.submitted()
+            || secondStatus.getCode() != TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode())) {
+      cleanupFirstPipe(
+          firstReq.getPipeName(),
+          SystemConstant.SQL_DIALECT_TABLE_VALUE.equals(firstDialect),
+          secondResult.submitted(),
+          deadline);
     }
     return secondStatus;
+  }
+
+  private void cleanupFirstPipe(
+      String pipeName, boolean isTableModel, boolean secondSubmitted, long deadline) {
+    final ProcedureManager manager = configManager.getProcedureManager();
+    if (!secondSubmitted || deadline - System.nanoTime() <= 0) {
+      manager.dropPipeAsync(pipeName, isTableModel);
+      return;
+    }
+
+    final TSStatus status = manager.dropPipe(pipeName, isTableModel, deadline);
+    final boolean timedOut =
+        status.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode();
+    // An unmarked timeout may already have a queued or running DROP.
+    if (status.getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()
+        || (timedOut
+            && Arrays.equals(
+                status.getResponseData(),
+                new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED}))) {
+      manager.dropPipeAsync(pipeName, isTableModel);
+    } else if (!timedOut && status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      LOGGER.warn(ManagerMessages.FAILED_TO_DROP_PIPE_RESULT_STATUS, pipeName, status);
+    }
+  }
+
+  private TSStatus combinePipeOperationSuccessStatuses(final TSStatus... statuses) {
+    final List<String> messages = new ArrayList<>(statuses.length);
+    for (final TSStatus status : statuses) {
+      if (status.getMessage() != null && !status.getMessage().isEmpty()) {
+        messages.add(status.getMessage());
+      }
+    }
+    return messages.isEmpty()
+        ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
+        : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, String.join(" ", messages));
   }
 
   private TSStatus validateDoubleLivingPipeParameters(final PipeParameters sourceParameters) {
@@ -383,7 +438,11 @@ public class PipeTaskCoordinator {
         req.isSetIfExistsCondition() && req.isIfExistsCondition();
     final boolean isTableModel =
         resolveIsTableModel(pipeName, req.isSetIsTableModel(), req.isTableModel);
-    if (!pipeTaskInfo.isPipeExisted(pipeName, isTableModel)) {
+    // A rollback DROP must follow a queued CREATE even before its metadata becomes visible.
+    final boolean asyncCleanup =
+        req.isAsyncCleanup() && !pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX);
+    if (!(asyncCleanup && isSetIfExistsCondition)
+        && !pipeTaskInfo.isPipeExisted(pipeName, isTableModel)) {
       return isSetIfExistsCondition
           ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
           : RpcUtils.getStatus(
@@ -397,6 +456,8 @@ public class PipeTaskCoordinator {
     final TSStatus status;
     if (pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX)) {
       status = configManager.getProcedureManager().dropConsensusPipe(pipeName);
+    } else if (asyncCleanup) {
+      status = configManager.getProcedureManager().dropPipeAsync(pipeName, isTableModel);
     } else {
       status = configManager.getProcedureManager().dropPipe(pipeName, isTableModel);
     }
