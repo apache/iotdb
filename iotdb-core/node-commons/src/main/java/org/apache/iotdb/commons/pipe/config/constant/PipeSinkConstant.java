@@ -69,6 +69,7 @@ public class PipeSinkConstant {
   public static final int CONNECTOR_IOTDB_PARALLEL_TASKS_DEFAULT_VALUE =
       PipeConfig.getInstance().getPipeSubtaskExecutorMaxThreadNum();
   private static final Set<String> SINGLE_THREAD_DEFAULT_SINK = Collections.emptySet();
+
   public static boolean isSingleThreadDefaultSink(final String connectorKey) {
     return SINGLE_THREAD_DEFAULT_SINK.contains(connectorKey);
   }
