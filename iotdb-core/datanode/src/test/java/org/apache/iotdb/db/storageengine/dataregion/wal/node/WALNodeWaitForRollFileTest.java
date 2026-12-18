@@ -181,6 +181,7 @@ public class WALNodeWaitForRollFileTest {
     assertNotNull(iterator.next());
   }
 
+  /** Old writers emitted an unmarked tablet followed by a separator in the same WAL file. */
   @Test
   public void testLegacySeparatorStillWorksAfterRollFile() throws Exception {
     IMemTable memTable = new PrimitiveMemTable(databasePath, dataRegionId);
@@ -188,7 +189,7 @@ public class WALNodeWaitForRollFileTest {
 
     InsertTabletNode insertTabletNode = getInsertTabletNode(devicePath, new long[] {1});
     insertTabletNode.setSearchIndex(1);
-    insertTabletNode.setLastFragment(true);
+    assertFalse(insertTabletNode.isLastFragment());
     waitForFlush(
         walNode.log(
             memTable.getMemTableId(),
