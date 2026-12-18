@@ -829,14 +829,18 @@ public class WALNode implements IWALNode {
       COLLECT_FILE_LOOP:
       for (; currentFileIndex < filesToSearch.length - 1; currentFileIndex++) {
         final File file = filesToSearch[currentFileIndex];
+        final boolean hasSearchIndex =
+            WALFileUtils.parseStatusCode(file.getName()) == WALFileStatus.CONTAINS_SEARCH_INDEX;
         // A legacy request's separator can roll into a file with no searchable entries.
-        if (pendingNodes.isEmpty()
-            && WALFileUtils.parseStatusCode(file.getName())
-                == WALFileStatus.CONTAINS_NONE_SEARCH_INDEX) {
+        if (pendingNodes.isEmpty() && !hasSearchIndex) {
           continue;
         }
         final long currentFileVersion = WALFileUtils.parseVersionId(file.getName());
         try (WALByteBufReader reader = new WALByteBufReader(file)) {
+          // A truncated file can open with empty metadata despite its searchable status.
+          if (hasSearchIndex && !reader.hasNext()) {
+            warnIfRequestMayBeIncomplete(file);
+          }
           if (currentFileVersion != resumeFileVersion
               || !reader.skipToEntryIndex(resumeEntryIndex, resumeLogicalPosition)) {
             resumeFileVersion = currentFileVersion;
@@ -897,22 +901,12 @@ public class WALNode implements IWALNode {
           }
         } catch (Exception e) {
           brokenFileId = currentFileVersion;
-          if (pendingNodes.isEmpty()) {
-            logger.error(
-                StorageEngineMessages
-                    .STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079,
-                file,
-                e);
-          } else {
-            // Known limitation: a skipped file may contain middle fragments. Keep the readable
-            // fragments so a later end marker can still advance replication for this peer.
-            logger.error(
-                StorageEngineMessages
-                    .LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230,
-                file,
-                pendingSearchIndex,
-                e);
-          }
+          logger.error(
+              StorageEngineMessages
+                  .STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079,
+              file,
+              e);
+          warnIfRequestMayBeIncomplete(file);
         }
         firstFile = false;
       }
@@ -931,6 +925,18 @@ public class WALNode implements IWALNode {
         return true;
       }
       return false;
+    }
+
+    private void warnIfRequestMayBeIncomplete(File file) {
+      // Known limitation: a skipped file may contain middle fragments. Keep the readable
+      // fragments so a later end marker can still advance replication for this peer.
+      if (!pendingNodes.isEmpty()) {
+        logger.warn(
+            StorageEngineMessages
+                .LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230,
+            file,
+            pendingSearchIndex);
+      }
     }
 
     private void appendFragment(WALByteBufReader reader, WALEntryType type, ByteBuffer entry)
