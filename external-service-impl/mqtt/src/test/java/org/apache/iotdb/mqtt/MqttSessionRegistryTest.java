@@ -259,13 +259,19 @@ public class MqttSessionRegistryTest {
     mockSuccessfulLogin(USER);
     AtomicBoolean clientConnected = new AtomicBoolean(true);
     CountDownLatch connectivityChecks = new CountDownLatch(2);
+    CountDownLatch disconnectedCheck = new CountDownLatch(1);
     registry =
         new MqttSessionRegistry(
             sessionManager,
             SqlDialect.TREE,
             clientId -> {
-              connectivityChecks.countDown();
-              return clientConnected.get();
+              boolean connected = clientConnected.get();
+              if (connected) {
+                connectivityChecks.countDown();
+              } else {
+                disconnectedCheck.countDown();
+              }
+              return connected;
             },
             queryId -> {},
             100L,
@@ -281,6 +287,12 @@ public class MqttSessionRegistryTest {
       throw new AssertionError(e);
     }
     clientConnected.set(false);
+    try {
+      assertTrue(disconnectedCheck.await(2, TimeUnit.SECONDS));
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(e);
+    }
 
     verify(sessionManager, timeout(2000)).removeCurrSessionForMqtt(session);
     verify(sessionManager, timeout(2000)).closeSession(eq(session), any(LongConsumer.class));
