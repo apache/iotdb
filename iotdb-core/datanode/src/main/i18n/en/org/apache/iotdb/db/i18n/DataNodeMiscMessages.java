@@ -2021,4 +2021,17 @@ public final class DataNodeMiscMessages {
   public static final String
       EXCEPTION_THE_FIRST_RESPONSE_OF_A_FRAGMENTED_FAST_LAST_RESULT_MUST_NOT_BE_COMPLETE_DEF121D5 =
           "The first response of a fragmented Fast LAST result must not be complete";
+
+  public static final String EXCEPTION_INVALID_TABLET_ROW_COUNT_ARG_MAXIMUM_ARG_607C841E =
+      "Invalid tablet row count %s, maximum allowed is %s";
+  public static final String EXCEPTION_INVALID_TABLET_BUFFER_SIZE_ARG_AVAILABLE_ARG_198A42BC =
+      "Invalid tablet buffer size %s bytes, available bytes %s";
+  public static final String EXCEPTION_INVALID_TABLET_COLUMN_COUNT_ARG_EXPECTED_ARG_31028900 =
+      "Invalid tablet column count %s, expected %s";
+  public static final String
+      EXCEPTION_INVALID_TABLET_UNCOMPRESSED_LENGTH_ARG_MAXIMUM_ALLOWED_ARG_59F6680B =
+          "Invalid tablet uncompressed length %s bytes, maximum allowed is %s bytes";
+  public static final String
+      EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295 =
+          "Decoded tablet allocation %s bytes exceeds remaining budget %s bytes";
 }

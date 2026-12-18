@@ -1753,6 +1753,21 @@ public class TypeServices {
 
   public static final class StorageEngine {
 
+    public static final TypeService<Integer> TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN -> Byte.BYTES;
+              case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
+              case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
+              case ROW, UNKNOWN, VECTOR ->
+                  throw new UnSupportedDataTypeException(
+                          String.format(
+                              DataNodeQueryMessages
+                                  .QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_5D5C02E4,
+                              type.getTypeEnum()))
+                      .setChecked(true);
+            };
+
     public static final TypeService<ToIntFunction<Object>>
         INSERT_ROW_SERIALIZED_VALUE_SIZE_SERVICE =
             type ->
@@ -3215,6 +3230,7 @@ public class TypeServices {
             };
 
     static {
+      TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE.check();
       CHUNK_METADATA_STATISTICS_CONVERTER_SERVICE.check();
       INSERT_ROW_SERIALIZED_VALUE_SIZE_SERVICE.check();
       INSERT_TABLET_SERIALIZED_COLUMN_SIZE_SERVICE.check();
