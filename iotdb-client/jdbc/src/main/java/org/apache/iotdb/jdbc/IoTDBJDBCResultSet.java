@@ -65,6 +65,7 @@ import java.time.ZoneId;
 import java.util.Calendar;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -86,6 +87,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   private Charset charset = TSFileConfig.STRING_CHARSET;
   private String timeFormat = RpcUtils.DEFAULT_TIME_FORMAT;
   private final long queryId;
+  private Map<String, Integer> columnIndexByLabel;
   private boolean explicitlyClosed = false;
 
   @SuppressWarnings("squid:S107") // ignore Methods should not have too many parameters
@@ -344,11 +346,21 @@ public class IoTDBJDBCResultSet implements ResultSet {
   @Override
   public int findColumn(String columnName) throws SQLException {
     checkOpen();
-    if (!ioTDBRpcDataSet.getColumnNameList().contains(columnName)) {
+    if (columnIndexByLabel == null) {
+      List<String> labels = ioTDBRpcDataSet.getColumnNameList();
+      Map<String, Integer> indexes = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+      // JDBC resolves a label to the first matching column in result order.
+      for (int i = 0; i < labels.size(); i++) {
+        indexes.putIfAbsent(labels.get(i), i + 1);
+      }
+      columnIndexByLabel = indexes;
+    }
+    Integer index = columnName == null ? null : columnIndexByLabel.get(columnName);
+    if (index == null) {
       throw new SQLException(
           String.format(JdbcMessages.EXCEPTION_UNKNOWN_COLUMN_NAME_ARG_F8369278, columnName));
     }
-    return ioTDBRpcDataSet.findColumn(columnName);
+    return index;
   }
 
   @Override
@@ -449,26 +461,8 @@ public class IoTDBJDBCResultSet implements ResultSet {
   }
 
   @Override
-  public Blob getBlob(String arg0) throws SQLException {
-    checkOpen();
-    try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(arg0);
-      if (dataType == null) {
-        return null;
-      }
-
-      if (dataType.equals(TSDataType.OBJECT)) {
-        throw new SQLException(OBJECT_ERR_MSG);
-      }
-
-      Binary binary = ioTDBRpcDataSet.getBinary(arg0);
-      if (ObjectUtils.isNotEmpty(binary)) {
-        return new SerialBlob(binary.getValues());
-      }
-      return null;
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+  public Blob getBlob(String columnName) throws SQLException {
+    return getBlob(findColumn(columnName));
   }
 
   @Override
@@ -483,12 +477,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public boolean getBoolean(String columnName) throws SQLException {
-    checkOpen();
-    try {
-      return ioTDBRpcDataSet.getBoolean(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getBoolean(findColumn(columnName));
   }
 
   @Override
@@ -526,24 +515,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public byte[] getBytes(String columnName) throws SQLException {
-    checkOpen();
-    try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnName);
-      if (dataType == null) {
-        return null;
-      }
-      if (dataType.equals(TSDataType.OBJECT)) {
-        throw new SQLException(OBJECT_ERR_MSG);
-      } else if (dataType.equals(TSDataType.BLOB)) {
-        Binary binary = ioTDBRpcDataSet.getBinary(columnName);
-        return binary == null ? null : binary.getValues();
-      } else {
-        String s = ioTDBRpcDataSet.getString(columnName);
-        return s == null ? null : s.getBytes(charset);
-      }
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getBytes(findColumn(columnName));
   }
 
   @Override
@@ -613,15 +585,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public double getDouble(String columnName) throws SQLException {
-    checkOpen();
-    try {
-      if (TSDataType.FLOAT == ioTDBRpcDataSet.getDataType(columnName)) {
-        return ioTDBRpcDataSet.getFloat(columnName);
-      }
-      return ioTDBRpcDataSet.getDouble(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getDouble(findColumn(columnName));
   }
 
   @Override
@@ -666,12 +630,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public float getFloat(String columnName) throws SQLException {
-    checkOpen();
-    try {
-      return ioTDBRpcDataSet.getFloat(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getFloat(findColumn(columnName));
   }
 
   @Override
@@ -692,12 +651,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public int getInt(String columnName) throws SQLException {
-    checkOpen();
-    try {
-      return ioTDBRpcDataSet.getInt(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getInt(findColumn(columnName));
   }
 
   @Override
@@ -712,12 +666,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public long getLong(String columnName) throws SQLException {
-    checkOpen();
-    try {
-      return ioTDBRpcDataSet.getLong(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getLong(findColumn(columnName));
   }
 
   @Override
@@ -853,18 +802,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public <T> T getObject(String columnLabel, Class<T> type) throws SQLException {
-    checkOpen();
-    return getObject(findColumnIndex(columnLabel), type);
-  }
-
-  // findColumn() fails with an unchecked exception for an unknown label
-  private int findColumnIndex(String columnLabel) throws SQLException {
-    int index = ioTDBRpcDataSet.getColumnNameList().indexOf(columnLabel);
-    if (index < 0) {
-      throw new SQLException(
-          String.format(JdbcMessages.EXCEPTION_UNKNOWN_COLUMN_NAME_ARG_F8369278, columnLabel));
-    }
-    return index + 1;
+    return getObject(findColumn(columnLabel), type);
   }
 
   @Override
@@ -968,12 +906,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public Timestamp getTimestamp(String columnName) throws SQLException {
-    checkOpen();
-    try {
-      return ioTDBRpcDataSet.getTimestamp(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getTimestamp(findColumn(columnName));
   }
 
   @Override
@@ -1536,19 +1469,11 @@ public class IoTDBJDBCResultSet implements ResultSet {
   }
 
   protected String getValueByName(String columnName) throws SQLException {
-    try {
-      return ioTDBRpcDataSet.getString(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getString(findColumn(columnName));
   }
 
   protected Object getObjectByName(String columnName) throws SQLException {
-    try {
-      return ioTDBRpcDataSet.getObject(columnName);
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return getObject(findColumn(columnName));
   }
 
   public boolean isSetTracingInfo() throws SQLException {
