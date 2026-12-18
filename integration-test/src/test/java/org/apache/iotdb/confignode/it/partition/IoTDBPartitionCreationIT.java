@@ -65,7 +65,7 @@ public class IoTDBPartitionCreationIT {
   private static final String IoTConsensusProtocolClass = ConsensusFactory.IOT_CONSENSUS;
   private static final int testReplicationFactor = 3;
   private static final long testTimePartitionInterval = 604800000;
-  private static final String sg = "root.sg";
+  private static final String database = "root.sg";
   private static final int testSeriesPartitionBatchSize = 1;
   private static final int testTimePartitionBatchSize = 1;
   private static final int testDataRegionGroupPerDatabase = 4;
@@ -95,13 +95,13 @@ public class IoTDBPartitionCreationIT {
     // Init 1C3D environment
     EnvFactory.getEnv().initClusterEnvironment(1, 3);
 
-    setStorageGroup();
+    setDatabase();
   }
 
-  private void setStorageGroup() throws Exception {
+  private void setDatabase() throws Exception {
     try (SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
-      TSStatus status = client.setDatabase(new TDatabaseSchema(sg));
+      TSStatus status = client.setDatabase(new TDatabaseSchema(database));
       Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
     }
   }
@@ -121,7 +121,7 @@ public class IoTDBPartitionCreationIT {
       // Region distribution: [0], [0], [0]
       Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
-              sg,
+              database,
               0,
               testSeriesPartitionBatchSize,
               0,
@@ -151,7 +151,7 @@ public class IoTDBPartitionCreationIT {
           dataPartitionTableResp.getStatus().getCode());
       Assert.assertNotNull(dataPartitionTableResp.getDataPartitionTable());
       ConfigNodeTestUtils.checkDataPartitionTable(
-          sg,
+          database,
           0,
           testSeriesPartitionBatchSize,
           0,
@@ -200,7 +200,7 @@ public class IoTDBPartitionCreationIT {
       EnvFactory.getEnv().registerNewDataNode(true);
       partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
-              sg,
+              database,
               1,
               1 + testSeriesPartitionBatchSize,
               1,
@@ -229,7 +229,7 @@ public class IoTDBPartitionCreationIT {
           dataPartitionTableResp.getStatus().getCode());
       Assert.assertNotNull(dataPartitionTableResp.getDataPartitionTable());
       ConfigNodeTestUtils.checkDataPartitionTable(
-          sg,
+          database,
           1,
           1 + testSeriesPartitionBatchSize,
           1,
@@ -278,7 +278,7 @@ public class IoTDBPartitionCreationIT {
       EnvFactory.getEnv().registerNewDataNode(true);
       partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
-              sg,
+              database,
               2,
               2 + testSeriesPartitionBatchSize,
               2,
@@ -307,7 +307,7 @@ public class IoTDBPartitionCreationIT {
           dataPartitionTableResp.getStatus().getCode());
       Assert.assertNotNull(dataPartitionTableResp.getDataPartitionTable());
       ConfigNodeTestUtils.checkDataPartitionTable(
-          sg,
+          database,
           2,
           2 + testSeriesPartitionBatchSize,
           2,
@@ -351,7 +351,7 @@ public class IoTDBPartitionCreationIT {
       TimeUnit.SECONDS.sleep(25);
       partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
-              sg,
+              database,
               3,
               3 + testSeriesPartitionBatchSize,
               3,
@@ -380,7 +380,7 @@ public class IoTDBPartitionCreationIT {
           dataPartitionTableResp.getStatus().getCode());
       Assert.assertNotNull(dataPartitionTableResp.getDataPartitionTable());
       ConfigNodeTestUtils.checkDataPartitionTable(
-          sg,
+          database,
           3,
           3 + testSeriesPartitionBatchSize,
           3,

@@ -29,6 +29,7 @@ import org.apache.iotdb.commons.utils.RetryUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
@@ -64,6 +65,8 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -75,6 +78,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 public class ActiveLoadTsFileLoader {
 
@@ -85,6 +89,7 @@ public class ActiveLoadTsFileLoader {
   private final SessionManager SESSION_MANAGER = SessionManager.getInstance();
 
   private static final int MAX_PENDING_SIZE = 1000;
+  private static final Object FAILURE_DIRECTORY_LOCK = new Object();
   private final ActiveLoadPendingQueue pendingQueue = new ActiveLoadPendingQueue();
 
   private final AtomicReference<WrappedThreadPoolExecutor> activeLoadExecutor =
@@ -118,6 +123,7 @@ public class ActiveLoadTsFileLoader {
   }
 
   private void initFailDirIfNecessary() {
+    File failDirToEnforce = null;
     if (!Objects.equals(failDir.get(), IOTDB_CONFIG.getLoadActiveListeningFailDir())) {
       synchronized (failDir) {
         if (!Objects.equals(failDir.get(), IOTDB_CONFIG.getLoadActiveListeningFailDir())) {
@@ -138,8 +144,13 @@ public class ActiveLoadTsFileLoader {
 
           ActiveLoadingFilesSizeMetricsSet.getInstance().updateFailedDir(failDir.get());
           ActiveLoadingFilesNumberMetricsSet.getInstance().updateFailedDir(failDir.get());
+          failDirToEnforce = failDirFile;
         }
       }
+    }
+    if (failDirToEnforce != null) {
+      enforceFailureDirectoryMaxSize(
+          failDirToEnforce, null, this::invalidateFailedFileIndexForGroup);
     }
   }
 
@@ -230,6 +241,18 @@ public class ActiveLoadTsFileLoader {
   private void clearFailedFileIndex() {
     failedFileSnapshots.clear();
     indexedFailDir.set(null);
+  }
+
+  private void invalidateFailedFileIndexForGroup(final File deletedGroup) {
+    synchronized (indexedFailDir) {
+      for (final Map.Entry<String, FailedFileSnapshot> entry : failedFileSnapshots.entrySet()) {
+        if (entry.getValue().publishedGroup.equals(deletedGroup)
+            && failedFileSnapshots.remove(entry.getKey(), entry.getValue())) {
+          pendingQueue.clearFailedFile(entry.getKey());
+        }
+      }
+      indexedFailDir.set(null);
+    }
   }
 
   private void tryLoadPendingTsFiles() {
@@ -473,20 +496,18 @@ public class ActiveLoadTsFileLoader {
         if (!sourceFile.exists()) {
           continue;
         }
-        Files.copy(
-            sourceFile.toPath(),
-            new File(stagingDirectory, sourceFile.getName()).toPath(),
-            StandardCopyOption.COPY_ATTRIBUTES);
+        copyFailureFile(
+            sourceFile.toPath(), new File(stagingDirectory, sourceFile.getName()).toPath());
       }
       writeFailureInfo(new File(stagingDirectory, failureInfoFileName), entry, true);
 
-      try {
-        Files.move(
-            stagingDirectory.toPath(), targetDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE);
-      } catch (final AtomicMoveNotSupportedException e) {
-        Files.move(stagingDirectory.toPath(), targetDirectory.toPath());
+      synchronized (FAILURE_DIRECTORY_LOCK) {
+        moveStagingDirectory(stagingDirectory.toPath(), targetDirectory.toPath());
+        stagingDirectory = null;
+
+        enforceFailureDirectoryMaxSizeBeforeSourceCleanup(failDirectory, targetDirectory);
+        deletePublishedSourceFiles(filePath, tsFile, sourceFiles, targetDirectory);
       }
-      stagingDirectory = null;
     } catch (final IOException e) {
       if (targetDirectory.exists()) {
         try {
@@ -509,8 +530,118 @@ public class ActiveLoadTsFileLoader {
           e);
       return;
     }
+  }
 
-    deletePublishedSourceFiles(filePath, tsFile, sourceFiles, targetDirectory);
+  public boolean publishStagedFailureGroup(
+      final File stagingDirectory, final File failDirectory, final File targetDirectory)
+      throws IOException {
+    synchronized (FAILURE_DIRECTORY_LOCK) {
+      moveStagingDirectory(stagingDirectory.toPath(), targetDirectory.toPath());
+      return enforceFailureDirectoryMaxSize(
+          failDirectory, targetDirectory, this::invalidateFailedFileIndexForGroup);
+    }
+  }
+
+  private static void moveStagingDirectory(final Path stagingDirectory, final Path targetDirectory)
+      throws IOException {
+    try {
+      Files.move(stagingDirectory, targetDirectory, StandardCopyOption.ATOMIC_MOVE);
+    } catch (final AtomicMoveNotSupportedException e) {
+      Files.move(stagingDirectory, targetDirectory);
+    }
+  }
+
+  boolean enforceFailureDirectoryMaxSizeBeforeSourceCleanup(
+      final File failDirectory, final File newestGroup) {
+    return enforceFailureDirectoryMaxSize(
+        failDirectory, newestGroup, this::invalidateFailedFileIndexForGroup);
+  }
+
+  public static boolean enforceFailureDirectoryMaxSize(
+      final File failDirectory, final File newestGroup) {
+    return enforceFailureDirectoryMaxSize(failDirectory, newestGroup, deletedGroup -> {});
+  }
+
+  public boolean enforceFailureDirectoryMaxSizeWithIndexInvalidation(
+      final File failDirectory, final File newestGroup) {
+    return enforceFailureDirectoryMaxSize(
+        failDirectory, newestGroup, this::invalidateFailedFileIndexForGroup);
+  }
+
+  public static void copyFailureFile(final Path sourcePath, final Path destinationPath)
+      throws IOException {
+    Files.copy(sourcePath, destinationPath, StandardCopyOption.COPY_ATTRIBUTES);
+  }
+
+  private static boolean enforceFailureDirectoryMaxSize(
+      final File failDirectory, final File newestGroup, final Consumer<File> deletedGroupConsumer) {
+    synchronized (FAILURE_DIRECTORY_LOCK) {
+      final long maxSize = IOTDB_CONFIG.getLoadActiveListeningFailDirMaxSizeInBytes();
+      if (maxSize <= 0) {
+        return true;
+      }
+      if (!failDirectory.isDirectory()) {
+        return false;
+      }
+
+      final File[] directories =
+          failDirectory.listFiles(
+              file ->
+                  file.isDirectory()
+                      && (file.getName().startsWith("active-load-")
+                          || file.getName().startsWith("pipe-structure-")));
+      if (directories == null) {
+        return false;
+      }
+      if (directories.length <= 1) {
+        return newestGroup == null || newestGroup.isDirectory();
+      }
+
+      final List<File> groups = new ArrayList<>(List.of(directories));
+      groups.sort(Comparator.comparingLong(File::lastModified));
+      final File groupToKeep = newestGroup == null ? groups.get(groups.size() - 1) : newestGroup;
+      long totalSize = 0;
+      try {
+        for (final File group : groups) {
+          totalSize = Math.addExact(totalSize, getDirectorySize(group));
+        }
+        for (final File group : groups) {
+          if (totalSize <= maxSize) {
+            break;
+          }
+          if (group.equals(groupToKeep)) {
+            continue;
+          }
+          totalSize -= getDirectorySize(group);
+          FileUtils.deleteDirectory(group);
+          deletedGroupConsumer.accept(group);
+        }
+        return totalSize <= maxSize
+            || (groupToKeep.isDirectory()
+                && groups.stream().allMatch(group -> group.equals(groupToKeep) || !group.exists()));
+      } catch (final IOException | ArithmeticException e) {
+        LOGGER.warn(
+            DataNodePipeMessages
+                .LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D,
+            failDirectory,
+            e);
+        return false;
+      }
+    }
+  }
+
+  private static long getDirectorySize(final File directory) throws IOException {
+    final long[] size = {0};
+    Files.walkFileTree(
+        directory.toPath(),
+        new SimpleFileVisitor<Path>() {
+          @Override
+          public FileVisitResult visitFile(final Path file, final BasicFileAttributes attrs) {
+            size[0] = Math.addExact(size[0], attrs.size());
+            return FileVisitResult.CONTINUE;
+          }
+        });
+    return size[0];
   }
 
   private void deletePublishedSourceFiles(

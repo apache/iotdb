@@ -63,6 +63,10 @@ public class WALWriter extends LogWriter {
   }
 
   private void endFile() throws IOException {
+    // A header-only V2 WAL is valid and has no marker or metadata trailer to append.
+    if (version != WALFileVersion.V1 && logChannel.size() == version.getVersionBytes().length) {
+      return;
+    }
     WALSignalEntry endMarker = new WALSignalEntry(WALEntryType.WAL_FILE_INFO_END_MARKER);
     ByteBuffer markerBuffer = ByteBuffer.allocate(Byte.BYTES);
     // mark info part ends
@@ -87,7 +91,18 @@ public class WALWriter extends LogWriter {
 
   @Override
   public void close() throws IOException {
-    endFile();
+    try {
+      endFile();
+    } catch (IOException | RuntimeException e) {
+      // In particular, failed recovery-file sealing must release the handle before its temporary
+      // file can be removed on Windows, while preserving the original failure.
+      try {
+        super.close();
+      } catch (IOException closeException) {
+        e.addSuppressed(closeException);
+      }
+      throw e;
+    }
     super.close();
   }
 

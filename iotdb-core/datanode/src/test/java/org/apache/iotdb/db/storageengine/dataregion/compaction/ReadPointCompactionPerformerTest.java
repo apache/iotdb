@@ -102,7 +102,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
 
     PartialPath path =
         new MeasurementPath(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d1",
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d1",
             "s1",
             new MeasurementSchema("s1", TSDataType.INT64));
     IDataBlockReader tsBlockReader =
@@ -136,7 +136,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     tsBlockReader =
         new SeriesDataBlockReader(
@@ -180,7 +180,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -226,41 +226,41 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     assertEquals(
         0,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"))
                 .get());
     assertEquals(
         0,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"))
                 .get());
     assertEquals(
         250,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"))
                 .get());
     for (int i = 0; i < 5; i++) {
       assertEquals(
@@ -268,7 +268,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           (long)
               targetResources
                   .get(0)
-                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i))
+                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i))
                   .get());
     }
 
@@ -278,7 +278,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -334,7 +334,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -388,41 +388,41 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     assertEquals(
         0,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"))
                 .get());
     assertEquals(
         0,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"))
                 .get());
     assertEquals(
         250,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"))
                 .get());
     assertEquals(
         600,
         (long)
             targetResources
                 .get(0)
-                .getStartTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"))
+                .getStartTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"))
                 .get());
     for (int i = 0; i < 5; i++) {
       assertEquals(
@@ -430,7 +430,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           (long)
               targetResources
                   .get(0)
-                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i))
+                  .getEndTime(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i))
                   .get());
     }
 
@@ -440,7 +440,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -488,7 +488,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 3; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s1",
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -523,13 +523,13 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = 0; i < 2; i++) {
       for (int j = 0; j < 3; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s1",
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -577,7 +577,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 9; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -630,13 +630,13 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = 0; i < 9; i++) {
       for (int j = 0; j < 9; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
 
@@ -701,16 +701,16 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s0",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s1",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 2 + PATH_SEPARATOR + "s4",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 2 + PATH_SEPARATOR + "s4",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 3 + PATH_SEPARATOR + "s5",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 3 + PATH_SEPARATOR + "s5",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
     }
@@ -719,7 +719,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -768,13 +768,13 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -836,7 +836,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       for (int j = 0; j < 7; j++) {
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s" + j,
             new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       }
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
@@ -846,7 +846,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -895,13 +895,13 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -964,7 +964,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int d = 0; d < 5; d++) {
         for (int j = 0; j < 7; j++) {
           deleteMap.put(
-              COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + j,
+              COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + j,
               new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
         }
       }
@@ -975,7 +975,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -1008,13 +1008,13 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     targetResources.removeIf(resource -> resource == null);
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 7; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -1054,7 +1054,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1091,7 +1091,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 2;
@@ -1101,7 +1101,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1154,7 +1154,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1202,7 +1202,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 5;
@@ -1212,7 +1212,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1275,7 +1275,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1323,7 +1323,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 5;
@@ -1333,7 +1333,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1396,7 +1396,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1449,7 +1449,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 5;
@@ -1459,7 +1459,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1525,7 +1525,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1533,7 +1533,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s0",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1541,7 +1541,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s1",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
@@ -1549,7 +1549,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s4",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -1567,7 +1567,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1625,7 +1625,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 5;
@@ -1635,7 +1635,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1706,7 +1706,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       for (int j = 0; j < 7; j++) {
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1726,7 +1726,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1781,7 +1781,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 5;
@@ -1791,7 +1791,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1853,7 +1853,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1889,7 +1889,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 2;
@@ -1899,7 +1899,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1946,7 +1946,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
 
     PartialPath path =
         new MeasurementPath(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d1",
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d1",
             "s1",
             new MeasurementSchema("s1", TSDataType.INT64));
     IDataBlockReader tsBlockReader =
@@ -1983,7 +1983,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     tsBlockReader =
         new SeriesDataBlockReader(
@@ -2040,7 +2040,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2097,49 +2097,49 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -2148,11 +2148,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2169,12 +2169,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -2238,7 +2238,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2303,49 +2303,49 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -2354,11 +2354,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2375,12 +2375,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -2444,10 +2444,10 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
 
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0");
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s1");
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s4");
-    seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3" + PATH_SEPARATOR + "s4");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s0");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s1");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s4");
+    seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3" + PATH_SEPARATOR + "s4");
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     deleteTimeseriesInMManager(seriesPaths);
@@ -2456,7 +2456,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2515,49 +2515,49 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -2565,11 +2565,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2586,12 +2586,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -2658,8 +2658,8 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -2669,7 +2669,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2724,47 +2724,47 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 4; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -2772,11 +2772,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2793,12 +2793,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -2862,9 +2862,9 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -2874,7 +2874,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2923,7 +2923,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     Assert.assertEquals(4, targetResources.size());
     for (int i = 0; i < targetResources.size(); i++) {
@@ -2936,24 +2936,24 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     }
     targetResources.removeIf(x -> x.isDeleted());
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 2; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -2961,11 +2961,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -2982,12 +2982,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -3044,9 +3044,9 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
 
@@ -3054,7 +3054,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       for (int j = 0; j < 5; j++) {
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -3113,71 +3113,71 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     Assert.assertEquals(4, targetResources.size());
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 2; i < 3; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
     deviceIdList.clear();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 3; i < 4; i++) {
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -3185,11 +3185,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
@@ -3206,12 +3206,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             if (i == 0
                 && ((450 <= iterator.currentTime() && iterator.currentTime() < 550)
@@ -3269,7 +3269,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     schemas.add(new MeasurementSchema("s1", TSDataType.INT64));
     AlignedPath path =
         new AlignedPath(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000",
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000",
             Collections.singletonList("s1"),
             schemas);
     IDataBlockReader tsBlockReader =
@@ -3309,7 +3309,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     tsBlockReader =
         new SeriesDataBlockReader(
@@ -3374,7 +3374,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -3437,7 +3437,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 4;
@@ -3447,7 +3447,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -3532,28 +3532,28 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + TsFileGeneratorUtils.getAlignDeviceOffset()
             + PATH_SEPARATOR
             + "s0");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + TsFileGeneratorUtils.getAlignDeviceOffset()
             + PATH_SEPARATOR
             + "s1");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
             + PATH_SEPARATOR
             + "s4");
     seriesPaths.add(
-        COMPACTION_TEST_SG
+        COMPACTION_TEST_DB
             + PATH_SEPARATOR
             + "d"
             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -3571,7 +3571,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -3639,50 +3639,50 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     Assert.assertEquals(4, targetResources.size());
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001"));
     for (int i = 0; i < 2; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002")));
       Assert.assertFalse(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003")));
       check(targetResources.get(i), deviceIdList);
     }
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003"));
     for (int i = 2; i < 4; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -3694,7 +3694,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -3785,7 +3785,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -3793,7 +3793,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)
@@ -3801,16 +3801,16 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
               + PATH_SEPARATOR
               + "s"
               + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -3824,7 +3824,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -3892,7 +3892,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 4;
@@ -3902,7 +3902,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -3979,9 +3979,9 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -4007,50 +4007,50 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(x -> x.isDeleted());
     Assert.assertEquals(2, targetResources.size());
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 2; i++) {
       if (i == 0) {
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -4061,11 +4061,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       TSDataType tsDataType = i < 2 ? TSDataType.TEXT : TSDataType.INT64;
       for (int j = 0; j < 7; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, tsDataType));
         IDataBlockReader tsBlockReader =
@@ -4082,12 +4082,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -4150,78 +4150,78 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"));
     for (int i = 0; i < 3; i++) {
       if (i == 0) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       } else if (i == 1) {
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -4231,11 +4231,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
         IDataBlockReader tsBlockReader =
@@ -4252,12 +4252,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -4320,35 +4320,35 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"));
     for (int i = 0; i < 3; i++) {
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       Assert.assertTrue(
           targetResources
               .get(i)
-              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+              .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
       check(targetResources.get(i), deviceIdList);
     }
 
@@ -4357,11 +4357,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
         IDataBlockReader tsBlockReader =
@@ -4378,12 +4378,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -4450,48 +4450,48 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 3; i++) {
       if (i < 2) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -4501,11 +4501,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
         IDataBlockReader tsFilesReader =
@@ -4524,12 +4524,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               readIndex++) {
             long currentTime = batchData.getTimeByIndex(readIndex);
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= currentTime) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 currentTime);
             count++;
           }
@@ -4606,48 +4606,48 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 3; i++) {
       if (i < 2) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       } else {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -4657,11 +4657,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, TSDataType.TEXT));
         IDataBlockReader tsFilesReader =
@@ -4680,12 +4680,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               readIndex++) {
             long currentTime = batchData.getTimeByIndex(readIndex);
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= currentTime) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 currentTime);
             count++;
           }
@@ -4728,7 +4728,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -4736,7 +4736,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)
@@ -4744,7 +4744,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
@@ -4776,32 +4776,32 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(x -> x.isDeleted());
     Assert.assertEquals(2, targetResources.size());
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset())));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
@@ -4812,7 +4812,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -4821,7 +4821,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -4830,7 +4830,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -4839,7 +4839,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -4849,7 +4849,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -4858,7 +4858,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -4867,7 +4867,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -4876,7 +4876,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -4890,7 +4890,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       TSDataType tsDataType = i < 2 ? TSDataType.TEXT : TSDataType.INT64;
       for (int j = 0; j < 7; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -4902,7 +4902,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, tsDataType));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i),
@@ -4922,7 +4922,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -4933,7 +4933,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5002,36 +5002,36 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4)));
@@ -5042,7 +5042,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -5051,7 +5051,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -5060,7 +5060,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -5069,7 +5069,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -5078,7 +5078,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -5088,7 +5088,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -5097,7 +5097,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -5106,7 +5106,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -5115,7 +5115,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -5124,7 +5124,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -5134,7 +5134,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -5143,7 +5143,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -5152,7 +5152,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -5161,7 +5161,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -5170,7 +5170,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -5183,7 +5183,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5195,7 +5195,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.TEXT));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i),
@@ -5215,7 +5215,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5226,7 +5226,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5294,36 +5294,36 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4)));
@@ -5333,7 +5333,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -5342,7 +5342,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -5351,7 +5351,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -5360,7 +5360,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -5369,7 +5369,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -5381,7 +5381,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5393,7 +5393,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.TEXT));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i),
@@ -5413,7 +5413,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5424,7 +5424,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5492,36 +5492,36 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4)));
@@ -5531,7 +5531,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -5540,7 +5540,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -5549,7 +5549,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -5558,7 +5558,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -5567,7 +5567,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               .get(i)
               .isDeviceIdExist(
                   new PlainDeviceID(
-                      COMPACTION_TEST_SG
+                      COMPACTION_TEST_DB
                           + PATH_SEPARATOR
                           + "d"
                           + (TsFileGeneratorUtils.getAlignDeviceOffset() + 4))));
@@ -5579,7 +5579,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 5; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5591,7 +5591,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.TEXT));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i),
@@ -5611,7 +5611,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5622,7 +5622,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5696,30 +5696,30 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)));
     deviceIdList.add(
         new PlainDeviceID(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)));
@@ -5730,7 +5730,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -5739,7 +5739,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -5748,7 +5748,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -5757,7 +5757,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -5767,7 +5767,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset()))));
@@ -5776,7 +5776,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1))));
@@ -5785,7 +5785,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2))));
@@ -5794,7 +5794,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
                 .get(i)
                 .isDeviceIdExist(
                     new PlainDeviceID(
-                        COMPACTION_TEST_SG
+                        COMPACTION_TEST_DB
                             + PATH_SEPARATOR
                             + "d"
                             + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3))));
@@ -5807,7 +5807,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < 4; i++) {
       for (int j = 0; j < 5; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5819,7 +5819,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.TEXT));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i),
@@ -5841,7 +5841,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               readIndex++) {
             long currentTime = batchData.getTimeByIndex(readIndex);
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG
+                    COMPACTION_TEST_DB
                         + PATH_SEPARATOR
                         + "d"
                         + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5852,7 +5852,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i)
@@ -5917,7 +5917,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -5925,7 +5925,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 1)
@@ -5933,7 +5933,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
               + "s"
               + i);
       seriesPaths.add(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
@@ -5956,7 +5956,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -6025,7 +6025,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
     for (int i = TsFileGeneratorUtils.getAlignDeviceOffset();
         i < TsFileGeneratorUtils.getAlignDeviceOffset() + 4;
@@ -6035,7 +6035,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         schemas.add(new MeasurementSchema("s" + j, TSDataType.INT64));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -6109,9 +6109,9 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -6137,50 +6137,50 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(x -> x.isDeleted());
     Assert.assertEquals(3, targetResources.size());
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
     for (int i = 0; i < 3; i++) {
       if (i < 2) {
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       } else {
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -6191,11 +6191,11 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       TSDataType tsDataType = (i < 2 || i == 3) ? TSDataType.TEXT : TSDataType.INT64;
       for (int j = 0; j < 7; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         PartialPath path =
             new MeasurementPath(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                 "s" + j,
                 new MeasurementSchema("s" + j, tsDataType));
         IDataBlockReader tsBlockReader =
@@ -6212,12 +6212,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -6257,9 +6257,9 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     // generate mods file
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001" + PATH_SEPARATOR + "s" + i);
-      seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001" + PATH_SEPARATOR + "s" + i);
+      seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003" + PATH_SEPARATOR + "s" + i);
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
     generateModsFile(seriesPaths, unseqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -6283,58 +6283,58 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
     performer.perform();
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+    CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
     targetResources.removeIf(x -> x.isDeleted());
     Assert.assertEquals(3, targetResources.size());
 
     List<IDeviceID> deviceIdList = new ArrayList<>();
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002"));
-    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002"));
+    deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003"));
     for (int i = 0; i < 3; i++) {
       if (i < 2) {
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003")));
       } else {
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10000")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10000")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10001")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10001")));
         Assert.assertFalse(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10002")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10002")));
         Assert.assertTrue(
             targetResources
                 .get(i)
                 .isDeviceIdExist(
-                    new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d10003")));
+                    new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d10003")));
       }
       check(targetResources.get(i), deviceIdList);
     }
@@ -6345,14 +6345,14 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       TSDataType tsDataType = i < 2 ? TSDataType.TEXT : TSDataType.INT64;
       for (int j = 0; j < 7; j++) {
         measurementMaxTime.putIfAbsent(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d1000" + i + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d1000" + i + PATH_SEPARATOR + "s" + j,
             Long.MIN_VALUE);
         List<IMeasurementSchema> schemas = new ArrayList<>();
         TSDataType dataType = i == 1 || i == 3 ? TSDataType.TEXT : TSDataType.INT64;
         schemas.add(new MeasurementSchema("s" + j, dataType));
         AlignedPath path =
             new AlignedPath(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (TsFileGeneratorUtils.getAlignDeviceOffset() + i),
@@ -6372,12 +6372,12 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
           IBatchDataIterator iterator = block.getTsBlockSingleColumnIterator();
           while (iterator.hasNext()) {
             if (measurementMaxTime.get(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d1000" + i + PATH_SEPARATOR + "s" + j)
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d1000" + i + PATH_SEPARATOR + "s" + j)
                 >= iterator.currentTime()) {
               Assert.fail();
             }
             measurementMaxTime.put(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d1000" + i + PATH_SEPARATOR + "s" + j,
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d1000" + i + PATH_SEPARATOR + "s" + j,
                 iterator.currentTime());
             count++;
             iterator.next();
@@ -6419,81 +6419,81 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       performer.perform();
       Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
       Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
       Assert.assertEquals(4, targetResources.size());
       List<IDeviceID> deviceIdList = new ArrayList<>();
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
       for (int i = 0; i < 2; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
       for (int i = 2; i < 3; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"));
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d5"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d5"));
       for (int i = 3; i < 4; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d5")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d5")));
         check(targetResources.get(i), deviceIdList);
       }
     } catch (MetadataException
@@ -6525,50 +6525,50 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
       performer.perform();
       Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
       Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
-      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_SG);
+      CompactionUtils.moveTargetFile(targetResources, CompactionTaskType.CROSS, COMPACTION_TEST_DB);
 
       Assert.assertEquals(2, targetResources.size());
       List<IDeviceID> deviceIdList = new ArrayList<>();
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"));
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"));
       for (int i = 0; i < 1; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertFalse(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"));
-      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"));
+      deviceIdList.add(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"));
       for (int i = 1; i < 2; i++) {
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2")));
         Assert.assertTrue(
             targetResources
                 .get(i)
-                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3")));
+                .isDeviceIdExist(new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3")));
         check(targetResources.get(i), deviceIdList);
       }
 
@@ -6576,7 +6576,7 @@ public class ReadPointCompactionPerformerTest extends AbstractCompactionTest {
         for (int j = 0; j < 4; j++) {
           PartialPath path =
               new MeasurementPath(
-                  COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i,
+                  COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i,
                   "s" + j,
                   new MeasurementSchema("s" + j, TSDataType.INT64));
           IDataBlockReader tsBlockReader =

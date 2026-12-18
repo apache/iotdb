@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
+import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
@@ -42,6 +43,7 @@ import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.agent.task.connection.PipeEventCollector;
+import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
@@ -55,6 +57,7 @@ import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEp
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.epoch.TsFileEpoch;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeInsertionDataNodeListener;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowNode;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
@@ -71,6 +74,7 @@ import org.apache.tsfile.read.common.Path;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.MeasurementSchema;
+import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -80,6 +84,8 @@ import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -87,7 +93,9 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -1205,6 +1213,261 @@ public class PipeRealtimeExtractTest {
       Assert.assertNull(extractor.supply());
     } finally {
       commitManager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id);
+    }
+  }
+
+  @Test
+  public void testProgressReportsCannotPassAnUnsealedTsFile() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source = createTsFileSourceForTest(null, meta)) {
+      final TsFileResource pending = createTsFileResource(dataRegion1, "127-1-0-0.tsfile");
+      pending.updateProgressIndex(new SimpleProgressIndex(1, 2));
+      // Model the two notifications separately. The insert registers the file but has no output
+      // (and hence no commit id) until its TsFile notification arrives.
+      final PipeRealtimeEvent insert =
+          bindToTestPipe(
+              PipeRealtimeEventFactory.createRealtimeEvent(
+                  createInsertRowNode("pending", "a"), pending),
+              source,
+              meta);
+      Assert.assertTrue(insert.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+      source.extract(insert);
+      Assert.assertNull(source.supply());
+      Assert.assertNull(insert.getEvent().getCommitterKey());
+
+      extractReport(source, meta, 1);
+      commitSuppliedEvent(source.supply(), manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), meta.getProgressIndex());
+
+      extractReport(source, meta, 2);
+      commitSuppliedEvent(source.supply(), manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), meta.getProgressIndex());
+
+      extractReport(source, meta, 1);
+      extractReport(source, meta, 3);
+      final ProgressReportEvent merged = (ProgressReportEvent) source.supply();
+      Assert.assertEquals(new SimpleProgressIndex(1, 3), merged.getProgressIndex());
+      Assert.assertNull(source.supply());
+      commitSuppliedEvent(merged, manager);
+      Assert.assertFalse(meta.getProgressIndex().isEqualOrAfter(pending.getMaxProgressIndex()));
+
+      extractTsFileForTest(source, meta, pending, false);
+      final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) source.supply();
+      commitSuppliedEvent(file, manager);
+      Assert.assertEquals(pending.getMaxProgressIndex(), meta.getProgressIndex());
+      extractReport(source, meta, 4);
+      commitSuppliedEvent(source.supply(), manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 4), meta.getProgressIndex());
+    } finally {
+      manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id);
+    }
+  }
+
+  @Test
+  public void testDeleteWithoutProgressIndexWithPendingTsFile() throws Exception {
+    final PipeTsFileEpochProgressIndexKeeper keeper =
+        PipeTsFileEpochProgressIndexKeeper.getInstance();
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source =
+        new PipeRealtimeDataRegionTsFileSource()) {
+      final PipeParameters parameters =
+          new PipeParameters(
+              Map.of(
+                  PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.d.s1",
+                  PipeSourceConstant.SOURCE_INCLUSION_KEY, "data.insert,data.delete"));
+      source.validate(new PipeParameterValidator(parameters));
+      source.customize(
+          parameters,
+          new PipeTaskRuntimeConfiguration(
+              new PipeTaskSourceRuntimeEnvironment(
+                  TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, meta)));
+      registerPendingFile(source);
+
+      final DeleteDataNode node =
+          new DeleteDataNode(
+              new PlanNodeId("delete"),
+              Collections.singletonList(new MeasurementPath("root.sg.d.s1")),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE);
+      final PipeRealtimeEvent event =
+          bindToTestPipe(PipeRealtimeEventFactory.createRealtimeEvent(node), source, meta);
+      Assert.assertNull(event.getProgressIndex());
+      Assert.assertTrue(event.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+      source.extract(event);
+
+      final PipeSchemaRegionWritePlanEvent delete =
+          (PipeSchemaRegionWritePlanEvent) source.supply();
+      Assert.assertSame(event.getEvent(), delete);
+      Assert.assertNull(delete.getProgressIndex());
+      releaseSuppliedEvent(delete);
+    } finally {
+      keeper.clearProgressIndex(dataRegion1, TEST_PIPE_NAME);
+    }
+  }
+
+  @Test
+  public void testFilteredDeleteCannotPassAnUnsealedTsFile() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(new SimpleProgressIndex(1, 1), 1);
+    try (final PipeRealtimeDataRegionTsFileSource source =
+        new PipeRealtimeDataRegionTsFileSource()) {
+      final PipeParameters parameters =
+          new PipeParameters(
+              Map.of(
+                  PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.d.s1",
+                  PipeSourceConstant.SOURCE_INCLUSION_KEY, "data.insert,data.delete"));
+      source.validate(new PipeParameterValidator(parameters));
+      source.customize(
+          parameters,
+          new PipeTaskRuntimeConfiguration(
+              new PipeTaskSourceRuntimeEnvironment(
+                  TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, meta)));
+      Assert.assertTrue(source.shouldExtractDeletion());
+      final TsFileResource pending = registerPendingFile(source);
+
+      final DeleteDataNode node =
+          new DeleteDataNode(
+              new PlanNodeId("delete"),
+              Collections.singletonList(new MeasurementPath("root.sg.d.s2")),
+              Long.MIN_VALUE,
+              Long.MAX_VALUE);
+      final PipeRealtimeEvent event =
+          bindToTestPipe(PipeRealtimeEventFactory.createRealtimeEvent(node), source, meta);
+      ((PipeSchemaRegionWritePlanEvent) event.getEvent())
+          .bindProgressIndex(new SimpleProgressIndex(1, 3));
+      Assert.assertTrue(event.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+      source.extract(event);
+      final PipeSchemaRegionWritePlanEvent delete =
+          (PipeSchemaRegionWritePlanEvent) source.supply();
+      Assert.assertEquals(new SimpleProgressIndex(1, 3), delete.getProgressIndex());
+
+      final UnboundedBlockingPendingQueue<Event> output =
+          new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+      final PipeEventCollector collector =
+          new PipeEventCollector(
+              output, TEST_PIPE_CREATION_TIME, dataRegion1Id, source.getSourceId(), false, false);
+      collector.collect(delete);
+      Assert.assertEquals(0, output.size());
+      Assert.assertTrue(collector.hasNoGeneratedEvent());
+      Assert.assertTrue(collector.hasNoCollectInvocationAfterReset());
+      // The processor commits the original event when filtering leaves no output.
+      commitSuppliedEvent(delete, manager);
+      Assert.assertTrue(delete.getCommitId() > 0);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), meta.getProgressIndex());
+
+      extractTsFileForTest(source, meta, pending, false);
+      final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) source.supply();
+      commitSuppliedEvent(file, manager);
+      Assert.assertEquals(delete.getCommitId() + 1, file.getCommitId());
+      Assert.assertEquals(pending.getMaxProgressIndex(), meta.getProgressIndex());
+    } finally {
+      manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id);
+    }
+  }
+
+  @Test
+  public void testProgressReportMergeRechecksTailAfterSupply() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source = createTsFileSourceForTest(null, meta)) {
+      registerPendingFile(source);
+      final ProgressReportEvent first = extractReport(source, meta, 1);
+      final CompletableFuture<Long> producerId = new CompletableFuture<>();
+      final Future<ProgressReportEvent> producer;
+      // The producer has read the old tail when it blocks on this monitor. Supply can
+      // reenter the monitor and remove that tail before the producer resumes.
+      synchronized (first) {
+        producer =
+            writeService.submit(
+                () -> {
+                  producerId.complete(Thread.currentThread().getId());
+                  return extractReport(source, meta, 3);
+                });
+        final long id = producerId.get(10, TimeUnit.SECONDS);
+        Awaitility.await()
+            .atMost(10, TimeUnit.SECONDS)
+            .until(
+                () -> {
+                  final ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(id);
+                  return info != null
+                      && info.getThreadState() == Thread.State.BLOCKED
+                      && info.getLockInfo() != null
+                      && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(first);
+                });
+        Assert.assertSame(first, source.supply());
+      }
+      final ProgressReportEvent second = producer.get(10, TimeUnit.SECONDS);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), first.getProgressIndex());
+      Assert.assertSame(second, source.supply());
+      Assert.assertEquals(new SimpleProgressIndex(1, 3), second.getProgressIndex());
+      Assert.assertNull(source.supply());
+      commitSuppliedEvent(first, manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), meta.getProgressIndex());
+      commitSuppliedEvent(second, manager);
+      Assert.assertEquals(new SimpleProgressIndex(1, 1), meta.getProgressIndex());
+    } finally {
+      manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id);
+    }
+  }
+
+  private TsFileResource registerPendingFile(final PipeRealtimeDataRegionSource source)
+      throws IOException {
+    final TsFileResource pending = createTsFileResource(dataRegion1, "130-1-0-0.tsfile");
+    pending.updateProgressIndex(new SimpleProgressIndex(1, 2));
+    PipeTsFileEpochProgressIndexKeeper.getInstance()
+        .registerProgressIndex(dataRegion1, TEST_PIPE_NAME, pending);
+    return pending;
+  }
+
+  private ProgressReportEvent extractReport(
+      final PipeRealtimeDataRegionSource source, final PipeTaskMeta meta, final long index) {
+    final ProgressReportEvent report =
+        new ProgressReportEvent(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, meta);
+    report.bindProgressIndex(new SimpleProgressIndex(1, index));
+    Assert.assertTrue(report.increaseReferenceCount(TEST_REFERENCE_HOLDER));
+    source.extract(PipeRealtimeEventFactory.createRealtimeEvent(report));
+    return report;
+  }
+
+  @Test
+  public void testGuardedTsFileRetiresOnlyAfterItsGeneratedTabletCommits() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source = createTsFileSourceForTest(null, meta)) {
+      final PipeTsFileEpochProgressIndexKeeper keeper =
+          PipeTsFileEpochProgressIndexKeeper.getInstance();
+      final String scope = TEST_PIPE_NAME;
+      final TsFileResource low = createTsFileResource(dataRegion1, "128-1-0-0.tsfile");
+      low.updateProgressIndex(new SimpleProgressIndex(1, 2));
+      keeper.registerProgressIndex(dataRegion1, scope, low);
+      final TsFileResource high = createTreeTsFileResource("128-2-0-0.tsfile");
+      high.updateProgressIndex(new SimpleProgressIndex(1, 3));
+      extractTsFileForTest(source, meta, high, false);
+      final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) source.supply();
+      Assert.assertFalse(file.isShouldReportOnCommit());
+      final UnboundedBlockingPendingQueue<Event> output =
+          new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+      final PipeEventCollector collector =
+          new PipeEventCollector(
+              output, TEST_PIPE_CREATION_TIME, dataRegion1Id, source.getSourceId(), true, false);
+      collector.collect(file);
+      Assert.assertEquals(1, output.size());
+      final PipeRawTabletInsertionEvent tablet = (PipeRawTabletInsertionEvent) output.directPoll();
+      Assert.assertTrue(tablet.isNeedToReport());
+      Assert.assertFalse(tablet.isShouldReportOnCommit());
+      Assert.assertTrue(file.decreaseReferenceCount(TEST_REFERENCE_HOLDER, false));
+      Assert.assertTrue(keeper.containsTsFile(dataRegion1, scope, high.getTsFilePath()));
+      Assert.assertTrue(tablet.decreaseReferenceCount(TEST_REFERENCE_HOLDER, true));
+      Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
+      Assert.assertFalse(keeper.containsTsFile(dataRegion1, scope, high.getTsFilePath()));
+      Assert.assertTrue(keeper.containsTsFile(dataRegion1, scope, low.getTsFilePath()));
+    } finally {
+      manager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1Id);
     }
   }
 

@@ -62,8 +62,8 @@ public class IoTDBCustomRegionGroupExtensionIT {
   private static final int testReplicationFactor = 3;
   private static final long testTimePartitionInterval = 604800000;
 
-  private static final String sg = "root.sg";
-  private static final int testSgNum = 2;
+  private static final String databasePrefix = "root.sg";
+  private static final int testDatabaseNum = 2;
 
   @Before
   public void setUp() throws Exception {
@@ -95,24 +95,25 @@ public class IoTDBCustomRegionGroupExtensionIT {
     try (SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
 
-      for (int i = 0; i < testSgNum; i++) {
-        String curSg = sg + i;
+      for (int i = 0; i < testDatabaseNum; i++) {
+        String currentDatabase = databasePrefix + i;
 
         /* Set StorageGroup */
-        TSStatus status = client.setDatabase(new TDatabaseSchema(curSg));
+        TSStatus status = client.setDatabase(new TDatabaseSchema(currentDatabase));
         Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
 
         /* Insert a DataPartition to create DataRegionGroups */
         Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
             ConfigNodeTestUtils.constructPartitionSlotsMap(
-                curSg, 0, 10, 0, 10, testTimePartitionInterval);
+                currentDatabase, 0, 10, 0, 10, testTimePartitionInterval);
         TDataPartitionTableResp dataPartitionTableResp =
             client.getOrCreateDataPartitionTable(new TDataPartitionReq(partitionSlotsMap));
         Assert.assertEquals(
             TSStatusCode.SUCCESS_STATUS.getStatusCode(),
             dataPartitionTableResp.getStatus().getCode());
 
-        ByteBuffer patternTree = generatePatternTreeBuffer(new String[] {curSg + ".d1.s1"});
+        ByteBuffer patternTree =
+            generatePatternTreeBuffer(new String[] {currentDatabase + ".d1.s1"});
         TSchemaPartitionReq schemaPartitionReq = new TSchemaPartitionReq(patternTree);
         TSchemaPartitionTableResp schemaPartitionTableResp =
             client.getOrCreateSchemaPartitionTable(schemaPartitionReq);
@@ -130,12 +131,12 @@ public class IoTDBCustomRegionGroupExtensionIT {
             .getRegionInfoList()
             .forEach(
                 regionInfo -> {
-                  if (regionInfo.getDatabase().equals(curSg)
+                  if (regionInfo.getDatabase().equals(currentDatabase)
                       && TConsensusGroupType.DataRegion.equals(
                           regionInfo.getConsensusGroupId().getType())) {
                     dataRegionCount.getAndIncrement();
                   }
-                  if (regionInfo.getDatabase().equals(curSg)
+                  if (regionInfo.getDatabase().equals(currentDatabase)
                       && TConsensusGroupType.SchemaRegion.equals(
                           regionInfo.getConsensusGroupId().getType())) {
                     schemaRegionCount.getAndIncrement();

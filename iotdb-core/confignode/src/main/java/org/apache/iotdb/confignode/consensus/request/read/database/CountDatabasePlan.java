@@ -28,26 +28,26 @@ import java.util.List;
 
 public class CountDatabasePlan extends ConfigPhysicalReadPlan {
 
-  private final String[] storageGroupPattern;
+  private final String[] databasePattern;
   private final PathPatternTree scope;
 
-  public CountDatabasePlan(final List<String> storageGroupPattern, final PathPatternTree scope) {
+  public CountDatabasePlan(final List<String> databasePattern, final PathPatternTree scope) {
     super(ConfigPhysicalPlanType.CountDatabase);
-    this.storageGroupPattern = storageGroupPattern.toArray(new String[0]);
+    this.databasePattern = databasePattern.toArray(new String[0]);
     this.scope = scope;
   }
 
   public CountDatabasePlan(
       final ConfigPhysicalPlanType type,
-      final List<String> storageGroupPattern,
+      final List<String> databasePattern,
       final PathPatternTree scope) {
     super(type);
-    this.storageGroupPattern = storageGroupPattern.toArray(new String[0]);
+    this.databasePattern = databasePattern.toArray(new String[0]);
     this.scope = scope;
   }
 
   public String[] getDatabasePattern() {
-    return storageGroupPattern;
+    return databasePattern;
   }
 
   public PathPatternTree getScope() {
@@ -63,11 +63,11 @@ public class CountDatabasePlan extends ConfigPhysicalReadPlan {
       return false;
     }
     final CountDatabasePlan that = (CountDatabasePlan) o;
-    return Arrays.equals(storageGroupPattern, that.storageGroupPattern);
+    return Arrays.equals(databasePattern, that.databasePattern);
   }
 
   @Override
   public int hashCode() {
-    return Arrays.hashCode(storageGroupPattern);
+    return Arrays.hashCode(databasePattern);
   }
 }

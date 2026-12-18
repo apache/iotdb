@@ -195,14 +195,21 @@ public class ProcedureManager {
   }
 
   public void startExecutor() {
+    startExecutor(null);
+  }
+
+  public void startExecutor(final Runnable beforeStartingWorkers) {
     if (!executor.isRunning()) {
       executor.init(CONFIG_NODE_CONFIG.getProcedureCoreWorkerThreadsCount());
-      executor.startWorkers();
       executor.startCompletedCleaner(
           CONFIG_NODE_CONFIG.getProcedureCompletedCleanInterval(),
           CONFIG_NODE_CONFIG.getProcedureCompletedEvictTTL());
       executor.addInternalProcedure(partitionTableCleaner);
       store.start();
+      if (beforeStartingWorkers != null) {
+        beforeStartingWorkers.run();
+      }
+      executor.startWorkers();
       LOGGER.info("ProcedureManager is started successfully.");
     }
   }
@@ -219,6 +226,10 @@ public class ProcedureManager {
     }
   }
 
+  public boolean isProcedureExecutionThread() {
+    return ProcedureExecutor.isProcedureExecutionThread();
+  }
+
   @TestOnly
   public TSStatus createManyDatabases() {
     this.executor.submitProcedure(new CreateManyDatabasesProcedure());
@@ -232,9 +243,9 @@ public class ProcedureManager {
   }
 
   public TSStatus deleteDatabases(
-      List<TDatabaseSchema> deleteSgSchemaList, boolean isGeneratedByPipe) {
+      List<TDatabaseSchema> databaseSchemasToDelete, boolean isGeneratedByPipe) {
     List<DeleteDatabaseProcedure> procedures = new ArrayList<>();
-    for (TDatabaseSchema databaseSchema : deleteSgSchemaList) {
+    for (TDatabaseSchema databaseSchema : databaseSchemasToDelete) {
       DeleteDatabaseProcedure deleteDatabaseProcedure =
           new DeleteDatabaseProcedure(databaseSchema, isGeneratedByPipe);
       DeleteDatabaseProcedure procedure =

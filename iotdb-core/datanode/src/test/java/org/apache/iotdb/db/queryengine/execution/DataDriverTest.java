@@ -81,7 +81,7 @@ import static org.mockito.ArgumentMatchers.eq;
 
 public class DataDriverTest {
 
-  private static final String DATA_DRIVER_TEST_SG = "root.DataDriverTest";
+  private static final String DATA_DRIVER_TEST_DB = "root.DataDriverTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -101,7 +101,7 @@ public class DataDriverTest {
           org.apache.tsfile.exception.write.WriteProcessException {
     IoTDBDescriptor.getInstance().getConfig().setDriverTaskExecutionTimeSliceInMs(10000);
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, DATA_DRIVER_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, DATA_DRIVER_TEST_DB);
   }
 
   @After
@@ -115,7 +115,7 @@ public class DataDriverTest {
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
     try {
       MeasurementPath measurementPath1 =
-          new MeasurementPath(DATA_DRIVER_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(DATA_DRIVER_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       Set<String> allSensors = new HashSet<>();
       allSensors.add("sensor0");
       allSensors.add("sensor1");
@@ -154,7 +154,7 @@ public class DataDriverTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath2 =
-          new MeasurementPath(DATA_DRIVER_TEST_SG + ".device0.sensor1", TSDataType.INT32);
+          new MeasurementPath(DATA_DRIVER_TEST_DB + ".device0.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(1),
@@ -185,7 +185,7 @@ public class DataDriverTest {
           new LimitOperator(driverContext.getOperatorContexts().get(3), 250, timeJoinOperator);
 
       fragmentInstanceContext.setSourcePaths(driverContext.getPaths());
-      String deviceId = DATA_DRIVER_TEST_SG + ".device0";
+      String deviceId = DATA_DRIVER_TEST_DB + ".device0";
       Mockito.when(
               dataRegion.query(
                   eq(driverContext.getPaths()),
@@ -263,7 +263,7 @@ public class DataDriverTest {
     try {
       MeasurementPath measurementPath1 =
           new MeasurementPath(
-              new PartialPath(DATA_DRIVER_TEST_SG + ".device0"),
+              new PartialPath(DATA_DRIVER_TEST_DB + ".device0"),
               new MeasurementSchema("sensor0", TSDataType.INT32));
       Set<String> allSensors = new HashSet<>();
       allSensors.add("sensor0");
@@ -304,7 +304,7 @@ public class DataDriverTest {
 
       MeasurementPath measurementPath2 =
           new MeasurementPath(
-              new PartialPath(DATA_DRIVER_TEST_SG + ".device0"),
+              new PartialPath(DATA_DRIVER_TEST_DB + ".device0"),
               new MeasurementSchema("sensor1", TSDataType.INT32));
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(
@@ -338,7 +338,7 @@ public class DataDriverTest {
       fakeOperator.getOperatorContext().setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       fragmentInstanceContext.setSourcePaths(driverContext.getPaths());
-      String deviceId = DATA_DRIVER_TEST_SG + ".device0";
+      String deviceId = DATA_DRIVER_TEST_DB + ".device0";
       Mockito.when(
               dataRegion.query(
                   eq(driverContext.getPaths()),

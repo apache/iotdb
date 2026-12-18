@@ -32,7 +32,7 @@ import java.util.List;
 public class FlushStatement extends Statement implements IConfigStatement {
 
   /** list of database */
-  private List<PartialPath> storageGroups;
+  private List<PartialPath> databases;
 
   // being null indicates flushing both seq and unseq data
   private Boolean isSeq;
@@ -43,12 +43,12 @@ public class FlushStatement extends Statement implements IConfigStatement {
     this.statementType = flushType;
   }
 
-  public List<PartialPath> getStorageGroups() {
-    return storageGroups;
+  public List<PartialPath> getDatabases() {
+    return databases;
   }
 
-  public void setStorageGroups(List<PartialPath> storageGroups) {
-    this.storageGroups = storageGroups;
+  public void setDatabases(List<PartialPath> databases) {
+    this.databases = databases;
   }
 
   public Boolean isSeq() {
@@ -74,10 +74,10 @@ public class FlushStatement extends Statement implements IConfigStatement {
 
   @Override
   public List<PartialPath> getPaths() {
-    if (storageGroups == null) {
+    if (databases == null) {
       return Collections.emptyList();
     }
-    return storageGroups;
+    return databases;
   }
 
   @Override

@@ -41,12 +41,14 @@ import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class TsFileManager {
-  private final String storageGroupName;
+  private final String databaseName;
   private String dataRegionId;
   private final String dataRegionSysDir;
 
   /** Serialize queries, delete resource files, compaction cleanup files */
   private final ReadWriteLock resourceListLock = new ReentrantReadWriteLock();
+
+  private final ReadWriteLock tsFileLifecycleLock = new ReentrantReadWriteLock();
 
   private String writeLockHolder;
   // time partition -> double linked list of tsfiles
@@ -56,8 +58,8 @@ public class TsFileManager {
   private volatile boolean allowCompaction = true;
   private final AtomicLong currentCompactionTaskSerialId = new AtomicLong(0);
 
-  public TsFileManager(String storageGroupName, String dataRegionId, String dataRegionSysDir) {
-    this.storageGroupName = storageGroupName;
+  public TsFileManager(String databaseName, String dataRegionId, String dataRegionSysDir) {
+    this.databaseName = databaseName;
     this.dataRegionSysDir = dataRegionSysDir;
     this.dataRegionId = dataRegionId;
   }
@@ -320,7 +322,7 @@ public class TsFileManager {
     if (false) {
       PipeDataNodeResourceManager.compaction()
           .emitResult(
-              storageGroupName,
+              databaseName,
               dataRegionId,
               timePartition,
               seqFileResources,
@@ -401,8 +403,32 @@ public class TsFileManager {
     writeLockHolder = "";
   }
 
-  public String getStorageGroupName() {
-    return storageGroupName;
+  public void lockForHistoricalTsFileExtraction() {
+    tsFileLifecycleLock.writeLock().lock();
+  }
+
+  public void unlockForHistoricalTsFileExtraction() {
+    tsFileLifecycleLock.writeLock().unlock();
+  }
+
+  public void lockForCompaction() {
+    tsFileLifecycleLock.readLock().lock();
+  }
+
+  public void unlockForCompaction() {
+    tsFileLifecycleLock.readLock().unlock();
+  }
+
+  public boolean tryLockForDirectTsFileDeletion() {
+    return tsFileLifecycleLock.readLock().tryLock();
+  }
+
+  public void unlockForDirectTsFileDeletion() {
+    tsFileLifecycleLock.readLock().unlock();
+  }
+
+  public String getDatabaseName() {
+    return databaseName;
   }
 
   public String getDataRegionSysDir() {
@@ -462,7 +488,7 @@ public class TsFileManager {
     try {
       FileTimeIndexCacheRecorder.getInstance()
           .compactFileTimeIndexIfNeeded(
-              storageGroupName,
+              databaseName,
               Integer.parseInt(dataRegionId),
               currentResourceSize,
               sequenceFiles,

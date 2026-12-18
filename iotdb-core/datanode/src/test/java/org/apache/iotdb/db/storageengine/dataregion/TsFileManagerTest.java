@@ -38,6 +38,12 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -45,16 +51,16 @@ import static org.junit.Assert.assertTrue;
 
 public class TsFileManagerTest {
 
-  File tempSGDir;
+  File tempDatabaseDir;
   private TsFileManager tsFileManager;
   private List<TsFileResource> seqResources;
   private List<TsFileResource> unseqResources;
 
   @Before
   public void setUp() throws IOException, WriteProcessException, MetadataException {
-    tempSGDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
-    tempSGDir.mkdirs();
-    tsFileManager = new TsFileManager("test", "0", tempSGDir.getAbsolutePath());
+    tempDatabaseDir = new File(TestConstant.BASE_OUTPUT_PATH.concat("tempSG"));
+    tempDatabaseDir.mkdirs();
+    tsFileManager = new TsFileManager("test", "0", tempDatabaseDir.getAbsolutePath());
     seqResources = new ArrayList<>();
     for (int i = 0; i < 5; i++) {
       TsFileResource resource = generateTsFileResource(i);
@@ -69,7 +75,7 @@ public class TsFileManagerTest {
 
   @After
   public void tearDown() throws IOException, StorageEngineException {
-    FileUtils.deleteDirectory(tempSGDir);
+    FileUtils.deleteDirectory(tempDatabaseDir);
   }
 
   private TsFileResource generateTsFileResource(int id) {
@@ -78,6 +84,93 @@ public class TsFileManagerTest {
             TsFileNameGenerator.generateNewTsFilePath(
                 TestConstant.BASE_OUTPUT_PATH, id, id, id, id));
     return new TsFileResource(file);
+  }
+
+  @Test
+  public void testHistoricalExtractionBlocksCompactionAndDirectDeletion() throws Exception {
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    final CountDownLatch compactionStarted = new CountDownLatch(1);
+    tsFileManager.lockForHistoricalTsFileExtraction();
+    boolean extractionLockHeld = true;
+    try {
+      final Future<Boolean> deletion =
+          executor.submit(
+              () -> {
+                final boolean locked = tsFileManager.tryLockForDirectTsFileDeletion();
+                if (locked) {
+                  tsFileManager.unlockForDirectTsFileDeletion();
+                }
+                return locked;
+              });
+      assertFalse(deletion.get(10, TimeUnit.SECONDS));
+
+      final Future<?> compaction =
+          executor.submit(
+              () -> {
+                compactionStarted.countDown();
+                tsFileManager.lockForCompaction();
+                try {
+                  // The lock represents the full compaction lifetime.
+                } finally {
+                  tsFileManager.unlockForCompaction();
+                }
+              });
+
+      assertTrue(compactionStarted.await(10, TimeUnit.SECONDS));
+      try {
+        compaction.get(100, TimeUnit.MILLISECONDS);
+        throw new AssertionError("Compaction should wait for historical extraction");
+      } catch (final TimeoutException expected) {
+        // The extraction lock keeps the compaction writer blocked.
+      }
+      tsFileManager.unlockForHistoricalTsFileExtraction();
+      extractionLockHeld = false;
+      compaction.get(10, TimeUnit.SECONDS);
+    } finally {
+      if (extractionLockHeld) {
+        tsFileManager.unlockForHistoricalTsFileExtraction();
+      }
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  public void testCompactionBlocksHistoricalExtraction() throws Exception {
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    final CountDownLatch extractionStarted = new CountDownLatch(1);
+    tsFileManager.lockForCompaction();
+    boolean compactionLockHeld = true;
+    try {
+      final Future<?> extraction =
+          executor.submit(
+              () -> {
+                extractionStarted.countDown();
+                tsFileManager.lockForHistoricalTsFileExtraction();
+                try {
+                  // The lock represents the full historical extraction lifetime.
+                } finally {
+                  tsFileManager.unlockForHistoricalTsFileExtraction();
+                }
+              });
+
+      assertTrue(extractionStarted.await(10, TimeUnit.SECONDS));
+      try {
+        extraction.get(100, TimeUnit.MILLISECONDS);
+        throw new AssertionError("Historical extraction should wait for compaction");
+      } catch (final TimeoutException expected) {
+        // The compaction lock keeps the extraction reader blocked.
+      }
+      tsFileManager.unlockForCompaction();
+      compactionLockHeld = false;
+      extraction.get(10, TimeUnit.SECONDS);
+    } finally {
+      if (compactionLockHeld) {
+        tsFileManager.unlockForCompaction();
+      }
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
   }
 
   /** just compaction once */

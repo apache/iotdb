@@ -30,7 +30,6 @@ import org.apache.iotdb.itbase.category.MultiClusterIT2ManualCreateSchema;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
-import org.junit.Ignore;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
@@ -105,7 +104,6 @@ public class IoTDBPipeInclusionIT extends AbstractPipeDualManualIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testPureSchemaInclusionWithMultiplePattern() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
 
@@ -119,7 +117,7 @@ public class IoTDBPipeInclusionIT extends AbstractPipeDualManualIT {
       final Map<String, String> connectorAttributes = new HashMap<>();
 
       extractorAttributes.put("extractor.inclusion", "schema");
-      extractorAttributes.put("path", "root.ln.wf01.wt01.status,root.ln.wf02.**");
+      extractorAttributes.put("source.path", "root.ln.wf01.wt01.status,root.ln.wf02.**");
 
       connectorAttributes.put("connector", "iotdb-thrift-connector");
       connectorAttributes.put("connector.ip", receiverIp);
@@ -180,7 +178,6 @@ public class IoTDBPipeInclusionIT extends AbstractPipeDualManualIT {
   }
 
   @Test
-  @Ignore("Disabled: multi/exclusion tree patterns are blocked in this branch")
   public void testPureSchemaInclusionWithExclusionPattern() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
 
@@ -195,9 +192,9 @@ public class IoTDBPipeInclusionIT extends AbstractPipeDualManualIT {
 
       extractorAttributes.put("extractor.inclusion", "schema");
       // Include root.ln.**
-      extractorAttributes.put("path", "root.ln.**");
+      extractorAttributes.put("source.path", "root.ln.**");
       // Exclude root.ln.wf02.* and root.ln.wf03.wt01.status
-      extractorAttributes.put("path.exclusion", "root.ln.wf02.**, root.ln.wf03.wt01.status");
+      extractorAttributes.put("source.path.exclusion", "root.ln.wf02.**, root.ln.wf03.wt01.status");
 
       connectorAttributes.put("connector", "iotdb-thrift-connector");
       connectorAttributes.put("connector.ip", receiverIp);

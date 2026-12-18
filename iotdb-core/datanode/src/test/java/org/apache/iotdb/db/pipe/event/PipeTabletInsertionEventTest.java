@@ -271,6 +271,17 @@ public class PipeTabletInsertionEventTest {
   }
 
   @Test
+  public void testInsertNodeBarrierSurvivesTabletConversionAndReparsing() throws Exception {
+    final PipeInsertNodeTabletInsertionEvent insert =
+        new PipeInsertNodeTabletInsertionEvent(insertRowNode);
+    insert.skipReportOnCommitAndGeneratedEvents();
+    final PipeRawTabletInsertionEvent last = insert.toRawTabletInsertionEvents().get(0);
+    Assert.assertTrue(last.isNeedToReport());
+    Assert.assertFalse(last.isShouldReportOnCommit());
+    Assert.assertFalse(last.parseEventWithPatternOrTime().isShouldReportOnCommit());
+  }
+
+  @Test
   public void markAsNeedToReportShouldInheritSourceTsFileGeneratedReportSkipping()
       throws Exception {
     final PipeTsFileInsertionEvent sourceEvent = Mockito.mock(PipeTsFileInsertionEvent.class);

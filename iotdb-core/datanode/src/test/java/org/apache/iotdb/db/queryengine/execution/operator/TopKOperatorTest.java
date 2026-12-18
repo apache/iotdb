@@ -90,17 +90,17 @@ import static org.mockito.Mockito.when;
  * org.apache.iotdb.db.queryengine.execution.operator.MergeSortOperatorTest}.
  */
 public class TopKOperatorTest {
-  private static final String TOP_K_OPERATOR_TEST_SG = "root.TopKOperatorTest";
+  private static final String TOP_K_OPERATOR_TEST_DB = "root.TopKOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
   private final List<TsFileResource> seqResources = new ArrayList<>();
   private final List<TsFileResource> unSeqResources = new ArrayList<>();
 
-  private static final String DEVICE0 = TOP_K_OPERATOR_TEST_SG + ".device0";
-  private static final String DEVICE1 = TOP_K_OPERATOR_TEST_SG + ".device1";
-  private static final String DEVICE2 = TOP_K_OPERATOR_TEST_SG + ".device2";
-  private static final String DEVICE3 = TOP_K_OPERATOR_TEST_SG + ".device3";
+  private static final String DEVICE0 = TOP_K_OPERATOR_TEST_DB + ".device0";
+  private static final String DEVICE1 = TOP_K_OPERATOR_TEST_DB + ".device1";
+  private static final String DEVICE2 = TOP_K_OPERATOR_TEST_DB + ".device2";
+  private static final String DEVICE3 = TOP_K_OPERATOR_TEST_DB + ".device3";
 
   private int dataNodeId;
 
@@ -115,7 +115,7 @@ public class TopKOperatorTest {
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
     TSFileDescriptor.getInstance().getConfig().setMaxTsBlockLineNumber(3);
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, TOP_K_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, TOP_K_OPERATOR_TEST_DB);
   }
 
   @After
@@ -188,7 +188,7 @@ public class TopKOperatorTest {
           11, new PlanNodeId("11"), TopKOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(0),
@@ -200,7 +200,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath2 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(1),
@@ -212,7 +212,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath3 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator3 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(2),
@@ -224,7 +224,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath4 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(3),
@@ -236,7 +236,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath5 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(4),
@@ -495,7 +495,7 @@ public class TopKOperatorTest {
           17, new PlanNodeId("17"), TopKOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(0),
@@ -509,7 +509,7 @@ public class TopKOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath2 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(1),
@@ -523,7 +523,7 @@ public class TopKOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath3 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator3 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(2),
@@ -537,7 +537,7 @@ public class TopKOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath4 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(3),
@@ -551,7 +551,7 @@ public class TopKOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath5 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(4),
@@ -565,7 +565,7 @@ public class TopKOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath6 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device3.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device3.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator6 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(5),
@@ -579,7 +579,7 @@ public class TopKOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath7 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device3.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device3.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator7 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(6),
@@ -890,7 +890,7 @@ public class TopKOperatorTest {
           13, new PlanNodeId("13"), TopKOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(0),
@@ -902,7 +902,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath2 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(1),
@@ -914,7 +914,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath3 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator3 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(2),
@@ -926,7 +926,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath4 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(3),
@@ -938,7 +938,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath5 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(4),
@@ -950,7 +950,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath6 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device3.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device3.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator6 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(5),
@@ -962,7 +962,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath7 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device3.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device3.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator7 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(6),
@@ -1376,7 +1376,7 @@ public class TopKOperatorTest {
           11, new PlanNodeId("11"), TopKOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(0),
@@ -1389,7 +1389,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath2 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(1),
@@ -1402,7 +1402,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath3 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator3 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(2),
@@ -1415,7 +1415,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath4 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator4 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(3),
@@ -1428,7 +1428,7 @@ public class TopKOperatorTest {
       OperatorContext.setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath5 =
-          new MeasurementPath(TOP_K_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(TOP_K_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator5 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(4),

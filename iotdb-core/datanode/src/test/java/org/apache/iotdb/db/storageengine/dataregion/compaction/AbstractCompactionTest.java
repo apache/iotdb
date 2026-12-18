@@ -96,7 +96,7 @@ public class AbstractCompactionTest {
   protected List<TsFileResource> unseqResources = new ArrayList<>();
   private int chunkGroupSize = 0;
   private int pageSize = 0;
-  protected static String COMPACTION_TEST_SG = TsFileGeneratorUtils.testStorageGroup;
+  protected static String COMPACTION_TEST_DB = TsFileGeneratorUtils.testStorageGroup;
   private TSDataType dataType;
 
   protected int maxDeviceNum = 25;
@@ -142,14 +142,14 @@ public class AbstractCompactionTest {
   private final long oldLongestExpiredTime =
       IoTDBDescriptor.getInstance().getConfig().getMaxExpiredTime();
 
-  protected static File STORAGE_GROUP_DIR =
+  protected static File DATABASE_DIR =
       new File(
           TestConstant.BASE_OUTPUT_PATH
               + "data"
               + File.separator
               + "sequence"
               + File.separator
-              + COMPACTION_TEST_SG);
+              + COMPACTION_TEST_DB);
   protected static File SEQ_DIRS =
       new File(
           TestConstant.BASE_OUTPUT_PATH
@@ -157,7 +157,7 @@ public class AbstractCompactionTest {
               + File.separator
               + "sequence"
               + File.separator
-              + COMPACTION_TEST_SG
+              + COMPACTION_TEST_DB
               + File.separator
               + "0"
               + File.separator
@@ -169,7 +169,7 @@ public class AbstractCompactionTest {
               + File.separator
               + "unsequence"
               + File.separator
-              + COMPACTION_TEST_SG
+              + COMPACTION_TEST_DB
               + File.separator
               + "0"
               + File.separator
@@ -182,7 +182,7 @@ public class AbstractCompactionTest {
   private int fileCount = 0;
 
   protected TsFileManager tsFileManager =
-      new TsFileManager(COMPACTION_TEST_SG, "0", STORAGE_GROUP_DIR.getPath());
+      new TsFileManager(COMPACTION_TEST_DB, "0", DATABASE_DIR.getPath());
 
   public void setUp()
       throws IOException, WriteProcessException, MetadataException, InterruptedException {
@@ -216,7 +216,7 @@ public class AbstractCompactionTest {
                 + File.separator
                 + "sequence"
                 + File.separator
-                + COMPACTION_TEST_SG
+                + COMPACTION_TEST_DB
                 + File.separator
                 + "0"
                 + File.separator
@@ -229,7 +229,7 @@ public class AbstractCompactionTest {
                 + File.separator
                 + "unsequence"
                 + File.separator
-                + COMPACTION_TEST_SG
+                + COMPACTION_TEST_DB
                 + File.separator
                 + "0"
                 + File.separator
@@ -379,14 +379,14 @@ public class AbstractCompactionTest {
       for (int j = 0; j < deviceIndexes.size(); j++) {
         resource.updateStartTime(
             new PlainDeviceID(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (deviceIndexes.get(j) + deviceStartindex)),
             startTime + pointNum * i + timeInterval * i);
         resource.updateEndTime(
             new PlainDeviceID(
-                COMPACTION_TEST_SG
+                COMPACTION_TEST_DB
                     + PATH_SEPARATOR
                     + "d"
                     + (deviceIndexes.get(j) + deviceStartindex)),
@@ -417,9 +417,9 @@ public class AbstractCompactionTest {
 
     for (int i = deviceStartindex; i < deviceStartindex + deviceNum; i++) {
       resource.updateStartTime(
-          new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i), startTime);
+          new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i), startTime);
       resource.updateEndTime(
-          new PlainDeviceID(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i), endTime);
+          new PlainDeviceID(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i), endTime);
     }
 
     resource.updatePlanIndexes(fileVersion);
@@ -614,7 +614,7 @@ public class AbstractCompactionTest {
     for (int dIndex = 0; dIndex < deviceNum; dIndex++) {
       for (int mIndex = 0; mIndex < measurementNum; mIndex++) {
         seriesPaths.add(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + IoTDBConstant.PATH_SEPARATOR
                 + "d"
                 + dIndex

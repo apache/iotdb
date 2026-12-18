@@ -91,7 +91,7 @@ public class PartitionCache {
   private final int cacheSize = config.getPartitionCacheSize();
 
   /** the cache of database */
-  private final Set<String> storageGroupCache = Collections.synchronizedSet(new HashSet<>());
+  private final Set<String> databaseCache = Collections.synchronizedSet(new HashSet<>());
 
   /** storage -> schemaPartitionTable */
   private final Cache<String, SchemaPartitionTable> schemaPartitionCache;
@@ -106,7 +106,7 @@ public class PartitionCache {
   private final Map<TConsensusGroupId, TRegionReplicaSet> groupIdToReplicaSetMap = new HashMap<>();
 
   /** The lock of cache */
-  private final ReentrantReadWriteLock storageGroupCacheLock = new ReentrantReadWriteLock();
+  private final ReentrantReadWriteLock databaseCacheLock = new ReentrantReadWriteLock();
 
   private final ReentrantReadWriteLock schemaPartitionCacheLock = new ReentrantReadWriteLock();
   private final ReentrantReadWriteLock dataPartitionCacheLock = new ReentrantReadWriteLock();
@@ -136,17 +136,17 @@ public class PartitionCache {
    * @param isAutoCreate whether auto create database when cache miss
    * @param userName
    */
-  public Map<String, List<String>> getStorageGroupToDevice(
+  public Map<String, List<String>> getDatabaseToDevice(
       List<String> devicePaths, boolean tryToFetch, boolean isAutoCreate, String userName) {
     DatabaseCacheResult<List<String>> result =
         new DatabaseCacheResult<List<String>>() {
           @Override
-          public void put(String device, String storageGroupName) {
-            map.computeIfAbsent(storageGroupName, k -> new ArrayList<>());
-            map.get(storageGroupName).add(device);
+          public void put(String device, String databaseName) {
+            map.computeIfAbsent(databaseName, k -> new ArrayList<>());
+            map.get(databaseName).add(device);
           }
         };
-    getStorageGroupCacheResult(result, devicePaths, tryToFetch, isAutoCreate, userName);
+    getDatabaseCacheResult(result, devicePaths, tryToFetch, isAutoCreate, userName);
     return result.getMap();
   }
 
@@ -158,16 +158,16 @@ public class PartitionCache {
    * @param isAutoCreate whether auto create database when cache miss
    * @param userName
    */
-  public Map<String, String> getDeviceToStorageGroup(
+  public Map<String, String> getDeviceToDatabase(
       List<String> devicePaths, boolean tryToFetch, boolean isAutoCreate, String userName) {
     DatabaseCacheResult<String> result =
         new DatabaseCacheResult<String>() {
           @Override
-          public void put(String device, String storageGroupName) {
-            map.put(device, storageGroupName);
+          public void put(String device, String databaseName) {
+            map.put(device, databaseName);
           }
         };
-    getStorageGroupCacheResult(result, devicePaths, tryToFetch, isAutoCreate, userName);
+    getDatabaseCacheResult(result, devicePaths, tryToFetch, isAutoCreate, userName);
     return result.getMap();
   }
 
@@ -177,11 +177,11 @@ public class PartitionCache {
    * @param devicePath the path of device
    * @return database name, return null if cache miss
    */
-  private String getStorageGroupName(String devicePath) {
-    synchronized (storageGroupCache) {
-      for (String storageGroupName : storageGroupCache) {
-        if (PathUtils.isStartWith(devicePath, storageGroupName)) {
-          return storageGroupName;
+  private String getDatabaseName(String devicePath) {
+    synchronized (databaseCache) {
+      for (String databaseName : databaseCache) {
+        if (PathUtils.isStartWith(devicePath, databaseName)) {
+          return databaseName;
         }
       }
     }
@@ -194,27 +194,26 @@ public class PartitionCache {
    * @param result the result of get database cache
    * @param devicePaths the devices that need to hit
    */
-  private void fetchStorageGroupAndUpdateCache(
-      DatabaseCacheResult<?> result, List<String> devicePaths)
+  private void fetchDatabaseAndUpdateCache(DatabaseCacheResult<?> result, List<String> devicePaths)
       throws ClientManagerException, TException {
-    storageGroupCacheLock.writeLock().lock();
+    databaseCacheLock.writeLock().lock();
     try (ConfigNodeClient client =
         configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       result.reset();
       getDatabaseMap(result, devicePaths, true);
       if (!result.isSuccess()) {
         TGetDatabaseReq req = new TGetDatabaseReq(ROOT_PATH, SchemaConstant.ALL_MATCH_SCOPE_BINARY);
-        TDatabaseSchemaResp storageGroupSchemaResp = client.getMatchedDatabaseSchemas(req);
-        if (storageGroupSchemaResp.getStatus().getCode()
+        TDatabaseSchemaResp databaseSchemaResp = client.getMatchedDatabaseSchemas(req);
+        if (databaseSchemaResp.getStatus().getCode()
             == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-          Set<String> storageGroupNames = storageGroupSchemaResp.getDatabaseSchemaMap().keySet();
+          Set<String> databaseNames = databaseSchemaResp.getDatabaseSchemaMap().keySet();
           // update all database into cache
-          updateStorageCache(storageGroupNames);
+          updateStorageCache(databaseNames);
           getDatabaseMap(result, devicePaths, true);
         }
       }
     } finally {
-      storageGroupCacheLock.writeLock().unlock();
+      databaseCacheLock.writeLock().unlock();
     }
   }
 
@@ -226,10 +225,10 @@ public class PartitionCache {
    * @param userName
    * @throws RuntimeException if failed to create database
    */
-  private void createStorageGroupAndUpdateCache(
+  private void createDatabaseAndUpdateCache(
       DatabaseCacheResult<?> result, List<String> devicePaths, String userName)
       throws ClientManagerException, MetadataException, TException {
-    storageGroupCacheLock.writeLock().lock();
+    databaseCacheLock.writeLock().lock();
     try (ConfigNodeClient client =
         configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       // Try to check whether database need to be created
@@ -245,7 +244,7 @@ public class PartitionCache {
             databaseNamesNeedCreated.add(SchemaConstant.SYSTEM_DATABASE);
           } else {
             PartialPath databaseNameNeedCreated =
-                MetaUtils.getStorageGroupPathByLevel(
+                MetaUtils.getDatabasePathByLevel(
                     new PartialPath(devicePath), config.getDefaultDatabaseLevel());
             databaseNamesNeedCreated.add(databaseNameNeedCreated.getFullPath());
           }
@@ -269,15 +268,15 @@ public class PartitionCache {
           } finally {
             PerformanceOverviewMetrics.getInstance().recordAuthCost(System.nanoTime() - startTime);
           }
-          TDatabaseSchema storageGroupSchema = new TDatabaseSchema();
-          storageGroupSchema.setName(databaseName);
+          TDatabaseSchema databaseSchema = new TDatabaseSchema();
+          databaseSchema.setName(databaseName);
           if (SchemaConstant.SYSTEM_DATABASE.equals(databaseName)) {
-            storageGroupSchema.setMinSchemaRegionGroupNum(1);
-            storageGroupSchema.setMaxSchemaRegionGroupNum(1);
-            storageGroupSchema.setMaxDataRegionGroupNum(1);
-            storageGroupSchema.setMaxDataRegionGroupNum(1);
+            databaseSchema.setMinSchemaRegionGroupNum(1);
+            databaseSchema.setMaxSchemaRegionGroupNum(1);
+            databaseSchema.setMaxDataRegionGroupNum(1);
+            databaseSchema.setMaxDataRegionGroupNum(1);
           }
-          TSStatus tsStatus = client.setDatabase(storageGroupSchema);
+          TSStatus tsStatus = client.setDatabase(databaseSchema);
           if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == tsStatus.getCode()
               || TSStatusCode.DATABASE_ALREADY_EXISTS.getStatusCode() == tsStatus.getCode()) {
             successFullyCreatedDatabases.add(databaseName);
@@ -286,7 +285,7 @@ public class PartitionCache {
             updateStorageCache(successFullyCreatedDatabases);
             logger.warn(
                 "[{} Cache] failed to create database {}",
-                CacheMetrics.STORAGE_GROUP_CACHE_NAME,
+                CacheMetrics.DATABASE_CACHE_NAME,
                 databaseName);
             throw new RuntimeException(new IoTDBException(tsStatus.message, tsStatus.code));
           }
@@ -296,7 +295,7 @@ public class PartitionCache {
         getDatabaseMap(result, devicePaths, false);
       }
     } finally {
-      storageGroupCacheLock.writeLock().unlock();
+      databaseCacheLock.writeLock().unlock();
     }
   }
 
@@ -309,18 +308,18 @@ public class PartitionCache {
    */
   private void getDatabaseMap(
       DatabaseCacheResult<?> result, List<String> devicePaths, boolean failFast) {
-    storageGroupCacheLock.readLock().lock();
+    databaseCacheLock.readLock().lock();
     try {
       // reset result before try
       result.reset();
       boolean status = true;
       for (String devicePath : devicePaths) {
-        String storageGroupName = getStorageGroupName(devicePath);
-        if (null == storageGroupName) {
+        String databaseName = getDatabaseName(devicePath);
+        if (null == databaseName) {
           if (logger.isDebugEnabled()) {
             logger.debug(
                 "[{} Cache] miss when search device {}",
-                CacheMetrics.STORAGE_GROUP_CACHE_NAME,
+                CacheMetrics.DATABASE_CACHE_NAME,
                 devicePath);
           }
           status = false;
@@ -330,7 +329,7 @@ public class PartitionCache {
             result.addMissedDevice(devicePath);
           }
         } else {
-          result.put(devicePath, storageGroupName);
+          result.put(devicePath, databaseName);
         }
       }
       // setFailed the result when miss
@@ -339,13 +338,11 @@ public class PartitionCache {
       }
       if (logger.isDebugEnabled()) {
         logger.debug(
-            "[{} Cache] hit when search device {}",
-            CacheMetrics.STORAGE_GROUP_CACHE_NAME,
-            devicePaths);
+            "[{} Cache] hit when search device {}", CacheMetrics.DATABASE_CACHE_NAME, devicePaths);
       }
-      cacheMetrics.record(status, CacheMetrics.STORAGE_GROUP_CACHE_NAME);
+      cacheMetrics.record(status, CacheMetrics.DATABASE_CACHE_NAME);
     } finally {
-      storageGroupCacheLock.readLock().unlock();
+      databaseCacheLock.readLock().unlock();
     }
   }
 
@@ -358,7 +355,7 @@ public class PartitionCache {
    * @param isAutoCreate whether auto create database when device miss
    * @param userName
    */
-  private void getStorageGroupCacheResult(
+  private void getDatabaseCacheResult(
       DatabaseCacheResult<?> result,
       List<String> devicePaths,
       boolean tryToFetch,
@@ -377,10 +374,10 @@ public class PartitionCache {
     if (!result.isSuccess() && tryToFetch) {
       try {
         // try to fetch database from config node when miss
-        fetchStorageGroupAndUpdateCache(result, devicePaths);
+        fetchDatabaseAndUpdateCache(result, devicePaths);
         if (!result.isSuccess() && isAutoCreate) {
           // try to auto create database of failed device
-          createStorageGroupAndUpdateCache(result, devicePaths, userName);
+          createDatabaseAndUpdateCache(result, devicePaths, userName);
           if (!result.isSuccess()) {
             throw new StatementAnalyzeException("Failed to get database Map");
           }
@@ -399,40 +396,40 @@ public class PartitionCache {
   /**
    * update database cache
    *
-   * @param storageGroupNames the database names that need to update
+   * @param databaseNames the database names that need to update
    */
-  public void updateStorageCache(Set<String> storageGroupNames) {
-    storageGroupCacheLock.writeLock().lock();
+  public void updateStorageCache(Set<String> databaseNames) {
+    databaseCacheLock.writeLock().lock();
     try {
-      storageGroupCache.addAll(storageGroupNames);
+      databaseCache.addAll(databaseNames);
     } finally {
-      storageGroupCacheLock.writeLock().unlock();
+      databaseCacheLock.writeLock().unlock();
     }
   }
 
   /**
    * invalidate database cache
    *
-   * @param storageGroupNames the databases that need to invalid
+   * @param databaseNames the databases that need to invalid
    */
-  public void removeFromStorageGroupCache(List<String> storageGroupNames) {
-    storageGroupCacheLock.writeLock().lock();
+  public void removeFromDatabaseCache(List<String> databaseNames) {
+    databaseCacheLock.writeLock().lock();
     try {
-      for (String storageGroupName : storageGroupNames) {
-        storageGroupCache.remove(storageGroupName);
+      for (String databaseName : databaseNames) {
+        databaseCache.remove(databaseName);
       }
     } finally {
-      storageGroupCacheLock.writeLock().unlock();
+      databaseCacheLock.writeLock().unlock();
     }
   }
 
   /** invalidate all database cache */
-  public void removeFromStorageGroupCache() {
-    storageGroupCacheLock.writeLock().lock();
+  public void removeFromDatabaseCache() {
+    databaseCacheLock.writeLock().lock();
     try {
-      storageGroupCache.clear();
+      databaseCache.clear();
     } finally {
-      storageGroupCacheLock.writeLock().unlock();
+      databaseCacheLock.writeLock().unlock();
     }
   }
 
@@ -552,32 +549,31 @@ public class PartitionCache {
   /**
    * get schemaPartition
    *
-   * @param storageGroupToDeviceMap database to devices map
-   * @return SchemaPartition of storageGroupToDeviceMap
+   * @param databaseToDeviceMap database to devices map
+   * @return the schema partition for the requested devices in each database
    */
-  public SchemaPartition getSchemaPartition(Map<String, List<String>> storageGroupToDeviceMap) {
+  public SchemaPartition getSchemaPartition(Map<String, List<String>> databaseToDeviceMap) {
     schemaPartitionCacheLock.readLock().lock();
     try {
-      if (storageGroupToDeviceMap.size() == 0) {
+      if (databaseToDeviceMap.size() == 0) {
         cacheMetrics.record(false, CacheMetrics.SCHEMA_PARTITION_CACHE_NAME);
         return null;
       }
       Map<String, Map<TSeriesPartitionSlot, TRegionReplicaSet>> schemaPartitionMap =
           new HashMap<>();
       // check cache for each database
-      for (Map.Entry<String, List<String>> entry : storageGroupToDeviceMap.entrySet()) {
-        String storageGroupName = entry.getKey();
+      for (Map.Entry<String, List<String>> entry : databaseToDeviceMap.entrySet()) {
+        String databaseName = entry.getKey();
         Map<TSeriesPartitionSlot, TRegionReplicaSet> regionReplicaSetMap =
-            schemaPartitionMap.computeIfAbsent(storageGroupName, k -> new HashMap<>());
-        SchemaPartitionTable schemaPartitionTable =
-            schemaPartitionCache.getIfPresent(storageGroupName);
+            schemaPartitionMap.computeIfAbsent(databaseName, k -> new HashMap<>());
+        SchemaPartitionTable schemaPartitionTable = schemaPartitionCache.getIfPresent(databaseName);
         if (null == schemaPartitionTable) {
           // if database not find, then return cache miss.
           if (logger.isDebugEnabled()) {
             logger.debug(
                 "[{} Cache] miss when search database {}",
                 CacheMetrics.SCHEMA_PARTITION_CACHE_NAME,
-                storageGroupName);
+                databaseName);
           }
           cacheMetrics.record(false, CacheMetrics.SCHEMA_PARTITION_CACHE_NAME);
           return null;
@@ -632,11 +628,11 @@ public class PartitionCache {
     try {
       for (Map.Entry<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> entry1 :
           schemaPartitionTable.entrySet()) {
-        String storageGroupName = entry1.getKey();
-        SchemaPartitionTable result = schemaPartitionCache.getIfPresent(storageGroupName);
+        String databaseName = entry1.getKey();
+        SchemaPartitionTable result = schemaPartitionCache.getIfPresent(databaseName);
         if (null == result) {
           result = new SchemaPartitionTable();
-          schemaPartitionCache.put(storageGroupName, result);
+          schemaPartitionCache.put(databaseName, result);
         }
         Map<TSeriesPartitionSlot, TConsensusGroupId> seriesPartitionSlotTConsensusGroupIdMap =
             result.getSchemaPartitionMap();
@@ -650,12 +646,12 @@ public class PartitionCache {
   /**
    * invalid schemaPartitionCache by database
    *
-   * @param storageGroupName the databases that need to invalid
+   * @param databaseName the databases that need to invalid
    */
-  public void invalidSchemaPartitionCache(String storageGroupName) {
+  public void invalidSchemaPartitionCache(String databaseName) {
     schemaPartitionCacheLock.writeLock().lock();
     try {
-      schemaPartitionCache.invalidate(storageGroupName);
+      schemaPartitionCache.invalidate(databaseName);
     } finally {
       schemaPartitionCacheLock.writeLock().unlock();
     }
@@ -678,14 +674,14 @@ public class PartitionCache {
   /**
    * get dataPartition by query param map
    *
-   * @param storageGroupToQueryParamsMap database to dataPartitionQueryParam map
-   * @return DataPartition of storageGroupToQueryParamsMap
+   * @param databaseToQueryParamsMap database to dataPartitionQueryParam map
+   * @return the data partition for the query parameters in each database
    */
   public DataPartition getDataPartition(
-      Map<String, List<DataPartitionQueryParam>> storageGroupToQueryParamsMap) {
+      Map<String, List<DataPartitionQueryParam>> databaseToQueryParamsMap) {
     dataPartitionCacheLock.readLock().lock();
     try {
-      if (storageGroupToQueryParamsMap.isEmpty()) {
+      if (databaseToQueryParamsMap.isEmpty()) {
         cacheMetrics.record(false, CacheMetrics.DATA_PARTITION_CACHE_NAME);
         return null;
       }
@@ -696,7 +692,7 @@ public class PartitionCache {
 
       // check cache for each database
       for (Map.Entry<String, List<DataPartitionQueryParam>> entry :
-          storageGroupToQueryParamsMap.entrySet()) {
+          databaseToQueryParamsMap.entrySet()) {
         String databaseName = entry.getKey();
         List<DataPartitionQueryParam> params = entry.getValue();
 
@@ -854,9 +850,9 @@ public class PartitionCache {
       for (Map.Entry<
               String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
           entry1 : dataPartitionTable.entrySet()) {
-        String storageGroupName = entry1.getKey();
-        if (null != storageGroupName) {
-          DataPartitionTable result = dataPartitionCache.getIfPresent(storageGroupName);
+        String databaseName = entry1.getKey();
+        if (null != databaseName) {
+          DataPartitionTable result = dataPartitionCache.getIfPresent(databaseName);
           boolean needToUpdateCache = (null == result);
           if (needToUpdateCache) {
             result = new DataPartitionTable();
@@ -884,7 +880,7 @@ public class PartitionCache {
             }
           }
           if (needToUpdateCache) {
-            dataPartitionCache.put(storageGroupName, result);
+            dataPartitionCache.put(databaseName, result);
           }
         }
       }
@@ -894,14 +890,14 @@ public class PartitionCache {
   }
 
   /**
-   * invalid dataPartitionCache by storageGroup
+   * Invalidate the data partition cache for the database.
    *
-   * @param storageGroup the databases that need to invalid
+   * @param database the databases that need to invalid
    */
-  public void invalidDataPartitionCache(String storageGroup) {
+  public void invalidDataPartitionCache(String database) {
     dataPartitionCacheLock.writeLock().lock();
     try {
-      dataPartitionCache.invalidate(storageGroup);
+      dataPartitionCache.invalidate(database);
     } finally {
       dataPartitionCacheLock.writeLock().unlock();
     }
@@ -923,7 +919,7 @@ public class PartitionCache {
     if (logger.isDebugEnabled()) {
       logger.debug("[Partition Cache] invalid");
     }
-    removeFromStorageGroupCache();
+    removeFromDatabaseCache();
     invalidAllDataPartitionCache();
     invalidAllSchemaPartitionCache();
     invalidReplicaSetCache();
@@ -938,7 +934,7 @@ public class PartitionCache {
         + "cacheSize="
         + cacheSize
         + ", storageGroupCache="
-        + storageGroupCache
+        + databaseCache
         + ", replicaSetCache="
         + groupIdToReplicaSetMap
         + ", schemaPartitionCache="

@@ -65,6 +65,7 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
   private final AtomicBoolean generatedEventRegisteredWithSource = new AtomicBoolean(false);
   private final AtomicBoolean generatedEventOutcomeReported = new AtomicBoolean(false);
   private boolean needToReport;
+  private volatile boolean shouldReportGeneratedEventsOnCommit = true;
 
   private final PipeTabletMemoryBlock allocatedMemoryBlock;
 
@@ -103,7 +104,7 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
                 : null;
     this.needToReport = needToReport;
     inheritSourceAuthentication(sourceEvent);
-    inheritSourceEventReportSkippingIfNecessary();
+    inheritProgressReportPolicy(sourceEvent);
 
     // Allocate empty memory block, will be resized later.
     this.allocatedMemoryBlock =
@@ -376,18 +377,28 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
           });
     }
     this.needToReport = true;
-    inheritSourceEventReportSkippingIfNecessary();
+    inheritProgressReportPolicy(sourceEvent);
   }
 
-  private void inheritSourceEventReportSkippingIfNecessary() {
-    if (needToReport && shouldSkipReportOnCommitBecauseOfSourceEvent()) {
-      skipReportOnCommit();
+  public PipeRawTabletInsertionEvent skipReportOnCommitAndGeneratedEvents() {
+    shouldReportGeneratedEventsOnCommit = false;
+    skipReportOnCommit();
+    return this;
+  }
+
+  public boolean shouldReportGeneratedEventsOnCommit() {
+    return shouldReportGeneratedEventsOnCommit;
+  }
+
+  private void inheritProgressReportPolicy(final EnrichedEvent source) {
+    if ((source instanceof PipeTsFileInsertionEvent
+            && !((PipeTsFileInsertionEvent) source).shouldReportGeneratedEventsOnCommit())
+        || (source instanceof PipeInsertNodeTabletInsertionEvent
+            && !((PipeInsertNodeTabletInsertionEvent) source).shouldReportGeneratedEventsOnCommit())
+        || (source instanceof PipeRawTabletInsertionEvent
+            && !((PipeRawTabletInsertionEvent) source).shouldReportGeneratedEventsOnCommit())) {
+      skipReportOnCommitAndGeneratedEvents();
     }
-  }
-
-  private boolean shouldSkipReportOnCommitBecauseOfSourceEvent() {
-    return sourceEvent instanceof PipeTsFileInsertionEvent
-        && !((PipeTsFileInsertionEvent) sourceEvent).shouldReportGeneratedEventsOnCommit();
   }
 
   // This getter is reserved for user-defined plugins

@@ -56,7 +56,7 @@ import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogReader;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogWriter;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanDeserializer;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanSerializer;
-import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowSGMemoryImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowDatabaseMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.IMemMNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.req.IShowDevicesPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.req.IShowNodesPlan;
@@ -149,9 +149,9 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   private volatile boolean initialized = false;
   private boolean ratisLogAppenderBufferReserved = false;
 
-  private final String storageGroupDirPath;
+  private final String databaseDirPath;
   private final String schemaRegionDirPath;
-  private final String storageGroupFullPath;
+  private final String databaseFullPath;
   private final SchemaRegionId schemaRegionId;
 
   // the log file writer
@@ -163,18 +163,18 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   private final DataNodeSchemaQuotaManager schemaQuotaManager =
       DataNodeSchemaQuotaManager.getInstance();
 
-  private MTreeBelowSGMemoryImpl mtree;
+  private MTreeBelowDatabaseMemoryImpl mtree;
   private TagManager tagManager;
 
   // region Interfaces and Implementation of initialization, snapshot, recover and clear
   public SchemaRegionMemoryImpl(final ISchemaRegionParams schemaRegionParams)
       throws MetadataException {
 
-    storageGroupFullPath = schemaRegionParams.getDatabase().getFullPath();
+    databaseFullPath = schemaRegionParams.getDatabase().getFullPath();
     this.schemaRegionId = schemaRegionParams.getSchemaRegionId();
 
-    storageGroupDirPath = config.getSchemaDir() + File.separator + storageGroupFullPath;
-    schemaRegionDirPath = storageGroupDirPath + File.separator + schemaRegionId.getId();
+    databaseDirPath = config.getSchemaDir() + File.separator + databaseFullPath;
+    schemaRegionDirPath = databaseDirPath + File.separator + schemaRegionId.getId();
 
     // In ratis mode, no matter create schemaRegion or recover schemaRegion, the working dir should
     // be clear first
@@ -187,7 +187,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
     this.regionStatistics =
         new MemSchemaRegionStatistics(
             schemaRegionId.getId(), schemaRegionParams.getSchemaEngineStatistics());
-    this.metric = new SchemaRegionMemMetric(regionStatistics, storageGroupFullPath);
+    this.metric = new SchemaRegionMemMetric(regionStatistics, databaseFullPath);
     init();
   }
 
@@ -221,8 +221,8 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
 
       tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
       mtree =
-          new MTreeBelowSGMemoryImpl(
-              new PartialPath(storageGroupFullPath),
+          new MTreeBelowDatabaseMemoryImpl(
+              new PartialPath(databaseFullPath),
               tagManager::readTags,
               tagManager::readAttributes,
               regionStatistics,
@@ -248,14 +248,14 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   }
 
   private void initDir() throws SchemaDirCreationFailureException {
-    final File sgSchemaFolder = SystemFileFactory.INSTANCE.getFile(storageGroupDirPath);
-    if (!sgSchemaFolder.exists()) {
-      if (sgSchemaFolder.mkdirs()) {
-        logger.info("create database schema folder {}", storageGroupDirPath);
+    final File databaseSchemaFolder = SystemFileFactory.INSTANCE.getFile(databaseDirPath);
+    if (!databaseSchemaFolder.exists()) {
+      if (databaseSchemaFolder.mkdirs()) {
+        logger.info("create database schema folder {}", databaseDirPath);
       } else {
-        if (!sgSchemaFolder.exists()) {
-          logger.error("create database schema folder {} failed.", storageGroupDirPath);
-          throw new SchemaDirCreationFailureException(storageGroupDirPath);
+        if (!databaseSchemaFolder.exists()) {
+          logger.error("create database schema folder {} failed.", databaseDirPath);
+          throw new SchemaDirCreationFailureException(databaseDirPath);
         }
       }
     }
@@ -341,11 +341,11 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
         logger.debug(
             "spend {} ms to deserialize {} mtree from mlog.bin",
             System.currentTimeMillis() - time,
-            storageGroupFullPath);
+            databaseFullPath);
         return idx;
       } catch (final Exception e) {
         e.printStackTrace();
-        throw new IOException("Failed to parse " + storageGroupFullPath + " mlog.bin for err:" + e);
+        throw new IOException("Failed to parse " + databaseFullPath + " mlog.bin for err:" + e);
       }
     } else {
       return 0;
@@ -414,7 +414,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
 
   @Override
   public String getDatabaseFullPath() {
-    return storageGroupFullPath;
+    return databaseFullPath;
   }
 
   @Override
@@ -495,9 +495,9 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
 
       long mtreeSnapshotStartTime = System.currentTimeMillis();
       mtree =
-          MTreeBelowSGMemoryImpl.loadFromSnapshot(
+          MTreeBelowDatabaseMemoryImpl.loadFromSnapshot(
               latestSnapshotRootDir,
-              storageGroupFullPath,
+              databaseFullPath,
               regionStatistics,
               metric,
               measurementMNode -> {
@@ -515,7 +515,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
                   logger.error(
                       DataNodeSchemaMessages.FAILED_TO_RECOVER_TAG_INDEX,
                       measurementMNode.getName(),
-                      storageGroupFullPath,
+                      databaseFullPath,
                       schemaRegionId,
                       measurementMNode.getOffset(),
                       e);

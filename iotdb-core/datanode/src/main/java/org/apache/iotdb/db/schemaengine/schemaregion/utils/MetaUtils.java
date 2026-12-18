@@ -58,7 +58,7 @@ public class MetaUtils {
    * @param path path
    * @param level level
    */
-  public static PartialPath getStorageGroupPathByLevel(PartialPath path, int level)
+  public static PartialPath getDatabasePathByLevel(PartialPath path, int level)
       throws MetadataException {
     String[] nodeNames = path.getNodes();
     if (nodeNames.length <= level) {

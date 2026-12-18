@@ -83,7 +83,7 @@ import static org.junit.Assert.assertTrue;
 
 public class RawDataAggregationOperatorTest {
 
-  private static final String AGGREGATION_OPERATOR_TEST_SG = "root.RawDataAggregationOperatorTest";
+  private static final String AGGREGATION_OPERATOR_TEST_DB = "root.RawDataAggregationOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -97,7 +97,7 @@ public class RawDataAggregationOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, AGGREGATION_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, AGGREGATION_OPERATOR_TEST_DB);
     this.instanceNotificationExecutor =
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
   }
@@ -908,7 +908,7 @@ public class RawDataAggregationOperatorTest {
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
 
     MeasurementPath measurementPath1 =
-        new MeasurementPath(AGGREGATION_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+        new MeasurementPath(AGGREGATION_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
     Set<String> allSensors = new HashSet<>();
     allSensors.add("sensor0");
     allSensors.add("sensor1");
@@ -953,7 +953,7 @@ public class RawDataAggregationOperatorTest {
     seriesScanOperator1.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));
 
     MeasurementPath measurementPath2 =
-        new MeasurementPath(AGGREGATION_OPERATOR_TEST_SG + ".device0.sensor1", TSDataType.INT32);
+        new MeasurementPath(AGGREGATION_OPERATOR_TEST_DB + ".device0.sensor1", TSDataType.INT32);
     SeriesScanOperator seriesScanOperator2 =
         new SeriesScanOperator(
             driverContext.getOperatorContexts().get(1),

@@ -99,12 +99,12 @@ public class IoTDBAutoRegionGroupExtensionIT {
     try (SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
 
-      setStorageGroupAndCheckRegionGroupDistribution(client);
+      setDatabaseAndCheckRegionGroupDistribution(client);
 
       // Delete all StorageGroups
       for (int i = 0; i < TEST_DATABASE_NUM; i++) {
-        String curSg = DATABASE + i;
-        client.deleteDatabase(new TDeleteDatabaseReq(curSg));
+        String currentDatabase = DATABASE + i;
+        client.deleteDatabase(new TDeleteDatabaseReq(currentDatabase));
       }
       boolean isAllRegionGroupDeleted = false;
       for (int retry = 0; retry < retryNum; retry++) {
@@ -119,27 +119,27 @@ public class IoTDBAutoRegionGroupExtensionIT {
       Assert.assertTrue(isAllRegionGroupDeleted);
 
       // Re-test for safety
-      setStorageGroupAndCheckRegionGroupDistribution(client);
+      setDatabaseAndCheckRegionGroupDistribution(client);
     }
   }
 
-  private void setStorageGroupAndCheckRegionGroupDistribution(SyncConfigNodeIServiceClient client)
+  private void setDatabaseAndCheckRegionGroupDistribution(SyncConfigNodeIServiceClient client)
       throws TException, IllegalPathException, IOException {
 
     for (int i = 0; i < TEST_DATABASE_NUM; i++) {
-      String curSg = DATABASE + i;
+      String currentDatabase = DATABASE + i;
       TSStatus status =
           client.setDatabase(
-              new TDatabaseSchema(curSg)
+              new TDatabaseSchema(currentDatabase)
                   .setMinSchemaRegionGroupNum(TEST_MIN_SCHEMA_REGION_GROUP_NUM)
                   .setMinDataRegionGroupNum(TEST_MIN_DATA_REGION_GROUP_NUM));
       Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
 
       // Insert SchemaPartitions to create SchemaRegionGroups
-      String d0 = curSg + ".d0.s";
-      String d1 = curSg + ".d1.s";
-      String d2 = curSg + ".d2.s";
-      String d3 = curSg + ".d3.s";
+      String d0 = currentDatabase + ".d0.s";
+      String d1 = currentDatabase + ".d1.s";
+      String d2 = currentDatabase + ".d2.s";
+      String d3 = currentDatabase + ".d3.s";
       TSchemaPartitionReq schemaPartitionReq = new TSchemaPartitionReq();
       TSchemaPartitionTableResp schemaPartitionTableResp;
       ByteBuffer buffer = generatePatternTreeBuffer(new String[] {d0, d1, d2, d3});
@@ -152,7 +152,7 @@ public class IoTDBAutoRegionGroupExtensionIT {
       // Insert DataPartitions to create DataRegionGroups
       Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
-              curSg, 0, 10, 0, 10, TEST_TIME_PARTITION_INTERVAL);
+              currentDatabase, 0, 10, 0, 10, TEST_TIME_PARTITION_INTERVAL);
       TDataPartitionTableResp dataPartitionTableResp =
           client.getOrCreateDataPartitionTable(new TDataPartitionReq(partitionSlotsMap));
       Assert.assertEquals(

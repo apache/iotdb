@@ -59,6 +59,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -288,6 +289,9 @@ public class TsFileResource implements Cloneable {
   /** deserialize from disk */
   public void deserialize() throws IOException {
     try (InputStream inputStream = fsFactory.getBufferedInputStream(file + RESOURCE_SUFFIX)) {
+      if (inputStream == null) {
+        throw new FileNotFoundException(file + RESOURCE_SUFFIX);
+      }
       // The first byte is VERSION_NUMBER, second byte is timeIndexType.
       ReadWriteIOUtils.readByte(inputStream);
       timeIndex = ITimeIndex.createTimeIndex(inputStream);
@@ -1233,8 +1237,12 @@ public class TsFileResource implements Cloneable {
   }
 
   public boolean isEmpty() {
-    isEmpty.compareAndSet(
-        null, getFileStartTime() == Long.MAX_VALUE && getFileEndTime() == Long.MIN_VALUE);
+    if (!isClosed()) {
+      return getFileStartTime() == Long.MAX_VALUE && getFileEndTime() == Long.MIN_VALUE;
+    }
+    final boolean isCurrentlyEmpty =
+        getFileStartTime() == Long.MAX_VALUE && getFileEndTime() == Long.MIN_VALUE;
+    isEmpty.compareAndSet(null, isCurrentlyEmpty);
     return isEmpty.get();
   }
 

@@ -107,17 +107,17 @@ public class TsFileValidationTool {
                   seqDataDir.listFiles(file -> file.getName().endsWith(TSFILE_SUFFIX))));
       findIncorrectFiles(rootTsFiles);
 
-      List<File> sgDirs =
+      List<File> databaseDirs =
           Arrays.asList(Objects.requireNonNull(seqDataDir.listFiles(File::isDirectory)));
-      for (File sgDir : Objects.requireNonNull(sgDirs)) {
-        if (!checkIsDirectory(sgDir)) {
+      for (File databaseDir : Objects.requireNonNull(databaseDirs)) {
+        if (!checkIsDirectory(databaseDir)) {
           continue;
         }
         if (printDetails) {
-          printBoth("- Check files in database: " + sgDir.getAbsolutePath());
+          printBoth("- Check files in database: " + databaseDir.getAbsolutePath());
         }
         // get data region dirs
-        File[] dataRegionDirs = sgDir.listFiles();
+        File[] dataRegionDirs = databaseDir.listFiles();
         for (File dataRegionDir : Objects.requireNonNull(dataRegionDirs)) {
           if (!checkIsDirectory(dataRegionDir)) {
             continue;

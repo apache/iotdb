@@ -209,7 +209,7 @@ public class IoTDBSetConfigurationIT {
   }
 
   @Test
-  public void testSetDefaultSGLevel() throws SQLException {
+  public void testSetDefaultDatabaseLevel() throws SQLException {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
       // legal value
@@ -247,7 +247,7 @@ public class IoTDBSetConfigurationIT {
 
     // can start with an illegal value
     EnvFactory.getEnv().cleanClusterEnvironment();
-    EnvFactory.getEnv().getConfig().getCommonConfig().setDefaultStorageGroupLevel(-1);
+    EnvFactory.getEnv().getConfig().getCommonConfig().setDefaultDatabaseLevel(-1);
     EnvFactory.getEnv().initClusterEnvironment();
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {

@@ -22,12 +22,20 @@ package org.apache.iotdb.db.i18n;
 public final class DataNodePipeMessages {
 
   public static final String
+      EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_ARG_CONTAINS_A_MISSING_TSFILE_DURING_HISTORICAL_EXTRACTION_129A5982 =
+          "Pipe %s@%s: time partition %s contains a missing TsFile during historical extraction";
+
+  public static final String
       MESSAGE_SUBSCRIPTION_IS_DISABLED_WHEN_DATA_REGION_CONSENSUS_PROTOCOL_IS_RATIS_194CE431 =
           "Subscription is disabled when data region consensus protocol is Ratis.";
 
   public static final String
       MESSAGE_PIPE_DATA_INSERTION_IS_DISABLED_WHEN_DATA_REGION_CONSENSUS_PROTOCOL_IS_RATIS_7D669ECC =
           "Pipe synchronization with data insertion is disabled when data region consensus protocol is Ratis.";
+
+  public static final String
+      EXCEPTION_TWO_STAGE_AGGREGATE_SENDER_FOR_PIPE_ARG_CREATION_TIME_ARG_IS_CLOSED_D76F95EA =
+          "Two-stage aggregate sender for Pipe %s (creation time %d) is closed.";
 
   private DataNodePipeMessages() {}
 
@@ -59,6 +67,27 @@ public final class DataNodePipeMessages {
   public static final String
       MESSAGE_FAILED_TO_APPEND_LEGACY_PIPE_RECEIVER_FILE_ARG_AT_OFFSET_ARG_WITH_ARG_BYTES_ARG_57428A06 =
           "Failed to append legacy pipe receiver file %s at offset %d with %d bytes: %s";
+
+  public static final String PIPE_SKIPPING_TEMPORARY_TSFILE_WHICH_SHOULDN_T =
+      "Pipe skipping temporary TsFile which shouldn't be transferred: {}";
+
+  public static final String
+      MESSAGE_PIPE_TRANSFER_CRC_MISMATCH_CRC_MISMATCH_EXPECTED_ARG_BUT_RECEIVED_ARG_AD3D3CBD =
+          "[PIPE_TRANSFER_CRC_MISMATCH] CRC mismatch: expected %d but received %d";
+  public static final String MESSAGE_UNKNOWN_AD921D60 = "unknown";
+
+  public static final String
+      LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB =
+          "Receiver reported structural corruption in TsFile {}; sender SHA-256: {}; receiver status: {}";
+  public static final String
+      LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD =
+          "CRC mismatch while transferring TsFile {} (sender SHA-256: {}); network transmission corrupted the payload: {}";
+  public static final String
+      LOG_FAILED_TO_ENFORCE_MAXIMUM_SIZE_FOR_ACTIVE_LOAD_FAILURE_DIRECTORY_ARG_D2F9631D =
+          "Failed to enforce maximum size for active load failure directory {}.";
+  public static final String
+      LOG_FAILED_TO_ARCHIVE_STRUCTURALLY_CORRUPTED_TSFILE_ARG_IN_ARG_CD62E23A =
+          "Failed to archive structurally corrupted TsFile {} in {}.";
 
   public static final String
       LOG_THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLETINSERTIONEVENT_IGNORE_ARG_9D8780C0 =

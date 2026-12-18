@@ -23,6 +23,9 @@ public final class StorageEngineMessages {
 
   private StorageEngineMessages() {}
 
+  public static final String LOG_FAILED_TO_CREATE_SNAPSHOT_FOR_DATABASE_ARG_REGION_ARG_1A7C8DEA =
+      "为 database {}、region {} 创建快照失败";
+
   public static final String STORAGE_LOG_ASYNC_CLOSE_TSFILE_FILE_START_TIME_FILE_END_TIME_65020832 =
       "异步关闭 TsFile：{}，文件开始时间：{}，文件结束时间：{}";
 
@@ -51,4 +54,15 @@ public final class StorageEngineMessages {
           "加载 .mod 文件时重命名失败。源文件：%s，目标文件：%s，原因：%s";
   public static final String LOG_CANNOT_DELETE_LOCALMODFILE_ARG_F9CD0EA6 = "无法删除本地 mods 文件 {}";
   public static final String LOG_FAILED_TO_DELETE_FILE_OR_DIRECTORY_ARG_7EC21473 = "删除文件或目录失败：{}";
+  public static final String
+      EXCEPTION_TSFILE_STRUCTURE_CORRUPTION_TSFILE_ARG_IS_STRUCTURALLY_CORRUPTED_AT_OFFSET_ARG_1_MEANS_UNKNOWN_SHA_256_ARG_ARG_71F6105D =
+          "[TSFILE_STRUCTURE_CORRUPTION] TsFile %s 在偏移 %d 处发生结构损坏（-1 表示未知；SHA-256: %s）：%s";
+
+  public static final String EXCEPTION_UNEXPECTED_END_OF_FILE_1E5A6485 = "文件意外结束";
+  public static final String EXCEPTION_UNEXPECTED_EXCEPTION_D66D276C = "意外异常";
+  public static final String LOG_FAIL_TO_READ_WAL_LOGS_FROM_ARG_SKIP_THEM_2B0565D7 =
+      "从 {} 读取 WAL 日志失败，跳过这些日志";
+  public static final String
+      EXCEPTION_THE_WAL_ENTRY_SIZE_ARG_EXCEEDS_THE_LIMIT_ARG_WHICH_MAY_BE_A_RESULT_OF_FILE_CORRUPTION_OR_CONFIGURATION_CHANGE_PLEASE_INCREASE_WAL_BUFFER_SIZE_IN_BYTE_OR_QUARANTINE_THE_FILE_ARG_CE8B6A74 =
+          "WAL条目大小 %d 超过阈值 %d, 可能是由于文件损坏或者系统配置变更.请提高 wal_buffer_size_in_byte 或者隔离该文件 %s";
 }

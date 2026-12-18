@@ -144,7 +144,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       // Set Database
       TDatabaseSchema databaseSchema = plan.getSchema();
       PartialPath partialPathName = new PartialPath(databaseSchema.getName());
-      mTree.setStorageGroup(partialPathName);
+      mTree.setDatabase(partialPathName);
 
       // Set DatabaseSchema
       mTree
@@ -218,8 +218,8 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
     databaseReadWriteLock.writeLock().lock();
     try {
       // Delete Database
-      String storageGroup = plan.getName();
-      PartialPath partialPathName = new PartialPath(storageGroup);
+      String database = plan.getName();
+      PartialPath partialPathName = new PartialPath(database);
       mTree.deleteDatabase(partialPathName);
 
       result.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
@@ -538,14 +538,14 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
     databaseReadWriteLock.readLock().lock();
     try {
       PartialPath path = new PartialPath(database);
-      TDatabaseSchema storageGroupSchema =
+      TDatabaseSchema databaseSchema =
           mTree.getDatabaseNodeByDatabasePath(path).getAsMNode().getDatabaseSchema();
       switch (consensusGroupType) {
         case SchemaRegion:
-          return storageGroupSchema.getMinSchemaRegionGroupNum();
+          return databaseSchema.getMinSchemaRegionGroupNum();
         case DataRegion:
         default:
-          return storageGroupSchema.getMinDataRegionGroupNum();
+          return databaseSchema.getMinDataRegionGroupNum();
       }
     } catch (MetadataException e) {
       LOGGER.warn(ERROR_NAME, e);
@@ -566,14 +566,14 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
     databaseReadWriteLock.readLock().lock();
     try {
       PartialPath path = new PartialPath(database);
-      TDatabaseSchema storageGroupSchema =
+      TDatabaseSchema databaseSchema =
           mTree.getDatabaseNodeByDatabasePath(path).getAsMNode().getDatabaseSchema();
       switch (consensusGroupType) {
         case SchemaRegion:
-          return storageGroupSchema.getMaxSchemaRegionGroupNum();
+          return databaseSchema.getMaxSchemaRegionGroupNum();
         case DataRegion:
         default:
-          return storageGroupSchema.getMaxDataRegionGroupNum();
+          return databaseSchema.getMaxDataRegionGroupNum();
       }
     } catch (MetadataException e) {
       LOGGER.warn(ERROR_NAME, e);

@@ -61,13 +61,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 
+import static org.apache.iotdb.commons.schema.SchemaConstant.DATABASE_ENTITY_MNODE_TYPE;
+import static org.apache.iotdb.commons.schema.SchemaConstant.DATABASE_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.ENTITY_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.INTERNAL_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.LOGICAL_VIEW_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.MEASUREMENT_MNODE_TYPE;
-import static org.apache.iotdb.commons.schema.SchemaConstant.STORAGE_GROUP_ENTITY_MNODE_TYPE;
-import static org.apache.iotdb.commons.schema.SchemaConstant.STORAGE_GROUP_MNODE_TYPE;
-import static org.apache.iotdb.commons.schema.SchemaConstant.isStorageGroupType;
+import static org.apache.iotdb.commons.schema.SchemaConstant.isDatabaseType;
 import static org.apache.iotdb.db.schemaengine.schemaregion.tag.TagLogFile.parseByteBuffer;
 
 public class SRStatementGenerator implements Iterator<Statement>, Iterable<Statement> {
@@ -237,17 +237,17 @@ public class SRStatementGenerator implements Iterator<Statement>, Iterable<State
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
         node = deserializer.deserializeInternalMNode(inputStream);
         break;
-      case STORAGE_GROUP_MNODE_TYPE:
+      case DATABASE_MNODE_TYPE:
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
-        node = deserializer.deserializeStorageGroupMNode(inputStream);
+        node = deserializer.deserializeDatabaseMNode(inputStream);
         break;
       case ENTITY_MNODE_TYPE:
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
         node = deserializer.deserializeEntityMNode(inputStream);
         break;
-      case STORAGE_GROUP_ENTITY_MNODE_TYPE:
+      case DATABASE_ENTITY_MNODE_TYPE:
         childrenNum = ReadWriteIOUtils.readInt(inputStream);
-        node = deserializer.deserializeStorageGroupEntityMNode(inputStream);
+        node = deserializer.deserializeDatabaseEntityMNode(inputStream);
         break;
       case MEASUREMENT_MNODE_TYPE:
         childrenNum = 0;
@@ -269,7 +269,7 @@ public class SRStatementGenerator implements Iterator<Statement>, Iterable<State
       parent.addChild(node);
     }
 
-    if (childrenNum > 0 || isStorageGroupType(type)) {
+    if (childrenNum > 0 || isDatabaseType(type)) {
       ancestors.push(node);
       restChildrenNum.push(childrenNum);
     }

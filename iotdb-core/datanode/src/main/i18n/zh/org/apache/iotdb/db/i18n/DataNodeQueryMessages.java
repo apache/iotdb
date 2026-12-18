@@ -32,6 +32,9 @@ public final class DataNodeQueryMessages {
   public static final String LOG_RELEASEMEMORY_RELEASE_ARG_CURRENT_REMAINING_MEMORY_ARG_4E7B461E =
       "[ReleaseMemory] 释放：{}，当前剩余内存：{}";
 
+  public static final String
+      EXCEPTION_LOAD_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_ACTUAL_ARG_F6331FAB =
+          "Load 点数不匹配，设备 %s，测点 %s：期望 %d，实际 %d";
   public static final String EXCEPTION_FAILED_TO_CONVERT_TSFILE_ARG_TO_TABLETS_STATUS_ARG_E7C9F477 =
       "将 TsFile %s 转换为 tablet 失败。状态：%s";
   public static final String EXCEPTION_FAILED_TO_CONVERT_TSFILE_ARG_TO_TABLETS_ARG_96358FDD =
@@ -65,6 +68,12 @@ public final class DataNodeQueryMessages {
       EXCEPTION_THE_DATABASE_ARG_DOES_NOT_EXIST_AND_AUTO_CREATE_SCHEMA_IS_DISABLED_28F8D49A =
           "数据库 %s 不存在，且 auto-create-schema 已禁用。";
   public static final String LOG_DELETE_AFTER_LOADING_ARG_ERROR_C606A060 = "加载后删除 {} 时出错。";
+  public static final String
+      LOG_CONFIGNODE_LEADER_ARG_WARMING_UP_BEFORE_SERVING_DATANODE_ARG_WILL_WAIT_AND_RETRY_REASON_ARG_3A2A4163 =
+          "ConfigNode Leader {} 正在预热，暂不能处理 DataNode {}，将等待并重试。原因：{}";
+  public static final String
+      LOG_UNEXPECTED_INTERRUPTION_WHILE_WAITING_TO_RETRY_CONFIGNODE_CONNECTION_D4F49D21 =
+          "等待重试 ConfigNode 连接时发生意外中断。";
   public static final String LOG_FAILED_TO_AUTHORIZE_CQ_ARG_FOR_USER_ARG_ARG_B436A81F =
       "CQ {} 的用户 {} 鉴权失败：{}";
 }

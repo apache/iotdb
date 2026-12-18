@@ -337,7 +337,7 @@ public class BatchedCompactionWithTsFileSplitterTest extends AbstractCompactionT
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     TsFileResourceUtils.validateTsFileDataCorrectness(targetResource);
     Assert.assertTrue(
         CompactionCheckerUtils.compareSourceDataAndTargetData(

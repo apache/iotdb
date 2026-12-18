@@ -36,6 +36,9 @@ public final class DataNodeQueryMessages {
       "Failed to convert TsFile %s to tablets. Status: %s";
   public static final String EXCEPTION_FAILED_TO_CONVERT_TSFILE_ARG_TO_TABLETS_ARG_96358FDD =
       "Failed to convert TsFile %s to tablets: %s";
+  public static final String
+      EXCEPTION_LOAD_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_ACTUAL_ARG_F6331FAB =
+          "Load point count mismatch for device %s, measurement %s: expected %d, actual %d";
   public static final String MESSAGE_TABLET_CONVERSION_RETURNED_NO_STATUS_88BAB5D3 =
       "Tablet conversion returned no status";
   public static final String
@@ -71,4 +74,10 @@ public final class DataNodeQueryMessages {
       "Delete After Loading {} error.";
   public static final String LOG_FAILED_TO_AUTHORIZE_CQ_ARG_FOR_USER_ARG_ARG_B436A81F =
       "Failed to authorize CQ {} for user {}: {}";
+  public static final String
+      LOG_CONFIGNODE_LEADER_ARG_WARMING_UP_BEFORE_SERVING_DATANODE_ARG_WILL_WAIT_AND_RETRY_REASON_ARG_3A2A4163 =
+          "ConfigNode leader {} is warming up before serving DataNode {}, will wait and retry. Reason: {}";
+  public static final String
+      LOG_UNEXPECTED_INTERRUPTION_WHILE_WAITING_TO_RETRY_CONFIGNODE_CONNECTION_D4F49D21 =
+          "Unexpected interruption while waiting to retry a ConfigNode connection.";
 }
