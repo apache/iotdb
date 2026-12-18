@@ -24,7 +24,7 @@ import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
-import org.bouncycastle.util.Arrays;
+import org.apache.commons.lang3.ArrayUtils;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -255,7 +255,8 @@ public class IoTDBOrderByIT {
   public void orderByTest5() {
     String sql = "select num,bigNum,floatNum,str,bool from root.sg.d order by num desc";
     int[] ans = {2, 1, 0, 7, 8, 5, 9, 4, 3, 6, 10, 11, 13, 12, 14};
-    testNormalOrderBy(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -270,14 +271,16 @@ public class IoTDBOrderByIT {
   public void orderByTest7() {
     String sql = "select num,bigNum,floatNum,str,bool from root.sg.d order by floatNum desc";
     int[] ans = {2, 3, 11, 13, 10, 8, 7, 9, 0, 12, 6, 14, 1, 5, 4};
-    testNormalOrderBy(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
   public void orderByTest8() {
     String sql = "select num,bigNum,floatNum,str,bool from root.sg.d order by str desc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderBy(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -342,7 +345,8 @@ public class IoTDBOrderByIT {
     String sql =
         "select num,bigNum,floatNum,str,bool from root.sg.d order by str desc, floatNum desc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderBy(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -417,7 +421,8 @@ public class IoTDBOrderByIT {
   public void orderByTest17() {
     String sql = "select num,bigNum,floatNum,str,bool from root.sg.d order by str desc, str asc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderBy(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -792,7 +797,8 @@ public class IoTDBOrderByIT {
     String sql =
         "select num,bigNum,floatNum,str,bool from root.** order by num desc align by device";
     int[] ans = {2, 1, 0, 7, 8, 5, 9, 4, 3, 6, 10, 11, 13, 12, 14};
-    testNormalOrderByAlignByDevice(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   @Test
@@ -800,7 +806,8 @@ public class IoTDBOrderByIT {
     String sql =
         "select num,bigNum,floatNum,str,bool from root.** order by str desc align by device";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderByAlignByDevice(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   @Test
@@ -824,7 +831,8 @@ public class IoTDBOrderByIT {
     String sql =
         "select num,bigNum,floatNum,str,bool from root.** order by str desc, floatNum desc align by device";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderByAlignByDevice(sql, Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   private void testNormalOrderByMixAlignBy(String sql, int[] ans) {

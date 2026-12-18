@@ -62,7 +62,7 @@ import static org.junit.Assert.fail;
 
 public class SeriesScanOperatorTest {
 
-  private static final String SERIES_SCAN_OPERATOR_TEST_SG = "root.SeriesScanOperatorTest";
+  private static final String SERIES_SCAN_OPERATOR_TEST_DB = "root.SeriesScanOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -72,7 +72,7 @@ public class SeriesScanOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_DB);
   }
 
   @After
@@ -86,7 +86,7 @@ public class SeriesScanOperatorTest {
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
     try {
       MeasurementPath measurementPath =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       Set<String> allSensors = Sets.newHashSet("sensor0");
       QueryId queryId = new QueryId("stub_query");
       FragmentInstanceId instanceId =

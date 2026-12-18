@@ -68,7 +68,7 @@ import static org.junit.Assert.fail;
 
 public class LastQueryOperatorTest {
 
-  private static final String SERIES_SCAN_OPERATOR_TEST_SG = "root.LastQueryOperatorTest";
+  private static final String SERIES_SCAN_OPERATOR_TEST_DB = "root.LastQueryOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -82,7 +82,7 @@ public class LastQueryOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, SERIES_SCAN_OPERATOR_TEST_DB);
     this.instanceNotificationExecutor =
         IoTDBThreadPoolFactory.newFixedThreadPool(1, "test-instance-notification");
   }
@@ -98,10 +98,10 @@ public class LastQueryOperatorTest {
     try {
       List<Aggregator> aggregators1 = LastQueryUtil.createAggregators(TSDataType.INT32);
       MeasurementPath measurementPath1 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       List<Aggregator> aggregators2 = LastQueryUtil.createAggregators(TSDataType.INT32);
       MeasurementPath measurementPath2 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor1", TSDataType.INT32);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor1", TSDataType.INT32);
       Set<String> allSensors = Sets.newHashSet("sensor0", "sensor1");
       QueryId queryId = new QueryId("stub_query");
       FragmentInstanceId instanceId =
@@ -207,7 +207,7 @@ public class LastQueryOperatorTest {
         for (int i = 0; i < result.getPositionCount(); i++) {
           assertEquals(499, result.getTimeByIndex(i));
           assertEquals(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor" + count,
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor" + count,
               result.getColumn(0).getBinary(i).toString());
           assertEquals("10499", result.getColumn(1).getBinary(i).toString());
           assertEquals(TSDataType.INT32.name(), result.getColumn(2).getBinary(i).toString());
@@ -226,10 +226,10 @@ public class LastQueryOperatorTest {
     try {
       List<Aggregator> aggregators1 = LastQueryUtil.createAggregators(TSDataType.INT32);
       MeasurementPath measurementPath1 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       List<Aggregator> aggregators2 = LastQueryUtil.createAggregators(TSDataType.INT32);
       MeasurementPath measurementPath2 =
-          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor1", TSDataType.INT32);
+          new MeasurementPath(SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor1", TSDataType.INT32);
       Set<String> allSensors = Sets.newHashSet("sensor0", "sensor1");
       QueryId queryId = new QueryId("stub_query");
       FragmentInstanceId instanceId =
@@ -319,11 +319,11 @@ public class LastQueryOperatorTest {
       TsBlockBuilder builder = LastQueryUtil.createTsBlockBuilder(6);
 
       LastQueryUtil.appendLastValue(
-          builder, 499, SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor2", "10499", "INT32");
+          builder, 499, SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor2", "10499", "INT32");
       LastQueryUtil.appendLastValue(
-          builder, 499, SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor3", "10499", "INT32");
+          builder, 499, SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor3", "10499", "INT32");
       LastQueryUtil.appendLastValue(
-          builder, 499, SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor4", "10499", "INT32");
+          builder, 499, SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor4", "10499", "INT32");
 
       LastQueryOperator lastQueryOperator =
           new LastQueryOperator(
@@ -345,7 +345,7 @@ public class LastQueryOperatorTest {
         for (int i = 0; i < result.getPositionCount(); i++) {
           assertEquals(499, result.getTimeByIndex(i));
           assertEquals(
-              SERIES_SCAN_OPERATOR_TEST_SG + ".device0.sensor" + suffix[count],
+              SERIES_SCAN_OPERATOR_TEST_DB + ".device0.sensor" + suffix[count],
               result.getColumn(0).getBinary(i).toString());
           assertEquals("10499", result.getColumn(1).getBinary(i).toString());
           assertEquals(TSDataType.INT32.name(), result.getColumn(2).getBinary(i).toString());

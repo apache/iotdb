@@ -56,8 +56,8 @@ import java.util.Map;
 
 public class AlignedRowsBranchComparisonBenchmarkTest {
 
-  private static final String STORAGE_GROUP = "root.branch_benchmark";
-  private static final String DEVICE_PATH = STORAGE_GROUP + ".d0";
+  private static final String DATABASE = "root.branch_benchmark";
+  private static final String DEVICE_PATH = DATABASE + ".d0";
   private static final IDeviceID DEVICE_ID = new PlainDeviceID(DEVICE_PATH);
   private static final int EXISTING_COLUMNS = 48;
   private static final int EXISTING_ROWS = PrimitiveArrayManager.ARRAY_SIZE;
@@ -79,15 +79,14 @@ public class AlignedRowsBranchComparisonBenchmarkTest {
   public void setUp() throws Exception {
     Assert.assertTrue(ManualPerformanceTestUtils.enableThreadMetrics());
     EnvironmentUtils.envSetUp();
-    tsFile =
-        SystemFileFactory.INSTANCE.getFile(TestConstant.getTestTsFilePath(STORAGE_GROUP, 0, 0, 0));
+    tsFile = SystemFileFactory.INSTANCE.getFile(TestConstant.getTestTsFilePath(DATABASE, 0, 0, 0));
     dataRegionInfo =
         new DataRegionInfo(
             new DataRegionTest.DummyDataRegion(
-                TestConstant.OUTPUT_DATA_DIR + "branch-benchmark-info", STORAGE_GROUP));
+                TestConstant.OUTPUT_DATA_DIR + "branch-benchmark-info", DATABASE));
     processor =
         new TsFileProcessor(
-            STORAGE_GROUP,
+            DATABASE,
             tsFile,
             dataRegionInfo,
             ignored -> {},
@@ -95,7 +94,7 @@ public class AlignedRowsBranchComparisonBenchmarkTest {
             true);
     processor.setTsFileProcessorInfo(new TsFileProcessorInfo(dataRegionInfo));
     dataRegionInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(dataRegionInfo, processor);
+    SystemInfo.getInstance().reportDatabaseStatus(dataRegionInfo, processor);
 
     List<IMeasurementSchema> schemas = createSchemas(EXISTING_COLUMNS);
     AlignedWritableMemChunk memChunk = new AlignedWritableMemChunk(new ArrayList<>(schemas));
@@ -112,7 +111,7 @@ public class AlignedRowsBranchComparisonBenchmarkTest {
     memChunk.putAlignedTablet(times, columns, null, 0, EXISTING_ROWS);
     Map<IDeviceID, IWritableMemChunkGroup> map = new HashMap<>();
     map.put(DEVICE_ID, new AlignedWritableMemChunkGroup(memChunk, new ArrayList<>(schemas)));
-    memTable = new PrimitiveMemTable(STORAGE_GROUP, "0", map);
+    memTable = new PrimitiveMemTable(DATABASE, "0", map);
     Field workMemTable = TsFileProcessor.class.getDeclaredField("workMemTable");
     workMemTable.setAccessible(true);
     workMemTable.set(processor, memTable);
@@ -208,8 +207,8 @@ public class AlignedRowsBranchComparisonBenchmarkTest {
       return;
     }
     memTable.releaseTVListRamCost(memTableIncrement);
-    dataRegionInfo.releaseStorageGroupMemCost(memTableIncrement);
-    SystemInfo.getInstance().resetStorageGroupStatus(dataRegionInfo);
+    dataRegionInfo.releaseDatabaseMemCost(memTableIncrement);
+    SystemInfo.getInstance().resetDatabaseStatus(dataRegionInfo);
   }
 
   private static BenchmarkResult summarize(BenchmarkResult[] results) {

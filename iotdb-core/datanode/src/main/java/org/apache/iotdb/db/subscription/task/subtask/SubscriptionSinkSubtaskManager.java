@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
+import org.apache.iotdb.commons.pipe.agent.task.subtask.PipeSubtask;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.configuraion.PipeTaskRuntimeConfiguration;
@@ -48,6 +49,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.concurrent.TimeUnit;
 
 import static org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin.SUBSCRIPTION_SINK;
 
@@ -197,6 +199,31 @@ public class SubscriptionSinkSubtaskManager {
     final PipeSinkSubtaskLifeCycle lifeCycle =
         attributeSortedString2SubtaskLifeCycleMap.get(attributeSortedString);
     lifeCycle.stop();
+  }
+
+  public void awaitFirstExecution(final String attributeSortedString) {
+    awaitFirstExecutionUntil(
+        attributeSortedString,
+        System.nanoTime()
+            + TimeUnit.MILLISECONDS.toNanos(PipeSubtask.getFirstExecutionTimeoutInMs()));
+  }
+
+  public void awaitFirstExecutionUntil(
+      final String attributeSortedString, final long deadlineNanos) {
+    final PipeSinkSubtaskLifeCycle lifeCycle;
+    synchronized (this) {
+      if (!attributeSortedString2SubtaskLifeCycleMap.containsKey(attributeSortedString)) {
+        throw new PipeException(FAILED_TO_DEREGISTER_EXCEPTION_MESSAGE + attributeSortedString);
+      }
+      lifeCycle = attributeSortedString2SubtaskLifeCycleMap.get(attributeSortedString);
+    }
+
+    try {
+      lifeCycle.awaitFirstExecutionUntil(deadlineNanos);
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new PipeException(e.getMessage(), e);
+    }
   }
 
   public UnboundedBlockingPendingQueue<Event> getPipeConnectorPendingQueue(

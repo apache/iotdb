@@ -51,7 +51,7 @@ import java.util.List;
 @SuppressWarnings("OptionalGetWithoutIsPresent")
 public class CompactionDataTypeNotMatchTest extends AbstractCompactionTest {
   private final String oldThreadName = Thread.currentThread().getName();
-  private final IDeviceID device = new PlainDeviceID(COMPACTION_TEST_SG + ".d1");
+  private final IDeviceID device = new PlainDeviceID(COMPACTION_TEST_DB + ".d1");
 
   @Before
   public void setUp()

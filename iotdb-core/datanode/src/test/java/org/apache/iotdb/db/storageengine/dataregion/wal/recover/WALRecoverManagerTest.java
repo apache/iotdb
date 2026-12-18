@@ -92,14 +92,14 @@ import static org.junit.Assert.fail;
 public class WALRecoverManagerTest {
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
   private static final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
-  private static final String SG_NAME = "root.recover_sg";
+  private static final String DB_NAME = "root.recover_sg";
   private static final String DATA_REGION_ID = "1";
-  private static final IDeviceID DEVICE1_NAME = new PlainDeviceID(SG_NAME.concat(".d1"));
-  private static final IDeviceID DEVICE2_NAME = new PlainDeviceID(SG_NAME.concat(".d2"));
+  private static final IDeviceID DEVICE1_NAME = new PlainDeviceID(DB_NAME.concat(".d1"));
+  private static final IDeviceID DEVICE2_NAME = new PlainDeviceID(DB_NAME.concat(".d2"));
   private static final String FILE_WITH_WAL_NAME =
-      TsFileUtilsForRecoverTest.getTestTsFilePath(SG_NAME, 0, 0, 1);
+      TsFileUtilsForRecoverTest.getTestTsFilePath(DB_NAME, 0, 0, 1);
   private static final String FILE_WITHOUT_WAL_NAME =
-      TsFileUtilsForRecoverTest.getTestTsFilePath(SG_NAME, 0, 1, 1);
+      TsFileUtilsForRecoverTest.getTestTsFilePath(DB_NAME, 0, 1, 1);
   private static final String WAL_NODE_IDENTIFIER = String.valueOf(Integer.MAX_VALUE);
   private static final String WAL_NODE_FOLDER =
       commonConfig.getWalDirs()[0].concat(File.separator + WAL_NODE_IDENTIFIER);
@@ -156,7 +156,7 @@ public class WALRecoverManagerTest {
     List<Future<Void>> futures = new ArrayList<>();
     long firstWALVersionId = walBuffer.getCurrentWALFileVersion();
     for (int i = 0; i < threadsNum; ++i) {
-      IMemTable fakeMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+      IMemTable fakeMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
       long memTableId = fakeMemTable.getMemTableId();
       Callable<Void> writeTask =
           () -> {
@@ -167,7 +167,7 @@ public class WALRecoverManagerTest {
               while (walBuffer.getCurrentWALFileVersion() - firstWALVersionId < 2) {
                 WALEntry walEntry =
                     new WALInfoEntry(
-                        memTableId, getInsertTabletNode(SG_NAME.concat("test_d" + memTableId)));
+                        memTableId, getInsertTabletNode(DB_NAME.concat("test_d" + memTableId)));
                 walBuffer.write(walEntry);
               }
             } catch (IllegalPathException e) {
@@ -188,7 +188,7 @@ public class WALRecoverManagerTest {
     Awaitility.await().until(() -> walBuffer.isAllWALEntriesConsumed());
     // write normal .wal files
     long firstValidVersionId = walBuffer.getCurrentWALFileVersion();
-    IMemTable targetMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+    IMemTable targetMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
     WALEntry walEntry =
         new WALInfoEntry(
             targetMemTable.getMemTableId(),
@@ -226,7 +226,7 @@ public class WALRecoverManagerTest {
     List<Future<Void>> futures = new ArrayList<>();
     long firstWALVersionId = walBuffer.getCurrentWALFileVersion();
     for (int i = 0; i < threadsNum; ++i) {
-      IMemTable fakeMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+      IMemTable fakeMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
       long memTableId = fakeMemTable.getMemTableId();
       Callable<Void> writeTask =
           () -> {
@@ -237,7 +237,7 @@ public class WALRecoverManagerTest {
               while (walBuffer.getCurrentWALFileVersion() - firstWALVersionId < 2) {
                 WALEntry walEntry =
                     new WALInfoEntry(
-                        memTableId, getInsertTabletNode(SG_NAME.concat("test_d" + memTableId)));
+                        memTableId, getInsertTabletNode(DB_NAME.concat("test_d" + memTableId)));
                 walBuffer.write(walEntry);
               }
             } catch (IllegalPathException e) {
@@ -258,7 +258,7 @@ public class WALRecoverManagerTest {
     Awaitility.await().until(() -> walBuffer.isAllWALEntriesConsumed());
     // write normal .wal files
     long firstValidVersionId = walBuffer.getCurrentWALFileVersion();
-    IMemTable targetMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+    IMemTable targetMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
     InsertRowNode insertRowNode = getInsertRowNode(((PlainDeviceID) DEVICE2_NAME).toStringID(), 4L);
     targetMemTable.insert(insertRowNode);
 

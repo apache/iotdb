@@ -1041,7 +1041,7 @@ public class LogicalPlanBuilder {
       long limit,
       long offset,
       boolean prefixPath,
-      boolean hasSgCol,
+      boolean hasDatabaseColumn,
       SchemaFilter schemaFilter,
       PathPatternTree scope) {
     this.root =
@@ -1051,7 +1051,7 @@ public class LogicalPlanBuilder {
             limit,
             offset,
             prefixPath,
-            hasSgCol,
+            hasDatabaseColumn,
             schemaFilter,
             scope);
     return this;
@@ -1074,14 +1074,14 @@ public class LogicalPlanBuilder {
     return this;
   }
 
-  public LogicalPlanBuilder planSchemaFetchMerge(List<String> storageGroupList) {
-    this.root = new SchemaFetchMergeNode(context.getQueryId().genPlanNodeId(), storageGroupList);
+  public LogicalPlanBuilder planSchemaFetchMerge(List<String> databaseList) {
+    this.root = new SchemaFetchMergeNode(context.getQueryId().genPlanNodeId(), databaseList);
     return this;
   }
 
   @SuppressWarnings({"checkstyle:Indentation", "checkstyle:CommentsIndentation"})
   public LogicalPlanBuilder planSeriesSchemaFetchSource(
-      List<String> storageGroupList,
+      List<String> databaseList,
       PathPatternTree patternTree,
       Map<Integer, Template> templateMap,
       boolean withTags,
@@ -1089,9 +1089,9 @@ public class LogicalPlanBuilder {
       boolean withTemplate,
       boolean withAliasForce) {
     PartialPath databasePath;
-    for (String storageGroup : storageGroupList) {
+    for (String database : databaseList) {
       try {
-        databasePath = new PartialPath(storageGroup);
+        databasePath = new PartialPath(database);
         PathPatternTree overlappedPatternTree = new PathPatternTree();
         for (PartialPath pathPattern :
             patternTree.getOverlappedPathPatterns(
@@ -1119,22 +1119,22 @@ public class LogicalPlanBuilder {
 
   @SuppressWarnings({"checkstyle:Indentation", "checkstyle:CommentsIndentation"})
   public LogicalPlanBuilder planDeviceSchemaFetchSource(
-      List<String> storageGroupList, PathPatternTree patternTree, PathPatternTree authorityScope) {
-    PartialPath storageGroupPath;
-    for (String storageGroup : storageGroupList) {
+      List<String> databaseList, PathPatternTree patternTree, PathPatternTree authorityScope) {
+    PartialPath databasePath;
+    for (String database : databaseList) {
       try {
-        storageGroupPath = new PartialPath(storageGroup);
+        databasePath = new PartialPath(database);
         PathPatternTree overlappedPatternTree = new PathPatternTree();
         for (PartialPath pathPattern :
             patternTree.getOverlappedPathPatterns(
-                storageGroupPath.concatNode(MULTI_LEVEL_PATH_WILDCARD))) {
+                databasePath.concatNode(MULTI_LEVEL_PATH_WILDCARD))) {
           // pathPattern has been deduplicated, no need to deduplicate again
           overlappedPatternTree.appendFullPath(pathPattern);
         }
         this.root.addChild(
             new DeviceSchemaFetchScanNode(
                 context.getQueryId().genPlanNodeId(),
-                storageGroupPath,
+                databasePath,
                 overlappedPatternTree,
                 authorityScope));
       } catch (IllegalPathException e) {

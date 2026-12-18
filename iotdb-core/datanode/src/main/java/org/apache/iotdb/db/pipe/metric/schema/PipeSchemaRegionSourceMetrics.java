@@ -43,14 +43,14 @@ public class PipeSchemaRegionSourceMetrics implements IMetricSet {
   @SuppressWarnings("java:S3077")
   private volatile AbstractMetricService metricService;
 
-  private final Map<String, IoTDBSchemaRegionSource> extractorMap = new ConcurrentHashMap<>();
+  private final Map<String, IoTDBSchemaRegionSource> sourceMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
 
   @Override
   public void bindTo(final AbstractMetricService metricService) {
     this.metricService = metricService;
-    ImmutableSet.copyOf(extractorMap.keySet()).forEach(this::createMetrics);
+    ImmutableSet.copyOf(sourceMap.keySet()).forEach(this::createMetrics);
   }
 
   private void createMetrics(final String taskID) {
@@ -58,11 +58,11 @@ public class PipeSchemaRegionSourceMetrics implements IMetricSet {
   }
 
   private void createAutoGauge(final String taskID) {
-    final IoTDBSchemaRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBSchemaRegionSource extractor = sourceMap.get(taskID);
     metricService.createAutoGauge(
         Metric.UNTRANSFERRED_SCHEMA_COUNT.toString(),
         MetricLevel.IMPORTANT,
-        extractorMap.get(taskID),
+        sourceMap.get(taskID),
         IoTDBSchemaRegionSource::getUnTransferredEventCount,
         Tag.NAME.toString(),
         extractor.getPipeName(),
@@ -74,8 +74,8 @@ public class PipeSchemaRegionSourceMetrics implements IMetricSet {
 
   @Override
   public void unbindFrom(final AbstractMetricService metricService) {
-    ImmutableSet.copyOf(extractorMap.keySet()).forEach(this::deregister);
-    if (!extractorMap.isEmpty()) {
+    ImmutableSet.copyOf(sourceMap.keySet()).forEach(this::deregister);
+    if (!sourceMap.isEmpty()) {
       LOGGER.warn(
           "Failed to unbind from pipe schema region extractor metrics, extractor map not empty");
     }
@@ -86,7 +86,7 @@ public class PipeSchemaRegionSourceMetrics implements IMetricSet {
   }
 
   private void removeAutoGauge(final String taskID) {
-    final IoTDBSchemaRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBSchemaRegionSource extractor = sourceMap.get(taskID);
     // pending event count
     metricService.remove(
         MetricType.AUTO_GAUGE,
@@ -103,14 +103,14 @@ public class PipeSchemaRegionSourceMetrics implements IMetricSet {
 
   public void register(@NonNull final IoTDBSchemaRegionSource extractor) {
     final String taskID = extractor.getTaskID();
-    extractorMap.putIfAbsent(taskID, extractor);
+    sourceMap.putIfAbsent(taskID, extractor);
     if (Objects.nonNull(metricService)) {
       createMetrics(taskID);
     }
   }
 
   public void deregister(final String taskID) {
-    if (!extractorMap.containsKey(taskID)) {
+    if (!sourceMap.containsKey(taskID)) {
       LOGGER.warn(
           "Failed to deregister pipe schema region extractor metrics, IoTDBSchemaRegionExtractor({}) does not exist",
           taskID);
@@ -119,7 +119,7 @@ public class PipeSchemaRegionSourceMetrics implements IMetricSet {
     if (Objects.nonNull(metricService)) {
       removeMetrics(taskID);
     }
-    extractorMap.remove(taskID);
+    sourceMap.remove(taskID);
   }
 
   //////////////////////////// singleton ////////////////////////////

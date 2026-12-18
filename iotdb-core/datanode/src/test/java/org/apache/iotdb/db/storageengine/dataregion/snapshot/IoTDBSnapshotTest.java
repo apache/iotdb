@@ -41,6 +41,7 @@ import org.mockito.Mockito;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -49,7 +50,7 @@ import static org.apache.tsfile.common.constant.TsFileConstant.PATH_SEPARATOR;
 public class IoTDBSnapshotTest {
   private String[][] testDataDirs =
       new String[][] {{"target/data/data1", "target/data/data2", "target/data/data3"}};
-  private String testSgName = "root.testsg";
+  private String testDatabaseName = "root.testsg";
 
   @Before
   public void setUp() throws Exception {
@@ -71,7 +72,7 @@ public class IoTDBSnapshotTest {
               + File.separator
               + "sequence"
               + File.separator
-              + testSgName
+              + testDatabaseName
               + File.separator
               + "0"
               + File.separator
@@ -85,9 +86,10 @@ public class IoTDBSnapshotTest {
       Assert.assertTrue(new File(filePath).exists());
       resources.add(resource);
       for (int idx = 0; idx < 5; idx++) {
-        resource.updateStartTime(new PlainDeviceID(testSgName + PATH_SEPARATOR + "d" + i), i * 100);
+        resource.updateStartTime(
+            new PlainDeviceID(testDatabaseName + PATH_SEPARATOR + "d" + i), i * 100);
         resource.updateEndTime(
-            new PlainDeviceID(testSgName + PATH_SEPARATOR + "d" + i), (i + 1) * 100);
+            new PlainDeviceID(testDatabaseName + PATH_SEPARATOR + "d" + i), (i + 1) * 100);
       }
       resource.updatePlanIndexes(i);
       resource.setStatusForTest(TsFileResourceStatus.NORMAL);
@@ -104,7 +106,7 @@ public class IoTDBSnapshotTest {
     TierManager.getInstance().resetFolders();
     try {
       List<TsFileResource> resources = writeTsFiles();
-      DataRegion region = new DataRegion(testSgName, "0");
+      DataRegion region = new DataRegion(testDatabaseName, "0");
       region.getTsFileManager().addAll(resources, true);
       File snapshotDir = new File("target" + File.separator + "snapshot");
       Assert.assertTrue(snapshotDir.exists() || snapshotDir.mkdirs());
@@ -131,7 +133,7 @@ public class IoTDBSnapshotTest {
   }
 
   @Test
-  public void testCreateSnapshotWithUnclosedTsFile()
+  public void testRejectSnapshotWithUnclosedTsFile()
       throws IOException, WriteProcessException, DirectoryNotLegalException {
     String[][] originDataDirs = IoTDBDescriptor.getInstance().getConfig().getTierDataDirs();
     IoTDBDescriptor.getInstance().getConfig().setTierDataDirs(testDataDirs);
@@ -139,22 +141,20 @@ public class IoTDBSnapshotTest {
     try {
       List<TsFileResource> resources = writeTsFiles();
       resources.subList(50, 100).forEach(x -> x.setStatusForTest(TsFileResourceStatus.UNCLOSED));
-      DataRegion region = new DataRegion(testSgName, "0");
+      DataRegion region = new DataRegion(testDatabaseName, "0");
       region.setAllowCompaction(false);
       region.getTsFileManager().addAll(resources, true);
       File snapshotDir = new File("target" + File.separator + "snapshot");
       Assert.assertTrue(snapshotDir.exists() || snapshotDir.mkdirs());
       try {
-        new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true);
+        Assert.assertFalse(
+            new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
         File[] files =
             snapshotDir.listFiles((dir, name) -> name.equals(SnapshotLogger.SNAPSHOT_LOG_NAME));
         Assert.assertEquals(1, files.length);
         SnapshotLogAnalyzer analyzer = new SnapshotLogAnalyzer(files[0]);
-        int cnt = 0;
-        Assert.assertTrue(analyzer.isSnapshotComplete());
-        cnt = analyzer.getTotalFileCountInSnapshot();
+        Assert.assertFalse(analyzer.isSnapshotComplete());
         analyzer.close();
-        Assert.assertEquals(100, cnt);
         for (TsFileResource resource : resources) {
           Assert.assertTrue(resource.tryWriteLock());
         }
@@ -168,6 +168,36 @@ public class IoTDBSnapshotTest {
   }
 
   @Test
+  public void testRejectSnapshotWithMissingResource() throws Exception {
+    String[][] originDataDirs = IoTDBDescriptor.getInstance().getConfig().getTierDataDirs();
+    IoTDBDescriptor.getInstance().getConfig().setTierDataDirs(testDataDirs);
+    TierManager.getInstance().resetFolders();
+    File snapshotDir = new File("target/snapshot-missing-resource");
+    try {
+      List<TsFileResource> resources = writeTsFiles();
+      TsFileResource resource = resources.get(0);
+      Files.delete(new File(resource.getTsFilePath() + TsFileResource.RESOURCE_SUFFIX).toPath());
+      DataRegion region = new DataRegion(testDatabaseName, "0");
+      region.getTsFileManager().add(resource, true);
+      Assert.assertFalse(
+          new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
+      SnapshotLogAnalyzer analyzer =
+          new SnapshotLogAnalyzer(new File(snapshotDir, SnapshotLogger.SNAPSHOT_LOG_NAME));
+      try {
+        Assert.assertFalse(analyzer.isSnapshotComplete());
+      } finally {
+        analyzer.close();
+      }
+      Assert.assertTrue(resource.tryWriteLock());
+      resource.writeUnlock();
+    } finally {
+      FileUtils.recursivelyDeleteFolder(snapshotDir.getAbsolutePath());
+      IoTDBDescriptor.getInstance().getConfig().setTierDataDirs(originDataDirs);
+      TierManager.getInstance().resetFolders();
+    }
+  }
+
+  @Test
   public void testLoadSnapshot()
       throws IOException, WriteProcessException, DataRegionException, DirectoryNotLegalException {
     String[][] originDataDirs = IoTDBDescriptor.getInstance().getConfig().getTierDataDirs();
@@ -175,7 +205,7 @@ public class IoTDBSnapshotTest {
     TierManager.getInstance().resetFolders();
     try {
       List<TsFileResource> resources = writeTsFiles();
-      DataRegion region = new DataRegion(testSgName, "0");
+      DataRegion region = new DataRegion(testDatabaseName, "0");
       region.getTsFileManager().addAll(resources, true);
       File snapshotDir = new File("target" + File.separator + "snapshot");
       Assert.assertTrue(snapshotDir.exists() || snapshotDir.mkdirs());
@@ -183,7 +213,7 @@ public class IoTDBSnapshotTest {
         Assert.assertTrue(
             new SnapshotTaker(region).takeFullSnapshot(snapshotDir.getAbsolutePath(), true));
         DataRegion dataRegion =
-            new SnapshotLoader(snapshotDir.getAbsolutePath(), testSgName, "0")
+            new SnapshotLoader(snapshotDir.getAbsolutePath(), testDatabaseName, "0")
                 .loadSnapshotForStateMachine();
         Assert.assertNotNull(dataRegion);
         List<TsFileResource> resource = dataRegion.getTsFileManager().getTsFileList(true);

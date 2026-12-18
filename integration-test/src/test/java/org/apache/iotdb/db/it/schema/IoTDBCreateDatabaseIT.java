@@ -47,9 +47,9 @@ import static org.junit.Assert.fail;
  * IoTDB server should be defined as integration test.
  */
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBCreateStorageGroupIT extends AbstractSchemaIT {
+public class IoTDBCreateDatabaseIT extends AbstractSchemaIT {
 
-  public IoTDBCreateStorageGroupIT(SchemaTestMode schemaTestMode) {
+  public IoTDBCreateDatabaseIT(SchemaTestMode schemaTestMode) {
     super(schemaTestMode);
   }
 
@@ -72,16 +72,16 @@ public class IoTDBCreateStorageGroupIT extends AbstractSchemaIT {
 
   /** The test creates three databases */
   @Test
-  public void testCreateStorageGroup() throws Exception {
-    String[] storageGroups = {"root.sg1", "root.sg2", "root.sg3"};
+  public void testCreateDatabase() throws Exception {
+    String[] databases = {"root.sg1", "root.sg2", "root.sg3"};
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
-      for (String storageGroup : storageGroups) {
-        statement.execute(String.format("create database %s", storageGroup));
+      for (String database : databases) {
+        statement.execute(String.format("create database %s", database));
       }
 
       // ensure that current StorageGroup in cache is right.
-      createStorageGroupTool(statement, storageGroups);
+      createDatabaseTool(statement, databases);
     }
     // todo test restart
     //    EnvironmentUtils.stopDaemon();
@@ -91,36 +91,35 @@ public class IoTDBCreateStorageGroupIT extends AbstractSchemaIT {
     //    createStorageGroupTool(storageGroups);
   }
 
-  private void createStorageGroupTool(Statement statement, String[] storageGroups)
-      throws SQLException {
+  private void createDatabaseTool(Statement statement, String[] databases) throws SQLException {
 
     List<String> resultList = new ArrayList<>();
     try (ResultSet resultSet = statement.executeQuery("SHOW DATABASES")) {
       while (resultSet.next()) {
-        String storageGroupPath = resultSet.getString(ColumnHeaderConstant.DATABASE);
-        resultList.add(storageGroupPath);
+        String databasePath = resultSet.getString(ColumnHeaderConstant.DATABASE);
+        resultList.add(databasePath);
       }
     }
     Assert.assertEquals(3, resultList.size());
 
     resultList = resultList.stream().sorted().collect(Collectors.toList());
 
-    Assert.assertEquals(storageGroups[0], resultList.get(0));
-    Assert.assertEquals(storageGroups[1], resultList.get(1));
-    Assert.assertEquals(storageGroups[2], resultList.get(2));
+    Assert.assertEquals(databases[0], resultList.get(0));
+    Assert.assertEquals(databases[1], resultList.get(1));
+    Assert.assertEquals(databases[2], resultList.get(2));
   }
 
   /** Test creating a database that path is an existence database */
   @Test
-  public void testCreateExistStorageGroup1() throws Exception {
-    String storageGroup = "root.sg";
+  public void testCreateExistingDatabase1() throws Exception {
+    String database = "root.sg";
 
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
-      statement.execute(String.format("CREATE DATABASE %s", storageGroup));
+      statement.execute(String.format("CREATE DATABASE %s", database));
 
       try {
-        statement.execute(String.format("create database %s", storageGroup));
+        statement.execute(String.format("create database %s", database));
         fail();
       } catch (SQLException e) {
         Assert.assertEquals(
@@ -133,7 +132,7 @@ public class IoTDBCreateStorageGroupIT extends AbstractSchemaIT {
 
   /** Test the parent node has been set as a database */
   @Test
-  public void testCreateExistStorageGroup2() throws Exception {
+  public void testCreateExistingDatabase2() throws Exception {
 
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {

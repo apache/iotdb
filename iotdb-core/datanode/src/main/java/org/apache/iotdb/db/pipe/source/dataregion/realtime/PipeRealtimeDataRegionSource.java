@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.source.dataregion.realtime;
 
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeNonCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
@@ -32,7 +33,9 @@ import org.apache.iotdb.commons.pipe.event.ProgressReportEvent;
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
+import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeInsertNodeTabletInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
@@ -42,6 +45,7 @@ import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEp
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.epoch.TsFileEpoch;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeInsertionDataNodeListener;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeTimePartitionListener;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.read.reader.common.MergeReaderPriority;
@@ -450,19 +454,30 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
         && ((PipeRealtimeEvent) last).getEvent() instanceof ProgressReportEvent) {
       final ProgressReportEvent oldEvent =
           (ProgressReportEvent) ((PipeRealtimeEvent) last).getEvent();
-      oldEvent.bindProgressIndex(
-          oldEvent
-              .getProgressIndex()
-              .updateToMinimumEqualOrIsAfterProgressIndex(event.getProgressIndex()));
-      event.decreaseReferenceCount(PipeRealtimeDataRegionSource.class.getName(), false);
-      return;
+      // Supply uses the same monitor when it polls this report. Do not update a report after its
+      // progress has been checked against the pending files.
+      synchronized (oldEvent) {
+        if (pendingQueue.peekLast() == last) {
+          final ProgressIndex oldProgressIndex = oldEvent.getProgressIndex();
+          oldEvent.bindProgressIndex(
+              (oldProgressIndex == null ? MinimumProgressIndex.INSTANCE : oldProgressIndex)
+                  .updateToMinimumEqualOrIsAfterProgressIndex(event.getProgressIndex()));
+          event.decreaseReferenceCount(PipeRealtimeDataRegionSource.class.getName(), false);
+          return;
+        }
+      }
     }
     pendingQueue.offer(event);
   }
 
   protected void maySkipIndex4Event(final PipeRealtimeEvent event) {
     if (event.getEvent() instanceof PipeTsFileInsertionEvent
-        || event.getEvent() instanceof PipeInsertNodeTabletInsertionEvent) {
+        || event.getEvent() instanceof PipeInsertNodeTabletInsertionEvent
+        || event.getEvent() instanceof PipeRawTabletInsertionEvent
+        || (event.getEvent() instanceof PipeSchemaRegionWritePlanEvent
+            && ((PipeSchemaRegionWritePlanEvent) event.getEvent()).getPlanNode()
+                instanceof DeleteDataNode)
+        || event.getEvent() instanceof ProgressReportEvent) {
       maySkipProgressIndexForRealtimeEvent(event);
     }
   }
@@ -601,13 +616,31 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
   }
 
   private void maySkipProgressIndexForRealtimeEvent(final PipeRealtimeEvent event) {
+    // A realtime event without a progress index cannot be compared against pending TsFiles.
+    final ProgressIndex progressIndex = getProgressIndex4RealtimeEvent(event);
+    if (progressIndex == null) {
+      return;
+    }
+
+    // Deletes without a TsFile epoch and standalone reports must be checked against every pending
+    // TsFile.
+    final TsFileEpoch epoch = event.getTsFileEpoch();
     if (PipeTsFileEpochProgressIndexKeeper.getInstance()
         .isProgressIndexAfterOrEquals(
-            dataRegionId,
-            pipeName,
-            event.getTsFileEpoch().getFilePath(),
-            getProgressIndex4RealtimeEvent(event))) {
-      event.skipReportOnCommit();
+            dataRegionId, pipeName, epoch == null ? null : epoch.getFilePath(), progressIndex)) {
+      if (event.getEvent() instanceof PipeTsFileInsertionEvent) {
+        final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) event.getEvent();
+        file.skipReportOnCommitAndGeneratedEvents();
+        // Suppressed events cannot retire their entry through a progress report.
+        file.addOnTransferredHook(file::eliminateProgressIndex);
+      } else if (event.getEvent() instanceof PipeInsertNodeTabletInsertionEvent) {
+        ((PipeInsertNodeTabletInsertionEvent) event.getEvent())
+            .skipReportOnCommitAndGeneratedEvents();
+      } else if (event.getEvent() instanceof PipeRawTabletInsertionEvent) {
+        ((PipeRawTabletInsertionEvent) event.getEvent()).skipReportOnCommitAndGeneratedEvents();
+      } else {
+        event.skipReportOnCommit();
+      }
       if (LOGGER.isDebugEnabled()) {
         LOGGER.debug(
             "Pipe {} on data region {} skip commit of event {} because it was flushed prematurely.",

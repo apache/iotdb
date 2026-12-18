@@ -97,17 +97,17 @@ import static org.mockito.Mockito.when;
 
 public class MergeSortOperatorTest {
 
-  private static final String MERGE_SORT_OPERATOR_TEST_SG = "root.MergeSortOperatorTest";
+  private static final String MERGE_SORT_OPERATOR_TEST_DB = "root.MergeSortOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
   private final List<TsFileResource> seqResources = new ArrayList<>();
   private final List<TsFileResource> unSeqResources = new ArrayList<>();
 
-  private static final String DEVICE0 = MERGE_SORT_OPERATOR_TEST_SG + ".device0";
-  private static final String DEVICE1 = MERGE_SORT_OPERATOR_TEST_SG + ".device1";
-  private static final String DEVICE2 = MERGE_SORT_OPERATOR_TEST_SG + ".device2";
-  private static final String DEVICE3 = MERGE_SORT_OPERATOR_TEST_SG + ".device3";
+  private static final String DEVICE0 = MERGE_SORT_OPERATOR_TEST_DB + ".device0";
+  private static final String DEVICE1 = MERGE_SORT_OPERATOR_TEST_DB + ".device1";
+  private static final String DEVICE2 = MERGE_SORT_OPERATOR_TEST_DB + ".device2";
+  private static final String DEVICE3 = MERGE_SORT_OPERATOR_TEST_DB + ".device3";
 
   private int dataNodeId;
 
@@ -116,7 +116,7 @@ public class MergeSortOperatorTest {
     dataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, MERGE_SORT_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, MERGE_SORT_OPERATOR_TEST_DB);
   }
 
   @After
@@ -188,15 +188,15 @@ public class MergeSortOperatorTest {
           11, new PlanNodeId("11"), MergeSortOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath2 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath3 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       MeasurementPath measurementPath4 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath5 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
 
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(
@@ -617,19 +617,19 @@ public class MergeSortOperatorTest {
           17, new PlanNodeId("17"), MergeSortOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath2 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath3 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       MeasurementPath measurementPath4 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath5 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       MeasurementPath measurementPath6 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device3.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device3.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath7 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device3.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device3.sensor1", TSDataType.INT32);
 
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(
@@ -1098,19 +1098,19 @@ public class MergeSortOperatorTest {
           13, new PlanNodeId("13"), MergeSortOperator.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath2 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device1.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device1.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath3 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       MeasurementPath measurementPath4 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device2.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device2.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath5 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device2.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device2.sensor1", TSDataType.INT32);
       MeasurementPath measurementPath6 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device3.sensor0", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device3.sensor0", TSDataType.INT32);
       MeasurementPath measurementPath7 =
-          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_SG + ".device3.sensor1", TSDataType.INT32);
+          new MeasurementPath(MERGE_SORT_OPERATOR_TEST_DB + ".device3.sensor1", TSDataType.INT32);
 
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(

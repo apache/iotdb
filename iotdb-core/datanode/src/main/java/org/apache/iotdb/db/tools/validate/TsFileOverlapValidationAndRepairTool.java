@@ -165,11 +165,11 @@ public class TsFileOverlapValidationAndRepairTool {
         System.out.println(sequenceDataDir.getAbsolutePath() + " is not a correct path");
         continue;
       }
-      for (File sg : Objects.requireNonNull(sequenceDataDir.listFiles())) {
-        if (!sg.isDirectory()) {
+      for (File databaseDir : Objects.requireNonNull(sequenceDataDir.listFiles())) {
+        if (!databaseDir.isDirectory()) {
           continue;
         }
-        for (File dataRegionDir : Objects.requireNonNull(sg.listFiles())) {
+        for (File dataRegionDir : Objects.requireNonNull(databaseDir.listFiles())) {
           if (!dataRegionDir.isDirectory()) {
             continue;
           }
@@ -179,7 +179,7 @@ public class TsFileOverlapValidationAndRepairTool {
             }
             String partitionKey =
                 calculateTimePartitionKey(
-                    sg.getName(), dataRegionDir.getName(), timePartitionDir.getName());
+                    databaseDir.getName(), dataRegionDir.getName(), timePartitionDir.getName());
             List<File> partitionDirs =
                 partitionMap.computeIfAbsent(partitionKey, v -> new ArrayList<>());
             partitionDirs.add(timePartitionDir);
@@ -206,8 +206,8 @@ public class TsFileOverlapValidationAndRepairTool {
   }
 
   private static String calculateTimePartitionKey(
-      String storageGroup, String dataRegion, String timePartition) {
-    return storageGroup + "-" + dataRegion + "-" + timePartition;
+      String database, String dataRegion, String timePartition) {
+    return database + "-" + dataRegion + "-" + timePartition;
   }
 
   @SuppressWarnings("OptionalGetWithoutIsPresent")

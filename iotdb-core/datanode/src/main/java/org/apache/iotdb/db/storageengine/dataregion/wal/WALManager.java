@@ -82,7 +82,7 @@ public class WALManager implements IService {
     }
   }
 
-  public static String getApplicantUniqueId(String storageGroupName, boolean sequence) {
+  public static String getApplicantUniqueId(String databaseName, boolean sequence) {
     return config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.IOT_CONSENSUS)
             || config
                 .getDataRegionConsensusProtocolClass()
@@ -90,10 +90,8 @@ public class WALManager implements IService {
             || config
                 .getDataRegionConsensusProtocolClass()
                 .equals(ConsensusFactory.FAST_IOT_CONSENSUS)
-        ? storageGroupName
-        : storageGroupName
-            + IoTDBConstant.FILE_NAME_SEPARATOR
-            + (sequence ? "sequence" : "unsequence");
+        ? databaseName
+        : databaseName + IoTDBConstant.FILE_NAME_SEPARATOR + (sequence ? "sequence" : "unsequence");
   }
 
   /** Apply for a wal node. */

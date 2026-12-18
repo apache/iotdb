@@ -59,24 +59,24 @@ import java.util.Set;
 public class InnerUnseqCompactionWithFastPerformerTest {
   private static final Logger LOG =
       LoggerFactory.getLogger(InnerUnseqCompactionWithReadPointPerformerTest.class);
-  static final String COMPACTION_TEST_SG = "root.compactionTest";
+  static final String COMPACTION_TEST_DB = "root.compactionTest";
   static final String[] fullPaths =
       new String[] {
-        COMPACTION_TEST_SG + ".device0.sensor0",
-        COMPACTION_TEST_SG + ".device0.sensor1",
-        COMPACTION_TEST_SG + ".device0.sensor2",
-        COMPACTION_TEST_SG + ".device0.sensor3",
-        COMPACTION_TEST_SG + ".device0.sensor4",
-        COMPACTION_TEST_SG + ".device0.sensor5",
-        COMPACTION_TEST_SG + ".device0.sensor6",
-        COMPACTION_TEST_SG + ".device0.sensor7",
-        COMPACTION_TEST_SG + ".device0.sensor8",
-        COMPACTION_TEST_SG + ".device0.sensor9",
-        COMPACTION_TEST_SG + ".device1.sensor0",
-        COMPACTION_TEST_SG + ".device1.sensor1",
-        COMPACTION_TEST_SG + ".device1.sensor2",
-        COMPACTION_TEST_SG + ".device1.sensor3",
-        COMPACTION_TEST_SG + ".device1.sensor4",
+        COMPACTION_TEST_DB + ".device0.sensor0",
+        COMPACTION_TEST_DB + ".device0.sensor1",
+        COMPACTION_TEST_DB + ".device0.sensor2",
+        COMPACTION_TEST_DB + ".device0.sensor3",
+        COMPACTION_TEST_DB + ".device0.sensor4",
+        COMPACTION_TEST_DB + ".device0.sensor5",
+        COMPACTION_TEST_DB + ".device0.sensor6",
+        COMPACTION_TEST_DB + ".device0.sensor7",
+        COMPACTION_TEST_DB + ".device0.sensor8",
+        COMPACTION_TEST_DB + ".device0.sensor9",
+        COMPACTION_TEST_DB + ".device1.sensor0",
+        COMPACTION_TEST_DB + ".device1.sensor1",
+        COMPACTION_TEST_DB + ".device1.sensor2",
+        COMPACTION_TEST_DB + ".device1.sensor3",
+        COMPACTION_TEST_DB + ".device1.sensor4",
       };
   static final int[] toMergeFileNums = new int[] {2, 3};
   static final CompactionTimeseriesType[] compactionTimeseriesTypes =
@@ -178,7 +178,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
                     chunkPagePointsNum.add(pagePointsNum);
                     tsFileResource =
                         CompactionFileGeneratorUtils.generateTsFileResource(
-                            false, i + 1, COMPACTION_TEST_SG);
+                            false, i + 1, COMPACTION_TEST_DB);
                     CompactionFileGeneratorUtils.writeTsFile(
                         fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                     break;
@@ -206,7 +206,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
                       chunkPagePointsRange.add(pagePointsRange);
                       tsFileResource =
                           CompactionFileGeneratorUtils.generateTsFileResource(
-                              false, i + 1, COMPACTION_TEST_SG);
+                              false, i + 1, COMPACTION_TEST_DB);
                       CompactionFileGeneratorUtils.writeChunkToTsFileWithTimeRange(
                           fullPath, chunkPagePointsRange, tsFileResource);
                     } else {
@@ -222,7 +222,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
                       chunkPagePointsNum.add(pagePointsNum);
                       tsFileResource =
                           CompactionFileGeneratorUtils.generateTsFileResource(
-                              false, i + 1, COMPACTION_TEST_SG);
+                              false, i + 1, COMPACTION_TEST_DB);
                       CompactionFileGeneratorUtils.writeTsFile(
                           fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                     }
@@ -247,7 +247,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
                       chunkPagePointsRange.add(pagePointsRange);
                       tsFileResource =
                           CompactionFileGeneratorUtils.generateTsFileResource(
-                              false, i + 1, COMPACTION_TEST_SG);
+                              false, i + 1, COMPACTION_TEST_DB);
                       CompactionFileGeneratorUtils.writeChunkToTsFileWithTimeRange(
                           fullPath, chunkPagePointsRange, tsFileResource);
                     } else {
@@ -263,7 +263,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
                       chunkPagePointsNum.add(pagePointsNum);
                       tsFileResource =
                           CompactionFileGeneratorUtils.generateTsFileResource(
-                              false, i + 1, COMPACTION_TEST_SG);
+                              false, i + 1, COMPACTION_TEST_DB);
                       CompactionFileGeneratorUtils.writeTsFile(
                           fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                     }
@@ -282,7 +282,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
                       chunkPagePointsNum.add(pagePointsNum);
                       tsFileResource =
                           CompactionFileGeneratorUtils.generateTsFileResource(
-                              false, i + 1, COMPACTION_TEST_SG);
+                              false, i + 1, COMPACTION_TEST_DB);
                       CompactionFileGeneratorUtils.writeTsFile(
                           fullPath, chunkPagePointsNum, 50L, tsFileResource);
                     } else {
@@ -298,7 +298,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
                       chunkPagePointsNum.add(pagePointsNum);
                       tsFileResource =
                           CompactionFileGeneratorUtils.generateTsFileResource(
-                              false, i + 1, COMPACTION_TEST_SG);
+                              false, i + 1, COMPACTION_TEST_DB);
                       CompactionFileGeneratorUtils.writeTsFile(
                           fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                     }
@@ -372,7 +372,7 @@ public class InnerUnseqCompactionWithFastPerformerTest {
               CompactionUtils.moveTargetFile(
                   Collections.singletonList(targetTsFileResource),
                   CompactionTaskType.INNER_SEQ,
-                  COMPACTION_TEST_SG);
+                  COMPACTION_TEST_DB);
               CompactionUtils.combineModsInInnerCompaction(toMergeResources, targetTsFileResource);
               List<TsFileResource> targetTsFileResources = new ArrayList<>();
               targetTsFileResources.add(targetTsFileResource);

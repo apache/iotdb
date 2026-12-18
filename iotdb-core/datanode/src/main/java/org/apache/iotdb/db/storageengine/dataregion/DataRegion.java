@@ -239,8 +239,8 @@ public class DataRegion implements IDataRegionForQuery {
   /** Data region has been deleted or not. */
   private volatile boolean deleted = false;
 
-  /** closeStorageGroupCondition is used to wait for all currently closing TsFiles to be done. */
-  private final Object closeStorageGroupCondition = new Object();
+  /** Notifies waiting threads each time a TsFile processor finishes closing. */
+  private final Object closeDatabaseCondition = new Object();
 
   /** time partition id in the database -> {@link TsFileProcessor} for this time partition. */
   private final TreeMap<Long, TsFileProcessor> workSequenceTsFileProcessors = new TreeMap<>();
@@ -1813,7 +1813,7 @@ public class DataRegion implements IDataRegionForQuery {
               FileMetrics.getInstance().decreaseModFileSize(x.getModFile().getSize());
             }
           });
-      deleteAllSGFolders(TierManager.getInstance().getAllFilesFolders());
+      deleteAllDatabaseFolders(TierManager.getInstance().getAllFilesFolders());
       this.workSequenceTsFileProcessors.clear();
       this.workUnsequenceTsFileProcessors.clear();
       this.tsFileManager.clear();
@@ -1831,7 +1831,7 @@ public class DataRegion implements IDataRegionForQuery {
     }
   }
 
-  private void deleteAllSGFolders(List<String> folder) {
+  private void deleteAllDatabaseFolders(List<String> folder) {
     for (String tsfilePath : folder) {
       File dataRegionDataFolder =
           fsFactory.getFile(tsfilePath, databaseName + File.separator + dataRegionIdString);
@@ -1926,7 +1926,25 @@ public class DataRegion implements IDataRegionForQuery {
   /** This method will be blocked until all tsfile processors are closed. */
   public void syncCloseAllWorkingTsFileProcessors() {
     try {
-      List<Future<?>> tsFileProcessorsClosingFutures = asyncCloseAllWorkingTsFileProcessors();
+      List<Future<?>> tsFileProcessorsClosingFutures = new ArrayList<>();
+      writeLock("syncCloseAllWorkingTsFileProcessors");
+      try {
+        for (TsFileProcessor tsFileProcessor : closingSequenceTsFileProcessor) {
+          Future<?> closeFuture = tsFileProcessor.getCloseFuture();
+          if (closeFuture != null) {
+            tsFileProcessorsClosingFutures.add(closeFuture);
+          }
+        }
+        for (TsFileProcessor tsFileProcessor : closingUnSequenceTsFileProcessor) {
+          Future<?> closeFuture = tsFileProcessor.getCloseFuture();
+          if (closeFuture != null) {
+            tsFileProcessorsClosingFutures.add(closeFuture);
+          }
+        }
+        tsFileProcessorsClosingFutures.addAll(asyncCloseAllWorkingTsFileProcessors());
+      } finally {
+        writeUnlock();
+      }
       for (Future<?> f : tsFileProcessorsClosingFutures) {
         if (f != null) {
           f.get();
@@ -2054,11 +2072,11 @@ public class DataRegion implements IDataRegionForQuery {
     long startTime = System.currentTimeMillis();
     while (!closingSequenceTsFileProcessor.isEmpty()
         || !closingUnSequenceTsFileProcessor.isEmpty()) {
-      synchronized (closeStorageGroupCondition) {
+      synchronized (closeDatabaseCondition) {
         // double check to avoid unnecessary waiting
         if (!closingSequenceTsFileProcessor.isEmpty()
             || !closingUnSequenceTsFileProcessor.isEmpty()) {
-          closeStorageGroupCondition.wait(60_000);
+          closeDatabaseCondition.wait(60_000);
         }
       }
       if (System.currentTimeMillis() - startTime > 60_000) {
@@ -2073,9 +2091,9 @@ public class DataRegion implements IDataRegionForQuery {
   private void waitClosingTsFileProcessorFinished(final Set<TsFileProcessor> targets)
       throws InterruptedException {
     while (containsClosingTarget(targets)) {
-      synchronized (closeStorageGroupCondition) {
+      synchronized (closeDatabaseCondition) {
         if (containsClosingTarget(targets)) {
-          closeStorageGroupCondition.wait(60_000);
+          closeDatabaseCondition.wait(60_000);
         }
       }
     }
@@ -3128,10 +3146,12 @@ public class DataRegion implements IDataRegionForQuery {
   // TODO please consider concurrency with read and insert method.
   private void closeUnsealedTsFileProcessorCallBack(TsFileProcessor tsFileProcessor)
       throws TsFileProcessorException {
+    boolean keepTsFileForWalRecovery = tsFileProcessor.shouldKeepTsFileForWalRecovery();
     boolean isEmptyFile =
-        tsFileProcessor.isEmpty() || tsFileProcessor.getTsFileResource().isEmpty();
+        !keepTsFileForWalRecovery
+            && (tsFileProcessor.isEmpty() || tsFileProcessor.getTsFileResource().isEmpty());
     boolean isValidateTsFileFailed = false;
-    if (!isEmptyFile) {
+    if (!isEmptyFile && !keepTsFileForWalRecovery) {
       isValidateTsFileFailed =
           !TsFileValidator.getInstance().validateTsFile(tsFileProcessor.getTsFileResource());
     }
@@ -3140,6 +3160,9 @@ public class DataRegion implements IDataRegionForQuery {
       tsFileProcessor.closeWithoutSettingResourceStatus();
       if (isEmptyFile) {
         tsFileProcessor.getTsFileResource().remove();
+      } else if (keepTsFileForWalRecovery) {
+        // WAL recovery needs the original .tsfile path and an absent resource file to reopen it.
+        tsFileManager.remove(tsFileProcessor.getTsFileResource(), tsFileProcessor.isSequence());
       } else if (isValidateTsFileFailed) {
         String tsFilePath = tsFileProcessor.getTsFileResource().getTsFile().getAbsolutePath();
         renameAndHandleError(tsFilePath, tsFilePath + BROKEN_SUFFIX);
@@ -3158,13 +3181,13 @@ public class DataRegion implements IDataRegionForQuery {
 
     // closingSequenceTsFileProcessor is a thread safety class.
 
-    synchronized (closeStorageGroupCondition) {
+    synchronized (closeDatabaseCondition) {
       if (closingSequenceTsFileProcessor.contains(tsFileProcessor)) {
         closingSequenceTsFileProcessor.remove(tsFileProcessor);
       } else {
         closingUnSequenceTsFileProcessor.remove(tsFileProcessor);
       }
-      closeStorageGroupCondition.notifyAll();
+      closeDatabaseCondition.notifyAll();
     }
     if (!isValidateTsFileFailed) {
       TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
@@ -3974,11 +3997,11 @@ public class DataRegion implements IDataRegionForQuery {
   }
 
   /**
-   * Get the storageGroupPath with dataRegionId.
+   * Get the database path with the data region ID.
    *
    * @return data region path, like root.sg1/0
    */
-  public String getStorageGroupPath() {
+  public String getDatabasePath() {
     return databaseName + File.separator + dataRegionIdString;
   }
 

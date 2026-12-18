@@ -54,7 +54,7 @@ public abstract class DatabaseCacheResult<V> {
     return map;
   }
 
-  public abstract void put(String device, String storageGroupName);
+  public abstract void put(String device, String databaseName);
 
   /** set failed and clear the map */
   public void setFailed() {
@@ -62,7 +62,7 @@ public abstract class DatabaseCacheResult<V> {
     this.map = new HashMap<>();
   }
 
-  /** reset storageGroupCacheResult */
+  /** Reset the database cache result. */
   public void reset() {
     this.success = true;
     this.missedDevices = new ArrayList<>();

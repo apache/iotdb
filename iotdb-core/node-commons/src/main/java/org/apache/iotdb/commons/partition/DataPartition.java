@@ -76,16 +76,16 @@ public class DataPartition extends Partition {
 
   public List<List<TTimePartitionSlot>> getTimePartitionRange(
       String deviceName, Filter timeFilter) {
-    String storageGroup = getStorageGroupByDevice(deviceName);
+    String database = getDatabaseByDevice(deviceName);
     TSeriesPartitionSlot seriesPartitionSlot = calculateDeviceGroupId(deviceName);
-    if (!dataPartitionMap.containsKey(storageGroup)
-        || !dataPartitionMap.get(storageGroup).containsKey(seriesPartitionSlot)) {
+    if (!dataPartitionMap.containsKey(database)
+        || !dataPartitionMap.get(database).containsKey(seriesPartitionSlot)) {
       return Collections.emptyList();
     }
 
     List<List<TTimePartitionSlot>> res = new ArrayList<>();
     Map<TTimePartitionSlot, List<TRegionReplicaSet>> map =
-        dataPartitionMap.get(storageGroup).get(seriesPartitionSlot);
+        dataPartitionMap.get(database).get(seriesPartitionSlot);
     List<TTimePartitionSlot> timePartitionSlotList =
         map.keySet().stream()
             .filter(key -> TimePartitionUtils.satisfyPartitionStartTime(timeFilter, key.startTime))
@@ -119,11 +119,11 @@ public class DataPartition extends Partition {
 
   public List<TRegionReplicaSet> getDataRegionReplicaSetWithTimeFilter(
       final String deviceName, final Filter timeFilter) {
-    final String storageGroup = getStorageGroupByDevice(deviceName);
+    final String database = getDatabaseByDevice(deviceName);
     final TSeriesPartitionSlot seriesPartitionSlot = calculateDeviceGroupId(deviceName);
     Map<TTimePartitionSlot, List<TRegionReplicaSet>> regionReplicaSetMap =
         dataPartitionMap
-            .getOrDefault(storageGroup, Collections.emptyMap())
+            .getOrDefault(database, Collections.emptyMap())
             .getOrDefault(seriesPartitionSlot, Collections.emptyMap());
     if (regionReplicaSetMap.isEmpty()) {
       return Collections.singletonList(NOT_ASSIGNED);
@@ -139,9 +139,9 @@ public class DataPartition extends Partition {
 
   public List<TRegionReplicaSet> getDataRegionReplicaSet(
       String deviceName, TTimePartitionSlot tTimePartitionSlot) {
-    String storageGroup = getStorageGroupByDevice(deviceName);
+    String database = getDatabaseByDevice(deviceName);
     Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>> dbMap =
-        dataPartitionMap.get(storageGroup);
+        dataPartitionMap.get(database);
     if (dbMap == null) {
       return Collections.singletonList(NOT_ASSIGNED);
     }
@@ -165,17 +165,17 @@ public class DataPartition extends Partition {
     // A list of data region replica sets will store data in a same time partition.
     // We will insert data to the last set in the list.
     // TODO return the latest dataRegionReplicaSet for each time partition
-    String storageGroup = getStorageGroupByDevice(deviceName);
+    String database = getDatabaseByDevice(deviceName);
     TSeriesPartitionSlot seriesPartitionSlot = calculateDeviceGroupId(deviceName);
     // IMPORTANT TODO: (xingtanzjr) need to handle the situation for write operation that there are
     // more than 1 Regions for one timeSlot
     List<TRegionReplicaSet> dataRegionReplicaSets = new ArrayList<>();
     Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>
-        dataBasePartitionMap = dataPartitionMap.get(storageGroup);
+        dataBasePartitionMap = dataPartitionMap.get(database);
     if (dataBasePartitionMap == null) {
       throw new RuntimeException(
           "Database "
-              + storageGroup
+              + database
               + " not exists and failed to create automatically because enable_auto_create_schema is FALSE.");
     }
     Map<TTimePartitionSlot, List<TRegionReplicaSet>> slotReplicaSetMap =
@@ -184,7 +184,7 @@ public class DataPartition extends Partition {
       throw new RuntimeException(
           String.format(
               "Data partition is empty. device: %s, seriesSlot: %s, database: %s",
-              deviceName, seriesPartitionSlot, storageGroup));
+              deviceName, seriesPartitionSlot, database));
     }
     for (TTimePartitionSlot timePartitionSlot : timePartitionSlotList) {
       List<TRegionReplicaSet> targetRegionList = slotReplicaSetMap.get(timePartitionSlot);
@@ -205,14 +205,14 @@ public class DataPartition extends Partition {
     // A list of data region replica sets will store data in a same time partition.
     // We will insert data to the last set in the list.
     // TODO return the latest dataRegionReplicaSet for each time partition
-    String storageGroup = getStorageGroupByDevice(deviceName);
+    String database = getDatabaseByDevice(deviceName);
     TSeriesPartitionSlot seriesPartitionSlot = calculateDeviceGroupId(deviceName);
     Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>
-        databasePartitionMap = dataPartitionMap.get(storageGroup);
+        databasePartitionMap = dataPartitionMap.get(database);
     if (databasePartitionMap == null) {
       throw new RuntimeException(
           "Database "
-              + storageGroup
+              + database
               + " not exists and failed to create automatically because enable_auto_create_schema is FALSE.");
     }
     List<TRegionReplicaSet> regions =
@@ -222,10 +222,10 @@ public class DataPartition extends Partition {
     return regions.get(0);
   }
 
-  private String getStorageGroupByDevice(String deviceName) {
-    for (String storageGroup : dataPartitionMap.keySet()) {
-      if (PathUtils.isStartWith(deviceName, storageGroup)) {
-        return storageGroup;
+  private String getDatabaseByDevice(String deviceName) {
+    for (String database : dataPartitionMap.keySet()) {
+      if (PathUtils.isStartWith(deviceName, database)) {
+        return database;
       }
     }
     // TODO: (xingtanzjr) how to handle this exception in IoTDB
@@ -237,7 +237,7 @@ public class DataPartition extends Partition {
     Map<TRegionReplicaSet, RegionReplicaSetInfo> distributionMap = new HashMap<>();
 
     dataPartitionMap.forEach(
-        (storageGroup, partition) -> {
+        (database, partition) -> {
           List<TRegionReplicaSet> ret =
               partition.entrySet().stream()
                   .flatMap(
@@ -246,7 +246,7 @@ public class DataPartition extends Partition {
           for (TRegionReplicaSet regionReplicaSet : ret) {
             distributionMap
                 .computeIfAbsent(regionReplicaSet, RegionReplicaSetInfo::new)
-                .setStorageGroup(storageGroup);
+                .setDatabase(database);
           }
         });
     return new ArrayList<>(distributionMap.values());

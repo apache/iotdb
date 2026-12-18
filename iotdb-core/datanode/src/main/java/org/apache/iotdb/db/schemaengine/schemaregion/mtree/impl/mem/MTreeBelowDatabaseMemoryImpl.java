@@ -119,7 +119,7 @@ import static org.apache.iotdb.commons.schema.SchemaConstant.NON_TEMPLATE;
  *   <li>Interfaces and Implementation for Template check
  * </ol>
  */
-public class MTreeBelowSGMemoryImpl {
+public class MTreeBelowDatabaseMemoryImpl {
 
   // this implementation is based on memory, thus only MTree write operation must invoke MTreeStore
   private final MemMTreeStore store;
@@ -136,7 +136,7 @@ public class MTreeBelowSGMemoryImpl {
   private final MemSchemaRegionStatistics regionStatistics;
 
   // region MTree initialization, clear and serialization
-  public MTreeBelowSGMemoryImpl(
+  public MTreeBelowDatabaseMemoryImpl(
       PartialPath databasePath,
       Function<IMeasurementMNode<IMemMNode>, Map<String, String>> tagGetter,
       Function<IMeasurementMNode<IMemMNode>, Map<String, String>> attributeGetter,
@@ -151,7 +151,7 @@ public class MTreeBelowSGMemoryImpl {
     this.attributeGetter = attributeGetter;
   }
 
-  private MTreeBelowSGMemoryImpl(
+  private MTreeBelowDatabaseMemoryImpl(
       PartialPath databasePath,
       MemMTreeStore store,
       Function<IMeasurementMNode<IMemMNode>, Map<String, String>> tagGetter,
@@ -228,9 +228,9 @@ public class MTreeBelowSGMemoryImpl {
     return template == null ? 0L : template.getMeasurementNumber();
   }
 
-  public static MTreeBelowSGMemoryImpl loadFromSnapshot(
+  public static MTreeBelowDatabaseMemoryImpl loadFromSnapshot(
       File snapshotDir,
-      String storageGroupFullPath,
+      String databaseFullPath,
       MemSchemaRegionStatistics regionStatistics,
       SchemaRegionMemMetric metric,
       Consumer<IMeasurementMNode<IMemMNode>> measurementProcess,
@@ -238,9 +238,9 @@ public class MTreeBelowSGMemoryImpl {
       Function<IMeasurementMNode<IMemMNode>, Map<String, String>> tagGetter,
       Function<IMeasurementMNode<IMemMNode>, Map<String, String>> attributeGetter)
       throws IOException, IllegalPathException {
-    final MTreeBelowSGMemoryImpl mtree =
-        new MTreeBelowSGMemoryImpl(
-            new PartialPath(storageGroupFullPath),
+    final MTreeBelowDatabaseMemoryImpl mtree =
+        new MTreeBelowDatabaseMemoryImpl(
+            new PartialPath(databaseFullPath),
             MemMTreeStore.loadFromSnapshot(
                 snapshotDir, measurementProcess, deviceProcess, regionStatistics, metric),
             tagGetter,

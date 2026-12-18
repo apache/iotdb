@@ -60,7 +60,7 @@ import static org.junit.Assert.fail;
 
 public class DeviceViewOperatorTest {
 
-  private static final String DEVICE_MERGE_OPERATOR_TEST_SG = "root.DeviceViewOperatorTest";
+  private static final String DEVICE_MERGE_OPERATOR_TEST_DB = "root.DeviceViewOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<MeasurementSchema> measurementSchemas = new ArrayList<>();
 
@@ -70,7 +70,7 @@ public class DeviceViewOperatorTest {
   @Before
   public void setUp() throws MetadataException, IOException, WriteProcessException {
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, DEVICE_MERGE_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, DEVICE_MERGE_OPERATOR_TEST_DB);
   }
 
   @After
@@ -105,7 +105,7 @@ public class DeviceViewOperatorTest {
           3, new PlanNodeId("3"), DeviceViewOperatorTest.class.getSimpleName());
 
       MeasurementPath measurementPath1 =
-          new MeasurementPath(DEVICE_MERGE_OPERATOR_TEST_SG + ".device0.sensor0", TSDataType.INT32);
+          new MeasurementPath(DEVICE_MERGE_OPERATOR_TEST_DB + ".device0.sensor0", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator1 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(0),
@@ -119,7 +119,7 @@ public class DeviceViewOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       MeasurementPath measurementPath2 =
-          new MeasurementPath(DEVICE_MERGE_OPERATOR_TEST_SG + ".device1.sensor1", TSDataType.INT32);
+          new MeasurementPath(DEVICE_MERGE_OPERATOR_TEST_DB + ".device1.sensor1", TSDataType.INT32);
       SeriesScanOperator seriesScanOperator2 =
           new SeriesScanOperator(
               driverContext.getOperatorContexts().get(1),
@@ -133,8 +133,8 @@ public class DeviceViewOperatorTest {
           .setMaxRunTime(new Duration(500, TimeUnit.MILLISECONDS));
 
       List<String> devices = new ArrayList<>();
-      devices.add(DEVICE_MERGE_OPERATOR_TEST_SG + ".device0");
-      devices.add(DEVICE_MERGE_OPERATOR_TEST_SG + ".device1");
+      devices.add(DEVICE_MERGE_OPERATOR_TEST_DB + ".device0");
+      devices.add(DEVICE_MERGE_OPERATOR_TEST_DB + ".device1");
       List<Operator> deviceOperators = new ArrayList<>();
       deviceOperators.add(seriesScanOperator1);
       deviceOperators.add(seriesScanOperator2);
@@ -165,8 +165,8 @@ public class DeviceViewOperatorTest {
           assertEquals(expectedTime, tsBlock.getTimeByIndex(i));
           assertEquals(
               count < 500
-                  ? DEVICE_MERGE_OPERATOR_TEST_SG + ".device0"
-                  : DEVICE_MERGE_OPERATOR_TEST_SG + ".device1",
+                  ? DEVICE_MERGE_OPERATOR_TEST_DB + ".device0"
+                  : DEVICE_MERGE_OPERATOR_TEST_DB + ".device1",
               tsBlock.getColumn(0).getBinary(i).getStringValue(TSFileConfig.STRING_CHARSET));
           if (expectedTime < 200) {
             if (!tsBlock.getColumn(1).isNull(i)) {

@@ -38,12 +38,12 @@ public class SchemaRegionUtils {
   public static void deleteSchemaRegionFolder(String schemaRegionDirPath, Logger logger)
       throws MetadataException {
     File schemaRegionDir = SystemFileFactory.INSTANCE.getFile(schemaRegionDirPath);
-    File[] sgFiles = schemaRegionDir.listFiles();
-    if (sgFiles == null) {
+    File[] databaseFiles = schemaRegionDir.listFiles();
+    if (databaseFiles == null) {
       throw new MetadataException(
           String.format("Can't get files in schema region dir %s", schemaRegionDirPath));
     }
-    for (File file : sgFiles) {
+    for (File file : databaseFiles) {
       try {
         Files.delete(file.toPath());
         logger.info("Delete schema region file {}", file.getAbsolutePath());
@@ -63,13 +63,13 @@ public class SchemaRegionUtils {
           String.format(
               "Failed to delete schema region folder %s", schemaRegionDir.getAbsolutePath()));
     }
-    final File storageGroupDir = schemaRegionDir.getParentFile();
-    if (Objects.requireNonNull(storageGroupDir.listFiles()).length == 0) {
+    final File databaseDir = schemaRegionDir.getParentFile();
+    if (Objects.requireNonNull(databaseDir.listFiles()).length == 0) {
       try {
-        Files.delete(storageGroupDir.toPath());
-        logger.info("Delete database schema folder {}", storageGroupDir.getAbsolutePath());
+        Files.delete(databaseDir.toPath());
+        logger.info("Delete database schema folder {}", databaseDir.getAbsolutePath());
       } catch (IOException e) {
-        logger.warn("Delete database schema folder {} failed", storageGroupDir.getAbsolutePath());
+        logger.warn("Delete database schema folder {} failed", databaseDir.getAbsolutePath());
       }
     }
   }

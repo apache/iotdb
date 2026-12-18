@@ -33,7 +33,7 @@ import org.apache.iotdb.confignode.persistence.partition.maintainer.RegionDelete
 import org.apache.iotdb.confignode.persistence.partition.maintainer.RegionMaintainTask;
 import org.apache.iotdb.confignode.persistence.partition.maintainer.RegionMaintainType;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
-import org.apache.iotdb.confignode.procedure.state.schema.DeleteStorageGroupState;
+import org.apache.iotdb.confignode.procedure.state.schema.DeleteDatabaseState;
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -158,7 +158,7 @@ public class DeleteDatabaseProcedureTest {
 
     DeleteDatabaseProcedure procedure =
         new DeleteDatabaseProcedure(new TDatabaseSchema("root.sg"), false);
-    procedure.executeFromState(env, DeleteStorageGroupState.DELETE_DATABASE_SCHEMA);
+    procedure.executeFromState(env, DeleteDatabaseState.DELETE_DATABASE_SCHEMA);
 
     ArgumentCaptor<ConfigPhysicalPlan> planCaptor =
         ArgumentCaptor.forClass(ConfigPhysicalPlan.class);

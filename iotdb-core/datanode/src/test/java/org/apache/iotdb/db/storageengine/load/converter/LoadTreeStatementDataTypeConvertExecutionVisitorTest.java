@@ -24,12 +24,14 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBPipePattern;
 import org.apache.iotdb.db.pipe.event.common.tsfile.container.scan.TsFileInsertionScanDataContainer;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParseFailureException;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertMultiTabletsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
 import org.apache.iotdb.db.storageengine.dataregion.modification.Deletion;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
+import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
 import org.apache.iotdb.db.storageengine.load.memory.LoadTsFileParserMemoryManager;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -58,6 +60,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -70,6 +73,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
 
@@ -133,6 +139,42 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
     final int loadedPointCountAfterFallback = pointCountByDevice.getOrDefault(DEVICE_2, 0);
     Assert.assertTrue(loadedPointCountBeforeCorruption > 0);
     Assert.assertEquals(loadedPointCountBeforeCorruption, loadedPointCountAfterFallback);
+  }
+
+  @Test
+  public void testQueryParserCreationFailureRetainsStructureCorruptionDiagnostic()
+      throws Exception {
+    tsFile = File.createTempFile("load-tree-query-parser-creation-corruption-", ".tsfile");
+    writeTsFile(tsFile);
+
+    final long scanCorruptionOffset = 123L;
+    final TsFileInsertionScanDataContainer scanParser =
+        mock(TsFileInsertionScanDataContainer.class);
+    when(scanParser.toTabletWithIsAligneds())
+        .thenThrow(
+            new TsFileParseFailureException(
+                scanCorruptionOffset, new EOFException("Truncated scan-parser chunk")));
+
+    try (final LoadTreeTsFileTabletIterator iterator =
+        new LoadTreeTsFileTabletIterator(
+            tsFile,
+            true,
+            ignored -> scanParser,
+            (sourceFile, device, measurements, startTime, endTime, withMod) -> {
+              throw new EOFException("Query-parser creation reached truncated metadata");
+            })) {
+      final RuntimeException failure =
+          Assert.assertThrows(
+              RuntimeException.class,
+              () -> {
+                while (iterator.hasNext()) {
+                  iterator.next();
+                }
+              });
+
+      Assert.assertTrue(TsFileStructureCorruptionUtils.hasDiagnosticMessage(failure));
+      Assert.assertTrue(failure.getMessage().contains(Long.toString(scanCorruptionOffset)));
+    }
   }
 
   @Test
