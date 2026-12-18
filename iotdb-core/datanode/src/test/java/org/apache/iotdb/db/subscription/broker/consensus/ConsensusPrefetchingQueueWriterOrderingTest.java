@@ -147,12 +147,14 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         recovered = WALMetaData.readFromWALFile(data, channel);
       }
       assertTrue(new WALRepairWriter(data).repair(recovered));
+      // A partial scan leaves a blocked writer backlog that prevents further WAL reads.
+      // Materialize all nine entries before checking the barrier diagnostic.
+      diagnosticScanBudget = new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
       newQueue(walNode(directory, 8), 1024 * 1024);
       queue.setActiveWriterNodeIds(Set.of(7));
-      // WAL recovery is time-sliced. Keep driving it until the bounded scan has caught up.
-      for (int round = 0; round < 100; round++) {
-        queue.drivePrefetchOnce();
-      }
+      queue.drivePrefetchOnce();
+      assertEquals(9, queue.getWalPathAcceptedEntries());
+      queue.drivePrefetchOnce();
       assertNull(queue.poll("consumer"));
       final int readsBefore = walReads.get();
       final long bytesBefore = queue.getRetainedTabletBytes();
@@ -692,6 +694,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     tracker.observePendingWriterSafeTimeBarrier(3000, 8, 1);
   }
 
+  private ProgressWALIterator.ScanBudget diagnosticScanBudget;
+
   private void newQueue(final ConsensusReqReader reader, final long memoryBytes) {
     newQueue(reader, memoryBytes, TopicConstant.ORDER_MODE_MULTI_WRITER_VALUE);
   }
@@ -736,6 +740,13 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
               return null;
             }
             final ProgressWALIterator tracked = spy(iterator);
+            if (diagnosticScanBudget != null) {
+              doAnswer(invocation -> tracked.hasNext(diagnosticScanBudget))
+                  .when(tracked)
+                  .hasNext(
+                      org.mockito.ArgumentMatchers.argThat(
+                          budget -> budget != null && budget != diagnosticScanBudget));
+            }
             doAnswer(
                     invocation -> {
                       walReads.incrementAndGet();
