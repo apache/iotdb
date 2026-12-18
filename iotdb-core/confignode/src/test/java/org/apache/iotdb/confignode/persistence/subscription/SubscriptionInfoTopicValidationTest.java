@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.confignode.persistence.subscription;
 
+import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.CreateTopicPlan;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.rpc.thrift.TCreateTopicReq;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
@@ -61,5 +63,22 @@ public class SubscriptionInfoTopicValidationTest {
         new SubscriptionInfo()
             .validateBeforeCreatingTopic(
                 new TCreateTopicReq("topic").setTopicAttributes(attributes)));
+  }
+
+  @Test
+  public void testRejectDropPluginUsedByCaseVariantTopicProcessorAttribute() throws Exception {
+    for (final String processorKey : new String[] {"PROCESSOR", " processor "}) {
+      final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+      subscriptionInfo.createTopic(
+          new CreateTopicPlan(
+              new TopicMeta("topic", 1L, Map.of(processorKey, "custom-processor"))));
+
+      try {
+        subscriptionInfo.validatePipePluginUsageByTopic("custom-processor");
+        Assert.fail("Expected the topic processor plugin to be protected from deletion");
+      } catch (final SubscriptionException e) {
+        Assert.assertTrue(e.getMessage().contains("custom-processor"));
+      }
+    }
   }
 }

@@ -20,6 +20,8 @@
 package org.apache.iotdb.confignode.persistence.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.snapshot.SnapshotProcessor;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMetaKeeper;
@@ -42,6 +44,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TCreateTopicReq;
 import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TUnsubscribeReq;
 import org.apache.iotdb.consensus.common.DataSet;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -237,7 +240,11 @@ public class SubscriptionInfo implements SnapshotProcessor {
         .getAllTopicMeta()
         .forEach(
             meta -> {
-              if (pipePluginName.equals(meta.getConfig().getAttribute().get("processor"))) {
+              final String topicProcessorName =
+                  PipePluginAgent.normalizeProcessorParameters(
+                          new PipeParameters(meta.generateProcessorAttributes()))
+                      .getString(PipeProcessorConstant.PROCESSOR_KEY);
+              if (pipePluginName.equals(topicProcessorName)) {
                 final String exceptionMessage =
                     String.format(
                         "PipePlugin '%s' is already used by Topic '%s' as a processor.",
