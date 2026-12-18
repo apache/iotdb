@@ -47,6 +47,9 @@ import java.util.function.BinaryOperator;
 
 public class TopicMeta {
 
+  private static final Set<String> SOURCE_CREDENTIAL_ATTRIBUTE_KEYS =
+      Set.of("user", "username", "password", "user-id", "userid");
+
   private String topicName;
   private long creationTime; // unit in ms
   private TopicConfig config;
@@ -512,7 +515,16 @@ public class TopicMeta {
     // loose range or strict
     extractorAttributes.putAll(config.getAttributesWithSourceLooseRangeOrStrict());
     // backdoor configs
-    putAllWithEquivalentKeys(extractorAttributes, config.getAttributesWithSourcePrefix());
+    final Map<String, String> sourceBackdoorAttributes = new HashMap<>();
+    config
+        .getAttributesWithSourcePrefix()
+        .forEach(
+            (key, value) -> {
+              if (!SOURCE_CREDENTIAL_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key))) {
+                sourceBackdoorAttributes.put(key, value);
+              }
+            });
+    putAllWithEquivalentKeys(extractorAttributes, sourceBackdoorAttributes);
     return extractorAttributes;
   }
 

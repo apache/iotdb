@@ -96,6 +96,32 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testSourceBackdoorCannotOverrideSubscriptionCredentials() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                "source.username", "root",
+                "SOURCE.USER", "root",
+                "source.password", "root-password",
+                "source.user-id", "0"));
+
+    final Map<String, String> attributesWithoutPassword =
+        topic.generateExtractorAttributes("subscriber", null);
+    Assert.assertEquals("subscriber", attributesWithoutPassword.get("username"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.user"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.username"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.password"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.user-id"));
+
+    final Map<String, String> attributesWithPassword =
+        topic.generateExtractorAttributes("subscriber", "subscriber-password");
+    Assert.assertEquals("subscriber", attributesWithPassword.get("username"));
+    Assert.assertEquals("subscriber-password", attributesWithPassword.get("password"));
+  }
+
+  @Test
   public void testLegacyDuplicateAttributesAreIndependentOfSerializedOrder() throws Exception {
     for (final boolean reversed : new boolean[] {false, true}) {
       final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
