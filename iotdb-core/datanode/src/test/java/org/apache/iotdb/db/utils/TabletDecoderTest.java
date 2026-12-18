@@ -18,6 +18,8 @@
  */
 package org.apache.iotdb.db.utils;
 
+import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
+
 import org.apache.tsfile.compress.ICompressor;
 import org.apache.tsfile.encoding.encoder.Encoder;
 import org.apache.tsfile.encoding.encoder.TSEncodingBuilder;
@@ -55,7 +57,15 @@ public class TabletDecoderTest {
     ByteBuffer compressedBuffer =
         ByteBuffer.allocate(2 * Integer.BYTES).putInt(0).putInt(Integer.MAX_VALUE).flip();
 
-    assertThrows(IllegalArgumentException.class, () -> decoder.decodeTime(compressedBuffer));
+    IllegalArgumentException exception =
+        assertThrows(IllegalArgumentException.class, () -> decoder.decodeTime(compressedBuffer));
+    assertEquals(
+        String.format(
+            DataNodeMiscMessages
+                .EXCEPTION_INVALID_TABLET_UNCOMPRESSED_LENGTH_ARG_MAXIMUM_ALLOWED_ARG_59F6680B,
+            Integer.MAX_VALUE,
+            Long.BYTES * 16),
+        exception.getMessage());
   }
 
   // The budget counts the larger of decompressed bytes and decoded allocations.

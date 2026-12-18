@@ -770,7 +770,12 @@ public class QueryDataSetUtils {
 
     public void consumeUncompressedBuffer(long size) {
       if (size < 0 || size > maximumSize) {
-        throwAllocationBudgetException(size);
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodeMiscMessages
+                    .EXCEPTION_INVALID_TABLET_UNCOMPRESSED_LENGTH_ARG_MAXIMUM_ALLOWED_ARG_59F6680B,
+                size,
+                maximumSize));
       }
       uncompressedBufferSize = Math.max(uncompressedBufferSize, size);
     }
