@@ -236,17 +236,26 @@ public class ConfigNodeClientTest {
     IConfigNodeRPCService.Iface service = mock(IConfigNodeRPCService.Iface.class);
     TTransportException transportFailure =
         new TTransportException(TTransportException.TIMED_OUT, "socket timeout");
-    TRegionRouteMapResp successResponse =
-        new TRegionRouteMapResp()
-            .setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
-    when(service.getLatestRegionRouteMap()).thenThrow(transportFailure).thenReturn(successResponse);
     AtomicInteger connections = new AtomicInteger();
     AtomicLong nanos = new AtomicLong();
     ThriftClientProperty property =
         new ThriftClientProperty.Builder().setConnectionTimeoutMs(60_000).build();
-    ConfigNodeClient client =
-        newClient(service, connections, 2, nanosToWait -> nanos.addAndGet(nanosToWait), property);
     AtomicInteger socketTimeout = new AtomicInteger(property.getConnectionTimeoutMs());
+    AtomicInteger fetches = new AtomicInteger();
+    TRegionRouteMapResp successResponse =
+        new TRegionRouteMapResp()
+            .setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+    when(service.getLatestRegionRouteMap())
+        .thenAnswer(
+            invocation -> {
+              if (fetches.incrementAndGet() == 1) {
+                nanos.set(TimeUnit.SECONDS.toNanos(58));
+                throw transportFailure;
+              }
+              assertTrue(socketTimeout.get() < property.getConnectionTimeoutMs());
+              return successResponse;
+            });
+    ConfigNodeClient client = newClient(service, connections, 2, nanosToWait -> {}, property);
     TimeoutChangeableTSnappyFramedTransport transport =
         mock(TimeoutChangeableTSnappyFramedTransport.class);
     when(transport.getTimeOut()).thenAnswer(invocation -> socketTimeout.get());

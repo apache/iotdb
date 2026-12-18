@@ -1325,6 +1325,14 @@ public class ConfigManager implements IManager {
   }
 
   protected TSStatus confirmLeader() {
+    return confirmLeader(true);
+  }
+
+  TSStatus confirmLeaderWithoutWaiting() {
+    return confirmLeader(false);
+  }
+
+  private TSStatus confirmLeader(boolean waitForLeaderReady) {
     if (NodeStatus.Removing == CommonDescriptor.getInstance().getConfig().getNodeStatus()) {
       TSStatus status = new TSStatus(TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode());
       status.setMessage(ManagerMessages.CONFIGNODE_IS_REMOVING);
@@ -1339,10 +1347,12 @@ public class ConfigManager implements IManager {
                       .MESSAGE_PLEASE_MAKE_SURE_TARGET_CONFIGNODE_HAS_BEEN_STARTED_SUCCESSFULLY_C78201DC);
     }
     // Procedure recovery replays metadata writes before external load warm-up is complete.
-    if (procedureManager.isProcedureExecutionThread()) {
+    if (waitForLeaderReady && procedureManager.isProcedureExecutionThread()) {
       return getConsensusManager().confirmLeaderForInternalProcedure();
     }
-    return getConsensusManager().confirmLeader();
+    return waitForLeaderReady
+        ? getConsensusManager().confirmLeader()
+        : getConsensusManager().confirmLeaderWithoutWaitingForLeaderReady();
   }
 
   @Override
@@ -2225,7 +2235,7 @@ public class ConfigManager implements IManager {
             getLatestRegionRouteMapWaitTimeoutInMs(CONF.getHeartbeatIntervalInMs()));
     final long startNanos = nanoTime.getAsLong();
     while (nanoTime.getAsLong() - startNanos < timeoutNanos) {
-      final TSStatus status = confirmLeader();
+      final TSStatus status = confirmLeaderWithoutWaiting();
       if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return new TRegionRouteMapResp(status);
       }
@@ -2236,7 +2246,7 @@ public class ConfigManager implements IManager {
         break;
       }
       if (snapshot != null) {
-        final TSStatus currentStatus = confirmLeader();
+        final TSStatus currentStatus = confirmLeaderWithoutWaiting();
         if (currentStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
           return new TRegionRouteMapResp(currentStatus);
         }
@@ -2253,7 +2263,7 @@ public class ConfigManager implements IManager {
         return new TRegionRouteMapResp(RpcUtils.getStatus(TSStatusCode.REDIRECTION_RECOMMEND));
       }
     }
-    final TSStatus currentStatus = confirmLeader();
+    final TSStatus currentStatus = confirmLeaderWithoutWaiting();
     if (currentStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return new TRegionRouteMapResp(currentStatus);
     }

@@ -797,16 +797,21 @@ public class PartitionCache {
       if (expectedCacheVersion >= 0 && expectedCacheVersion != regionReplicaSetCacheVersion.get()) {
         return false;
       }
-      if (timestamp < latestUpdateTime.get()) {
+      final boolean acceptedOlderPull = timestamp < latestUpdateTime.get();
+      if (acceptedOlderPull) {
         if (expectedCacheVersion < 0) {
           return false;
         }
         // A successful pull may come from the current ConfigNode leader after its route-map epoch
         // restarted. Accept that authoritative snapshot only if no cache mutation happened while
-        // fetching it, and keep the high-water mark so delayed pushes cannot replace it.
+        // fetching it, then use its timestamp as the baseline for pushes from the new epoch.
       }
 
-      latestUpdateTime.accumulateAndGet(timestamp, Math::max);
+      if (acceptedOlderPull) {
+        latestUpdateTime.set(timestamp);
+      } else {
+        latestUpdateTime.accumulateAndGet(timestamp, Math::max);
+      }
       groupIdToReplicaSetMap.clear();
       groupIdToReplicaSetMap.putAll(map);
       regionReplicaSetCacheVersion.incrementAndGet();

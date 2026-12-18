@@ -385,10 +385,13 @@ public class PartitionCacheTest {
         List.of(missingLocation), partitionCache.getRegionReplicaSet(List.of(missingRegionId)));
     assertFalse(
         partitionCache.updateGroupIdToReplicaSetMap(
-            olderVersion + 1, Map.of(cachedRegionId, cachedLocation)));
+            olderVersion - 1, Map.of(cachedRegionId, cachedLocation)));
+    assertTrue(
+        partitionCache.updateGroupIdToReplicaSetMap(
+            olderVersion + 1, Map.of(cachedRegionId, newLeaderLocation)));
     assertEquals(
         newLeaderLocation, partitionCache.getRegionReplicaSet(List.of(cachedRegionId)).get(0));
-    verify(routeClient, times(2)).getLatestRegionRouteMap();
+    verify(routeClient).getLatestRegionRouteMap();
   }
 
   @Test

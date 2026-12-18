@@ -29,6 +29,7 @@ import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.consensus.exception.ConsensusGroupAlreadyExistException;
 import org.apache.iotdb.consensus.exception.PeerAlreadyInConsensusGroupException;
 import org.apache.iotdb.consensus.exception.PeerNotInConsensusGroupException;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -101,6 +102,20 @@ public class ConsensusManagerTest {
 
     Assert.assertTrue(
         newConsensusManager(consensus).removeConfigNodePeer(newConfigNodeLocation(1)));
+  }
+
+  @Test
+  public void confirmLeaderWithoutWaitingShouldReturnWhenLeaderIsNotReady() throws Exception {
+    final IConsensus consensus = Mockito.mock(IConsensus.class);
+    Mockito.when(consensus.isLeader(ConsensusManager.DEFAULT_CONSENSUS_GROUP_ID)).thenReturn(true);
+    Mockito.when(consensus.isLeaderReady(ConsensusManager.DEFAULT_CONSENSUS_GROUP_ID))
+        .thenReturn(false);
+
+    Assert.assertEquals(
+        TSStatusCode.CONFIG_NODE_LEADER_WARMING_UP.getStatusCode(),
+        newConsensusManager(consensus).confirmLeaderWithoutWaitingForLeaderReady().getCode());
+    Mockito.verify(consensus, Mockito.times(1))
+        .isLeaderReady(ConsensusManager.DEFAULT_CONSENSUS_GROUP_ID);
   }
 
   private static ConsensusManager newConsensusManager(final IConsensus consensus) throws Exception {

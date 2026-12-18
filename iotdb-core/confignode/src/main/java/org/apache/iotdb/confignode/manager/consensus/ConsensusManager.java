@@ -413,7 +413,12 @@ public class ConsensusManager {
    * @return ConfigNode-leader's location if leader exists, null otherwise.
    */
   public TConfigNodeLocation getLeaderLocation() {
-    Peer leaderPeer = getLeaderPeer();
+    return getLeaderLocation(true);
+  }
+
+  private TConfigNodeLocation getLeaderLocation(final boolean waitForLeader) {
+    Peer leaderPeer =
+        waitForLeader ? getLeaderPeer() : consensusImpl.getLeader(DEFAULT_CONSENSUS_GROUP_ID);
     if (leaderPeer != null) {
       return getNodeManager().getRegisteredConfigNodes().stream()
           .filter(leader -> leader.getConfigNodeId() == leaderPeer.getNodeId())
@@ -459,20 +464,31 @@ public class ConsensusManager {
     return confirmLeader(false);
   }
 
+  public TSStatus confirmLeaderWithoutWaitingForLeaderReady() {
+    return confirmLeader(false, false);
+  }
+
   private TSStatus confirmLeader(final boolean forInternalProcedure) {
+    return confirmLeader(forInternalProcedure, true);
+  }
+
+  private TSStatus confirmLeader(
+      final boolean forInternalProcedure, final boolean waitForLeaderReady) {
     if (!isLeader()) {
       TSStatus result = new TSStatus(TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode());
       result.setMessage(
           ManagerMessages
               .MESSAGE_CURRENT_CONFIGNODE_NOT_LEADER_PLEASE_REDIRECT_NEW_CONFIGNODE_F9AF262D);
-      TConfigNodeLocation leaderLocation = getLeaderLocation();
+      TConfigNodeLocation leaderLocation = getLeaderLocation(waitForLeaderReady);
       if (leaderLocation != null) {
         result.setRedirectNode(leaderLocation.getInternalEndPoint());
       }
       return result;
     }
 
-    waitForLeaderReady();
+    if (waitForLeaderReady) {
+      waitForLeaderReady();
+    }
 
     if (!isLeaderReady()) {
       return getLeaderWarmingUpStatus(

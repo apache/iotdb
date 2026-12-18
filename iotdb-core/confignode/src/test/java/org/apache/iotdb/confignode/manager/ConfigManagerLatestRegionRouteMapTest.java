@@ -66,7 +66,7 @@ public class ConfigManagerLatestRegionRouteMapTest {
     originalHeartbeatIntervalInMs = CONF.getHeartbeatIntervalInMs();
     CONF.setHeartbeatIntervalInMs(200);
     doCallRealMethod().when(configManager).getLatestRegionRouteMap(any(LongSupplier.class));
-    when(configManager.confirmLeader())
+    when(configManager.confirmLeaderWithoutWaiting())
         .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
     when(configManager.getLoadManager()).thenReturn(loadManager);
     doAnswer(
@@ -147,7 +147,7 @@ public class ConfigManagerLatestRegionRouteMapTest {
 
   @Test
   public void testReturnsLeaderStatusWithoutReadingRouteMap() {
-    when(configManager.confirmLeader())
+    when(configManager.confirmLeaderWithoutWaiting())
         .thenReturn(new TSStatus(TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()));
 
     final TRegionRouteMapResp response = configManager.getLatestRegionRouteMap(nanoTime::get);
@@ -158,9 +158,22 @@ public class ConfigManagerLatestRegionRouteMapTest {
   }
 
   @Test
+  public void testReturnsImmediatelyWhenLeaderIsWarmingUp() throws InterruptedException {
+    when(configManager.confirmLeaderWithoutWaiting())
+        .thenReturn(new TSStatus(TSStatusCode.CONFIG_NODE_LEADER_WARMING_UP.getStatusCode()));
+
+    final TRegionRouteMapResp response = configManager.getLatestRegionRouteMap(nanoTime::get);
+
+    assertWarmingWithoutRoutes(response);
+    verify(configManager).confirmLeaderWithoutWaiting();
+    verify(configManager, never()).waitForRegionRouteMap(anyLong());
+    verify(loadManager, never()).getRegionPriorityMapSnapshot();
+  }
+
+  @Test
   public void testReturnsRedirectWhenLeadershipChangesWhileWaiting() throws InterruptedException {
     final TSStatus redirect = new TSStatus(TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode());
-    when(configManager.confirmLeader())
+    when(configManager.confirmLeaderWithoutWaiting())
         .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()), redirect);
     when(loadManager.getRegionPriorityMapSnapshot()).thenReturn(null);
 
@@ -178,7 +191,7 @@ public class ConfigManagerLatestRegionRouteMapTest {
   public void testDoesNotReturnSnapshotAfterLeadershipChanges() throws InterruptedException {
     final TSStatus redirect = new TSStatus(TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode());
     final Map<TConsensusGroupId, TRegionReplicaSet> routeMap = Map.of();
-    when(configManager.confirmLeader())
+    when(configManager.confirmLeaderWithoutWaiting())
         .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()), redirect);
     when(loadManager.getRegionPriorityMapSnapshot()).thenReturn(new Pair<>(200L, routeMap));
 
@@ -197,7 +210,7 @@ public class ConfigManagerLatestRegionRouteMapTest {
     final TSStatus redirect = new TSStatus(TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode());
     final long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(800);
     final TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-    when(configManager.confirmLeader())
+    when(configManager.confirmLeaderWithoutWaiting())
         .thenReturn(
             success, success, success, success, success, success, success, success, redirect);
     when(loadManager.getRegionPriorityMapSnapshot()).thenReturn(null);
@@ -209,7 +222,7 @@ public class ConfigManagerLatestRegionRouteMapTest {
     assertFalse(response.isSetTimestamp());
     assertFalse(response.isSetRegionRouteMap());
     assertEquals(timeoutNanos, nanoTime.get());
-    verify(configManager, times(9)).confirmLeader();
+    verify(configManager, times(9)).confirmLeaderWithoutWaiting();
     verify(loadManager, times(8)).getRegionPriorityMapSnapshot();
   }
 
