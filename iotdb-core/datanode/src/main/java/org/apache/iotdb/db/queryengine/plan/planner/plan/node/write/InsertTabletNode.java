@@ -1328,6 +1328,7 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
     List<Integer> ranges = new ArrayList<>();
     List<TTimePartitionSlot> timePartitionSlots = new ArrayList<>();
     List<TRegionReplicaSet> replicaSets;
+    int nextRangeIndex;
   }
 
   /**

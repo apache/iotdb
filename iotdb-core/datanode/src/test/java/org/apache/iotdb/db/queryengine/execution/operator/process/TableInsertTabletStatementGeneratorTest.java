@@ -270,13 +270,14 @@ public class TableInsertTabletStatementGeneratorTest {
       assertEquals(5L, tsGenerator.getWrittenCount());
       assertArrayEquals(
           new long[] {
-            1_700_000_000_000_000L,
             -1_700_000_000_000_000L,
+            1_700_000_000_000_000L,
             1_700_000_000_000_000L,
             1_700_000_000_000_000L,
             1_700_000_000_000_000L
           },
           tsStatement.getTimes());
+      assertArrayEquals(new long[] {43, 42, 44, 45, 46}, (long[]) tsStatement.getColumns()[0]);
 
       // Promoted INT32 source (plain and RLE) checks precision and succeeds for valid int32 values.
       TableInsertTabletStatementGenerator int32Generator =
@@ -302,7 +303,8 @@ public class TableInsertTabletStatementGeneratorTest {
       InsertTabletStatement int32Statement = int32Generator.constructInsertTabletStatement();
       assertEquals(4, int32Statement.getRowCount());
       assertArrayEquals(
-          new long[] {500L, Integer.MAX_VALUE, 600L, 600L}, int32Statement.getTimes());
+          new long[] {500L, 600L, 600L, Integer.MAX_VALUE}, int32Statement.getTimes());
+      assertArrayEquals(new long[] {1, 3, 4, 2}, (long[]) int32Statement.getColumns()[0]);
 
       // Native TIMESTAMP source must still reject NULL timestamps in plain, NullColumn, and RLE
       // paths.
@@ -389,8 +391,9 @@ public class TableInsertTabletStatementGeneratorTest {
       assertEquals(3, disabledStatement.getRowCount());
       assertEquals(3L, disabledCheckGenerator.getWrittenCount());
       assertArrayEquals(
-          new long[] {1_700_000_000_000_000L, -1_700_000_000_000_000L, -1_700_000_000_000_000L},
+          new long[] {-1_700_000_000_000_000L, -1_700_000_000_000_000L, 1_700_000_000_000_000L},
           disabledStatement.getTimes());
+      assertArrayEquals(new long[] {2, 3, 1}, (long[]) disabledStatement.getColumns()[0]);
     } finally {
       TimestampPrecisionUtils.TIMESTAMP_PRECISION = previousPrecision;
       CommonDescriptor.getInstance()
