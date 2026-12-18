@@ -139,18 +139,8 @@ public class TableSessionWrapper implements ITableSession {
         }
       }
 
-      if (reusable
-          && !Objects.equals(sessionToRelease.getDatabase(), sessionPool.database)
-          && sessionPool.database != null) {
-        try {
-          sessionToRelease.executeNonQueryStatement("use " + sessionPool.database);
-        } catch (StatementExecutionException e) {
-          LOGGER.warn(
-              SessionMessages.LOG_FAILED_CHANGE_BACK_DATABASE_EXECUTING_USE_ARG_274541CA,
-              sessionPool.database,
-              e);
-          reusable = false;
-        }
+      if (reusable && !Objects.equals(sessionToRelease.getDatabase(), sessionPool.database)) {
+        reusable = restoreDatabase(sessionToRelease);
       }
     } catch (IoTDBConnectionException | RuntimeException e) {
       sessionPool.releaseSession(sessionToRelease, false);
@@ -158,6 +148,23 @@ public class TableSessionWrapper implements ITableSession {
     }
 
     sessionPool.releaseSession(sessionToRelease, reusable);
+  }
+
+  private boolean restoreDatabase(Session sessionToRelease) throws IoTDBConnectionException {
+    if (sessionPool.database == null) {
+      // USE cannot clear the current database on the server. The pool must replace this session.
+      return false;
+    }
+    try {
+      sessionToRelease.executeNonQueryStatement("use " + sessionPool.database);
+      return true;
+    } catch (StatementExecutionException e) {
+      LOGGER.warn(
+          SessionMessages.LOG_FAILED_CHANGE_BACK_DATABASE_EXECUTING_USE_ARG_274541CA,
+          sessionPool.database,
+          e);
+      return false;
+    }
   }
 
   private synchronized Session getOpenSession() throws IoTDBConnectionException {

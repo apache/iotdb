@@ -172,6 +172,21 @@ public class SessionPoolCloseTest {
   }
 
   @Test
+  public void testTableSessionReplacedAfterUseWithoutDefaultDatabase() throws Exception {
+    pool.database = null;
+    when(replacement.getDatabase()).thenReturn(null);
+    ITableSession borrowed = pool.getPooledTableSession();
+    when(session.getDatabase()).thenReturn("other");
+
+    borrowed.close();
+    borrowed.close();
+
+    verify(session, never()).executeNonQueryStatement(any());
+    assertReplacementAvailable();
+    verify(replacement, never()).close();
+  }
+
+  @Test
   public void testCloseAfterInsertConnectionFailure() throws Exception {
     IoTDBConnectionException failure = new IoTDBConnectionException("insert failed");
     doThrow(failure).when(session).insertRelationalTablet(any(Tablet.class), isNull());

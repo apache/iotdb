@@ -38,6 +38,9 @@ import org.junit.runner.RunWith;
 
 import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.showTablesColumnHeaders;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
@@ -130,7 +133,14 @@ public class IoTDBTableModelSessionPoolIT {
     }
 
     try (final ITableSession session = sessionPool.getSession()) {
-      // current session's database is still test2
+      try (final SessionDataSet dataSet = session.executeQueryStatement("SHOW CURRENT_DATABASE")) {
+        SessionDataSet.DataIterator rows = dataSet.iterator();
+        assertTrue(rows.next());
+        assertNull(rows.getString(1));
+        assertFalse(rows.next());
+      }
+
+      session.executeNonQueryStatement("use test2");
       try (final SessionDataSet dataSet = session.executeQueryStatement("SHOW TABLES")) {
         int cnt = 0;
         assertEquals(showTablesColumnHeaders.size(), dataSet.getColumnNames().size());

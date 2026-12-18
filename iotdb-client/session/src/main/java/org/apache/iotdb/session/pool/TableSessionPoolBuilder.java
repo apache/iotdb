@@ -120,7 +120,8 @@ public class TableSessionPoolBuilder extends AbstractSessionPoolBuilder {
   }
 
   /**
-   * Sets the target database name.
+   * Sets the default database for each borrowed session. If omitted, each session starts with no
+   * database selected. A {@code USE} statement applies only to the current borrow.
    *
    * @param database the database name.
    * @return the current {@link TableSessionPoolBuilder} instance.
