@@ -180,11 +180,9 @@ public class IoTDBAirGapReceiver extends WrappedRunnable {
         return false;
       }
 
-      if (onValidRequest != null) {
-        if (!onValidRequest.getAsBoolean()) {
-          fail();
-          return false;
-        }
+      if (onValidRequest != null && !onValidRequest.getAsBoolean()) {
+        fail();
+        return false;
       }
       final AirGapPseudoTPipeTransferRequest req = toTPipeTransferReq(data);
       final boolean deduplicate =

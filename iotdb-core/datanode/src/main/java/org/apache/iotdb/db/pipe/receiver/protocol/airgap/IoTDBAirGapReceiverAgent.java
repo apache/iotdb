@@ -110,29 +110,7 @@ public class IoTDBAirGapReceiverAgent implements IService {
         final DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
         try {
           datagramSocket.receive(packet);
-          // Drain the socket independently of database/authentication work. Keep one ordered
-          // consumer, and bound both queued packet count and retained payload memory.
-          final String receiverKey = packet.getSocketAddress().toString();
-          markUdpRequestPending(receiverKey);
-          boolean acquiredBytes = false;
-          boolean queued = false;
-          try {
-            udpRequestBytes.acquire(packet.getLength());
-            acquiredBytes = true;
-            udpRequests.put(
-                new DatagramPacket(
-                    Arrays.copyOf(buffer, packet.getLength()),
-                    packet.getLength(),
-                    packet.getSocketAddress()));
-            queued = true;
-          } finally {
-            if (!queued) {
-              if (acquiredBytes) {
-                udpRequestBytes.release(packet.getLength());
-              }
-              releaseUdpRequestPending(receiverKey);
-            }
-          }
+          enqueueUdpPacket(packet, buffer);
         } catch (final InterruptedException e) {
           Thread.currentThread().interrupt();
           return;
@@ -148,6 +126,32 @@ public class IoTDBAirGapReceiverAgent implements IService {
       }
     } finally {
       clearUdpRequests();
+    }
+  }
+
+  private void enqueueUdpPacket(final DatagramPacket packet, final byte[] buffer)
+      throws InterruptedException {
+    // Drain the socket independently of database/authentication work. Keep one ordered consumer,
+    // and bound both queued packet count and retained payload memory.
+    final String receiverKey = packet.getSocketAddress().toString();
+    final int packetLength = packet.getLength();
+    markUdpRequestPending(receiverKey);
+    boolean acquiredBytes = false;
+    boolean queued = false;
+    try {
+      udpRequestBytes.acquire(packetLength);
+      acquiredBytes = true;
+      udpRequests.put(
+          new DatagramPacket(
+              Arrays.copyOf(buffer, packetLength), packetLength, packet.getSocketAddress()));
+      queued = true;
+    } finally {
+      if (!queued) {
+        if (acquiredBytes) {
+          udpRequestBytes.release(packetLength);
+        }
+        releaseUdpRequestPending(receiverKey);
+      }
     }
   }
 
@@ -312,16 +316,18 @@ public class IoTDBAirGapReceiverAgent implements IService {
             Math.max(1, PipeConfig.getInstance().getPipeSinkTransferTimeoutMs()));
     for (final Map.Entry<String, UdpClientSession> entry : udpClientSessions.entrySet()) {
       final UdpClientSession session = entry.getValue();
-      if (nowNanos - session.lastAccessTimeNanos < idleTimeoutNanos) {
-        continue;
-      }
-      final String receiverKey = entry.getKey();
-      synchronized (udpSessionLock) {
-        if (hasPendingUdpRequests(receiverKey) || !udpClientSessions.remove(receiverKey, session)) {
-          continue;
+      if (nowNanos - session.lastAccessTimeNanos >= idleTimeoutNanos) {
+        final String receiverKey = entry.getKey();
+        boolean removed = false;
+        synchronized (udpSessionLock) {
+          if (!hasPendingUdpRequests(receiverKey)) {
+            removed = udpClientSessions.remove(receiverKey, session);
+          }
+        }
+        if (removed) {
+          closeUdpClientSession(receiverKey, session);
         }
       }
-      closeUdpClientSession(receiverKey, session);
     }
   }
 

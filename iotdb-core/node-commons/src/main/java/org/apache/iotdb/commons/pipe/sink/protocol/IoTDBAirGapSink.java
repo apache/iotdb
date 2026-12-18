@@ -157,7 +157,7 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
     }
 
     @Override
-    public void setSoTimeout(final int timeout) throws SocketException {
+    public synchronized void setSoTimeout(final int timeout) throws SocketException {
       if (isUdp && datagramSocket != null) {
         synchronized (udpSendLock) {
           datagramSocket.setSoTimeout(timeout);
@@ -572,8 +572,10 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
   }
 
   protected boolean sendBytes(final AirGapSocket socket, final byte[] bytes) throws IOException {
-    return sendBytes(socket, bytes, size -> {});
+    return sendBytes(socket, bytes, IoTDBAirGapSink::ignoreRateLimit);
   }
+
+  private static void ignoreRateLimit(final long ignoredBytes) {}
 
   protected boolean sendBytes(final AirGapSocket socket, byte[] bytes, final LongConsumer rateLimit)
       throws IOException {
@@ -615,27 +617,38 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
                 udpPacketSizeInBytes));
       }
       final long sliceOrderId = sliced ? nextUdpSliceOrderId() : 0;
-      final int requestCount =
-          sliced ? PipeTransferSliceReqBuilder.getSliceCount(request, sliceBodySizeLimit) : 1;
-      final long firstRequestId = udpRequestIdGenerator.getAndAdd(requestCount) + 1;
-      final int copyRounds = strictUnidirectional ? udpRequestCopyCount : 1;
-      for (int copyIndex = 0; copyIndex < copyRounds; copyIndex++) {
-        for (int requestIndex = 0; requestIndex < requestCount; requestIndex++) {
-          final TPipeTransferReq datagramRequest =
-              sliced
-                  ? PipeTransferSliceReqBuilder.buildSliceReq(
-                      request, sliceOrderId, requestIndex, requestCount, sliceBodySizeLimit)
-                  : request;
-          final long requestId =
-              ((firstRequestId + requestIndex) & Long.MAX_VALUE)
-                  | (strictUnidirectional ? AirGapUdpProtocol.NO_ACK_REQUEST_ID_MASK : 0);
-          if (!sendOneDatagram(socket, datagramRequest, requestId, rateLimit)) {
-            return false;
-          }
+      return sendUdpRequests(socket, request, sliceOrderId, sliceBodySizeLimit, sliced, rateLimit);
+    }
+  }
+
+  private boolean sendUdpRequests(
+      final AirGapSocket socket,
+      final TPipeTransferReq request,
+      final long sliceOrderId,
+      final int sliceBodySizeLimit,
+      final boolean sliced,
+      final LongConsumer rateLimit)
+      throws IOException {
+    final int requestCount =
+        sliced ? PipeTransferSliceReqBuilder.getSliceCount(request, sliceBodySizeLimit) : 1;
+    final long firstRequestId = udpRequestIdGenerator.getAndAdd(requestCount) + 1;
+    final int copyRounds = strictUnidirectional ? udpRequestCopyCount : 1;
+    for (int copyIndex = 0; copyIndex < copyRounds; copyIndex++) {
+      for (int requestIndex = 0; requestIndex < requestCount; requestIndex++) {
+        final TPipeTransferReq datagramRequest =
+            sliced
+                ? PipeTransferSliceReqBuilder.buildSliceReq(
+                    request, sliceOrderId, requestIndex, requestCount, sliceBodySizeLimit)
+                : request;
+        final long requestId =
+            ((firstRequestId + requestIndex) & Long.MAX_VALUE)
+                | (strictUnidirectional ? AirGapUdpProtocol.NO_ACK_REQUEST_ID_MASK : 0);
+        if (!sendOneDatagram(socket, datagramRequest, requestId, rateLimit)) {
+          return false;
         }
       }
-      return true;
     }
+    return true;
   }
 
   private long nextUdpSliceOrderId() {
@@ -651,6 +664,24 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
       final TPipeTransferReq request,
       final long requestId,
       final LongConsumer rateLimit)
+      throws IOException {
+    final byte[] datagramBytes = createUdpDatagram(request, requestId);
+    final DatagramSocket datagramSocket = socket.getDatagramSocket();
+    final DatagramPacket requestPacket =
+        new DatagramPacket(
+            datagramBytes,
+            datagramBytes.length,
+            socket.getDatagramAddress(),
+            socket.getEndPoint().getPort());
+
+    if (strictUnidirectional) {
+      return sendStrictUdpDatagram(socket, datagramSocket, requestPacket, rateLimit);
+    }
+    return sendUdpDatagramWithAck(
+        datagramSocket, requestPacket, requestId, datagramBytes.length, rateLimit);
+  }
+
+  private byte[] createUdpDatagram(final TPipeTransferReq request, final long requestId)
       throws IOException {
     final ByteBuffer body = request.body.duplicate();
     final int requestSize = Byte.BYTES + Short.BYTES + body.remaining();
@@ -689,47 +720,55 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
     if (eLanguageEnable) {
       datagramBuffer.put(AirGapELanguageConstant.E_LANGUAGE_SUFFIX);
     }
-    final byte[] datagramBytes = datagramBuffer.array();
+    return datagramBuffer.array();
+  }
 
-    final DatagramSocket datagramSocket = socket.getDatagramSocket();
-    if (strictUnidirectional) {
-      rateLimit.accept(datagramSize);
-    }
-    if (strictUnidirectional && strictUdpSendIntervalNanos > 0) {
+  private boolean sendStrictUdpDatagram(
+      final AirGapSocket socket,
+      final DatagramSocket datagramSocket,
+      final DatagramPacket requestPacket,
+      final LongConsumer rateLimit)
+      throws IOException {
+    rateLimit.accept(requestPacket.getLength());
+    if (strictUdpSendIntervalNanos > 0) {
       // No ACK supplies backpressure on a one-way link. Space all datagrams, including
       // consecutive slices of a large request, so a single event cannot flood the socket.
-      if (socket.hasSentStrictUdpDatagram) {
-        long remainingNanos =
-            strictUdpSendIntervalNanos - (System.nanoTime() - socket.lastStrictUdpSendNanos);
-        while (remainingNanos > 0) {
-          try {
-            TimeUnit.NANOSECONDS.sleep(remainingNanos);
-          } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            final InterruptedIOException exception = new InterruptedIOException(e.getMessage());
-            exception.initCause(e);
-            throw exception;
-          }
-          remainingNanos =
-              strictUdpSendIntervalNanos - (System.nanoTime() - socket.lastStrictUdpSendNanos);
-        }
-      }
+      waitForStrictUdpSend(socket);
       socket.lastStrictUdpSendNanos = System.nanoTime();
       socket.hasSentStrictUdpDatagram = true;
     }
-    final DatagramPacket requestPacket =
-        new DatagramPacket(
-            datagramBytes,
-            datagramBytes.length,
-            socket.getDatagramAddress(),
-            socket.getEndPoint().getPort());
+    // This only confirms a local send. A one-way link cannot report delivery or remote errors.
+    datagramSocket.send(requestPacket);
+    return true;
+  }
 
-    if (strictUnidirectional) {
-      // This only confirms a local send. A one-way link cannot report delivery or remote errors.
-      datagramSocket.send(requestPacket);
-      return true;
+  private void waitForStrictUdpSend(final AirGapSocket socket) throws IOException {
+    if (!socket.hasSentStrictUdpDatagram) {
+      return;
     }
+    long remainingNanos =
+        strictUdpSendIntervalNanos - (System.nanoTime() - socket.lastStrictUdpSendNanos);
+    while (remainingNanos > 0) {
+      try {
+        TimeUnit.NANOSECONDS.sleep(remainingNanos);
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+        final InterruptedIOException exception = new InterruptedIOException(e.getMessage());
+        exception.initCause(e);
+        throw exception;
+      }
+      remainingNanos =
+          strictUdpSendIntervalNanos - (System.nanoTime() - socket.lastStrictUdpSendNanos);
+    }
+  }
 
+  private boolean sendUdpDatagramWithAck(
+      final DatagramSocket datagramSocket,
+      final DatagramPacket requestPacket,
+      final long requestId,
+      final int datagramSize,
+      final LongConsumer rateLimit)
+      throws IOException {
     final int originalTimeoutMs = datagramSocket.getSoTimeout();
     final int attempts = Math.max(1, Math.min(udpRequestCopyCount, originalTimeoutMs));
     long startTimeNanos = System.nanoTime();

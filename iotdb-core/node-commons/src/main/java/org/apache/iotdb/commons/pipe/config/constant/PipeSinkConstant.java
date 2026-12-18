@@ -68,11 +68,15 @@ public class PipeSinkConstant {
   public static final String SINK_IOTDB_PARALLEL_TASKS_KEY = "sink.parallel.tasks";
   public static final int CONNECTOR_IOTDB_PARALLEL_TASKS_DEFAULT_VALUE =
       PipeConfig.getInstance().getPipeSubtaskExecutorMaxThreadNum();
-  public static final Set<String> SINGLE_THREAD_DEFAULT_SINK =
+  private static final Set<String> SINGLE_THREAD_DEFAULT_SINK =
       new HashSet<>(
           Arrays.asList(
               BuiltinPipePlugin.OPC_DA_SINK.getPipePluginName(),
               BuiltinPipePlugin.OPC_DA_CONNECTOR.getPipePluginName()));
+
+  public static boolean isSingleThreadDefaultSink(final String connectorKey) {
+    return SINGLE_THREAD_DEFAULT_SINK.contains(connectorKey);
+  }
 
   public static final String CONNECTOR_REALTIME_FIRST_KEY = "connector.realtime-first";
   public static final String SINK_REALTIME_FIRST_KEY = "sink.realtime-first";

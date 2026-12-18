@@ -1034,12 +1034,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
             stagingDirectory.toPath().resolve(tsFile.getName() + ".load-failure"),
             status.getMessage(),
             StandardCharsets.UTF_8);
-        try {
-          Files.move(
-              stagingDirectory.toPath(), targetDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE);
-        } catch (final AtomicMoveNotSupportedException e) {
-          Files.move(stagingDirectory.toPath(), targetDirectory.toPath());
-        }
+        moveStagingDirectory(stagingDirectory, targetDirectory);
         stagingDirectory = null;
         if (!StorageEngine.getInstance()
             .enforceActiveLoadFailureDirectoryMaxSize(failDirectory, targetDirectory)) {
@@ -1067,6 +1062,16 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       }
     }
     return true;
+  }
+
+  private void moveStagingDirectory(final File stagingDirectory, final File targetDirectory)
+      throws IOException {
+    try {
+      Files.move(
+          stagingDirectory.toPath(), targetDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE);
+    } catch (final AtomicMoveNotSupportedException e) {
+      Files.move(stagingDirectory.toPath(), targetDirectory.toPath());
+    }
   }
 
   static Map<String, String> buildLoadTsFileAttributesForAsync(
@@ -1324,13 +1329,12 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   }
 
   private boolean isStrictUnidirectionalRequest(final TPipeTransferReq req) {
-    return req instanceof AirGapPseudoTPipeTransferRequest
-        && ((AirGapPseudoTPipeTransferRequest) req).isStrictUnidirectional();
+    return req instanceof AirGapPseudoTPipeTransferRequest airGapRequest
+        && airGapRequest.isStrictUnidirectional();
   }
 
   private boolean isUdpRequest(final TPipeTransferReq req) {
-    return req instanceof AirGapPseudoTPipeTransferRequest
-        && ((AirGapPseudoTPipeTransferRequest) req).isUdp();
+    return req instanceof AirGapPseudoTPipeTransferRequest airGapRequest && airGapRequest.isUdp();
   }
 
   private TPipeTransferResp receiveNestedRequest(
@@ -1365,20 +1369,10 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     PipeMemoryBlock sliceMemoryBlock = null;
     try {
       if (udp) {
-        final PipeTransferSliceReqHandler.SliceReceiveResult result =
-            sliceReqHandler.receiveSliceWithReordering(
-                pipeTransferSliceReq,
-                () -> reserveUdpSliceMemory(udpOrderId, sliceMemorySizeInBytes),
-                this::clearUdpSliceMemoryBlocks);
-        if (result == PipeTransferSliceReqHandler.SliceReceiveResult.INVALID) {
-          clearUdpSliceMemoryBlocks(udpOrderId);
-          return sliceOutOfOrder();
-        }
-        if (result == PipeTransferSliceReqHandler.SliceReceiveResult.DROPPED) {
-          return sliceOutOfOrder();
-        }
-        if (result == PipeTransferSliceReqHandler.SliceReceiveResult.STALE) {
-          return new TPipeTransferResp(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
+        final TPipeTransferResp response =
+            handleUdpSlice(pipeTransferSliceReq, udpOrderId, sliceMemorySizeInBytes);
+        if (response != null) {
+          return response;
         }
       } else {
         sliceMemoryBlock = tryAllocateReceiverMemory(sliceMemorySizeInBytes);
@@ -1392,57 +1386,106 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         sliceMemoryBlock = null;
       }
 
-      if (!(udp ? sliceReqHandler.isComplete(udpOrderId) : sliceReqHandler.isComplete())) {
-        if (udp
-            && !strictUnidirectional
-            && pipeTransferSliceReq.getSliceIndex() + 1 == pipeTransferSliceReq.getSliceCount()) {
-          sliceReqHandler.completeUdpRequest(udpOrderId, false);
-          clearUdpSliceMemoryBlocks(udpOrderId);
-          return sliceOutOfOrder();
-        }
-        return waitingForSlices();
+      if (!isSliceComplete(udp, udpOrderId)) {
+        return handleIncompleteSlice(pipeTransferSliceReq, strictUnidirectional, udp, udpOrderId);
       }
 
       memoryAction = DataNodePipeMessages.MESSAGE_ASSEMBLING_SLICED_PIPE_TRANSFER_REQUEST_EA6180BA;
       requestedMemorySizeInBytes = pipeTransferSliceReq.getOriginBodySize();
-      try (final PipeMemoryBlock ignored = tryAllocateReceiverMemory(requestedMemorySizeInBytes)) {
-        final Optional<TPipeTransferReq> req =
-            udp
-                ? sliceReqHandler.makeReqIfComplete(udpOrderId)
-                : sliceReqHandler.makeReqIfComplete();
-        if (!req.isPresent()) {
-          return waitingForSlices();
-        }
-        if (!udp) {
-          clearSliceReqHandler();
-        }
-        final TPipeTransferResp response =
-            receiveNestedRequest(req.get(), strictUnidirectional, udp);
-        if (udp
-            && response.getStatus().getCode()
-                != TSStatusCode.PIPE_RECEIVER_TEMPORARY_UNAVAILABLE_EXCEPTION.getStatusCode()) {
-          sliceReqHandler.completeUdpRequest(
-              udpOrderId, AirGapOneByteResponse.isSuccessStatus(response.getStatus().getCode()));
-          clearUdpSliceMemoryBlocks(udpOrderId);
-        }
-        return response;
-      }
+      return assembleSlice(
+          pipeTransferSliceReq, strictUnidirectional, udp, udpOrderId, requestedMemorySizeInBytes);
     } catch (final PipeRuntimeOutOfMemoryCriticalException e) {
       closeMemoryBlock(sliceMemoryBlock);
-      if (!udp) {
-        clearSliceReqHandler();
-      }
+      clearSliceStateAfterOutOfMemory(udp);
       return new TPipeTransferResp(
           getReceiverTemporaryUnavailableStatus(memoryAction, requestedMemorySizeInBytes, e));
     } catch (final RuntimeException e) {
       closeMemoryBlock(sliceMemoryBlock);
-      if (udp) {
-        sliceReqHandler.completeUdpRequest(udpOrderId, false);
-        clearUdpSliceMemoryBlocks(udpOrderId);
-      } else {
+      clearSliceStateAfterException(udp, udpOrderId);
+      throw e;
+    }
+  }
+
+  private TPipeTransferResp handleUdpSlice(
+      final PipeTransferSliceReq pipeTransferSliceReq,
+      final long udpOrderId,
+      final long sliceMemorySizeInBytes) {
+    final PipeTransferSliceReqHandler.SliceReceiveResult result =
+        sliceReqHandler.receiveSliceWithReordering(
+            pipeTransferSliceReq,
+            () -> reserveUdpSliceMemory(udpOrderId, sliceMemorySizeInBytes),
+            this::clearUdpSliceMemoryBlocks);
+    if (result == PipeTransferSliceReqHandler.SliceReceiveResult.INVALID) {
+      clearUdpSliceMemoryBlocks(udpOrderId);
+      return sliceOutOfOrder();
+    }
+    if (result == PipeTransferSliceReqHandler.SliceReceiveResult.DROPPED) {
+      return sliceOutOfOrder();
+    }
+    if (result == PipeTransferSliceReqHandler.SliceReceiveResult.STALE) {
+      return new TPipeTransferResp(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
+    }
+    return null;
+  }
+
+  private boolean isSliceComplete(final boolean udp, final long udpOrderId) {
+    return udp ? sliceReqHandler.isComplete(udpOrderId) : sliceReqHandler.isComplete();
+  }
+
+  private TPipeTransferResp handleIncompleteSlice(
+      final PipeTransferSliceReq pipeTransferSliceReq,
+      final boolean strictUnidirectional,
+      final boolean udp,
+      final long udpOrderId) {
+    if (udp
+        && !strictUnidirectional
+        && pipeTransferSliceReq.getSliceIndex() + 1 == pipeTransferSliceReq.getSliceCount()) {
+      sliceReqHandler.completeUdpRequest(udpOrderId, false);
+      clearUdpSliceMemoryBlocks(udpOrderId);
+      return sliceOutOfOrder();
+    }
+    return waitingForSlices();
+  }
+
+  private TPipeTransferResp assembleSlice(
+      final PipeTransferSliceReq pipeTransferSliceReq,
+      final boolean strictUnidirectional,
+      final boolean udp,
+      final long udpOrderId,
+      final long requestedMemorySizeInBytes) {
+    try (final PipeMemoryBlock ignored = tryAllocateReceiverMemory(requestedMemorySizeInBytes)) {
+      final Optional<TPipeTransferReq> req =
+          udp ? sliceReqHandler.makeReqIfComplete(udpOrderId) : sliceReqHandler.makeReqIfComplete();
+      if (!req.isPresent()) {
+        return waitingForSlices();
+      }
+      if (!udp) {
         clearSliceReqHandler();
       }
-      throw e;
+      final TPipeTransferResp response = receiveNestedRequest(req.get(), strictUnidirectional, udp);
+      if (udp
+          && response.getStatus().getCode()
+              != TSStatusCode.PIPE_RECEIVER_TEMPORARY_UNAVAILABLE_EXCEPTION.getStatusCode()) {
+        sliceReqHandler.completeUdpRequest(
+            udpOrderId, AirGapOneByteResponse.isSuccessStatus(response.getStatus().getCode()));
+        clearUdpSliceMemoryBlocks(udpOrderId);
+      }
+      return response;
+    }
+  }
+
+  private void clearSliceStateAfterOutOfMemory(final boolean udp) {
+    if (!udp) {
+      clearSliceReqHandler();
+    }
+  }
+
+  private void clearSliceStateAfterException(final boolean udp, final long udpOrderId) {
+    if (udp) {
+      sliceReqHandler.completeUdpRequest(udpOrderId, false);
+      clearUdpSliceMemoryBlocks(udpOrderId);
+    } else {
+      clearSliceReqHandler();
     }
   }
 

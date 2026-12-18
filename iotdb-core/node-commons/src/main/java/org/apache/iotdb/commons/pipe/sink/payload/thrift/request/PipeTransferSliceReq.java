@@ -43,6 +43,16 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
   private transient int sliceIndex;
   private transient int sliceCount;
 
+  private record SliceRequestParameters(
+      long orderId,
+      short originReqType,
+      int sliceIndex,
+      int sliceCount,
+      ByteBuffer duplicatedOriginBody,
+      int startIndexInBody,
+      int endIndexInBody,
+      boolean udp) {}
+
   public int getOrderId() {
     return (int) orderId;
   }
@@ -83,14 +93,15 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
       final int endIndexInBody)
       throws IOException {
     return toTPipeTransferReq(
-        Integer.toUnsignedLong(orderId),
-        originReqType,
-        sliceIndex,
-        sliceCount,
-        duplicatedOriginBody,
-        startIndexInBody,
-        endIndexInBody,
-        false);
+        new SliceRequestParameters(
+            Integer.toUnsignedLong(orderId),
+            originReqType,
+            sliceIndex,
+            sliceCount,
+            duplicatedOriginBody,
+            startIndexInBody,
+            endIndexInBody,
+            false));
   }
 
   public static PipeTransferSliceReq toTPipeTransferReq(
@@ -103,26 +114,27 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
       final int endIndexInBody)
       throws IOException {
     return toTPipeTransferReq(
-        orderId,
-        originReqType,
-        sliceIndex,
-        sliceCount,
-        duplicatedOriginBody,
-        startIndexInBody,
-        endIndexInBody,
-        true);
+        new SliceRequestParameters(
+            orderId,
+            originReqType,
+            sliceIndex,
+            sliceCount,
+            duplicatedOriginBody,
+            startIndexInBody,
+            endIndexInBody,
+            true));
   }
 
-  private static PipeTransferSliceReq toTPipeTransferReq(
-      final long orderId,
-      final short originReqType,
-      final int sliceIndex,
-      final int sliceCount,
-      final ByteBuffer duplicatedOriginBody,
-      final int startIndexInBody,
-      final int endIndexInBody,
-      final boolean udp)
+  private static PipeTransferSliceReq toTPipeTransferReq(final SliceRequestParameters parameters)
       throws IOException {
+    final long orderId = parameters.orderId();
+    final short originReqType = parameters.originReqType();
+    final int sliceIndex = parameters.sliceIndex();
+    final int sliceCount = parameters.sliceCount();
+    final ByteBuffer duplicatedOriginBody = parameters.duplicatedOriginBody();
+    final int startIndexInBody = parameters.startIndexInBody();
+    final int endIndexInBody = parameters.endIndexInBody();
+    final boolean udp = parameters.udp();
     final PipeTransferSliceReq sliceReq = new PipeTransferSliceReq();
 
     sliceReq.orderId = orderId;
