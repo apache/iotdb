@@ -100,6 +100,19 @@ public class QueryDataSetUtilsTest {
                 values, new TSDataType[] {TSDataType.INT64}, 1, 1)[0]);
   }
 
+  // A decompressed block and decoded output are charged by their larger size, not their sum.
+  @Test
+  public void testDecodedSizeBudgetUsesMaximumOfBufferAndDecodedAllocations() {
+    QueryDataSetUtils.DecodedSizeBudget budget = new QueryDataSetUtils.DecodedSizeBudget(100);
+
+    budget.consumeUncompressedBuffer(80);
+    budget.consumeDecodedAllocation(70);
+    assertEquals(20, budget.getRemainingSize());
+    budget.consumeUncompressedBuffer(90);
+    assertEquals(10, budget.getRemainingSize());
+    assertThrows(IllegalArgumentException.class, () -> budget.consumeDecodedAllocation(31));
+  }
+
   // A bitmap claiming rows beyond its available bytes must be rejected before allocation.
   @Test
   public void testReadBitMapsRejectsBitmapLargerThanBuffer() {
@@ -110,11 +123,10 @@ public class QueryDataSetUtilsTest {
         () -> QueryDataSetUtils.readBitMapsFromBuffer(bitmaps, 1, Integer.MAX_VALUE));
   }
 
-  // The tablet bitmap wire size includes its trailing byte for 200 rows, keeping following binary
-  // values aligned during decoding.
+  // The bitmap wire format keeps a trailing byte when row count is divisible by eight.
   @Test
   public void testReadBitMapsPreservesTabletWireSizeBeforeBinaryValues() {
-    int rowCount = 200;
+    int rowCount = 8;
     int bitmapSize = BitMap.getSizeOfBytes(rowCount);
     ByteBuffer bitmapsAndValues =
         ByteBuffer.allocate(1 + 2 * (1 + bitmapSize) + Integer.BYTES + 2).put((byte) 1);
@@ -131,6 +143,22 @@ public class QueryDataSetUtilsTest {
         (Binary[])
             QueryDataSetUtils.readTabletValuesFromBuffer(
                 bitmapsAndValues, new TSDataType[] {TSDataType.TEXT}, 1, 1)[0]);
+  }
+
+  // An invalid binary length is rejected before its declared byte array is allocated.
+  @Test
+  public void testReadTabletValuesRejectsBinaryLengthBeyondBuffer() {
+    ByteBuffer values = ByteBuffer.allocate(Integer.BYTES).putInt(Integer.MAX_VALUE).flip();
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                values,
+                new TSDataType[] {TSDataType.TEXT},
+                1,
+                1,
+                new QueryDataSetUtils.DecodedSizeBudget(1_024)));
   }
 
   // Timestamps, values, and bitmaps consume one shared per-request allocation budget.

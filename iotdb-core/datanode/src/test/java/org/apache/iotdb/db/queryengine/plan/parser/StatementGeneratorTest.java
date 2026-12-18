@@ -363,7 +363,7 @@ public class StatementGeneratorTest {
         authorizationStatement, StatementGenerator.createStatement(req, authorizationStatement));
   }
 
-  // A tablet with no measurements returns empty without reading its payload buffers.
+  // Empty tablets skip payload decoding and row-count budgeting even when their row count is large.
   @Test
   public void testInsertTabletSkipsValueDecodingWhenEmpty() throws IllegalPathException {
     TSInsertTabletReq req =
@@ -374,7 +374,7 @@ public class StatementGeneratorTest {
             ByteBuffer.allocate(Long.BYTES).putLong(1L).flip(),
             ByteBuffer.allocate(0),
             Collections.singletonList((int) TSDataType.INT64.serialize()),
-            1);
+            Integer.MAX_VALUE);
     req.setWriteToTable(true);
     req.setColumnCategories(Collections.emptyList());
 
@@ -395,6 +395,22 @@ public class StatementGeneratorTest {
             ByteBuffer.allocate(0),
             Collections.singletonList((int) TSDataType.INT64.serialize()),
             0);
+
+    assertTrue(StatementGenerator.createStatement(req).isEmpty());
+  }
+
+  // An empty tablet in a batch must not consume the shared decoded-size budget.
+  @Test
+  public void testInsertTabletsSkipsBudgetValidationForEmptyTablet() throws IllegalPathException {
+    TSInsertTabletsReq req =
+        new TSInsertTabletsReq(
+            101L,
+            Collections.singletonList("root.sg.d1"),
+            Collections.singletonList(Collections.emptyList()),
+            Collections.singletonList(ByteBuffer.allocate(0)),
+            Collections.singletonList(ByteBuffer.allocate(0)),
+            Collections.singletonList(Collections.emptyList()),
+            Collections.singletonList(Integer.MAX_VALUE));
 
     assertTrue(StatementGenerator.createStatement(req).isEmpty());
   }

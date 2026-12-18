@@ -33,6 +33,7 @@ import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.Pair;
@@ -473,7 +474,7 @@ public class QueryDataSetUtils {
       ByteBuffer buffer, int size, DecodedSizeBudget decodedSizeBudget) {
     validateBufferSize((long) size * Long.BYTES, buffer.remaining());
     if (decodedSizeBudget != null) {
-      decodedSizeBudget.consume(getArrayAllocationSize(size, Long.BYTES));
+      decodedSizeBudget.consumeDecodedAllocation(getArrayAllocationSize(size, Long.BYTES));
     }
     long[] times = new long[size];
     for (int i = 0; i < size; i++) {
@@ -515,7 +516,7 @@ public class QueryDataSetUtils {
       }
     }
     if (decodedSizeBudget != null) {
-      decodedSizeBudget.consume(allocationSize);
+      decodedSizeBudget.consumeDecodedAllocation(allocationSize);
     }
     BitMap[] bitMaps = new BitMap[columns];
     for (int i = 0; i < columns; i++) {
@@ -591,6 +592,14 @@ public class QueryDataSetUtils {
               types.length));
     }
     validateRowCount(size, Integer.MAX_VALUE);
+
+    if (decodedSizeBudget.maximumSize != Long.MAX_VALUE) {
+      // RPC requests have a finite budget, so validate and account for each column before its
+      // values are allocated. The unlimited overload validates the whole buffer before decoding.
+      return readTabletValuesFromBufferWithIncrementalValidation(
+          buffer, types, columns, size, decodedSizeBudget);
+    }
+
     long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
     ByteBuffer validationBuffer = buffer.duplicate().order(buffer.order());
     for (TSDataType type : types) {
@@ -609,7 +618,7 @@ public class QueryDataSetUtils {
         validationBuffer.position(validationBuffer.position() + (int) columnSize);
       }
     }
-    decodedSizeBudget.consume(allocationSize);
+    decodedSizeBudget.consumeDecodedAllocation(allocationSize);
 
     Object[] values = new Object[columns];
     for (int i = 0; i < columns; i++) {
@@ -617,6 +626,52 @@ public class QueryDataSetUtils {
           TypeServices.StorageEngine.RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE
               .call(Type.fromTsDataType(types[i]))
               .apply(buffer, size);
+    }
+    return values;
+  }
+
+  private static Object[] readTabletValuesFromBufferWithIncrementalValidation(
+      ByteBuffer buffer,
+      TSDataType[] types,
+      int columns,
+      int size,
+      DecodedSizeBudget decodedSizeBudget) {
+    decodedSizeBudget.consumeDecodedAllocation(
+        getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE));
+    Object[] values = new Object[columns];
+    for (int columnIndex = 0; columnIndex < columns; columnIndex++) {
+      TSDataType type = types[columnIndex];
+      if (type.isBinary()) {
+        values[columnIndex] = readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget);
+      } else {
+        long allocationSize = getTabletColumnArrayAllocationSize(type, size);
+        validateBufferSize((long) size * getMinimumBytesPerValue(type), buffer.remaining());
+        decodedSizeBudget.consumeDecodedAllocation(allocationSize);
+        values[columnIndex] =
+            TypeServices.StorageEngine.RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE
+                .call(Type.fromTsDataType(type))
+                .apply(buffer, size);
+      }
+    }
+    return values;
+  }
+
+  static Binary[] readBinaryValuesFromBuffer(
+      ByteBuffer buffer, TSDataType type, int size, DecodedSizeBudget decodedSizeBudget) {
+    // Charge each copied value before allocating it to avoid scanning binary payloads twice.
+    long allocationSize =
+        getTabletColumnArrayAllocationSize(type, size)
+            + (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
+    decodedSizeBudget.consumeDecodedAllocation(allocationSize);
+    Binary[] values = new Binary[size];
+    for (int rowIndex = 0; rowIndex < size; rowIndex++) {
+      validateBufferSize(Integer.BYTES, buffer.remaining());
+      int binarySize = buffer.getInt();
+      validateBufferSize(binarySize, buffer.remaining());
+      decodedSizeBudget.consumeDecodedAllocation(binarySize);
+      byte[] binaryValue = new byte[binarySize];
+      buffer.get(binaryValue);
+      values[rowIndex] = new Binary(binaryValue);
     }
     return values;
   }
@@ -694,35 +749,50 @@ public class QueryDataSetUtils {
         size, type.isBinary() ? ARRAY_REFERENCE_SIZE : getMinimumBytesPerValue(type));
   }
 
-  static long getBinaryValueAllocationSize(int binarySize) {
-    return BINARY_INSTANCE_SIZE_ESTIMATE + getArrayAllocationSize(binarySize, Byte.BYTES);
-  }
-
   private static long getArrayAllocationSize(int length, long elementSize) {
     return ARRAY_HEADER_SIZE + (long) length * elementSize;
   }
 
   public static final class DecodedSizeBudget {
-    private long remainingSize;
+    private final long maximumSize;
+    // Compressed input buffers are temporary decode copies, while decoded arrays accumulate.
+    // Counting them together would charge twice for the same tablet payload.
+    private long uncompressedBufferSize;
+    private long decodedAllocationSize;
 
     public DecodedSizeBudget(long maximumSize) {
-      this.remainingSize = maximumSize;
+      this.maximumSize = maximumSize;
     }
 
     public long getRemainingSize() {
-      return remainingSize;
+      return maximumSize - Math.max(uncompressedBufferSize, decodedAllocationSize);
     }
 
-    public void consume(long size) {
-      if (size < 0 || size > remainingSize) {
-        throw new IllegalArgumentException(
-            String.format(
-                DataNodeMiscMessages
-                    .EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295,
-                size,
-                remainingSize));
+    public void consumeUncompressedBuffer(long size) {
+      if (size < 0 || size > maximumSize) {
+        throwAllocationBudgetException(size);
       }
-      remainingSize -= size;
+      uncompressedBufferSize = Math.max(uncompressedBufferSize, size);
+    }
+
+    public void consumeDecodedAllocation(long size) {
+      decodedAllocationSize = addToBudget(decodedAllocationSize, size);
+    }
+
+    private long addToBudget(long currentSize, long size) {
+      if (size < 0 || size > maximumSize - currentSize) {
+        throwAllocationBudgetException(size);
+      }
+      return currentSize + size;
+    }
+
+    private void throwAllocationBudgetException(long size) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages
+                  .EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295,
+              size,
+              maximumSize - Math.max(uncompressedBufferSize, decodedAllocationSize)));
     }
   }
 

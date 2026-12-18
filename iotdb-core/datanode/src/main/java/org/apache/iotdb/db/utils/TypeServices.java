@@ -1762,8 +1762,8 @@ public class TypeServices {
               case ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(
                           String.format(
-                              DataNodeMiscMessages
-                                  .MISC_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC,
+                              DataNodeQueryMessages
+                                  .QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_5D5C02E4,
                               type.getTypeEnum()))
                       .setChecked(true);
             };

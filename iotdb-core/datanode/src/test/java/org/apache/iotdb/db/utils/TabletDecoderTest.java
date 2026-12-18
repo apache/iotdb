@@ -58,7 +58,7 @@ public class TabletDecoderTest {
     assertThrows(IllegalArgumentException.class, () -> decoder.decodeTime(compressedBuffer));
   }
 
-  // Time and value blocks share the same decoded-size budget across one tablet.
+  // The budget counts the larger of decompressed bytes and decoded allocations.
   @Test
   public void testDecodeCompressedTabletSharesDecodedSizeBudget() throws Exception {
     TabletDecoder decoder =
@@ -67,7 +67,7 @@ public class TabletDecoderTest {
             new TSDataType[] {TSDataType.INT64},
             Collections.nCopies(2, TSEncoding.PLAIN),
             1,
-            40);
+            72);
 
     assertArrayEquals(
         new long[] {1L},
@@ -75,12 +75,25 @@ public class TabletDecoderTest {
             createCompressedBuffer(ByteBuffer.allocate(Long.BYTES).putLong(1L).array())));
 
     ByteBuffer valueBuffer = ByteBuffer.allocate(10).putLong(2L).putShort((short) 3);
+    Pair<Object[], ByteBuffer> decodedValues =
+        decoder.decodeValues(createCompressedBuffer(valueBuffer.array()));
+    assertArrayEquals(new long[] {2L}, (long[]) decodedValues.left[0]);
+
+    TabletDecoder insufficientBudgetDecoder =
+        new TabletDecoder(
+            CompressionType.SNAPPY,
+            new TSDataType[] {TSDataType.INT64},
+            Collections.nCopies(2, TSEncoding.PLAIN),
+            1,
+            71);
+    insufficientBudgetDecoder.decodeTime(
+        createCompressedBuffer(ByteBuffer.allocate(Long.BYTES).putLong(1L).array()));
     assertThrows(
         IllegalArgumentException.class,
-        () -> decoder.decodeValues(createCompressedBuffer(valueBuffer.array())));
+        () -> insufficientBudgetDecoder.decodeValues(createCompressedBuffer(valueBuffer.array())));
   }
 
-  // The budget includes copied binary bytes in addition to compressed output buffers.
+  // The decoded Binary column and timestamps are charged together, independent of compressed size.
   @Test
   public void testDecodeCompressedTabletAccountsForCopiedBinaryValues() throws Exception {
     TabletDecoder decoder =
@@ -89,7 +102,7 @@ public class TabletDecoderTest {
             new TSDataType[] {TSDataType.TEXT},
             Collections.nCopies(2, TSEncoding.PLAIN),
             1,
-            331);
+            219);
 
     decoder.decodeTime(createCompressedBuffer(ByteBuffer.allocate(Long.BYTES).putLong(1L).array()));
 
@@ -105,7 +118,7 @@ public class TabletDecoderTest {
             new TSDataType[] {TSDataType.TEXT},
             Collections.nCopies(2, TSEncoding.PLAIN),
             1,
-            332);
+            220);
     exactBudgetDecoder.decodeTime(
         createCompressedBuffer(ByteBuffer.allocate(Long.BYTES).putLong(1L).array()));
     Pair<Object[], ByteBuffer> result =

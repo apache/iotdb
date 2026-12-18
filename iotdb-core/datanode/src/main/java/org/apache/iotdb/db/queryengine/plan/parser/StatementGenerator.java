@@ -349,6 +349,18 @@ public class StatementGenerator {
     TSDataType[] dataTypes = deserializeDataTypes(insertTabletReq.types);
     insertStatement.setDataTypes(dataTypes);
 
+    if (insertTabletReq.size == 0
+        || insertTabletReq.getMeasurementsSize() == 0
+        || dataTypes.length == 0) {
+      insertStatement.setTimes(new long[0]);
+      insertStatement.setColumns(new Object[0]);
+      insertStatement.setRowCount(insertTabletReq.size);
+      insertStatement.setAligned(insertTabletReq.isAligned);
+      insertStatement.setWriteToTable(insertTabletReq.isWriteToTable());
+      PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
+      return insertStatement;
+    }
+
     TabletDecoder tabletDecoder =
         new TabletDecoder(
             insertTabletReq.isIsCompressed()
@@ -362,18 +374,6 @@ public class StatementGenerator {
                 : Collections.nCopies(dataTypes.length + 1, TSEncoding.PLAIN),
             insertTabletReq.size,
             QueryDataSetUtils.getMaximumRpcTabletDecodedSize());
-
-    if (insertTabletReq.size == 0
-        || insertTabletReq.getMeasurementsSize() == 0
-        || dataTypes.length == 0) {
-      insertStatement.setTimes(new long[0]);
-      insertStatement.setColumns(new Object[0]);
-      insertStatement.setRowCount(insertTabletReq.size);
-      insertStatement.setAligned(insertTabletReq.isAligned);
-      insertStatement.setWriteToTable(insertTabletReq.isWriteToTable());
-      PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
-      return insertStatement;
-    }
 
     long[] timestamps = tabletDecoder.decodeTime(insertTabletReq.timestamps);
     Pair<Object[], ByteBuffer> valueAndRemainingBuffer =
@@ -469,11 +469,11 @@ public class StatementGenerator {
       List<String> measurements = req.measurementsList.get(i);
       TSDataType[] dataTypes = deserializeDataTypes(req.typesList.get(i));
       int rowCount = req.sizeList.get(i);
-      QueryDataSetUtils.validateTabletRowCount(
-          rowCount, dataTypes, decodedSizeBudget.getRemainingSize());
       if (rowCount == 0 || measurements.isEmpty() || dataTypes.length == 0) {
         continue;
       }
+      QueryDataSetUtils.validateTabletRowCount(
+          rowCount, dataTypes, decodedSizeBudget.getRemainingSize());
       InsertTabletStatement insertTabletStatement;
       if (authorizationStatement != null) {
         insertTabletStatement = authorizationTabletStatements.get(authorizationTabletIndex++);
