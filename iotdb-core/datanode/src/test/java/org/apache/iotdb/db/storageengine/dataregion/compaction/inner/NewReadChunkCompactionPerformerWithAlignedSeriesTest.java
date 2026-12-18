@@ -421,6 +421,39 @@ public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends Abstra
                 Collections.singletonList(targetResource), Collections.emptyList())));
   }
 
+  // Both columns lose the first eight values, then only s1 survives for two more timestamps.
+  // The rewrite count includes exactly the rows that still have a value after decoding.
+  @Test
+  public void testPartialValueDeletionsDropOnlyAllNullRows() throws Exception {
+    TsFileResource source =
+        generateSingleAlignedSeriesFile(
+            "d0",
+            Arrays.asList("s0", "s1"),
+            new TimeRange[] {new TimeRange(10, 25)},
+            TSEncoding.PLAIN,
+            CompressionType.LZ4,
+            Arrays.asList(false, false),
+            true);
+    seqResources.add(source);
+    source
+        .getModFileForWrite()
+        .write(new TreeDeletionEntry(new MeasurementPath("root.testsg.d0", "s0"), 19));
+    source
+        .getModFileForWrite()
+        .write(new TreeDeletionEntry(new MeasurementPath("root.testsg.d0", "s1"), 17));
+    source.getModFileForWrite().close();
+
+    CompactionTaskSummary summary = new CompactionTaskSummary();
+    TsFileResource target = performCompaction(summary);
+    Assert.assertEquals(8L * 2, summary.getRewritePointNum());
+    TsFileResourceUtils.validateTsFileDataCorrectness(target);
+    Assert.assertTrue(
+        CompactionCheckerUtils.compareSourceDataAndTargetData(
+            CompactionCheckerUtils.getAllDataByQuery(seqResources, unseqResources),
+            CompactionCheckerUtils.getAllDataByQuery(
+                Collections.singletonList(target), Collections.emptyList())));
+  }
+
   @Test
   public void testSimpleCompactionWithPartialDeletedPageByWritePoint() throws Exception {
     TsFileResource seqResource1 =

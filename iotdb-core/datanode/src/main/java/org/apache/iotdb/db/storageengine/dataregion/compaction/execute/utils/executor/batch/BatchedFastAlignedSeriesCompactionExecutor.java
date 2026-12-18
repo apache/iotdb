@@ -360,9 +360,9 @@ public class BatchedFastAlignedSeriesCompactionExecutor
     @Override
     public void execute()
         throws PageException, IllegalPathException, IOException, WriteProcessException {
+      measurementSchemas.remove(0);
       FollowingBatchCompactionAlignedChunkWriter followingBatchCompactionAlignedChunkWriter =
           new FollowingBatchCompactionAlignedChunkWriter(
-              measurementSchemas.remove(0),
               measurementSchemas,
               batchCompactionPlan.getCompactChunkPlan(0),
               EncryptUtils.getEncryptParameter(compactionWriter.getEncryptParameter()));

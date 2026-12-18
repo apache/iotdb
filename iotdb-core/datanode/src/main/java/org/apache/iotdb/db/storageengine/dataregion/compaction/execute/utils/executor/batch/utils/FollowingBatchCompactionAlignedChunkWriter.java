@@ -23,17 +23,13 @@ import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.BatchCompactionCannotAlignedException;
 
-import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.EncryptUtils;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.exception.write.PageException;
 import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.statistics.TimeStatistics;
-import org.apache.tsfile.read.common.block.column.TimeColumn;
-import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.PublicBAOS;
-import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.TimeChunkWriter;
 import org.apache.tsfile.write.chunk.ValueChunkWriter;
 import org.apache.tsfile.write.page.TimePageWriter;
@@ -42,71 +38,113 @@ import org.apache.tsfile.write.writer.TsFileIOWriter;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
-public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWriterImpl {
+public class FollowingBatchCompactionAlignedChunkWriter extends CompactionAlignedChunkWriter {
   private int currentPage = 0;
   private CompactChunkPlan compactChunkPlan;
   private ChunkWriterFlushCallback afterChunkWriterFlushCallback;
 
   @TestOnly
   public FollowingBatchCompactionAlignedChunkWriter(
-      IMeasurementSchema timeSchema,
-      List<IMeasurementSchema> valueSchemaList,
-      CompactChunkPlan compactChunkPlan) {
-    this(timeSchema, valueSchemaList, compactChunkPlan, EncryptUtils.getEncryptParameter());
+      List<IMeasurementSchema> valueSchemaList, CompactChunkPlan compactChunkPlan) {
+    this(valueSchemaList, compactChunkPlan, EncryptUtils.getEncryptParameter());
   }
 
   public FollowingBatchCompactionAlignedChunkWriter(
-      IMeasurementSchema timeSchema,
       List<IMeasurementSchema> valueSchemaList,
       CompactChunkPlan compactChunkPlan,
       EncryptParameter encryptParameter) {
-    this.encryptParam = encryptParameter;
-    timeChunkWriter = new FollowingBatchCompactionTimeChunkWriter();
-
-    valueChunkWriterList = new ArrayList<>(valueSchemaList.size());
-    for (int i = 0; i < valueSchemaList.size(); i++) {
-      valueChunkWriterList.add(
-          new ValueChunkWriter(
-              valueSchemaList.get(i).getMeasurementName(),
-              valueSchemaList.get(i).getCompressor(),
-              valueSchemaList.get(i).getType(),
-              valueSchemaList.get(i).getEncodingType(),
-              valueSchemaList.get(i).getValueEncoder(),
-              encryptParameter));
-    }
-    this.valueIndex = 0;
+    super(new FollowingBatchCompactionTimeChunkWriter(), valueSchemaList, encryptParameter);
     this.compactChunkPlan = compactChunkPlan;
   }
 
   @Override
   protected boolean checkPageSizeAndMayOpenANewPage() {
-    long endTime =
-        ((FollowingBatchCompactionTimeChunkWriter) timeChunkWriter).chunkStatistics.getEndTime();
-    return endTime == compactChunkPlan.getPageRecords().get(currentPage).getTimeRange().getMax();
+    FollowingBatchCompactionTimeChunkWriter timeWriter =
+        (FollowingBatchCompactionTimeChunkWriter) timeChunkWriter;
+    if (currentPage >= compactChunkPlan.getPageRecords().size()) {
+      throw alignmentException(
+          timeWriter.pageStatistics.getEndTime(), compactChunkPlan, currentPage);
+    }
+    CompactPagePlan pagePlan = compactChunkPlan.getPageRecords().get(currentPage);
+    TimeStatistics pageStatistics = timeWriter.pageStatistics;
+    long startTime = pageStatistics.getStartTime();
+    long endTime = pageStatistics.getEndTime();
+    if ((pageStatistics.getCount() == 1 && startTime != pagePlan.getTimeRange().getMin())
+        || endTime > pagePlan.getTimeRange().getMax()) {
+      throw alignmentException(endTime, compactChunkPlan, currentPage);
+    }
+    return endTime == pagePlan.getTimeRange().getMax();
+  }
+
+  @Override
+  protected int getMaximumPointCountInOutputPage(
+      long[] timestamps, int offset, int maxPointCount, int inputPointCount) {
+    FollowingBatchCompactionTimeChunkWriter timeWriter =
+        (FollowingBatchCompactionTimeChunkWriter) timeChunkWriter;
+    if (currentPage >= compactChunkPlan.getPageRecords().size()) {
+      throw alignmentException(timestamps[offset], compactChunkPlan, currentPage);
+    }
+    CompactPagePlan pagePlan = compactChunkPlan.getPageRecords().get(currentPage);
+    long pageStart = pagePlan.getTimeRange().getMin();
+    long pageEnd = pagePlan.getTimeRange().getMax();
+    long timestamp = timestamps[offset];
+    if ((timeWriter.pageStatistics.isEmpty() && timestamp != pageStart)
+        || timestamp < pageStart
+        || timestamp > pageEnd) {
+      throw alignmentException(timestamp, compactChunkPlan, currentPage);
+    }
+
+    // Timestamps are strictly increasing. Only a batch that crosses the page end needs a search.
+    int end = offset + maxPointCount;
+    long lastTimestamp = timestamps[end - 1];
+    if (lastTimestamp > pageEnd) {
+      int pageEndIndex = Arrays.binarySearch(timestamps, offset, end, pageEnd);
+      if (pageEndIndex < 0) {
+        throw alignmentException(timestamps[-pageEndIndex - 1], compactChunkPlan, currentPage);
+      }
+      return pageEndIndex - offset + 1;
+    }
+    // A skipped endpoint may also fall between two consecutive batches.
+    if (lastTimestamp < pageEnd && end < inputPointCount && timestamps[end] > pageEnd) {
+      throw alignmentException(timestamps[end], compactChunkPlan, currentPage);
+    }
+    return maxPointCount;
   }
 
   @Override
   public void sealCurrentPage() {
-    writePageToPageBuffer();
+    sealCurrentTimePage();
+    for (ValueChunkWriter writer : valueChunkWriterList) {
+      writer.sealCurrentPage();
+    }
   }
 
   @Override
   protected void writePageToPageBuffer() {
+    sealCurrentPage();
+  }
+
+  @Override
+  public void sealCurrentTimePage() {
     FollowingBatchCompactionTimeChunkWriter followingBatchCompactionTimeChunkWriter =
         (FollowingBatchCompactionTimeChunkWriter) timeChunkWriter;
     TimeStatistics pageStatistics = followingBatchCompactionTimeChunkWriter.pageStatistics;
     if (pageStatistics.isEmpty()) {
       return;
     }
+    if (currentPage >= compactChunkPlan.getPageRecords().size()) {
+      throw alignmentException(pageStatistics.getEndTime(), compactChunkPlan, currentPage);
+    }
     CompactPagePlan alignedTimePage = compactChunkPlan.getPageRecords().get(currentPage);
-    if (alignedTimePage.getTimeRange().getMax() != pageStatistics.getEndTime()) {
+    if (alignedTimePage.getTimeRange().getMin() != pageStatistics.getStartTime()
+        || alignedTimePage.getTimeRange().getMax() != pageStatistics.getEndTime()) {
       throw new BatchCompactionCannotAlignedException(
           pageStatistics, compactChunkPlan, currentPage);
     }
-    super.writePageToPageBuffer();
+    super.sealCurrentTimePage();
     currentPage++;
   }
 
@@ -174,45 +212,7 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
     this.compactChunkPlan = compactChunkPlan;
     this.currentPage = 0;
     this.timeChunkWriter = new FollowingBatchCompactionTimeChunkWriter();
-  }
-
-  @Override
-  public void write(TimeColumn timeColumn, Column[] valueColumns, int batchSize) {
-    // The first batch records the output page time ranges. Following batches must split the
-    // column batch at those recorded boundaries because the parent batch writer only considers
-    // the current writer capacity and cannot reproduce the first batch's page layout.
-    long[] timestamps = timeColumn.getTimes();
-    int offset = 0;
-    while (offset < batchSize) {
-      if (currentPage >= compactChunkPlan.getPageRecords().size()) {
-        writeBatch(timeColumn.getTimes(), valueColumns, batchSize - offset, offset);
-        return;
-      }
-      long pageEndTime = compactChunkPlan.getPageRecords().get(currentPage).getTimeRange().getMax();
-      int end = offset;
-      while (end < batchSize && timestamps[end] <= pageEndTime) {
-        end++;
-      }
-      if (end == offset) {
-        end = batchSize;
-      }
-      int pageBatchSize = end - offset;
-      writeBatch(timeColumn.getTimes(), valueColumns, pageBatchSize, offset);
-      offset = end;
-    }
-  }
-
-  private void writeBatch(
-      long[] timestamps, Column[] valueColumns, int batchSize, int arrayOffset) {
-    // Value columns are written before the custom time writer updates its page statistics. This
-    // preserves the ordering used by AlignedChunkWriterImpl while retaining the shared time range.
-    valueIndex = 0;
-    for (Column valueColumn : valueColumns) {
-      ValueChunkWriter writer = valueChunkWriterList.get(valueIndex++);
-      Type.fromTsDataType(writer.getDataType())
-          .write(writer, timestamps, valueColumn, batchSize, arrayOffset);
-    }
-    write(timestamps, batchSize, arrayOffset);
+    this.remainingPointsNumber = timeChunkWriter.getRemainingPointNumberForCurrentPage();
   }
 
   public void registerAfterFlushChunkWriterCallback(
@@ -239,9 +239,8 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
     public void write(long[] timestamps, int batchSize, int arrayOffset) {
       // This writer only tracks statistics. The first batch already supplied the serialized time
       // pages, so following batches do not encode another independent time page.
-      for (int i = arrayOffset; i < arrayOffset + batchSize; i++) {
-        write(timestamps[i]);
-      }
+      chunkStatistics.update(timestamps, batchSize, arrayOffset);
+      pageStatistics.update(timestamps, batchSize, arrayOffset);
     }
 
     @Override
@@ -251,9 +250,7 @@ public class FollowingBatchCompactionAlignedChunkWriter extends AlignedChunkWrit
 
     @Override
     public long getRemainingPointNumberForCurrentPage() {
-      // Page capacity is controlled by CompactChunkPlan and write(TimeColumn), not by this
-      // statistics-only writer. Returning the maximum value prevents the parent constructor
-      // from treating a local capacity as an actual page boundary.
+      // Following batches use the first batch's page plan as their only page boundary.
       return Long.MAX_VALUE;
     }
 

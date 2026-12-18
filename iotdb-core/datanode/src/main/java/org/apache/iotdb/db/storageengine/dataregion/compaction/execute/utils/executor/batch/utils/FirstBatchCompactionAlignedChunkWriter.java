@@ -32,7 +32,6 @@ import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.file.metadata.statistics.TimeStatistics;
-import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.TimeChunkWriter;
 import org.apache.tsfile.write.chunk.ValueChunkWriter;
 import org.apache.tsfile.write.page.TimePageWriter;
@@ -45,7 +44,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
-public class FirstBatchCompactionAlignedChunkWriter extends AlignedChunkWriterImpl {
+public class FirstBatchCompactionAlignedChunkWriter extends CompactionAlignedChunkWriter {
 
   private ChunkWriterFlushCallback beforeChunkWriterFlushCallback;
 
@@ -91,29 +90,15 @@ public class FirstBatchCompactionAlignedChunkWriter extends AlignedChunkWriterIm
       IMeasurementSchema timeSchema,
       List<IMeasurementSchema> valueSchemaList,
       EncryptParameter param) {
-    this.encryptParam = param;
-    timeChunkWriter =
+    super(
         new FirstBatchCompactionTimeChunkWriter(
             timeSchema.getMeasurementName(),
             timeSchema.getCompressor(),
             timeSchema.getEncodingType(),
             timeSchema.getTimeEncoder(),
-            param);
-
-    valueChunkWriterList = new ArrayList<>(valueSchemaList.size());
-    for (int i = 0; i < valueSchemaList.size(); i++) {
-      valueChunkWriterList.add(
-          new ValueChunkWriter(
-              valueSchemaList.get(i).getMeasurementName(),
-              valueSchemaList.get(i).getCompressor(),
-              valueSchemaList.get(i).getType(),
-              valueSchemaList.get(i).getEncodingType(),
-              valueSchemaList.get(i).getValueEncoder(),
-              param));
-    }
-
-    this.valueIndex = 0;
-    this.remainingPointsNumber = timeChunkWriter.getRemainingPointNumberForCurrentPage();
+            param),
+        valueSchemaList,
+        param);
   }
 
   @TestOnly

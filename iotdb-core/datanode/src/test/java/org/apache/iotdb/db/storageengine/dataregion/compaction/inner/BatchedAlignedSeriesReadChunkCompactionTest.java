@@ -20,6 +20,8 @@
 package org.apache.iotdb.db.storageengine.dataregion.compaction.inner;
 
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.path.AlignedFullPath;
+import org.apache.iotdb.commons.path.IFullPath;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
@@ -39,6 +41,7 @@ import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.exception.write.WriteProcessException;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.read.common.TimeRange;
 import org.junit.After;
 import org.junit.Assert;
@@ -50,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 public class BatchedAlignedSeriesReadChunkCompactionTest extends AbstractCompactionTest {
 
@@ -433,6 +437,7 @@ public class BatchedAlignedSeriesReadChunkCompactionTest extends AbstractCompact
                 Collections.emptyList())));
   }
 
+  // A partial value deletion must produce a null cell while retaining the row's other values.
   @Test
   public void testSimpleCompactionWithPartialDeletedPageByWritePoint() throws Exception {
     TsFileResource seqResource1 =
@@ -468,14 +473,26 @@ public class BatchedAlignedSeriesReadChunkCompactionTest extends AbstractCompact
     TsFileResource targetResource = performCompaction(summary);
     Assert.assertTrue(summary.getDeserializePageCount() > 0);
     TsFileResourceUtils.validateTsFileDataCorrectness(targetResource);
+    Map<IFullPath, List<TimeValuePair>> compactedData =
+        CompactionCheckerUtils.getAllDataByQuery(
+            Collections.singletonList(targetResource), Collections.emptyList());
     Assert.assertTrue(
         CompactionCheckerUtils.compareSourceDataAndTargetData(
             CompactionCheckerUtils.getDataByQuery(
                 getPaths(seqResources), seqResources, unseqResources),
-            CompactionCheckerUtils.getDataByQuery(
-                getPaths(Collections.singletonList(targetResource)),
-                Collections.singletonList(targetResource),
-                Collections.emptyList())));
+            compactedData));
+    Assert.assertEquals(1, compactedData.size());
+    AlignedFullPath path = (AlignedFullPath) compactedData.keySet().iterator().next();
+    List<TimeValuePair> rows = compactedData.get(path);
+    int deletedColumn = path.getMeasurementList().indexOf("s2");
+    Assert.assertTrue(deletedColumn >= 0);
+    // The first page starts at 10000 and includes both endpoints of the deletion range.
+    TimeValuePair lastDeleted = rows.get(5000);
+    Assert.assertEquals(15000, lastDeleted.getTimestamp());
+    Assert.assertNull(lastDeleted.getValues()[deletedColumn]);
+    Assert.assertNotNull(lastDeleted.getValues()[path.getMeasurementList().indexOf("s0")]);
+    Assert.assertEquals(15001, rows.get(5001).getTimestamp());
+    Assert.assertNotNull(rows.get(5001).getValues()[deletedColumn]);
   }
 
   @Test
