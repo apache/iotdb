@@ -195,7 +195,7 @@ public final class MqttSessionRegistry {
     }
     if (isClientConnected.test(clientId)) {
       // The asynchronous connect notification may still be queued on Moquette's interceptor pool.
-      scheduleCleanup(clientId, session, cleanupDelayMillis);
+      scheduleIncompleteConnectionCheck(clientId, session);
       return;
     }
     if (pendingConnections.remove(session) && clientIdToSessionMap.remove(clientId, session)) {
@@ -260,6 +260,17 @@ public final class MqttSessionRegistry {
     try {
       cleanupExecutor.schedule(
           () -> cleanupIfDisconnected(clientId, session), delayMillis, TimeUnit.MILLISECONDS);
+    } catch (RejectedExecutionException e) {
+      // The registry is shutting down; its sessions are closed by shutdown().
+    }
+  }
+
+  private void scheduleIncompleteConnectionCheck(String clientId, MqttClientSession session) {
+    try {
+      cleanupExecutor.schedule(
+          () -> cleanupIncompleteConnection(clientId, session),
+          cleanupDelayMillis,
+          TimeUnit.MILLISECONDS);
     } catch (RejectedExecutionException e) {
       // The registry is shutting down; its sessions are closed by shutdown().
     }
