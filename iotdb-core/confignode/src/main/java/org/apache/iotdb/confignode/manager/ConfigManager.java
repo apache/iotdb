@@ -2628,9 +2628,9 @@ public class ConfigManager implements IManager {
     if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return status;
     }
-    pipeManager
+    return pipeManager
         .getPipeRuntimeCoordinator()
-        .parseHeartbeat(
+        .parseShutdownHeartbeat(
             dataNodeId,
             resp.getPipeMetaList(),
             resp.getPipeCompletedList(),
@@ -2638,7 +2638,6 @@ public class ConfigManager implements IManager {
             resp.getPipeRemainingTimeList(),
             resp.getPipeRecentFailureList(),
             resp.getPipeDegradedStatusList());
-    return StatusUtils.OK;
   }
 
   @Override

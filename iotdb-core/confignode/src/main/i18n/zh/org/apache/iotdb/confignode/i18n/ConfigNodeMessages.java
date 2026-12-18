@@ -89,6 +89,15 @@ public final class ConfigNodeMessages {
       "[ConfigRegion Update] 关闭 logWriter 过程中发生意外中断";
 
   public static final String
+      LOG_PIPEHANDLEMETACHANGEPROCEDURE_WAS_SUBMITTED_PROCEDUREID_ARG_686E011B =
+          "已提交 PipeHandleMetaChangeProcedure，procedureId 为 {}。";
+  public static final String
+      LOG_FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID_ARG_F15A0EE9 =
+          "解析来自节点 (id={}) 的心跳时获取锁失败。";
+  public static final String
+      LOG_FAILED_TO_PARSE_SHUTDOWN_PROGRESS_HEARTBEAT_FROM_DATANODE_ARG_3E30F09E =
+          "解析来自 DataNode {} 的停机进度心跳失败。";
+  public static final String
       MESSAGE_CURRENT_CONFIGNODE_NOT_LEADER_PLEASE_REDIRECT_NEW_CONFIGNODE_F9AF262D =
           "当前 ConfigNode 不是 Leader，请重定向到新的 ConfigNode。";
   public static final String
