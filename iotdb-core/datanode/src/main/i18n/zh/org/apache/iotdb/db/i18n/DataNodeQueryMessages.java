@@ -5853,4 +5853,7 @@ public final class DataNodeQueryMessages {
   public static final String
       EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B =
           "区域 %d（pin %s）的查询读租约超时。";
+
+  public static final String EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927 =
+      "Variant 列索引越界：%s";
 }

@@ -5155,4 +5155,7 @@ public final class DataNodeQueryMessages {
   public static final String
       EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B =
           "Query read lease timed out for region %d with pin %s.";
+
+  public static final String EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927 =
+      "Variant column index out of range: %s";
 }

@@ -1699,6 +1699,7 @@ public class TableMetadataImpl implements Metadata {
       final QualifiedObjectName tableName,
       final List<Expression> expressionList,
       final List<String> attributeColumns,
+      final List<String> variantColumns,
       final MPPQueryContext context,
       final PlanNodeId planNodeId) {
     return TableDeviceSchemaFetcher.getInstance()
