@@ -30,6 +30,7 @@ import org.apache.tsfile.utils.Pair;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Consumer;
 
 public abstract class AbstractCaseWhenThenColumnTransformer extends ColumnTransformer {
 
@@ -68,7 +69,7 @@ public abstract class AbstractCaseWhenThenColumnTransformer extends ColumnTransf
 
     // region evaluate first when
     ColumnTransformer firstWhenColumnTransformer = whenThenTransformers.get(0).left;
-    firstWhenColumnTransformer.evaluate();
+    firstWhenColumnTransformer.tryEvaluate();
     Column firstWhenColumn = firstWhenColumnTransformer.getColumn();
 
     int positionCount = firstWhenColumn.getPositionCount();
@@ -128,7 +129,7 @@ public abstract class AbstractCaseWhenThenColumnTransformer extends ColumnTransf
     }
 
     // elseColumn
-    doTransform(branchIndexForEachRow, positionCount, thenColumnList);
+    doTransform(branchIndexForEachRow, positionCount, thenColumnList, true);
   }
 
   @Override
@@ -181,11 +182,14 @@ public abstract class AbstractCaseWhenThenColumnTransformer extends ColumnTransf
 
     // elseColumn
     // when selectionForElse[i] is false represent the rows that do not need to evaluate
-    doTransform(branchIndexForEachRow, positionCount, thenColumnList);
+    doTransform(branchIndexForEachRow, positionCount, thenColumnList, false);
   }
 
   private void doTransform(
-      int[] branchIndexForEachRow, int positionCount, List<Column> thenColumnList) {
+      int[] branchIndexForEachRow,
+      int positionCount,
+      List<Column> thenColumnList,
+      boolean firstWhenEvaluatedInFull) {
     boolean[] selectionForElse = new boolean[positionCount];
     for (int i = 0; i < branchIndexForEachRow.length; i++) {
       if (branchIndexForEachRow[i] == -1) {
@@ -216,12 +220,14 @@ public abstract class AbstractCaseWhenThenColumnTransformer extends ColumnTransf
     }
 
     initializeColumnCache(builder.build());
-    // Because of short-circuit evaluation, CaseWhen does not calculate all Then phrases, so its
-    // calculation results cannot be reused.
-    for (Pair<ColumnTransformer, ColumnTransformer> whenThenColumnTransformer :
-        whenThenTransformers) {
-      whenThenColumnTransformer.left.clearCache();
-      whenThenColumnTransformer.right.clearCache();
+    // The first WHEN of an unmasked CASE ran on every row. Preserve its shared inputs for
+    // later consumers. All other branches may have been evaluated with a narrower selection.
+    for (int i = 0; i < whenThenTransformers.size(); i++) {
+      Pair<ColumnTransformer, ColumnTransformer> branch = whenThenTransformers.get(i);
+      if (i != 0 || !firstWhenEvaluatedInFull) {
+        branch.left.clearCache();
+      }
+      branch.right.clearCache();
     }
     elseTransformer.clearCache();
   }
@@ -243,5 +249,15 @@ public abstract class AbstractCaseWhenThenColumnTransformer extends ColumnTransf
       whenThenColumnTransformer.right.close();
     }
     elseTransformer.close();
+  }
+
+  @Override
+  protected void forEachChild(Consumer<ColumnTransformer> action) {
+    for (Pair<ColumnTransformer, ColumnTransformer> whenThenColumnTransformer :
+        whenThenTransformers) {
+      action.accept(whenThenColumnTransformer.left);
+      action.accept(whenThenColumnTransformer.right);
+    }
+    action.accept(elseTransformer);
   }
 }

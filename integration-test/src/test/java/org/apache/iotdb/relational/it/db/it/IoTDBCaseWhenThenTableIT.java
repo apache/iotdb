@@ -35,6 +35,7 @@ import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
 import static org.apache.iotdb.db.it.utils.TestUtils.resultSetEqualTest;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
+import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTestUnordered;
 
 // TODO:fix the different type exception
 public abstract class IoTDBCaseWhenThenTableIT {
@@ -750,5 +751,111 @@ public abstract class IoTDBCaseWhenThenTableIT {
     String[] expectedHeader = new String[] {"result"};
     String[] retArray = new String[] {"0,", "11,", "22,", "33,"};
     tableResultSetEqualTest(sql, expectedHeader, retArray, DATABASE);
+  }
+
+  @Test
+  public void testCaseWhenReusesAggregationAcrossBlocks() {
+    prepareTableData(
+        new String[] {
+          "USE " + DATABASE,
+          "CREATE TABLE case_aggregation_cache (dev STRING TAG, c DOUBLE FIELD, q INT32 FIELD)",
+          "INSERT INTO case_aggregation_cache(time, dev, c, q) VALUES "
+              + "(0, 'd0', 1.0, 0), (0, 'd1', 1.0, 0), (3600000, 'd1', 1.0, 0)"
+        });
+
+    // The non-pushdown predicate and the different device/window shapes make the aggregation
+    // produce multiple blocks. The CASE and the following output share the same aggregate.
+    String suffix = " FROM case_aggregation_cache WHERE q % 2 < 1 GROUP BY dev, date_bin(1h, time)";
+    for (String projection :
+        new String[] {
+          "CASE WHEN sum(c) > 0 THEN 1.0 END AS case_result, CAST(sum(c) AS DOUBLE) AS total",
+          "CASE WHEN sum(c) > 0 THEN 1.0 END AS case_result, sum(c) + 0 AS total",
+          "CASE WHEN sum(c) > 0 THEN CAST(sum(c) AS DOUBLE) / CAST(sum(c) AS DOUBLE) END "
+              + "AS case_result, CAST(sum(c) AS DOUBLE) AS total"
+        }) {
+      tableResultSetEqualTestUnordered(
+          "SELECT " + projection + suffix,
+          new String[] {"case_result", "total"},
+          new String[] {"1.0,1.0,", "1.0,1.0,", "1.0,1.0,"},
+          DATABASE);
+    }
+  }
+
+  @Test
+  public void testReusingCasePreservesPendingSiblingColumn() {
+    prepareTableData(
+        new String[] {
+          "USE " + DATABASE,
+          "CREATE TABLE case_sibling_cache (dev STRING TAG, x DOUBLE FIELD)",
+          "INSERT INTO case_sibling_cache(time, dev, x) VALUES "
+              + "(0, 'd0', -3.0), (1, 'd0', 0.0), (2, 'd0', 2.0)"
+        });
+
+    String sharedCase = "CASE WHEN x > 0 THEN 1.0 ELSE 0.0 END";
+    tableResultSetEqualTest(
+        "SELECT "
+            + sharedCase
+            + " AS a, x + CASE WHEN ("
+            + sharedCase
+            + ") > 0 THEN 2.0 ELSE 3.0 END AS b FROM case_sibling_cache ORDER BY time",
+        new String[] {"a", "b"},
+        new String[] {"0.0,0.0,", "0.0,3.0,", "1.0,4.0,"},
+        DATABASE);
+  }
+
+  @Test
+  public void testBetweenRetainsSharedInputsAcrossCaseEvaluation() {
+    prepareTableData(
+        new String[] {
+          "USE " + DATABASE,
+          "CREATE TABLE case_between_cache (dev STRING TAG, x DOUBLE FIELD)",
+          "INSERT INTO case_between_cache(time,dev,x) VALUES (1,'d',1),(2,'d',2),(3,'d',-1)"
+        });
+    for (String expression :
+        new String[] {
+          "CASE WHEN x > 0 THEN x BETWEEN x - 1 AND x + 1 ELSE false END",
+          "CASE WHEN x > 0 THEN x BETWEEN x - 1 AND (x - 1) + 2 ELSE false END"
+        }) {
+      tableResultSetEqualTest(
+          "SELECT " + expression + " AS b FROM case_between_cache ORDER BY time",
+          new String[] {"b"},
+          new String[] {"true,", "true,", "false,"},
+          DATABASE);
+    }
+    tableResultSetEqualTest(
+        "SELECT x BETWEEN CASE WHEN x > 0 THEN 0.0 ELSE -10.0 END AND 10.0 AS b "
+            + "FROM case_between_cache ORDER BY time",
+        new String[] {"b"},
+        new String[] {"true,", "true,", "true,"},
+        DATABASE);
+  }
+
+  @Test
+  public void testProjectionRetainsInputsClearedByCaseSibling() {
+    prepareTableData(
+        new String[] {
+          "USE " + DATABASE,
+          "CREATE TABLE case_projection_inputs (dev STRING TAG, x DOUBLE FIELD, s STRING FIELD)",
+          "INSERT INTO case_projection_inputs(time,dev,x,s) VALUES "
+              + "(1,'d',1,'match'),(2,'d',2,'other'),(3,'d',-1,'match')"
+        });
+    tableResultSetEqualTest(
+        "SELECT x + CASE WHEN x > 0 THEN 2.0 ELSE 3.0 END AS a "
+            + "FROM case_projection_inputs ORDER BY time",
+        new String[] {"a"},
+        new String[] {"3.0,", "4.0,", "2.0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "SELECT coalesce(x, CASE WHEN x > 0 THEN x ELSE 0.0 END) AS a "
+            + "FROM case_projection_inputs ORDER BY time",
+        new String[] {"a"},
+        new String[] {"1.0,", "2.0,", "-1.0,"},
+        DATABASE);
+    tableResultSetEqualTest(
+        "SELECT concat(s, CASE WHEN s = 'match' THEN '-m' ELSE '-o' END) AS a "
+            + "FROM case_projection_inputs ORDER BY time",
+        new String[] {"a"},
+        new String[] {"match-m,", "other-o,", "match-m,"},
+        DATABASE);
   }
 }

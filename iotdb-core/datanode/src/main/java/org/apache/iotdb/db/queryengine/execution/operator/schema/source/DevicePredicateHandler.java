@@ -45,6 +45,7 @@ import static org.apache.iotdb.db.queryengine.execution.operator.schema.source.T
 public abstract class DevicePredicateHandler implements AutoCloseable {
   private final List<LeafColumnTransformer> filterLeafColumnTransformerList;
   protected final ColumnTransformer filterOutputTransformer;
+  private final ColumnTransformer[] filterCacheTransformers;
   private final List<TSDataType> inputDataTypes;
   private final List<TsTableColumnSchema> columnSchemaList;
   private final int tagIndex;
@@ -67,6 +68,10 @@ public abstract class DevicePredicateHandler implements AutoCloseable {
       final TsTable table) {
     this.filterLeafColumnTransformerList = filterLeafColumnTransformerList;
     this.filterOutputTransformer = filterOutputTransformer;
+    this.filterCacheTransformers =
+        filterOutputTransformer == null
+            ? new ColumnTransformer[0]
+            : ColumnTransformer.collectTransformers(List.of(filterOutputTransformer));
     this.columnSchemaList = columnSchemaList;
     this.inputDataTypes =
         columnSchemaList.stream()
@@ -106,6 +111,7 @@ public abstract class DevicePredicateHandler implements AutoCloseable {
       return;
     }
 
+    ColumnTransformer.clearCachesForNewInput(filterCacheTransformers);
     // feed Filter ColumnTransformer, including TimeStampColumnTransformer and constant
     filterLeafColumnTransformerList.forEach(
         leafColumnTransformer -> leafColumnTransformer.initFromTsBlock(curBlock));

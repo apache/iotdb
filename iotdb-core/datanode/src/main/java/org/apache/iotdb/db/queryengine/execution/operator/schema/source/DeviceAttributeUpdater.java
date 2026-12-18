@@ -51,6 +51,7 @@ public class DeviceAttributeUpdater extends DeviceUpdater {
   private final List<ColumnTransformer> commonTransformerList;
   private final List<LeafColumnTransformer> projectLeafColumnTransformerList;
   private final List<ColumnTransformer> projectOutputTransformerList;
+  private final ColumnTransformer[] projectCacheTransformers;
   private final TriConsumer<String[], Integer, Object[]> attributeUpdater;
   private final TsBlockBuilder filterTsBlockBuilder;
   private final List<Integer> attributePointers = new ArrayList<>();
@@ -82,6 +83,8 @@ public class DeviceAttributeUpdater extends DeviceUpdater {
     this.commonTransformerList = commonTransformerList;
     this.projectLeafColumnTransformerList = projectLeafColumnTransformerList;
     this.projectOutputTransformerList = projectOutputTransformerList;
+    this.projectCacheTransformers =
+        ColumnTransformer.collectTransformers(projectOutputTransformerList);
     this.attributeUpdater = attributeUpdater;
     this.filterTsBlockBuilder = new TsBlockBuilder(filterOutputDataTypes);
     this.attributeNames = attributeNames;
@@ -97,6 +100,7 @@ public class DeviceAttributeUpdater extends DeviceUpdater {
   protected void update() throws MetadataException {
     final TsBlock block = getFilterTsBlock();
 
+    ColumnTransformer.clearCachesForNewInput(projectCacheTransformers);
     projectLeafColumnTransformerList.forEach(
         leafColumnTransformer -> leafColumnTransformer.initFromTsBlock(block));
 
