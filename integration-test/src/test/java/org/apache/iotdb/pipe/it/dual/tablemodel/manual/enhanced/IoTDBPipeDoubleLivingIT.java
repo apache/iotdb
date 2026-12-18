@@ -30,6 +30,7 @@ import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTableManualEnhanced;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.PipeTestUtils.RetryFlushHandler;
 import org.apache.iotdb.pipe.it.dual.tablemodel.TableModelUtils;
 import org.apache.iotdb.pipe.it.dual.tablemodel.manual.AbstractPipeTableModelSharedClusterIT;
@@ -45,6 +46,7 @@ import org.junit.runner.RunWith;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -59,6 +61,19 @@ import static org.junit.Assert.fail;
 public class IoTDBPipeDoubleLivingIT extends AbstractPipeTableModelSharedClusterIT {
 
   @Rule public final TestName testName = new TestName();
+
+  @Override
+  protected void setupConfig() {
+    super.setupConfig();
+    senderEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+    receiverEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+  }
 
   private String databaseName() {
     return "double_" + testName.getMethodName().toLowerCase(Locale.ROOT);
@@ -158,6 +173,8 @@ public class IoTDBPipeDoubleLivingIT extends AbstractPipeTableModelSharedCluster
             CompletableFuture.runAsync(() -> TestUtils.restartCluster(senderEnv)),
             CompletableFuture.runAsync(() -> TestUtils.restartCluster(receiverEnv)))
         .join();
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p2");
 
     // The pre-restart handler is closed above. Recovery gets fresh retry Sessions on demand.
     try (final Connection connection = receiverEnv.getConnection();

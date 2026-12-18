@@ -29,6 +29,7 @@ import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTreeAutoBasic;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.treemodel.auto.AbstractPipeTreeModelSharedClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -63,6 +64,19 @@ import static org.apache.iotdb.db.it.utils.TestUtils.grantUserSystemPrivileges;
 public class IoTDBPipeLifeCycleIT extends AbstractPipeTreeModelSharedClusterIT {
 
   private boolean permissionUserCreated;
+
+  @Override
+  protected void setupConfig() {
+    super.setupConfig();
+    senderEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+    receiverEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+  }
 
   @Override
   @Before
@@ -548,6 +562,7 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTreeModelSharedClusterIT {
     }
 
     executeOnBothEnvs(TestUtils::restartCluster);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
 
     try (final SyncConfigNodeIServiceClient ignored =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -770,6 +785,8 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTreeModelSharedClusterIT {
     // Keep one side of the bidirectional pipes online while the other cluster recovers.
     TestUtils.restartCluster(senderEnv);
     TestUtils.restartCluster(receiverEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1");
 
     insertData(senderEnv, 400, 500);
     insertData(receiverEnv, 500, 600);

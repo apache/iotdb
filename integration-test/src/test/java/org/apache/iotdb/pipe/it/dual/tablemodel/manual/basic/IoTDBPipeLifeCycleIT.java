@@ -26,6 +26,7 @@ import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTableManualBasic;
+import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.tablemodel.TableModelUtils;
 import org.apache.iotdb.pipe.it.dual.tablemodel.manual.AbstractPipeTableModelSharedClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -57,6 +58,14 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelSharedClusterIT 
     // Acknowledged writes must survive fast process stops in the restart scenarios.
     senderEnv.getConfig().getCommonConfig().setWalMode("SYNC");
     receiverEnv.getConfig().getCommonConfig().setWalMode("SYNC");
+    senderEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+    receiverEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
   }
 
   @Override
@@ -409,6 +418,8 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelSharedClusterIT 
       return;
     }
 
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
+
     try (final SyncConfigNodeIServiceClient ignored =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
 
@@ -650,6 +661,9 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelSharedClusterIT 
       e.printStackTrace();
       return;
     }
+
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1");
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1");
 
     TableModelUtils.insertData("test", "test", 400, 500, receiverEnv);
 
