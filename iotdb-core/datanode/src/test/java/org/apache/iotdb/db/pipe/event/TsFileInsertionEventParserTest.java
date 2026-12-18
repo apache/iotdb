@@ -34,10 +34,9 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventP
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserProvider;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.query.TsFileInsertionEventQueryParser;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.AlignedSinglePageWholeChunkReader;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.SinglePageWholeChunkReader;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.TsFileInsertionEventScanParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertionEventTableParser;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.io.CompactionTsFileWriter;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.constant.CompactionType;
@@ -938,6 +937,92 @@ public class TsFileInsertionEventParserTest {
       CommonDescriptor.getInstance()
           .getConfig()
           .setPipeDataStructureTabletSizeInBytes(originalPipeDataStructureTabletSizeInBytes);
+    }
+  }
+
+  @Test
+  public void testScanParserDoesNotFlushSingleAlignedColumnOnMemoryPressure() throws Exception {
+    alignedTsFile = new File("scan-aligned-memory-pressure.tsfile");
+    final List<IMeasurementSchema> schemaList =
+        Arrays.asList(
+            new MeasurementSchema("s0", TSDataType.INT64),
+            new MeasurementSchema("s1", TSDataType.DOUBLE),
+            new MeasurementSchema("s2", TSDataType.STRING));
+    try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+      writer.registerAlignedTimeseries(new PartialPath("root.sg.d"), schemaList);
+      for (int group = 0; group < 2; ++group) {
+        final Tablet tablet = new Tablet("root.sg.d", schemaList, 2);
+        for (int row = 0; row < 2; ++row) {
+          final long time = group * 10L + row;
+          tablet.addTimestamp(row, time);
+          tablet.addValue(row, 0, time);
+          tablet.addValue(row, 1, time + 0.5D);
+          tablet.addValue(row, 2, "v" + time);
+        }
+        writer.writeAligned(tablet);
+        writer.flush();
+      }
+    }
+
+    try (final TsFileInsertionEventScanParser parser =
+        new TsFileInsertionEventScanParser(
+            alignedTsFile,
+            new PrefixTreePattern("root"),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            false)) {
+      final AtomicInteger resizes = new AtomicInteger();
+      replaceAllocatedChunkMemory(
+          parser,
+          new TsFileInsertionEventParserMemoryBlock() {
+            private long memoryUsageInBytes;
+
+            @Override
+            public long getMemoryUsageInBytes() {
+              return memoryUsageInBytes;
+            }
+
+            @Override
+            public void forceResize(final long newSizeInBytes) {
+              if (resizes.incrementAndGet() == 4) {
+                throw new PipeRuntimeOutOfMemoryCriticalException("expected chunk oom");
+              }
+              memoryUsageInBytes = newSizeInBytes;
+            }
+
+            @Override
+            public void close() {
+              memoryUsageInBytes = 0;
+            }
+          });
+
+      final Iterator<Pair<Tablet, Boolean>> iterator = parser.toTabletWithIsAligneds().iterator();
+      int rowCount = 0;
+      Assert.assertTrue(iterator.hasNext());
+      final Pair<Tablet, Boolean> first = iterator.next();
+      rowCount += first.getLeft().getRowSize();
+      Assert.assertTrue(first.getLeft().getSchemas().size() > 1);
+
+      boolean sawMemoryPressure = false;
+      try {
+        while (iterator.hasNext()) {
+          final Pair<Tablet, Boolean> next = iterator.next();
+          Assert.assertTrue(next.getLeft().getSchemas().size() > 1);
+          rowCount += next.getLeft().getRowSize();
+        }
+      } catch (final PipeException e) {
+        Assert.assertTrue(LoadTsFileDataTypeConverter.isMemoryPressureException(e));
+        sawMemoryPressure = true;
+      }
+      while (iterator.hasNext()) {
+        final Pair<Tablet, Boolean> next = iterator.next();
+        Assert.assertTrue(next.getLeft().getSchemas().size() > 1);
+        rowCount += next.getLeft().getRowSize();
+      }
+      Assert.assertTrue(sawMemoryPressure);
+      Assert.assertEquals(4, rowCount);
     }
   }
 
@@ -4413,9 +4498,10 @@ public class TsFileInsertionEventParserTest {
         chunkSizeLimit += valueChunk.getHeader().getDataSize();
       }
 
-      final long estimatedPageMemorySize =
-          AlignedSinglePageWholeChunkReader.calculatePageEstimatedMemoryUsageInBytes(
-              timeChunk, valueChunkList);
+      long estimatedPageMemorySize = ChunkDirectTabletReader.estimatePageBytes(timeChunk);
+      for (final Chunk valueChunk : valueChunkList) {
+        estimatedPageMemorySize += ChunkDirectTabletReader.estimatePageBytes(valueChunk);
+      }
       Assert.assertTrue(estimatedPageMemorySize > chunkSizeLimit);
       return chunkSizeLimit;
     }
@@ -4439,9 +4525,7 @@ public class TsFileInsertionEventParserTest {
         Assert.assertEquals(
             MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER, chunk.getHeader().getChunkType() & 0x3F);
         chunkSizeLimit += chunk.getHeader().getDataSize();
-        estimatedPageMemorySize +=
-            SinglePageWholeChunkReader.calculateMaxPageEstimatedMemoryUsageInBytesWithBatchData(
-                chunk);
+        estimatedPageMemorySize += ChunkDirectTabletReader.estimatePageBytes(chunk);
       }
 
       Assert.assertTrue(estimatedPageMemorySize > chunkSizeLimit);
@@ -4463,15 +4547,13 @@ public class TsFileInsertionEventParserTest {
       Assert.assertEquals(MetaMarker.CHUNK_HEADER, timeChunk.getHeader().getChunkType() & 0x3F);
 
       long chunkSizeLimit = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
-      long estimatedMaxPageMemorySize =
-          SinglePageWholeChunkReader.calculateMaxPageEstimatedMemoryUsageInBytes(timeChunk);
+      long estimatedMaxPageMemorySize = ChunkDirectTabletReader.estimatePageBytes(timeChunk);
       for (final IChunkMetadata valueChunkMetadata :
           alignedChunkMetadata.getValueChunkMetadataList()) {
         final Chunk valueChunk = reader.readMemChunk((ChunkMetadata) valueChunkMetadata);
         Assert.assertEquals(MetaMarker.CHUNK_HEADER, valueChunk.getHeader().getChunkType() & 0x3F);
         chunkSizeLimit += valueChunk.getHeader().getDataSize();
-        estimatedMaxPageMemorySize +=
-            SinglePageWholeChunkReader.calculateMaxPageEstimatedMemoryUsageInBytes(valueChunk);
+        estimatedMaxPageMemorySize += ChunkDirectTabletReader.estimatePageBytes(valueChunk);
       }
 
       Assert.assertTrue(estimatedMaxPageMemorySize > chunkSizeLimit);
@@ -4509,14 +4591,14 @@ public class TsFileInsertionEventParserTest {
         firstTwoBatchChunkSize += valueChunk.getHeader().getDataSize();
       }
 
-      final long firstBatchPageMemorySize =
-          AlignedSinglePageWholeChunkReader
-              .calculateMaxPageEstimatedMemoryUsageInBytesWithBatchData(
-                  timeChunk, firstValueChunkBatch);
-      final long firstTwoBatchPageMemorySize =
-          AlignedSinglePageWholeChunkReader
-              .calculateMaxPageEstimatedMemoryUsageInBytesWithBatchData(
-                  timeChunk, firstTwoValueChunkBatches);
+      long firstBatchPageMemorySize = ChunkDirectTabletReader.estimatePageBytes(timeChunk);
+      for (final Chunk valueChunk : firstValueChunkBatch) {
+        firstBatchPageMemorySize += ChunkDirectTabletReader.estimatePageBytes(valueChunk);
+      }
+      long firstTwoBatchPageMemorySize = ChunkDirectTabletReader.estimatePageBytes(timeChunk);
+      for (final Chunk valueChunk : firstTwoValueChunkBatches) {
+        firstTwoBatchPageMemorySize += ChunkDirectTabletReader.estimatePageBytes(valueChunk);
+      }
       Assert.assertTrue(firstTwoBatchChunkSize > firstBatchChunkSize);
       Assert.assertTrue(firstTwoBatchPageMemorySize > firstBatchPageMemorySize);
       return Math.max(firstBatchChunkSize, firstBatchPageMemorySize);

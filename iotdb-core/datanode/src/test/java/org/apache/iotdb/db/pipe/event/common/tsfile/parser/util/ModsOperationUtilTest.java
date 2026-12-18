@@ -19,9 +19,13 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util;
 
+import org.apache.iotdb.commons.path.MeasurementPath;
+import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
+import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.TimeRange;
 import org.junit.Test;
 
@@ -33,6 +37,31 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class ModsOperationUtilTest {
+
+  @Test
+  public void testAllDeletedByTimeModsMergesTouchingRanges() throws Exception {
+    final IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.sg.d");
+    final MeasurementPath path = new MeasurementPath("root.sg.d.**");
+    final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> mods =
+        PatternTreeMapFactory.getModsPatternTreeMap();
+    mods.append(path, new TreeDeletionEntry(path, 10, 20));
+    mods.append(path, new TreeDeletionEntry(path, 21, 30));
+
+    assertTrue(ModsOperationUtil.isAllDeletedByTimeMods(device, 10, 30, mods, false));
+    assertFalse(ModsOperationUtil.isAllDeletedByTimeMods(device, 10, 31, mods, false));
+  }
+
+  @Test
+  public void testHasOverlappingModsUsesMeasurementPattern() throws Exception {
+    final IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.sg.d");
+    final MeasurementPath path = new MeasurementPath("root.sg.d.s1");
+    final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> mods =
+        PatternTreeMapFactory.getModsPatternTreeMap();
+    mods.append(path, new TreeDeletionEntry(path, 5, 5));
+
+    assertTrue(ModsOperationUtil.hasOverlappingMods(device, "s1", mods, false));
+    assertFalse(ModsOperationUtil.hasOverlappingMods(device, "s2", mods, false));
+  }
 
   @Test
   public void testIsDeleteWithBinarySearch() {
@@ -74,10 +103,15 @@ public class ModsOperationUtilTest {
     assertTrue(ModsOperationUtil.isDelete(75, modsInfo));
     assertEquals(3, modsInfo.getCurrentIndex());
 
-    // Time 85: after last mod, should return false and clear mods
+    // Time 85: after last mod, should return false and move the cursor past the end; the list is
+    // kept so that a later pass over the same page still sees the modifications
     assertFalse(ModsOperationUtil.isDelete(85, modsInfo));
-    assertTrue(modsInfo.getMods().isEmpty());
-    assertEquals(0, modsInfo.getCurrentIndex());
+    assertEquals(4, modsInfo.getMods().size());
+    assertEquals(4, modsInfo.getCurrentIndex());
+
+    // Rewinding the cursor makes the same modifications visible again
+    modsInfo.setCurrentIndex(0);
+    assertTrue(ModsOperationUtil.isDelete(15, modsInfo));
   }
 
   @Test
@@ -118,8 +152,8 @@ public class ModsOperationUtilTest {
 
     // Time after mod
     assertFalse(ModsOperationUtil.isDelete(25, modsInfo));
-    assertTrue(modsInfo.getMods().isEmpty());
-    assertEquals(0, modsInfo.getCurrentIndex());
+    assertEquals(1, modsInfo.getMods().size());
+    assertEquals(1, modsInfo.getCurrentIndex());
   }
 
   @Test
