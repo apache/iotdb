@@ -29,6 +29,7 @@ import org.apache.iotdb.common.rpc.thrift.TShowConfigurationTemplateResp;
 import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogFields;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
+import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.conf.CommonConfig;
@@ -38,6 +39,7 @@ import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
@@ -51,9 +53,11 @@ import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.parameter.InputLocation;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingException;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.audit.DNAuditLogger;
@@ -62,6 +66,7 @@ import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.protocol.basic.BasicOpenSessionResp;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
@@ -254,6 +259,7 @@ import static org.apache.iotdb.commons.partition.DataPartition.NOT_ASSIGNED;
 import static org.apache.iotdb.db.queryengine.common.DataNodeEndPoints.isSameNode;
 import static org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil.initTimeRangeIterator;
 import static org.apache.iotdb.db.queryengine.plan.Coordinator.recordQueries;
+import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.DATABASE_NOT_SPECIFIED;
 import static org.apache.iotdb.db.utils.CommonUtils.getContentOfRequest;
 import static org.apache.iotdb.db.utils.CommonUtils.getContentOfTSFastLastDataQueryForOneDeviceReq;
 import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onIoTDBException;
@@ -1959,17 +1965,12 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       String sql = req.getSql();
       String statementName = req.getStatementName();
 
-      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement =
-          relationSqlParser.createStatement(sql, clientSession.getZoneId(), clientSession);
-
-      if (statement == null) {
-        return new TSPrepareResp(
-            RpcUtils.getStatus(
-                TSStatusCode.SQL_PARSE_ERROR,
-                String.format(
-                    DataNodeMiscMessages.EXCEPTION_FAILED_TO_PARSE_SQL_ARG_20075759,
-                    Objects.toString(sql))));
-      }
+      Query statement =
+          relationSqlParser.createQueryStatement(
+              sql,
+              clientSession.getZoneId(),
+              clientSession,
+              DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
 
       int parameterCount = ParameterExtractor.getParameterCount(statement);
 
@@ -2060,7 +2061,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
-  public TSStatus setStorageGroup(long sessionId, String storageGroup) {
+  public TSStatus setStorageGroup(long sessionId, String database) {
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       if (!SESSION_MANAGER.checkLogin(clientSession)) {
@@ -2068,7 +2069,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
 
       // Step 1: Create SetStorageGroupStatement
-      DatabaseSchemaStatement statement = StatementGenerator.createStatement(storageGroup);
+      DatabaseSchemaStatement statement = StatementGenerator.createStatement(database);
       // permission check
       TSStatus status =
           AuthorityChecker.checkAuthority(
@@ -2934,23 +2935,27 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
       PathUtils.checkIsLegalSingleMeasurementListsAndUpdateInPlace(req.getMeasurementsList());
 
+      InsertMultiTabletsStatement authorizationStatement =
+          StatementGenerator.createStatementForAuthorization(req);
+      if (!authorizationStatement.isEmpty()) {
+        TSStatus status =
+            AuthorityChecker.checkAuthority(
+                authorizationStatement,
+                new TreeAccessCheckContext(
+                    clientSession.getUserId(),
+                    clientSession.getUsername(),
+                    clientSession.getClientAddress()));
+        if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          return status;
+        }
+      }
+
       // Step 1: transfer from TSInsertTabletsReq to Statement
-      InsertMultiTabletsStatement statement = StatementGenerator.createStatement(req);
+      InsertMultiTabletsStatement statement =
+          StatementGenerator.createStatement(req, authorizationStatement);
       // return success when this statement is empty because server doesn't need to execute it
       if (statement.isEmpty()) {
         return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
-      }
-
-      // permission check
-      TSStatus status =
-          AuthorityChecker.checkAuthority(
-              statement,
-              new TreeAccessCheckContext(
-                  clientSession.getUserId(),
-                  clientSession.getUsername(),
-                  clientSession.getClientAddress()));
-      if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
       }
 
       quota =
@@ -3001,25 +3006,48 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         PathUtils.checkIsLegalSingleMeasurementsAndUpdateInPlace(req.getMeasurements());
       }
 
+      boolean shouldCheckAuthorization =
+          req.isWriteToTable()
+              ? StatementGenerator.shouldCheckTableModelTabletAuthorization(req)
+              : StatementGenerator.shouldCheckTabletAuthorization(req);
+      InsertTabletStatement statement = StatementGenerator.createStatementForAuthorization(req);
+
+      if (shouldCheckAuthorization) {
+        if (req.isWriteToTable()) {
+          String databaseName = statement.getDatabaseName().orElse(clientSession.getDatabaseName());
+          if (databaseName == null) {
+            throw new SemanticException(DATABASE_NOT_SPECIFIED);
+          }
+          statement.toLowerCaseForDevicePath();
+          AuthorityChecker.getAccessControl()
+              .checkCanInsertIntoTable(
+                  clientSession.getUsername(),
+                  new QualifiedObjectName(
+                      PathUtils.unQualifyDatabaseName(databaseName), statement.getTableName()),
+                  new UserEntity(
+                      clientSession.getUserId(),
+                      clientSession.getUsername(),
+                      clientSession.getClientAddress()));
+          statement.setTableModelAuthorizedBeforeDecoding(true);
+        } else {
+          TSStatus status =
+              AuthorityChecker.checkAuthority(
+                  statement,
+                  new TreeAccessCheckContext(
+                      clientSession.getUserId(),
+                      clientSession.getUsername(),
+                      clientSession.getClientAddress()));
+          if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+            return status;
+          }
+        }
+      }
+
       // Step 1: transfer from TSInsertTabletReq to Statement
-      InsertTabletStatement statement = StatementGenerator.createStatement(req);
+      statement = StatementGenerator.createStatement(req, statement);
       // return success when this statement is empty because server doesn't need to execute it
       if (statement.isEmpty()) {
         return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
-      }
-
-      // permission check for tree model, table model does this in the analysis stage
-      if (!req.isWriteToTable()) {
-        TSStatus status =
-            AuthorityChecker.checkAuthority(
-                statement,
-                new TreeAccessCheckContext(
-                    clientSession.getUserId(),
-                    clientSession.getUsername(),
-                    clientSession.getClientAddress()));
-        if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-          return status;
-        }
       }
 
       quota =

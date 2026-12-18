@@ -219,10 +219,10 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
             columnsIndexArray,
             columnSchemas,
             deviceEntries.get(currentDeviceIndex),
-            idColumnIndex -> getNthIdColumnValue(currentDeviceEntry, idColumnIndex));
+            tagColumnIndex -> getNthTagColumnValue(currentDeviceEntry, tagColumnIndex));
   }
 
-  abstract String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex);
+  abstract String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex);
 
   @Override
   public boolean hasNext() throws Exception {

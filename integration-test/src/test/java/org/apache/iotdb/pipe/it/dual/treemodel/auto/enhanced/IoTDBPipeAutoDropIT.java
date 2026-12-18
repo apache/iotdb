@@ -108,11 +108,7 @@ public class IoTDBPipeAutoDropIT extends AbstractPipeTreeModelSharedClusterIT {
   private static void deleteTableDatabases(final BaseEnv env) throws SQLException {
     try (final Connection connection = env.getConnection(BaseEnv.TABLE_SQL_DIALECT);
         final Statement statement = connection.createStatement()) {
-      final List<String> databases = TestUtils.showUserDatabasesWithRetry(statement, true);
-      for (final String database : databases) {
-        TestUtils.dropDatabaseWithRetry(statement, "\"" + database.replace("\"", "\"\"") + "\"");
-      }
-      TestUtils.waitForDatabasesAbsent(statement, databases);
+      TestUtils.cleanUserDatabases(statement, true);
     }
   }
 

@@ -1526,9 +1526,10 @@ public class IoTConsensusServerImpl {
   public void cleanupLocalSnapshot() {
     try {
       cleanupSnapshot(newSnapshotDirName);
-      stateMachine.clearSnapshot();
     } catch (ConsensusGroupModifyPeerException e) {
       logger.warn(IoTConsensusMessages.CLEANUP_LOCAL_SNAPSHOT_FAIL, newSnapshotDirName, e);
+    } finally {
+      stateMachine.clearSnapshot();
     }
   }
 

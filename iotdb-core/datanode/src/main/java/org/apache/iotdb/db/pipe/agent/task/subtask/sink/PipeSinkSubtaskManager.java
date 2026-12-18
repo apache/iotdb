@@ -54,7 +54,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
@@ -249,8 +248,25 @@ public class PipeSinkSubtaskManager {
       lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
       startLifeCycles(lifeCycles);
     }
+  }
 
-    awaitFirstExecution(lifeCycles);
+  public void awaitFirstExecutionUntil(
+      final String pipeName,
+      final long creationTime,
+      final String attributeSortedString,
+      final long deadlineNanos) {
+    final PipeSinkSubtaskKey pipeSinkSubtaskKey =
+        new PipeSinkSubtaskKey(pipeName, creationTime, attributeSortedString);
+    final List<PipeSinkSubtaskLifeCycle> lifeCycles;
+    synchronized (this) {
+      if (!pipeSinkSubtaskKey2SubtaskLifeCycleMap.containsKey(pipeSinkSubtaskKey)) {
+        throwNoSuchSubtaskException(pipeSinkSubtaskKey);
+      }
+
+      lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
+    }
+
+    awaitFirstExecution(lifeCycles, deadlineNanos);
   }
 
   private void startLifeCycles(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
@@ -266,22 +282,24 @@ public class PipeSinkSubtaskManager {
     }
   }
 
-  private void awaitFirstExecution(final List<PipeSinkSubtaskLifeCycle> lifeCycles) {
+  private void awaitFirstExecution(
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles, final long deadlineNanos) {
     try {
-      final long deadlineNanos =
-          System.nanoTime()
-              + TimeUnit.MILLISECONDS.toNanos(PipeSubtask.getFirstExecutionTimeoutInMs());
       for (final PipeSinkSubtaskLifeCycle lifeCycle : lifeCycles) {
-        lifeCycle.awaitFirstExecution(
-            Math.max(0L, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+        if (!lifeCycle.awaitFirstExecutionUntil(deadlineNanos)) {
+          return;
+        }
       }
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
-      final PipeException failure = new PipeException(e.getMessage(), e);
-      synchronized (this) {
-        stopLifeCycles(lifeCycles, failure);
-      }
-      throw failure;
+      throw new PipeException(e.getMessage(), e);
+    }
+  }
+
+  private void awaitFirstExecutionWithRollback(
+      final List<PipeSinkSubtaskLifeCycle> lifeCycles, final long deadlineNanos) {
+    try {
+      awaitFirstExecution(lifeCycles, deadlineNanos);
     } catch (final RuntimeException | Error e) {
       synchronized (this) {
         stopLifeCycles(lifeCycles, e);
@@ -322,7 +340,7 @@ public class PipeSinkSubtaskManager {
       lifeCycles = new ArrayList<>(pipeSinkSubtaskKey2SubtaskLifeCycleMap.get(pipeSinkSubtaskKey));
       startLifeCycles(lifeCycles);
     }
-    awaitFirstExecution(lifeCycles);
+    awaitFirstExecutionWithRollback(lifeCycles, PipeSubtask.getFirstExecutionDeadlineNanos());
   }
 
   public synchronized void stop(

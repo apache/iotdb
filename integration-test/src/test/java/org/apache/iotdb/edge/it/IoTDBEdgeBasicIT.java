@@ -527,6 +527,8 @@ public class IoTDBEdgeBasicIT {
     assertEdgeProperty("target_chunk_size", "262144");
     assertEdgeProperty("max_number_of_points_in_page", "1000");
     assertEdgeProperty("page_size_in_byte", "16384");
+    assertEdgeProperty("config_node_ratis_log_segment_size_max_in_byte", "1048576");
+    assertEdgeProperty("schema_region_ratis_log_segment_size_max_in_byte", "6291456");
     assertTrue(Files.isRegularFile(edgeHome.resolve("sbin/windows/check-edge.ps1")));
 
     final DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();

@@ -20,7 +20,9 @@
 package org.apache.iotdb.db.queryengine.plan.planner.plan.node;
 
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.CommonPlanNodeDeserializer;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.IPlanNodeExtensionDeserializer;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.load.LoadTsFileConsensusNode;
@@ -177,6 +179,11 @@ public class DataNodePlanNodeDeserializer extends CommonPlanNodeDeserializer {
       case 2010:
         return LoadTsFileConsensusNode.deserializeFromWAL(stream);
       default:
+        IPlanNodeExtensionDeserializer extensionDeserializer =
+            PlanNodeType.getExtensionDeserializer(nodeType);
+        if (extensionDeserializer != null) {
+          return extensionDeserializer.deserializeFromWAL(stream);
+        }
         throw new IllegalArgumentException(DataNodeQueryMessages.INVALID_NODE_TYPE + nodeType);
     }
   }
@@ -208,6 +215,11 @@ public class DataNodePlanNodeDeserializer extends CommonPlanNodeDeserializer {
       case 2010:
         return LoadTsFileConsensusNode.deserializeFromWAL(buffer);
       default:
+        IPlanNodeExtensionDeserializer extensionDeserializer =
+            PlanNodeType.getExtensionDeserializer(nodeType);
+        if (extensionDeserializer != null) {
+          return extensionDeserializer.deserializeFromWAL(buffer);
+        }
         throw new IllegalArgumentException(DataNodeQueryMessages.INVALID_NODE_TYPE + nodeType);
     }
   }

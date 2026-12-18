@@ -314,6 +314,52 @@ public class IoTDBSchemaTemplateIT extends AbstractSchemaIT {
   }
 
   @Test
+  public void testShowCreateSchemaTemplate() throws SQLException {
+    final String alignedTemplateName = "show_create_template";
+    final String alignedShowSql = "SHOW CREATE DEVICE TEMPLATE `" + alignedTemplateName + "`";
+    final String expectedAlignedCreateSql =
+        "CREATE DEVICE TEMPLATE `show_create_template` ALIGNED (`temp-c` FLOAT ENCODING=GORILLA COMPRESSOR=SNAPPY, `status` BOOLEAN ENCODING=RLE COMPRESSOR=SNAPPY)";
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute(
+          "CREATE DEVICE TEMPLATE `show_create_template` ALIGNED "
+              + "(`status` BOOLEAN ENCODING=RLE COMPRESSOR=SNAPPY, "
+              + "`temp-c` FLOAT ENCODING=GORILLA COMPRESSOR=SNAPPY)");
+
+      final String createSql;
+      try (ResultSet resultSet = statement.executeQuery(alignedShowSql)) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(alignedTemplateName, resultSet.getString("TemplateName"));
+        createSql = resultSet.getString("Create Device Template");
+        Assert.assertEquals(expectedAlignedCreateSql, createSql);
+        Assert.assertFalse(resultSet.next());
+      }
+
+      statement.execute("DROP DEVICE TEMPLATE `show_create_template`");
+      statement.execute(createSql);
+      try (ResultSet resultSet = statement.executeQuery(alignedShowSql)) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(
+            expectedAlignedCreateSql, resultSet.getString("Create Device Template"));
+        Assert.assertFalse(resultSet.next());
+      }
+
+      statement.execute(
+          "CREATE DEVICE TEMPLATE show_create_unaligned ("
+              + "s3 INT32 ENCODING=RLE COMPRESSOR=SNAPPY)");
+      try (ResultSet resultSet =
+          statement.executeQuery("SHOW CREATE SCHEMA TEMPLATE show_create_unaligned")) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(
+            "CREATE DEVICE TEMPLATE `show_create_unaligned` "
+                + "(`s3` INT32 ENCODING=RLE COMPRESSOR=SNAPPY)",
+            resultSet.getString("Create Device Template"));
+        Assert.assertFalse(resultSet.next());
+      }
+    }
+  }
+
+  @Test
   public void testShowNodesInSchemaTemplate() throws SQLException {
     // set device template
     Set<String> expectedResultSet =

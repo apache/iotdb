@@ -289,19 +289,25 @@ public class TsFileResource implements PersistentResource, Cloneable {
   }
 
   public synchronized void serialize(String targetFilePath) throws IOException {
-    FileOutputStream fileOutputStream = new FileOutputStream(targetFilePath + TEMP_SUFFIX);
-    BufferedOutputStream outputStream = new BufferedOutputStream(fileOutputStream);
+    File tempFile = fsFactory.getFile(targetFilePath + TEMP_SUFFIX);
     try {
-      serializeTo(outputStream);
-    } finally {
-      outputStream.flush();
-      fileOutputStream.getFD().sync();
-      outputStream.close();
+      try (FileOutputStream fileOutputStream = new FileOutputStream(tempFile);
+          BufferedOutputStream outputStream = new BufferedOutputStream(fileOutputStream)) {
+        serializeTo(outputStream);
+        outputStream.flush();
+        fileOutputStream.getFD().sync();
+      }
+      File dest = fsFactory.getFile(targetFilePath);
+      fsFactory.deleteIfExists(dest);
+      fsFactory.moveFile(tempFile, dest);
+    } catch (IOException | RuntimeException | Error e) {
+      try {
+        fsFactory.deleteIfExists(tempFile);
+      } catch (IOException cleanupException) {
+        e.addSuppressed(cleanupException);
+      }
+      throw e;
     }
-    File src = fsFactory.getFile(targetFilePath + TEMP_SUFFIX);
-    File dest = fsFactory.getFile(targetFilePath);
-    fsFactory.deleteIfExists(dest);
-    fsFactory.moveFile(src, dest);
   }
 
   public synchronized void serialize() throws IOException {
@@ -345,10 +351,9 @@ public class TsFileResource implements PersistentResource, Cloneable {
   }
 
   private ITimeIndex getTimeIndexForSerialization() throws IOException {
-    if (!(timeIndex instanceof FileTimeIndex) || !resourceFileExists()) {
+    if (!(timeIndex instanceof FileTimeIndex)) {
       return timeIndex;
     }
-
     return deserializeTimeIndexFromResourceFile(Deserializer.DEFAULT_DESERIALIZER);
   }
 
@@ -820,7 +825,7 @@ public class TsFileResource implements PersistentResource, Cloneable {
   }
 
   public void close() throws IOException {
-    this.setStatus(TsFileResourceStatus.NORMAL);
+    toNormalStatus();
     closeWithoutSettingStatus();
   }
 
@@ -1034,6 +1039,16 @@ public class TsFileResource implements PersistentResource, Cloneable {
       return true;
     }
     return transformStatus(status);
+  }
+
+  /** Restores a task-owned status to NORMAL. */
+  public boolean toNormalStatus() {
+    return setStatus(TsFileResourceStatus.NORMAL);
+  }
+
+  /** Restores the normal status only when the current status matches the expected status. */
+  public boolean toNormalStatus(TsFileResourceStatus expectedStatus) {
+    return compareAndSetStatus(expectedStatus, TsFileResourceStatus.NORMAL);
   }
 
   /** Return false if the status is not changed */

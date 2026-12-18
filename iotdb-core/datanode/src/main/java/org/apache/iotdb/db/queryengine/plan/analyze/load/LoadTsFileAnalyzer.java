@@ -50,7 +50,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadTsFile;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
-import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.dataregion.utils.TsFileResourceUtils;
 import org.apache.iotdb.db.storageengine.dataregion.utils.TsFileTableSchemaRegistrationUtils;
 import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
@@ -793,7 +792,7 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
     }
 
     TimestampPrecisionUtils.checkTimestampPrecision(tsFileResource.getFileEndTime());
-    tsFileResource.setStatus(TsFileResourceStatus.NORMAL);
+    tsFileResource.toNormalStatus();
 
     addTsFileResource(tsFileResource);
     addWritePointCount(writePointCount);
@@ -860,7 +859,7 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
     getOrCreateTableSchemaCache().clearTagColumnMapper();
 
     TimestampPrecisionUtils.checkTimestampPrecision(tsFileResource.getFileEndTime());
-    tsFileResource.setStatus(TsFileResourceStatus.NORMAL);
+    tsFileResource.toNormalStatus();
 
     addTsFileResource(tsFileResource);
     addWritePointCount(writePointCount);

@@ -36,6 +36,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertMultiTabletsSta
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsOfOneDeviceStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
@@ -87,13 +88,17 @@ public class SchemaValidator {
       AccessControl accessControl) {
     try {
       final InsertBaseStatement innerInsertStatement = insertStatement.getInnerTreeStatement();
-      final boolean uniformTargets =
-          innerInsertStatement instanceof InsertRowsStatement
-              && ((InsertRowsStatement) innerInsertStatement).isUniformTargets();
-      for (final QualifiedObjectName targetTable :
-          resolveTargetTables(insertStatement, context, uniformTargets)) {
-        accessControl.checkCanInsertIntoTable(
-            context.getSession().getUserName(), targetTable, context);
+      if (!(innerInsertStatement instanceof InsertTabletStatement
+          && ((InsertTabletStatement) innerInsertStatement)
+              .isTableModelAuthorizedBeforeDecoding())) {
+        final boolean uniformTargets =
+            innerInsertStatement instanceof InsertRowsStatement
+                && ((InsertRowsStatement) innerInsertStatement).isUniformTargets();
+        for (final QualifiedObjectName targetTable :
+            resolveTargetTables(insertStatement, context, uniformTargets)) {
+          accessControl.checkCanInsertIntoTable(
+              context.getSession().getUserName(), targetTable, context);
+        }
       }
       insertStatement.validateTableSchema(metadata, context);
       insertStatement.updateAfterSchemaValidation(context);

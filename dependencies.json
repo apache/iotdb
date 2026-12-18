@@ -101,7 +101,6 @@
         "org.glassfish.jersey.inject:jersey-hk2",
         "org.glassfish.jersey.media:jersey-media-multipart",
         "org.hdrhistogram:HdrHistogram",
-        "org.java-websocket:Java-WebSocket",
         "org.javassist:javassist",
         "org.jline:jline",
         "org.jvnet.mimepull:mimepull",

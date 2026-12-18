@@ -386,8 +386,12 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
     protected void compactAlignedChunkByFlush(ChunkLoader timeChunk, List<ChunkLoader> valueChunks)
         throws IOException {
       writer.markStartingWritingAligned();
-      checkAndUpdatePreviousTimestamp(timeChunk.getChunkMetadata().getStartTime());
-      checkAndUpdatePreviousTimestamp(timeChunk.getChunkMetadata().getEndTime());
+      long startTime = timeChunk.getChunkMetadata().getStartTime();
+      long endTime = timeChunk.getChunkMetadata().getEndTime();
+      checkAndUpdatePreviousTimestamp(startTime);
+      if (startTime != endTime) {
+        checkAndUpdatePreviousTimestamp(endTime);
+      }
       // skip time chunk
       timeChunk.clear();
       int nonEmptyChunkNum = 0;

@@ -21,6 +21,7 @@ package org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.runtime.CommitProgressHandleMetaChangePlan;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
@@ -66,8 +67,29 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
           / 2;
   private static final AtomicLong LAST_EXECUTION_TIME = new AtomicLong(0);
 
+  private transient boolean syncCompleted = false;
+  private transient long versionBeforeSync = -1L;
+  private transient long versionAfterSync = -1L;
+
   public CommitProgressSyncProcedure() {
     super();
+  }
+
+  public boolean isSyncCompleted() {
+    return syncCompleted;
+  }
+
+  public long getVersionBeforeSync() {
+    return versionBeforeSync;
+  }
+
+  public long getVersionAfterSync() {
+    return versionAfterSync;
+  }
+
+  @TestOnly
+  public static void setLastExecutionTimeForTest(final long lastExecutionTime) {
+    LAST_EXECUTION_TIME.set(lastExecutionTime);
   }
 
   @Override
@@ -101,6 +123,9 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
   @Override
   public boolean executeFromValidate(ConfigNodeProcedureEnv env) {
     LOGGER.info(ProcedureMessages.LOG_COMMITPROGRESSSYNCPROCEDURE_EXECUTEFROMVALIDATE_CF220E1F);
+    if (versionBeforeSync < 0) {
+      versionBeforeSync = subscriptionInfo.get().getLatestVersion();
+    }
     LAST_EXECUTION_TIME.set(System.currentTimeMillis());
     return true;
   }
@@ -223,6 +248,8 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
         ProcedureMessages
             .LOG_COMMITPROGRESSSYNCPROCEDURE_EXECUTEFROMOPERATEONDATANODES_NO_OP_34420360);
     // No need to push back to DataNodes
+    versionAfterSync = subscriptionInfo.get().getLatestVersion();
+    syncCompleted = true;
   }
 
   @Override

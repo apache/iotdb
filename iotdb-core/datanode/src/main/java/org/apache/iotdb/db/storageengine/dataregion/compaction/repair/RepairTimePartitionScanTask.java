@@ -166,7 +166,7 @@ public class RepairTimePartitionScanTask implements Callable<Void> {
               overlapFile,
               latch,
               true,
-              tsFileManager.getNextCompactionTaskId());
+              timePartition.getTsFileManager().getNextCompactionTaskId());
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_REPAIRSCHEDULER_NEED_TO_REPAIR_BECAUSE_IT_IS_OVERLAPPED_F1AC0C78,

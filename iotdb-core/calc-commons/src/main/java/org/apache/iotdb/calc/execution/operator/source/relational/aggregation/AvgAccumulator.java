@@ -36,14 +36,13 @@ import org.apache.tsfile.utils.RamUsageEstimator;
 
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
-public class AvgAccumulator implements TableAccumulator, TypeServices.AvgState {
+public class AvgAccumulator implements TableAccumulator, TypeServices.SumState {
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(AvgAccumulator.class);
   private final TSDataType argumentDataType;
-  private final TypeServices.AvgInputStrategy inputStrategy;
+  private final TypeServices.SumInputStrategy inputStrategy;
   private long countValue;
   private double sumValue;
-  private boolean initResult = false;
 
   public AvgAccumulator(TSDataType argumentDataType) {
     this.argumentDataType = argumentDataType;
@@ -91,7 +90,6 @@ public class AvgAccumulator implements TableAccumulator, TypeServices.AvgState {
         continue;
       }
 
-      initResult = true;
       long midCountValue = BytesUtils.bytesToLong(argument.getBinary(i).getValues(), 8);
       double midSumValue = BytesUtils.bytesToDouble(argument.getBinary(i).getValues(), 8);
       countValue += midCountValue;
@@ -105,7 +103,7 @@ public class AvgAccumulator implements TableAccumulator, TypeServices.AvgState {
         columnBuilder instanceof BinaryColumnBuilder,
         CalcMessages
             .EXCEPTION_INTERMEDIATE_INPUT_AND_OUTPUT_OF_AVG_SHOULD_BE_BINARYCOLUMN_9CCDD5EB);
-    if (!initResult) {
+    if (countValue == 0) {
       columnBuilder.appendNull();
     } else {
       columnBuilder.writeBinary(new Binary(serializeState()));
@@ -114,7 +112,7 @@ public class AvgAccumulator implements TableAccumulator, TypeServices.AvgState {
 
   @Override
   public void evaluateFinal(ColumnBuilder columnBuilder) {
-    if (!initResult) {
+    if (countValue == 0) {
       columnBuilder.appendNull();
     } else {
       columnBuilder.writeDouble(sumValue / countValue);
@@ -131,21 +129,16 @@ public class AvgAccumulator implements TableAccumulator, TypeServices.AvgState {
     if (statistics == null || statistics[0] == null) {
       return;
     }
-    initResult = true;
     countValue += statistics[0].getCount();
     if (statistics[0] instanceof IntegerStatistics) {
       sumValue += statistics[0].getSumLongValue();
     } else {
       sumValue += statistics[0].getSumDoubleValue();
     }
-    if (countValue == 0) {
-      initResult = false;
-    }
   }
 
   @Override
   public void reset() {
-    this.initResult = false;
     this.countValue = 0;
     this.sumValue = 0.0;
   }
@@ -173,9 +166,8 @@ public class AvgAccumulator implements TableAccumulator, TypeServices.AvgState {
   }
 
   @Override
-  public void updateAvg(double sum, long count, boolean initialized) {
-    sumValue = sum;
+  public void updateSum(double sum, long count) {
+    sumValue = count == 0 ? 0.0 : sum;
     countValue = count;
-    initResult |= initialized;
   }
 }

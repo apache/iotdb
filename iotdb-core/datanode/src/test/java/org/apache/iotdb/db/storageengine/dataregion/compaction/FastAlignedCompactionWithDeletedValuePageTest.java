@@ -27,6 +27,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -134,7 +135,7 @@ public class FastAlignedCompactionWithDeletedValuePageTest extends AbstractCompa
                 unseqResources,
                 new FastCompactionPerformer(true),
                 0,
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     List<TsFileResource> targetResources = tsFileManager.getTsFileList(true);
@@ -163,7 +164,7 @@ public class FastAlignedCompactionWithDeletedValuePageTest extends AbstractCompa
           .getModFileForWrite()
           .write(
               new TreeDeletionEntry(
-                  new MeasurementPath(COMPACTION_TEST_SG + "." + DEVICE, measurement),
+                  new MeasurementPath(COMPACTION_TEST_DB + "." + DEVICE, measurement),
                   FIRST_PAGE_END_TIME));
     }
     resource.getModFileForWrite().close();
@@ -183,7 +184,7 @@ public class FastAlignedCompactionWithDeletedValuePageTest extends AbstractCompa
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     return targetResource;
   }
 

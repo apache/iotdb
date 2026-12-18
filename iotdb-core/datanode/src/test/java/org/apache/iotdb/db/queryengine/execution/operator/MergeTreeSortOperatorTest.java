@@ -102,20 +102,20 @@ import static org.mockito.Mockito.when;
 
 public class MergeTreeSortOperatorTest {
 
-  private static final String MERGE_SORT_OPERATOR_TEST_SG = "root.MergeTreeSortOperatorTest";
+  private static final String MERGE_SORT_OPERATOR_TEST_DB = "root.MergeTreeSortOperatorTest";
   private final List<String> deviceIds = new ArrayList<>();
   private final List<IMeasurementSchema> measurementSchemas = new ArrayList<>();
 
   private final List<TsFileResource> seqResources = new ArrayList<>();
   private final List<TsFileResource> unSeqResources = new ArrayList<>();
 
-  private static final String DEVICE0 = MERGE_SORT_OPERATOR_TEST_SG + ".device0";
+  private static final String DEVICE0 = MERGE_SORT_OPERATOR_TEST_DB + ".device0";
   private static final IDeviceID DEVICE0_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE0);
-  private static final String DEVICE1 = MERGE_SORT_OPERATOR_TEST_SG + ".device1";
+  private static final String DEVICE1 = MERGE_SORT_OPERATOR_TEST_DB + ".device1";
   private static final IDeviceID DEVICE1_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE1);
-  private static final String DEVICE2 = MERGE_SORT_OPERATOR_TEST_SG + ".device2";
+  private static final String DEVICE2 = MERGE_SORT_OPERATOR_TEST_DB + ".device2";
   private static final IDeviceID DEVICE2_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE2);
-  private static final String DEVICE3 = MERGE_SORT_OPERATOR_TEST_SG + ".device3";
+  private static final String DEVICE3 = MERGE_SORT_OPERATOR_TEST_DB + ".device3";
   private static final IDeviceID DEVICE3_ID = IDeviceID.Factory.DEFAULT_FACTORY.create(DEVICE3);
 
   private int dataNodeId;
@@ -125,7 +125,7 @@ public class MergeTreeSortOperatorTest {
     dataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
     IoTDBDescriptor.getInstance().getConfig().setDataNodeId(0);
     SeriesReaderTestUtil.setUp(
-        measurementSchemas, deviceIds, seqResources, unSeqResources, MERGE_SORT_OPERATOR_TEST_SG);
+        measurementSchemas, deviceIds, seqResources, unSeqResources, MERGE_SORT_OPERATOR_TEST_DB);
   }
 
   @After
@@ -198,23 +198,23 @@ public class MergeTreeSortOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath3 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     NonAlignedFullPath measurementPath4 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath5 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
 
     SeriesScanOperator seriesScanOperator1 =
@@ -631,31 +631,31 @@ public class MergeTreeSortOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath3 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     NonAlignedFullPath measurementPath4 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath5 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     NonAlignedFullPath measurementPath6 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath7 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
 
     SeriesScanOperator seriesScanOperator1 =
@@ -1119,31 +1119,31 @@ public class MergeTreeSortOperatorTest {
 
     NonAlignedFullPath measurementPath1 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device0"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device0"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath2 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath3 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device1"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     NonAlignedFullPath measurementPath4 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath5 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device2"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device2"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
     NonAlignedFullPath measurementPath6 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor0", TSDataType.INT32));
     NonAlignedFullPath measurementPath7 =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_SG + ".device3"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(MERGE_SORT_OPERATOR_TEST_DB + ".device3"),
             new MeasurementSchema("sensor1", TSDataType.INT32));
 
     SeriesScanOperator seriesScanOperator1 =

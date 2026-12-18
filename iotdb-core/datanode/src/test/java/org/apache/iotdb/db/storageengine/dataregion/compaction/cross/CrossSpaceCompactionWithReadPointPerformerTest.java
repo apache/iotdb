@@ -27,6 +27,7 @@ import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleContext;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
@@ -68,24 +69,24 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
   private final String oldThreadName = Thread.currentThread().getName();
   int index = 0;
 
-  static final String COMPACTION_TEST_SG = "root.compactionTest";
+  static final String COMPACTION_TEST_DB = "root.compactionTest";
   static final String[] fullPaths =
       new String[] {
-        COMPACTION_TEST_SG + ".device0.sensor0",
-        COMPACTION_TEST_SG + ".device0.sensor1",
-        COMPACTION_TEST_SG + ".device0.sensor2",
-        COMPACTION_TEST_SG + ".device0.sensor3",
-        COMPACTION_TEST_SG + ".device0.sensor4",
-        COMPACTION_TEST_SG + ".device0.sensor5",
-        COMPACTION_TEST_SG + ".device0.sensor6",
-        COMPACTION_TEST_SG + ".device0.sensor7",
-        COMPACTION_TEST_SG + ".device0.sensor8",
-        COMPACTION_TEST_SG + ".device0.sensor9",
-        COMPACTION_TEST_SG + ".device1.sensor0",
-        COMPACTION_TEST_SG + ".device1.sensor1",
-        COMPACTION_TEST_SG + ".device1.sensor2",
-        COMPACTION_TEST_SG + ".device1.sensor3",
-        COMPACTION_TEST_SG + ".device1.sensor4",
+        COMPACTION_TEST_DB + ".device0.sensor0",
+        COMPACTION_TEST_DB + ".device0.sensor1",
+        COMPACTION_TEST_DB + ".device0.sensor2",
+        COMPACTION_TEST_DB + ".device0.sensor3",
+        COMPACTION_TEST_DB + ".device0.sensor4",
+        COMPACTION_TEST_DB + ".device0.sensor5",
+        COMPACTION_TEST_DB + ".device0.sensor6",
+        COMPACTION_TEST_DB + ".device0.sensor7",
+        COMPACTION_TEST_DB + ".device0.sensor8",
+        COMPACTION_TEST_DB + ".device0.sensor9",
+        COMPACTION_TEST_DB + ".device1.sensor0",
+        COMPACTION_TEST_DB + ".device1.sensor1",
+        COMPACTION_TEST_DB + ".device1.sensor2",
+        COMPACTION_TEST_DB + ".device1.sensor3",
+        COMPACTION_TEST_DB + ".device1.sensor4",
       };
   static final CompactionTimeseriesType[] compactionTimeseriesTypes =
       new CompactionTimeseriesType[] {
@@ -154,7 +155,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource tsFileResource =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 1, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 1, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(
               fullPath, chunkPagePointsNum, 2000L, tsFileResource);
           // has mods files before compaction
@@ -193,7 +194,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(50L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource unseqFile1 =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 1, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 1, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 3000L, unseqFile1);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -228,7 +229,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(1000L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource unseqFile2 =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 2, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 2, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 1000L, unseqFile2);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -263,7 +264,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource unseqFile3 =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 3, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 3, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 1000L, unseqFile3);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -298,7 +299,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource unseqFile4 =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 4, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 4, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 3000L, unseqFile4);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -333,7 +334,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(50L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource unseqFile5 =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 5, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 5, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 0L, unseqFile5);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -368,7 +369,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(50L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource unseqFile6 =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 6, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 6, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 5000L, unseqFile6);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -426,7 +427,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
                     mergeResource.getUnseqFiles(),
                     new ReadPointCompactionPerformer(),
                     0,
-                    0);
+                    CompactionTaskSerialID.ZERO);
             compactionTask.start();
             List<TsFileResource> targetTsfileResourceList = new ArrayList<>();
             for (TsFileResource seqResource : seqResources) {
@@ -483,7 +484,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource tsFileResource =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 1, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 1, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(
               fullPath, chunkPagePointsNum, 2000L, tsFileResource);
           // has mods files before compaction
@@ -522,7 +523,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(50L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile1 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 1, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 1, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 0L, seqFile1);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -560,7 +561,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile2 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 2, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 2, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 1000L, seqFile2);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -596,7 +597,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(50L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile3 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 3, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 3, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 3500L, seqFile3);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -632,7 +633,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile4 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 4, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 4, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 3750L, seqFile4);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -668,7 +669,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile5 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 5, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 5, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 6250L, seqFile5);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -727,7 +728,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
                     mergeResource.getUnseqFiles(),
                     new ReadPointCompactionPerformer(),
                     0,
-                    0);
+                    CompactionTaskSerialID.ZERO);
             compactionTask.start();
             List<TsFileResource> targetTsfileResourceList = new ArrayList<>();
             for (TsFileResource seqResource : seqResources.subList(1, 4)) {
@@ -783,7 +784,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource tsFileResource =
-              CompactionFileGeneratorUtils.generateTsFileResource(false, 1, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(false, 1, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(
               fullPath, chunkPagePointsNum, 2000L, tsFileResource);
           // has mods files before compaction
@@ -824,7 +825,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(50L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile1 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 1, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 1, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 0L, seqFile1);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -860,7 +861,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile2 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 2, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 2, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 1000L, seqFile2);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -896,7 +897,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(50L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile3 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 3, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 3, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 3500L, seqFile3);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -932,7 +933,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile4 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 4, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 4, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 3750L, seqFile4);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -968,7 +969,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
           pagePointsNum.add(500L);
           chunkPagePointsNum.add(pagePointsNum);
           TsFileResource seqFile5 =
-              CompactionFileGeneratorUtils.generateTsFileResource(true, 5, COMPACTION_TEST_SG);
+              CompactionFileGeneratorUtils.generateTsFileResource(true, 5, COMPACTION_TEST_DB);
           CompactionFileGeneratorUtils.writeTsFile(fullPath, chunkPagePointsNum, 6250L, seqFile5);
           // has mods files before compaction
           if (compactionBeforeHasMod) {
@@ -1027,7 +1028,7 @@ public class CrossSpaceCompactionWithReadPointPerformerTest {
                     mergeResource.getUnseqFiles(),
                     new ReadPointCompactionPerformer(),
                     0,
-                    0);
+                    CompactionTaskSerialID.ZERO);
             compactionTask.start();
             List<TsFileResource> targetTsfileResourceList = new ArrayList<>();
             for (TsFileResource seqResource : seqResources.subList(1, 4)) {

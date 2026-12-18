@@ -19,12 +19,16 @@
 
 package org.apache.iotdb.rpc;
 
+import org.apache.thrift.transport.TNonblockingSSLSocket;
 import org.apache.thrift.transport.TNonblockingSocket;
 import org.apache.thrift.transport.TNonblockingTransport;
 import org.apache.thrift.transport.TTransportException;
 
+import javax.net.ssl.SSLContext;
+
 import java.io.IOException;
 import java.nio.channels.SocketChannel;
+import java.security.GeneralSecurityException;
 
 /**
  * TNonblockingSocket's constructor declares a TTransportException for compatibility, but this code
@@ -67,7 +71,53 @@ public class TNonblockingTransportWrapper {
       String keyStorePwd,
       String trustStorePath,
       String trustStorePwd) {
-    throw new UnsupportedOperationException();
+    return wrap(
+        host,
+        port,
+        timeout,
+        keyStorePath,
+        keyStorePwd,
+        trustStorePath,
+        trustStorePwd,
+        RpcSslUtils.getProtocol());
+  }
+
+  public static TNonblockingTransport wrap(
+      String host,
+      int port,
+      int timeout,
+      String keyStorePath,
+      String keyStorePwd,
+      String trustStorePath,
+      String trustStorePwd,
+      String sslProtocol) {
+    try {
+      return wrap(
+          host,
+          port,
+          timeout,
+          RpcSslUtils.createSSLContext(
+              keyStorePath, keyStorePwd, trustStorePath, trustStorePwd, sslProtocol));
+    } catch (GeneralSecurityException | IOException e) {
+      throw new IllegalStateException(e);
+    }
+  }
+
+  public static TNonblockingTransport wrap(
+      String host, int port, int timeout, SSLContext sslContext) throws IOException {
+    try {
+      return new IoTDBNonblockingSSLSocket(host, port, timeout, sslContext);
+    } catch (TTransportException e) {
+      throw new IOException(e);
+    }
+  }
+
+  private static final class IoTDBNonblockingSSLSocket extends TNonblockingSSLSocket {
+
+    private IoTDBNonblockingSSLSocket(String host, int port, int timeout, SSLContext sslContext)
+        throws IOException, TTransportException {
+      super(host, port, timeout, sslContext);
+    }
   }
 
   private TNonblockingTransportWrapper() {}

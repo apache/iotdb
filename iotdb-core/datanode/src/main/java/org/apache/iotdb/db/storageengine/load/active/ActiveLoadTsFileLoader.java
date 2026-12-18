@@ -87,7 +87,7 @@ public class ActiveLoadTsFileLoader {
   private final SessionManager SESSION_MANAGER = SessionManager.getInstance();
 
   private static final int MAX_PENDING_SIZE = 1000;
-  private static final Object FAILURE_DIRECTORY_LOCK = ActiveLoadTsFileLoader.class;
+  private static final Object FAILURE_DIRECTORY_LOCK = new Object();
   private final ActiveLoadPendingQueue pendingQueue = new ActiveLoadPendingQueue();
 
   private final AtomicReference<WrappedThreadPoolExecutor> activeLoadExecutor =
@@ -455,13 +455,6 @@ public class ActiveLoadTsFileLoader {
 
   private synchronized void removeFileAndResourceAndModsToFailDir(
       final ActiveLoadPendingQueue.ActiveLoadEntry entry) {
-    synchronized (FAILURE_DIRECTORY_LOCK) {
-      removeFileAndResourceAndModsToFailDirUnderLock(entry);
-    }
-  }
-
-  private void removeFileAndResourceAndModsToFailDirUnderLock(
-      final ActiveLoadPendingQueue.ActiveLoadEntry entry) {
     final String filePath = entry.getFile();
     final File tsFile = new File(filePath);
     final List<File> sourceFiles =
@@ -497,13 +490,16 @@ public class ActiveLoadTsFileLoader {
       }
       writeFailureInfo(new File(stagingDirectory, failureInfoFileName), entry, true);
 
-      try {
-        Files.move(
-            stagingDirectory.toPath(), targetDirectory.toPath(), StandardCopyOption.ATOMIC_MOVE);
-      } catch (final AtomicMoveNotSupportedException e) {
-        Files.move(stagingDirectory.toPath(), targetDirectory.toPath());
+      synchronized (FAILURE_DIRECTORY_LOCK) {
+        moveStagingDirectory(stagingDirectory.toPath(), targetDirectory.toPath());
+        stagingDirectory = null;
+
+        if (!enforceFailureDirectoryMaxSize(
+            failDirectory, targetDirectory, this::invalidateFailedFileIndexForGroup)) {
+          return;
+        }
+        deletePublishedSourceFiles(filePath, tsFile, sourceFiles, targetDirectory);
       }
-      stagingDirectory = null;
     } catch (final IOException e) {
       if (targetDirectory.exists()) {
         try {
@@ -522,12 +518,25 @@ public class ActiveLoadTsFileLoader {
       LOGGER.warn(StorageEngineMessages.ERROR_MOVING_FILE_TO_FAIL_DIR, filePath, e);
       return;
     }
+  }
 
-    if (!enforceFailureDirectoryMaxSize(
-        failDirectory, targetDirectory, this::invalidateFailedFileIndexForGroup)) {
-      return;
+  public boolean publishStagedFailureGroup(
+      final File stagingDirectory, final File failDirectory, final File targetDirectory)
+      throws IOException {
+    synchronized (FAILURE_DIRECTORY_LOCK) {
+      moveStagingDirectory(stagingDirectory.toPath(), targetDirectory.toPath());
+      return enforceFailureDirectoryMaxSize(
+          failDirectory, targetDirectory, this::invalidateFailedFileIndexForGroup);
     }
-    deletePublishedSourceFiles(filePath, tsFile, sourceFiles, targetDirectory);
+  }
+
+  private static void moveStagingDirectory(final Path stagingDirectory, final Path targetDirectory)
+      throws IOException {
+    try {
+      Files.move(stagingDirectory, targetDirectory, StandardCopyOption.ATOMIC_MOVE);
+    } catch (final AtomicMoveNotSupportedException e) {
+      Files.move(stagingDirectory, targetDirectory);
+    }
   }
 
   public static boolean enforceFailureDirectoryMaxSize(
@@ -555,54 +564,56 @@ public class ActiveLoadTsFileLoader {
     }
   }
 
-  private static synchronized boolean enforceFailureDirectoryMaxSize(
+  private static boolean enforceFailureDirectoryMaxSize(
       final File failDirectory, final File newestGroup, final Consumer<File> deletedGroupConsumer) {
-    final long maxSize = IOTDB_CONFIG.getLoadActiveListeningFailDirMaxSizeInBytes();
-    if (maxSize <= 0) {
-      return true;
-    }
-    if (!failDirectory.isDirectory()) {
-      return false;
-    }
-
-    final File[] directories =
-        failDirectory.listFiles(
-            file ->
-                file.isDirectory()
-                    && (file.getName().startsWith("active-load-")
-                        || file.getName().startsWith("pipe-structure-")));
-    if (directories == null) {
-      return false;
-    }
-    if (directories.length <= 1) {
-      return newestGroup == null || newestGroup.isDirectory();
-    }
-
-    final List<File> groups = new ArrayList<>(List.of(directories));
-    groups.sort(Comparator.comparingLong(File::lastModified));
-    final File groupToKeep = newestGroup == null ? groups.get(groups.size() - 1) : newestGroup;
-    long totalSize = 0;
-    try {
-      for (final File group : groups) {
-        totalSize = Math.addExact(totalSize, getDirectorySize(group));
+    synchronized (FAILURE_DIRECTORY_LOCK) {
+      final long maxSize = IOTDB_CONFIG.getLoadActiveListeningFailDirMaxSizeInBytes();
+      if (maxSize <= 0) {
+        return true;
       }
-      for (final File group : groups) {
-        if (totalSize <= maxSize) {
-          break;
-        }
-        if (group.equals(groupToKeep)) {
-          continue;
-        }
-        totalSize -= getDirectorySize(group);
-        FileUtils.deleteDirectory(group);
-        deletedGroupConsumer.accept(group);
+      if (!failDirectory.isDirectory()) {
+        return false;
       }
-      return totalSize <= maxSize
-          || (groupToKeep.isDirectory()
-              && groups.stream().allMatch(group -> group.equals(groupToKeep) || !group.exists()));
-    } catch (final IOException | ArithmeticException e) {
-      LOGGER.warn(StorageEngineMessages.ERROR_MOVING_FILE_TO_FAIL_DIR, failDirectory, e);
-      return false;
+
+      final File[] directories =
+          failDirectory.listFiles(
+              file ->
+                  file.isDirectory()
+                      && (file.getName().startsWith("active-load-")
+                          || file.getName().startsWith("pipe-structure-")));
+      if (directories == null) {
+        return false;
+      }
+      if (directories.length <= 1) {
+        return newestGroup == null || newestGroup.isDirectory();
+      }
+
+      final List<File> groups = new ArrayList<>(List.of(directories));
+      groups.sort(Comparator.comparingLong(File::lastModified));
+      final File groupToKeep = newestGroup == null ? groups.get(groups.size() - 1) : newestGroup;
+      long totalSize = 0;
+      try {
+        for (final File group : groups) {
+          totalSize = Math.addExact(totalSize, getDirectorySize(group));
+        }
+        for (final File group : groups) {
+          if (totalSize <= maxSize) {
+            break;
+          }
+          if (group.equals(groupToKeep)) {
+            continue;
+          }
+          totalSize -= getDirectorySize(group);
+          FileUtils.deleteDirectory(group);
+          deletedGroupConsumer.accept(group);
+        }
+        return totalSize <= maxSize
+            || (groupToKeep.isDirectory()
+                && groups.stream().allMatch(group -> group.equals(groupToKeep) || !group.exists()));
+      } catch (final IOException | ArithmeticException e) {
+        LOGGER.warn(StorageEngineMessages.ERROR_MOVING_FILE_TO_FAIL_DIR, failDirectory, e);
+        return false;
+      }
     }
   }
 

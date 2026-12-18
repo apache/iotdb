@@ -21,15 +21,29 @@ package org.apache.iotdb.db.queryengine.plan;
 
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.protocol.session.ClientSession;
+import org.apache.iotdb.db.protocol.session.IClientSession;
+import org.apache.iotdb.db.protocol.session.PreparedStatementInfo;
+import org.apache.iotdb.db.protocol.thrift.impl.DataNodeInternalRPCServiceImpl;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.analyze.IAnalysis;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
+import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.config.session.PreparedStatementHelper;
 import org.apache.iotdb.db.queryengine.plan.planner.IPlanner;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.WrappedInsertStatement;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
+import org.apache.iotdb.mpp.rpc.thrift.TKillQueryInstanceReq;
+import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.read.common.block.TsBlock;
@@ -56,6 +70,8 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class CoordinatorTest {
@@ -92,6 +108,169 @@ public class CoordinatorTest {
   public void releaseExecutedQueries() {
     // a query that had to be left alone is still registered
     executedQueryIds.forEach(Coordinator.getInstance()::cleanupQueryExecution);
+  }
+
+  @Test
+  public void testKillAllExcludesConfigurationAndCancelsDiscovery() throws Throwable {
+    Coordinator coordinator = Coordinator.getInstance();
+    DataNodeInternalRPCServiceImpl service = mock(DataNodeInternalRPCServiceImpl.class);
+    when(service.killQueryInstance(any(TKillQueryInstanceReq.class))).thenCallRealMethod();
+    IQueryExecution config = mock(IQueryExecution.class);
+    IQueryExecution discovery = mock(IQueryExecution.class);
+    when(discovery.isQuery()).thenReturn(true);
+    when(config.getStatus())
+        .thenReturn(new ExecutionResult(null, RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)));
+    long id = NEXT_QUERY_ID.getAndIncrement();
+    executedQueryIds.add(id);
+    execute(
+        id,
+        "PIVOT t ON k USING SUM(v)",
+        false,
+        (context, start) -> {
+          String globalId = context.getQueryId().getId();
+          when(discovery.getQueryId()).thenReturn(globalId);
+          assertNull(coordinator.getPivotDiscoveryContext(globalId));
+          coordinator.registerPivotDiscovery(context);
+          assertSame(context, coordinator.getPivotDiscoveryContext(globalId));
+          try {
+            execute(
+                QUERY_ID,
+                "KILL ALL QUERIES",
+                false,
+                (other, ignored) -> {
+                  other.setQueryType(QueryType.OTHER);
+                  assertNull(coordinator.getPivotDiscoveryContext(other.getQueryId().getId()));
+                  assertEquals(
+                      TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+                      service.killQueryInstance(new TKillQueryInstanceReq()).getCode());
+                  return config;
+                });
+          } catch (Throwable failure) {
+            throw new AssertionError(failure);
+          }
+          return discovery;
+        });
+    verify(config, never()).cancel();
+    verify(discovery).cancel();
+    assertSame(discovery, coordinator.getQueryExecution(id));
+    assertEquals(0, coordinator.getPivotDiscoveryContexts().size());
+  }
+
+  @Test
+  public void testKillAllCancelsPublishedDiscoveryChildOnce() throws Throwable {
+    long parentId = NEXT_QUERY_ID.getAndIncrement();
+    executedQueryIds.add(parentId);
+    IQueryExecution parentExecution = mock(IQueryExecution.class);
+    when(parentExecution.isQuery()).thenReturn(true);
+    execute(
+        parentId,
+        "PIVOT t ON k USING SUM(v)",
+        false,
+        (parent, start) -> {
+          Coordinator.getInstance().registerPivotDiscovery(parent);
+          when(parentExecution.getQueryId()).thenReturn(parent.getQueryId().getId());
+          assertChildCancelledOnce(parent);
+          return parentExecution;
+        });
+    verify(parentExecution).cancel();
+  }
+
+  @Test
+  public void testKillAllCancelsExecutionOnceDuringDiscoveryHandoff() throws Throwable {
+    long id = NEXT_QUERY_ID.getAndIncrement();
+    executedQueryIds.add(id);
+    IQueryExecution execution = mock(IQueryExecution.class);
+    execute(
+        id,
+        "PIVOT t ON k USING SUM(v)",
+        false,
+        (parent, start) -> {
+          Coordinator coordinator = Coordinator.getInstance();
+          coordinator.registerPivotDiscovery(parent);
+          when(execution.getQueryId()).thenReturn(parent.getQueryId().getId());
+          // At this point in Coordinator.execution the context will have its execution set.
+          // Simulate the overlap between publishing it and retiring the discovery handle.
+          when(execution.isQuery())
+              .thenAnswer(
+                  invocation -> {
+                    coordinator.registerQueryExecution(id, execution);
+                    killAll();
+                    return true;
+                  })
+              .thenReturn(true);
+          return execution;
+        });
+    verify(execution).cancel();
+  }
+
+  @Test
+  public void testKillAllCancelsPublishedDiscoveryChildOnceDuringRetry() throws Throwable {
+    QueryExecution execution = executeQuery(QUERY_TIMEOUT_IN_MS);
+    MPPQueryContext parent = execution.getContext();
+    parent.prepareForRetry();
+    assertChildCancelledOnce(parent);
+    assertEquals(TSStatusCode.QUERY_WAS_KILLED.getStatusCode(), statusCodeOf(execution));
+  }
+
+  private void assertChildCancelledOnce(MPPQueryContext parent) {
+    MPPQueryContext child = newTableQueryContext("SELECT k, v FROM t");
+    child.setParentQueryContext(parent);
+    IQueryExecution discovery = mock(IQueryExecution.class);
+    when(discovery.isQuery()).thenReturn(true);
+    when(discovery.getQueryId()).thenReturn(child.getQueryId().getId());
+    child.setQueryExecution(discovery);
+    executedQueryIds.add(child.getLocalQueryId());
+    Coordinator.getInstance().registerQueryExecution(child.getLocalQueryId(), discovery);
+    killAll();
+    verify(discovery).cancel();
+  }
+
+  private static void killAll() {
+    DataNodeInternalRPCServiceImpl service = mock(DataNodeInternalRPCServiceImpl.class);
+    when(service.killQueryInstance(any(TKillQueryInstanceReq.class))).thenCallRealMethod();
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        service.killQueryInstance(new TKillQueryInstanceReq()).getCode());
+  }
+
+  @Test
+  public void testKillPublishedQueryDuringDiscoveryRetry() throws Throwable {
+    QueryExecution execution = executeQuery(QUERY_TIMEOUT_IN_MS);
+    MPPQueryContext parent = execution.getContext();
+    parent.prepareForRetry();
+    Coordinator coordinator = Coordinator.getInstance();
+    coordinator.registerPivotDiscovery(parent);
+    assertNull(coordinator.getPivotDiscoveryContext(execution.getQueryId()));
+    MPPQueryContext child = new MPPQueryContext(new QueryId("retry_discovery"));
+    child.setParentQueryContext(parent);
+    IQueryExecution discovery = mock(IQueryExecution.class);
+    child.setQueryExecution(discovery);
+    DataNodeInternalRPCServiceImpl service = mock(DataNodeInternalRPCServiceImpl.class);
+    when(service.killQueryInstance(any(TKillQueryInstanceReq.class))).thenCallRealMethod();
+    TKillQueryInstanceReq request = new TKillQueryInstanceReq().setQueryId(execution.getQueryId());
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(), service.killQueryInstance(request).getCode());
+    verify(discovery).cancel();
+    assertEquals(TSStatusCode.QUERY_WAS_KILLED.getStatusCode(), statusCodeOf(execution));
+  }
+
+  @Test
+  public void testFailedDiscoveryRemovesCancellationHandle() {
+    Coordinator coordinator = Coordinator.getInstance();
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            execute(
+                QUERY_ID,
+                "PIVOT t ON k USING SUM(v)",
+                false,
+                (context, start) -> {
+                  coordinator.registerPivotDiscovery(context);
+                  assertSame(
+                      context, coordinator.getPivotDiscoveryContext(context.getQueryId().getId()));
+                  throw new IllegalStateException("discovery failed");
+                }));
+    assertEquals(0, coordinator.getPivotDiscoveryContexts().size());
   }
 
   @Test
@@ -223,6 +402,181 @@ public class CoordinatorTest {
     assertNull(Coordinator.getInstance().getQueryExecution(queryIdOf(idle)));
   }
 
+  @Test
+  public void testCreateQueryExecutionForTableModelValidatesExecuteStatement() throws Throwable {
+    SqlParser sqlParser = new SqlParser();
+    ClientSession clientSession = new ClientSession(null);
+    clientSession.setZoneId(ZoneId.systemDefault());
+    clientSession.setDatabaseName("testdb");
+
+    Statement query = sqlParser.createStatement("SELECT ?", ZoneId.systemDefault(), clientSession);
+    PreparedStatementHelper.register(clientSession, "q_exec", query);
+    IQueryExecution execution = null;
+    try {
+      Statement executeStmt =
+          sqlParser.createStatement(
+              "EXECUTE q_exec USING 1", ZoneId.systemDefault(), clientSession);
+      execution =
+          createTableQueryExecution(
+              executeStmt,
+              sqlParser,
+              clientSession,
+              newTableQueryContext("EXECUTE q_exec USING 1"),
+              mock(Metadata.class));
+      assertNotNull(execution);
+
+      Statement flushStmt =
+          sqlParser.createStatement("FLUSH", ZoneId.systemDefault(), clientSession);
+      clientSession.addPreparedStatement(
+          "bad_exec", new PreparedStatementInfo("bad_exec", flushStmt, 0L));
+      Statement badExecuteStmt =
+          sqlParser.createStatement("EXECUTE bad_exec", ZoneId.systemDefault(), clientSession);
+      SemanticException ex =
+          assertThrows(
+              SemanticException.class,
+              () ->
+                  createTableQueryExecution(
+                      badExecuteStmt,
+                      sqlParser,
+                      clientSession,
+                      newTableQueryContext("EXECUTE bad_exec"),
+                      mock(Metadata.class)));
+      assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), ex.getErrorCode());
+      assertEquals(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1,
+          ex.getMessage());
+    } finally {
+      if (execution != null) {
+        execution.stopAndCleanup(null);
+      }
+      clientSession.removePreparedStatement("bad_exec");
+      if (clientSession.getPreparedStatement("q_exec") != null) {
+        PreparedStatementHelper.unregister(clientSession, "q_exec");
+      }
+    }
+  }
+
+  @Test
+  public void testCreateQueryExecutionForTableModelValidatesExecuteImmediateStatement()
+      throws Throwable {
+    SqlParser sqlParser = new SqlParser();
+    ClientSession clientSession = new ClientSession(null);
+    clientSession.setZoneId(ZoneId.systemDefault());
+
+    IQueryExecution execution = null;
+    try {
+      Statement validImmediate =
+          sqlParser.createStatement(
+              "EXECUTE IMMEDIATE 'SELECT ?' USING 1", ZoneId.systemDefault(), clientSession);
+      execution =
+          createTableQueryExecution(
+              validImmediate,
+              sqlParser,
+              clientSession,
+              newTableQueryContext("EXECUTE IMMEDIATE 'SELECT ?' USING 1"),
+              mock(Metadata.class));
+      assertNotNull(execution);
+
+      for (String sql :
+          new String[] {
+            "EXECUTE IMMEDIATE 'FLUSH'",
+            "EXECUTE IMMEDIATE 'INSERT INTO t (time, s) VALUES (1, 1)'",
+            "EXECUTE IMMEDIATE 'CREATE TABLE t (s INT32 FIELD)'"
+          }) {
+        Statement immediateStmt =
+            sqlParser.createStatement(sql, ZoneId.systemDefault(), clientSession);
+        SemanticException ex =
+            assertThrows(
+                sql,
+                SemanticException.class,
+                () ->
+                    createTableQueryExecution(
+                        immediateStmt,
+                        sqlParser,
+                        clientSession,
+                        newTableQueryContext(sql),
+                        mock(Metadata.class)));
+        assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), ex.getErrorCode());
+        assertEquals(
+            DataNodeQueryMessages
+                .EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313,
+            ex.getMessage());
+      }
+    } finally {
+      if (execution != null) {
+        execution.stopAndCleanup(null);
+      }
+    }
+  }
+
+  @Test
+  public void testCreateQueryExecutionForTableModelSetsContextOnWrappedInsertStatement() {
+    SqlParser sqlParser = new SqlParser();
+    ClientSession clientSession = new ClientSession(null);
+    clientSession.setZoneId(ZoneId.systemDefault());
+    clientSession.setDatabaseName("testdb");
+
+    WrappedInsertStatement insert =
+        (WrappedInsertStatement)
+            sqlParser.createStatement(
+                "INSERT INTO missing_table (time, s) VALUES (1, 1)",
+                ZoneId.systemDefault(),
+                clientSession);
+    MPPQueryContext queryContext =
+        newTableQueryContext("INSERT INTO missing_table (time, s) VALUES (1, 1)");
+    assertThrows(
+        SemanticException.class,
+        () ->
+            createTableQueryExecution(
+                insert, sqlParser, clientSession, queryContext, mock(Metadata.class)));
+    assertSame(queryContext, insert.getContext());
+  }
+
+  private static MPPQueryContext newTableQueryContext(String sql) {
+    long queryId = NEXT_QUERY_ID.getAndIncrement();
+    return new MPPQueryContext(
+        sql,
+        new QueryId("table_test_" + queryId),
+        queryId,
+        new SessionInfo(0, "root", ZoneId.systemDefault(), "testdb", SqlDialect.TABLE),
+        null,
+        null);
+  }
+
+  private static IQueryExecution createTableQueryExecution(
+      Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      MPPQueryContext queryContext,
+      Metadata metadata)
+      throws Throwable {
+    Method method =
+        Coordinator.class.getDeclaredMethod(
+            "createQueryExecutionForTableModel",
+            Statement.class,
+            SqlParser.class,
+            IClientSession.class,
+            MPPQueryContext.class,
+            Metadata.class,
+            long.class,
+            long.class);
+    method.setAccessible(true);
+    try {
+      return (IQueryExecution)
+          method.invoke(
+              Coordinator.getInstance(),
+              statement,
+              sqlParser,
+              clientSession,
+              queryContext,
+              metadata,
+              QUERY_TIMEOUT_IN_MS,
+              System.currentTimeMillis());
+    } catch (InvocationTargetException e) {
+      throw e.getCause();
+    }
+  }
+
   /**
    * Executes a query the way a client RPC does. When this method returns the query is RUNNING and
    * registered in the coordinator, and the RPC that created it is still in progress. The result of
@@ -273,6 +627,44 @@ public class CoordinatorTest {
     assertSame(execution, Coordinator.getInstance().getQueryExecution(queryIdOf(execution)));
     // still running, so its result can still be fetched
     assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), statusCodeOf(execution));
+  }
+
+  @Test
+  public void testBeforeDispatchCallbackIsForwardedToExecution() throws Throwable {
+    IQueryExecution execution = mock(IQueryExecution.class);
+    when(execution.getStatus())
+        .thenReturn(new ExecutionResult(null, RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)));
+    Runnable beforeDispatch = mock(Runnable.class);
+    Method method =
+        Coordinator.class.getDeclaredMethod(
+            "execution",
+            long.class,
+            SessionInfo.class,
+            String.class,
+            boolean.class,
+            boolean.class,
+            boolean.class,
+            MPPQueryContext.class,
+            Runnable.class,
+            BiFunction.class);
+    method.setAccessible(true);
+    try {
+      method.invoke(
+          Coordinator.getInstance(),
+          NEXT_QUERY_ID.getAndIncrement(),
+          new SessionInfo(0, "test", ZoneId.systemDefault()),
+          "SELECT 1",
+          false,
+          false,
+          false,
+          null,
+          beforeDispatch,
+          (BiFunction<MPPQueryContext, Long, IQueryExecution>) (context, startTime) -> execution);
+    } catch (InvocationTargetException e) {
+      throw e.getCause();
+    }
+
+    verify(execution).startWithPreDispatch(beforeDispatch);
   }
 
   private static void executeReadOnlyInternalQuery(

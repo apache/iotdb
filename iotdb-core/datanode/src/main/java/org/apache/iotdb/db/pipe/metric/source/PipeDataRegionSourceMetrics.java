@@ -46,7 +46,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   @SuppressWarnings("java:S3077")
   private volatile AbstractMetricService metricService;
 
-  private final Map<String, IoTDBDataRegionSource> extractorMap = new ConcurrentHashMap<>();
+  private final Map<String, IoTDBDataRegionSource> sourceMap = new ConcurrentHashMap<>();
 
   private final Map<String, Rate> tabletRateMap = new ConcurrentHashMap<>();
 
@@ -57,7 +57,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   private final Map<String, Gauge> recentProcessedTsFileEpochStateMap = new ConcurrentHashMap<>();
 
   public Map<String, IoTDBDataRegionSource> getExtractorMap() {
-    return extractorMap;
+    return sourceMap;
   }
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
@@ -65,7 +65,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   @Override
   public synchronized void bindTo(final AbstractMetricService metricService) {
     this.metricService = metricService;
-    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(extractorMap.keySet());
+    final ImmutableSet<String> taskIDs = ImmutableSet.copyOf(sourceMap.keySet());
     for (final String taskID : taskIDs) {
       createMetrics(taskID);
     }
@@ -78,7 +78,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   }
 
   private void createAutoGauge(final String taskID) {
-    final IoTDBDataRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBDataRegionSource extractor = sourceMap.get(taskID);
     // Pending event count
     metricService.createAutoGauge(
         Metric.UNPROCESSED_HISTORICAL_TSFILE_COUNT.toString(),
@@ -127,7 +127,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   }
 
   private void createRate(final String taskID) {
-    final IoTDBDataRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBDataRegionSource extractor = sourceMap.get(taskID);
     // Supply event rate
     tabletRateMap.put(
         taskID,
@@ -165,7 +165,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   }
 
   private void createGauge(final String taskID) {
-    final IoTDBDataRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBDataRegionSource extractor = sourceMap.get(taskID);
     // Tsfile epoch state
     recentProcessedTsFileEpochStateMap.put(
         taskID,
@@ -185,7 +185,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
     // Keep the extractors registered: they register only once, so a metric service restart
     // must be able to bind them again.
     // Synchronized with the (de)registrations, which may remove a registration being unbound.
-    ImmutableSet.copyOf(extractorMap.keySet()).forEach(this::removeMetrics);
+    ImmutableSet.copyOf(sourceMap.keySet()).forEach(this::removeMetrics);
   }
 
   private void removeMetrics(final String taskID) {
@@ -195,7 +195,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   }
 
   private void removeAutoGauge(final String taskID) {
-    final IoTDBDataRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBDataRegionSource extractor = sourceMap.get(taskID);
     // pending event count
     metricService.remove(
         MetricType.AUTO_GAUGE,
@@ -236,7 +236,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   }
 
   private void removeRate(final String taskID) {
-    final IoTDBDataRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBDataRegionSource extractor = sourceMap.get(taskID);
     // supply event rate
     metricService.remove(
         MetricType.RATE,
@@ -271,7 +271,7 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
   }
 
   private void removeGauge(final String taskID) {
-    final IoTDBDataRegionSource extractor = extractorMap.get(taskID);
+    final IoTDBDataRegionSource extractor = sourceMap.get(taskID);
     // Tsfile epoch state
     metricService.remove(
         MetricType.GAUGE,
@@ -289,21 +289,21 @@ public class PipeDataRegionSourceMetrics implements IMetricSet {
 
   public synchronized void register(final IoTDBDataRegionSource extractor) {
     final String taskID = extractor.getTaskID();
-    extractorMap.putIfAbsent(taskID, extractor);
+    sourceMap.putIfAbsent(taskID, extractor);
     if (Objects.nonNull(metricService)) {
       createMetrics(taskID);
     }
   }
 
   public synchronized void deregister(final String taskID) {
-    if (!extractorMap.containsKey(taskID)) {
+    if (!sourceMap.containsKey(taskID)) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_DEREGISTER_PIPE_DATA_REGION_EXTRACTOR, taskID);
       return;
     }
     if (Objects.nonNull(metricService)) {
       removeMetrics(taskID);
     }
-    extractorMap.remove(taskID);
+    sourceMap.remove(taskID);
   }
 
   public void markTabletEvent(final String taskID) {

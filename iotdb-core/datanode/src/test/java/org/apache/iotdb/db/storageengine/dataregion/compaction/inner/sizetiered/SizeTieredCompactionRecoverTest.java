@@ -96,7 +96,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
   @Test
   public void testCompactionRecoverWithUncompletedTargetFileAndLog() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     IFullPath path =
@@ -159,7 +159,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetTsFileResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     BufferedReader logReader = new BufferedReader(new FileReader(compactionLogFile));
     List<String> logs = new ArrayList<>();
     String line;
@@ -171,7 +171,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
         new BufferedWriter(
             new FileWriter(
                 SystemFileFactory.INSTANCE.getFile(
-                    tempSGDir.getPath(), COMPACTION_TEST_SG + INNER_COMPACTION_LOG_NAME_SUFFIX),
+                    tempSGDir.getPath(), COMPACTION_TEST_DB + INNER_COMPACTION_LOG_NAME_SUFFIX),
                 false));
     for (int i = 0; i < logs.size() - 1; i++) {
       logStream.write(logs.get(i));
@@ -185,7 +185,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     out.truncate(((long) (targetTsFileResource.getTsFileSize() * 0.9)));
     out.close();
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
     path =
         SchemaTestUtils.getNonAlignedFullPath(
@@ -216,7 +216,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
   @Test
   public void testRecoverWithAllSourceFilesExisted() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     IFullPath path =
@@ -276,7 +276,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     compactionLogger.close();
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
     // all source file should still exist
     Assert.assertTrue(seqResources.get(0).getTsFile().exists());
@@ -324,7 +324,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
   @Test
   public void testRecoverWithAllSourceFilesExistedAndTargetFileNotExist() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     IFullPath path =
@@ -386,7 +386,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     // target file may not exist
     targetTsFileResource.remove();
     compactionLogger.close();
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
     // all source file should still exist
     Assert.assertTrue(seqResources.get(0).getTsFile().exists());
@@ -434,7 +434,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
   @Test
   public void testRecoverWithoutAllSourceFilesExisted() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     IFullPath path =
@@ -484,11 +484,11 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetTsFileResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     // delete one source file
     seqResources.get(0).remove();
     compactionLogger.close();
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
     // all source files should be deleted
     Assert.assertFalse(seqResources.get(0).getTsFile().exists());
@@ -558,7 +558,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
@@ -570,7 +570,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.combineModsInInnerCompaction(seqResources, targetResource);
     compactionLogger.close();
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile, true).doCompaction();
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile, true).doCompaction();
     // all source file should exist
     for (int i = 0; i < seqResources.size(); i++) {
       Assert.assertTrue(seqResources.get(i).getTsFile().exists());
@@ -641,7 +641,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     }
     compactionLogger.close();
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile, true).doCompaction();
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile, true).doCompaction();
     // all source file should exist
     for (int i = 0; i < seqResources.size(); i++) {
       Assert.assertTrue(seqResources.get(i).getTsFile().exists());
@@ -706,7 +706,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     for (int i = 0; i < seqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
@@ -719,7 +719,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     seqResources.get(0).remove();
     compactionLogger.close();
 
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, logFile, true).doCompaction();
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, logFile, true).doCompaction();
     // all source files should not exist
     for (int i = 0; i < seqResources.size(); i++) {
       Assert.assertFalse(seqResources.get(i).getTsFile().exists());
@@ -759,7 +759,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
   @Test
   public void testRecoverCompleteTargetFileAndCompactionLog() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     IFullPath path =
@@ -822,9 +822,9 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetTsFileResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     tsFileManager.add(targetTsFileResource, true);
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
     path =
         SchemaTestUtils.getNonAlignedFullPath(
@@ -857,7 +857,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
   @Test
   public void testCompactionRecoverWithCompletedTargetFileAndLog() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     IFullPath path =
@@ -910,14 +910,14 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetTsFileResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     compactionLogger.close();
     for (TsFileResource resource : new ArrayList<>(seqResources.subList(0, 3))) {
       deleteFileIfExists(resource.getTsFile());
       tsFileManager.remove(resource, true);
     }
     tsFileManager.add(targetTsFileResource, true);
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
     path =
         SchemaTestUtils.getNonAlignedFullPath(
@@ -949,7 +949,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
   @Test
   public void testCompactionRecoverWithCompletedTargetFile() throws Exception {
     TsFileManager tsFileManager =
-        new TsFileManager(COMPACTION_TEST_SG, "0", tempSGDir.getAbsolutePath());
+        new TsFileManager(COMPACTION_TEST_DB, "0", tempSGDir.getAbsolutePath());
     tsFileManager.addAll(seqResources, true);
     tsFileManager.addAll(unseqResources, false);
     IFullPath path =
@@ -1003,14 +1003,14 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetTsFileResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     deleteFileIfExists(compactionLogFile);
     for (TsFileResource resource : new ArrayList<>(seqResources.subList(0, 3))) {
       tsFileManager.remove(resource, true);
       deleteFileIfExists(resource.getTsFile());
     }
     tsFileManager.add(targetTsFileResource, true);
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
     path =
         SchemaTestUtils.getNonAlignedFullPath(
@@ -1049,7 +1049,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
         new CompactionLogger(
             new File(
                 tempSGDir.getPath(),
-                COMPACTION_TEST_SG + COMPACTION_TEST_SG + INNER_COMPACTION_LOG_NAME_SUFFIX));
+                COMPACTION_TEST_DB + COMPACTION_TEST_DB + INNER_COMPACTION_LOG_NAME_SUFFIX));
     List<TsFileResource> tmpSeqResources = new ArrayList<>();
     tmpSeqResources.add(seqResources.get(0));
     tmpSeqResources.add(seqResources.get(1));
@@ -1090,7 +1090,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     tsFileManager.addAll(unseqResources, false);
     CompactionLogger sizeTieredCompactionLogger =
         new CompactionLogger(
-            new File(tempSGDir.getPath(), COMPACTION_TEST_SG + INNER_COMPACTION_LOG_NAME_SUFFIX));
+            new File(tempSGDir.getPath(), COMPACTION_TEST_DB + INNER_COMPACTION_LOG_NAME_SUFFIX));
     List<TsFileResource> tmpSeqResources = new ArrayList<>();
     tmpSeqResources.add(seqResources.get(0));
     tmpSeqResources.add(seqResources.get(1));
@@ -1130,7 +1130,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     tsFileManager.addAll(unseqResources, false);
     CompactionLogger sizeTieredCompactionLogger =
         new CompactionLogger(
-            new File(tempSGDir.getPath(), COMPACTION_TEST_SG + INNER_COMPACTION_LOG_NAME_SUFFIX));
+            new File(tempSGDir.getPath(), COMPACTION_TEST_DB + INNER_COMPACTION_LOG_NAME_SUFFIX));
     List<TsFileResource> tmpSeqResources = new ArrayList<>();
     tmpSeqResources.add(seqResources.get(0));
     tmpSeqResources.add(seqResources.get(1));
@@ -1205,7 +1205,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
       for (int measurement = 0; measurement < measurementNum; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "device"
                 + device
@@ -1240,14 +1240,14 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInInnerCompaction(seqResources, targetResources.get(0));
     compactionLogger.logFile(targetResources.get(0), STR_DELETED_TARGET_FILES);
     compactionLogger.close();
     seqResources.get(0).remove();
 
     // recover compaction
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
 
     Assert.assertTrue(tsFileManager.isAllowCompaction());
@@ -1275,7 +1275,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
       for (int measurement = 0; measurement < measurementNum; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "device"
                 + device
@@ -1310,19 +1310,19 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInInnerCompaction(seqResources, targetResources.get(0));
     compactionLogger.logFile(targetResources.get(0), STR_DELETED_TARGET_FILES);
     compactionLogger.close();
-    CompactionUtils.deleteTsFilesInDisk(seqResources, COMPACTION_TEST_SG);
-    CompactionUtils.deleteModificationForSourceFile(seqResources, COMPACTION_TEST_SG);
+    CompactionUtils.deleteTsFilesInDisk(seqResources, COMPACTION_TEST_DB);
+    CompactionUtils.deleteModificationForSourceFile(seqResources, COMPACTION_TEST_DB);
 
     if (targetResources.get(0).isDeleted()) {
       targetResources.get(0).remove();
     }
 
     // recover compaction
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
 
     Assert.assertTrue(tsFileManager.isAllowCompaction());
@@ -1351,7 +1351,7 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
       for (int measurement = 0; measurement < measurementNum; measurement++) {
         Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "device"
                 + device
@@ -1386,11 +1386,11 @@ public class SizeTieredCompactionRecoverTest extends AbstractInnerSpaceCompactio
     performer.setSummary(new FastCompactionTaskSummary());
     performer.perform();
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     CompactionUtils.combineModsInInnerCompaction(seqResources, targetResources.get(0));
 
     // recover compaction
-    new CompactionRecoverTask(COMPACTION_TEST_SG, "0", tsFileManager, compactionLogFile, true)
+    new CompactionRecoverTask(COMPACTION_TEST_DB, "0", tsFileManager, compactionLogFile, true)
         .doCompaction();
 
     Assert.assertTrue(tsFileManager.isAllowCompaction());
