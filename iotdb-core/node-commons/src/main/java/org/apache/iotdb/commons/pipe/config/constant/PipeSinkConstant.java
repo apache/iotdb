@@ -29,6 +29,9 @@ import com.github.luben.zstd.Zstd;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import static org.apache.iotdb.commons.conf.IoTDBConstant.MB;
@@ -65,11 +68,7 @@ public class PipeSinkConstant {
   public static final String SINK_IOTDB_PARALLEL_TASKS_KEY = "sink.parallel.tasks";
   public static final int CONNECTOR_IOTDB_PARALLEL_TASKS_DEFAULT_VALUE =
       PipeConfig.getInstance().getPipeSubtaskExecutorMaxThreadNum();
-  public static final Set<String> SINGLE_THREAD_DEFAULT_SINK =
-      new HashSet<>(
-          Arrays.asList(
-              BuiltinPipePlugin.OPC_DA_SINK.getPipePluginName(),
-              BuiltinPipePlugin.OPC_DA_CONNECTOR.getPipePluginName()));
+  public static final Set<String> SINGLE_THREAD_DEFAULT_SINK = Collections.emptySet();
 
   public static final String CONNECTOR_REALTIME_FIRST_KEY = "connector.realtime-first";
   public static final String SINK_REALTIME_FIRST_KEY = "sink.realtime-first";
@@ -80,14 +79,42 @@ public class PipeSinkConstant {
   public static final boolean CONNECTOR_SERIALIZE_BY_REGION_DEFAULT_VALUE = false;
 
   public static boolean isSerializeByRegionEnabled(final PipeParameters parameters) {
-    return parameters.getBooleanOrDefault(
-        Arrays.asList(CONNECTOR_SERIALIZE_BY_REGION_KEY, SINK_SERIALIZE_BY_REGION_KEY),
-        CONNECTOR_SERIALIZE_BY_REGION_DEFAULT_VALUE);
+    return Boolean.parseBoolean(
+        getStringOrDefaultIgnoreCase(
+            parameters,
+            Arrays.asList(CONNECTOR_SERIALIZE_BY_REGION_KEY, SINK_SERIALIZE_BY_REGION_KEY),
+            Boolean.toString(CONNECTOR_SERIALIZE_BY_REGION_DEFAULT_VALUE)));
   }
 
   public static String getConnectorOrSinkNameWithDefault(final PipeParameters parameters) {
-    return parameters.getStringOrDefault(
-        Arrays.asList(CONNECTOR_KEY, SINK_KEY), getDefaultConnectorOrSinkName(parameters));
+    return getStringOrDefaultIgnoreCase(
+        parameters,
+        Arrays.asList(CONNECTOR_KEY, SINK_KEY),
+        getDefaultConnectorOrSinkName(parameters));
+  }
+
+  private static String getStringOrDefaultIgnoreCase(
+      final PipeParameters parameters, final List<String> keys, final String defaultValue) {
+    for (final String key : keys) {
+      for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
+        if (entry.getKey() != null
+            && key.equalsIgnoreCase(entry.getKey().trim())
+            && entry.getValue() != null
+            && !entry.getValue().trim().isEmpty()) {
+          return entry.getValue().trim();
+        }
+      }
+      final String reducedKey = PipeParameters.KeyReducer.reduce(key.toLowerCase(Locale.ROOT));
+      for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
+        if (entry.getKey() != null
+            && reducedKey.equalsIgnoreCase(entry.getKey().trim())
+            && entry.getValue() != null
+            && !entry.getValue().trim().isEmpty()) {
+          return entry.getValue().trim();
+        }
+      }
+    }
+    return defaultValue;
   }
 
   private static String getDefaultConnectorOrSinkName(final PipeParameters parameters) {
@@ -209,6 +236,8 @@ public class PipeSinkConstant {
   public static final String SINK_AIR_GAP_UDP_PACKET_SIZE_KEY =
       "sink.air-gap.udp.packet-size-bytes";
   public static final int CONNECTOR_AIR_GAP_UDP_PACKET_SIZE_DEFAULT_VALUE = 60 * 1024;
+  // Leave room for IP/UDP headers and common encapsulation on a 1500-byte MTU link.
+  public static final int CONNECTOR_AIR_GAP_STRICT_UDP_PACKET_SIZE_DEFAULT_VALUE = 1400;
   public static final int CONNECTOR_AIR_GAP_UDP_PACKET_SIZE_MIN_VALUE = 1024;
   public static final int CONNECTOR_AIR_GAP_UDP_PACKET_SIZE_MAX_VALUE = 65_507;
   public static final String CONNECTOR_AIR_GAP_UDP_SEND_INTERVAL_MS_KEY =
@@ -220,11 +249,6 @@ public class PipeSinkConstant {
   public static final String CONNECTOR_IOTDB_SYNC_CONNECTOR_VERSION_KEY = "connector.version";
   public static final String SINK_IOTDB_SYNC_CONNECTOR_VERSION_KEY = "sink.version";
   public static final String CONNECTOR_IOTDB_SYNC_CONNECTOR_VERSION_DEFAULT_VALUE = "1.1";
-
-  public static final String CONNECTOR_WEBSOCKET_PORT_KEY = "connector.websocket.port";
-  public static final String SINK_WEBSOCKET_PORT_KEY = "sink.websocket.port";
-  public static final int CONNECTOR_WEBSOCKET_PORT_DEFAULT_VALUE = 8080;
-
   public static final String CONNECTOR_LEADER_CACHE_ENABLE_KEY = "connector.leader-cache.enable";
   public static final String SINK_LEADER_CACHE_ENABLE_KEY = "sink.leader-cache.enable";
   public static final boolean CONNECTOR_LEADER_CACHE_ENABLE_DEFAULT_VALUE = true;
@@ -322,12 +346,6 @@ public class PipeSinkConstant {
   public static final String WRITE_BACK_CONNECTOR_SKIP_IF_DEFAULT_VALUE =
       CONNECTOR_IOTDB_SKIP_IF_NO_PRIVILEGES;
   public static final String IOTDB_CONNECTOR_SKIP_IF_DEFAULT_VALUE = "";
-
-  public static final String CONNECTOR_OPC_DA_CLSID_KEY = "connector.opcda.clsid";
-  public static final String SINK_OPC_DA_CLSID_KEY = "sink.opcda.clsid";
-
-  public static final String CONNECTOR_OPC_DA_PROGID_KEY = "connector.opcda.progid";
-  public static final String SINK_OPC_DA_PROGID_KEY = "sink.opcda.progid";
 
   public static final String CONNECTOR_USE_EVENT_USER_NAME_KEY = "connector.use-event-user-name";
   public static final String SINK_USE_EVENT_USER_NAME_KEY = "sink.use-event-user-name";

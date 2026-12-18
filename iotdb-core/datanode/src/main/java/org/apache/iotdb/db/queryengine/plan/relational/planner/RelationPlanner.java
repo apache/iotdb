@@ -32,10 +32,12 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganiza
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ExceptNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.IntersectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MarkDistinctNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Measure;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PatternRecognitionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
@@ -43,6 +45,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.RowsPer
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SkipToPosition;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.AggregationLabelSet;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.AggregationValuePointer;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ClassifierValuePointer;
@@ -55,11 +58,14 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.M
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ScalarValuePointer;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ValuePointer;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.AliasedRelation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Cast;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CoalesceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Except;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Intersect;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join;
@@ -70,11 +76,13 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpre
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.MeasureDefinition;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuerySpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Relation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.RowPattern;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SetOperation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SkipTo;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SortItem;
@@ -84,13 +92,16 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctionInvocation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquery;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.queryengine.utils.cte.CteDataStore;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.PivotInputStore;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.WritePlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.load.LoadTsFileNode;
@@ -111,8 +122,10 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.PatternRecogniti
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.PatternRecognitionAnalysis.MatchNumberDescriptor;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.PatternRecognitionAnalysis.Navigation;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.PatternRecognitionAnalysis.ScalarInputDescriptor;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.PivotBinding;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.RelationType;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Scope;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.UnpivotBinding;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableArgumentAnalysis;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableFunctionInvocationAnalysis;
 import org.apache.iotdb.db.queryengine.plan.relational.function.DataNodeTableBuiltinTableFunction;
@@ -139,12 +152,12 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
 
-import com.google.common.base.Preconditions;
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.ListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.base.Preconditions;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
@@ -161,9 +174,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static java.lang.String.format;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode.singleAggregation;
@@ -176,6 +186,7 @@ import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.RIGHT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation.RowsPerMatch.ONE;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SkipTo.Position.PAST_LAST;
+import static org.apache.iotdb.commons.queryengine.plan.relational.type.TypeSignatureTranslator.toSqlType;
 import static org.apache.iotdb.commons.schema.table.InformationSchema.INFORMATION_DATABASE;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.PatternRecognitionAnalysis.NavigationAnchor.LAST;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.PatternRecognitionAnalysis.NavigationMode.RUNNING;
@@ -187,6 +198,12 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.QueryPlann
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.QueryPlanner.pruneInvisibleFields;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils.extractPredicates;
 import static org.apache.iotdb.db.queryengine.plan.relational.utils.NodeUtils.getSortItemsFromOrderBy;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
+import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
+import static org.apache.tsfile.read.common.type.DoubleType.DOUBLE;
+import static org.apache.tsfile.read.common.type.FloatType.FLOAT;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 
@@ -439,6 +456,276 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
   public RelationPlan visitNode(final Node node, final Void context) {
     throw new IllegalStateException(
         DataNodeQueryMessages.UNSUPPORTED_NODE_TYPE + node.getClass().getName());
+  }
+
+  @Override
+  public RelationPlan visitPivotRelation(PivotRelation node, Void context) {
+    PivotInputStore dynamicInput = node.isDynamic() ? queryContext.getPivotInputStore(node) : null;
+    RelationPlan input =
+        dynamicInput == null
+            ? process(node.getInput(), context)
+            : planMaterializedPivotInput(node, dynamicInput);
+    PivotBinding binding = analysis.getPivotBinding(node);
+    Map<NodeRef<Expression>, Symbol> onMappings = new LinkedHashMap<>();
+    if (dynamicInput != null) {
+      List<Integer> columns = dynamicInput.getData().getColumnIndex2TsBlockColumnIndexList();
+      List<Symbol> symbols = input.getRoot().getOutputSymbols();
+      for (int i = 0; i < node.getOnItems().size(); i++) {
+        onMappings.put(
+            NodeRef.of(node.getOnItems().get(i).expression()),
+            symbols.get(columns.get(dynamicInput.getInputColumnCount() + i)));
+      }
+    }
+    List<Expression> projections = new ArrayList<>(binding.getOnExpressions());
+    for (FunctionCall aggregate : binding.getAggregates()) {
+      projections.addAll(aggregate.getArguments());
+    }
+    PlanBuilder prepared =
+        newPlanBuilder(input, analysis)
+            .withAdditionalIdentityMappings(onMappings)
+            .appendProjections(projections, symbolAllocator, queryContext);
+    List<Expression> masks =
+        binding.getOutputs().stream()
+            .map(PivotBinding.Output::mask)
+            .distinct()
+            .collect(Collectors.toList());
+    PlanBuilder withMasks = prepared.appendProjections(masks, symbolAllocator, queryContext);
+    List<Symbol> grouping =
+        binding.getGroupingFields().stream().map(input::getSymbol).collect(Collectors.toList());
+    Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+    List<Symbol> results = new ArrayList<>();
+    PlanNode source = withMasks.getRoot();
+    List<Symbol> distinctOnKeys = new ArrayList<>();
+    Map<List<Symbol>, Symbol> distinctMarkers = new HashMap<>();
+    Assignments.Builder maskAssignments = Assignments.builder();
+    for (PivotBinding.Output output : binding.getOutputs()) {
+      FunctionCall call = binding.getAggregates().get(output.aggregateIndex());
+      Symbol result = symbolAllocator.newSymbol(call, analysis.getType(call));
+      List<Symbol> arguments = call.getArguments().stream().map(withMasks::translate).toList();
+      Symbol mask = withMasks.translate(output.mask());
+      if (call.isDistinct()) {
+        // The ON tuple identifies a cell. Share its keys across all DISTINCT argument lists.
+        if (distinctMarkers.isEmpty()) {
+          source = preparePivotDistinctKeys(node, withMasks, distinctOnKeys);
+        }
+        Symbol marker = distinctMarkers.get(arguments);
+        if (marker == null) {
+          marker = symbolAllocator.newSymbol("distinct", BOOLEAN);
+          ImmutableSet<Symbol> keys =
+              ImmutableSet.<Symbol>builder()
+                  .addAll(grouping)
+                  .addAll(arguments)
+                  .addAll(distinctOnKeys)
+                  .build();
+          source =
+              new MarkDistinctNode(
+                  idAllocator.genPlanNodeId(), source, marker, keys.asList(), Optional.empty());
+          distinctMarkers.put(arguments, marker);
+        }
+        Symbol distinctMask = symbolAllocator.newSymbol("pivot_distinct", BOOLEAN);
+        maskAssignments.put(
+            distinctMask,
+            new LogicalExpression(
+                LogicalExpression.Operator.AND,
+                List.of(mask.toSymbolReference(), marker.toSymbolReference())));
+        mask = distinctMask;
+      }
+      aggregations.put(
+          result,
+          new AggregationNode.Aggregation(
+              analysis.getResolvedFunction(call),
+              arguments.stream().map(Symbol::toSymbolReference).collect(Collectors.toList()),
+              false,
+              Optional.empty(),
+              Optional.empty(),
+              Optional.of(mask)));
+      results.add(result);
+    }
+    if (!distinctMarkers.isEmpty()) {
+      maskAssignments.putIdentities(withMasks.getRoot().getOutputSymbols());
+      source = new ProjectNode(idAllocator.genPlanNodeId(), source, maskAssignments.build());
+    }
+    PlanNode aggregate =
+        AggregationNode.singleAggregation(
+            idAllocator.genPlanNodeId(),
+            source,
+            aggregations,
+            AggregationNode.singleGroupingSet(grouping));
+    Assignments.Builder assignments = Assignments.builder();
+    List<Symbol> outputSymbols = new ArrayList<>();
+    for (Symbol group : grouping) {
+      assignments.put(group, group.toSymbolReference());
+      outputSymbols.add(group);
+    }
+    for (int i = 0; i < binding.getOutputs().size(); i++) {
+      PivotBinding.Output output = binding.getOutputs().get(i);
+      FunctionCall call = binding.getAggregates().get(output.aggregateIndex());
+      Expression expression = binding.getFinalExpressions().get(output.aggregateIndex());
+      PlanBuilder finalPlan =
+          new PlanBuilder(
+              withMasks
+                  .getTranslations()
+                  .withAdditionalMappings(
+                      Collections.singletonMap(
+                          ScopeAware.scopeAwareKey(call, analysis, withMasks.getScope()),
+                          results.get(i))),
+              aggregate);
+      Symbol result =
+          symbolAllocator.newSymbol(
+              analysis.getScope(node).getRelationType().getFieldByIndex(outputSymbols.size()));
+      assignments.put(result, finalPlan.rewrite(expression));
+      outputSymbols.add(result);
+    }
+    return new RelationPlan(
+        new ProjectNode(idAllocator.genPlanNodeId(), aggregate, assignments.build()),
+        analysis.getScope(node),
+        outputSymbols,
+        outerContext);
+  }
+
+  private PlanNode preparePivotDistinctKeys(
+      PivotRelation node, PlanBuilder withMasks, List<Symbol> keys) {
+    PlanNode source = withMasks.getRoot();
+    Assignments.Builder projections = Assignments.builder();
+    for (PivotRelation.OnItem item : node.getOnItems()) {
+      Symbol key = withMasks.translate(item.expression());
+      Type type = analysis.getType(item.expression());
+      if (type.equals(FLOAT) || type.equals(DOUBLE)) {
+        Expression isNegativeZero =
+            new ComparisonExpression(
+                ComparisonExpression.Operator.EQUAL,
+                key.toSymbolReference(),
+                new Cast(new DoubleLiteral(-0.0d), toSqlType(type)));
+        if (item.values().isPresent()) {
+          // Explicit IN masks distinguish signed zeros, but the grouping hash merges them.
+          // Keep the sign in the key so an unmatched zero cannot consume the DISTINCT marker.
+          Symbol negativeZero = symbolAllocator.newSymbol("pivot_negative_zero", BOOLEAN);
+          projections.put(negativeZero, isNegativeZero);
+          keys.add(negativeZero);
+        } else {
+          // Discovery and its masks treat both signs of zero as one cell.
+          Symbol normalized = symbolAllocator.newSymbol("pivot_key", type);
+          projections.put(
+              normalized,
+              new SearchedCaseExpression(
+                  List.of(
+                      new WhenClause(
+                          isNegativeZero, new Cast(new DoubleLiteral(0.0d), toSqlType(type)))),
+                  key.toSymbolReference()));
+          key = normalized;
+        }
+      }
+      keys.add(key);
+    }
+    Assignments normalized = projections.build();
+    if (normalized.getOutputs().isEmpty()) {
+      return source;
+    }
+    return new ProjectNode(
+        idAllocator.genPlanNodeId(),
+        source,
+        Assignments.builder().putIdentities(source.getOutputSymbols()).putAll(normalized).build());
+  }
+
+  private RelationPlan planMaterializedPivotInput(PivotRelation node, PivotInputStore input) {
+    CteDataStore data = input.getData();
+    List<Symbol> symbols =
+        data.getTableSchema().getColumns().stream()
+            .map(column -> symbolAllocator.newSymbol(column.getName(), column.getType()))
+            .collect(Collectors.toList());
+    CteScanNode scan =
+        new CteScanNode(
+            idAllocator.genPlanNodeId(), QualifiedName.of("__pivot_input"), symbols, data);
+    RelationType inputType = analysis.getScope(node.getInput()).getRelationType();
+    List<Symbol> fields = new ArrayList<>();
+    // The same field can have several aliases or no name. Use the validated input ordinals.
+    int projected = 0;
+    for (int i = 0; i < inputType.getAllFieldCount(); i++) {
+      if (projected < input.getInputColumnCount()
+          && input.getProjectedFields().get(projected) == i) {
+        fields.add(symbols.get(data.getColumnIndex2TsBlockColumnIndexList().get(projected++)));
+      } else {
+        Field field = inputType.getFieldByIndex(i);
+        fields.add(
+            symbolAllocator.newSymbol(
+                field.getName().orElse("__pivot_unused_" + i), field.getType()));
+      }
+    }
+    return new RelationPlan(scan, analysis.getScope(node.getInput()), fields, outerContext);
+  }
+
+  @Override
+  public RelationPlan visitUnpivotRelation(UnpivotRelation node, Void context) {
+    RelationPlan input = process(node.getInput(), context);
+    UnpivotBinding binding = analysis.getUnpivotBinding(node);
+    List<Expression> expressions = new ArrayList<>();
+    for (int sourceIndex = 0; sourceIndex < binding.getSources().size(); sourceIndex++) {
+      for (int valueIndex = 0;
+          valueIndex < binding.getSources().get(sourceIndex).size();
+          valueIndex++) {
+        if (binding.getSourceFieldIndexes().get(sourceIndex).get(valueIndex) < 0) {
+          expressions.add(binding.getSources().get(sourceIndex).get(valueIndex));
+        }
+      }
+    }
+    PlanBuilder plan =
+        newPlanBuilder(input, analysis)
+            .appendProjections(expressions, symbolAllocator, queryContext);
+    Assignments.Builder assignments = Assignments.builder();
+    assignments.putIdentities(plan.getRoot().getOutputSymbols());
+    List<List<Symbol>> groups = new ArrayList<>();
+    for (int sourceIndex = 0; sourceIndex < binding.getSources().size(); sourceIndex++) {
+      List<Symbol> group = new ArrayList<>();
+      for (int valueIndex = 0; valueIndex < binding.getValueTypes().size(); valueIndex++) {
+        int sourceFieldIndex = binding.getSourceFieldIndexes().get(sourceIndex).get(valueIndex);
+        Symbol symbol;
+        Type actualType;
+        if (sourceFieldIndex >= 0) {
+          symbol = input.getSymbol(sourceFieldIndex);
+          actualType =
+              analysis
+                  .getScope(node.getInput())
+                  .getRelationType()
+                  .getFieldByIndex(sourceFieldIndex)
+                  .getType();
+        } else {
+          Expression expression = binding.getSources().get(sourceIndex).get(valueIndex);
+          symbol = plan.translate(expression);
+          actualType = analysis.getType(expression);
+        }
+        Type expectedType = binding.getValueTypes().get(valueIndex);
+        if (!actualType.equals(expectedType)) {
+          Symbol coerced = symbolAllocator.newSymbol(symbol.getName(), expectedType);
+          assignments.put(coerced, new Cast(symbol.toSymbolReference(), toSqlType(expectedType)));
+          symbol = coerced;
+        }
+        group.add(symbol);
+      }
+      groups.add(group);
+    }
+    PlanNode projected =
+        new ProjectNode(idAllocator.genPlanNodeId(), plan.getRoot(), assignments.build());
+    List<Symbol> retained =
+        binding.getRetained().stream().map(input::getSymbol).collect(Collectors.toList());
+    List<Symbol> output = new ArrayList<>(retained);
+    output.add(symbolAllocator.newSymbol(node.getNameColumn().getValue(), STRING));
+    for (int i = 0; i < binding.getValueTypes().size(); i++) {
+      output.add(
+          symbolAllocator.newSymbol(
+              node.getValueColumns().get(i).getValue(), binding.getValueTypes().get(i)));
+    }
+    return new RelationPlan(
+        new UnpivotNode(
+            idAllocator.genPlanNodeId(),
+            projected,
+            retained,
+            groups,
+            binding.getNames(),
+            output,
+            node.isIncludeNulls()),
+        analysis.getScope(node),
+        output,
+        outerContext);
   }
 
   @Override
@@ -1613,7 +1900,9 @@ public class RelationPlanner implements AstVisitor<RelationPlan, Void> {
         && !TableBuiltinTableFunction.LOWPASS.getFunctionName().equalsIgnoreCase(functionName)
         && !TableBuiltinTableFunction.HIGHPASS.getFunctionName().equalsIgnoreCase(functionName)
         && !TableBuiltinTableFunction.XCORR.getFunctionName().equalsIgnoreCase(functionName)
-        && !TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(functionName);
+        && !TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(functionName)
+        && !TableBuiltinTableFunction.SAMPLE.getFunctionName().equalsIgnoreCase(functionName)
+        && !TableBuiltinTableFunction.DERIVATIVE.getFunctionName().equalsIgnoreCase(functionName);
   }
 
   private RelationPlan planExternalTsFileScan(

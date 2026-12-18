@@ -27,6 +27,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.IDataBlockReader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.SeriesDataBlockReader;
@@ -114,7 +115,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
 
     IFullPath path =
         new NonAlignedFullPath(
-            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"),
+            IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"),
             new MeasurementSchema("s1", TSDataType.INT64));
     IDataBlockReader tsBlockReader =
         new SeriesDataBlockReader(
@@ -144,7 +145,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -194,7 +200,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -236,7 +242,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -249,7 +260,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"))
                 .get()));
     assertEquals(
         0,
@@ -257,7 +268,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"))
                 .get()));
     assertEquals(
         250,
@@ -265,7 +276,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"))
                 .get()));
     assertEquals(
         600,
@@ -273,7 +284,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"))
                 .get()));
     assertEquals(
         600,
@@ -281,7 +292,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"))
                 .get()));
     for (int i = 0; i < 5; i++) {
       assertEquals(
@@ -290,7 +301,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               targetResources
                   .get(0)
                   .getEndTime(
-                      Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i))
+                      Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i))
                   .get()));
     }
 
@@ -301,7 +312,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -357,7 +368,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -407,7 +418,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -420,7 +436,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d0"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d0"))
                 .get()));
     assertEquals(
         0,
@@ -428,7 +444,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d1"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d1"))
                 .get()));
     assertEquals(
         250,
@@ -436,7 +452,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d2"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d2"))
                 .get()));
     assertEquals(
         600,
@@ -444,7 +460,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d3"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d3"))
                 .get()));
     assertEquals(
         600,
@@ -452,7 +468,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
             targetResources
                 .get(0)
                 .getStartTime(
-                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d4"))
+                    Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d4"))
                 .get()));
     for (int i = 0; i < 5; i++) {
       assertEquals(
@@ -461,7 +477,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               targetResources
                   .get(0)
                   .getEndTime(
-                      Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i))
+                      Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i))
                   .get()));
     }
 
@@ -472,7 +488,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -520,7 +536,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -551,7 +567,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -563,7 +584,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -611,7 +632,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -660,7 +681,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -671,7 +697,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
 
         IDataBlockReader tsBlockReader =
@@ -735,16 +761,16 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s0",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s0",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s1",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s1",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 2 + PATH_SEPARATOR + "s4",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 2 + PATH_SEPARATOR + "s4",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 3 + PATH_SEPARATOR + "s5",
+          COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 3 + PATH_SEPARATOR + "s5",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
     }
@@ -754,7 +780,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -800,7 +826,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -811,7 +842,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -872,7 +903,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       for (int j = 0; j < 7; j++) {
         deleteMap.put(
-            COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s" + j,
+            COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + 0 + PATH_SEPARATOR + "s" + j,
             new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       }
       CompactionFileGeneratorUtils.generateMods(deleteMap, unseqResources.get(i), false);
@@ -883,7 +914,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -929,7 +960,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -940,7 +976,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -1002,7 +1038,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       for (int d = 0; d < 5; d++) {
         for (int j = 0; j < 7; j++) {
           deleteMap.put(
-              COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + j,
+              COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + d + PATH_SEPARATOR + "s" + j,
               new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
         }
       }
@@ -1014,7 +1050,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -1044,7 +1080,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1055,7 +1096,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64));
         IDataBlockReader tsBlockReader =
             new SeriesDataBlockReader(
@@ -1095,7 +1136,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1130,7 +1171,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1146,7 +1192,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1200,7 +1246,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1246,7 +1292,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1261,7 +1312,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1325,7 +1376,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1371,7 +1422,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1386,7 +1442,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1450,7 +1506,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1501,7 +1557,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1516,7 +1577,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1582,7 +1643,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     for (int i = 0; i < unseqResources.size(); i++) {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1590,7 +1651,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               + "s0",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1598,7 +1659,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               + "s1",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 2)
@@ -1606,7 +1667,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
               + "s4",
           new Pair<>(Long.MIN_VALUE, Long.MAX_VALUE));
       deleteMap.put(
-          COMPACTION_TEST_SG
+          COMPACTION_TEST_DB
               + PATH_SEPARATOR
               + "d"
               + (TsFileGeneratorUtils.getAlignDeviceOffset() + 3)
@@ -1625,7 +1686,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1681,7 +1742,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1696,7 +1762,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1767,7 +1833,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
       Map<String, Pair<Long, Long>> deleteMap = new HashMap<>();
       for (int j = 0; j < 7; j++) {
         deleteMap.put(
-            COMPACTION_TEST_SG
+            COMPACTION_TEST_DB
                 + PATH_SEPARATOR
                 + "d"
                 + TsFileGeneratorUtils.getAlignDeviceOffset()
@@ -1788,7 +1854,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1841,7 +1907,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1856,7 +1927,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1919,7 +1990,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -1953,7 +2024,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
     tsFileManager.addAll(unseqResources, false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, FileReaderManager.getInstance().getClosedFileReaderMap().size());
     Assert.assertEquals(0, FileReaderManager.getInstance().getUnclosedFileReaderMap().size());
@@ -1968,7 +2044,7 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
         IFullPath path =
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 schemas);
         IDataBlockReader tsBlockReader =
@@ -2056,7 +2132,12 @@ public class FastInnerCompactionPerformerTest extends AbstractCompactionTest {
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, unseqResources, false, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            unseqResources,
+            false,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     TsFileResource targetResource = tsFileManager.getTsFileList(false).get(0);

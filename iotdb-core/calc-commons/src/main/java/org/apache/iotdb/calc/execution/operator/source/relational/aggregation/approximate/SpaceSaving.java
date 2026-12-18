@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.calc.execution.operator.source.relational.aggregation.approximate;
 
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
 import java.nio.ByteBuffer;
@@ -122,6 +122,10 @@ public class SpaceSaving<K> {
     ImmutableMap.Builder<K, Long> buckets = ImmutableMap.builder();
     forEachBucket(buckets::put);
     return buckets.buildOrThrow();
+  }
+
+  public boolean isEmpty() {
+    return streamSummary.size() == 0;
   }
 
   public byte[] serialize() {

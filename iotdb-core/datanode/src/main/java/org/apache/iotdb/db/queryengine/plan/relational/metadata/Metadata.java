@@ -116,6 +116,7 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
    * <p>The caller need to recheck the dataType of measurement columns to decide whether to do
    * partial insert
    *
+   * @param allowAutoCreateSchema whether to allow automatic creation of missing tables and columns
    * @param isStrictTagColumn if {@code true}, when the table already exists, the tag columns in the
    *     existing table should be the prefix of those in the input tableSchema, or input tag columns
    *     be the prefix of existing tag columns.
@@ -129,7 +130,7 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
       final String database,
       final TableSchema tableSchema,
       final MPPQueryContext context,
-      final boolean allowCreateTable,
+      final boolean allowAutoCreateSchema,
       final boolean isStrictTagColumn,
       final AtomicBoolean needDecode4DifferentTimeColumn)
       throws LoadAnalyzeTableColumnDisorderException;
@@ -202,10 +203,10 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
    * Get data partition, used in query scenarios.
    *
    * @param database a user-provided db name, the database shall start with "root.".
-   * @param sgNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
+   * @param databaseNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
    */
   DataPartition getDataPartition(
-      final String database, final List<DataPartitionQueryParam> sgNameToQueryParamsMap);
+      final String database, final List<DataPartitionQueryParam> databaseNameToQueryParamsMap);
 
   DataPartition getDataPartition(
       final String database,
@@ -217,10 +218,10 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
    * > XX
    *
    * @param database a user-provided db name, the database shall start with "root.".
-   * @return sgNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
+   * @return databaseNameToQueryParamsMap database name -> the list of DataPartitionQueryParams
    */
   DataPartition getDataPartitionWithUnclosedTimeRange(
-      final String database, final List<DataPartitionQueryParam> sgNameToQueryParamsMap);
+      final String database, final List<DataPartitionQueryParam> databaseNameToQueryParamsMap);
 
   DataPartition getDataPartitionWithUnclosedTimeRange(
       final String database,

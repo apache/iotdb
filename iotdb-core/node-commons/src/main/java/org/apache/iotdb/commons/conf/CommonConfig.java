@@ -31,7 +31,7 @@ import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.commons.utils.KillPoint.KillPoint;
 import org.apache.iotdb.rpc.RpcUtils;
 
-import com.google.common.util.concurrent.RateLimiter;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 import org.apache.tsfile.fileSystem.FSType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +61,7 @@ public class CommonConfig {
   public static final String SYSTEM_CONFIG_TEMPLATE_NAME = "iotdb-system.properties.template";
   private static final Logger logger = LoggerFactory.getLogger(CommonConfig.class);
   public static final long DEFAULT_TIME_PARTITION_INTERVAL = 604_800_000L;
+  private static final double DEFAULT_PIPE_SEND_TSFILE_RATE_LIMIT_BYTES_PER_SECOND = 32 * MB;
   public static final boolean SUBSCRIPTION_ENABLED = false;
 
   // The authorizer provider class which extends BasicAuthorizer
@@ -188,6 +189,12 @@ public class CommonConfig {
   // Only failed sources are retained. Directory initialization uses its folder list as the key;
   // a live FolderManager uses its identity so its health restrictions are also checked.
   private final Map<Object, BooleanSupplier> diskFullRecoveryChecks = new HashMap<>();
+
+  /**
+   * Invalidates a recovery check that was evaluated before another disk failure or directory
+   * reload.
+   */
+  private long diskFullRecoveryVersion;
 
   private final int TTimePartitionSlotTransmitLimit = 1000;
 
@@ -321,7 +328,8 @@ public class CommonConfig {
       Math.max(16, Runtime.getRuntime().availableProcessors());
   private boolean printLogWhenEncounterException = false;
 
-  private double pipeSendTsFileRateLimitBytesPerSecond = 32 * MB;
+  private double pipeSendTsFileRateLimitBytesPerSecond =
+      DEFAULT_PIPE_SEND_TSFILE_RATE_LIMIT_BYTES_PER_SECOND;
   private double pipeAllSinksRateLimitBytesPerSecond = -1;
   private int rateLimiterHotReloadCheckIntervalMs = 1000;
 
@@ -573,8 +581,16 @@ public class CommonConfig {
   /** Max number of rows for cte materialization */
   private int maxRowsInCteBuffer = 1000;
 
+  private int pivotLimit = 100000;
+  private long pivotInputBufferSizeInBytes = 64L * 1024 * 1024;
+  private int pivotInputMaxRows = 1000000;
+
   CommonConfig() {
     // Empty constructor
+  }
+
+  public static CommonConfig createDefaultConfig() {
+    return new CommonConfig();
   }
 
   public void updatePath(String homeDir) {
@@ -853,29 +869,32 @@ public class CommonConfig {
     setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.DISK_FULL);
   }
 
-  public synchronized boolean isReadOnlyForDiskFull() {
-    return status == NodeStatus.ReadOnly && NodeStatus.DISK_FULL.equals(statusReason);
+  public synchronized void invalidateDiskFullRecoverySnapshot() {
+    diskFullRecoveryVersion++;
   }
 
-  /** Recheck the reason under the status lock before clearing disk-full recovery checks. */
-  public synchronized void setRunningIfDiskFull() {
-    if (isReadOnlyForDiskFull()) {
-      setNodeStatus(NodeStatus.Running);
-    }
+  public synchronized boolean isReadOnlyForDiskFull() {
+    return status == NodeStatus.ReadOnly && NodeStatus.DISK_FULL.equals(statusReason);
   }
 
   /** Called after the aggregate disk-space check passes. */
   public void tryRecoverFromDiskFull() {
     final List<BooleanSupplier> recoveryChecks;
+    final long recoveryVersion;
     synchronized (this) {
       if (!isReadOnlyForDiskFull()) {
         return;
       }
       recoveryChecks = new ArrayList<>(diskFullRecoveryChecks.values());
+      recoveryVersion = diskFullRecoveryVersion;
     }
     // Do not hold the status monitor during filesystem I/O.
     if (recoveryChecks.stream().allMatch(BooleanSupplier::getAsBoolean)) {
-      setRunningIfDiskFull();
+      synchronized (this) {
+        if (recoveryVersion == diskFullRecoveryVersion && isReadOnlyForDiskFull()) {
+          setNodeStatus(NodeStatus.Running);
+        }
+      }
     }
   }
 
@@ -885,6 +904,9 @@ public class CommonConfig {
    * reason.
    */
   public synchronized void setNodeStatusWithReason(NodeStatus newStatus, String newReason) {
+    if (newStatus == NodeStatus.ReadOnly && NodeStatus.DISK_FULL.equals(newReason)) {
+      diskFullRecoveryVersion++;
+    }
     if (newStatus != NodeStatus.ReadOnly) {
       diskFullRecoveryChecks.clear();
       newReason = null;
@@ -3357,5 +3379,29 @@ public class CommonConfig {
 
   public int getMaxRowsInCteBuffer() {
     return maxRowsInCteBuffer;
+  }
+
+  public int getPivotLimit() {
+    return pivotLimit;
+  }
+
+  public void setPivotLimit(int pivotLimit) {
+    this.pivotLimit = pivotLimit;
+  }
+
+  public long getPivotInputBufferSizeInBytes() {
+    return pivotInputBufferSizeInBytes;
+  }
+
+  public void setPivotInputBufferSizeInBytes(long pivotInputBufferSizeInBytes) {
+    this.pivotInputBufferSizeInBytes = pivotInputBufferSizeInBytes;
+  }
+
+  public int getPivotInputMaxRows() {
+    return pivotInputMaxRows;
+  }
+
+  public void setPivotInputMaxRows(int pivotInputMaxRows) {
+    this.pivotInputMaxRows = pivotInputMaxRows;
   }
 }

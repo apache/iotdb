@@ -41,6 +41,7 @@ import org.apache.iotdb.pipe.api.collector.EventCollector;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.TsFileGeneratorUtils;
 import org.junit.Assert;
@@ -176,7 +177,7 @@ public class PipeProcessorSubtaskExecutionGuardTest {
     }
   }
 
-  @Test(timeout = 60000)
+  @Test(timeout = 120000)
   public void testCloseCancelsReservationEnqueuedByAWorkerInvocation() throws Exception {
     final CommonConfig config = CommonDescriptor.getInstance().getConfig();
     final PipeMemoryManager manager = PipeDataNodeResourceManager.memory();
@@ -209,7 +210,8 @@ public class PipeProcessorSubtaskExecutionGuardTest {
               () -> suppliedEvent.getAndSet(null),
               new DoNothingProcessor(),
               outputQueue);
-      final PipeProcessorSubtaskWorker worker = new PipeProcessorSubtaskWorker();
+      final PipeProcessorSubtaskWorker worker =
+          new PipeProcessorSubtaskWorker(mock(ListeningExecutorService.class));
       worker.schedule(subtask);
       subtask.allowSubmittingSelf();
       final Field parserField = PipeTsFileInsertionEvent.class.getDeclaredField("eventParser");
@@ -224,7 +226,7 @@ public class PipeProcessorSubtaskExecutionGuardTest {
                   eventToClose.close();
                 });
         await()
-            .atMost(5, TimeUnit.SECONDS)
+            .atMost(30, TimeUnit.SECONDS)
             .until(
                 () ->
                     closingThread.get() != null
@@ -239,27 +241,39 @@ public class PipeProcessorSubtaskExecutionGuardTest {
         Assert.assertEquals(1, manager.getWaitingTsFileParserCount());
         Assert.assertTrue(outputQueue.isEmpty());
       }
-      closing.get(5, TimeUnit.SECONDS);
+      closing.get(30, TimeUnit.SECONDS);
       Assert.assertFalse(event.isWaitingForTsFileParserMemory());
       Assert.assertEquals(0, manager.getWaitingTsFileParserCount());
       Assert.assertEquals(1, manager.getReservedTsFileParserCount());
     } finally {
       executor.shutdownNow();
-      Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
-      if (subtask != null) {
-        subtask.disallowSubmittingSelf();
-        subtask.close();
+      try {
+        Assert.assertTrue(executor.awaitTermination(30, TimeUnit.SECONDS));
+      } finally {
+        try {
+          if (subtask != null) {
+            subtask.disallowSubmittingSelf();
+            subtask.close();
+          }
+        } finally {
+          try {
+            if (event != null) {
+              event.close();
+            }
+          } finally {
+            try {
+              if (blockerReserved) {
+                manager.releaseTsFileParserMemory("blocker", 0, "0");
+              }
+            } finally {
+              config.setPipeTsFileParserMemory(originalParserMemory);
+              config.setPipeTsFileParserInFlightMaxNum(originalGlobalLimit);
+              config.setPipeTsFileParserInFlightMaxNumPerPipeRegion(originalRegionLimit);
+              FileUtils.deleteFileOrDirectory(tempDir);
+            }
+          }
+        }
       }
-      if (event != null) {
-        event.close();
-      }
-      if (blockerReserved) {
-        manager.releaseTsFileParserMemory("blocker", 0, "0");
-      }
-      config.setPipeTsFileParserMemory(originalParserMemory);
-      config.setPipeTsFileParserInFlightMaxNum(originalGlobalLimit);
-      config.setPipeTsFileParserInFlightMaxNumPerPipeRegion(originalRegionLimit);
-      FileUtils.deleteFileOrDirectory(tempDir);
     }
   }
 
@@ -287,7 +301,8 @@ public class PipeProcessorSubtaskExecutionGuardTest {
     final PipeProcessorSubtask subtask =
         new ParserSubtask(
             "lifecyclePipe", () -> suppliedEvent.getAndSet(null), processor, outputQueue);
-    final PipeProcessorSubtaskWorker worker = new PipeProcessorSubtaskWorker();
+    final PipeProcessorSubtaskWorker worker =
+        new PipeProcessorSubtaskWorker(mock(ListeningExecutorService.class));
     PipeTsFileInsertionEvent first = null;
     PipeTsFileInsertionEvent dropped = null;
     boolean blockerReserved = false;

@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputN
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.db.queryengine.execution.operator.process.copyto.tsfile.CopyToTsFileOptions;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.CopyToNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
@@ -38,10 +39,10 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExchangeNode
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExplainAnalyzeNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.TreeDeviceViewScanNode;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonObject;
+import org.apache.ratis.thirdparty.com.google.gson.Gson;
+import org.apache.ratis.thirdparty.com.google.gson.GsonBuilder;
+import org.apache.ratis.thirdparty.com.google.gson.JsonArray;
+import org.apache.ratis.thirdparty.com.google.gson.JsonObject;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -120,6 +121,9 @@ public class PlanGraphJsonPrinter {
       ProjectNode n = (ProjectNode) node;
       properties.add("OutputSymbols", toJsonArray(n.getOutputSymbols()));
       properties.add("Expressions", toJsonArray(n.getAssignments().getMap().values()));
+    } else if (node instanceof UnpivotNode n) {
+      properties.add("Sources", toJsonArray(n.getNames()));
+      properties.addProperty("IncludeNulls", n.isIncludeNulls());
     } else if (node instanceof LimitNode) {
       LimitNode n = (LimitNode) node;
       properties.addProperty("Count", n.getCount());

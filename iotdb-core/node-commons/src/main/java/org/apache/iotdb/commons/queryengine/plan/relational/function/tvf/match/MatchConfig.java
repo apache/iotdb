@@ -31,4 +31,7 @@ public class MatchConfig {
   public static final int SHAPE_TOLERANCE = 0;
 
   public static final boolean CALC_SE_USING_MORE_MEMORY = true;
+
+  // Guardrail against catastrophic exponential branching on highly ambiguous nested regex patterns.
+  public static final int MAX_REGEX_ACTIVE_STATES = 10_000;
 }

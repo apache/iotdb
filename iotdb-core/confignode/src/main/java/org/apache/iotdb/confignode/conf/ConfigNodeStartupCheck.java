@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.service.StartupChecks;
 import org.apache.iotdb.confignode.client.async.CnToDnInternalServiceAsyncRequestManager;
 import org.apache.iotdb.confignode.client.sync.SyncDataNodeClientPool;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
+import org.apache.iotdb.confignode.manager.load.balancer.RegionBalancer.RegionGroupAllocatePolicy;
 import org.apache.iotdb.confignode.manager.load.balancer.router.leader.AbstractLeaderBalancer;
 import org.apache.iotdb.confignode.manager.load.balancer.router.priority.IPriorityBalancer;
 import org.apache.iotdb.consensus.ConsensusFactory;
@@ -173,15 +174,14 @@ public class ConfigNodeStartupCheck extends StartupChecks {
               .EXCEPTION_SCHEMAREGION_DOESN_T_SUPPORT_ORG_APACHE_IOTDB_CONSENSUS_IOT_IOTCONSENSUSV2_BA353C6D);
     }
 
+    // An unrecognized class silently disables IoTConsensusV2 replication, so fail fast.
+    checkDataRegionConsensusProtocolClass();
+
     // The leader distribution policy is limited
-    if (!AbstractLeaderBalancer.GREEDY_POLICY.equals(CONF.getLeaderDistributionPolicy())
-        && !AbstractLeaderBalancer.CFS_POLICY.equals(CONF.getLeaderDistributionPolicy())
-        && !AbstractLeaderBalancer.HASH_POLICY.equals(CONF.getLeaderDistributionPolicy())) {
+    String policy = CONF.getLeaderDistributionPolicy();
+    if (!ConfigNodeConfig.isSupportedLeaderDistributionPolicy(policy)) {
       throw new ConfigurationException(
-          ConfigNodeMessages.LEADER_DISTRIBUTION_POLICY,
-          CONF.getRoutePriorityPolicy(),
-          ConfigNodeMessages.EXCEPTION_GREEDY_MIN_COST_FLOW_HASH_C07DA2EE,
-          ConfigNodeMessages.EXCEPTION_UNRECOGNIZED_LEADER_DISTRIBUTION_POLICY_SET_F9FFB410);
+          String.format(ConfigNodeMessages.UNKNOWN_LEADER_DISTRIBUTION_POLICY, policy));
     }
 
     // The route priority policy is limited
@@ -224,6 +224,46 @@ public class ConfigNodeStartupCheck extends StartupChecks {
       throw new ConfigurationException(
           ConfigNodeMessages.THE_TIMESTAMP_PRECISION_SHOULD_BE_MS_US_OR_NS);
     }
+
+    checkFixedOrderPolicies(CONF);
+  }
+
+  static void checkFixedOrderPolicies(ConfigNodeConfig conf) throws ConfigurationException {
+    boolean fixedLeader =
+        AbstractLeaderBalancer.DB_FIXED_ORDER_POLICY.equals(conf.getLeaderDistributionPolicy());
+    boolean fixedPlacement =
+        conf.getRegionGroupAllocatePolicy() == RegionGroupAllocatePolicy.DB_FIXED_ORDER;
+    if (fixedLeader || fixedPlacement) {
+      if (!(fixedLeader
+          && fixedPlacement
+          && IPriorityBalancer.LEADER_POLICY.equals(conf.getRoutePriorityPolicy()))) {
+        throw new ConfigurationException(
+            ConfigNodeMessages
+                .EXCEPTION_DB_FIXED_ORDER_REQUIRES_REGION_GROUP_ALLOCATE_POLICY_DB_FIXED_ORDER_LEADER_DISTRIBUTION_POLICY_DB_FIXED_ORDER_AND_ROUTE_PRIORITY_POLICY_LEADER_EA87C6A2);
+      }
+    }
+  }
+
+  /** Rejects a data_region_consensus_protocol_class that this release cannot act on. */
+  static void checkDataRegionConsensusProtocolClass() throws ConfigurationException {
+    final String dataRegionConsensusProtocolClass = CONF.getDataRegionConsensusProtocolClass();
+    if (ConsensusFactory.SIMPLE_CONSENSUS.equals(dataRegionConsensusProtocolClass)
+        || ConsensusFactory.RATIS_CONSENSUS.equals(dataRegionConsensusProtocolClass)
+        || ConsensusFactory.IOT_CONSENSUS.equals(dataRegionConsensusProtocolClass)
+        || ConsensusFactory.IOT_CONSENSUS_V2.equals(dataRegionConsensusProtocolClass)) {
+      return;
+    }
+    throw new ConfigurationException(
+        ConfigNodeMessages.DATA_REGION_CONSENSUS_PROTOCOL_CLASS,
+        dataRegionConsensusProtocolClass,
+        String.format(
+            ConfigNodeMessages.EXCEPTION_ARG_ARG_ARG_OR_ARG_E950ED19,
+            ConsensusFactory.SIMPLE_CONSENSUS,
+            ConsensusFactory.RATIS_CONSENSUS,
+            ConsensusFactory.IOT_CONSENSUS,
+            ConsensusFactory.IOT_CONSENSUS_V2),
+        ConfigNodeMessages
+            .EXCEPTION_UNRECOGNIZED_DATA_REGION_CONSENSUS_PROTOCOL_CLASS_IS_SET_DAB37EAF);
   }
 
   private void createDirsIfNecessary() throws IOException {

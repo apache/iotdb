@@ -237,10 +237,7 @@ def repeat(column, data_type, position_count):
         else:
             return np.array(column * position_count, dtype=object)
     else:
-        res = bytearray()
-        for _ in range(position_count):
-            res.extend(column if isinstance(column, bytes) else bytes(column))
-        return bytes(res)
+        return column.repeat(position_count)
 
 
 def read_dictionary_column(buffer, data_type, position_count):

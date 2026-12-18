@@ -19,37 +19,52 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.sql;
 
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.memory.IMemoryBlock;
+import org.apache.iotdb.commons.queryengine.common.SessionInfo;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
+import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.session.ClientSession;
 import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
 import org.apache.iotdb.db.protocol.session.PreparedStatementInfo;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.execution.config.session.PreparedStatementHelper;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.TableMetadataImpl;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRows;
-import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Prepare;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertValues;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadTsFile;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.ITableCache;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
+import org.apache.iotdb.db.utils.MemUtils;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.ZoneId;
+import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class AstMemoryEstimatorTest {
@@ -66,6 +81,12 @@ public class AstMemoryEstimatorTest {
 
   private Statement parseSQL(String sql) {
     return sqlParser.createStatement(sql, ZoneId.systemDefault(), clientSession);
+  }
+
+  private void materialize(InsertValues insert) {
+    insert.materialize(
+        new PlannerContext(new TableMetadataImpl(), new InternalTypeManager()),
+        new SessionInfo(0, "root", ZoneId.systemDefault(), "testdb", SqlDialect.TABLE));
   }
 
   private long estimateMemorySize(Statement statement) {
@@ -777,7 +798,7 @@ public class AstMemoryEstimatorTest {
   }
 
   @Test
-  public void testPreparedInsertValuesMemoryAccounting() {
+  public void testInsertValuesMemoryAccountingAndPrepareRejection() {
     TsTable table = new TsTable("insert_memory");
     table.addColumnSchema(new TimeColumnSchema("time", TSDataType.TIMESTAMP));
     table.addColumnSchema(new TagColumnSchema("device", TSDataType.STRING));
@@ -792,19 +813,28 @@ public class AstMemoryEstimatorTest {
     try {
       IMemoryBlock memory = Coordinator.getCoordinatorMemoryBlock();
       long initialUsage = memory.getUsedMemoryInBytes();
-      Prepare prepare =
-          (Prepare)
+      SemanticException parseException =
+          assertThrows(
+              SemanticException.class,
+              () ->
+                  parseSQL(
+                      "PREPARE insert_values FROM INSERT INTO insert_memory(time,device,value) "
+                          + "VALUES(1,'d1','small'),(2,'d2',null)"));
+      assertEquals(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1,
+          parseException.getMessage());
+
+      InsertRows insert =
+          (InsertRows)
               parseSQL(
-                  "PREPARE insert_values FROM INSERT INTO insert_memory(time,device,value) "
+                  "INSERT INTO insert_memory(time,device,value) "
                       + "VALUES(1,'d1','small'),(2,'d2',null)");
-      InsertRows insert = (InsertRows) prepare.getSql();
       long size = insert.ramBytesUsed();
       long rowSizes =
           insert.getInnerTreeStatement().getInsertRowStatementList().stream()
               .mapToLong(row -> row.ramBytesUsed())
               .sum();
       assertTrue(size > rowSizes);
-      assertTrue(prepare.ramBytesUsed() > size);
       assertEquals(size, insert.ramBytesUsed());
 
       Statement singleRow =
@@ -817,17 +847,27 @@ public class AstMemoryEstimatorTest {
       assertTrue(size > singleRow.ramBytesUsed());
       assertTrue(largeValue.ramBytesUsed() > singleRow.ramBytesUsed() + 4000);
 
-      PreparedStatementInfo info =
-          PreparedStatementHelper.register(session, "insert_values", insert);
-      assertSame(insert, info.getSql());
-      assertEquals(size, info.getMemorySizeInBytes());
-      assertEquals(initialUsage + size, memory.getUsedMemoryInBytes());
-      PreparedStatementHelper.unregister(session, "insert_values");
+      SemanticException registerException =
+          assertThrows(
+              SemanticException.class,
+              () -> PreparedStatementHelper.register(session, "insert_values", insert));
+      assertEquals(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1,
+          registerException.getMessage());
       assertNull(session.getPreparedStatement("insert_values"));
       assertEquals(initialUsage, memory.getUsedMemoryInBytes());
+
+      Statement query = parseSQL("SELECT * FROM insert_memory WHERE device = ?");
+      PreparedStatementInfo info = PreparedStatementHelper.register(session, "query_stmt", query);
+      assertSame(query, info.getSql());
+      assertEquals(query.ramBytesUsed(), info.getMemorySizeInBytes());
+      assertEquals(initialUsage + query.ramBytesUsed(), memory.getUsedMemoryInBytes());
+      PreparedStatementHelper.unregister(session, "query_stmt");
+      assertNull(session.getPreparedStatement("query_stmt"));
+      assertEquals(initialUsage, memory.getUsedMemoryInBytes());
     } finally {
-      if (session.getPreparedStatement("insert_values") != null) {
-        PreparedStatementHelper.unregister(session, "insert_values");
+      if (session.getPreparedStatement("query_stmt") != null) {
+        PreparedStatementHelper.unregister(session, "query_stmt");
       }
       cache.invalid("testdb");
       config.setDataNodeId(originalDataNodeId);
@@ -835,7 +875,7 @@ public class AstMemoryEstimatorTest {
   }
 
   @Test
-  public void testPreparedInsertValuesParseFailureMemoryAccounting() {
+  public void testInsertValuesParseFailureMemoryAccounting() {
     TsTable table = new TsTable("insert_failure_memory");
     table.addColumnSchema(new TimeColumnSchema("time", TSDataType.TIMESTAMP));
     table.addColumnSchema(new TagColumnSchema("device", TSDataType.STRING));
@@ -851,12 +891,15 @@ public class AstMemoryEstimatorTest {
     config.setEnablePartialInsert(true);
     config.setDataNodeId(0);
     try {
-      InsertRows small =
-          (InsertRows) parseSQL("INSERT INTO insert_failure_memory VALUES(1,'d1',11,'bad')");
-      InsertRows large =
-          (InsertRows)
+      InsertValues small =
+          (InsertValues) parseSQL("INSERT INTO insert_failure_memory VALUES(1,'d1',11,'bad')");
+      InsertValues large =
+          (InsertValues)
               parseSQL(
                   "INSERT INTO insert_failure_memory VALUES(1,'d1',11,'" + "x".repeat(4096) + "')");
+      assertTrue(large.ramBytesUsed() > small.ramBytesUsed() + 4000);
+      materialize(small);
+      materialize(large);
       InsertRowStatement row = large.getInnerTreeStatement().getInsertRowStatementList().get(0);
       assertEquals(1, row.getFailedMeasurementNumber());
       assertNull(row.getValues()[2]);
@@ -864,16 +907,16 @@ public class AstMemoryEstimatorTest {
 
       IMemoryBlock memory = Coordinator.getCoordinatorMemoryBlock();
       long initialUsage = memory.getUsedMemoryInBytes();
-      PreparedStatementInfo info =
-          PreparedStatementHelper.register(session, "insert_failure", large);
-      assertEquals(large.ramBytesUsed(), info.getMemorySizeInBytes());
-      assertEquals(initialUsage + large.ramBytesUsed(), memory.getUsedMemoryInBytes());
-      PreparedStatementHelper.unregister(session, "insert_failure");
+      SemanticException registerException =
+          assertThrows(
+              SemanticException.class,
+              () -> PreparedStatementHelper.register(session, "insert_failure", large));
+      assertEquals(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1,
+          registerException.getMessage());
+      assertNull(session.getPreparedStatement("insert_failure"));
       assertEquals(initialUsage, memory.getUsedMemoryInBytes());
     } finally {
-      if (session.getPreparedStatement("insert_failure") != null) {
-        PreparedStatementHelper.unregister(session, "insert_failure");
-      }
       cache.invalid("testdb");
       config.setEnablePartialInsert(originalPartialInsert);
       config.setDataNodeId(originalDataNodeId);
@@ -881,7 +924,7 @@ public class AstMemoryEstimatorTest {
   }
 
   @Test
-  public void testPreparedInsertValuesPreservesParseFailures() {
+  public void testInsertValuesPreservesParseFailures() {
     TsTable table = new TsTable("insert_partial");
     table.addColumnSchema(new TimeColumnSchema("time", TSDataType.TIMESTAMP));
     table.addColumnSchema(new TagColumnSchema("device", TSDataType.STRING));
@@ -894,30 +937,21 @@ public class AstMemoryEstimatorTest {
     boolean originalPartialInsert = config.isEnablePartialInsert();
     config.setEnablePartialInsert(true);
     try {
-      Prepare prepare =
-          (Prepare)
-              parseSQL(
-                  "PREPARE insert_partial FROM INSERT INTO insert_partial "
-                      + "VALUES(1,'d1',11,'invalid integer')");
-      InsertRows original = (InsertRows) prepare.getSql();
-      InsertRowStatement originalRow =
-          original.getInnerTreeStatement().getInsertRowStatementList().get(0);
-      assertEquals(1, originalRow.getFailedMeasurementNumber());
-      for (int i = 0; i < 2; i++) {
-        InsertRows execution = original.copyForPreparedExecution();
-        InsertRowStatement executionRow =
-            execution.getInnerTreeStatement().getInsertRowStatementList().get(0);
-        execution.getInnerTreeStatement().semanticCheck();
-        assertEquals(originalRow.getFailedMeasurements(), executionRow.getFailedMeasurements());
-        assertEquals(originalRow.getFailedMessages(), executionRow.getFailedMessages());
-        assertEquals(11, executionRow.getValues()[1]);
-        assertNotSame(
-            originalRow.getFailedMeasurementInfoMap(), executionRow.getFailedMeasurementInfoMap());
-        executionRow.removeAllFailedMeasurementMarks();
-        assertEquals(1, originalRow.getFailedMeasurementNumber());
-        assertNull(originalRow.getMeasurements()[2]);
-        assertNull(originalRow.getValues()[2]);
-      }
+      InsertValues insert =
+          (InsertValues) parseSQL("INSERT INTO insert_partial VALUES(1,'d1',11,'invalid integer')");
+      materialize(insert);
+      InsertRowStatement row = insert.getInnerTreeStatement().getInsertRowStatementList().get(0);
+      insert.getInnerTreeStatement().semanticCheck();
+      assertEquals(1, row.getFailedMeasurementNumber());
+      assertEquals(Collections.singletonList("invalid"), row.getFailedMeasurements());
+      assertEquals(1, row.getFailedMessages().size());
+      assertEquals(11, row.getValues()[1]);
+      assertNull(row.getMeasurements()[2]);
+      assertNull(row.getValues()[2]);
+      row.removeAllFailedMeasurementMarks();
+      assertEquals(0, row.getFailedMeasurementNumber());
+      assertEquals("invalid", row.getMeasurements()[2]);
+      assertEquals("invalid integer", row.getValues()[2].toString());
     } finally {
       cache.invalid("testdb");
       config.setEnablePartialInsert(originalPartialInsert);
@@ -1056,5 +1090,25 @@ public class AstMemoryEstimatorTest {
     Statement statement = parseSQL(sb.toString());
     long memorySize = estimateMemorySize(statement);
     assertTrue("Memory size should be positive", memorySize > 0);
+  }
+
+  @Test
+  public void testLoadRamSizeCountsSharedFileOnce() throws IOException {
+    Path input = Files.createTempFile("load-ram-", ".tsfile");
+    try {
+      LoadTsFile load = LoadTsFile.createUnchecked(null, input.toString(), Collections.emptyMap());
+      File file = load.getTsFiles().get(0);
+      load.addTsFileResource(null);
+      long filesOnly = load.ramBytesUsed();
+      TsFileResource resource = new TsFileResource(file);
+      load.getResources().set(0, resource);
+      assertEquals(
+          filesOnly + resource.calculateRamSize() - MemUtils.getFileRamBytes(file),
+          load.ramBytesUsed());
+      resource.setFile(new File(file.getParentFile(), "0-2-0-0.tsfile"));
+      assertEquals(filesOnly + resource.calculateRamSize(), load.ramBytesUsed());
+    } finally {
+      Files.deleteIfExists(input);
+    }
   }
 }

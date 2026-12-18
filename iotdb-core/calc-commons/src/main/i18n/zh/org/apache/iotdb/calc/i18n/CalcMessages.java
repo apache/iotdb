@@ -74,6 +74,8 @@ public final class CalcMessages {
       "InputRowUtils 不应被实例化。";
   public static final String IN_LIST_LITERAL_FOR_TIMESTAMP_TYPE_RESTRICTION =
       "TIMESTAMP 的 InList 字面量只能是 LongLiteral、DoubleLiteral 和 GenericLiteral，当前为 %s";
+  public static final String IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE =
+      "IN 列表项字面量类型 %s 无法转换为列类型 %s";
   public static final String INVALID_AGGREGATION_FUNCTION = "无效的聚合函数：";
   public static final String INVALID_TEXT_INPUT_FOR_BOOLEAN =
       "布尔类型的文本输入无效：%s";
@@ -89,6 +91,7 @@ public final class CalcMessages {
   public static final String MULTIPLE_I_TEMPORARY_QUERY_DATA_FILE_SERVICE_PROVIDER_FOUND =
       "找到多个 ITemporaryQueryDataFileServiceProvider";
   public static final String NOT_ENOUGH_MEMORY_FOR_SORTING = "排序内存不足";
+  public static final String NULLIF_IS_NOT_SUPPORTED_YET = "暂不支持 NULLIF 函数。";
   public static final String NOT_YET_IMPLEMENTED = "尚未实现";
   public static final String NO_I_OBJECT_FILE_SERVICE_PROVIDER_FOUND =
       "未找到 IObjectFileServiceProvider";
@@ -558,6 +561,12 @@ public final class CalcMessages {
   public static final String
       EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_ARG_ARGUMENTS_BUT_GOT_ARG_D6249DD2 =
           "聚合函数 [%s] 需要 %d 个参数，但实际传入 %d 个";
+  public static final String
+      EXCEPTION_THE_TIME_UNIT_ARGUMENT_OF_AGGREGATE_FUNCTION_ARG_IS_INVALID_89D17438 =
+          "聚合函数 [%s] 的时间单位参数无效：%s";
+  public static final String
+      EXCEPTION_AGGREGATE_FUNCTION_ARG_VALUE_EXCEEDS_THE_FINITE_RANGE_OF_DOUBLE_48936427 =
+          "聚合函数 [%s] 的值超出了 double 的有限范围：%s";
 
   public static final String EXCEPTION_UNSUPPORTED_TARGET_DATATYPE_ARG_AFE3789A = "不支持的目标数据类型：%s";
 

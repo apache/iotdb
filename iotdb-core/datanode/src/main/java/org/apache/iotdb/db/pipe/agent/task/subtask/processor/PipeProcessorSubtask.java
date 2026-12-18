@@ -49,8 +49,8 @@ import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
-import com.google.common.util.concurrent.ListeningExecutorService;
-import com.google.common.util.concurrent.ListeningScheduledExecutorService;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningScheduledExecutorService;
 import org.apache.tsfile.external.commons.lang3.exception.ExceptionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -119,17 +119,21 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
     this.subtaskWorkerThreadPoolExecutor = subtaskWorkerThreadPoolExecutor;
     this.subtaskScheduler = subtaskScheduler;
 
-    // double check locking for constructing PipeProcessorSubtaskWorkerManager
-    if (subtaskWorkerManager.get() == null) {
+    // Double-checked locking. Recreate the manager if the cached one is bound to a shut-down
+    // executor, so subtasks are not scheduled to workers that can never run.
+    PipeProcessorSubtaskWorkerManager manager = subtaskWorkerManager.get();
+    if (manager == null || manager.isShutdown()) {
       synchronized (PipeProcessorSubtaskWorkerManager.class) {
-        if (subtaskWorkerManager.get() == null) {
-          subtaskWorkerManager.set(
+        manager = subtaskWorkerManager.get();
+        if (manager == null || manager.isShutdown()) {
+          manager =
               new PipeProcessorSubtaskWorkerManager(
-                  subtaskWorkerThreadPoolExecutor, subtaskWorkerScheduledExecutor));
+                  subtaskWorkerThreadPoolExecutor, subtaskWorkerScheduledExecutor);
+          subtaskWorkerManager.set(manager);
         }
       }
     }
-    subtaskWorkerManager.get().schedule(this);
+    manager.schedule(this);
   }
 
   @Override
@@ -140,6 +144,11 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
     } finally {
       executionGuard.exit();
     }
+  }
+
+  @Override
+  protected void onExecutionStart() {
+    executionGuard.check();
   }
 
   @Override
@@ -335,6 +344,13 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
 
   void setWorkerWakeUpCallback(final Runnable wakeUpCallback) {
     executionGuard.setWorkerWakeUpCallback(wakeUpCallback);
+  }
+
+  public void wakeUpWorker() {
+    final Runnable wakeUpCallback = executionGuard.getWorkerWakeUpCallback();
+    if (wakeUpCallback != null) {
+      wakeUpCallback.run();
+    }
   }
 
   @Override

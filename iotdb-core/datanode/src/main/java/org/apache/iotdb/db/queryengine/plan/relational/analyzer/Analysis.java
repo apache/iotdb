@@ -19,8 +19,11 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
+import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.SchemaPartition;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
@@ -45,6 +48,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Offset;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.OrderBy;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuantifiedComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
@@ -57,11 +61,13 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SubqueryExpr
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SubsetDefinition;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctionInvocation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WindowFrame;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.With;
 import org.apache.iotdb.commons.queryengine.plan.statement.component.FillPolicy;
 import org.apache.iotdb.commons.schema.table.InformationSchema;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.queryengine.common.DataNodeEndPoints;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.plan.analyze.IAnalysis;
@@ -74,19 +80,20 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.Ta
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 
-import com.google.common.collect.ArrayListMultimap;
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Multimap;
-import com.google.common.collect.Streams;
 import com.google.errorprone.annotations.Immutable;
+import org.apache.ratis.thirdparty.com.google.common.collect.ArrayListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.Multimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.Streams;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.TimeDuration;
 
 import javax.annotation.Nullable;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -101,22 +108,24 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 
-import static com.google.common.base.MoreObjects.toStringHelper;
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.base.Preconditions.checkNotNull;
-import static com.google.common.base.Preconditions.checkState;
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
 import static java.lang.String.format;
 import static java.util.Collections.unmodifiableList;
 import static java.util.Collections.unmodifiableMap;
 import static java.util.Collections.unmodifiableSet;
 import static java.util.Objects.requireNonNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.MoreObjects.toStringHelper;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkNotNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
 
 public class Analysis implements IAnalysis {
 
   private String databaseName;
   private List<TEndPoint> redirectNodeList;
+
+  private boolean internalRpcSession;
 
   @Nullable private Statement root;
   private boolean needSetHighestPriority;
@@ -141,6 +150,63 @@ public class Analysis implements IAnalysis {
   // We need to track this separately because there's no node we can attach it to.
   private final Map<NodeRef<QuerySpecification>, Scope> implicitFromScopes = new LinkedHashMap<>();
   private final Map<NodeRef<Node>, Scope> scopes = new LinkedHashMap<>();
+  private Map<NodeRef<PivotRelation>, PivotBinding> pivotBindings = Map.of();
+  private PivotInputPreparer pivotInputPreparer = PivotInputPreparer.NOOP;
+  private List<Expression> pivotParameters = List.of();
+  private int dynamicPivotDepth;
+
+  void setPivotInputPreparer(PivotInputPreparer preparer, List<Expression> parameters) {
+    pivotInputPreparer = preparer;
+    pivotParameters = parameters;
+  }
+
+  PivotInputPreparer getPivotInputPreparer() {
+    return pivotInputPreparer;
+  }
+
+  List<Expression> getPivotParameters() {
+    return pivotParameters;
+  }
+
+  void enterDynamicPivot() {
+    if (dynamicPivotDepth >= 8) {
+      throw new SemanticException(
+          DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_NESTING_DEPTH_EXCEEDS_EIGHT_A3F4F166);
+    }
+    dynamicPivotDepth++;
+  }
+
+  void exitDynamicPivot() {
+    dynamicPivotDepth--;
+  }
+
+  public void setPivotBinding(PivotRelation relation, PivotBinding binding) {
+    if (pivotBindings.isEmpty()) {
+      pivotBindings = new LinkedHashMap<>();
+    }
+    pivotBindings.put(NodeRef.of(relation), binding);
+  }
+
+  public PivotBinding getPivotBinding(PivotRelation relation) {
+    return pivotBindings.get(NodeRef.of(relation));
+  }
+
+  private Map<NodeRef<UnpivotRelation>, UnpivotBinding> unpivotBindings = Map.of();
+
+  public void setUnpivotBinding(UnpivotRelation relation, UnpivotBinding binding) {
+    if (unpivotBindings.isEmpty()) {
+      unpivotBindings = new LinkedHashMap<>();
+    }
+    unpivotBindings.put(NodeRef.of(relation), binding);
+  }
+
+  public UnpivotBinding getUnpivotBinding(UnpivotRelation relation) {
+    return unpivotBindings.get(NodeRef.of(relation));
+  }
+
+  public boolean hasUnpivot() {
+    return !unpivotBindings.isEmpty();
+  }
 
   private final Map<NodeRef<Expression>, ResolvedField> columnReferences = new LinkedHashMap<>();
 
@@ -170,6 +236,9 @@ public class Analysis implements IAnalysis {
   private final Map<NodeRef<Fill>, FillAnalysis> fill = new LinkedHashMap<>();
   private final Map<NodeRef<Offset>, Long> offset = new LinkedHashMap<>();
   private final Map<NodeRef<Node>, OptionalLong> limit = new LinkedHashMap<>();
+  private final Map<NodeRef<Node>, Optional<ZoneId>> node2timeZones = new LinkedHashMap<>();
+  // The effective time zone of the outermost query, returned to the client for timestamp rendering
+  private Optional<ZoneId> rootTimeZone = Optional.empty();
   private final Map<NodeRef<AllColumns>, List<Field>> selectAllResultFields = new LinkedHashMap<>();
   private boolean containsSelectDistinct;
 
@@ -271,6 +340,10 @@ public class Analysis implements IAnalysis {
         ImmutableMap.copyOf(
             requireNonNull(
                 parameters, DataNodeQueryMessages.EXCEPTION_PARAMETERS_IS_NULL_418C7892));
+  }
+
+  public void setInternalRpcSession(final boolean internalRpcSession) {
+    this.internalRpcSession = internalRpcSession;
   }
 
   public void updateNeedSetHighestPriority(QualifiedObjectName tableName) {
@@ -434,8 +507,12 @@ public class Analysis implements IAnalysis {
   }
 
   public boolean noAggregates() {
-    return aggregates.isEmpty()
-        || (aggregates.size() == 1 && aggregates.entrySet().iterator().next().getValue().isEmpty());
+    // PIVOT aggregates are bound to a relation rather than a QuerySpecification. An empty
+    // table scan must still run through the aggregation (not finish during partition lookup).
+    return pivotBindings.isEmpty()
+        && (aggregates.isEmpty()
+            || (aggregates.size() == 1
+                && aggregates.entrySet().iterator().next().getValue().isEmpty()));
   }
 
   public void setOrderByAggregates(OrderBy node, List<Expression> aggregates) {
@@ -608,6 +685,30 @@ public class Analysis implements IAnalysis {
         DataNodeQueryMessages.EXCEPTION_MISSING_LIMIT_VALUE_FOR_NODE_ARG_DD5FD777,
         node);
     return limit.get(NodeRef.of(node));
+  }
+
+  public void setTz(Node node, Optional<ZoneId> tz) {
+    node2timeZones.put(NodeRef.of(node), tz);
+  }
+
+  public Optional<ZoneId> getTz(Node node) {
+    return node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
+  }
+
+  public void setRootTimeZone(Optional<ZoneId> rootTimeZone) {
+    this.rootTimeZone = requireNonNull(rootTimeZone, QueryMessages.EXCEPTION_TZ_IS_NULL_EFBAEC33);
+  }
+
+  public Optional<ZoneId> getRootTimeZone() {
+    return rootTimeZone;
+  }
+
+  public void setExpressionTimeZone(Node node, ZoneId timeZone) {
+    node2timeZones.put(NodeRef.of(node), Optional.of(timeZone));
+  }
+
+  public Optional<ZoneId> getExpressionTimeZone(Node node) {
+    return node2timeZones.getOrDefault(NodeRef.of(node), Optional.empty());
   }
 
   public void setSelectAllResultFields(AllColumns node, List<Field> expressions) {
@@ -1050,16 +1151,21 @@ public class Analysis implements IAnalysis {
   }
 
   @Override
-  public void setRedirectNodeList(final List<TEndPoint> redirectNodeList) {
-    this.redirectNodeList = redirectNodeList;
+  public void setRedirectNodeList(final List<TDataNodeLocation> dataNodeLocations) {
+    redirectNodeList = new ArrayList<>(dataNodeLocations.size());
+    for (final TDataNodeLocation dataNodeLocation : dataNodeLocations) {
+      redirectNodeList.add(
+          DataNodeEndPoints.getRedirectEndPoint(dataNodeLocation, internalRpcSession));
+    }
   }
 
   @Override
-  public void addEndPointToRedirectNodeList(final TEndPoint endPoint) {
+  public void addEndPointToRedirectNodeList(final TDataNodeLocation dataNodeLocation) {
     if (redirectNodeList == null) {
       redirectNodeList = new ArrayList<>();
     }
-    redirectNodeList.add(endPoint);
+    redirectNodeList.add(
+        DataNodeEndPoints.getRedirectEndPoint(dataNodeLocation, internalRpcSession));
   }
 
   public void setTableFunctionAnalysis(

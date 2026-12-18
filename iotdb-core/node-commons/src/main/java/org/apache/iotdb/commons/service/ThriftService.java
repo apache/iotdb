@@ -41,7 +41,7 @@ public abstract class ThriftService implements IService {
       String.format(
           "%s:%s=%s",
           IoTDBConstant.IOTDB_SERVICE_JMX_NAME, IoTDBConstant.JMX_TYPE, getID().getJmxName());
-  protected AbstractThriftServiceThread thriftServiceThread;
+  protected volatile AbstractThriftServiceThread thriftServiceThread;
   protected TProcessor processor;
 
   private CountDownLatch stopLatch;
@@ -64,6 +64,16 @@ public abstract class ThriftService implements IService {
     } else {
       return STATUS_DOWN;
     }
+  }
+
+  public long reclaimIdleServerBuffers(long targetBytes) {
+    AbstractThriftServiceThread serviceThread = thriftServiceThread;
+    return serviceThread == null ? 0 : serviceThread.reclaimIdleServerBuffers(targetBytes);
+  }
+
+  public long reclaimOneIdleServerConnection() {
+    AbstractThriftServiceThread serviceThread = thriftServiceThread;
+    return serviceThread == null ? 0 : serviceThread.reclaimOneIdleServerConnection();
   }
 
   @Override
@@ -118,13 +128,17 @@ public abstract class ThriftService implements IService {
         // sleep 100ms for waiting the rpc server start.
         Thread.sleep(100);
       }
-    } catch (InterruptedException
-        | ClassNotFoundException
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new StartupException(this.getID().getName(), e.getMessage());
+    } catch (ClassNotFoundException
         | IllegalAccessException
         | InstantiationException
         | NoSuchMethodException
         | InvocationTargetException e) {
-      Thread.currentThread().interrupt();
+      // only an interruption re-sets the interrupt flag; a failed start (e.g. the port is in use,
+      // reported as IllegalAccessException) must not leave the calling thread interrupted, or the
+      // cleanup after it runs on an interrupted thread
       throw new StartupException(this.getID().getName(), e.getMessage());
     }
 

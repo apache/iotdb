@@ -54,11 +54,13 @@ import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.Schema;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public class ReadChunkCompactionPerformer implements ISeqCompactionPerformer {
@@ -78,6 +80,7 @@ public class ReadChunkCompactionPerformer implements ISeqCompactionPerformer {
 
   private EncryptParameter firstEncryptParameter;
   private boolean tableModel;
+  private Map<TsFileResource, File> sourceFileReaderOverrides = Collections.emptyMap();
 
   @TestOnly
   public ReadChunkCompactionPerformer(List<TsFileResource> sourceFiles, TsFileResource targetFile) {
@@ -139,7 +142,8 @@ public class ReadChunkCompactionPerformer implements ISeqCompactionPerformer {
           InterruptedException,
           StorageEngineException,
           PageException {
-    try (MultiTsFileDeviceIterator deviceIterator = new MultiTsFileDeviceIterator(seqFiles)) {
+    try (MultiTsFileDeviceIterator deviceIterator =
+        new MultiTsFileDeviceIterator(seqFiles, sourceFileReaderOverrides)) {
       tableModel = PathUtils.isTableModelDatabase(deviceIterator.getDatabaseName());
       schema =
           CompactionTableSchemaCollector.collectSchema(
@@ -233,6 +237,12 @@ public class ReadChunkCompactionPerformer implements ISeqCompactionPerformer {
   }
 
   @Override
+  public void setSourceFileReaderOverrides(Map<TsFileResource, File> sourceFileReaderOverrides) {
+    this.sourceFileReaderOverrides =
+        sourceFileReaderOverrides == null ? Collections.emptyMap() : sourceFileReaderOverrides;
+  }
+
+  @Override
   public void setSummary(CompactionTaskSummary summary) {
     this.summary = summary;
   }
@@ -268,8 +278,8 @@ public class ReadChunkCompactionPerformer implements ISeqCompactionPerformer {
         targetResource.updateEndTime(device, chunkMetadata.getEndTime());
       }
     }
-    writer.checkMetadataSizeAndMayFlush();
     writer.endChunkGroup();
+    writer.checkMetadataSizeAndMayFlush();
   }
 
   private void checkThreadInterrupted() throws InterruptedException {

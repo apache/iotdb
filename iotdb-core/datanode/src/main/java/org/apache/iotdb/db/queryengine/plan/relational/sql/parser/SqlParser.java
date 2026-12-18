@@ -19,10 +19,12 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.sql.parser;
 
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DataType;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NodeLocation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.CaseInsensitiveStream;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingException;
@@ -34,6 +36,7 @@ import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlLexer;
 import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlParser;
 
 import org.antlr.v4.runtime.ANTLRErrorListener;
+import org.antlr.v4.runtime.BailErrorStrategy;
 import org.antlr.v4.runtime.BaseErrorListener;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonToken;
@@ -47,6 +50,7 @@ import org.antlr.v4.runtime.Recognizer;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.atn.PredictionMode;
 import org.antlr.v4.runtime.misc.Pair;
+import org.antlr.v4.runtime.misc.ParseCancellationException;
 import org.antlr.v4.runtime.tree.TerminalNode;
 
 import java.time.ZoneId;
@@ -54,11 +58,14 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static java.util.Objects.requireNonNull;
 
 public class SqlParser {
+
+  private static final String STATEMENT = "statement";
 
   private static final PerformanceOverviewMetrics PERFORMANCE_OVERVIEW_METRICS =
       PerformanceOverviewMetrics.getInstance();
@@ -106,19 +113,39 @@ public class SqlParser {
 
   public Statement createStatement(String sql, ZoneId zoneId, IClientSession clientSession) {
     return (Statement)
-        invokeParser("statement", sql, RelationalSqlParser::singleStatement, zoneId, clientSession);
+        invokeParser(STATEMENT, sql, RelationalSqlParser::singleStatement, zoneId, clientSession);
   }
 
   public Statement createStatement(
       String sql, NodeLocation location, ZoneId zoneId, IClientSession clientSession) {
     return (Statement)
         invokeParser(
-            "statement",
+            STATEMENT,
             sql,
             Optional.ofNullable(location),
             RelationalSqlParser::singleStatement,
             zoneId,
             clientSession);
+  }
+
+  public Query createQueryStatement(
+      String sql, ZoneId zoneId, IClientSession clientSession, String nonQueryErrorMessage) {
+    return (Query)
+        invokeParser(
+            STATEMENT,
+            sql,
+            Optional.empty(),
+            RelationalSqlParser::singleStatement,
+            zoneId,
+            clientSession,
+            tree -> {
+              RelationalSqlParser.SingleStatementContext singleStatement =
+                  (RelationalSqlParser.SingleStatementContext) tree;
+              if (!(singleStatement.statement().queryStatement()
+                  instanceof RelationalSqlParser.StatementDefaultContext)) {
+                throw new SemanticException(nonQueryErrorMessage);
+              }
+            });
   }
 
   public Expression createExpression(String expression, ZoneId zoneId) {
@@ -148,6 +175,17 @@ public class SqlParser {
       Function<RelationalSqlParser, ParserRuleContext> parseFunction,
       ZoneId zoneId,
       IClientSession clientSession) {
+    return invokeParser(name, sql, location, parseFunction, zoneId, clientSession, null);
+  }
+
+  private Node invokeParser(
+      String name,
+      String sql,
+      Optional<NodeLocation> location,
+      Function<RelationalSqlParser, ParserRuleContext> parseFunction,
+      ZoneId zoneId,
+      IClientSession clientSession,
+      Consumer<ParserRuleContext> postParseValidator) {
     long startTime = System.nanoTime();
     try {
       RelationalSqlLexer lexer =
@@ -158,7 +196,7 @@ public class SqlParser {
 
       // Override the default error strategy to not attempt inserting or deleting a token.
       // Otherwise, it messes up error reporting
-      parser.setErrorHandler(
+      DefaultErrorStrategy reportingErrorStrategy =
           new DefaultErrorStrategy() {
             @Override
             public Token recoverInline(Parser recognizer) throws RecognitionException {
@@ -167,7 +205,11 @@ public class SqlParser {
               }
               throw new InputMismatchException(recognizer, nextTokensState, nextTokensContext);
             }
-          });
+          };
+      // Any error in the SLL stage falls back to the LL stage, which reports it with the strategy
+      // above, so the SLL stage needs no recovery; BailErrorStrategy also skips the per-rule sync()
+      // checks.
+      parser.setErrorHandler(new BailErrorStrategy());
 
       parser.addParseListener(new PostProcessor(Arrays.asList(parser.getRuleNames()), parser));
 
@@ -183,10 +225,11 @@ public class SqlParser {
           // first, try parsing with potentially faster SLL mode
           parser.getInterpreter().setPredictionMode(PredictionMode.SLL);
           tree = parseFunction.apply(parser);
-        } catch (ParsingException ex) {
+        } catch (ParsingException | ParseCancellationException ex) {
           // if we fail, parse with LL mode
           tokenStream.seek(0); // rewind input stream
           parser.reset();
+          parser.setErrorHandler(reportingErrorStrategy);
 
           parser.getInterpreter().setPredictionMode(PredictionMode.LL);
           tree = parseFunction.apply(parser);
@@ -203,6 +246,10 @@ public class SqlParser {
                   e.getColumnNumber() + (line == 1 ? column : 0));
             });
         throw e;
+      }
+
+      if (postParseValidator != null) {
+        postParseValidator.accept(tree);
       }
 
       return new AstBuilder(location.orElse(null), zoneId, clientSession).visit(tree);

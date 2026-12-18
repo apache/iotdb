@@ -21,7 +21,10 @@ package org.apache.iotdb.jdbc;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.rpc.RpcUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.i18n.RpcMessages;
 import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
+import org.apache.iotdb.service.rpc.thrift.TSCancelOperationReq;
 import org.apache.iotdb.service.rpc.thrift.TSCloseOperationReq;
 import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementReq;
 import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementResp;
@@ -43,6 +46,7 @@ import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -172,6 +176,427 @@ public class IoTDBJDBCResultSetTest {
     /*
      * step 1: execute statement
      */
+    mockVehicleQueryResponse();
+
+    boolean hasResultSet = statement.execute(testSql);
+    Assert.assertTrue(hasResultSet);
+
+    verify(fetchMetadataResp, times(0)).getDataType();
+
+    /*
+     * step 2: fetch result
+     */
+    fetchResultsResp.hasResultSet = true; // at the first time to fetch
+
+    try (ResultSet resultSet = statement.getResultSet()) {
+      Assert.assertTrue(resultSet.isWrapperFor(IoTDBJDBCResultSet.class));
+      Assert.assertTrue(resultSet.isWrapperFor(ResultSet.class));
+      Assert.assertFalse(resultSet.isWrapperFor(String.class));
+      Assert.assertFalse(resultSet.isWrapperFor(null));
+      Assert.assertSame(resultSet, resultSet.unwrap(IoTDBJDBCResultSet.class));
+      Assert.assertSame(resultSet, resultSet.unwrap(ResultSet.class));
+      Assert.assertEquals(ResultSet.HOLD_CURSORS_OVER_COMMIT, resultSet.getHoldability());
+      Assert.assertEquals(ResultSet.FETCH_FORWARD, resultSet.getFetchDirection());
+      resultSet.setFetchDirection(ResultSet.FETCH_FORWARD);
+      Assert.assertThrows(
+          SQLException.class, () -> resultSet.setFetchDirection(ResultSet.FETCH_REVERSE));
+      Assert.assertEquals(Config.DEFAULT_FETCH_SIZE, resultSet.getFetchSize());
+      resultSet.setFetchSize(123);
+      Assert.assertEquals(123, resultSet.getFetchSize());
+      resultSet.setFetchSize(0);
+      Assert.assertEquals(Config.DEFAULT_FETCH_SIZE, resultSet.getFetchSize());
+      Assert.assertThrows(SQLException.class, () -> resultSet.setFetchSize(-1));
+      Assert.assertNull(resultSet.getWarnings());
+      resultSet.clearWarnings();
+
+      // check columnInfoMap
+      Assert.assertEquals(1, resultSet.findColumn("Time"));
+      Assert.assertEquals(2, resultSet.findColumn("root.vehicle.d0.s2"));
+      Assert.assertEquals(3, resultSet.findColumn("root.vehicle.d0.s1"));
+      Assert.assertEquals(4, resultSet.findColumn("root.vehicle.d0.s0"));
+      Assert.assertThrows(SQLException.class, () -> resultSet.findColumn("missing"));
+      Assert.assertThrows(SQLException.class, () -> resultSet.getString(0));
+      Assert.assertThrows(SQLException.class, () -> resultSet.getObject("missing"));
+      Assert.assertThrows(SQLException.class, () -> resultSet.getTimestamp("missing"));
+      Assert.assertThrows(
+          SQLException.class, () -> ((IoTDBJDBCResultSet) resultSet).getColumnTypeByIndex(0));
+
+      ResultSetMetaData resultSetMetaData = resultSet.getMetaData();
+      // check columnInfoList
+      Assert.assertEquals("Time", resultSetMetaData.getColumnName(1));
+      Assert.assertEquals("root.vehicle.d0.s2", resultSetMetaData.getColumnName(2));
+      Assert.assertEquals("root.vehicle.d0.s1", resultSetMetaData.getColumnName(3));
+      Assert.assertEquals("root.vehicle.d0.s0", resultSetMetaData.getColumnName(4));
+      Assert.assertEquals("root.vehicle.d0.s2", resultSetMetaData.getColumnName(5));
+      // check columnTypeList
+      Assert.assertEquals(Types.TIMESTAMP, resultSetMetaData.getColumnType(1));
+      Assert.assertEquals(Types.FLOAT, resultSetMetaData.getColumnType(2));
+      Assert.assertEquals(Types.BIGINT, resultSetMetaData.getColumnType(3));
+      Assert.assertEquals(Types.INTEGER, resultSetMetaData.getColumnType(4));
+      Assert.assertEquals(Types.FLOAT, resultSetMetaData.getColumnType(5));
+      // check fetched result
+      int colCount = resultSetMetaData.getColumnCount();
+      StringBuilder resultStr = new StringBuilder();
+      List<Object> resultObjectList = new ArrayList<>();
+      for (int i = 1; i < colCount + 1; i++) { // meta title
+        resultStr.append(resultSetMetaData.getColumnName(i)).append(",");
+      }
+      resultStr.append("\n");
+      boolean firstRow = true;
+      while (resultSet.next()) { // data
+        if (firstRow) {
+          Assert.assertNull(resultSet.getDate(4));
+          Assert.assertTrue(resultSet.wasNull());
+          Assert.assertNull(resultSet.getTime(4));
+          Assert.assertTrue(resultSet.wasNull());
+          Assert.assertNull(resultSet.getTimestamp(4));
+          Assert.assertTrue(resultSet.wasNull());
+          Assert.assertNull(resultSet.getBigDecimal(4, 2));
+          Assert.assertTrue(resultSet.wasNull());
+          Assert.assertNull(resultSet.getBigDecimal("root.vehicle.d0.s0", 2));
+          Assert.assertTrue(resultSet.wasNull());
+          Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(4, -1));
+          firstRow = false;
+        }
+        for (int i = 1; i <= colCount; i++) {
+          resultStr.append(resultSet.getString(i)).append(",");
+          resultObjectList.add(resultSet.getObject(i));
+        }
+        resultStr.append("\n");
+        fetchResultsResp.hasResultSet = false; // at the second time to fetch
+      }
+      Assert.assertFalse(resultSet.next());
+      String standard =
+          "Time,root.vehicle.d0.s2,root.vehicle.d0.s1,root.vehicle.d0.s0,root.vehicle.d0.s2,\n"
+              + "2,2.22,40000,null,2.22,\n"
+              + "3,3.33,null,null,3.33,\n"
+              + "4,4.44,null,null,4.44,\n"
+              + "50,null,50000,null,null,\n"
+              + "100,null,199,null,null,\n"
+              + "101,null,199,null,null,\n"
+              + "103,null,199,null,null,\n"
+              + "105,11.11,199,33333,11.11,\n"
+              + "1000,1000.11,55555,22222,1000.11,\n"; // Note the LIMIT&OFFSET clause takes effect
+      Assert.assertEquals(standard, resultStr.toString());
+      List<Object> standardObject = new ArrayList<>();
+      constructObjectList(standardObject);
+      Assert.assertEquals(standardObject.size(), resultObjectList.size());
+      for (int i = 0; i < standardObject.size(); i++) {
+        Assert.assertEquals(standardObject.get(i), resultObjectList.get(i));
+      }
+    }
+
+    // The client get TSQueryDataSet at the first request
+    verify(fetchResultsResp, times(0)).getStatus();
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testBigDecimalScaleUsesFractionalDigits() throws Exception {
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    try (ResultSet resultSet = statement.getResultSet()) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(2L, resultSet.getLong(1));
+      Assert.assertEquals(new BigDecimal("2.2"), resultSet.getBigDecimal(2, 1));
+      Assert.assertEquals(new BigDecimal("2"), resultSet.getBigDecimal(2, 0));
+      Assert.assertEquals(new BigDecimal("2.2"), resultSet.getBigDecimal("root.vehicle.d0.s2", 1));
+      Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(2, -1));
+
+      boolean foundLargeValue = false;
+      while (resultSet.next()) {
+        if (resultSet.getLong(1) == 1000) {
+          Assert.assertEquals(new BigDecimal("1000.11"), resultSet.getBigDecimal(2, 2));
+          Assert.assertEquals(
+              new BigDecimal("1000.11"), resultSet.getBigDecimal("root.vehicle.d0.s2", 2));
+          foundLargeValue = true;
+          break;
+        }
+      }
+      Assert.assertTrue(foundLargeValue);
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testTimestampByNameUsesConnectionTimePrecision() throws Exception {
+    when(connection.getTimeFactor()).thenReturn(1_000_000);
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    try (ResultSet resultSet = statement.getResultSet()) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(resultSet.getTimestamp(1), resultSet.getTimestamp("Time"));
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testClosedResultSetRejectsCachedReads() throws Exception {
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    ResultSet resultSet = statement.getResultSet();
+    Assert.assertTrue(resultSet.next());
+
+    resultSet.close();
+
+    Assert.assertTrue(resultSet.isClosed());
+    Assert.assertThrows(SQLException.class, () -> resultSet.isWrapperFor(ResultSet.class));
+    Assert.assertThrows(SQLException.class, () -> resultSet.unwrap(ResultSet.class));
+    Assert.assertThrows(SQLException.class, () -> resultSet.clearWarnings());
+    Assert.assertThrows(SQLException.class, () -> resultSet.next());
+    Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(1));
+    Assert.assertThrows(SQLException.class, () -> resultSet.getBlob(1));
+    Assert.assertThrows(SQLException.class, () -> resultSet.getBytes(1));
+    Assert.assertThrows(SQLException.class, () -> resultSet.getConcurrency());
+    Assert.assertThrows(SQLException.class, () -> resultSet.getFetchDirection());
+    Assert.assertThrows(
+        SQLException.class, () -> resultSet.setFetchDirection(ResultSet.FETCH_FORWARD));
+    Assert.assertThrows(SQLException.class, () -> resultSet.getFetchSize());
+    Assert.assertThrows(SQLException.class, () -> resultSet.setFetchSize(1));
+    Assert.assertThrows(SQLException.class, () -> resultSet.getHoldability());
+    Assert.assertThrows(SQLException.class, () -> resultSet.getStatement());
+    Assert.assertThrows(SQLException.class, () -> resultSet.getString(1));
+    Assert.assertThrows(SQLException.class, () -> resultSet.findColumn("Time"));
+    Assert.assertThrows(SQLException.class, () -> resultSet.getMetaData());
+    Assert.assertThrows(SQLException.class, () -> resultSet.getType());
+    Assert.assertThrows(SQLException.class, () -> resultSet.getWarnings());
+    Assert.assertThrows(SQLException.class, () -> resultSet.wasNull());
+    Assert.assertThrows(
+        SQLException.class, () -> ((IoTDBJDBCResultSet) resultSet).isSetTracingInfo());
+    Assert.assertThrows(
+        SQLException.class, () -> ((IoTDBJDBCResultSet) resultSet).isIgnoreTimeStamp());
+    Assert.assertThrows(
+        SQLException.class, () -> ((IoTDBJDBCResultSet) resultSet).getColumnTypeByIndex(1));
+    Assert.assertThrows(
+        SQLException.class, () -> ((IoTDBJDBCResultSet) resultSet).getOperationType());
+
+    SQLException unsupportedException =
+        Assert.assertThrows(SQLException.class, () -> resultSet.absolute(1));
+    Assert.assertEquals("ResultSet has been closed", unsupportedException.getMessage());
+    unsupportedException =
+        Assert.assertThrows(SQLException.class, () -> resultSet.updateString(1, "x"));
+    Assert.assertEquals("ResultSet has been closed", unsupportedException.getMessage());
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testLocalResultSetCloseDoesNotCloseServerOperation() throws Exception {
+    ResultSet resultSet =
+        new IoTDBJDBCResultSet(
+            statement,
+            Collections.singletonList("s1"),
+            Collections.singletonList("INT32"),
+            Collections.singletonMap("s1", 0),
+            true,
+            client,
+            null,
+            -1,
+            sessionId,
+            Collections.<ByteBuffer>emptyList(),
+            null,
+            (long) 60 * 1000,
+            false,
+            zoneID);
+
+    resultSet.close();
+
+    Assert.assertTrue(resultSet.isClosed());
+    verify(client, times(0)).closeOperation(any(TSCloseOperationReq.class));
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testResultSetCloseClearsStatementQueryId() throws Exception {
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    ResultSet resultSet = statement.getResultSet();
+    resultSet.close();
+    statement.cancel();
+
+    Assert.assertTrue(resultSet.isClosed());
+    verify(client, times(0)).cancelOperation(any(TSCancelOperationReq.class));
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testStatementCloseClosesCurrentResultSet() throws Exception {
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    ResultSet resultSet = statement.getResultSet();
+    Assert.assertFalse(resultSet.isClosed());
+
+    statement.close();
+
+    Assert.assertTrue(statement.isClosed());
+    Assert.assertTrue(resultSet.isClosed());
+    Assert.assertThrows(SQLException.class, () -> resultSet.next());
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testFailedCloseStillMarksResultSetClosed() throws Exception {
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    TSStatus closeFailure = new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+    closeFailure.setMessage("close failed");
+    when(client.closeOperation(any(TSCloseOperationReq.class))).thenReturn(closeFailure);
+
+    ResultSet resultSet = statement.getResultSet();
+    Assert.assertThrows(SQLException.class, resultSet::close);
+
+    Assert.assertTrue(resultSet.isClosed());
+    Assert.assertThrows(SQLException.class, resultSet::next);
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testExecuteRetriesFailedResultSetClose() throws Exception {
+    mockVehicleQueryResponse();
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+    ResultSet previousResultSet = statement.getResultSet();
+    TSStatus closeFailure = new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+    closeFailure.setMessage("close failed");
+    when(client.closeOperation(any(TSCloseOperationReq.class)))
+        .thenReturn(closeFailure, successStatus);
+
+    Assert.assertThrows(
+        SQLException.class, () -> statement.execute("select * from root.vehicle.d0"));
+    Assert.assertTrue(previousResultSet.isClosed());
+    Assert.assertSame(previousResultSet, statement.getResultSet());
+    verify(client, times(1)).executeStatementV2(any(TSExecuteStatementReq.class));
+
+    mockVehicleQueryResponse();
+    execResp.queryResult = FakedFirstFetchTsBlockResult();
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+    verify(client, times(2)).closeOperation(any(TSCloseOperationReq.class));
+    Assert.assertNotSame(previousResultSet, statement.getResultSet());
+    statement.getResultSet().close();
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testExplicitCloseRetriesFailedServerCleanup() throws Exception {
+    mockVehicleQueryResponse();
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+    ResultSet resultSet = statement.getResultSet();
+    TSStatus closeFailure = new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+    closeFailure.setMessage("close failed");
+    when(client.closeOperation(any(TSCloseOperationReq.class)))
+        .thenReturn(closeFailure, successStatus);
+
+    Assert.assertThrows(SQLException.class, resultSet::close);
+    Assert.assertTrue(resultSet.isClosed());
+    resultSet.close();
+    resultSet.close();
+
+    verify(client, times(2)).closeOperation(any(TSCloseOperationReq.class));
+    statement.cancel();
+    verify(client, times(0)).cancelOperation(any(TSCancelOperationReq.class));
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testStatementExecutionClosesPreviousResultSet() throws Exception {
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    ResultSet previousResultSet = statement.getResultSet();
+    Assert.assertFalse(previousResultSet.isClosed());
+
+    mockVehicleQueryResponse();
+    execResp.queryResult = FakedFirstFetchTsBlockResult();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    Assert.assertTrue(previousResultSet.isClosed());
+    Assert.assertThrows(SQLException.class, () -> previousResultSet.next());
+
+    ResultSet currentResultSet = statement.getResultSet();
+    Assert.assertNotSame(previousResultSet, currentResultSet);
+    Assert.assertFalse(currentResultSet.isClosed());
+
+    currentResultSet.close();
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testExecuteUpdateClosesCurrentResultSet() throws Exception {
+    mockVehicleQueryResponse();
+    when(client.executeUpdateStatement(any(TSExecuteStatementReq.class))).thenReturn(execResp);
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    ResultSet resultSet = statement.getResultSet();
+    Assert.assertFalse(resultSet.isClosed());
+
+    Assert.assertEquals(0, statement.executeUpdate("insert into root.sg.d(time,s) values(1,1)"));
+
+    Assert.assertTrue(resultSet.isClosed());
+    Assert.assertNull(statement.getResultSet());
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testGetMoreResultsClosesCurrentResultSet() throws Exception {
+    mockVehicleQueryResponse();
+
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+
+    ResultSet resultSet = statement.getResultSet();
+    Assert.assertFalse(resultSet.isClosed());
+
+    Assert.assertFalse(statement.getMoreResults());
+
+    Assert.assertTrue(resultSet.isClosed());
+    Assert.assertNull(statement.getResultSet());
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testExhaustedResultSetIsNotReportedClosed() throws Exception {
+    mockTextQueryResponse();
+
+    Assert.assertTrue(statement.execute("select s3 from root.vehicle.d0"));
+
+    ResultSet resultSet = statement.getResultSet();
+    Assert.assertTrue(resultSet.next());
+    Assert.assertFalse(resultSet.next());
+    Assert.assertFalse(resultSet.isClosed());
+    Assert.assertEquals(ResultSet.TYPE_FORWARD_ONLY, resultSet.getType());
+
+    resultSet.close();
+
+    Assert.assertTrue(resultSet.isClosed());
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testInvalidBigDecimalConversionThrowsSQLException() throws Exception {
+    mockTextQueryResponse();
+
+    Assert.assertTrue(statement.execute("select s3 from root.vehicle.d0"));
+
+    try (ResultSet resultSet = statement.getResultSet()) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(2));
+      Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal("root.vehicle.d0.s3"));
+    }
+  }
+
+  private void mockVehicleQueryResponse() {
     List<String> columns = new ArrayList<>();
     columns.add("root.vehicle.d0.s2");
     columns.add("root.vehicle.d0.s1");
@@ -208,75 +633,6 @@ public class IoTDBJDBCResultSetTest {
         .doReturn("FLOAT")
         .when(fetchMetadataResp)
         .getDataType();
-
-    boolean hasResultSet = statement.execute(testSql);
-    Assert.assertTrue(hasResultSet);
-
-    verify(fetchMetadataResp, times(0)).getDataType();
-
-    /*
-     * step 2: fetch result
-     */
-    fetchResultsResp.hasResultSet = true; // at the first time to fetch
-
-    try (ResultSet resultSet = statement.getResultSet()) {
-      // check columnInfoMap
-      Assert.assertEquals(1, resultSet.findColumn("Time"));
-      Assert.assertEquals(2, resultSet.findColumn("root.vehicle.d0.s2"));
-      Assert.assertEquals(3, resultSet.findColumn("root.vehicle.d0.s1"));
-      Assert.assertEquals(4, resultSet.findColumn("root.vehicle.d0.s0"));
-
-      ResultSetMetaData resultSetMetaData = resultSet.getMetaData();
-      // check columnInfoList
-      Assert.assertEquals("Time", resultSetMetaData.getColumnName(1));
-      Assert.assertEquals("root.vehicle.d0.s2", resultSetMetaData.getColumnName(2));
-      Assert.assertEquals("root.vehicle.d0.s1", resultSetMetaData.getColumnName(3));
-      Assert.assertEquals("root.vehicle.d0.s0", resultSetMetaData.getColumnName(4));
-      Assert.assertEquals("root.vehicle.d0.s2", resultSetMetaData.getColumnName(5));
-      // check columnTypeList
-      Assert.assertEquals(Types.TIMESTAMP, resultSetMetaData.getColumnType(1));
-      Assert.assertEquals(Types.FLOAT, resultSetMetaData.getColumnType(2));
-      Assert.assertEquals(Types.BIGINT, resultSetMetaData.getColumnType(3));
-      Assert.assertEquals(Types.INTEGER, resultSetMetaData.getColumnType(4));
-      Assert.assertEquals(Types.FLOAT, resultSetMetaData.getColumnType(5));
-      // check fetched result
-      int colCount = resultSetMetaData.getColumnCount();
-      StringBuilder resultStr = new StringBuilder();
-      List<Object> resultObjectList = new ArrayList<>();
-      for (int i = 1; i < colCount + 1; i++) { // meta title
-        resultStr.append(resultSetMetaData.getColumnName(i)).append(",");
-      }
-      resultStr.append("\n");
-      while (resultSet.next()) { // data
-        for (int i = 1; i <= colCount; i++) {
-          resultStr.append(resultSet.getString(i)).append(",");
-          resultObjectList.add(resultSet.getObject(i));
-        }
-        resultStr.append("\n");
-        fetchResultsResp.hasResultSet = false; // at the second time to fetch
-      }
-      String standard =
-          "Time,root.vehicle.d0.s2,root.vehicle.d0.s1,root.vehicle.d0.s0,root.vehicle.d0.s2,\n"
-              + "2,2.22,40000,null,2.22,\n"
-              + "3,3.33,null,null,3.33,\n"
-              + "4,4.44,null,null,4.44,\n"
-              + "50,null,50000,null,null,\n"
-              + "100,null,199,null,null,\n"
-              + "101,null,199,null,null,\n"
-              + "103,null,199,null,null,\n"
-              + "105,11.11,199,33333,11.11,\n"
-              + "1000,1000.11,55555,22222,1000.11,\n"; // Note the LIMIT&OFFSET clause takes effect
-      Assert.assertEquals(standard, resultStr.toString());
-      List<Object> standardObject = new ArrayList<>();
-      constructObjectList(standardObject);
-      Assert.assertEquals(standardObject.size(), resultObjectList.size());
-      for (int i = 0; i < standardObject.size(); i++) {
-        Assert.assertEquals(standardObject.get(i), resultObjectList.get(i));
-      }
-    }
-
-    // The client get TSQueryDataSet at the first request
-    verify(fetchResultsResp, times(0)).getStatus();
   }
 
   /**
@@ -308,6 +664,64 @@ public class IoTDBJDBCResultSetTest {
 
       // Reading by name goes through the same path.
       assertTimeColumnRejected(() -> resultSet.getInt("Time"));
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testGettersByIndexWithDuplicateColumnLabels() throws Exception {
+    List<String> columns = Arrays.asList("reading", "reading", "voltage", "voltage", "reading");
+    List<TSDataType> types =
+        Arrays.asList(
+            TSDataType.INT32,
+            TSDataType.INT32,
+            TSDataType.DOUBLE,
+            TSDataType.DOUBLE,
+            TSDataType.INT32);
+    try (ResultSet resultSet =
+        executeTableModelQuery(columns, types, 1_000, new Object[] {11, 22, 1.25D, 2.5D, null})) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(22, resultSet.getInt(2));
+      Assert.assertEquals(22, resultSet.getObject(2));
+      Assert.assertEquals(BigDecimal.valueOf(22), resultSet.getBigDecimal(2));
+      Assert.assertEquals(2.5D, resultSet.getDouble(4), 0.0D);
+
+      Assert.assertNull(resultSet.getObject(5));
+      Assert.assertTrue(resultSet.wasNull());
+      Assert.assertNull(resultSet.getBigDecimal(5));
+      Assert.assertTrue(resultSet.wasNull());
+
+      Assert.assertEquals(11, resultSet.getObject("reading"));
+      Assert.assertFalse(resultSet.wasNull());
+      Assert.assertEquals(BigDecimal.valueOf(11), resultSet.getBigDecimal("reading"));
+      Assert.assertEquals(1.25D, resultSet.getDouble("voltage"), 0.0D);
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void testObjectAndBigDecimalRejectInvalidColumnIndexes() throws Exception {
+    try (ResultSet resultSet = executeAndFetchTreeModelResultSet()) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(
+          RpcMessages.COLUMN_INDEX_SHOULD_START_FROM_1,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getObject(0)).getMessage());
+      Assert.assertEquals(
+          RpcMessages.COLUMN_INDEX_SHOULD_START_FROM_1,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(0)).getMessage());
+
+      int columnCount = resultSet.getMetaData().getColumnCount();
+      int invalidIndex = columnCount + 1;
+      String expected =
+          String.format(RpcMessages.COLUMN_INDEX_OUT_OF_RANGE, invalidIndex, columnCount);
+      Assert.assertEquals(
+          expected,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getObject(invalidIndex))
+              .getMessage());
+      Assert.assertEquals(
+          expected,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getBigDecimal(invalidIndex))
+              .getMessage());
     }
   }
 
@@ -446,16 +860,22 @@ public class IoTDBJDBCResultSetTest {
   /** Runs a table-model query whose single row holds one column of each type in ALL_TYPES. */
   private ResultSet executeTableModelQueryWithAllTypes(int timeFactor, Object[] row)
       throws Exception {
-    TsBlockBuilder tsBlockBuilder = new TsBlockBuilder(ALL_TYPES);
+    List<String> columns = Arrays.asList("b", "i", "l", "f", "d", "s", "blob", "ts", "dt");
+    return executeTableModelQuery(columns, ALL_TYPES, timeFactor, row);
+  }
+
+  private ResultSet executeTableModelQuery(
+      List<String> columns, List<TSDataType> types, int timeFactor, Object[] row) throws Exception {
+    TsBlockBuilder tsBlockBuilder = new TsBlockBuilder(types);
     tsBlockBuilder.getTimeColumnBuilder().writeLong(0);
-    for (int i = 0; i < ALL_TYPES.size(); i++) {
+    for (int i = 0; i < types.size(); i++) {
       ColumnBuilder columnBuilder = tsBlockBuilder.getColumnBuilder(i);
       Object value = row[i];
       if (value == null) {
         columnBuilder.appendNull();
         continue;
       }
-      switch (ALL_TYPES.get(i)) {
+      switch (types.get(i)) {
         case BOOLEAN:
           columnBuilder.writeBoolean((Boolean) value);
           break;
@@ -483,11 +903,10 @@ public class IoTDBJDBCResultSetTest {
     }
     tsBlockBuilder.declarePosition();
 
-    List<String> columns = Arrays.asList("b", "i", "l", "f", "d", "s", "blob", "ts", "dt");
     TSExecuteStatementResp resp = new TSExecuteStatementResp(successStatus);
     resp.setQueryId(queryId);
     resp.setColumns(columns);
-    resp.setDataTypeList(ALL_TYPES.stream().map(TSDataType::name).collect(Collectors.toList()));
+    resp.setDataTypeList(types.stream().map(TSDataType::name).collect(Collectors.toList()));
     resp.setIgnoreTimeStamp(true);
     resp.setTableModel(true);
     resp.setMoreData(false);
@@ -557,6 +976,25 @@ public class IoTDBJDBCResultSetTest {
     Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
     fetchResultsResp.hasResultSet = true;
     return statement.getResultSet();
+  }
+
+  private void mockTextQueryResponse() {
+    List<String> columns = new ArrayList<>(Collections.singletonList("root.vehicle.d0.s3"));
+    List<String> dataTypeList = new ArrayList<>(Collections.singletonList("TEXT"));
+
+    when(execResp.isSetColumns()).thenReturn(true);
+    when(execResp.getColumns()).thenReturn(columns);
+    when(execResp.isSetDataTypeList()).thenReturn(true);
+    when(execResp.getDataTypeList()).thenReturn(dataTypeList);
+    when(execResp.isSetOperationType()).thenReturn(true);
+    when(execResp.getOperationType()).thenReturn("QUERY");
+    when(execResp.isSetQueryId()).thenReturn(true);
+    when(execResp.getQueryId()).thenReturn(queryId);
+    when(execResp.isSetTableModel()).thenReturn(false);
+    when(execResp.isIgnoreTimeStamp()).thenReturn(false);
+    when(execResp.getColumnIndex2TsBlockColumnIndexList())
+        .thenReturn(new ArrayList<>(Collections.singletonList(0)));
+    execResp.queryResult = fakedTextFetchTsBlockResult();
   }
 
   private void constructObjectList(List<Object> standardObject) {
@@ -652,6 +1090,24 @@ public class IoTDBJDBCResultSetTest {
 
       tsBlockBuilder.declarePosition();
     }
+
+    ByteBuffer tsBlock = null;
+    try {
+      tsBlock = new TsBlockSerde().serialize(tsBlockBuilder.build());
+    } catch (IOException e) {
+      e.printStackTrace();
+    }
+
+    return Collections.singletonList(tsBlock);
+  }
+
+  private List<ByteBuffer> fakedTextFetchTsBlockResult() {
+    TsBlockBuilder tsBlockBuilder = new TsBlockBuilder(Collections.singletonList(TSDataType.TEXT));
+    tsBlockBuilder.getTimeColumnBuilder().writeLong(1L);
+    tsBlockBuilder
+        .getColumnBuilder(0)
+        .writeBinary(new Binary("not-a-number", TSFileConfig.STRING_CHARSET));
+    tsBlockBuilder.declarePosition();
 
     ByteBuffer tsBlock = null;
     try {

@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.commons.queryengine.plan.relational.sql.ast;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 
 import javax.annotation.Nullable;
 
@@ -44,4 +44,9 @@ public abstract class Literal extends Expression {
    * @return a value that can be processed by IoTDB storage engine
    */
   public abstract Object getTsValue();
+
+  /**
+   * @return the SQL type name of this literal, e.g. INT32, INT64, DOUBLE, used in error messages
+   */
+  public abstract String getLiteralTypeName();
 }

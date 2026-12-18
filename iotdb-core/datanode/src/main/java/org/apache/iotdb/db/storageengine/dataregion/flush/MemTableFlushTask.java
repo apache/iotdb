@@ -18,6 +18,7 @@
  */
 package org.apache.iotdb.db.storageengine.dataregion.flush;
 
+import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
@@ -87,8 +88,9 @@ public class MemTableFlushTask {
           ? new LinkedBlockingQueue<>(config.getIoTaskQueueSizeForFlushing())
           : new LinkedBlockingQueue<>();
 
-  private String storageGroup;
-  private String dataRegionId;
+  private String database;
+  private String dataRegionIdString;
+  private DataRegionId metricsDataRegionId;
 
   /**
    * Whether rows whose values are all null should be ignored when flushing. All-null rows are only
@@ -115,13 +117,14 @@ public class MemTableFlushTask {
   public MemTableFlushTask(
       IMemTable memTable,
       RestorableTsFileIOWriter writer,
-      String storageGroup,
+      String database,
       String dataRegionId,
       boolean isTableModel) {
     this.memTable = memTable;
     this.writer = writer;
-    this.storageGroup = storageGroup;
-    this.dataRegionId = dataRegionId;
+    this.database = database;
+    this.dataRegionIdString = dataRegionId;
+    this.metricsDataRegionId = parseDataRegionId(dataRegionId);
     this.ignoreAllNullRows = !isTableModel;
 
     long MAX_NUMBER_OF_POINTS_IN_CHUNK = config.getTargetChunkPointNum();
@@ -137,23 +140,58 @@ public class MemTableFlushTask {
     LOGGER.debug(
         StorageEngineMessages
             .STORAGE_LOG_FLUSH_TASK_OF_DATABASE_MEMTABLE_IS_CREATED_FLUSHING_TO_FILE_E44B3AA0,
-        storageGroup,
+        database,
         writer.getFile().getName());
+  }
+
+  /**
+   * Headroom of the queued chunk buffers over the raw data counted by {@code memSize}, as a
+   * fraction (5/2 = 2.5): the encoded data can be up to 1.25 times the raw values (variable-length
+   * integers take 5 bytes for an {@code int} and 10 for a {@code long}; the other encodings stay
+   * within about 6%), and the buffers grow by doubling, so their capacity can reach twice the
+   * encoded data.
+   */
+  private static final long CHUNK_BUFFER_HEADROOM_NUMERATOR = 5;
+
+  private static final long CHUNK_BUFFER_HEADROOM_DENOMINATOR = 2;
+
+  /**
+   * Temporary memory of a flush: the bounded IO queue holds up to {@code ioTaskQueueSize} encoded
+   * chunks of average size. With no more series than queue slots the queue can't hold more than the
+   * memtable, so the raw share is capped at {@code memSize}; without the cap a memtable of 3 series
+   * reserved 3.3 times its size, which can exceed the whole MemTable budget and make the reject
+   * threshold negative. The share is multiplied by 2.5 for the encoding expansion and the growth
+   * slack of the chunk buffers.
+   */
+  static long estimateTemporaryMemory(
+      long memSize, int seriesNumber, int ioTaskQueueSize, boolean encodingFasterThanIo) {
+    if (!encodingFasterThanIo || seriesNumber == 0) {
+      return 0;
+    }
+    long queuedShare =
+        seriesNumber <= ioTaskQueueSize ? memSize : memSize / seriesNumber * ioTaskQueueSize;
+    return queuedShare * CHUNK_BUFFER_HEADROOM_NUMERATOR / CHUNK_BUFFER_HEADROOM_DENOMINATOR;
   }
 
   /** the function for flushing memtable. */
   @SuppressWarnings("squid:S3776")
   public void syncFlushMemTable() throws ExecutionException, InterruptedException {
     long estimatedBytes =
-        encodingFasterThanIo && memTable.getSeriesNumber() != 0
-            ? memTable.memSize()
-                / memTable.getSeriesNumber()
-                * config.getIoTaskQueueSizeForFlushing()
-            : 0;
+        estimateTemporaryMemory(
+            memTable.memSize(),
+            memTable.getSeriesNumber(),
+            config.getIoTaskQueueSizeForFlushing(),
+            encodingFasterThanIo);
     try (SystemInfo.FlushMemoryReservation ignored =
         SystemInfo.getInstance()
             .reserveTemporaryMemoryForFlushing(
-                "Flush[" + storageGroup + "/" + dataRegionId + "/" + memTable.getMemTableId() + "]",
+                "Flush["
+                    + database
+                    + "/"
+                    + dataRegionIdString
+                    + "/"
+                    + memTable.getMemTableId()
+                    + "]",
                 estimatedBytes)) {
       encodingSubTask = new FlushSubTask(encodingTask);
       ioSubTask = new FlushSubTask(ioTask);
@@ -181,13 +219,25 @@ public class MemTableFlushTask {
     }
   }
 
+  /** Region of the flushed memtable, or {@code null} for a detached memtable (e.g. pipe). */
+  private static DataRegionId parseDataRegionId(String dataRegionId) {
+    if (dataRegionId == null) {
+      return null;
+    }
+    try {
+      return new DataRegionId(Integer.parseInt(dataRegionId));
+    } catch (NumberFormatException e) {
+      return null;
+    }
+  }
+
   private void doSyncFlushMemTable() throws ExecutionException, InterruptedException {
     long avgSeriesPointsNum =
         memTable.getSeriesNumber() == 0
             ? 0
             : memTable.getTotalPointsNum() / memTable.getSeriesNumber();
     WRITING_METRICS.recordFlushingMemTableStatus(
-        storageGroup,
+        metricsDataRegionId,
         memTable.memSize(),
         memTable.getSeriesNumber(),
         memTable.getTotalPointsNum(),
@@ -233,7 +283,7 @@ public class MemTableFlushTask {
     LOGGER.debug(
         StorageEngineMessages
             .STORAGE_LOG_DATABASE_MEMTABLE_FLUSHING_INTO_FILE_DATA_SORT_TIME_COST_3D39AA17,
-        storageGroup,
+        database,
         writer.getFile().getName(),
         sortTime);
     WRITING_METRICS.recordFlushCost(WritingMetrics.FLUSH_STAGE_SORT, sortTime);
@@ -279,7 +329,7 @@ public class MemTableFlushTask {
           LOGGER.debug(
               StorageEngineMessages
                   .STORAGE_LOG_DATABASE_MEMTABLE_FLUSHING_TO_FILE_STARTS_TO_ENCODING_DATA_6A89F32E,
-              storageGroup,
+              database,
               writer.getFile().getName());
           while (true) {
             if (encodingSubTask.isCancelled()) {
@@ -302,7 +352,7 @@ public class MemTableFlushTask {
                 LOGGER.error(
                     StorageEngineMessages
                         .STORAGE_LOG_DATABASE_MEMTABLE_FLUSHING_TO_FILE_ENCODING_TASK_IS_INTERRUPTED_9D7BF4EF,
-                    storageGroup,
+                    database,
                     writer.getFile().getName(),
                     e);
                 Thread.currentThread().interrupt();
@@ -330,23 +380,23 @@ public class MemTableFlushTask {
             throw new CompletionException(e);
           }
 
-          DataRegion.getNonSystemDatabaseName(storageGroup)
+          DataRegion.getNonSystemDatabaseName(database)
               .ifPresent(
                   databaseName ->
                       recordFlushPointsMetricInternal(
-                          memTable.getTotalPointsNum(), databaseName, dataRegionId));
+                          memTable.getTotalPointsNum(), databaseName, dataRegionIdString));
           WRITING_METRICS.recordFlushCost(WritingMetrics.FLUSH_STAGE_ENCODING, memSerializeTime);
         }
       };
 
   public static void recordFlushPointsMetricInternal(
-      long totalPointsNum, String storageGroupName, String dataRegionId) {
+      long totalPointsNum, String databaseName, String dataRegionId) {
     long currentTime = CommonDateTimeUtils.currentTime();
     // compute the flush points
     long writeTime =
         flushPointsCache.compute(
-            storageGroupName,
-            (storageGroup, lastTime) -> {
+            databaseName,
+            (database, lastTime) -> {
               if (lastTime == null || lastTime != currentTime) {
                 return currentTime;
               } else {
@@ -361,7 +411,7 @@ public class MemTableFlushTask {
             MetricLevel.CORE,
             writeTime,
             Tag.DATABASE.toString(),
-            storageGroupName,
+            databaseName,
             Tag.TYPE.toString(),
             "flush",
             Tag.REGION.toString(),
@@ -374,7 +424,7 @@ public class MemTableFlushTask {
       () -> {
         LOGGER.debug(
             StorageEngineMessages.STORAGE_LOG_DATABASE_MEMTABLE_FLUSHING_TO_FILE_START_IO_CB72C2DA,
-            storageGroup,
+            database,
             writer.getFile().getName());
         while (true) {
           if (ioSubTask.isCancelled()) {
@@ -404,7 +454,7 @@ public class MemTableFlushTask {
           } catch (IOException e) {
             LOGGER.error(
                 StorageEngineMessages.STORAGE_LOG_DATABASE_MEMTABLE_IO_TASK_MEETS_ERROR_EC383D33,
-                storageGroup,
+                database,
                 memTable,
                 e);
             DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
@@ -418,9 +468,9 @@ public class MemTableFlushTask {
             StorageEngineMessages
                 .STORAGE_LOG_FLUSHING_A_MEMTABLE_TO_FILE_IN_DATABASE_IO_COST_MS_2306578A,
             writer.getFile().getName(),
-            storageGroup,
+            database,
             ioTime);
-        WRITING_METRICS.recordFlushTsFileSize(storageGroup, writer.getFile().length());
+        WRITING_METRICS.recordFlushTsFileSize(metricsDataRegionId, writer.getFile().length());
         WRITING_METRICS.recordFlushCost(WritingMetrics.FLUSH_STAGE_IO, ioTime);
       };
 

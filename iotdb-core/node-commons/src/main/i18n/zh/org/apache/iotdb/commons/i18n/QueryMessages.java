@@ -46,6 +46,11 @@ public final class QueryMessages {
 
   public static final String MULTIPLE_PLAN_NODE_DESERIALIZER_PROVIDER =
       "发现多个 IPlanNodeDeserializerProvider";
+  public static final String
+      EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_RESERVED_BY_BUILT_IN_NODE_TYPES_A736D4EC =
+          "Plan 节点类型 ID %d 已被内置节点类型保留。";
+  public static final String EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_ALREADY_REGISTERED_2C6B2D77 =
+      "Plan 节点类型 ID %d 已被注册。";
 
   // ======================== Row Pattern ========================
 
@@ -173,6 +178,11 @@ public final class QueryMessages {
       "无效的模式：'%s'。'{' 或 '}' 不匹配。";
   public static final String EXCEPTION_INVALID_PATTERN_ARG_INVALID_NUMERIC_DATA_POINT_ARG_12165323 =
       "无效的模式：'%s'。无效的数值数据点：'%s'。";
+  public static final String
+      EXCEPTION_PATTERN_MATCH_EXCEEDED_MAXIMUM_ACTIVE_REGEX_STATES_ARG_CONSIDER_SPECIFYING_A_SMALLER_WIDTH_HEIGHT_BOUND_OR_SIMPLIFYING_NESTED_REPETITION_GROUPS_1E5488A6 =
+          "模式匹配超过了最大活跃正则状态数（%d）。请尝试指定更小的 WIDTH/HEIGHT 边界或简化嵌套重复组。";
+  public static final String EXCEPTION_PATTERN_MATCH_EXECUTION_WAS_INTERRUPTED_F2C6068F =
+      "模式匹配执行被中断。";
 
   // ======================== Forecast / Classify TVF ========================
 
@@ -202,6 +212,15 @@ public final class QueryMessages {
       "反射 UDF 实例失败，因为 UDF %s 尚未注册。";
   public static final String UDF_REFLECT_INSTANCE_FAILED =
       "反射 UDF %s(%s) 实例失败，原因：%s";
+  public static final String EXCEPTION_UDF_CLASSLOADER_REQUIRES_QUERY_SCOPE_ARG_A39FB39E =
+      "无法为类 %s pin UDF ClassLoader，因为当前没有活动的 UDF query scope。";
+  public static final String
+      EXCEPTION_FAILED_TO_PIN_UDF_CLASSLOADER_QUERY_SCOPE_ARG_CLASS_ARG_275E1E20 =
+          "无法为 query scope %s 和类 %s pin UDFClassLoader，因为 classloader 已废弃或已关闭。";
+  public static final String EXCEPTION_UDF_QUERY_SCOPE_IS_CLOSED_ARG_7381D949 =
+      "无法在 query scope %s 中执行操作，因为该 scope 已关闭。";
+  public static final String EXCEPTION_UDF_CLASSLOADER_MANAGER_NOT_INITIALIZED_ARG_DF66329C =
+      "无法为类 %s pin UDF ClassLoader，因为 UDFClassLoaderManager 尚未初始化。";
   public static final String AI_NODE_SERVICE_NOT_AVAILABLE =
       "当前节点不支持表函数 AINode 服务";
   // ======================== UDTF Forecast ========================
@@ -444,6 +463,8 @@ public final class QueryMessages {
   public static final String EXCEPTION_FILL_IS_NULL_3548C13D = "fill 不能为空";
   public static final String EXCEPTION_OFFSET_IS_NULL_82BA6093 = "offset 不能为空";
   public static final String EXCEPTION_LIMIT_IS_NULL_2EE9FA0F = "limit 不能为空";
+  public static final String EXCEPTION_TZ_IS_NULL_EFBAEC33 = "tz 不能为空";
+  public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "无效的时区：%s";
   public static final String EXCEPTION_LIMIT_MUST_BE_OPTIONAL_OF_EITHER_FETCHFIRST_OR_LIMIT_TYPE_0636CAA9 = "limit 必须是 FetchFirst 或 Limit 类型之一的可选项";
   public static final String EXCEPTION_ATLEAST_IS_NULL_2FE8D701 = "atLeast 不能为空";
   public static final String EXCEPTION_ATMOST_IS_NULL_778B3B3A = "atMost 不能为空";
@@ -563,7 +584,6 @@ public final class QueryMessages {
   public static final String EXCEPTION_INVALID_ARGUMENT_ARG_EXPECTED_SCALAR_ARGUMENT_4AD4E32F = "无效的参数 %s。期望标量参数";
   public static final String EXCEPTION_THE_SLIDE_ARGUMENT_MUST_HAVE_THE_SAME_WINDOW_MODE_AS_THE_SIZE_ARGUMENT_419C9844 = "SLIDE 参数必须与 SIZE 参数具有相同的窗口模式。";
   public static final String EXCEPTION_THE_ORIGIN_ARGUMENT_IS_ONLY_SUPPORTED_IN_TIME_WINDOW_MODE_B3F358B9 = "ORIGIN 参数仅在时间窗口模式下受支持。";
-  public static final String EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_DATA_ARGUMENT_MUST_SORT_THE_TIME_COLUMN_IN_ASCENDING_ORDER_C3FD0F6A = "DATA 参数的 ORDER BY 子句必须按时间列升序排序。";
   public static final String EXCEPTION_ARGUMENTS_SHOULD_NEVER_BE_EMPTY_WHEN_RESOLVING_M4_MODE_F982EA1C = "解析 M4 模式时参数不应为空";
   public static final String EXCEPTION_MISSING_REQUIRED_ARGUMENT_ARG_1308D0DC = "缺少必要参数：%s";
   public static final String EXCEPTION_UNKNOWN_ARGUMENT_ARG_F40E9394 = "未知参数：%s";
@@ -596,8 +616,6 @@ public final class QueryMessages {
   public static final String FFT_SAMPLE_INTERVAL_MUST_BE_DURATION_LITERAL =
       "FFT 的 SAMPLE_INTERVAL 参数必须是 duration 字面量。";
   public static final String FFT_N_MUST_BE_POSITIVE_INTEGER = "FFT 的 N 参数必须是正整数。";
-  public static final String FFT_ORDER_BY_MUST_SORT_ASCENDING =
-      "DATA 参数的 ORDER BY 子句必须按时间列升序排序。";
   public static final String EXCEPTION_FFT_LENGTH_MUST_BE_A_POSITIVE_INT_SIZED_VALUE_A000D3BB =
       "FFT 长度必须是正数且不能超过 int 范围。";
   public static final String

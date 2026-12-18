@@ -29,6 +29,7 @@ import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.block.column.BinaryColumnBuilder;
 import org.apache.tsfile.read.common.block.column.DoubleColumn;
 import org.apache.tsfile.read.common.block.column.DoubleColumnBuilder;
 import org.apache.tsfile.read.common.block.column.FloatColumn;
@@ -68,12 +69,18 @@ public class NumericBatchAggregationTest {
       avg.addInput(new Column[] {column}, AggregationMask.createSelectAll(4));
       assertEquals(1, value(avg), 0);
       avg.removeInput(new Column[] {column});
+      BinaryColumnBuilder intermediate = new BinaryColumnBuilder(null, 1);
+      avg.evaluateIntermediate(intermediate);
+      assertTrue(intermediate.build().isNull(0));
+      DoubleColumnBuilder out = new DoubleColumnBuilder(null, 1);
+      avg.evaluateFinal(out);
+      assertTrue(out.build().isNull(0));
       avg.addInput(
           new Column[] {column},
           AggregationMask.createSelectedPositions(4, new int[] {1, 2, 3}, 3));
       assertEquals(1, value(avg), 0);
       TableAccumulator copy = avg.copy();
-      DoubleColumnBuilder out = new DoubleColumnBuilder(null, 1);
+      out = new DoubleColumnBuilder(null, 1);
       copy.evaluateFinal(out);
       assertTrue(out.build().isNull(0));
       avg.reset();
@@ -82,6 +89,22 @@ public class NumericBatchAggregationTest {
       out = new DoubleColumnBuilder(null, 1);
       avg.evaluateFinal(out);
       assertTrue(out.build().isNull(0));
+    }
+  }
+
+  @Test
+  public void testEmptyFrameClearsRoundingError() {
+    // Subtracting these values in order leaves a rounding error of -1.
+    Column[] previous = {new DoubleColumn(2, Optional.empty(), new double[] {1e16, 1})};
+    Column[] next = {new DoubleColumn(1, Optional.empty(), new double[] {7})};
+    for (TableAccumulator accumulator :
+        new TableAccumulator[] {
+          new SumAccumulator(TSDataType.DOUBLE), new AvgAccumulator(TSDataType.DOUBLE)
+        }) {
+      accumulator.addInput(previous, AggregationMask.createSelectAll(2));
+      accumulator.removeInput(previous);
+      accumulator.addInput(next, AggregationMask.createSelectAll(1));
+      assertEquals(7, value(accumulator), 0);
     }
   }
 

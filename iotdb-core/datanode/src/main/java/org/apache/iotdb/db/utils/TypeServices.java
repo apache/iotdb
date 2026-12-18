@@ -91,12 +91,7 @@ import org.apache.iotdb.db.utils.windowing.window.WindowImpl;
 import org.apache.iotdb.pipe.api.access.Row;
 import org.apache.iotdb.rpc.RpcUtils;
 
-import com.google.common.io.BaseEncoding;
-import com.sun.jna.platform.win32.OaIdl;
-import com.sun.jna.platform.win32.OleAuto;
-import com.sun.jna.platform.win32.Variant;
-import com.sun.jna.platform.win32.WTypes;
-import com.sun.jna.platform.win32.WinDef;
+import org.apache.ratis.thirdparty.com.google.common.io.BaseEncoding;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
@@ -108,6 +103,7 @@ import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.file.metadata.statistics.DateStatistics;
 import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.common.BatchData;
+import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.BinaryColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
@@ -133,7 +129,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -3590,81 +3585,6 @@ public class TypeServices {
           throws IOException;
     }
 
-    public static final TypeService<Short> OPC_DA_VARIANT_TYPE_SERVICE =
-        type ->
-            switch (type.getTypeEnum()) {
-              case BOOLEAN -> Variant.VT_BOOL;
-              case INT32 -> Variant.VT_I4;
-              case INT64 -> Variant.VT_I8;
-              case DATE, TIMESTAMP -> Variant.VT_DATE;
-              case FLOAT -> Variant.VT_R4;
-              case DOUBLE -> Variant.VT_R8;
-              // Note that "Variant" does not support "VT_BLOB" data, and not all the DA servers
-              // support this, thus we use "VT_BSTR" to substitute.
-              case TEXT, STRING, BLOB, OBJECT -> Variant.VT_BSTR;
-              case ROW, UNKNOWN, VECTOR ->
-                  throw new UnSupportedDataTypeException(
-                          DataNodePipeMessages.UNSUPPORTED_DATATYPE + type.getTypeEnum())
-                      .setChecked(true);
-            };
-
-    public static final TypeService<OpcDaTabletValueSetter> OPC_DA_TABLET_VALUE_SETTER_SERVICE =
-        type ->
-            switch (type.getTypeEnum()) {
-              case BOOLEAN ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(
-                        Variant.VT_BOOL, new OaIdl.VARIANT_BOOL(((boolean[]) column)[rowIndex]));
-                    return null;
-                  };
-              case INT32 ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_I4, new WinDef.LONG(((int[]) column)[rowIndex]));
-                    return null;
-                  };
-              case DATE ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(
-                        Variant.VT_DATE,
-                        new OaIdl.DATE(Date.valueOf(((LocalDate[]) column)[rowIndex])));
-                    return null;
-                  };
-              case INT64 ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_I8, new WinDef.LONGLONG(((long[]) column)[rowIndex]));
-                    return null;
-                  };
-              case TIMESTAMP ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(
-                        Variant.VT_DATE,
-                        new OaIdl.DATE(new java.util.Date(((long[]) column)[rowIndex])));
-                    return null;
-                  };
-              case FLOAT ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_R4, ((float[]) column)[rowIndex]);
-                    return null;
-                  };
-              case DOUBLE ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_R8, ((double[]) column)[rowIndex]);
-                    return null;
-                  };
-              case TEXT, STRING, BLOB, OBJECT ->
-                  (value, column, rowIndex) -> {
-                    final WTypes.BSTR bstr =
-                        OleAuto.INSTANCE.SysAllocString(((Binary[]) column)[rowIndex].toString());
-                    value.setValue(Variant.VT_BSTR, bstr);
-                    return bstr;
-                  };
-              case ROW, UNKNOWN, VECTOR ->
-                  (value, column, rowIndex) -> {
-                    throw new UnSupportedDataTypeException(
-                        DataNodePipeMessages.UNSUPPORTED_DATATYPE + type.getTypeEnum());
-                  };
-            };
-
     public static final TypeService<ToIntFunction<Object>>
         CUSTOMIZED_INTERMEDIATE_RESULT_TO_INT_SERVICE =
             type ->
@@ -3957,6 +3877,34 @@ public class TypeServices {
                   };
             };
 
+    public static final TypeService<FieldTabletValueWriter> PIPE_FIELD_TABLET_VALUE_WRITER_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN ->
+                  (field, column, index) -> ((boolean[]) column)[index] = field.getBoolV();
+              case INT32 -> (field, column, index) -> ((int[]) column)[index] = field.getIntV();
+              case INT64, TIMESTAMP ->
+                  (field, column, index) -> ((long[]) column)[index] = field.getLongV();
+              case FLOAT -> (field, column, index) -> ((float[]) column)[index] = field.getFloatV();
+              case DOUBLE ->
+                  (field, column, index) -> ((double[]) column)[index] = field.getDoubleV();
+              case DATE ->
+                  (field, column, index) -> {
+                    if (column instanceof LocalDate[] dates) {
+                      dates[index] = field.getDateV();
+                    } else {
+                      type.addValue(index, type.getValue(field), column);
+                    }
+                  };
+              case TEXT, STRING, BLOB ->
+                  (field, column, index) -> {
+                    final Binary value = field.getBinaryV();
+                    ((Binary[]) column)[index] = value == null ? Binary.EMPTY_VALUE : value;
+                  };
+              case OBJECT, ROW, UNKNOWN, VECTOR ->
+                  (field, column, index) -> type.addValue(index, type.getValue(field), column);
+            };
+
     public static final TypeService<TsPrimitiveTabletValueWriter>
         PIPE_TS_PRIMITIVE_TABLET_VALUE_WRITER_SERVICE =
             type ->
@@ -4128,7 +4076,6 @@ public class TypeServices {
 
     static {
       SAME_TYPE_NUMERIC_OPERATOR_STRATEGY_SERVICE.check();
-      OPC_DA_TABLET_VALUE_SETTER_SERVICE.check();
       CUSTOMIZED_INTERMEDIATE_RESULT_TO_INT_SERVICE.check();
       CUSTOMIZED_INTERMEDIATE_RESULT_TO_LONG_SERVICE.check();
       CUSTOMIZED_INTERMEDIATE_RESULT_TO_FLOAT_SERVICE.check();
@@ -4141,6 +4088,7 @@ public class TypeServices {
       // internal TsFile types, so the generic service check cannot be applied to it.
       PIPE_ROW_OBJECT_GETTER_SERVICE.check();
       AGGREGATE_ROW_VALUE_UPDATER_SERVICE.check();
+      PIPE_FIELD_TABLET_VALUE_WRITER_SERVICE.check();
       PIPE_TS_PRIMITIVE_TABLET_VALUE_WRITER_SERVICE.check();
       PIPE_BATCH_DATA_TABLET_VALUE_WRITER_SERVICE.check();
       PIPE_TABLET_VALUE_COLUMN_FILTER_SERVICE.check();
@@ -4289,6 +4237,11 @@ public class TypeServices {
   @FunctionalInterface
   public interface TsPrimitiveTabletValueWriter {
     void write(TsPrimitiveType value, Object column, int index);
+  }
+
+  @FunctionalInterface
+  public interface FieldTabletValueWriter {
+    void write(Field field, Object column, int index);
   }
 
   @FunctionalInterface
@@ -4526,10 +4479,5 @@ public class TypeServices {
   public interface ChunkMetadataStatisticsConverter {
     Statistics<?> convert(
         IChunkMetadata chunkMetadata, TSDataType targetDataType, Statistics<?> statistics);
-  }
-
-  @FunctionalInterface
-  public interface OpcDaTabletValueSetter {
-    WTypes.BSTR set(Variant.VARIANT value, Object column, int rowIndex);
   }
 }

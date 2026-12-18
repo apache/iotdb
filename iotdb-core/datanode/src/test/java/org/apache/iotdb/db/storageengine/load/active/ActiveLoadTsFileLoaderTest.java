@@ -41,8 +41,10 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,6 +65,7 @@ public class ActiveLoadTsFileLoaderTest {
   private final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
   private File tempDir;
   private String originalFailDir;
+  private long originalFailDirMaxSizeInBytes;
   private NodeStatus originalNodeStatus;
   private int originalDataNodeId;
 
@@ -70,6 +73,7 @@ public class ActiveLoadTsFileLoaderTest {
   public void setUp() throws Exception {
     tempDir = Files.createTempDirectory("active-load-retry").toFile();
     originalFailDir = config.getLoadActiveListeningFailDir();
+    originalFailDirMaxSizeInBytes = config.getLoadActiveListeningFailDirMaxSizeInBytes();
     originalNodeStatus = CommonDescriptor.getInstance().getConfig().getNodeStatus();
     originalDataNodeId = config.getDataNodeId();
     config.setDataNodeId(1);
@@ -80,6 +84,7 @@ public class ActiveLoadTsFileLoaderTest {
   @After
   public void tearDown() {
     config.setLoadActiveListeningFailDir(originalFailDir);
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(originalFailDirMaxSizeInBytes);
     CommonDescriptor.getInstance().getConfig().setNodeStatus(originalNodeStatus);
     config.setDataNodeId(originalDataNodeId);
     deleteRecursively(tempDir);
@@ -123,12 +128,224 @@ public class ActiveLoadTsFileLoaderTest {
 
     final File failDir = new File(config.getLoadActiveListeningFailDir());
     Assert.assertFalse(tsFile.exists());
-    Assert.assertTrue(new File(failDir, tsFile.getName()).exists());
+    final File[] failedGroups = failDir.listFiles(File::isDirectory);
+    Assert.assertNotNull(failedGroups);
+    Assert.assertEquals(1, failedGroups.length);
+    final File failedGroup = failedGroups[0];
+    Assert.assertTrue(new File(failedGroup, tsFile.getName()).exists());
     Assert.assertTrue(
-        new File(failDir, tsFile.getName() + TsFileResource.RESOURCE_SUFFIX).exists());
+        new File(failedGroup, tsFile.getName() + TsFileResource.RESOURCE_SUFFIX).exists());
     Assert.assertTrue(
-        new File(failDir, tsFile.getName() + ModificationFileV1.FILE_SUFFIX).exists());
-    Assert.assertTrue(new File(failDir, tsFile.getName() + ModificationFile.FILE_SUFFIX).exists());
+        new File(failedGroup, tsFile.getName() + ModificationFileV1.FILE_SUFFIX).exists());
+    Assert.assertTrue(
+        new File(failedGroup, tsFile.getName() + ModificationFile.FILE_SUFFIX).exists());
+    Assert.assertTrue(new File(failedGroup, tsFile.getName() + ".load-failure").exists());
+    final Properties failureInfo = new Properties();
+    try (java.io.InputStream inputStream =
+        Files.newInputStream(new File(failedGroup, tsFile.getName() + ".load-failure").toPath())) {
+      failureInfo.load(inputStream);
+    }
+    Assert.assertEquals(tsFile.getAbsolutePath(), failureInfo.getProperty("activeLoadFile"));
+    Assert.assertEquals(tempDir.getAbsolutePath(), failureInfo.getProperty("pendingDir"));
+    Assert.assertEquals("false", failureInfo.getProperty("generatedByPipe"));
+    Assert.assertEquals("false", failureInfo.getProperty("tableModel"));
+  }
+
+  @Test
+  public void testFailureDirectoryMaxSizeKeepsNewestGroup() throws Exception {
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    final File oldGroup = new File(failDir, "active-load-old");
+    final File newestGroup = new File(failDir, "pipe-structure-newest");
+    Files.createDirectories(oldGroup.toPath());
+    Files.createDirectories(newestGroup.toPath());
+    Files.write(new File(oldGroup, "old.tsfile").toPath(), new byte[4]);
+    Files.write(new File(newestGroup, "new.tsfile").toPath(), new byte[12]);
+    Files.setLastModifiedTime(oldGroup.toPath(), FileTime.fromMillis(1));
+    Files.setLastModifiedTime(newestGroup.toPath(), FileTime.fromMillis(2));
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(10);
+
+    Assert.assertTrue(ActiveLoadTsFileLoader.enforceFailureDirectoryMaxSize(failDir, newestGroup));
+
+    Assert.assertFalse(oldGroup.exists());
+    Assert.assertTrue(newestGroup.exists());
+    Assert.assertEquals(12, Files.size(new File(newestGroup, "new.tsfile").toPath()));
+  }
+
+  @Test
+  public void testFailureDirectoryMaxSizeKeepsSingleOversizedGroup() throws Exception {
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    final File onlyGroup = new File(failDir, "pipe-structure-only");
+    Files.createDirectories(onlyGroup.toPath());
+    Files.write(new File(onlyGroup, "only.tsfile").toPath(), new byte[12]);
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(1);
+
+    Assert.assertTrue(ActiveLoadTsFileLoader.enforceFailureDirectoryMaxSize(failDir, onlyGroup));
+
+    Assert.assertTrue(onlyGroup.isDirectory());
+    Assert.assertEquals(12, Files.size(new File(onlyGroup, "only.tsfile").toPath()));
+  }
+
+  @Test
+  public void testLinkOrCopyFailureFilePreservesArchiveAfterSourceDeletion() throws Exception {
+    final File source = new File(tempDir, "source.tsfile");
+    final File archived = new File(tempDir, "archived.tsfile");
+    final byte[] contents = new byte[] {1, 2, 3};
+    Files.write(source.toPath(), contents);
+
+    ActiveLoadTsFileLoader.linkOrCopyFile(source.toPath(), archived.toPath());
+    Files.delete(source.toPath());
+
+    Assert.assertArrayEquals(contents, Files.readAllBytes(archived.toPath()));
+  }
+
+  @Test
+  public void testOversizedNewestFailureGroupStillDeletesSourceFiles() throws Exception {
+    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    final File oldGroup = new File(failDir, "active-load-old");
+    Files.createDirectories(oldGroup.toPath());
+    Files.write(new File(oldGroup, "old.tsfile").toPath(), new byte[4]);
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(1);
+    invokeInitFailDirIfNecessary(loader);
+
+    final File tsFile = createTsFileWithCompanionFiles("oversized-failed.tsfile");
+    invokeHandleLoadFailure(
+        loader,
+        new ActiveLoadPendingQueue.ActiveLoadEntry(
+            tsFile.getAbsolutePath(), tempDir.getAbsolutePath(), false, false),
+        new TSStatus(TSStatusCode.LOAD_FILE_ERROR.getStatusCode()).setMessage("permanent error"));
+
+    Assert.assertFalse(oldGroup.exists());
+    final File[] failedGroups = failDir.listFiles(File::isDirectory);
+    Assert.assertNotNull(failedGroups);
+    Assert.assertEquals(1, failedGroups.length);
+    Assert.assertTrue(new File(failedGroups[0], tsFile.getName()).exists());
+    for (final String suffix :
+        new String[] {
+          "",
+          TsFileResource.RESOURCE_SUFFIX,
+          ModificationFileV1.FILE_SUFFIX,
+          ModificationFile.FILE_SUFFIX
+        }) {
+      Assert.assertFalse(new File(tsFile.getAbsolutePath() + suffix).exists());
+    }
+  }
+
+  @Test
+  public void testFailureDirectoryMaxSizeIsEnforcedDuringInitialization() throws Exception {
+    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    final File oldGroup = new File(failDir, "active-load-old");
+    final File newestGroup = new File(failDir, "pipe-structure-newest");
+    Files.createDirectories(oldGroup.toPath());
+    Files.createDirectories(newestGroup.toPath());
+    Files.write(new File(oldGroup, "old.tsfile").toPath(), new byte[8]);
+    Files.write(new File(newestGroup, "new.tsfile").toPath(), new byte[8]);
+    Files.setLastModifiedTime(oldGroup.toPath(), FileTime.fromMillis(1));
+    Files.setLastModifiedTime(newestGroup.toPath(), FileTime.fromMillis(2));
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(10);
+
+    invokeInitFailDirIfNecessary(loader);
+
+    Assert.assertFalse(oldGroup.exists());
+    Assert.assertTrue(newestGroup.exists());
+    Assert.assertEquals(8, Files.size(new File(newestGroup, "new.tsfile").toPath()));
+  }
+
+  @Test
+  public void testPruningFailureGroupMakesSourceEligibleForLoading() throws Exception {
+    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
+    final File oldTsFile = createTsFileWithCompanionFiles("pruned-failed.tsfile");
+    final File oldGroup = writePublishedFailureGroup(oldTsFile, "active-load-pruned");
+    Assert.assertTrue(loader.isFilePendingOrLoading(oldTsFile));
+
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(1);
+    final File newTsFile = createTsFileWithCompanionFiles("new-failed.tsfile");
+    invokeInitFailDirIfNecessary(loader);
+    invokeHandleLoadFailure(
+        loader,
+        new ActiveLoadPendingQueue.ActiveLoadEntry(
+            newTsFile.getAbsolutePath(), tempDir.getAbsolutePath(), false, false),
+        new TSStatus(TSStatusCode.LOAD_FILE_ERROR.getStatusCode()).setMessage("permanent error"));
+
+    Assert.assertFalse(oldGroup.exists());
+    Assert.assertFalse(loader.isFilePendingOrLoading(oldTsFile));
+  }
+
+  @Test
+  public void testPruningPipeStructureGroupMakesSourceEligibleForLoading() throws Exception {
+    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
+    final File oldTsFile = createTsFileWithCompanionFiles("pruned-pipe-structure.tsfile");
+    final File oldGroup = writePublishedFailureGroup(oldTsFile, "active-load-pruned");
+    Assert.assertTrue(loader.isFilePendingOrLoading(oldTsFile));
+
+    final File newestGroup =
+        new File(config.getLoadActiveListeningFailDir(), "pipe-structure-newest");
+    Assert.assertTrue(newestGroup.mkdirs());
+    Files.write(new File(newestGroup, "new.tsfile").toPath(), new byte[] {1});
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(1);
+
+    Assert.assertTrue(
+        loader.enforceFailureDirectoryMaxSizeWithIndexInvalidation(
+            new File(config.getLoadActiveListeningFailDir()), newestGroup));
+
+    Assert.assertFalse(oldGroup.exists());
+    Assert.assertTrue(newestGroup.isDirectory());
+    Assert.assertFalse(loader.isFilePendingOrLoading(oldTsFile));
+  }
+
+  @Test
+  public void testFailureDirectoryMaxSizeZeroIsUnlimited() throws Exception {
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    final File newestGroup = new File(failDir, "active-load-newest");
+    Files.createDirectories(newestGroup.toPath());
+    Files.write(new File(newestGroup, "new.tsfile").toPath(), new byte[12]);
+    config.setLoadActiveListeningFailDirMaxSizeInBytes(0);
+
+    Assert.assertTrue(ActiveLoadTsFileLoader.enforceFailureDirectoryMaxSize(failDir, newestGroup));
+
+    Assert.assertTrue(newestGroup.exists());
+  }
+
+  @Test
+  public void testFailurePublicationPreservesSourcesWhenFailDirectoryIsUnavailable()
+      throws Exception {
+    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
+    final File tsFile = createTsFileWithCompanionFiles("unpublished.tsfile");
+    final ActiveLoadPendingQueue.ActiveLoadEntry entry =
+        new ActiveLoadPendingQueue.ActiveLoadEntry(
+            tsFile.getAbsolutePath(), tempDir.getAbsolutePath(), false, false);
+    invokeInitFailDirIfNecessary(loader);
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    Files.delete(failDir.toPath());
+    Assert.assertTrue(failDir.createNewFile());
+
+    invokeHandleLoadFailure(
+        loader,
+        entry,
+        new TSStatus(TSStatusCode.LOAD_FILE_ERROR.getStatusCode()).setMessage("permanent error"));
+    for (final String suffix :
+        new String[] {
+          "",
+          TsFileResource.RESOURCE_SUFFIX,
+          ModificationFileV1.FILE_SUFFIX,
+          ModificationFile.FILE_SUFFIX
+        }) {
+      Assert.assertTrue(
+          "An unpublished group must retain every source",
+          new File(tsFile.getAbsolutePath() + suffix).exists());
+    }
+    Assert.assertFalse(
+        "Publication failure must remain retryable", loader.isFilePendingOrLoading(tsFile));
+
+    Files.delete(failDir.toPath());
+    Assert.assertTrue(failDir.mkdir());
+    invokeHandleLoadFailure(
+        loader,
+        entry,
+        new TSStatus(TSStatusCode.LOAD_FILE_ERROR.getStatusCode()).setMessage("permanent error"));
+    Assert.assertFalse(tsFile.exists());
+    Assert.assertEquals(1, failDir.listFiles(File::isDirectory).length);
   }
 
   @Test
@@ -148,6 +365,87 @@ public class ActiveLoadTsFileLoaderTest {
 
     Assert.assertFalse(loader.isFilePendingOrLoading(new File(tsFilePath)));
     Assert.assertTrue(pendingQueue.isEmpty());
+  }
+
+  @Test
+  public void testFailedFileIsNotRequeuedUntilPendingStateIsCleared() {
+    final ActiveLoadPendingQueue pendingQueue = new ActiveLoadPendingQueue();
+    final String tsFilePath = new File(tempDir, "failed-pending.tsfile").getAbsolutePath();
+    Assert.assertTrue(pendingQueue.enqueue(tsFilePath, tempDir.getAbsolutePath(), false, false));
+    Assert.assertNotNull(pendingQueue.dequeueFromPending());
+
+    pendingQueue.markFileFailed(tsFilePath);
+    pendingQueue.removeFromLoading(tsFilePath);
+
+    Assert.assertTrue(pendingQueue.isFilePendingOrLoading(tsFilePath));
+    Assert.assertFalse(pendingQueue.enqueue(tsFilePath, tempDir.getAbsolutePath(), false, false));
+    pendingQueue.clearPending();
+    Assert.assertFalse(pendingQueue.isFilePendingOrLoading(tsFilePath));
+  }
+
+  @Test
+  public void testPublishedFailureGroupSuppressesUnchangedSourceAfterLoaderRestart()
+      throws Exception {
+    final File tsFile = createTsFileWithCompanionFiles("restart-failed.tsfile");
+    final File resourceFile = new File(tsFile.getAbsolutePath() + TsFileResource.RESOURCE_SUFFIX);
+    Files.writeString(resourceFile.toPath(), "original resource");
+    final File failedGroup = writePublishedFailureGroup(tsFile, "active-load-recovered");
+
+    final ActiveLoadTsFileLoader restartedLoader = new ActiveLoadTsFileLoader();
+    Assert.assertTrue(
+        "A published failure group must prevent an unchanged active source from being loaded again",
+        restartedLoader.isFilePendingOrLoading(tsFile));
+
+    final FileTime originalModifiedTime = Files.getLastModifiedTime(resourceFile.toPath());
+    Files.writeString(resourceFile.toPath(), "replaced resource");
+    Files.setLastModifiedTime(resourceFile.toPath(), originalModifiedTime);
+    final File publishedResource = new File(failedGroup, resourceFile.getName());
+    Assert.assertNotEquals(-1L, Files.mismatch(resourceFile.toPath(), publishedResource.toPath()));
+    Assert.assertEquals(publishedResource.length(), resourceFile.length());
+    Assert.assertEquals(originalModifiedTime, Files.getLastModifiedTime(resourceFile.toPath()));
+    Assert.assertFalse(
+        "A same-sized replacement preserving mtime must be eligible for loading",
+        restartedLoader.isFilePendingOrLoading(tsFile));
+  }
+
+  @Test
+  public void testFailureIndexRetriesWhenFailDirectoryBecomesAvailable() throws Exception {
+    final File tsFile = createTsFileWithCompanionFiles("late-fail-dir.tsfile");
+    final File failDir = new File(config.getLoadActiveListeningFailDir());
+    final ActiveLoadTsFileLoader restartedLoader = new ActiveLoadTsFileLoader();
+
+    Assert.assertFalse("The fail directory is absent at the first scan", failDir.exists());
+    Assert.assertFalse(restartedLoader.isFilePendingOrLoading(tsFile));
+
+    Assert.assertTrue(failDir.mkdirs());
+    writePublishedFailureGroup(tsFile, "active-load-late");
+
+    Assert.assertTrue(
+        "A failed index scan must retry after the fail directory becomes available",
+        restartedLoader.isFilePendingOrLoading(tsFile));
+  }
+
+  private File writePublishedFailureGroup(final File tsFile, final String groupName)
+      throws Exception {
+    final File failedGroup = new File(config.getLoadActiveListeningFailDir(), groupName);
+    Assert.assertTrue(failedGroup.mkdirs());
+    for (final String suffix :
+        new String[] {
+          "",
+          TsFileResource.RESOURCE_SUFFIX,
+          ModificationFileV1.FILE_SUFFIX,
+          ModificationFile.FILE_SUFFIX
+        }) {
+      final File sourceFile = new File(tsFile.getAbsolutePath() + suffix);
+      Files.copy(sourceFile.toPath(), new File(failedGroup, sourceFile.getName()).toPath());
+    }
+    final Properties failureInfo = new Properties();
+    failureInfo.setProperty("activeLoadFile", tsFile.getAbsolutePath());
+    try (java.io.OutputStream outputStream =
+        Files.newOutputStream(new File(failedGroup, tsFile.getName() + ".load-failure").toPath())) {
+      failureInfo.store(outputStream, "test failure metadata");
+    }
+    return failedGroup;
   }
 
   @Test

@@ -136,8 +136,7 @@ public class InsertRowNode extends InsertNode implements WALEntryValue, LastCach
                 getDeviceID(), timePartitionSlot, analysis.getDatabaseName());
     // collect redirectInfo
     analysis.setRedirectNodeList(
-        Collections.singletonList(
-            dataRegionReplicaSet.getDataNodeLocations().get(0).getClientRpcEndPoint()));
+        Collections.singletonList(dataRegionReplicaSet.getDataNodeLocations().get(0)));
     return Collections.singletonList(this);
   }
 
@@ -927,7 +926,7 @@ public class InsertRowNode extends InsertNode implements WALEntryValue, LastCach
   public void updateLastCache(String databaseName) {
     TreeDeviceSchemaCacheManager.getInstance()
         .updateLastCacheIfExists(
-            databaseName, getDeviceID(), measurements, this, isAligned, measurementSchemas);
+            databaseName, getDeviceID(), measurements, this, measurementSchemas);
   }
 
   @Override

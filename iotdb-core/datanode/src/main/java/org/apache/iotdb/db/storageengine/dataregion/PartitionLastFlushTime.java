@@ -21,22 +21,35 @@ package org.apache.iotdb.db.storageengine.dataregion;
 
 import org.apache.tsfile.file.metadata.IDeviceID;
 
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
+
 public class PartitionLastFlushTime implements ILastFlushTime {
 
-  private long partitionLastFlushTime;
+  private static final AtomicLongFieldUpdater<PartitionLastFlushTime> LAST_FLUSH_TIME_UPDATER =
+      AtomicLongFieldUpdater.newUpdater(PartitionLastFlushTime.class, "lastFlushTime");
 
-  public PartitionLastFlushTime(long initPartitionLastFlushTime) {
-    this.partitionLastFlushTime = initPartitionLastFlushTime;
+  // Updated atomically via LAST_FLUSH_TIME_UPDATER and read lock-free via getLastFlushTime() from
+  // insert threads while async recovery may merge a larger max end time.
+  private volatile long lastFlushTime;
+
+  public PartitionLastFlushTime(long initLastFlushTime) {
+    this.lastFlushTime = initLastFlushTime;
   }
 
   @Override
   public long getLastFlushTime(IDeviceID device) {
-    return partitionLastFlushTime;
+    return lastFlushTime;
   }
 
   @Override
   public void updateLastFlushTime(IDeviceID device, long time) {
-    partitionLastFlushTime = Math.max(partitionLastFlushTime, time);
+    long current;
+    do {
+      current = lastFlushTime;
+      if (time <= current) {
+        return;
+      }
+    } while (!LAST_FLUSH_TIME_UPDATER.compareAndSet(this, current, time));
   }
 
   @Override

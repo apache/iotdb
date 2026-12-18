@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.sql.parser;
 
-import org.apache.iotdb.calc.exception.QueryProcessException;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.cluster.NodeStatus;
@@ -96,6 +95,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternQuant
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation.RowsPerMatch;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternVariable;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ProcessingMode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuantifiedComparisonExpression;
@@ -128,7 +128,9 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquer
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TimeDurationLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Trim;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TypeParameter;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
@@ -143,12 +145,9 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ZeroOrMoreQu
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ZeroOrOneQuantifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingException;
 import org.apache.iotdb.commons.queryengine.plan.statement.component.FillPolicy;
-import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
 import org.apache.iotdb.commons.schema.cache.CacheClearOptions;
 import org.apache.iotdb.commons.schema.table.InformationSchema;
-import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
-import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
 import org.apache.iotdb.commons.utils.PathUtils;
@@ -199,7 +198,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExplainOutputForm
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExtendRegion;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Flush;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Insert;
-import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRows;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertValues;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.KillQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadConfiguration;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadModel;
@@ -228,9 +227,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCluster;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfigNodes;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -262,12 +265,9 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Update;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.UpdateAssignment;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Use;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ViewFieldDefinition;
-import org.apache.iotdb.db.queryengine.plan.relational.sql.util.AstUtil;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.util.QueryUtil;
 import org.apache.iotdb.db.queryengine.plan.relational.type.AuthorRType;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
-import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
-import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.FlushStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.LoadConfigurationStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.SetConfigurationStatement;
@@ -278,19 +278,17 @@ import org.apache.iotdb.db.queryengine.plan.statement.sys.StopRepairDataStatemen
 import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlBaseVisitor;
 import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlLexer;
 import org.apache.iotdb.db.relational.grammar.sql.RelationalSqlParser;
-import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.storageengine.load.config.LoadTsFileConfigurator;
 import org.apache.iotdb.db.utils.DataNodeDateTimeUtils;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 
-import com.google.common.collect.ImmutableList;
 import org.antlr.v4.runtime.ParserRuleContext;
 import org.antlr.v4.runtime.Token;
 import org.antlr.v4.runtime.tree.ParseTree;
 import org.antlr.v4.runtime.tree.TerminalNode;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.common.constant.TsFileConstant;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.TimeDuration;
-import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import javax.annotation.Nullable;
 
@@ -314,7 +312,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import static com.google.common.collect.ImmutableList.toImmutableList;
 import static java.lang.Long.parseLong;
 import static java.util.Locale.ENGLISH;
 import static java.util.Objects.requireNonNull;
@@ -354,6 +351,7 @@ import static org.apache.iotdb.db.queryengine.plan.parser.ASTVisitor.parseString
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.ast.AsofJoinOn.constructAsofJoinOn;
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.util.QueryUtil.selectList;
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.util.QueryUtil.table;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
 
 public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
 
@@ -845,232 +843,16 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
       final List<Identifier> identifiers =
           visit(ctx.columnAliases().identifier(), Identifier.class);
       if (query.getQueryBody() instanceof Values) {
-        return visitInsertValues(
-            databaseName, tableName, identifiers, ((Values) query.getQueryBody()));
+        return new InsertValues(
+            databaseName, tableName, identifiers, ((Values) query.getQueryBody()), zoneId);
       } else {
         return new Insert(new Table(qualifiedName), identifiers, query);
       }
     } else {
       return query.getQueryBody() instanceof Values
-          ? visitInsertValues(
-              databaseName,
-              DataNodeTableCache.getInstance().getTable(databaseName, tableName),
-              ((Values) query.getQueryBody()))
+          ? new InsertValues(databaseName, tableName, null, ((Values) query.getQueryBody()), zoneId)
           : new Insert(new Table(qualifiedName), query);
     }
-  }
-
-  private Node visitInsertValues(
-      final String databaseName, final TsTable table, final Values queryBody) {
-    final List<Expression> rows = queryBody.getRows();
-    final List<InsertRowStatement> rowStatements =
-        rows.stream()
-            .map(
-                r -> {
-                  List<Expression> expressions;
-                  if (r instanceof Row) {
-                    expressions = ((Row) r).getItems();
-                  } else if (r instanceof Literal) {
-                    expressions = Collections.singletonList(r);
-                  } else {
-                    throw new SemanticException(DataNodeQueryMessages.UNEXPECTED_EXPRESSION_2 + r);
-                  }
-                  return toInsertRowStatement(expressions, table, databaseName);
-                })
-            .collect(toList());
-
-    InsertRowsStatement insertRowsStatement = new InsertRowsStatement();
-    insertRowsStatement.setInsertRowStatementList(rowStatements);
-    insertRowsStatement.setWriteToTable(true);
-    // All rows of a parsed `INSERT INTO <table> ... VALUES ...` share the same table and columns.
-    insertRowsStatement.setUniformTargets(true);
-    return new InsertRows(insertRowsStatement, null);
-  }
-
-  private Node visitInsertValues(
-      final String databaseName,
-      final String tableName,
-      final List<Identifier> identifiers,
-      final Values queryBody) {
-    final List<String> columnNames =
-        identifiers.stream().map(Identifier::getValue).collect(toList());
-    int timeColumnIndex = -1;
-
-    // retrieve the table schema to identify the actual time column
-    TsTable table = DataNodeTableCache.getInstance().getTable(databaseName, tableName);
-    List<TsTableColumnSchema> timeColumnCandidates =
-        table.getColumnList().stream()
-            .filter(col -> col.getColumnCategory() == TIME)
-            .collect(toList());
-    if (timeColumnCandidates.size() != 1) {
-      throw new SemanticException(
-          DataNodeQueryMessages.THE_TABLE_SHOULD_ONLY_HAVE_ONE_COLUMN_FOUND);
-    } else {
-      // locate the time column index in the input identifiers if time column exists in the schema
-      for (int i = 0; i < columnNames.size(); i++) {
-        if (timeColumnCandidates.get(0).getColumnName().equalsIgnoreCase(columnNames.get(i))) {
-          if (timeColumnIndex == -1) {
-            timeColumnIndex = i;
-          } else {
-            throw new SemanticException(
-                DataNodeQueryMessages.ONE_ROW_SHOULD_ONLY_HAVE_ONE_TIME_VALUE);
-          }
-        }
-      }
-    }
-
-    if (timeColumnIndex != -1) {
-      columnNames.remove(timeColumnIndex);
-    }
-
-    List<Expression> rows = queryBody.getRows();
-    if (timeColumnIndex == -1 && rows.size() > 1) {
-      throw new SemanticException(DataNodeQueryMessages.NEED_TIMESTAMPS_WHEN_INSERT_MULTI_ROWS);
-    }
-    int finalTimeColumnIndex = timeColumnIndex;
-    List<InsertRowStatement> rowStatements =
-        rows.stream()
-            .map(
-                r -> {
-                  List<Expression> expressions;
-                  if (r instanceof Row) {
-                    expressions = ((Row) r).getItems();
-                  } else if (r instanceof Literal) {
-                    expressions = Collections.singletonList(r);
-                  } else {
-                    throw new SemanticException(DataNodeQueryMessages.UNEXPECTED_EXPRESSION_2 + r);
-                  }
-                  String[] columnNameArray = columnNames.toArray(new String[0]);
-                  return toInsertRowStatement(
-                      expressions,
-                      finalTimeColumnIndex,
-                      columnNameArray,
-                      tableName,
-                      databaseName,
-                      columnNames.size());
-                })
-            .collect(toList());
-
-    InsertRowsStatement insertRowsStatement = new InsertRowsStatement();
-    insertRowsStatement.setInsertRowStatementList(rowStatements);
-    insertRowsStatement.setWriteToTable(true);
-    // All rows of a parsed `INSERT INTO <table> ... VALUES ...` share the same table and columns.
-    insertRowsStatement.setUniformTargets(true);
-    return new InsertRows(insertRowsStatement, null);
-  }
-
-  private InsertRowStatement toInsertRowStatement(
-      List<Expression> expressions, TsTable table, String databaseName) {
-    InsertRowStatement insertRowStatement = new InsertRowStatement();
-    insertRowStatement.setWriteToTable(true);
-    insertRowStatement.setDevicePath(new PartialPath(new String[] {table.getTableName()}));
-
-    List<TsTableColumnSchema> columnList = table.getColumnList();
-    if (expressions.size() != columnList.size()) {
-      throw new SemanticException(
-          DataNodeQueryMessages.EXPRESSIONS_AND_COLUMNS_DO_NOT_MATCH_EXPRESSIONS_SIZE
-              + expressions.size()
-              + DataNodeQueryMessages.COLUMNS_SIZE
-              + columnList.size());
-    }
-
-    String[] nonTimeColumnNames = new String[columnList.size() - 1];
-    Object[] nonTimeValues = new Object[columnList.size() - 1];
-    TsTableColumnCategory[] nonTimeColumnCategories =
-        new TsTableColumnCategory[columnList.size() - 1];
-    MeasurementSchema[] columnSchemas = new MeasurementSchema[columnList.size() - 1];
-    TSDataType[] dataTypes = new TSDataType[columnList.size() - 1];
-    int nonTimeColumnIndex = 0;
-    long timestamp = -1;
-    for (int i = 0; i < columnList.size(); i++) {
-      TsTableColumnSchema columnSchema = columnList.get(i);
-      Expression expression = expressions.get(i);
-
-      if (columnSchema.getColumnCategory().equals(TIME)) {
-        timestamp = AstUtil.expressionToTimestamp(expression, zoneId);
-      } else {
-        Object value = AstUtil.expressionToTsValue(expression);
-        nonTimeValues[nonTimeColumnIndex] = value;
-        nonTimeColumnNames[nonTimeColumnIndex] = columnSchema.getColumnName();
-        dataTypes[nonTimeColumnIndex] = columnSchema.getDataType();
-        nonTimeColumnCategories[nonTimeColumnIndex] = columnSchema.getColumnCategory();
-        columnSchemas[nonTimeColumnIndex] =
-            new MeasurementSchema(columnSchema.getColumnName(), columnSchema.getDataType());
-        nonTimeColumnIndex++;
-      }
-    }
-
-    TimestampPrecisionUtils.checkTimestampPrecision(timestamp);
-    insertRowStatement.setTime(timestamp);
-    insertRowStatement.setMeasurements(nonTimeColumnNames);
-    insertRowStatement.setDataTypes(dataTypes);
-    insertRowStatement.setMeasurementSchemas(columnSchemas);
-    insertRowStatement.setValues(nonTimeValues);
-    insertRowStatement.setColumnCategories(nonTimeColumnCategories);
-    insertRowStatement.setNeedInferType(false);
-    insertRowStatement.setDatabaseName(databaseName);
-
-    try {
-      insertRowStatement.transferType(zoneId);
-    } catch (QueryProcessException e) {
-      throw new SemanticException(e);
-    }
-    return insertRowStatement;
-  }
-
-  private InsertRowStatement toInsertRowStatement(
-      List<Expression> expressions,
-      int timeColumnIndex,
-      String[] nonTimeColumnNames,
-      String tableName,
-      String databaseName,
-      int columnSize) {
-    InsertRowStatement insertRowStatement = new InsertRowStatement();
-    insertRowStatement.setWriteToTable(true);
-    insertRowStatement.setDevicePath(new PartialPath(new String[] {tableName}));
-    long timestamp;
-    int nonTimeColCnt;
-    if (timeColumnIndex == -1) {
-      timestamp = CommonDateTimeUtils.currentTime();
-      nonTimeColCnt = expressions.size();
-    } else {
-      if (timeColumnIndex >= expressions.size()) {
-        throw new SemanticException(
-            String.format(
-                DataNodeQueryMessages.TIMECOLUMNINDEX_OUT_OF_BOUND_D_D,
-                timeColumnIndex,
-                expressions.size()));
-      }
-
-      Expression timeExpression = expressions.get(timeColumnIndex);
-      timestamp = AstUtil.expressionToTimestamp(timeExpression, zoneId);
-      nonTimeColCnt = expressions.size() - 1;
-    }
-
-    if (nonTimeColCnt != nonTimeColumnNames.length) {
-      throw new SemanticException(
-          String.format(
-              DataNodeQueryMessages.INCONSISTENT_NUMBERS_OF_NON_TIME_COLUMN_NAMES_AND_VALUES_D_D,
-              nonTimeColumnNames.length,
-              nonTimeColCnt));
-    }
-
-    TimestampPrecisionUtils.checkTimestampPrecision(timestamp);
-    insertRowStatement.setTime(timestamp);
-    insertRowStatement.setMeasurements(nonTimeColumnNames);
-
-    Object[] values = new Object[nonTimeColumnNames.length];
-    int valuePos = 0;
-    for (int i = 0; i < expressions.size(); i++) {
-      if (i != timeColumnIndex) {
-        values[valuePos++] = AstUtil.expressionToTsValue(expressions.get(i));
-      }
-    }
-
-    insertRowStatement.setValues(values);
-    insertRowStatement.setNeedInferType(true);
-    insertRowStatement.setDatabaseName(databaseName);
-    return insertRowStatement;
   }
 
   @Override
@@ -1140,6 +922,24 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   @Override
   public Node visitShowFunctionsStatement(RelationalSqlParser.ShowFunctionsStatementContext ctx) {
     return new ShowFunctions();
+  }
+
+  @Override
+  public Node visitShowCreateFunctionStatement(
+      RelationalSqlParser.ShowCreateFunctionStatementContext ctx) {
+    return new ShowCreateFunction(((Identifier) visit(ctx.udfName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateTriggerStatement(
+      RelationalSqlParser.ShowCreateTriggerStatementContext ctx) {
+    return new ShowCreateTrigger(((Identifier) visit(ctx.triggerName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateContinuousQueryStatement(
+      RelationalSqlParser.ShowCreateContinuousQueryStatementContext ctx) {
+    return new ShowCreateContinuousQuery(((Identifier) visit(ctx.cqId)).getValue());
   }
 
   @Override
@@ -1370,13 +1170,19 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitShowCreatePipePluginStatement(
+      RelationalSqlParser.ShowCreatePipePluginStatementContext ctx) {
+    return new ShowCreatePipePlugin(((Identifier) visit(ctx.pluginName)).getValue());
+  }
+
+  @Override
   public Node visitCreatePipePluginStatement(
       RelationalSqlParser.CreatePipePluginStatementContext ctx) {
     final String pluginName = ((Identifier) visit(ctx.identifier())).getValue();
     final boolean hasIfNotExistsCondition =
         ctx.IF() != null && ctx.NOT() != null && ctx.EXISTS() != null;
     final String className = ((StringLiteral) visit(ctx.className)).getValue();
-    final String uriString = parseAndValidateURI(ctx.uriClause());
+    final String uriString = ctx.uriClause() == null ? null : parseAndValidateURI(ctx.uriClause());
     return new CreatePipePlugin(pluginName, hasIfNotExistsCondition, className, uriString);
   }
 
@@ -1431,9 +1237,16 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
       List<RelationalSqlParser.TopicAttributeClauseContext> contexts) {
     final Map<String, String> tppicMap = new HashMap<>();
     for (RelationalSqlParser.TopicAttributeClauseContext context : contexts) {
-      tppicMap.put(
-          ((StringLiteral) visit(context.topicKey)).getValue(),
-          ((StringLiteral) visit(context.topicValue)).getValue());
+      final String key =
+          TopicProperty.canonicalizeKey(((StringLiteral) visit(context.topicKey)).getValue());
+      if (tppicMap.containsKey(key)) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_DUPLICATE_ARG_ATTRIBUTES_ARE_NOT_ALLOWED_27315578,
+                key));
+      }
+      tppicMap.put(key, ((StringLiteral) visit(context.topicValue)).getValue());
     }
     return tppicMap;
   }
@@ -2402,7 +2215,8 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
         body.getFill(),
         body.getOrderBy(),
         body.getOffset(),
-        body.getLimit());
+        body.getLimit(),
+        body.getTz());
   }
 
   @Override
@@ -2458,6 +2272,8 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
       limit = visitIfPresent(ctx.limitOffsetClause().limit, Node.class);
     }
 
+    Optional<Tz> tz = visitIfPresent(ctx.tzTimeClause(), Tz.class);
+
     if (term instanceof QuerySpecification) {
       // When we have a simple query specification
       // followed by order by, offset, limit or fetch,
@@ -2481,14 +2297,16 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
               query.getWindows(),
               orderBy,
               offset,
-              limit),
+              limit,
+              tz),
+          Optional.empty(),
           Optional.empty(),
           Optional.empty(),
           Optional.empty(),
           Optional.empty());
     }
 
-    return new Query(getLocation(ctx), Optional.empty(), term, fill, orderBy, offset, limit);
+    return new Query(getLocation(ctx), Optional.empty(), term, fill, orderBy, offset, limit, tz);
   }
 
   @Override
@@ -2622,6 +2440,11 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitTzTimeClause(RelationalSqlParser.TzTimeClauseContext ctx) {
+    return new Tz(getLocation(ctx), ((StringLiteral) visit(ctx.string())).getValue());
+  }
+
+  @Override
   public Node visitQuerySpecification(RelationalSqlParser.QuerySpecificationContext ctx) {
     return buildQuerySpecification(
         ctx,
@@ -2696,6 +2519,7 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
         visitIfPresent(having, Expression.class),
         Optional.empty(),
         visit(windowDefinitions, WindowDefinition.class),
+        Optional.empty(),
         Optional.empty(),
         Optional.empty(),
         Optional.empty());
@@ -2926,6 +2750,109 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
     return result;
   }
 
+  // PIVOT and UNPIVOT use the same relation AST in both query-body and FROM forms.
+  private PivotRelation.Value pivotValue(RelationalSqlParser.PivotValueContext ctx) {
+    return new PivotRelation.Value(
+        (Expression) visit(ctx.valueExpression()),
+        Optional.ofNullable(ctx.identifier()).map(identifier -> (Identifier) visit(identifier)));
+  }
+
+  private PivotRelation.OnItem pivotOnItem(RelationalSqlParser.PivotOnItemContext ctx) {
+    return new PivotRelation.OnItem(
+        (Expression) visit(ctx.valueExpression()),
+        ctx.IN() == null
+            ? Optional.empty()
+            : Optional.of(ctx.pivotValue().stream().map(this::pivotValue).collect(toList())));
+  }
+
+  private PivotRelation.OnItem pivotOnItem(RelationalSqlParser.PivotStaticOnItemContext ctx) {
+    return new PivotRelation.OnItem(
+        (Expression) visit(ctx.valueExpression()),
+        Optional.of(ctx.pivotValue().stream().map(this::pivotValue).collect(toList())));
+  }
+
+  private PivotRelation.UsingItem pivotUsingItem(RelationalSqlParser.PivotUsingItemContext ctx) {
+    return new PivotRelation.UsingItem(
+        (Expression) visit(ctx.valueExpression()),
+        Optional.ofNullable(ctx.identifier()).map(identifier -> (Identifier) visit(identifier)));
+  }
+
+  private Optional<List<Expression>> pivotGroupBy(
+      List<RelationalSqlParser.PivotGroupItemContext> items) {
+    return items.isEmpty()
+        ? Optional.empty()
+        : Optional.of(
+            items.stream().map(item -> (Expression) visit(item.expression())).collect(toList()));
+  }
+
+  @Override
+  public Node visitPivotQueryBody(RelationalSqlParser.PivotQueryBodyContext ctx) {
+    return new PivotRelation(
+        getLocation(ctx),
+        (Relation) visit(ctx.aliasedRelation()),
+        ctx.pivotOnItem().stream().map(this::pivotOnItem).collect(toList()),
+        ctx.pivotUsingItem().stream().map(this::pivotUsingItem).collect(toList()),
+        pivotGroupBy(ctx.pivotGroupItem()),
+        true);
+  }
+
+  @Override
+  public Node visitPivotClauseRelation(RelationalSqlParser.PivotClauseRelationContext ctx) {
+    PivotRelation pivot =
+        new PivotRelation(
+            getLocation(ctx),
+            (Relation) visit(ctx.left),
+            ctx.pivotStaticOnItem().stream().map(this::pivotOnItem).collect(toList()),
+            ctx.pivotUsingItem().stream().map(this::pivotUsingItem).collect(toList()),
+            pivotGroupBy(ctx.pivotGroupItem()),
+            false);
+    return aliasRelation(pivot, ctx.alias, ctx.columnAliases());
+  }
+
+  private UnpivotRelation.Item unpivotItem(RelationalSqlParser.UnpivotItemContext ctx) {
+    Optional<List<Identifier>> excluded = Optional.empty();
+    if (ctx.unpivotColumnsSelector() != null) {
+      excluded = Optional.of(visit(ctx.unpivotColumnsSelector().identifier(), Identifier.class));
+    }
+    List<Expression> expressions = visit(ctx.expression(), Expression.class);
+    return new UnpivotRelation.Item(
+        expressions,
+        excluded,
+        Optional.ofNullable(ctx.identifier()).map(identifier -> (Identifier) visit(identifier)));
+  }
+
+  @Override
+  public Node visitUnpivotQueryBody(RelationalSqlParser.UnpivotQueryBodyContext ctx) {
+    List<Identifier> columns = visit(ctx.identifier(), Identifier.class);
+    boolean explicitInto = ctx.INTO() != null;
+    return new UnpivotRelation(
+        getLocation(ctx),
+        (Relation) visit(ctx.aliasedRelation()),
+        explicitInto
+            ? columns.subList(1, columns.size())
+            : ImmutableList.of(new Identifier("value")),
+        explicitInto ? columns.get(0) : new Identifier("name"),
+        ctx.unpivotItem().stream().map(this::unpivotItem).collect(toList()),
+        ctx.INCLUDE() != null,
+        true,
+        explicitInto);
+  }
+
+  @Override
+  public Node visitUnpivotClauseRelation(RelationalSqlParser.UnpivotClauseRelationContext ctx) {
+    UnpivotRelation unpivot =
+        new UnpivotRelation(
+            getLocation(ctx),
+            (Relation) visit(ctx.left),
+            visit(ctx.unpivotValueSpec().identifier(), Identifier.class),
+            (Identifier) visit(ctx.identifier(0)),
+            ctx.unpivotItem().stream().map(this::unpivotItem).collect(toList()),
+            ctx.INCLUDE() != null,
+            false,
+            true);
+    return aliasRelation(unpivot, ctx.alias, ctx.columnAliases());
+  }
+
   // *************** from clause *****************
   @Override
   public Node visitJoinRelation(RelationalSqlParser.JoinRelationContext ctx) {
@@ -3102,19 +3029,22 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
 
   @Override
   public Node visitAliasedRelation(RelationalSqlParser.AliasedRelationContext ctx) {
-    Relation child = (Relation) visit(ctx.relationPrimary());
+    return aliasRelation(
+        (Relation) visit(ctx.relationPrimary()), ctx.identifier(), ctx.columnAliases());
+  }
 
-    if (ctx.identifier() == null) {
+  private Relation aliasRelation(
+      Relation child,
+      RelationalSqlParser.IdentifierContext alias,
+      RelationalSqlParser.ColumnAliasesContext columns) {
+    if (alias == null) {
       return child;
     }
-
-    List<Identifier> aliases = null;
-    if (ctx.columnAliases() != null) {
-      aliases = visit(ctx.columnAliases().identifier(), Identifier.class);
-    }
-
     return new AliasedRelation(
-        getLocation(ctx), child, (Identifier) visit(ctx.identifier()), aliases);
+        getLocation(alias.getParent()),
+        child,
+        (Identifier) visit(alias),
+        columns == null ? null : visit(columns.identifier(), Identifier.class));
   }
 
   @Override
@@ -3566,13 +3496,11 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
     time = parseDateTimeFormat(ctx.getChild(0).getText(), currentTime, zoneId);
     for (int i = 1; i < ctx.getChildCount(); i = i + 2) {
       try {
-        long duration =
-            DataNodeDateTimeUtils.convertDurationStrToLong(
-                time, ctx.getChild(i + 1).getText(), false);
-        time =
-            "+".equals(ctx.getChild(i).getText())
-                ? Math.addExact(time, duration)
-                : Math.subtractExact(time, duration);
+        // apply "- duration" backwards from time, so that natural months are counted correctly
+        long offset =
+            DataNodeDateTimeUtils.convertDateExpressionOffset(
+                time, ctx.getChild(i + 1).getText(), "-".equals(ctx.getChild(i).getText()));
+        time = Math.addExact(time, offset);
       } catch (ArithmeticException e) {
         throw new SemanticException(
             String.format(
@@ -3927,6 +3855,39 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
         getLocation(ctx), QualifiedName.of(DATE_BIN.getFunctionName()), arguments);
   }
 
+  @Override
+  public Node visitIntegralCall(RelationalSqlParser.IntegralCallContext ctx) {
+    TimeDuration timeUnit =
+        DataNodeDateTimeUtils.constructTimeDuration(ctx.timeDuration().getText());
+    if (timeUnit.monthDuration != 0 || timeUnit.nonMonthDuration <= 0) {
+      throw new SemanticException(
+          String.format(
+              DataNodeQueryMessages
+                  .SECOND_ARGUMENT_OF_AGGREGATE_FUNCTIONS_S_SHOULD_BE_A_POSITIVE_DURATION_LITERAL_OR_INTEGER_498530E4,
+              "integral"));
+    }
+
+    // normalize the bare duration to ticks of the current timestamp precision, so that the call
+    // is identical to the one produced by the string form integral(x, '1s')
+    List<Expression> arguments = new ArrayList<>();
+    arguments.add((Expression) visit(ctx.expression(0)));
+    arguments.add(
+        new LongLiteral(
+            getLocation(ctx.timeDuration()), String.valueOf(timeUnit.nonMonthDuration)));
+    if (ctx.expression().size() > 1) {
+      arguments.add((Expression) visit(ctx.expression(1)));
+    }
+    // DISTINCT and OVER are parsed by this dedicated alternative too, so they must be carried
+    // into the node exactly as visitFunctionCall does for the generic call form
+    return new FunctionCall(
+        getLocation(ctx),
+        QualifiedName.of("integral"),
+        visitIfPresent(ctx.over(), Window.class),
+        Optional.empty(),
+        isDistinct(ctx.setQuantifier()),
+        arguments);
+  }
+
   private long parseTimeValue(RelationalSqlParser.TimeValueContext ctx, long currentTime) {
     if (ctx.INTEGER_VALUE() != null) {
       try {
@@ -4241,7 +4202,11 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   @Override
   public Node visitPrepareStatement(RelationalSqlParser.PrepareStatementContext ctx) {
     Identifier statementName = lowerIdentifier((Identifier) visit(ctx.statementName));
-    Statement sql = (Statement) visit(ctx.sql);
+    if (!(ctx.sql.queryStatement() instanceof RelationalSqlParser.StatementDefaultContext)) {
+      throw new SemanticException(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
+    }
+    Query sql = (Query) visit(ctx.sql);
     return new Prepare(getLocation(ctx), statementName, sql);
   }
 

@@ -57,7 +57,7 @@ import static org.apache.iotdb.commons.conf.IoTDBConstant.PATH_SEPARATOR;
 
 public class ChunkCacheTest {
   File tempSGDir;
-  static final String TEST_SG = "root.sg1";
+  static final String TEST_DB = "root.sg1";
 
   int seqFileNum = 2;
   int unseqFileNum = 2;
@@ -142,7 +142,7 @@ public class ChunkCacheTest {
     }
     deviceIds = new String[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
-      deviceIds[i] = TEST_SG + PATH_SEPARATOR + "device" + i;
+      deviceIds[i] = TEST_DB + PATH_SEPARATOR + "device" + i;
     }
   }
 

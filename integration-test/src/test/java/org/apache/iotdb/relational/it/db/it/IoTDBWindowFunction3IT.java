@@ -51,6 +51,10 @@ public class IoTDBWindowFunction3IT {
         "insert into demo values (2021-01-01T09:10:00, 'd1', 1)",
         "insert into demo values (2021-01-01T09:08:00, 'd2', 2)",
         "insert into demo values (2021-01-01T09:15:00, 'd2', 4)",
+        "create table readings (device string tag, seq int32 field, v double field)",
+        "insert into readings(time, device, seq, v) values "
+            + "(1, 'd1', 1, 10), (2, 'd1', 2, null), (3, 'd1', 3, null), "
+            + "(4, 'd1', 4, null), (5, 'd1', 5, 20), (6, 'd1', 6, -20)",
         "create table stock_rank_cases (symbol string tag, amplitude float field, close_hfq float field, ma_3 float field, ma_5 float field, ma_13 float field, ma_64 float field, ma_120 float field)",
         "insert into stock_rank_cases values (2026-03-20T00:00:00.000+08:00, '600000', 0.023391813, 131.21382, 129.4694, 127.74202, 136.61397, 146.17342, 124.21007)",
         "insert into stock_rank_cases values (2026-03-27T00:00:00.000+08:00, '600000', 0.03696498, 127.89519, 130.02252, 128.07388, 134.97429, 146.16643, 124.58377)",
@@ -96,6 +100,23 @@ public class IoTDBWindowFunction3IT {
   @AfterClass
   public static void tearDown() {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testSlidingSumAndAvgAfterLastValueLeaves() {
+    tableResultSetEqualTest(
+        "SELECT seq, SUM(v) OVER w AS s, AVG(v) OVER w AS a FROM readings "
+            + "WINDOW w AS (ORDER BY time ROWS BETWEEN 2 PRECEDING AND CURRENT ROW) ORDER BY time",
+        new String[] {"seq", "s", "a"},
+        new String[] {
+          "1,10.0,10.0,",
+          "2,10.0,10.0,",
+          "3,10.0,10.0,",
+          "4,null,null,",
+          "5,20.0,20.0,",
+          "6,0.0,0.0,"
+        },
+        DATABASE_NAME);
   }
 
   @Test

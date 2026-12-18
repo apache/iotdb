@@ -31,6 +31,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.Compacti
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
@@ -145,7 +146,12 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
       }
     }
     new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0)
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO)
         .start();
     TsFileResource targetFile = tsFileManager.getTsFileList(true).get(0);
     try (TsFileSequenceReader reader =
@@ -312,7 +318,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 15; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -364,7 +370,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 15; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -426,7 +432,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -471,14 +477,14 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
           timeseriesPaths.add(
               new AlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   Collections.singletonList("s" + j),
                   Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
         } else {
           timeseriesPaths.add(
               new NonAlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   new MeasurementSchema(PATH_SEPARATOR + "s" + j, TSDataType.INT64)));
         }
       }
@@ -493,7 +499,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadChunkCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -503,7 +509,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     seriesPaths.clear();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 15; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(
@@ -521,7 +527,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
         timeseriesPaths.add(
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema(PATH_SEPARATOR + "s" + j, TSDataType.INT64)));
       }
     }
@@ -548,7 +554,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     tsFileManager.replace(
         tsFileManager.getTsFileList(true), Collections.emptyList(), targetResources, 0);
     tsFileManager.getTsFileList(true).get(0).setStatusForTest(TsFileResourceStatus.NORMAL);
@@ -581,7 +587,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -626,14 +632,14 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
           timeseriesPaths.add(
               new AlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   Collections.singletonList("s" + j),
                   Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
         } else {
           timeseriesPaths.add(
               new NonAlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   new MeasurementSchema(PATH_SEPARATOR + "s" + j, TSDataType.INT64)));
         }
       }
@@ -648,7 +654,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadChunkCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -658,7 +664,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     seriesPaths.clear();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 15; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(
@@ -676,7 +682,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
         timeseriesPaths.add(
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
       }
@@ -704,7 +710,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     tsFileManager.replace(
         tsFileManager.getTsFileList(true), Collections.emptyList(), targetResources, 0);
     tsFileManager.getTsFileList(true).get(0).setStatusForTest(TsFileResourceStatus.NORMAL);
@@ -731,7 +737,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -776,14 +782,14 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
           timeseriesPaths.add(
               new AlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   Collections.singletonList("s" + j),
                   Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
         } else {
           timeseriesPaths.add(
               new NonAlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   new MeasurementSchema("s" + j, TSDataType.INT64)));
         }
       }
@@ -798,7 +804,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -808,7 +814,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     seriesPaths.clear();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 15; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(
@@ -826,7 +832,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
         timeseriesPaths.add(
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64)));
       }
     }
@@ -854,7 +860,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     tsFileManager.replace(
         tsFileManager.getTsFileList(true), Collections.emptyList(), targetResources, 0);
     tsFileManager.getTsFileList(true).get(0).setStatusForTest(TsFileResourceStatus.NORMAL);
@@ -881,7 +887,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -926,14 +932,14 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
           timeseriesPaths.add(
               new AlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   Collections.singletonList("s" + j),
                   Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
         } else {
           timeseriesPaths.add(
               new NonAlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   new MeasurementSchema("s" + j, TSDataType.INT64)));
         }
       }
@@ -948,7 +954,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -958,7 +964,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     seriesPaths.clear();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 15; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(
@@ -976,7 +982,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
         timeseriesPaths.add(
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
       }
@@ -1014,7 +1020,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     tsFileManager.replace(
         tsFileManager.getTsFileList(true), Collections.emptyList(), targetResources, 0);
     tsFileManager.getTsFileList(true).get(0).setStatusForTest(TsFileResourceStatus.NORMAL);
@@ -1041,7 +1047,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -1086,14 +1092,14 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
           timeseriesPaths.add(
               new AlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   Collections.singletonList("s" + j),
                   Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
         } else {
           timeseriesPaths.add(
               new NonAlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   new MeasurementSchema("s" + j, TSDataType.INT64)));
         }
       }
@@ -1108,7 +1114,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new FastCompactionPerformer(false),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -1118,7 +1124,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     seriesPaths.clear();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 15; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(
@@ -1136,7 +1142,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
         timeseriesPaths.add(
             new NonAlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 new MeasurementSchema("s" + j, TSDataType.INT64)));
       }
     }
@@ -1164,7 +1170,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     tsFileManager.replace(
         tsFileManager.getTsFileList(true), Collections.emptyList(), targetResources, 0);
     tsFileManager.getTsFileList(true).get(0).setStatusForTest(TsFileResourceStatus.NORMAL);
@@ -1191,7 +1197,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     List<String> seriesPaths = new ArrayList<>();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 5; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(seriesPaths, seqResources, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -1236,14 +1242,14 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
           timeseriesPaths.add(
               new AlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   Collections.singletonList("s" + j),
                   Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
         } else {
           timeseriesPaths.add(
               new NonAlignedFullPath(
                   IDeviceID.Factory.DEFAULT_FACTORY.create(
-                      COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                      COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                   new MeasurementSchema("s" + j, TSDataType.INT64)));
         }
       }
@@ -1258,7 +1264,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
             tsFileManager.getTsFileList(true),
             true,
             new FastCompactionPerformer(false),
-            0L);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -1268,7 +1274,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     seriesPaths.clear();
     for (int i = 0; i < 10; i++) {
       for (int j = 0; j < 15; j++) {
-        seriesPaths.add(COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
+        seriesPaths.add(COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i + PATH_SEPARATOR + "s" + j);
       }
     }
     generateModsFile(
@@ -1286,7 +1292,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
         timeseriesPaths.add(
             new AlignedFullPath(
                 IDeviceID.Factory.DEFAULT_FACTORY.create(
-                    COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + i),
+                    COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + i),
                 Collections.singletonList("s" + j),
                 Collections.singletonList(new MeasurementSchema("s" + j, TSDataType.INT64))));
       }
@@ -1324,7 +1330,7 @@ public class MultiTsFileDeviceIteratorTest extends AbstractCompactionTest {
     performer.perform();
 
     CompactionUtils.moveTargetFile(
-        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_SG);
+        targetResources, CompactionTaskType.INNER_SEQ, COMPACTION_TEST_DB);
     tsFileManager.replace(
         tsFileManager.getTsFileList(true), Collections.emptyList(), targetResources, 0);
     tsFileManager.getTsFileList(true).get(0).setStatusForTest(TsFileResourceStatus.NORMAL);

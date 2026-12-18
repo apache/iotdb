@@ -155,7 +155,7 @@ public class ConfigTableNode implements IConfigMNode {
 
   @Override
   public MNodeType getMNodeType() {
-    return MNodeType.SG_INTERNAL;
+    return MNodeType.DATABASE_INTERNAL;
   }
 
   @Override

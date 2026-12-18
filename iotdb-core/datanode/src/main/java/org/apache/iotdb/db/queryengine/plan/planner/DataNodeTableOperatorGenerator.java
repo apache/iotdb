@@ -70,6 +70,7 @@ import org.apache.iotdb.db.queryengine.execution.exchange.sink.DownStreamChannel
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ISinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.sink.ShuffleSinkHandle;
 import org.apache.iotdb.db.queryengine.execution.exchange.source.ISourceHandle;
+import org.apache.iotdb.db.queryengine.execution.fragment.DataNodeQueryContext;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceManager;
 import org.apache.iotdb.db.queryengine.execution.operator.EmptyDataOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.ExplainAnalyzeOperator;
@@ -148,8 +149,8 @@ import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTreeViewSchemaUtils;
 import org.apache.iotdb.db.storageengine.dataregion.read.QueryDataSourceType;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -171,7 +172,7 @@ import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.File;
 import java.io.IOException;
@@ -190,7 +191,6 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.calc.plan.relational.planner.ir.GlobalTimePredicateExtractVisitor.isTimeColumn;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.AVG;
@@ -216,6 +216,7 @@ import static org.apache.iotdb.db.queryengine.plan.planner.OperatorTreeGenerator
 import static org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions.updateFilterUsingTTL;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceLastCache.PLACEHOLDER_EMPTY_COLUMN;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceLastCache.PLACEHOLDER_STALE_VALUE;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 
 public class DataNodeTableOperatorGenerator
@@ -667,9 +668,11 @@ public class DataNodeTableOperatorGenerator
                 builder.withPushLimitToEachDevice(node.isPushLimitToEachDevice());
               }
 
-              // In the case of single column, both offset and limit are pushed down to the
-              // SeriesScanOperator
-              if (!isSingleColumn && canPushDownLimitToAllSeriesScanOptions) {
+              // OFFSET is applied after the full outer time join. With no LIMIT, each
+              // series must remain unbounded.
+              if (!isSingleColumn
+                  && canPushDownLimitToAllSeriesScanOptions
+                  && node.getPushDownLimit() > 0) {
                 builder.withPushDownLimit(node.getPushDownLimit() + node.getPushDownOffset());
               }
               if (isSingleColumn
@@ -1317,7 +1320,7 @@ public class DataNodeTableOperatorGenerator
   }
 
   private SeriesScanOptions.Builder getSeriesScanOptionsBuilder(
-      LocalExecutionPlanContext context, @NotNull Expression timePredicate) {
+      LocalExecutionPlanContext context, @Nonnull Expression timePredicate) {
     SeriesScanOptions.Builder scanOptionsBuilder = new SeriesScanOptions.Builder();
 
     Filter timeFilter =
@@ -1444,7 +1447,11 @@ public class DataNodeTableOperatorGenerator
                                 0,
                                 context.getTypeProvider(),
                                 metadata,
-                                context.getMemoryReservationManager())),
+                                context.getMemoryReservationManager(),
+                                getFragmentInstanceId(context),
+                                getQueryId(context),
+                                getOuterQueryDeadlineMs(context),
+                                getIoTDBLocalFactory(context))),
                     columnSchemaList,
                     database,
                     table)
@@ -1732,7 +1739,8 @@ public class DataNodeTableOperatorGenerator
                     ((LongLiteral) arguments.get(1)).getParsedValue(),
                     null,
                     ((LongLiteral) arguments.get(3)).getParsedValue(),
-                    context.getZoneId());
+                    dateBinFunc.getTimeZone().orElseGet(context::getZoneId),
+                    dateBinFunc.getTimeZone().isPresent());
             timeRangeIterator = new TableDateBinTimeRangeIterator(dateBinTransformer);
           } else {
             throw new IllegalStateException(
@@ -1898,67 +1906,81 @@ public class DataNodeTableOperatorGenerator
         updateFilterUsingTTL(parameter.getSeriesScanOptions().getGlobalTimeFilter(), tableTTL);
     if (isLastRowOptimize) {
       lastRowCacheResults = new ArrayList<>();
+      final QualifiedObjectName tableName = node.getQualifiedObjectName();
+      final String databaseName = tableName.getDatabaseName();
+      final Map<DeviceEntry, Integer> deviceCountMap = node.getDeviceCountMap();
+      final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+      // The coordination below only matters for a query that may put the last cache back.
+      // Otherwise the scan never touches the cache, so there is nothing to coordinate.
+      final boolean needUpdateCache =
+          LastQueryUtil.needUpdateCache(parameter.getSeriesScanOptions().getGlobalTimeFilter());
+      final boolean lastCacheEnabled =
+          TableDeviceSchemaCache.getInstance()
+              .isLastCacheEnabled(databaseName, tableName.getObjectName());
+      // last cache updateColumns need to put "" as time column
+      String[] updateColumns = new String[parameter.getMeasurementColumnNames().size() + 1];
+      updateColumns[0] = "";
+      for (int j = 1; j < updateColumns.length; j++) {
+        updateColumns[j] = parameter.getMeasurementColumnNames().get(j - 1);
+      }
+
       int deviceIndex = 0;
       try (BatchDeviceEntrySource deviceEntrySource = createDeviceEntrySource(node)) {
         while (deviceEntrySource.hasNextBatch()) {
           for (DeviceEntry deviceEntry : deviceEntrySource.nextBatch()) {
             int i = deviceIndex++;
-            Optional<Pair<OptionalLong, TsPrimitiveType[]>> lastByResult =
-                TableDeviceSchemaCache.getInstance()
-                    .getLastRow(
-                        node.getQualifiedObjectName().getDatabaseName(),
-                        deviceEntry.getDeviceID(),
-                        "",
-                        parameter.getMeasurementColumnNames());
-            boolean allHitCache = true;
-            // Check the aligned row's time even when the query has no FIELD columns.
-            if (lastByResult.isPresent()
-                && lastByResult.get().getLeft().isPresent()
-                && (updateTimeFilter == null
-                    || updateTimeFilter.satisfy(lastByResult.get().getLeft().getAsLong(), null))) {
-              for (int j = 0; j < lastByResult.get().getRight().length; j++) {
-                TsPrimitiveType tsPrimitiveType = lastByResult.get().getRight()[j];
-                if (tsPrimitiveType == null
-                    // Known-null at the aligned row time can still hit cache. Only miss or stale
-                    // target
-                    // values need to fall back to scan for correctness.
-                    || tsPrimitiveType == PLACEHOLDER_STALE_VALUE) {
-                  allHitCache = false;
-                  break;
-                }
-              }
+            final boolean deviceInMultiRegion =
+                deviceCountMap != null && deviceCountMap.containsKey(deviceEntry);
+            final Optional<Pair<OptionalLong, TsPrimitiveType[]>> lastByResult;
+            if (needUpdateCache && deviceInMultiRegion && queryContext != null) {
+              // See accessDeviceLastCache: the first fragment instance to reach the device
+              // decides whether this attempt serves it from the cache or scans all its regions.
+              lastByResult =
+                  queryContext.accessDeviceLastCache(
+                      tableName,
+                      deviceEntry,
+                      deviceCountMap.get(deviceEntry),
+                      () ->
+                          getLastRowCacheResult(
+                              databaseName,
+                              deviceEntry,
+                              parameter.getMeasurementColumnNames(),
+                              updateTimeFilter),
+                      lastCacheEnabled
+                          ? () ->
+                              declareLastCacheForScan(
+                                  tableName, queryContext, deviceEntry, updateColumns)
+                          : () -> {});
             } else {
-              allHitCache = false;
-            }
-
-            if (!allHitCache) {
-              AlignedFullPath alignedPath =
-                  constructAlignedPath(
+              lastByResult =
+                  getLastRowCacheResult(
+                      databaseName,
                       deviceEntry,
                       parameter.getMeasurementColumnNames(),
-                      parameter.getMeasurementSchemas(),
-                      parameter.getAllSensors());
-              ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
-              unCachedDeviceEntries.add(deviceEntry);
-              addUncachedDeviceToContext(node, context, deviceEntry);
+                      updateTimeFilter);
+            }
 
-              // last cache updateColumns need to put "" as time column
-              String[] updateColumns = new String[parameter.getMeasurementColumnNames().size() + 1];
-              updateColumns[0] = "";
-              for (int j = 1; j < updateColumns.length; j++) {
-                updateColumns[j] = parameter.getMeasurementColumnNames().get(j - 1);
-              }
-              TableDeviceSchemaCache.getInstance()
-                  .initOrInvalidateLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
-                      deviceEntry.getDeviceID(),
-                      updateColumns,
-                      false);
-            } else {
+            if (lastByResult.isPresent()) {
               hitCachesIndexes.add(i);
               lastRowCacheResults.add(lastByResult.get());
               cachedDeviceEntries.add(deviceEntry);
-              decreaseDeviceCount(node, context, deviceEntry);
+              continue;
+            }
+
+            AlignedFullPath alignedPath =
+                constructAlignedPath(
+                    deviceEntry,
+                    parameter.getMeasurementColumnNames(),
+                    parameter.getMeasurementSchemas(),
+                    parameter.getAllSensors());
+            ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
+            unCachedDeviceEntries.add(deviceEntry);
+            // A single-region device is written back directly by its scan operator, which needs
+            // the declaration to create the entry. Multi-region devices are declared inside
+            // accessDeviceLastCache, and a device already served from the cache by a sibling
+            // instance is never declared again.
+            if (needUpdateCache && !deviceInMultiRegion && lastCacheEnabled) {
+              declareLastCacheForScan(tableName, queryContext, deviceEntry, updateColumns);
             }
           }
         }
@@ -1968,6 +1990,15 @@ public class DataNodeTableOperatorGenerator
     } else {
       // LAST_VALUES optimize
       lastValuesCacheResults = new ArrayList<>();
+      final QualifiedObjectName tableName = node.getQualifiedObjectName();
+      final String databaseName = tableName.getDatabaseName();
+      final Map<DeviceEntry, Integer> deviceCountMap = node.getDeviceCountMap();
+      final DataNodeQueryContext queryContext = context.dataNodeQueryContext;
+      final boolean needUpdateCache =
+          LastQueryUtil.needUpdateCache(parameter.getSeriesScanOptions().getGlobalTimeFilter());
+      final boolean lastCacheEnabled =
+          TableDeviceSchemaCache.getInstance()
+              .isLastCacheEnabled(databaseName, tableName.getObjectName());
       int measurementSize = parameter.getMeasurementColumnNames().size();
       // We don't init time if the last cache will not be updated in process of operator
       boolean needInitTime =
@@ -1995,66 +2026,59 @@ public class DataNodeTableOperatorGenerator
       for (int j = 0; j < measurementSize; j++) {
         targetColumns[j] = parameter.getMeasurementColumnNames().get(j);
       }
+      final String[] declaredColumns =
+          needInitTime || node.getGroupingKeys().isEmpty()
+              ? targetColumns
+              : Arrays.copyOfRange(targetColumns, 0, targetColumns.length - 1);
 
       int deviceIndex = 0;
       try (BatchDeviceEntrySource deviceEntrySource = createDeviceEntrySource(node)) {
         while (deviceEntrySource.hasNextBatch()) {
           for (DeviceEntry deviceEntry : deviceEntrySource.nextBatch()) {
             int i = deviceIndex++;
-            TimeValuePair[] lastResult =
-                TableDeviceSchemaCache.getInstance()
-                    .getLastEntries(
-                        node.getQualifiedObjectName().getDatabaseName(),
-                        deviceEntry.getDeviceID(),
-                        targetColumns);
-            boolean allHitCache = true;
-            if (lastResult != null) {
-              for (int k = 0; k < lastResult.length; k++) {
-                TimeValuePair timeValuePair = lastResult[k];
-                if (timeValuePair == null || timeValuePair.getValue() == null) {
-                  allHitCache = false;
-                  break;
-                }
-
-                if (updateTimeFilter != null
-                    && !LastQueryUtil.satisfyFilter(updateTimeFilter, timeValuePair)) {
-                  if (isFilterGtOrGe(updateTimeFilter)) {
-                    // No row satisfies this query. Keep the shared cached pair unchanged.
-                    lastResult[k] = PLACEHOLDER_EMPTY_COLUMN;
-                  } else {
-                    allHitCache = false;
-                    break;
-                  }
-                }
-              }
+            final boolean deviceInMultiRegion =
+                deviceCountMap != null && deviceCountMap.containsKey(deviceEntry);
+            final Optional<TimeValuePair[]> lastResult;
+            if (needUpdateCache && deviceInMultiRegion && queryContext != null) {
+              // See the LAST_ROW branch above for the hit/miss decision.
+              lastResult =
+                  queryContext.accessDeviceLastCache(
+                      tableName,
+                      deviceEntry,
+                      deviceCountMap.get(deviceEntry),
+                      () ->
+                          getLastValuesCacheResult(
+                              databaseName, deviceEntry, targetColumns, updateTimeFilter),
+                      lastCacheEnabled
+                          ? () ->
+                              declareLastCacheForScan(
+                                  tableName, queryContext, deviceEntry, declaredColumns)
+                          : () -> {});
             } else {
-              allHitCache = false;
+              lastResult =
+                  getLastValuesCacheResult(
+                      databaseName, deviceEntry, targetColumns, updateTimeFilter);
             }
 
-            if (!allHitCache) {
-              AlignedFullPath alignedPath =
-                  constructAlignedPath(
-                      deviceEntry,
-                      parameter.getMeasurementColumnNames(),
-                      parameter.getMeasurementSchemas(),
-                      parameter.getAllSensors());
-              ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
-              unCachedDeviceEntries.add(deviceEntry);
-              addUncachedDeviceToContext(node, context, deviceEntry);
-
-              TableDeviceSchemaCache.getInstance()
-                  .initOrInvalidateLastCache(
-                      node.getQualifiedObjectName().getDatabaseName(),
-                      deviceEntry.getDeviceID(),
-                      needInitTime || node.getGroupingKeys().isEmpty()
-                          ? targetColumns
-                          : Arrays.copyOfRange(targetColumns, 0, targetColumns.length - 1),
-                      false);
-            } else {
+            if (lastResult.isPresent()) {
               hitCachesIndexes.add(i);
-              lastValuesCacheResults.add(lastResult);
+              lastValuesCacheResults.add(lastResult.get());
               cachedDeviceEntries.add(deviceEntry);
-              decreaseDeviceCount(node, context, deviceEntry);
+              continue;
+            }
+
+            AlignedFullPath alignedPath =
+                constructAlignedPath(
+                    deviceEntry,
+                    parameter.getMeasurementColumnNames(),
+                    parameter.getMeasurementSchemas(),
+                    parameter.getAllSensors());
+            ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
+            unCachedDeviceEntries.add(deviceEntry);
+            // See the LAST_ROW branch above: a single-region device is written back directly by
+            // its scan operator, which needs the declaration to create the entry.
+            if (needUpdateCache && !deviceInMultiRegion && lastCacheEnabled) {
+              declareLastCacheForScan(tableName, queryContext, deviceEntry, declaredColumns);
             }
           }
         }
@@ -2085,41 +2109,90 @@ public class DataNodeTableOperatorGenerator
     return lastQueryOperator;
   }
 
-  private void addUncachedDeviceToContext(
-      AggregationTableScanNode node, LocalExecutionPlanContext context, DeviceEntry deviceEntry) {
-    boolean deviceInMultiRegion =
-        node.getDeviceCountMap() != null && node.getDeviceCountMap().containsKey(deviceEntry);
-    if (!deviceInMultiRegion) {
-      return;
+  /**
+   * Read the LAST_ROW last cache of the device and return the cached result when the whole query
+   * can be answered from it, or empty when the device must be scanned.
+   */
+  private static Optional<Pair<OptionalLong, TsPrimitiveType[]>> getLastRowCacheResult(
+      String databaseName,
+      DeviceEntry deviceEntry,
+      List<String> measurementColumnNames,
+      Filter updateTimeFilter) {
+    Optional<Pair<OptionalLong, TsPrimitiveType[]>> lastByResult =
+        TableDeviceSchemaCache.getInstance()
+            .getLastRow(databaseName, deviceEntry.getDeviceID(), "", measurementColumnNames);
+    // Check the aligned row's time even when the query has no FIELD columns.
+    if (lastByResult.isEmpty()
+        || lastByResult.get().getLeft().isEmpty()
+        || (updateTimeFilter != null
+            && !updateTimeFilter.satisfy(lastByResult.get().getLeft().getAsLong(), null))) {
+      return Optional.empty();
     }
-
-    context.dataNodeQueryContext.lock(true);
-    try {
-      context.dataNodeQueryContext.addUnCachedDeviceIfAbsent(
-          node.getQualifiedObjectName(), deviceEntry, node.getDeviceCountMap().get(deviceEntry));
-    } finally {
-      context.dataNodeQueryContext.unLock(true);
+    for (TsPrimitiveType tsPrimitiveType : lastByResult.get().getRight()) {
+      if (tsPrimitiveType == null
+          // Known-null at the aligned row time can still hit cache. Only miss or stale target
+          // values need to fall back to scan for correctness.
+          || tsPrimitiveType == PLACEHOLDER_STALE_VALUE) {
+        return Optional.empty();
+      }
     }
+    return lastByResult;
   }
 
   /**
-   * Decrease the device count when its last cache was hit. Notice that the count can also be zero
-   * after decrease, we need to update last cache if needed.
+   * Read the LAST_VALUES last cache of the device and return the cached result when the whole query
+   * can be answered from it, or empty when the device must be scanned.
    */
-  private void decreaseDeviceCount(
-      AggregationTableScanNode node, LocalExecutionPlanContext context, DeviceEntry deviceEntry) {
-    boolean deviceInMultiRegion =
-        node.getDeviceCountMap() != null && node.getDeviceCountMap().containsKey(deviceEntry);
-    if (!deviceInMultiRegion) {
-      return;
+  private static Optional<TimeValuePair[]> getLastValuesCacheResult(
+      String databaseName,
+      DeviceEntry deviceEntry,
+      String[] targetColumns,
+      Filter updateTimeFilter) {
+    TimeValuePair[] lastResult =
+        TableDeviceSchemaCache.getInstance()
+            .getLastEntries(databaseName, deviceEntry.getDeviceID(), targetColumns);
+    if (lastResult == null) {
+      return Optional.empty();
     }
+    for (int k = 0; k < lastResult.length; k++) {
+      TimeValuePair timeValuePair = lastResult[k];
+      if (timeValuePair == null || timeValuePair.getValue() == null) {
+        return Optional.empty();
+      }
+      if (updateTimeFilter != null
+          && !LastQueryUtil.satisfyFilter(updateTimeFilter, timeValuePair)) {
+        if (isFilterGtOrGe(updateTimeFilter)) {
+          // No row satisfies this query. Keep the shared cached pair unchanged.
+          lastResult[k] = PLACEHOLDER_EMPTY_COLUMN;
+        } else {
+          return Optional.empty();
+        }
+      }
+    }
+    return Optional.of(lastResult);
+  }
 
-    context.dataNodeQueryContext.lock(true);
-    try {
-      context.dataNodeQueryContext.decreaseDeviceAndMayUpdateLastCache(
-          node.getQualifiedObjectName(), deviceEntry, node.getDeviceCountMap().get(deviceEntry));
-    } finally {
-      context.dataNodeQueryContext.unLock(true);
+  /**
+   * Declare the placeholders of a scanned device and register it for the failure-path invalidation.
+   * The declaration creates the cache entry that the put-back or the concurrent writing updates. A
+   * multi-region device is declared only by the first fragment instance that misses it (see {@link
+   * DataNodeQueryContext#accessDeviceLastCache}).
+   */
+  private static void declareLastCacheForScan(
+      QualifiedObjectName tableName,
+      DataNodeQueryContext queryContext,
+      DeviceEntry deviceEntry,
+      String[] columns) {
+    final String databaseName = tableName.getDatabaseName();
+    final Runnable declaration =
+        () ->
+            TableDeviceSchemaCache.getInstance()
+                .declareLastCache(databaseName, deviceEntry.getDeviceID(), columns, true);
+    if (queryContext == null) {
+      declaration.run();
+    } else {
+      queryContext.registerDeviceAndDeclareLastCache(
+          databaseName, deviceEntry.getDeviceID(), declaration);
     }
   }
 
@@ -2241,33 +2314,35 @@ public class DataNodeTableOperatorGenerator
 
     Map<String, TSDataType> tsDataTypeMap = new LinkedHashMap<>();
     Map<String, InputLocation> inputLocationMap = new LinkedHashMap<>();
-    List<TSDataType> inputColumnTypes = new ArrayList<>();
+    List<TSDataType> sourceColumnTypes = new ArrayList<>();
+    List<TSDataType> targetColumnTypes = new ArrayList<>();
     List<TsTableColumnCategory> inputColumnCategories = new ArrayList<>();
 
     List<ColumnSchema> originColumns = node.getColumns();
     List<Symbol> originInputColumnNames = node.getNeededInputColumnNames();
-    int size = originColumns.size();
-    List<ColumnSchema> inputColumns = new ArrayList<>(size);
+    List<Symbol> childOutputSymbols = node.getChild().getOutputSymbols();
+    Map<Symbol, Integer> childOutputSymbolIndexMap = new HashMap<>(childOutputSymbols.size());
+    for (int i = 0; i < childOutputSymbols.size(); i++) {
+      childOutputSymbolIndexMap.putIfAbsent(childOutputSymbols.get(i), i);
+    }
 
-    List<Symbol> childOutputName = node.getChild().getOutputSymbols();
-    Map<Symbol, Integer> map = new HashMap<>(childOutputName.size());
-    for (int i = 0; i < size; i++) {
-      map.put(childOutputName.get(i), i);
-      inputColumns.add(null);
-    }
-    for (int i = 0; i < size; i++) {
-      int index = map.get(originInputColumnNames.get(i));
-      inputColumns.set(index, originColumns.get(i));
-    }
     ColumnSchema timeColumnOfTargetTable = null;
-    for (int i = 0; i < inputColumns.size(); i++) {
-      String columnName = inputColumns.get(i).getName();
-      inputLocationMap.put(columnName, new InputLocation(0, i));
+    TSDataType timeSourceDataType = null;
+    for (int i = 0; i < originColumns.size(); i++) {
+      ColumnSchema targetColumn = originColumns.get(i);
+      Symbol inputSymbol = originInputColumnNames.get(i);
+      int childOutputIndex = childOutputSymbolIndexMap.get(inputSymbol);
 
-      TsTableColumnCategory columnCategory = inputColumns.get(i).getColumnCategory();
+      String columnName = targetColumn.getName();
+      inputLocationMap.put(columnName, new InputLocation(0, childOutputIndex));
+
+      TsTableColumnCategory columnCategory = targetColumn.getColumnCategory();
       if (columnCategory == TIME) {
         if (timeColumnOfTargetTable == null) {
-          timeColumnOfTargetTable = inputColumns.get(i);
+          timeColumnOfTargetTable = targetColumn;
+          timeSourceDataType =
+              InternalTypeManager.getTSDataType(
+                  context.getTypeProvider().getTableModelType(inputSymbol));
         } else {
           throw new SemanticException(
               DataNodeQueryMessages.MULTIPLE_COLUMNS_WITH_TIME_CATEGORY_FOUND);
@@ -2275,9 +2350,13 @@ public class DataNodeTableOperatorGenerator
         continue;
       }
 
-      TSDataType columnType = InternalTypeManager.getTSDataType(inputColumns.get(i).getType());
-      tsDataTypeMap.put(columnName, columnType);
-      inputColumnTypes.add(columnType);
+      TSDataType targetColumnType = InternalTypeManager.getTSDataType(targetColumn.getType());
+      TSDataType sourceColumnType =
+          InternalTypeManager.getTSDataType(
+              context.getTypeProvider().getTableModelType(inputSymbol));
+      tsDataTypeMap.put(columnName, targetColumnType);
+      targetColumnTypes.add(targetColumnType);
+      sourceColumnTypes.add(sourceColumnType);
       inputColumnCategories.add(columnCategory);
     }
     if (timeColumnOfTargetTable == null) {
@@ -2285,21 +2364,22 @@ public class DataNodeTableOperatorGenerator
     }
 
     long statementSizePerLine =
-        OperatorGeneratorUtil.calculateStatementSizePerLine(inputColumnTypes);
+        OperatorGeneratorUtil.calculateStatementSizePerLine(targetColumnTypes);
 
     return new TableIntoOperator(
         operatorContext,
         child,
         node.getDatabase(),
         targetTable,
-        inputColumnTypes,
+        sourceColumnTypes,
         inputColumnCategories,
         inputLocationMap,
         tsDataTypeMap,
         true,
         FragmentInstanceManager.getInstance().getIntoOperationExecutor(),
         statementSizePerLine,
-        timeColumnOfTargetTable);
+        timeColumnOfTargetTable,
+        timeSourceDataType);
   }
 
   private boolean[] checkStatisticAndScanOrder(

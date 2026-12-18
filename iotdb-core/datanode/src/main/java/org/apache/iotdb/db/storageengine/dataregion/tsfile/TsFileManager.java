@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.tsfile;
 
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModFileManagement;
 import org.apache.iotdb.db.storageengine.dataregion.modification.PartitionLevelModFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
@@ -38,17 +39,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class TsFileManager {
-  private final String storageGroupName;
+  private final String databaseName;
   private String dataRegionId;
   private final String dataRegionSysDir;
 
   /** Serialize queries, delete resource files, compaction cleanup files */
   private final ReadWriteLock resourceListLock = new ReentrantReadWriteLock();
+
+  private final ReadWriteLock tsFileLifecycleLock = new ReentrantReadWriteLock();
 
   private String writeLockHolder;
   // time partition -> double linked list of tsfiles
@@ -57,10 +60,12 @@ public class TsFileManager {
   private final TreeMap<Long, ModFileManagement> modFileManagementMap = new TreeMap<>();
 
   private volatile boolean allowCompaction = true;
-  private final AtomicLong currentCompactionTaskSerialId = new AtomicLong(0);
 
-  public TsFileManager(String storageGroupName, String dataRegionId, String dataRegionSysDir) {
-    this.storageGroupName = storageGroupName;
+  // Per-DataRegion enqueue sequence used for fair cross-Region compaction scheduling.
+  private final AtomicInteger currentCompactionTaskSerialId = new AtomicInteger(0);
+
+  public TsFileManager(String databaseName, String dataRegionId, String dataRegionSysDir) {
+    this.databaseName = databaseName;
     this.dataRegionSysDir = dataRegionSysDir;
     this.dataRegionId = dataRegionId;
   }
@@ -355,7 +360,7 @@ public class TsFileManager {
     if (false) {
       PipeDataNodeResourceManager.compaction()
           .emitResult(
-              storageGroupName,
+              databaseName,
               dataRegionId,
               timePartition,
               seqFileResources,
@@ -436,8 +441,32 @@ public class TsFileManager {
     writeLockHolder = "";
   }
 
-  public String getStorageGroupName() {
-    return storageGroupName;
+  public void lockForHistoricalTsFileExtraction() {
+    tsFileLifecycleLock.writeLock().lock();
+  }
+
+  public void unlockForHistoricalTsFileExtraction() {
+    tsFileLifecycleLock.writeLock().unlock();
+  }
+
+  public void lockForCompaction() {
+    tsFileLifecycleLock.readLock().lock();
+  }
+
+  public void unlockForCompaction() {
+    tsFileLifecycleLock.readLock().unlock();
+  }
+
+  public boolean tryLockForDirectTsFileDeletion() {
+    return tsFileLifecycleLock.readLock().tryLock();
+  }
+
+  public void unlockForDirectTsFileDeletion() {
+    tsFileLifecycleLock.readLock().unlock();
+  }
+
+  public String getDatabaseName() {
+    return databaseName;
   }
 
   public String getDataRegionSysDir() {
@@ -471,10 +500,6 @@ public class TsFileManager {
     this.dataRegionId = dataRegionId;
   }
 
-  public long getNextCompactionTaskId() {
-    return currentCompactionTaskSerialId.getAndIncrement();
-  }
-
   public boolean hasNextTimePartition(long timePartition, boolean sequence) {
     try {
       return sequence
@@ -497,7 +522,7 @@ public class TsFileManager {
     try {
       FileTimeIndexCacheRecorder.getInstance()
           .compactFileTimeIndexIfNeeded(
-              storageGroupName,
+              databaseName,
               Integer.parseInt(dataRegionId),
               currentResourceSize,
               sequenceFiles,
@@ -505,6 +530,12 @@ public class TsFileManager {
     } finally {
       readUnlock();
     }
+  }
+
+  public CompactionTaskSerialID getNextCompactionTaskId() {
+    return new CompactionTaskSerialID(
+        CompactionTaskSerialID.nextGlobalSerialId(),
+        currentCompactionTaskSerialId.getAndIncrement());
   }
 
   public long getMaxFileTimestampOfUnSequenceFile() {

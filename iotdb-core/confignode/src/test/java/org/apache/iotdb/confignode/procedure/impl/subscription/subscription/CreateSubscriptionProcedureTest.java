@@ -20,13 +20,16 @@
 package org.apache.iotdb.confignode.procedure.impl.subscription.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.CreatePipePlanV2;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.AlterConsumerGroupPlan;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.topic.CreateTopicPlan;
@@ -45,6 +48,7 @@ import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.AlterCon
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
@@ -71,6 +75,67 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
 public class CreateSubscriptionProcedureTest {
+  @Test
+  public void realtimeModeIsPreservedInCreatedSubscriptionPipe() throws Exception {
+    for (final String[] modeAndExpectedValue :
+        new String[][] {
+          {null, TopicConstant.REALTIME_MODE_STREAM_VALUE},
+          {TopicConstant.REALTIME_MODE_BATCH_VALUE, TopicConstant.REALTIME_MODE_BATCH_VALUE}
+        }) {
+      final Map<String, String> topicAttributes = new HashMap<>();
+      topicAttributes.put(TopicConstant.PATH_KEY, "root.**");
+      if (modeAndExpectedValue[0] != null) {
+        topicAttributes.put(TopicConstant.REALTIME_MODE_KEY, modeAndExpectedValue[0]);
+      }
+      final TopicMeta topicMeta = new TopicMeta("test_topic", 1L, topicAttributes);
+      final Map<String, String> consumerAttributes = new HashMap<>();
+      consumerAttributes.put("username", "user");
+      consumerAttributes.put("password", "password");
+      final ConsumerGroupMeta consumerGroupMeta =
+          new ConsumerGroupMeta(
+              "test_consumer_group", 1L, new ConsumerMeta("old_consumer", 1L, consumerAttributes));
+
+      final SubscriptionInfo subscriptionInfo = Mockito.mock(SubscriptionInfo.class);
+      Mockito.when(subscriptionInfo.getConsumerGroupMeta("test_consumer_group"))
+          .thenReturn(consumerGroupMeta);
+      Mockito.when(subscriptionInfo.deepCopyConsumerGroupMeta("test_consumer_group"))
+          .thenAnswer(invocation -> consumerGroupMeta.deepCopy());
+      Mockito.when(subscriptionInfo.deepCopyTopicMeta("test_topic", false)).thenReturn(topicMeta);
+
+      final PipeTaskInfo pipeTaskInfo = Mockito.mock(PipeTaskInfo.class);
+      Mockito.when(pipeTaskInfo.checkBeforeCreatePipe(Mockito.any(TCreatePipeReq.class)))
+          .thenReturn(true);
+
+      final CreateSubscriptionProcedure procedure =
+          new CreateSubscriptionProcedure(
+              new TSubscribeReq(
+                  "old_consumer", "test_consumer_group", Collections.singleton("test_topic")));
+      setField(procedure, "subscriptionInfo", new AtomicReference<>(subscriptionInfo));
+      setField(procedure, "pipeTaskInfo", new AtomicReference<>(pipeTaskInfo));
+      procedure.executeFromValidate(mockCreateSubscriptionValidationEnv());
+
+      Assert.assertEquals(1, procedure.getCreatePipeProcedures().size());
+      Assert.assertEquals(
+          modeAndExpectedValue[1],
+          procedure
+              .getCreatePipeProcedures()
+              .get(0)
+              .getPipeStaticMeta()
+              .getSourceParameters()
+              .getStringByKeys(
+                  PipeSourceConstant.EXTRACTOR_REALTIME_MODE_KEY,
+                  PipeSourceConstant.SOURCE_REALTIME_MODE_KEY));
+      Assert.assertFalse(
+          procedure
+              .getCreatePipeProcedures()
+              .get(0)
+              .getPipeStaticMeta()
+              .getSourceParameters()
+              .getAttribute()
+              .containsKey(PipeSourceConstant.SOURCE_REALTIME_MODE_KEY));
+    }
+  }
+
   @Test
   public void serializeDeserializeTest() {
     PublicBAOS byteArrayOutputStream = new PublicBAOS();
@@ -337,6 +402,31 @@ public class CreateSubscriptionProcedureTest {
             existingConsumerGroupMeta, topicAddedMeta, consensusTopicNames));
   }
 
+  @Test
+  public void pipeMetaPushShouldIgnoreOnlyOfflineTransportFailures() {
+    final PipePushErrorFilterProcedure procedure = new PipePushErrorFilterProcedure();
+    final ConfigNodeProcedureEnv offlineEnv = mockEnvWithNodeStatus(NodeStatus.Unknown);
+    final Map<Integer, TPushPipeMetaResp> offlineTransportFailure =
+        Collections.singletonMap(
+            1,
+            new TPushPipeMetaResp(
+                DataNodeTransportFailureUtils.markTransportFailure(
+                    new TSStatus(TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode())
+                        .setMessage("Connection refused"))));
+    Assert.assertTrue(procedure.parsePushError(offlineEnv, offlineTransportFailure).isEmpty());
+
+    final Map<Integer, TPushPipeMetaResp> offlineBusinessFailure =
+        Collections.singletonMap(
+            1,
+            new TPushPipeMetaResp(
+                new TSStatus(TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode())
+                    .setMessage("metadata rejected")));
+    Assert.assertFalse(procedure.parsePushError(offlineEnv, offlineBusinessFailure).isEmpty());
+
+    final ConfigNodeProcedureEnv onlineEnv = mockEnvWithNodeStatus(NodeStatus.Running);
+    Assert.assertFalse(procedure.parsePushError(onlineEnv, offlineTransportFailure).isEmpty());
+  }
+
   private static ConfigNodeProcedureEnv mockConsensusFailureEnv(final TSStatus response)
       throws Exception {
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
@@ -370,6 +460,24 @@ public class CreateSubscriptionProcedureTest {
         .thenReturn("hashedPassword");
 
     return env;
+  }
+
+  private static ConfigNodeProcedureEnv mockEnvWithNodeStatus(final NodeStatus nodeStatus) {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final LoadManager loadManager = Mockito.mock(LoadManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getLoadManager()).thenReturn(loadManager);
+    Mockito.when(loadManager.getNodeStatus(1)).thenReturn(nodeStatus);
+    return env;
+  }
+
+  private static class PipePushErrorFilterProcedure extends CreateSubscriptionProcedure {
+    private String parsePushError(
+        final ConfigNodeProcedureEnv env, final Map<Integer, TPushPipeMetaResp> responseMap) {
+      return parsePushPipeMetaExceptionForPipeIgnoringOfflineDataNodeTransportFailures(
+          env, null, responseMap);
+    }
   }
 
   private static void setField(final Object target, final String fieldName, final Object value)

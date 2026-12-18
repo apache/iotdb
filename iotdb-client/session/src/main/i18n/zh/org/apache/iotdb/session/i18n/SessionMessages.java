@@ -21,6 +21,27 @@ package org.apache.iotdb.session.i18n;
 
 public final class SessionMessages {
 
+  public static final String EXCEPTION_SERVER_DID_NOT_ACKNOWLEDGE_THE_REQUESTED_TEST_INSERTION_STAGE_41067D1C =
+      "服务端未确认完成请求的测试写入阶段";
+
+  public static final String MESSAGE_SERVER_DOES_NOT_SUPPORT_STAGED_TEST_INSERTION_0127CF25 =
+      "服务端不支持分阶段测试写入";
+
+  public static final String EXCEPTION_TEST_INSERTION_HAS_NO_NON_NULL_VALUES_40F5D116 =
+      "测试写入没有非空值";
+
+  public static final String EXCEPTION_TEST_INSERTION_STAGE_MUST_NOT_BE_NULL_EC9D4E51 =
+      "测试写入阶段不能为空";
+
+  public static final String EXCEPTION_INTERNAL_NODE_SUPPLIER_MUST_NOT_BE_NULL_C5CAF392 =
+      "内部节点 supplier 不能为空";
+
+  public static final String EXCEPTION_AN_INTERNAL_NODE_SUPPLIER_IS_REQUIRED_WHEN_AUTO_FETCH_IS_ENABLED_9CB6BA02 =
+      "启用自动发现时，内部节点 supplier 不能为空";
+
+  public static final String EXCEPTION_AN_INTERNAL_SUBSCRIPTION_PULL_CONSUMER_REQUIRES_AN_EXPLICIT_HOST_AND_PORT_7B82801E =
+      "内部订阅拉取消费者必须显式指定 host 和 port";
+
   // Session
   public static final String NODE_URLS_EMPTY = "nodeUrls 不能为空。";
   public static final String REDIRECT_TWICE_LOG = "重定向了两次";
@@ -80,6 +101,17 @@ public final class SessionMessages {
       "从 %s 获取连接超时";
   public static final String INTERRUPTED = "被中断！";
   public static final String CLOSING_SESSION_POOL = "正在关闭 Session 连接池，清理队列...";
+
+  // SessionPool - configuration
+  public static final String SESSION_POOL_MAX_SIZE_ARG_ILLEGAL =
+      "maxSize %d 必须为正数";
+  public static final String SESSION_POOL_CORE_SIZE_ARG_ILLEGAL =
+      "coreSize %d 必须位于 [0, maxSize(%d)] 范围内";
+  public static final String SESSION_POOL_MAX_IDLE_TIME_ARG_ILLEGAL =
+      "maxIdleTimeInMs %d 不能为负数";
+  public static final String EVICT_IDLE_SESSIONS =
+      "回收了 {} 个空闲 Session，剩余 Session 数：{}，coreSize：{}";
+  public static final String EVICT_IDLE_SESSIONS_FAILED = "回收空闲 Session 失败";
 
   // SessionPool - operation failed (warn)
   public static final String INSERT_TABLET_FAILED = "insertTablet 失败";
@@ -299,6 +331,13 @@ public final class SessionMessages {
           "times、measurementsList 和 valuesList 的大小应相等";
 
   public static final String EXCEPTION_SESSION_CAN_NOT_CONNECT_TO_ARG_226FBA66 = "Session 无法连接到 {}";
+
+  public static final String EXCEPTION_INVALID_TABLE_MODEL_DATABASE_NAME_ARG_ARG_BC5566E2 =
+      "表模型数据库名称“%s”无效。名称长度不得超过 %d 个字符，且只能包含字母、数字、中文字符、反引号、下划线或连字符。";
+
+  public static final String
+      EXCEPTION_SERVER_DOES_NOT_SUPPORT_DATABASE_SCOPED_TABLET_INSERTION_01CFFAF8 =
+          "连接的服务器不支持按 database 写入 Tablet。请升级服务器后使用 insert(Tablet, String database)。";
 
   public static final String
       EXCEPTION_ALL_VALUES_ARE_NULL_AND_THIS_SUBMISSION_IS_IGNORED_DEVICEID_IS_ARG_TIME_IS_ARG_MEASUREMENTS_IS_ARG_5524221C =

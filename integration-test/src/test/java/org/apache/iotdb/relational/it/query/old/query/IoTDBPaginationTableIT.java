@@ -23,6 +23,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.relational.it.query.view.old.query.IoTDBPaginationTableViewBase;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -30,16 +31,21 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.assertResultSetSize;
 import static org.apache.iotdb.db.it.utils.TestUtils.defaultFormatDataTime;
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBPaginationTableIT {
+public class IoTDBPaginationTableIT extends IoTDBPaginationTableViewBase {
   private static final String DATABASE_NAME = "test";
 
   private static final String[] SQLs =
@@ -106,11 +112,84 @@ public class IoTDBPaginationTableIT {
         .setEnableCrossSpaceCompaction(false);
     EnvFactory.getEnv().initClusterEnvironment();
     prepareTableData(SQLs);
+    // The view fixture uses its own database and the same pagination cluster configuration.
+    insertViewData();
   }
 
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void outerLimitAfterInnerOffset() throws SQLException {
+    String skipped = "select time, device from vehicle where device = 'd1' offset 2";
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("use " + DATABASE_NAME);
+      // The inner OFFSET may skip any two of the 14 rows. Only the cardinality is guaranteed.
+      for (int limit : new int[] {1, 3}) {
+        try (ResultSet rows =
+            statement.executeQuery(
+                "select time from (" + skipped + ") q order by device, time limit " + limit)) {
+          assertResultSetSize(rows, limit);
+        }
+      }
+      // This LIMIT cannot be expanded by two without overflowing a long.
+      try (ResultSet rows =
+          statement.executeQuery("select time from (" + skipped + ") q limit " + Long.MAX_VALUE)) {
+        assertResultSetSize(rows, 12);
+      }
+    }
+  }
+
+  @Test
+  public void zeroOffsetPreservesFilterBeforeLimit() {
+    tableResultSetEqualTest(
+        "select time, s1 from (select time, device, s1 from db where device = 'd1' offset 0) q"
+            + " where s1 >= 5 order by device, time limit 1",
+        new String[] {"time", "s1"},
+        new String[] {defaultFormatDataTime(5) + ",5,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void zeroOffsetPreservesFilterAfterSort() {
+    // Only one row matches, so the outer LIMIT is deterministic without another sort.
+    tableResultSetEqualTest(
+        "select time, s1 from (select time, device, s1 from db where device = 'd1'"
+            + " order by device, time offset 0) q where s1 = 5 limit 1",
+        new String[] {"time", "s1"},
+        new String[] {defaultFormatDataTime(5) + ",5,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void zeroOffsetPreservesFilterAfterFill() {
+    for (String method : Arrays.asList("previous", "constant 0")) {
+      tableResultSetEqualTest(
+          "select time, s1 from (select time, device, s1 from db where device = 'd1' fill method "
+              + method
+              + " offset 0) q where s1 >= 5 order by device, time limit 1",
+          new String[] {"time", "s1"},
+          new String[] {defaultFormatDataTime(5) + ",5,"},
+          DATABASE_NAME);
+    }
+  }
+
+  @Test
+  public void nestedOffsetPreservesScanOffset() {
+    String ordered = "select time, device from vehicle order by device, time offset 2";
+    tableResultSetEqualTest(
+        "select time from (" + ordered + " limit 1) q offset 0",
+        new String[] {"time"},
+        new String[] {defaultFormatDataTime(3) + ","},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "select time from (" + ordered + " limit 2) q order by time offset 1",
+        new String[] {"time"},
+        new String[] {defaultFormatDataTime(4) + ","},
+        DATABASE_NAME);
   }
 
   @Test

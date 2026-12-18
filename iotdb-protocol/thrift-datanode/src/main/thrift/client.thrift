@@ -74,6 +74,14 @@ struct TSExecuteStatementResp {
   15: optional string database
   16: optional bool tableModel
   17: optional list<i32> columnIndex2TsBlockColumnIndexList
+  // Start offset of the next fragment. Set only when the last element in queryResult is a
+  // fragment. Only set for sessions that enabled chunked query results at openSession.
+  18: optional i32 offset
+  // Total serialized length of the TsBlock when the response starts its first fragment.
+  19: optional i32 totalLength
+  // The effective time zone of the query (TZ() clause), used by the client to render timestamp
+  // columns. Not set if the query has no TZ(); the session time zone applies in that case.
+  20: optional string timeZoneInSql
 }
 
 enum TSProtocolVersion {
@@ -203,6 +211,9 @@ struct TSFetchResultsReq{
   5: required bool isAlign
   6: optional i64 timeout
   7: optional i64 statementId
+  // Start offset of the fragment to continue. The client sets this field (including 0 for the
+  // first request) iff it supports chunked query results. It is optional for rolling upgrade.
+  8: optional i32 offset
 }
 
 struct TSFetchResultsResp{
@@ -213,6 +224,10 @@ struct TSFetchResultsResp{
   5: optional TSQueryNonAlignDataSet nonAlignQueryDataSet
   6: optional list<binary> queryResult
   7: optional bool moreData
+  // Start offset of the next fragment. Set only when the last element in queryResult is a fragment.
+  8: optional i32 offset
+  // Total serialized length of the TsBlock when the response starts its first fragment.
+  9: optional i32 totalLength
 }
 
 struct TSFetchMetadataResp{
@@ -274,6 +289,7 @@ struct TSInsertTabletReq {
   11: optional bool isCompressed
   12: optional list<byte> encodingTypes
   13: optional byte compressType
+  14: optional string database
 }
 
 struct TSInsertTabletsReq {
@@ -519,6 +535,7 @@ struct TPipeTransferReq {
   1:required i8 version
   2:required i16 type
   3:required binary body
+  4:optional i64 crc32
 }
 
 struct TPipeTransferResp {
@@ -562,6 +579,41 @@ struct TSConnectionInfo {
 
 struct TSConnectionInfoResp {
   1: required list<TSConnectionInfo> connectionInfoList
+}
+
+// Staged test insertion never writes data or changes metadata.
+// Analysis and later stages require pre-existing metadata and data partitions.
+enum TestInsertStage {
+  // Login, stage and payload-count checks have passed; no Statement has been decoded.
+  UNTIL_RPC_PROCESSED = 1,
+  // The insertion payload has been decoded into a Statement.
+  UNTIL_DECODED = 2,
+  // Read-only analysis has completed.
+  UNTIL_ANALYZED = 3,
+  // Logical and distributed plans have been generated.
+  UNTIL_PLANNED = 4,
+  // All plan targets have deserialized the plan and checked its type and target region existence.
+  // No triggers, consensus or storage writes have been invoked.
+  UNTIL_WRITE_TARGET_RECEIVED = 5
+}
+
+// Exactly one payload must be supplied. Separate RPC prevents old servers silently ignoring stages.
+struct TSTestInsertReq {
+  1: required i64 sessionId
+  2: required i32 stage
+  3: optional TSInsertTabletReq tablet
+  4: optional TSInsertTabletsReq tablets
+  5: optional TSInsertRecordReq record
+  6: optional TSInsertStringRecordReq stringRecord
+  7: optional TSInsertRecordsReq records
+  8: optional TSInsertRecordsOfOneDeviceReq recordsOfOneDevice
+  9: optional TSInsertStringRecordsReq stringRecords
+}
+
+struct TSTestInsertResp {
+  1: required common.TSStatus status
+  // Zero on failure; otherwise the requested stage has completed.
+  2: required i32 completedStage
 }
 
 service IClientRPCService {
@@ -644,6 +696,8 @@ service IClientRPCService {
   common.TSStatus insertStringRecordsOfOneDevice(1:TSInsertStringRecordsOfOneDeviceReq req);
 
   common.TSStatus insertStringRecords(1:TSInsertStringRecordsReq req);
+
+  TSTestInsertResp testInsert(1:TSTestInsertReq req);
 
   common.TSStatus testInsertTablet(1:TSInsertTabletReq req);
 

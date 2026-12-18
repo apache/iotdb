@@ -19,11 +19,15 @@
 
 package org.apache.iotdb.db.it.utils;
 
+import org.apache.iotdb.db.queryengine.plan.parser.StatementGenerator;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteDatabaseStatement;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.itbase.exception.ParallelRequestTimeoutException;
 
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
@@ -34,14 +38,18 @@ import org.junit.runner.RunWith;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -75,6 +83,140 @@ public class IoTDBTestUtilsIT {
   public void testHalfTimeoutElapsedUsesSeconds() {
     assertFalse(TestUtils.isHalfTimeoutElapsed(299_999, 600));
     assertTrue(TestUtils.isHalfTimeoutElapsed(300_001, 600));
+  }
+
+  @Test
+  public void testQuoteTreeDatabasePath() throws SQLException {
+    assertEquals("root.select", TestUtils.quoteTreeDatabasePath("root.select"));
+    assertEquals("root.`a.b`", TestUtils.quoteTreeDatabasePath("root.`a.b`"));
+    assertEquals("root.`a``b`", TestUtils.quoteTreeDatabasePath("root.`a``b`"));
+    assertEquals("root.`111`", TestUtils.quoteTreeDatabasePath("root.111"));
+    assertEquals("root.test.**", TestUtils.quoteTreeDatabasePath("root.test.**"));
+    assertTrue(
+        StatementGenerator.createStatement(
+                "DELETE DATABASE " + TestUtils.quoteTreeDatabasePath("root.select"),
+                TestUtils.DEFAULT_ZONE_ID)
+            instanceof DeleteDatabaseStatement);
+  }
+
+  @Test
+  public void testShowDatabasesWithRetryRetriesSqlException() throws SQLException {
+    final AtomicInteger queryCount = new AtomicInteger();
+    final AtomicInteger queryTimeout = new AtomicInteger(120);
+    final AtomicInteger lastQueryTimeout = new AtomicInteger();
+    final Statement statement =
+        statementWithTransientDatabaseReadFailure(
+            new SQLException("Transient fan-out failure"),
+            queryCount,
+            queryTimeout,
+            lastQueryTimeout);
+
+    assertTrue(TestUtils.showDatabasesWithRetry(statement).isEmpty());
+
+    assertEquals(2, queryCount.get());
+    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, queryTimeout.get());
+  }
+
+  @Test
+  public void testCleanUserDatabasesAfterLateRecreation() throws SQLException {
+    for (final boolean tableModel : new boolean[] {false, true}) {
+      final String database = tableModel ? "reset_db" : "root.reset_db";
+      final String dialect = tableModel ? BaseEnv.TABLE_SQL_DIALECT : BaseEnv.TREE_SQL_DIALECT;
+      try (final Connection connection = EnvFactory.getEnv().getConnection(dialect);
+          final Statement statement = connection.createStatement()) {
+        final String create = "CREATE DATABASE " + database;
+        statement.execute(create);
+        final AtomicBoolean observedEmpty = new AtomicBoolean();
+        final AtomicBoolean recreated = new AtomicBoolean();
+        final Statement racingStatement =
+            (Statement)
+                Proxy.newProxyInstance(
+                    Statement.class.getClassLoader(),
+                    new Class<?>[] {Statement.class},
+                    (proxy, method, args) -> {
+                      // Simulate an in-flight load after the first empty catalog observation.
+                      if ("executeQuery".equals(method.getName())
+                          && !recreated.get()
+                          && !TestUtils.showDatabasesWithRetry(statement).contains(database)
+                          && observedEmpty.getAndSet(true)) {
+                        statement.execute(create);
+                        recreated.set(true);
+                      }
+                      try {
+                        return method.invoke(statement, args);
+                      } catch (InvocationTargetException e) {
+                        throw e.getCause();
+                      }
+                    });
+
+        TestUtils.cleanUserDatabases(racingStatement, tableModel);
+
+        assertTrue("Cleanup returned before the late load", recreated.get());
+        assertFalse(TestUtils.showDatabasesWithRetry(statement).contains(database));
+      }
+    }
+  }
+
+  @Test
+  public void testWaitForDatabasesAbsentRetriesParallelRequestTimeout() throws SQLException {
+    final AtomicInteger queryCount = new AtomicInteger();
+    final AtomicInteger queryTimeout = new AtomicInteger(120);
+    final AtomicInteger lastQueryTimeout = new AtomicInteger();
+    final Statement statement =
+        statementWithTransientDatabaseReadFailure(
+            new ParallelRequestTimeoutException("Transient fan-out timeout", null),
+            queryCount,
+            queryTimeout,
+            lastQueryTimeout);
+
+    TestUtils.waitForDatabasesAbsent(statement, Collections.singletonList("root.test"));
+
+    assertEquals(2, queryCount.get());
+    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, queryTimeout.get());
+  }
+
+  private Statement statementWithTransientDatabaseReadFailure(
+      final Exception failure,
+      final AtomicInteger queryCount,
+      final AtomicInteger queryTimeout,
+      final AtomicInteger lastQueryTimeout) {
+    final ResultSet emptyResultSet =
+        (ResultSet)
+            Proxy.newProxyInstance(
+                ResultSet.class.getClassLoader(),
+                new Class<?>[] {ResultSet.class},
+                (proxy, method, args) -> {
+                  if ("next".equals(method.getName())) {
+                    return false;
+                  }
+                  if ("close".equals(method.getName())) {
+                    return null;
+                  }
+                  throw new UnsupportedOperationException(method.getName());
+                });
+    return (Statement)
+        Proxy.newProxyInstance(
+            Statement.class.getClassLoader(),
+            new Class<?>[] {Statement.class},
+            (proxy, method, args) -> {
+              switch (method.getName()) {
+                case "getQueryTimeout":
+                  return queryTimeout.get();
+                case "setQueryTimeout":
+                  queryTimeout.set((Integer) args[0]);
+                  return null;
+                case "executeQuery":
+                  lastQueryTimeout.set(queryTimeout.get());
+                  if (queryCount.getAndIncrement() == 0) {
+                    throw failure;
+                  }
+                  return emptyResultSet;
+                default:
+                  throw new UnsupportedOperationException(method.getName());
+              }
+            });
   }
 
   @Test
@@ -171,6 +313,129 @@ public class IoTDBTestUtilsIT {
               }
               return result;
             }));
+  }
+
+  @Test
+  public void testNonQueryResourceCleanupOnSuccess() {
+    for (boolean retry : new boolean[] {false, true}) {
+      for (boolean borrowedConnection : new boolean[] {false, true}) {
+        final NonQueryResources resources = new NonQueryResources(null);
+        executeNonQuery(resources, retry, borrowedConnection);
+        assertResourcesClosed(resources, borrowedConnection);
+      }
+    }
+  }
+
+  @Test
+  public void testNonQueryResourceCleanupOnRuntimeFailure() {
+    for (boolean retry : new boolean[] {false, true}) {
+      for (boolean borrowedConnection : new boolean[] {false, true}) {
+        final IllegalStateException failure =
+            new IllegalStateException("Expected execution failure");
+        final NonQueryResources resources = new NonQueryResources(failure);
+        assertSame(
+            failure,
+            assertThrows(
+                IllegalStateException.class,
+                () -> executeNonQuery(resources, retry, borrowedConnection)));
+        assertResourcesClosed(resources, borrowedConnection);
+      }
+    }
+  }
+
+  @Test
+  public void testNonQueryResourceCleanupOnSqlFailure() {
+    for (boolean borrowedConnection : new boolean[] {false, true}) {
+      final SQLException failure = new SQLException("Expected execution failure");
+      final NonQueryResources resources = new NonQueryResources(failure);
+      assertSame(
+          failure,
+          assertThrows(
+                  RuntimeException.class,
+                  () -> executeNonQuery(resources, false, borrowedConnection))
+              .getCause());
+      assertResourcesClosed(resources, borrowedConnection);
+    }
+  }
+
+  private void executeNonQuery(
+      NonQueryResources resources, boolean retry, boolean borrowedConnection) {
+    final Connection connection = borrowedConnection ? resources.connection : null;
+    if (retry) {
+      assertTrue(
+          TestUtils.tryExecuteNonQueriesWithRetry(
+              resources.env,
+              Collections.singletonList("flush"),
+              SessionConfig.DEFAULT_USER,
+              SessionConfig.DEFAULT_PASSWORD,
+              connection));
+    } else {
+      TestUtils.executeNonQuery(resources.env, "flush", connection);
+    }
+  }
+
+  private void assertResourcesClosed(NonQueryResources resources, boolean borrowedConnection) {
+    assertEquals(1, resources.statementsClosed);
+    assertEquals(borrowedConnection ? 0 : 1, resources.connectionsOpened);
+    assertEquals(borrowedConnection ? 0 : 1, resources.connectionsClosed);
+  }
+
+  private static class NonQueryResources {
+    private final Connection connection;
+    private final BaseEnv env;
+    private int connectionsOpened;
+    private int connectionsClosed;
+    private int statementsClosed;
+
+    private NonQueryResources(Exception executionFailure) {
+      final Statement statement =
+          (Statement)
+              Proxy.newProxyInstance(
+                  Statement.class.getClassLoader(),
+                  new Class<?>[] {Statement.class},
+                  (proxy, method, args) -> {
+                    switch (method.getName()) {
+                      case "execute":
+                        if (executionFailure != null) {
+                          throw executionFailure;
+                        }
+                        return false;
+                      case "close":
+                        statementsClosed++;
+                        return null;
+                      default:
+                        throw new UnsupportedOperationException(method.getName());
+                    }
+                  });
+      connection =
+          (Connection)
+              Proxy.newProxyInstance(
+                  Connection.class.getClassLoader(),
+                  new Class<?>[] {Connection.class},
+                  (proxy, method, args) -> {
+                    switch (method.getName()) {
+                      case "createStatement":
+                        return statement;
+                      case "close":
+                        connectionsClosed++;
+                        return null;
+                      default:
+                        throw new UnsupportedOperationException(method.getName());
+                    }
+                  });
+      env =
+          (BaseEnv)
+              Proxy.newProxyInstance(
+                  BaseEnv.class.getClassLoader(),
+                  new Class<?>[] {BaseEnv.class},
+                  (proxy, method, args) -> {
+                    if ("getConnection".equals(method.getName())) {
+                      connectionsOpened++;
+                      return connection;
+                    }
+                    throw new UnsupportedOperationException(method.getName());
+                  });
+    }
   }
 
   private void assertObservationPeriod(final Runnable assertion) {

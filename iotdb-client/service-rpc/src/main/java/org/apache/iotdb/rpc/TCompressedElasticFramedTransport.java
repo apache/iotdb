@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.rpc;
 
+import org.apache.iotdb.rpc.i18n.RpcMessages;
+
 import org.apache.thrift.transport.TTransport;
 import org.apache.thrift.transport.TTransportException;
 import org.apache.thrift.transport.layered.TFramedTransport;
@@ -76,10 +78,39 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
   }
 
   @Override
+  long getAccountedBufferBytes() {
+    return super.getAccountedBufferBytes()
+        + writeCompressBuffer.getAccountedBufferBytes()
+        + readCompressBuffer.getAccountedBufferBytes();
+  }
+
+  @Override
+  long getReclaimableBufferBytes() {
+    return super.getReclaimableBufferBytes()
+        + writeCompressBuffer.getReclaimableBufferBytes()
+        + readCompressBuffer.getReclaimableBufferBytes();
+  }
+
+  @Override
+  protected long trimAdditionalBuffers() {
+    return (writeCompressBuffer == null ? 0 : writeCompressBuffer.trimToInitialCapacity())
+        + (readCompressBuffer == null ? 0 : readCompressBuffer.trimToInitialCapacity());
+  }
+
+  @Override
+  protected int getMaxWriteBufferSize() {
+    // Preserve the wire-size limit: a compressible payload may exceed thriftMaxFrameSize before
+    // compression. Incremental writes still must fit in a Java array.
+    return AutoResizingBuffer.MAX_ARRAY_SIZE;
+  }
+
+  @Override
   protected void readFrame() throws TTransportException {
     // Discard the previous frame's budget before reading the next frame header and payload.
+    endServerRequest();
     resetMessageSizeAndConsumedBytes();
     underlying.readAll(i32buf, 0, 4);
+    beginServerRequest();
     int size = TFramedTransport.decodeFrameSize(i32buf);
     validateFrame(size);
     readBuffer.fill(underlying, size);
@@ -88,6 +119,7 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
     RpcStat.readCompressedBytes.addAndGet(size);
     try {
       int uncompressedLength = uncompressedLength(readBuffer.getBuffer(), 0, size);
+      checkBufferSize(uncompressedLength);
       RpcStat.readBytes.addAndGet(uncompressedLength);
       readCompressBuffer.resizeIfNecessary(uncompressedLength);
       uncompress(readBuffer.getBuffer(), 0, size, readCompressBuffer.getBuffer(), 0);
@@ -105,6 +137,7 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
     RpcStat.writeBytes.addAndGet(length);
     try {
       int maxCompressedLength = maxCompressedLength(length);
+      checkBufferSize(maxCompressedLength);
       writeCompressBuffer.resizeIfNecessary(maxCompressedLength);
       int compressedLength =
           compress(writeBuffer.getBuffer(), 0, length, writeCompressBuffer.getBuffer(), 0);
@@ -126,6 +159,17 @@ public abstract class TCompressedElasticFramedTransport extends TElasticFramedTr
       throw new TTransportException(e);
     }
     underlying.flush();
+  }
+
+  private void checkBufferSize(int size) throws TTransportException {
+    if (size < 0 || size > AutoResizingBuffer.MAX_ARRAY_SIZE) {
+      // Compression bounds can overflow int even when the input fits in a Java array. Reject
+      // before resizing and invalidate the transport, just as for an oversized wire frame.
+      close();
+      throw new TTransportException(
+          TTransportException.CORRUPTED_DATA,
+          String.format(RpcMessages.EXCEPTION_INVALID_COMPRESSION_BUFFER_SIZE_ARG_D677543D, size));
+    }
   }
 
   protected abstract int uncompressedLength(byte[] but, int off, int len) throws IOException;

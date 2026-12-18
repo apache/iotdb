@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.rpc;
 
+import org.apache.iotdb.rpc.AutoResizingBufferMemoryManager.ServerBufferPool;
+import org.apache.iotdb.rpc.AutoResizingBufferMemoryManager.ServerConnectionState;
 import org.apache.iotdb.rpc.i18n.RpcMessages;
 
 import org.apache.thrift.TConfiguration;
@@ -43,9 +45,8 @@ public class TElasticFramedTransport extends TTransport {
   public static class Factory extends TTransportFactory {
 
     /**
-     * It is used to prevent the size of the parsing package from being too large and allocating the
-     * buffer will cause oom. Therefore, the maximum length of the requested memory is limited when
-     * reading.
+     * Maximum size of a frame on the wire. Uncompressed writes are checked before buffering;
+     * compressed writes are checked after compression.
      */
     protected final int thriftMaxFrameSize;
 
@@ -106,7 +107,11 @@ public class TElasticFramedTransport extends TTransport {
       readBuffer =
           new AutoScalingBufferReadTransport(thriftDefaultBufferSize, maxReusableBufferSize);
       writeBuffer =
-          new AutoScalingBufferWriteTransport(thriftDefaultBufferSize, maxReusableBufferSize);
+          new AutoScalingBufferWriteTransport(
+              Math.min(
+                  thriftDefaultBufferSize,
+                  Math.min(thriftMaxFrameSize, AutoResizingBuffer.MAX_ARRAY_SIZE)),
+              maxReusableBufferSize);
     } catch (IOException e) {
       closeAllocatedBuffers();
       throw new TTransportException(e);
@@ -143,6 +148,8 @@ public class TElasticFramedTransport extends TTransport {
   protected AutoScalingBufferWriteTransport writeBuffer;
   protected final byte[] i32buf = new byte[4];
   private final boolean copyBinary;
+  private ServerBufferPool serverBufferPool;
+  private volatile ServerConnectionState serverConnectionState;
 
   @Override
   public boolean isOpen() {
@@ -150,12 +157,32 @@ public class TElasticFramedTransport extends TTransport {
   }
 
   @Override
-  public void open() throws TTransportException {
-    underlying.open();
+  public synchronized void open() throws TTransportException {
+    final boolean wasOpen = underlying.isOpen();
+    try {
+      underlying.open();
+      if (serverBufferPool != null) {
+        serverBufferPool.register(this);
+      }
+    } catch (TTransportException | RuntimeException | Error failure) {
+      if (!wasOpen) {
+        try {
+          close();
+        } catch (RuntimeException | Error closeFailure) {
+          if (closeFailure != failure) {
+            failure.addSuppressed(closeFailure);
+          }
+        }
+      }
+      throw failure;
+    }
   }
 
   @Override
-  public void close() {
+  public synchronized void close() {
+    if (serverBufferPool != null) {
+      serverBufferPool.unregister(this);
+    }
     try {
       underlying.close();
     } finally {
@@ -169,6 +196,54 @@ public class TElasticFramedTransport extends TTransport {
     }
     if (writeBuffer != null) {
       writeBuffer.close();
+    }
+  }
+
+  synchronized void registerForServerBufferReclamation(ServerBufferPool pool) {
+    if (serverBufferPool == null) {
+      serverBufferPool = pool;
+      pool.register(this);
+    }
+  }
+
+  public void beginServerRequest() {
+    setServerRequestInProgress(true);
+  }
+
+  public void endServerRequest() {
+    setServerRequestInProgress(false);
+  }
+
+  ServerConnectionState getServerConnectionState() {
+    return serverConnectionState;
+  }
+
+  void setServerConnectionState(ServerConnectionState serverConnectionState) {
+    this.serverConnectionState = serverConnectionState;
+  }
+
+  long getAccountedBufferBytes() {
+    return (long) readBuffer.getAccountedBufferBytes() + writeBuffer.getAccountedBufferBytes();
+  }
+
+  long getReclaimableBufferBytes() {
+    return (long) readBuffer.getReclaimableBufferBytes() + writeBuffer.getReclaimableBufferBytes();
+  }
+
+  long trimBuffersForReclamation() {
+    return readBuffer.trimToInitialCapacity()
+        + writeBuffer.trimToInitialCapacity()
+        + trimAdditionalBuffers();
+  }
+
+  protected long trimAdditionalBuffers() {
+    return 0;
+  }
+
+  private void setServerRequestInProgress(boolean requestInProgress) {
+    ServerConnectionState state = serverConnectionState;
+    if (state != null) {
+      state.setRequestInProgress(requestInProgress);
     }
   }
 
@@ -230,8 +305,10 @@ public class TElasticFramedTransport extends TTransport {
 
   protected void readFrame() throws TTransportException {
     // Discard the previous frame's budget before reading the next frame header and payload.
+    endServerRequest();
     resetMessageSizeAndConsumedBytes();
     underlying.readAll(i32buf, 0, 4);
+    beginServerRequest();
     int size = TFramedTransport.decodeFrameSize(i32buf);
     validateFrame(size);
     readBuffer.fill(underlying, size);
@@ -383,7 +460,50 @@ public class TElasticFramedTransport extends TTransport {
 
   @Override
   public void write(byte[] buf, int off, int len) throws TTransportException {
-    writeBuffer.write(buf, off, len);
+    if (writeBuffer.tryWriteWithinCapacity(buf, off, len)) {
+      return;
+    }
+    long size = (long) writeBuffer.getPos() + len;
+    int maxSize = getMaxWriteBufferSize();
+    if (size > maxSize) {
+      // Thrift serializes the whole request before flush. Reject it before growing the buffer so
+      // an oversized request cannot keep allocating and retain the caller's query memory.
+      // TSocket.close() clears its socket, so retain the destination before invalidating it.
+      SocketAddress remoteAddress = null;
+      if (underlying instanceof TSocket socket && socket.getSocket() != null) {
+        remoteAddress = socket.getSocket().getRemoteSocketAddress();
+      }
+      close();
+      String message;
+      if (remoteAddress == null) {
+        message =
+            String.format(
+                maxSize == AutoResizingBuffer.MAX_ARRAY_SIZE
+                    ? RpcMessages
+                        .EXCEPTION_SERIALIZED_FRAME_SIZE_IS_AT_LEAST_ARG_BYTES_EXCEEDING_THE_MAXIMUM_JAVA_ARRAY_SIZE_OF_ARG_BYTES_E21E05CA
+                    : RpcMessages
+                        .EXCEPTION_SERIALIZED_FRAME_SIZE_IS_AT_LEAST_ARG_BYTES_EXCEEDING_THE_CONFIGURED_THRIFT_MAX_FRAME_SIZE_OF_ARG_BYTES_1CDD4BB9,
+                size,
+                maxSize);
+      } else {
+        message =
+            String.format(
+                maxSize == AutoResizingBuffer.MAX_ARRAY_SIZE
+                    ? RpcMessages
+                        .EXCEPTION_SERIALIZED_FRAME_SIZE_IS_AT_LEAST_ARG_BYTES_EXCEEDING_THE_MAXIMUM_JAVA_ARRAY_SIZE_OF_ARG_BYTES_TO_ARG_6F166F0C
+                    : RpcMessages
+                        .EXCEPTION_SERIALIZED_FRAME_SIZE_IS_AT_LEAST_ARG_BYTES_EXCEEDING_THE_CONFIGURED_THRIFT_MAX_FRAME_SIZE_OF_ARG_BYTES_TO_ARG_7EF64898,
+                size,
+                maxSize,
+                remoteAddress);
+      }
+      throw new TTransportException(TTransportException.CORRUPTED_DATA, message);
+    }
+    writeBuffer.write(buf, off, len, maxSize);
+  }
+
+  protected int getMaxWriteBufferSize() {
+    return Math.min(thriftMaxFrameSize, AutoResizingBuffer.MAX_ARRAY_SIZE);
   }
 
   public TTransport getSocket() {

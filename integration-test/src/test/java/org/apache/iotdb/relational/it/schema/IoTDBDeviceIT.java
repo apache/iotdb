@@ -33,11 +33,16 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
+import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -53,6 +58,376 @@ public class IoTDBDeviceIT {
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testExactTagDisjunctionWithProjectedAttributes() throws SQLException {
+    final String database = "projected_device_keys";
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute(
+          "create table meters(tenant string tag, gateway string tag, meter string tag, label string attribute, owner string attribute, v int32 field)");
+      statement.execute(
+          "insert into meters(time,tenant,gateway,meter,label,owner,v) values "
+              + "(1,'north','a','m1','A','one',1),(1,'north','b','m2',null,'two',2),"
+              + "(1,'north','*','m3','C','three',3),(1,'north','d',null,'D','four',4),"
+              + "(1,'north','a','other','extra','unused',5),(1,'south','a','m1','extra','unused',6)");
+      statement.execute("clear attribute cache");
+      String first = "(gateway='a' and meter='m1')";
+      String second = "(gateway='b' and meter='m2')";
+      String third = "(gateway='*' and meter='m3')";
+      String fourth = "(gateway='d' and meter is null)";
+      String fromNorth = " from meters where tenant='north' and ";
+      String firstTwo = fromNorth + "(" + first + " or " + second + ")";
+      String allFour =
+          fromNorth + "(" + first + " or " + second + " or " + third + " or " + fourth + " or "
+              + first + ")";
+      for (String from : new String[] {firstTwo, allFour, allFour}) {
+        try (ResultSet rows = statement.executeQuery("select v" + from)) {
+          TestUtils.assertResultSetEqualUnordered(
+              rows,
+              "v,",
+              from.equals(firstTwo) ? List.of("1,", "2,") : List.of("1,", "2,", "3,", "4,"));
+        }
+      }
+      try (ResultSet rows = statement.executeQuery("select label,v" + allFour)) {
+        TestUtils.assertResultSetEqualUnordered(
+            rows, "label,v,", List.of("A,1,", "null,2,", "C,3,", "D,4,"));
+      }
+      try (ResultSet rows = statement.executeQuery("select owner,v" + allFour)) {
+        TestUtils.assertResultSetEqualUnordered(
+            rows, "owner,v,", List.of("one,1,", "two,2,", "three,3,", "four,4,"));
+      }
+      // No common prefix: batch point fetches must also preserve trailing NULLs and literal '*'.
+      statement.execute("clear attribute cache");
+      try (ResultSet rows =
+          statement.executeQuery(
+              "select v from meters where (tenant='north' and "
+                  + fourth
+                  + ") or (tenant='north' and "
+                  + third
+                  + ") or (tenant='south' and "
+                  + first
+                  + ")")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,", "4,", "6,"));
+      }
+    }
+  }
+
+  @Test
+  public void testExactTagDisjunctionWithAttributeRanges() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database device_attribute_ranges");
+      statement.execute("use device_attribute_ranges");
+      statement.execute(
+          "create table meters(site string tag, meter string tag, label string attribute, v int32 field)");
+      // U+1F600 sorts after U+FF21 in UTF-8 but before it in Java's UTF-16 string order.
+      statement.execute(
+          "insert into meters(time,site,meter,label,v) values "
+              + "(1,'a','1','😀',1),(1,'b','2','B',2),(1,'c','3','Ａ',3),(1,'d','4',null,4)");
+      statement.execute("clear attribute cache");
+      String firstTwo = "(site='a' and meter='1') or (site='b' and meter='2')";
+      String select = "select v from meters where (";
+      try (ResultSet rows = statement.executeQuery(select + firstTwo + ") and label > 'Ａ'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      // Mix hits and misses, then evaluate the same bounds entirely from the cache.
+      String all =
+          select + firstTwo + " or (site='c' and meter='3') or (site='d' and meter='4')) and ";
+      for (int i = 0; i < 2; i++) {
+        try (ResultSet rows = statement.executeQuery(all + "label between 'Ａ' and '😀'")) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+        }
+      }
+      try (ResultSet rows = statement.executeQuery(all + "'Ａ' > label")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,"));
+      }
+    }
+  }
+
+  @Test
+  public void testTupleInDeviceLookup() throws SQLException {
+    String database = "tuple_device_keys";
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute(
+          "create table meters(tag1 string tag, tag2 string tag, tag3 string tag, tag4 string tag,"
+              + " label string attribute, v int32 field)");
+      statement.execute(
+          "insert into meters(time,tag1,tag2,tag3,tag4,label,v) values "
+              + "(1,'a','b','c','d','A',1),(2,'a','b','e','f',null,2),(3,'c','x','d','e','C',3),"
+              + "(4,'a','b','c','f','extra',4),(5,'a','b','c',null,'missing',5),"
+              + "(6,'a','b','*','d','star',6)");
+      statement.execute("clear attribute cache");
+      String select = "select v from meters where ";
+      String tags = "(tag1,tag2,tag3,tag4)";
+      String first = "('a','b','c','d')";
+      String all = tags + " in (" + first + ",('a','b','e','f'),('c','x','d','e')," + first + ")";
+      // Cold, partially warm and fully warm, including a repeated key and a cross-pair decoy.
+      try (ResultSet rows = statement.executeQuery(select + tags + " in (" + first + ")")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      for (int i = 0; i < 2; i++) {
+        try (ResultSet rows = statement.executeQuery(select + all)) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "2,", "3,"));
+        }
+      }
+      try (ResultSet rows =
+          statement.executeQuery(
+              "select label,v from meters t where "
+                  + "(t.tag4,t.tag2,t.tag3,t.tag1) in (('d','b','c','a'),('f','b','e','a'),('d','b','*','a'))"
+                  + " and time >= 2 and v < 7")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "label,v,", List.of("null,2,", "star,6,"));
+      }
+      statement.execute("clear attribute cache");
+      // A cold fetch must filter its results before materializing them.
+      try (ResultSet rows = statement.executeQuery(select + all + " and label='C'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
+      statement.execute("clear attribute cache");
+      // Only the first key is cached. Both a matching and a non-matching device must be fetched.
+      try (ResultSet rows = statement.executeQuery(select + tags + " in (" + first + ")")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      for (int i = 0; i < 2; i++) {
+        try (ResultSet rows = statement.executeQuery(select + all + " and label in ('A','C')")) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+        }
+      }
+      try (ResultSet rows = statement.executeQuery(select + "label is null and " + all)) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,"));
+      }
+      try (ResultSet rows = statement.executeQuery(select + all + " and label='A'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + all + " and tag1='a' and label is not null")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows = statement.executeQuery(select + all + " and lower(label)='c'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + tags + " in (" + first + ",('a','b','c',null))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,tag4) in (('a',null),('a','d'))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "6,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,tag3) in (('a','c'),('c','d'))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,", "4,", "5,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,label) in (('a','A'),('c','C'))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "(tag1,tag4) not in (('a','d'),('c',null))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,", "4,"));
+      }
+      // A nested tuple must retain its boolean value, including UNKNOWN for a missing TAG.
+      try (ResultSet rows = statement.executeQuery(select + "(" + all + ") = true")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "2,", "3,"));
+      }
+      try (ResultSet rows = statement.executeQuery(select + "(" + all + ") is null")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("5,"));
+      }
+      for (String predicate :
+          List.of(
+              all + " and columns('^v$') > 1",
+              "case when v > 1 then " + all + " else false end",
+              "if(v > 1, " + all + ", false)")) {
+        try (ResultSet rows = statement.executeQuery(select + predicate)) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,", "3,"));
+        }
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + "columns('^tag[12]$') <> 'b' and " + all)) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,"));
+      }
+      try (ResultSet rows =
+          statement.executeQuery(
+              select
+                  + "tag1='a' and tag2='b' and tag3='c' and tag4='d' and "
+                  + tags
+                  + " in ("
+                  + first
+                  + ",('a','b','e',null))")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      String excluded =
+          IntStream.range(0, 32)
+              .mapToObj(i -> "('x" + i + "','y" + i + "')")
+              .collect(Collectors.joining(","));
+      String notIn = "(tag1,tag2) not in (" + excluded + ")";
+      // Expanding these tuples into independent device patterns would generate 2^32 cases.
+      for (String sql :
+          List.of(
+              select + notIn,
+              select + notIn + " or false",
+              "select v from (select * from meters) t where " + notIn)) {
+        try (ResultSet rows = statement.executeQuery(sql)) {
+          TestUtils.assertResultSetEqualUnordered(
+              rows, "v,", List.of("1,", "2,", "3,", "4,", "5,", "6,"));
+        }
+      }
+      try (ResultSet rows =
+          statement.executeQuery(select + tags + " in (" + first + ") or tag1='c'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+      }
+    }
+  }
+
+  @Test
+  public void testLiteralAsteriskInDeviceTag() throws SQLException {
+    final String database = "literal_tag_test";
+    final String selectRack = "select name, v from sensors where name = 'rack*'";
+    final String showRack = "show devices from sensors where name = 'rack*'";
+    final String deleteByName = "delete devices from sensors where name = ";
+    // A delete that returns a result set must execute only once, even in a multi-node test.
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute("create table sensors(name string tag, v int32 field)");
+      statement.execute(
+          "insert into sensors(time, name, v) values (1, 'rack*', 10), (1, 'rack1', 20),"
+              + " (1, '*rack', 30), (1, 'xrack', 40), (1, 'demo.page.*', 50),"
+              + " (1, 'demo.page.a', 60), (1, 'demoXpageYa', 70)");
+      // Make the filtered SELECT the first lookup on non-writer DataNodes.
+      TestUtils.tableResultSetEqualTestUnordered(
+          selectRack, new String[] {"name", "v"}, new String[] {"rack*,10,"}, database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          showRack, new String[] {"name"}, new String[] {"rack*,"}, database);
+
+      assertDeletedDeviceCount(statement, deleteByName + "'rack*'", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          selectRack, new String[] {"name", "v"}, new String[0], database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          showRack, new String[] {"name"}, new String[0], database);
+      assertDeletedDeviceCount(statement, deleteByName + "'rack*'", 0);
+      assertDeletedDeviceCount(statement, deleteByName + "'*'", 0);
+      assertDeletedDeviceCount(statement, deleteByName + "'**'", 0);
+      assertDeletedDeviceCount(statement, deleteByName + "'*rack'", 1);
+      assertDeletedDeviceCount(statement, deleteByName + "'demo.page.*'", 1);
+
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from sensors",
+          new String[] {"name"},
+          new String[] {"rack1,", "xrack,", "demo.page.a,", "demoXpageYa,"},
+          database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "select name, v from sensors",
+          new String[] {"name", "v"},
+          new String[] {"rack1,20,", "xrack,40,", "demo.page.a,60,", "demoXpageYa,70,"},
+          database);
+    }
+  }
+
+  @Test
+  public void testLiteralAsteriskInQuotedTableName() throws SQLException {
+    final String database = "literal_table_test";
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute("create table \"**\"(name string tag, zone string tag, v int32 field)");
+      statement.execute(
+          "insert into \"**\"(time, name, zone, v) values (1, 'rack*', 'z', 10), (1, 'pump', 'z', 20)");
+      statement.execute("create table sensors(name string tag, zone string tag, v int32 field)");
+      statement.execute(
+          "insert into sensors(time, name, zone, v) values (1, 'rack*', 'other', 30)");
+
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from \"**\" where name = 'rack*'",
+          new String[] {"name", "zone"},
+          new String[] {"rack*,z,"},
+          database);
+      assertDeletedDeviceCount(statement, "delete devices from \"**\" where name = 'rack*'", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from \"**\"",
+          new String[] {"name", "zone"},
+          new String[] {"pump,z,"},
+          database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from sensors",
+          new String[] {"name", "zone"},
+          new String[] {"rack*,other,"},
+          database);
+    }
+  }
+
+  @Test
+  public void testDeleteCachedDeviceWithTrailingNullTag() throws SQLException {
+    final String database = "cached_null_tag_test";
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute("create table sensors(name string tag, zone string tag, v int32 field)");
+      statement.execute(
+          "insert into sensors(time, name, zone, v) values (1, '*', null, 10), (1, 'plain', 'north', 20)");
+
+      // Populate the device cache on each read node with both fully specified device IDs.
+      TestUtils.tableResultSetEqualTestUnordered(
+          "select v from sensors where name = '*' and zone is null",
+          new String[] {"v"},
+          new String[] {"10,"},
+          database);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "select v from sensors where name = 'plain' and zone = 'north'",
+          new String[] {"v"},
+          new String[] {"20,"},
+          database);
+      assertDeletedDeviceCount(
+          statement, "delete devices from sensors where name = '*' and zone is null", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          "show devices from sensors",
+          new String[] {"name", "zone"},
+          new String[] {"plain,north,"},
+          database);
+    }
+  }
+
+  @Test
+  public void testDeleteCachedDeviceWithAllNullTagsInQuotedTable() throws SQLException {
+    final String database = "cached_all_null_tag_test";
+    final String select = "select model, v from \"**\" where name is null";
+    final String show = "show devices from \"**\" where name is null";
+    try (final Connection connection = EnvFactory.getEnv().getAvailableTableConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute(
+          "create table \"**\"(name string tag, model string attribute, v int32 field)");
+      statement.execute("insert into \"**\"(time, name, model, v) values (1, null, 'old', 10)");
+
+      TestUtils.tableResultSetEqualTestUnordered(
+          select, new String[] {"model", "v"}, new String[] {"old,10,"}, database);
+      assertDeletedDeviceCount(statement, "delete devices from \"**\" where name is null", 1);
+      TestUtils.tableResultSetEqualTestUnordered(
+          show, new String[] {"name", "model"}, new String[0], database);
+
+      statement.execute("insert into \"**\"(time, name, v) values (2, null, 20)");
+      TestUtils.tableResultSetEqualTestUnordered(
+          select, new String[] {"model", "v"}, new String[] {"null,20,"}, database);
+    }
+  }
+
+  private static void assertDeletedDeviceCount(Statement statement, String sql, int expected)
+      throws SQLException {
+    try (ResultSet deleted = statement.executeQuery(sql)) {
+      assertTrue(deleted.next());
+      assertEquals(sql, String.valueOf(expected), deleted.getString("num_of_deleted_devices"));
+      assertFalse(deleted.next());
+    }
   }
 
   @Test

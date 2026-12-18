@@ -21,13 +21,25 @@ package org.apache.iotdb.db.it.utils;
 
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.cluster.RegionStatus;
+import org.apache.iotdb.commons.exception.IllegalPathException;
+import org.apache.iotdb.commons.path.PathPatternTree;
+import org.apache.iotdb.commons.schema.InternalDatabaseUtils;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
+import org.apache.iotdb.commons.utils.PathUtils;
+import org.apache.iotdb.db.queryengine.plan.parser.StatementGenerator;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.DropColumn;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteTimeSeriesStatement;
+import org.apache.iotdb.isession.ISession;
+import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.itbase.exception.InconsistentDataException;
+import org.apache.iotdb.itbase.exception.ParallelRequestTimeoutException;
 import org.apache.iotdb.itbase.runtime.ClusterTestConnection;
 import org.apache.iotdb.itbase.runtime.ClusterTestResultSet;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
@@ -47,6 +59,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Types;
 import java.text.DateFormat;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -61,8 +74,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.apache.iotdb.itbase.constant.TestConstant.DELTA;
 import static org.apache.iotdb.itbase.constant.TestConstant.NULL;
@@ -81,6 +98,9 @@ public class TestUtils {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(TestUtils.class);
   private static final int MAX_RESULT_SET_DIFF_ROWS = 20;
+  private static final int DATABASE_RETRY_TIMEOUT_SECONDS = 60;
+  // Retry promptly while asynchronous data becomes visible, without continuously querying.
+  private static final long DATA_ASSERTION_POLL_INTERVAL_MILLIS = 100;
 
   public static final ZoneId DEFAULT_ZONE_ID = ZoneId.ofOffset("UTC", ZoneOffset.of("Z"));
 
@@ -145,6 +165,158 @@ public class TestUtils {
   public static String defaultFormatDataTime(long time) {
     return RpcUtils.formatDatetime(
         RpcUtils.DEFAULT_TIME_FORMAT, TIME_PRECISION_IN_MS, time, DEFAULT_ZONE_ID);
+  }
+
+  /** Submits deletion using the caller's credentials, then waits for its durable task. */
+  public static void deleteTimeSeries(final Statement statement, final String sql)
+      throws SQLException {
+    statement.execute(sql);
+    waitForTimeSeriesDeletion(EnvFactory.getEnv(), sql);
+  }
+
+  public static void deleteTimeSeries(final ISession session, final String sql)
+      throws IoTDBConnectionException, StatementExecutionException {
+    session.executeNonQueryStatement(sql);
+    try {
+      waitForTimeSeriesDeletion(EnvFactory.getEnv(), sql);
+    } catch (SQLException e) {
+      throw new StatementExecutionException(e);
+    }
+  }
+
+  public static void deleteTimeSeries(final ITableSession session, final String sql)
+      throws IoTDBConnectionException, StatementExecutionException {
+    session.executeNonQueryStatement(sql);
+    try {
+      waitForTimeSeriesDeletion(EnvFactory.getEnv(), sql);
+    } catch (SQLException e) {
+      throw new StatementExecutionException(e);
+    }
+  }
+
+  public static void waitForColumnDeletion(
+      final BaseEnv env, final String database, final String table, final String column)
+      throws SQLException {
+    try (final Connection connection = env.getConnection(TABLE_SQL_DIALECT);
+        final Statement statement = createSingleNodeStatement(connection)) {
+      waitForColumnDeletion(statement, database + "." + table, column);
+    }
+  }
+
+  public static void waitForTimeSeriesDeletion(final BaseEnv env, final String sql)
+      throws SQLException {
+    // Use the administrator only for diagnostics; submission keeps the original user's authority.
+    try (final Connection connection = env.getConnection();
+        final Statement statement = createSingleNodeStatement(connection)) {
+      waitForTimeSeriesDeletion(statement, sql);
+    }
+  }
+
+  public static void waitForTimeSeriesDeletion(final Statement statement, final String sql)
+      throws SQLException {
+    final DeleteTimeSeriesStatement deletion =
+        (DeleteTimeSeriesStatement) StatementGenerator.createStatement(sql, DEFAULT_ZONE_ID);
+    final PathPatternTree tree = new PathPatternTree();
+    deletion.getPathPatternList().forEach(tree::appendPathPattern);
+    tree.constructTree();
+    final String paths = tree.getAllPathPatterns().toString();
+    await()
+        .atMost(60, TimeUnit.SECONDS)
+        .pollInSameThread()
+        .pollInterval(20, TimeUnit.MILLISECONDS)
+        .until(
+            () -> {
+              long latestId = -1;
+              String state = null;
+              String error = null;
+              try (final ResultSet result =
+                  statement.executeQuery("SHOW DELETE TIMESERIES PROGRESS")) {
+                while (result.next()) {
+                  if (paths.equals(result.getString("Paths"))
+                      && result.getLong("ProcedureId") > latestId) {
+                    latestId = result.getLong("ProcedureId");
+                    state = result.getString("State");
+                    error = result.getString("ErrorMessage");
+                  }
+                }
+              }
+              if ("ROLLEDBACK".equals(state)) {
+                throw new SQLException(error);
+              }
+              return "SUCCESS".equals(state);
+            });
+  }
+
+  /** Waits for column removal and for the durable task to release conflicting table changes. */
+  public static void waitForColumnDeletion(
+      final Statement statement, final String table, final String column) {
+    await()
+        .atMost(60, TimeUnit.SECONDS)
+        .pollInSameThread()
+        .pollInterval(20, TimeUnit.MILLISECONDS)
+        // DESCRIBE may disagree across DataNodes while the asynchronous column drop propagates.
+        .ignoreException(InconsistentDataException.class)
+        .until(
+            () -> {
+              try (final ResultSet result =
+                  statement.executeQuery("DESCRIBE " + table + " DETAILS")) {
+                while (result.next()) {
+                  if (column.equals(result.getString(1))) {
+                    return false;
+                  }
+                }
+              }
+              // Schema removal precedes the terminal procedure store update. No read-only schema
+              // query exposes root cleanup, so probe the absent column with an idempotent no-op.
+              try {
+                statement.execute(
+                    "ALTER TABLE "
+                        + table
+                        + " DROP COLUMN IF EXISTS \""
+                        + column.replace("\"", "\"\"")
+                        + "\"");
+                return true;
+              } catch (SQLException e) {
+                if (e.getErrorCode() == TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode()) {
+                  return false;
+                }
+                throw e;
+              }
+            });
+  }
+
+  public static void dropColumn(
+      final Statement statement, final String sql, final String table, final String column)
+      throws SQLException {
+    statement.execute(sql);
+    try (final Statement progress = createSingleNodeStatement(statement.getConnection())) {
+      waitForColumnDeletion(progress, table, column);
+    }
+  }
+
+  public static void dropColumn(final Statement statement, final String sql) throws SQLException {
+    final DropColumn drop =
+        (DropColumn) new SqlParser().createStatement(sql, DEFAULT_ZONE_ID, null);
+    final String table =
+        drop.getTable().getParts().stream()
+            .map(part -> "\"" + part.replace("\"", "\"\"") + "\"")
+            .collect(Collectors.joining("."));
+    dropColumn(statement, sql, table, drop.getField().getValue());
+  }
+
+  private static void executeNonQueryAndWait(
+      final BaseEnv env, final Statement statement, final String sql, final String dialect)
+      throws SQLException {
+    if (TABLE_SQL_DIALECT.equals(dialect)
+        && sql.matches("(?is)^\\s*ALTER\\s+TABLE\\s+.*\\s+DROP\\s+COLUMN\\s+.*")) {
+      dropColumn(statement, sql);
+    } else {
+      statement.execute(sql);
+      if (!TABLE_SQL_DIALECT.equals(dialect)
+          && sql.matches("(?is)^\\s*(DELETE|DROP)\\s+TIMESERIES\\s+(?!OF\\b)\\S.*")) {
+        waitForTimeSeriesDeletion(env, sql);
+      }
+    }
   }
 
   public static void prepareData(String[] sqls) {
@@ -612,8 +784,8 @@ public class TestUtils {
             EnvFactory.getEnv().getConnection(userName, password, BaseEnv.TABLE_SQL_DIALECT);
         Statement statement = connection.createStatement()) {
       statement.execute("use " + databaseName);
-      statement.executeQuery(sql);
-      fail("No exception!");
+      SQLException exception = assertQueryFails(statement, sql);
+      Assert.assertTrue(exception.getMessage(), exception.getMessage().contains(errMsg));
     } catch (SQLException e) {
       Assert.assertTrue(e.getMessage(), e.getMessage().contains(errMsg));
     }
@@ -624,11 +796,31 @@ public class TestUtils {
     try (Connection connection =
             EnvFactory.getEnv().getConnection(userName, password, BaseEnv.TABLE_SQL_DIALECT);
         Statement statement = connection.createStatement()) {
-      statement.executeQuery(sql);
-      fail("No exception!");
+      SQLException exception = assertQueryFails(statement, sql);
+      Assert.assertTrue(exception.getMessage(), exception.getMessage().contains(errMsg));
     } catch (SQLException e) {
       Assert.assertTrue(e.getMessage(), e.getMessage().contains(errMsg));
     }
+  }
+
+  /** Executes a query expected to fail, consuming every result batch before accepting the error. */
+  public static SQLException assertQueryFails(final Statement statement, final String sql) {
+    return Assert.assertThrows(
+        SQLException.class,
+        () -> {
+          try (final ResultSet resultSet = statement.executeQuery(sql)) {
+            drainResultSet(resultSet);
+          }
+        });
+  }
+
+  /**
+   * Reads to the end of the result set so the JDBC client fetches every result batch. A query can
+   * return its initial rows successfully and report an execution error only when a later batch is
+   * requested by {@link ResultSet#next()}.
+   */
+  public static void drainResultSet(final ResultSet resultSet) throws SQLException {
+    while (resultSet.next()) {}
   }
 
   public static void resultSetEqualTest(
@@ -750,8 +942,8 @@ public class TestUtils {
       BaseEnv env, String sql, String errMsg, String userName, String password) {
     try (Connection connection = env.getConnection(userName, password);
         Statement statement = connection.createStatement()) {
-      statement.executeQuery(sql);
-      fail("No exception!");
+      SQLException exception = assertQueryFails(statement, sql);
+      Assert.assertTrue(exception.getMessage(), exception.getMessage().contains(errMsg));
     } catch (SQLException e) {
       Assert.assertTrue(e.getMessage(), e.getMessage().contains(errMsg));
     }
@@ -770,8 +962,8 @@ public class TestUtils {
       if (Objects.nonNull(db)) {
         statement.execute("use " + "\"" + db + "\"");
       }
-      statement.executeQuery(sql);
-      fail("No exception!");
+      SQLException exception = assertQueryFails(statement, sql);
+      Assert.assertTrue(exception.getMessage(), exception.getMessage().contains(errMsg));
     } catch (final SQLException e) {
       Assert.assertTrue(e.getMessage(), e.getMessage().contains(errMsg));
     }
@@ -1086,7 +1278,7 @@ public class TestUtils {
   public static void executeNonQuery(String sql, String userName, String password) {
     try (Connection connection = EnvFactory.getEnv().getConnection(userName, password);
         Statement statement = connection.createStatement()) {
-      statement.execute(sql);
+      executeNonQueryAndWait(EnvFactory.getEnv(), statement, sql, TREE_SQL_DIALECT);
     } catch (SQLException e) {
       e.printStackTrace();
       fail(e.getMessage());
@@ -1102,6 +1294,251 @@ public class TestUtils {
       e.printStackTrace();
       fail(e.getMessage());
     }
+  }
+
+  public static List<String> showDatabasesWithRetry(final Statement statement) throws SQLException {
+    return withDatabaseQueryTimeout(
+        statement,
+        () -> {
+          final List<String> databases = new ArrayList<>();
+          await()
+              .pollInSameThread()
+              .pollDelay(0L, TimeUnit.MILLISECONDS)
+              .pollInterval(100L, TimeUnit.MILLISECONDS)
+              .atMost(DATABASE_RETRY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              .ignoreExceptionsMatching(TestUtils::isRetryableDatabaseReadFailure)
+              .until(
+                  () -> {
+                    databases.clear();
+                    databases.addAll(readDatabases(statement));
+                    return true;
+                  });
+          return databases;
+        });
+  }
+
+  public static List<String> showUserDatabasesWithRetry(
+      final Statement statement, final boolean tableModel) throws SQLException {
+    final List<String> databases = new ArrayList<>();
+    for (final String database : showDatabasesWithRetry(statement)) {
+      if (!isSystemDatabase(database, tableModel)) {
+        databases.add(database);
+      }
+    }
+    return databases;
+  }
+
+  private static boolean isSystemDatabase(final String database, final boolean tableModel) {
+    return database == null
+        || (tableModel && "information_schema".equalsIgnoreCase(database))
+        || InternalDatabaseUtils.isInternalDatabase(database);
+  }
+
+  /**
+   * Clears a dedicated test cluster after its pipes are dropped. A receiver may still be loading a
+   * TsFile and recreate a database, even after a successful deletion. Recheck the whole user
+   * catalog and require it to stay empty across consecutive polls.
+   */
+  public static void cleanUserDatabases(final Statement statement, final boolean tableModel)
+      throws SQLException {
+    withDatabaseQueryTimeout(
+        statement,
+        () -> {
+          await("empty " + (tableModel ? "table" : "tree") + " user database catalog")
+              .pollInSameThread()
+              .pollDelay(0L, TimeUnit.MILLISECONDS)
+              .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
+              .during(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
+              .atMost(DATABASE_RETRY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              .ignoreExceptionsMatching(TestUtils::isRetryableDatabaseReadFailure)
+              .until(
+                  () -> {
+                    final List<String> databases = readDatabases(statement);
+                    databases.removeIf(database -> isSystemDatabase(database, tableModel));
+                    for (final String database : databases) {
+                      deleteUserDatabase(statement, database, tableModel);
+                    }
+                    return databases;
+                  },
+                  List::isEmpty);
+          return null;
+        });
+  }
+
+  private static void deleteUserDatabase(
+      final Statement statement, final String database, final boolean tableModel) {
+    try {
+      statement.execute(
+          tableModel
+              ? "DROP DATABASE IF EXISTS \"" + database.replace("\"", "\"\"") + "\""
+              : "DELETE DATABASE " + quoteTreeDatabasePath(database));
+    } catch (final SQLException e) {
+      // Retry overlaps on the next catalog poll, within the same cleanup deadline.
+      if (e.getErrorCode() == TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode()
+          || (!tableModel && e.getErrorCode() == TSStatusCode.PATH_NOT_EXIST.getStatusCode())) {
+        return;
+      }
+      // Only SHOW DATABASES can retry arbitrary SQL failures.
+      throw new AssertionError("Failed to delete database " + database, e);
+    }
+  }
+
+  public static void waitForDatabasesAbsent(
+      final Statement statement, final Collection<String> databases) throws SQLException {
+    if (databases.isEmpty()) {
+      return;
+    }
+    withDatabaseQueryTimeout(
+        statement,
+        () -> {
+          await()
+              .pollInSameThread()
+              .pollDelay(0L, TimeUnit.MILLISECONDS)
+              .pollInterval(100L, TimeUnit.MILLISECONDS)
+              .atMost(DATABASE_RETRY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              .ignoreExceptionsMatching(TestUtils::isRetryableDatabaseReadFailure)
+              .until(() -> Collections.disjoint(readDatabases(statement), databases));
+          return null;
+        });
+  }
+
+  private static boolean isRetryableDatabaseReadFailure(final Throwable failure) {
+    // The query is fixed; cluster fan-out wraps transient per-node failures as SQLException.
+    return failure instanceof SQLException
+        || failure instanceof InconsistentDataException
+        || failure instanceof ParallelRequestTimeoutException;
+  }
+
+  private static <T> T withDatabaseQueryTimeout(
+      final Statement statement, final SqlSupplier<T> operation) throws SQLException {
+    final int originalQueryTimeout = statement.getQueryTimeout();
+    final int boundedQueryTimeout =
+        originalQueryTimeout > 0
+            ? Math.min(originalQueryTimeout, DATABASE_RETRY_TIMEOUT_SECONDS)
+            : DATABASE_RETRY_TIMEOUT_SECONDS;
+    Throwable operationFailure = null;
+    try {
+      statement.setQueryTimeout(boundedQueryTimeout);
+      return operation.get();
+    } catch (final SQLException | RuntimeException | Error e) {
+      operationFailure = e;
+      throw e;
+    } finally {
+      try {
+        statement.setQueryTimeout(originalQueryTimeout);
+      } catch (final SQLException e) {
+        if (operationFailure == null) {
+          throw e;
+        }
+        operationFailure.addSuppressed(e);
+      }
+    }
+  }
+
+  @FunctionalInterface
+  private interface SqlSupplier<T> {
+    T get() throws SQLException;
+  }
+
+  private static List<String> readDatabases(final Statement statement) throws SQLException {
+    final List<String> databases = new ArrayList<>();
+    try (final ResultSet result = statement.executeQuery("show databases")) {
+      while (result.next()) {
+        databases.add(result.getString(1));
+      }
+    }
+    return databases;
+  }
+
+  public static void deleteDatabaseWithRetry(final Statement statement, final String database)
+      throws SQLException {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+    final String databasePath = quoteTreeDatabasePath(database);
+    while (true) {
+      try {
+        statement.execute("DELETE DATABASE " + databasePath);
+        return;
+      } catch (final SQLException e) {
+        if (e.getErrorCode() == TSStatusCode.PATH_NOT_EXIST.getStatusCode()) {
+          return;
+        }
+        if (e.getErrorCode() != TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode()
+            || System.nanoTime() >= deadline) {
+          throw e;
+        }
+      }
+      try {
+        Thread.sleep(100);
+      } catch (final InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new SQLException(e);
+      }
+    }
+  }
+
+  static String quoteTreeDatabasePath(final String database) throws SQLException {
+    final List<String> nodes = new ArrayList<>();
+    int nodeStart = 0;
+    boolean quoted = false;
+    for (int i = 0; i < database.length(); i++) {
+      final char current = database.charAt(i);
+      if (current == '`') {
+        if (quoted && i + 1 < database.length() && database.charAt(i + 1) == '`') {
+          i++;
+        } else {
+          quoted = !quoted;
+        }
+      } else if (current == '.' && !quoted) {
+        nodes.add(database.substring(nodeStart, i));
+        nodeStart = i + 1;
+      }
+    }
+    if (quoted) {
+      throw new SQLException("Invalid tree database path: " + database);
+    }
+    nodes.add(database.substring(nodeStart));
+
+    final StringBuilder quotedPath = new StringBuilder();
+    for (int i = 0; i < nodes.size(); i++) {
+      if (i > 0) {
+        quotedPath.append('.');
+      }
+      final String node = nodes.get(i);
+      if (node.isEmpty()) {
+        throw new SQLException("Invalid tree database path: " + database);
+      }
+      if ("*".equals(node) || "**".equals(node)) {
+        quotedPath.append(node);
+        continue;
+      }
+      final boolean quotedNode = node.length() >= 2 && node.startsWith("`") && node.endsWith("`");
+      if ((node.startsWith("`") || node.endsWith("`")) && !quotedNode) {
+        throw new SQLException("Invalid tree database path: " + database);
+      }
+      final String unquotedNode =
+          quotedNode ? node.substring(1, node.length() - 1).replace("``", "`") : node;
+      if (unquotedNode.isEmpty() || (!quotedNode && unquotedNode.indexOf('`') >= 0)) {
+        throw new SQLException("Invalid tree database path: " + database);
+      }
+      if (i == 0 && "root".equalsIgnoreCase(unquotedNode)) {
+        quotedPath.append("root");
+      } else {
+        boolean canUseUnquotedNode = !quotedNode;
+        if (canUseUnquotedNode) {
+          try {
+            PathUtils.checkAndReturnSingleMeasurement(unquotedNode);
+          } catch (final IllegalPathException e) {
+            canUseUnquotedNode = false;
+          }
+        }
+        if (canUseUnquotedNode) {
+          quotedPath.append(unquotedNode);
+        } else {
+          quotedPath.append('`').append(unquotedNode.replace("`", "``")).append('`');
+        }
+      }
+    }
+    return quotedPath.toString();
   }
 
   public static void dropDatabaseWithRetry(final Statement statement, final String database)
@@ -1174,7 +1611,7 @@ public class TestUtils {
         }
         for (int i = lastIndex; i < sqlList.size(); ++i) {
           lastIndex = i;
-          statement.execute(sqlList.get(i));
+          executeNonQueryAndWait(env, statement, sqlList.get(i), sqlDialect);
         }
         return;
       } catch (final SQLException e) {
@@ -1312,7 +1749,7 @@ public class TestUtils {
     int lastIndex = 0;
     Connection localConnection = null;
     Connection connectionToUse = defaultConnection;
-    Statement statement;
+    Statement statement = null;
     try {
       // create a new connection if default is not provided or the previous is broken
       if (connectionToUse == null) {
@@ -1330,19 +1767,12 @@ public class TestUtils {
         statement.execute("use " + dataBase);
       }
       for (int i = lastIndex; i < sqlList.size(); ++i) {
-        statement.execute(sqlList.get(i));
+        executeNonQueryAndWait(env, statement, sqlList.get(i), sqlDialect);
       }
     } catch (SQLException e) {
-      // the default connection should be closed by the upper level
-      // while the local connection should be closed here
-      if (connectionToUse == localConnection && localConnection != null) {
-        try {
-          localConnection.close();
-        } catch (SQLException ex) {
-          // ignore
-        }
-      }
       throw new RuntimeException(e);
+    } finally {
+      closeNonQueryResources(statement, localConnection);
     }
   }
 
@@ -1409,30 +1839,13 @@ public class TestUtils {
         }
         for (int i = lastIndex; i < sqlList.size(); ++i) {
           lastIndex = i;
-          statement.execute(sqlList.get(i));
+          executeNonQueryAndWait(env, statement, sqlList.get(i), sqlDialect);
         }
         return true;
       } catch (SQLException e) {
-        if (statement != null) {
-          try {
-            statement.close();
-          } catch (Exception ex) {
-            // ignore
-          } finally {
-            statement = null;
-          }
-        }
-        // the default connection should be closed by the upper level
-        // while the local connection should be closed here
-        if (connectionToUse == localConnection && localConnection != null) {
-          try {
-            localConnection.close();
-          } catch (SQLException ex) {
-            // ignore
-          } finally {
-            localConnection = null;
-          }
-        }
+        closeNonQueryResources(statement, localConnection);
+        statement = null;
+        localConnection = null;
         connectionToUse = null;
 
         if (retryCountLeft > 0) {
@@ -1444,9 +1857,29 @@ public class TestUtils {
           e.printStackTrace();
           return false;
         }
+      } finally {
+        closeNonQueryResources(statement, localConnection);
       }
     }
     return false;
+  }
+
+  private static void closeNonQueryResources(Statement statement, Connection localConnection) {
+    if (statement != null) {
+      try {
+        statement.close();
+      } catch (Exception ignored) {
+        // ignore
+      }
+    }
+    // Caller-provided connections are never passed as localConnection.
+    if (localConnection != null) {
+      try {
+        localConnection.close();
+      } catch (SQLException ignored) {
+        // ignore
+      }
+    }
   }
 
   public static void executeNonQueryOnSpecifiedDataNodeWithRetry(
@@ -1744,12 +2177,26 @@ public class TestUtils {
   }
 
   public static void restartCluster(BaseEnv env) {
-    env.shutdownAllDataNodes();
-    env.shutdownAllConfigNodes();
-    env.startAllConfigNodes();
-    env.startAllDataNodes();
+    restartCluster(env, (phase, duration) -> {});
+  }
+
+  public static void restartCluster(BaseEnv env, final BiConsumer<String, Duration> phaseProbe) {
+    final long restartStartedNanos = System.nanoTime();
+    long phaseStartedNanos = restartStartedNanos;
+    // Node wrappers wait up to 30 seconds per process. Stop and start nodes in each phase together
+    // so a cluster restart is bounded by the slowest node instead of the sum of all node waits.
+    runConcurrently(env.getDataNodeWrapperList().stream().map(node -> (Runnable) node::stop));
+    phaseStartedNanos = logRestartPhase("stop DataNodes", phaseStartedNanos, phaseProbe);
+    runConcurrently(env.getConfigNodeWrapperList().stream().map(node -> (Runnable) node::stop));
+    phaseStartedNanos = logRestartPhase("stop ConfigNodes", phaseStartedNanos, phaseProbe);
+    runConcurrently(env.getConfigNodeWrapperList().stream().map(node -> (Runnable) node::start));
+    phaseStartedNanos = logRestartPhase("start ConfigNodes", phaseStartedNanos, phaseProbe);
+    runConcurrently(env.getDataNodeWrapperList().stream().map(node -> (Runnable) node::start));
+    phaseStartedNanos = logRestartPhase("start DataNodes", phaseStartedNanos, phaseProbe);
     ((AbstractEnv) env).checkClusterStatusWithoutUnknown();
     awaitAllRegionsRunning(env);
+    logRestartPhase("await cluster readiness", phaseStartedNanos, phaseProbe);
+    logRestartPhase("total", restartStartedNanos, phaseProbe);
   }
 
   /**
@@ -1790,6 +2237,21 @@ public class TestUtils {
     }
   }
 
+  private static long logRestartPhase(
+      final String phase,
+      final long phaseStartedNanos,
+      final BiConsumer<String, Duration> phaseProbe) {
+    final long phaseEndedNanos = System.nanoTime();
+    phaseProbe.accept(phase, Duration.ofNanos(phaseEndedNanos - phaseStartedNanos));
+    return phaseEndedNanos;
+  }
+
+  private static void runConcurrently(final Stream<Runnable> actions) {
+    CompletableFuture.allOf(
+            actions.map(CompletableFuture::runAsync).toArray(CompletableFuture[]::new))
+        .join();
+  }
+
   public static void assertDataEventuallyOnEnv(
       BaseEnv env, String sql, String expectedHeader, Set<String> expectedResSet) {
     assertDataEventuallyOnEnv(env, sql, expectedHeader, expectedResSet, 600);
@@ -1818,7 +2280,7 @@ public class TestUtils {
       await()
           .pollInSameThread()
           .pollDelay(0L, TimeUnit.SECONDS)
-          .pollInterval(1L, TimeUnit.SECONDS)
+          .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
           .atMost(timeoutSeconds, TimeUnit.SECONDS)
           .untilAsserted(
               () -> {
@@ -1862,7 +2324,7 @@ public class TestUtils {
       await()
           .pollInSameThread()
           .pollDelay(0L, TimeUnit.SECONDS)
-          .pollInterval(1L, TimeUnit.SECONDS)
+          .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
           .atMost(timeoutSeconds, TimeUnit.SECONDS)
           .untilAsserted(
               () -> {
@@ -1898,7 +2360,7 @@ public class TestUtils {
       await()
           .pollInSameThread()
           .pollDelay(0L, TimeUnit.SECONDS)
-          .pollInterval(1L, TimeUnit.SECONDS)
+          .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
           .atMost(timeoutSeconds, TimeUnit.SECONDS)
           .untilAsserted(
               () -> {
@@ -1942,7 +2404,7 @@ public class TestUtils {
       await()
           .pollInSameThread()
           .pollDelay(0L, TimeUnit.SECONDS)
-          .pollInterval(1L, TimeUnit.SECONDS)
+          .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
           .atMost(timeoutSeconds, TimeUnit.SECONDS)
           .untilAsserted(
               () -> {
@@ -2023,7 +2485,7 @@ public class TestUtils {
       await()
           .pollInSameThread()
           .pollDelay(0L, TimeUnit.SECONDS)
-          .pollInterval(1L, TimeUnit.SECONDS)
+          .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
           .atMost(timeoutSeconds, TimeUnit.SECONDS)
           .untilAsserted(
               () -> {
@@ -2070,9 +2532,7 @@ public class TestUtils {
       final BaseEnv env, final String sql, final long consistentSeconds) {
     try (final Connection connection = env.getConnection(BaseEnv.TABLE_SQL_DIALECT);
         final Statement statement = connection.createStatement()) {
-      assertAlways(
-          consistentSeconds,
-          () -> Assert.assertThrows(SQLException.class, () -> statement.executeQuery(sql)));
+      assertAlways(consistentSeconds, () -> assertQueryFails(statement, sql));
     } catch (final Exception e) {
       fail(e.getMessage());
     }
@@ -2098,7 +2558,7 @@ public class TestUtils {
       await()
           .pollInSameThread()
           .pollDelay(0L, TimeUnit.SECONDS)
-          .pollInterval(1L, TimeUnit.SECONDS)
+          .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
           .atMost(timeoutSeconds, TimeUnit.SECONDS)
           .untilAsserted(
               () -> {
@@ -2142,7 +2602,7 @@ public class TestUtils {
       await()
           .pollInSameThread()
           .pollDelay(0L, TimeUnit.SECONDS)
-          .pollInterval(1L, TimeUnit.SECONDS)
+          .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
           .atMost(timeoutSeconds, TimeUnit.SECONDS)
           .untilAsserted(
               () -> {

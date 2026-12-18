@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.calc.execution.operator.source.relational.aggregation;
 
-import com.google.gson.Gson;
+import org.apache.ratis.thirdparty.com.google.gson.Gson;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
@@ -31,6 +31,10 @@ import java.util.stream.Collectors;
 public class BlobApproxMostFrequentAccumulator extends BinaryApproxMostFrequentAccumulator {
   @Override
   public void evaluateFinal(ColumnBuilder columnBuilder) {
+    if (state.getSpaceSaving() == null || state.getSpaceSaving().isEmpty()) {
+      columnBuilder.appendNull();
+      return;
+    }
     Map<Binary, Long> buckets = state.getSpaceSaving().getBuckets();
     Map<String, Long> formatedBuckets =
         buckets.entrySet().stream()

@@ -20,7 +20,9 @@
 package org.apache.iotdb.db.utils;
 
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.PendingResultFragment;
 import org.apache.iotdb.service.rpc.thrift.TSQueryDataSet;
 
 import org.apache.tsfile.block.column.Column;
@@ -256,13 +258,7 @@ public class QueryDataSetUtils {
         break;
       }
       ByteBuffer byteBuffer = optionalByteBuffer.get();
-      byteBuffer.mark();
-      int valueColumnCount = byteBuffer.getInt();
-      for (int i = 0; i < valueColumnCount; i++) {
-        byteBuffer.get();
-      }
-      int positionCount = byteBuffer.getInt();
-      byteBuffer.reset();
+      int positionCount = readPositionCount(byteBuffer);
       if (positionCount != 0) {
         res.add(byteBuffer);
       }
@@ -270,6 +266,196 @@ public class QueryDataSetUtils {
       memorySize += byteBuffer.limit();
     }
     return new Pair<>(res, !queryExecution.hasNextResult());
+  }
+
+  /**
+   * Fetches query results with a bounded payload size. A serialized TsBlock larger than {@code
+   * maxPayloadSize} is cut into fragments: the response only carries the bytes that fit into the
+   * payload, and the remaining bytes are kept in {@link PendingResultFragment} on the query
+   * execution, to be sent by the following request carrying the returned offset. The response that
+   * completes a pending fragment keeps packing subsequent TsBlocks that are already available while
+   * the payload and the fetch size still have room, so a fragmented block does not cost an extra
+   * round trip; a block that does not fit into the remaining space is left whole for the next
+   * response instead of being fragmented.
+   *
+   * <p>{@code fetchSize} is a soft bound, like {@link #convertQueryResultByFetchSize(
+   * IQueryExecution, int)}: it is checked before pulling each block, so one response can exceed it
+   * by up to the rows of the last block it carries.
+   */
+  public static ResultChunk convertQueryResultByFetchSize(
+      IQueryExecution queryExecution, int fetchSize, int requestOffset, int maxPayloadSize)
+      throws IoTDBException {
+    fetchSize = fetchSize > 0 ? fetchSize : TSFLE_CONFIG.getMaxTsBlockLineNumber();
+    List<ByteBuffer> res = new ArrayList<>();
+    int remainingPayloadSize = maxPayloadSize;
+    int rowCount = 0;
+    long memorySize = 0;
+
+    PendingResultFragment pendingFragment = queryExecution.getPendingResultFragment();
+    if (pendingFragment == null) {
+      // executions without a pending holder (e.g. ConfigExecution) keep the whole-block behavior
+      if (requestOffset != 0) {
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_REQUEST_OFFSET_ARG_IS_INVALID_BECAUSE_NO_RESULT_FRAGMENT_IS_PENDING_C403454F,
+                requestOffset));
+      }
+      Pair<List<ByteBuffer>, Boolean> pair =
+          convertQueryResultByFetchSize(queryExecution, fetchSize);
+      return ResultChunk.complete(pair.left, pair.right);
+    }
+    ByteBuffer pendingBlock = pendingFragment.getBlock();
+    // whether this response continues a pending fragment; such a response is not delayed by
+    // blocks that are still being produced, and it keeps a whole block that does not fit into the
+    // remaining payload for the next response instead of fragmenting it
+    boolean continuation = false;
+    if (pendingBlock != null) {
+      continuation = true;
+      int nextOffset = pendingFragment.getNextOffset();
+      int pendingRowCount = pendingFragment.getRowCount();
+      if (requestOffset != nextOffset) {
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_REQUEST_OFFSET_ARG_DOES_NOT_MATCH_THE_PENDING_RESULT_FRAGMENT_OFFSET_ARG_A1B13DBC,
+                requestOffset,
+                nextOffset));
+      }
+      int fragmentSize = Math.min(remainingPayloadSize, pendingBlock.limit() - nextOffset);
+      res.add(slice(pendingBlock, nextOffset, fragmentSize));
+      if (nextOffset + fragmentSize < pendingBlock.limit()) {
+        pendingFragment.reset(pendingBlock, nextOffset + fragmentSize, pendingRowCount);
+        // A block held whole starts its fragment in this response, and the client has no
+        // reassembly buffer for it yet, so it needs the total length; when a fragment is
+        // continued, the client already holds the total length of the response that started it.
+        return ResultChunk.fragment(
+            res, nextOffset + fragmentSize, nextOffset == 0 ? pendingBlock.limit() : -1, false);
+      }
+      // The tail completes the fragmented block, but it usually leaves room in this response.
+      // The rows of the completed block count against fetchSize, then the response continues with
+      // new blocks instead of ending here, so an ordinary block that got fragmented does not cost
+      // an extra round trip.
+      rowCount = pendingRowCount;
+      pendingFragment.clear();
+      remainingPayloadSize -= fragmentSize;
+      memorySize += fragmentSize;
+    } else if (requestOffset != 0) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeQueryMessages
+                  .EXCEPTION_REQUEST_OFFSET_ARG_IS_INVALID_BECAUSE_NO_RESULT_FRAGMENT_IS_PENDING_C403454F,
+              requestOffset));
+    }
+
+    while (rowCount < fetchSize && memorySize < MAX_RETURN_SIZE && remainingPayloadSize > 0) {
+      // A continuation already carries the tail the client waits for; blocking here on a block
+      // that is still being produced would delay that response, so end it and let the following
+      // request wait for the block instead.
+      if (continuation && !queryExecution.isResultAvailable()) {
+        break;
+      }
+      Optional<ByteBuffer> optionalByteBuffer = queryExecution.getByteBufferBatchResult();
+      if (!optionalByteBuffer.isPresent()) {
+        break;
+      }
+      // make the offsets block-relative regardless of where the buffer comes from
+      ByteBuffer byteBuffer = optionalByteBuffer.get().slice();
+      int positionCount = readPositionCount(byteBuffer);
+      if (positionCount == 0) {
+        pendingFragment.clear();
+        continue;
+      }
+      int blockSize = byteBuffer.remaining();
+      rowCount += positionCount;
+      if (blockSize <= remainingPayloadSize) {
+        res.add(byteBuffer);
+        remainingPayloadSize -= blockSize;
+        memorySize += blockSize;
+        pendingFragment.clear();
+      } else if (continuation) {
+        // The block does not fit into what is left of this response. Keep it whole for the next
+        // response instead of fragmenting it: fragmenting it here would leave the next response
+        // the same leftover space, and so fragment every following block again. A block larger
+        // than a whole payload is fragmented by the next response as usual.
+        pendingFragment.reset(byteBuffer, 0, positionCount);
+        return ResultChunk.complete(res, false);
+      } else {
+        res.add(slice(byteBuffer, 0, remainingPayloadSize));
+        pendingFragment.reset(byteBuffer, remainingPayloadSize, positionCount);
+        return ResultChunk.fragment(res, remainingPayloadSize, blockSize, false);
+      }
+    }
+    return ResultChunk.complete(res, !queryExecution.hasNextResult());
+  }
+
+  private static int readPositionCount(ByteBuffer byteBuffer) {
+    byteBuffer.mark();
+    int valueColumnCount = byteBuffer.getInt();
+    for (int i = 0; i < valueColumnCount; i++) {
+      byteBuffer.get();
+    }
+    int positionCount = byteBuffer.getInt();
+    byteBuffer.reset();
+    return positionCount;
+  }
+
+  private static ByteBuffer slice(ByteBuffer buffer, int offset, int length) {
+    ByteBuffer duplicate = buffer.duplicate();
+    duplicate.position(offset);
+    duplicate.limit(offset + length);
+    return duplicate.slice();
+  }
+
+  /** The bounded-payload result of one query result RPC response. */
+  public static class ResultChunk {
+
+    private final List<ByteBuffer> queryResult;
+    private final int nextOffset;
+    private final int totalLength;
+    private final boolean finished;
+
+    private ResultChunk(
+        List<ByteBuffer> queryResult, int nextOffset, int totalLength, boolean finished) {
+      this.queryResult = queryResult;
+      this.nextOffset = nextOffset;
+      this.totalLength = totalLength;
+      this.finished = finished;
+    }
+
+    /** Creates a chunk whose last element is a fragment starting at {@code nextOffset}. */
+    public static ResultChunk fragment(
+        List<ByteBuffer> queryResult, int nextOffset, int totalLength, boolean finished) {
+      return new ResultChunk(queryResult, nextOffset, totalLength, finished);
+    }
+
+    public static ResultChunk complete(List<ByteBuffer> queryResult, boolean finished) {
+      return new ResultChunk(queryResult, -1, -1, finished);
+    }
+
+    public List<ByteBuffer> getQueryResult() {
+      return queryResult;
+    }
+
+    public boolean hasNextOffset() {
+      return nextOffset >= 0;
+    }
+
+    public int getNextOffset() {
+      return nextOffset;
+    }
+
+    public boolean hasTotalLength() {
+      return totalLength >= 0;
+    }
+
+    public int getTotalLength() {
+      return totalLength;
+    }
+
+    public boolean isFinished() {
+      return finished;
+    }
   }
 
   public static long[] readTimesFromBuffer(ByteBuffer buffer, int size) {

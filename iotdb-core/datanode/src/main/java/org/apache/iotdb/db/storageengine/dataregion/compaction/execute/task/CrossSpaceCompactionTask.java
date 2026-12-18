@@ -38,7 +38,6 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
-import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.generator.TsFileNameGenerator;
 import org.apache.iotdb.db.storageengine.dataregion.utils.tableDiskUsageIndex.TableDiskUsageIndex;
 
@@ -75,9 +74,9 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
       List<TsFileResource> selectedUnsequenceFiles,
       ICrossCompactionPerformer performer,
       long memoryCost,
-      long serialId) {
+      CompactionTaskSerialID serialId) {
     super(
-        tsFileManager.getStorageGroupName(),
+        tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
         timePartition,
         tsFileManager,
@@ -91,7 +90,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
       selectedUnseqFileSize += resource.getTsFileSize();
     }
     this.emptyTargetTsFileResourceList = new ArrayList<>();
-    this.performer = performer;
+    taskContext.performer = performer;
     this.hashCode = this.toString().hashCode();
     this.memoryCost = memoryCost;
     createSummary();
@@ -99,7 +98,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
 
   public CrossSpaceCompactionTask(
       String databaseName, String dataRegionId, TsFileManager tsFileManager, File logFile) {
-    super(databaseName, dataRegionId, 0L, tsFileManager, 0L);
+    super(databaseName, dataRegionId, 0L, tsFileManager, CompactionTaskSerialID.ZERO);
     this.logFile = logFile;
     this.needRecoverTaskInfoFromLogFile = true;
   }
@@ -136,13 +135,13 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
   public boolean doCompaction() {
     recoverMemoryStatus = true;
     boolean isSuccess = true;
-    if (!tsFileManager.isAllowCompaction()) {
+    if (!taskContext.tsFileManager.isAllowCompaction()) {
       return true;
     }
     if (!IoTDBDescriptor.getInstance().getConfig().isEnableCrossSpaceCompaction()) {
       return true;
     }
-    if (compactionConfigVersion
+    if (taskContext.compactionConfigVersion
         < CompactionTaskManager.getInstance().getCurrentCompactionConfigVersion()) {
       return true;
     }
@@ -151,15 +150,15 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_CROSS_SPACE_COMPACTION_FILE_LIST_IS_EMPTY_END_B8044743,
-          storageGroupName,
-          dataRegionId);
+          taskContext.databaseName,
+          taskContext.dataRegionId);
       return true;
     }
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_CROSSSPACECOMPACTION_TASK_STARTS_WITH_SEQ_FILES_8CDCBE0F,
-        storageGroupName,
-        dataRegionId,
+        taskContext.databaseName,
+        taskContext.dataRegionId,
         selectedSequenceFiles.size(),
         selectedUnsequenceFiles.size(),
         selectedSequenceFiles,
@@ -188,17 +187,17 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
         CompactionUtils.prepareCompactionModFiles(
             targetTsfileResourceList, selectedSequenceFiles, selectedUnsequenceFiles);
 
-        performer.setSourceFiles(selectedSequenceFiles, selectedUnsequenceFiles);
-        performer.setTargetFiles(targetTsfileResourceList);
-        performer.setSummary(summary);
-        performer.perform();
+        taskContext.performer.setSourceFiles(selectedSequenceFiles, selectedUnsequenceFiles);
+        taskContext.performer.setTargetFiles(targetTsfileResourceList);
+        taskContext.performer.setSummary(taskContext.summary);
+        taskContext.performer.perform();
 
         CompactionUtils.updateProgressIndexAndMark(
             targetTsfileResourceList, selectedSequenceFiles, selectedUnsequenceFiles);
         CompactionUtils.moveTargetFile(
             targetTsfileResourceList,
             CompactionTaskType.CROSS,
-            storageGroupName + "-" + dataRegionId);
+            taskContext.databaseName + "-" + taskContext.dataRegionId);
         CompactionUtils.combineModsInCrossCompaction(
             selectedSequenceFiles, selectedUnsequenceFiles, targetTsfileResourceList);
 
@@ -206,11 +205,11 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
             selectedSequenceFiles, selectedUnsequenceFiles, targetTsfileResourceList);
 
         // update tsfile resource in memory
-        tsFileManager.replace(
+        taskContext.tsFileManager.replace(
             selectedSequenceFiles,
             selectedUnsequenceFiles,
             targetTsfileResourceList,
-            timePartition);
+            taskContext.timePartition);
 
         // find empty target files and add log
         for (TsFileResource targetResource : targetTsfileResourceList) {
@@ -238,20 +237,20 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
 
         updateTableSizeCache();
 
-        CompactionMetrics.getInstance().recordSummaryInfo(summary);
+        CompactionMetrics.getInstance().recordSummaryInfo(taskContext.summary);
 
         double costTime = (System.currentTimeMillis() - startTime) / 1000.0d;
 
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_CROSSSPACECOMPACTION_TASK_FINISHES_SUCCESSFULLY_D7F1B1FD,
-            storageGroupName,
-            dataRegionId,
+            taskContext.databaseName,
+            taskContext.dataRegionId,
             String.format("%.2f", costTime),
             String.format(
                 "%.2f",
                 (selectedSeqFileSize + selectedUnseqFileSize) / 1024.0d / 1024.0d / costTime),
-            summary);
+            taskContext.summary);
       }
     } catch (Exception e) {
       isSuccess = false;
@@ -268,23 +267,23 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
       }
       for (TsFileResource resource : targetTsfileResourceList) {
         // may failed to set status if the status of current resource is DELETED
-        resource.setStatus(TsFileResourceStatus.NORMAL);
+        resource.toNormalStatus();
       }
     }
     return isSuccess;
   }
 
   protected void updateTableSizeCache() {
-    if (!PathUtils.isTableModelDatabase(this.storageGroupName)) {
+    if (!PathUtils.isTableModelDatabase(this.taskContext.databaseName)) {
       return;
     }
     for (TsFileResource resource : targetTsfileResourceList) {
       if (!resource.isDeleted()) {
         TableDiskUsageIndex.getInstance()
             .write(
-                storageGroupName,
+                taskContext.databaseName,
                 resource.getTsFileID(),
-                summary.getTableSizeMapOfTargetResource(resource.getTsFileID()));
+                taskContext.summary.getTableSizeMapOfTargetResource(resource.getTsFileID()));
       }
     }
   }
@@ -348,7 +347,7 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
                   targetFile));
         }
         if (recoverMemoryStatus) {
-          target.setStatus(TsFileResourceStatus.NORMAL);
+          target.toNormalStatus();
         }
       }
     }
@@ -370,7 +369,10 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
     CrossSpaceCompactionTask otherCrossCompactionTask = (CrossSpaceCompactionTask) otherTask;
     return this.selectedSequenceFiles.equals(otherCrossCompactionTask.selectedSequenceFiles)
         && this.selectedUnsequenceFiles.equals(otherCrossCompactionTask.selectedUnsequenceFiles)
-        && this.performer.getClass().isInstance(otherCrossCompactionTask.performer);
+        && taskContext
+            .performer
+            .getClass()
+            .isInstance(otherCrossCompactionTask.taskContext.performer);
   }
 
   private void releaseAllLocks() {
@@ -398,11 +400,11 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   public String toString() {
-    return storageGroupName
+    return taskContext.databaseName
         + "-"
-        + dataRegionId
+        + taskContext.dataRegionId
         + "-"
-        + timePartition
+        + taskContext.timePartition
         + " task seq files are "
         + selectedSequenceFiles.toString()
         + " , unseq files are "
@@ -442,10 +444,10 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   protected void createSummary() {
-    if (performer instanceof FastCompactionPerformer) {
-      this.summary = new FastCompactionTaskSummary();
+    if (taskContext.performer instanceof FastCompactionPerformer) {
+      taskContext.summary = new FastCompactionTaskSummary();
     } else {
-      this.summary = new CompactionTaskSummary();
+      taskContext.summary = new CompactionTaskSummary();
     }
   }
 
@@ -456,12 +458,13 @@ public class CrossSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   public long getCompactionConfigVersion() {
-    return this.compactionConfigVersion;
+    return taskContext.compactionConfigVersion;
   }
 
   @Override
   public void setCompactionConfigVersion(long compactionConfigVersion) {
-    this.compactionConfigVersion = Math.min(this.compactionConfigVersion, compactionConfigVersion);
+    taskContext.compactionConfigVersion =
+        Math.min(taskContext.compactionConfigVersion, compactionConfigVersion);
   }
 
   @Override

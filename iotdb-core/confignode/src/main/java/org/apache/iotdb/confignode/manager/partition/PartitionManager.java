@@ -437,9 +437,9 @@ public class PartitionManager {
       Map<String, Set<TSeriesPartitionSlot>> unassignedDataSeriesPartitionSlotsMap =
           new HashMap<>();
       unassignedDataPartitionSlotsMap.forEach(
-          (storageGroup, unassignedDataPartitionSlots) ->
+          (database, unassignedDataPartitionSlots) ->
               unassignedDataSeriesPartitionSlotsMap.put(
-                  storageGroup,
+                  database,
                   unassignedDataPartitionSlots.entrySet().stream()
                       .filter(entry -> !entry.getValue().getTimePartitionSlots().isEmpty())
                       .map(Map.Entry::getKey)
@@ -863,6 +863,17 @@ public class PartitionManager {
     return partitionInfo.getAllReplicaSets(type).stream()
         .collect(
             Collectors.toMap(TRegionReplicaSet::getRegionId, regionReplicaSet -> regionReplicaSet));
+  }
+
+  /**
+   * Only leader use this interface.
+   *
+   * @param type The specified TConsensusGroupType
+   * @return Sum of N * (N - 1) over the Regions of the specified type, without copying any replica
+   *     set, so it is cheap enough to call on every pipe meta sync round
+   */
+  public long getReplicaPairCount(TConsensusGroupType type) {
+    return partitionInfo.getReplicaPairCount(type);
   }
 
   /**
@@ -1504,7 +1515,7 @@ public class PartitionManager {
                                 schemaRegionCreateTask.getRegionId().getId(),
                                 new TCreateSchemaRegionReq(
                                     schemaRegionCreateTask.getRegionReplicaSet(),
-                                    schemaRegionCreateTask.getStorageGroup()));
+                                    schemaRegionCreateTask.getDatabase()));
                             createSchemaRegionHandler.putNodeLocation(
                                 schemaRegionCreateTask.getRegionId().getId(),
                                 schemaRegionCreateTask.getTargetDataNode());
@@ -1540,7 +1551,7 @@ public class PartitionManager {
                                 dataRegionCreateTask.getRegionId().getId(),
                                 new TCreateDataRegionReq(
                                     dataRegionCreateTask.getRegionReplicaSet(),
-                                    dataRegionCreateTask.getStorageGroup()));
+                                    dataRegionCreateTask.getDatabase()));
                             createDataRegionHandler.putNodeLocation(
                                 dataRegionCreateTask.getRegionId().getId(),
                                 dataRegionCreateTask.getTargetDataNode());
