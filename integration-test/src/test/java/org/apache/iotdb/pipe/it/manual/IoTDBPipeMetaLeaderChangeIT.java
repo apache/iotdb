@@ -313,13 +313,8 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeDualManualIT {
               });
 
       final ShutdownProgressSnapshot snapshot = snapshotReference.get();
-      final ProgressIndex coordinatorProgressBeforeShutdown =
-          getCoordinatorPipeMeta(SHUTDOWN_PROGRESS_PIPE_NAME)
-              .getRuntimeMeta()
-              .getConsensusGroupId2TaskMetaMap()
-              .get(snapshot.dataRegionId)
-              .getProgressIndex();
-      Assert.assertFalse(coordinatorProgressBeforeShutdown.isEqualOrAfter(snapshot.progressIndex));
+      Assert.assertFalse(
+          getCoordinatorProgress(snapshot.dataRegionId).isEqualOrAfter(snapshot.progressIndex));
 
       final int stoppedDataNodeIndex =
           senderEnv.getDataNodeWrapperList().indexOf(snapshot.dataNodeWrapper);
@@ -338,16 +333,30 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeDualManualIT {
       senderEnv.shutdownDataNode(stoppedDataNodeIndex);
       Assert.assertFalse(senderEnv.getDataNodeWrapper(stoppedDataNodeIndex).isAlive());
 
-      final ProgressIndex coordinatorProgressAfterShutdown =
-          getCoordinatorPipeMeta(SHUTDOWN_PROGRESS_PIPE_NAME)
-              .getRuntimeMeta()
-              .getConsensusGroupId2TaskMetaMap()
-              .get(snapshot.dataRegionId)
-              .getProgressIndex();
-      Assert.assertTrue(coordinatorProgressAfterShutdown.isEqualOrAfter(snapshot.progressIndex));
+      Assert.assertTrue(
+          getCoordinatorProgress(snapshot.dataRegionId).isEqualOrAfter(snapshot.progressIndex));
+
+      // The heartbeat parser updates the leader's in-memory progress before the consensus write.
+      // Keep the reporting DataNode offline so the new leader cannot collect its progress again.
+      final int stoppedConfigNodeIndex = senderEnv.getLeaderConfigNodeIndex();
+      senderEnv.shutdownConfigNode(stoppedConfigNodeIndex);
+      Assert.assertFalse(senderEnv.getConfigNodeWrapper(stoppedConfigNodeIndex).isAlive());
+      Assert.assertNotEquals(stoppedConfigNodeIndex, senderEnv.getLeaderConfigNodeIndex());
+      Assert.assertTrue(
+          "The new ConfigNode leader lost the shutdown progress for region "
+              + snapshot.dataRegionId,
+          getCoordinatorProgress(snapshot.dataRegionId).isEqualOrAfter(snapshot.progressIndex));
     } finally {
       dataNodeClientManager.close();
     }
+  }
+
+  private ProgressIndex getCoordinatorProgress(final int dataRegionId) throws Exception {
+    return getCoordinatorPipeMeta(SHUTDOWN_PROGRESS_PIPE_NAME)
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .get(dataRegionId)
+        .getProgressIndex();
   }
 
   private ShutdownProgressSnapshot findUnpersistedProgress(
