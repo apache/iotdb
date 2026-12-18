@@ -103,7 +103,7 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
               @Override
               public ByteBuffer readChunk(final long position, final int dataSize)
                   throws IOException {
-                bodyOffsets.add(position);
+                bodyOffsets.add(position >= 0 ? position : this.position());
                 return super.readChunk(position, dataSize);
               }
             };

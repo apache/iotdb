@@ -36,16 +36,20 @@ import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.tsfile.common.constant.TsFileConstant;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
+import org.apache.tsfile.file.metadata.AlignedChunkMetadata;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.MetadataIndexNode;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.TsFileMetadata;
+import org.apache.tsfile.file.metadata.statistics.LongStatistics;
 import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
@@ -90,6 +94,9 @@ public class TsFileInsertionEventTableParserTabletIterator
   private final IMetadataQuerier metadataQuerier;
   private final TsFileMetadata fileMetadata;
   private final List<Map.Entry<String, TableSchema>> filteredTableSchemaList;
+  private final Map<String, TableSchema> tableSchemas = new HashMap<>();
+  private List<ChunkStat> chunkStats;
+  private boolean chunkStatsBuilt;
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
 
   // For memory control
@@ -120,13 +127,15 @@ public class TsFileInsertionEventTableParserTabletIterator
   private final long metadataBaseline;
   private final Map<String, ModsOperationUtil.ModsInfo> deviceFieldMods = new HashMap<>();
 
-  // All selected chunk groups in physical file order, so the parser reads chunks in the same order
-  // as the TsFile layout even when a file contains multiple tables or devices.
-  private List<ChunkGroupTask> chunkGroupTasks;
-  private boolean chunkGroupTasksBuilt;
-  private int nextChunkGroupTaskIndex;
-
+  // The chunk group currently being parsed. It is scanned from the data region in physical file
+  // order, so the parser never keeps more than one group of metadata in memory.
   private AbstractAlignedChunkMetadata currentChunkMetadata;
+  // Headers and bodies of the one chunk group being scanned. The body cache lets the existing
+  // subset/tablet machinery consume the group without a second data-region read.
+  private final Map<Long, ChunkHeader> currentGroupHeaders = new HashMap<>();
+  private final Map<Long, Chunk> currentGroupChunks = new HashMap<>();
+  private boolean fileFinished;
+  private boolean streamingStartInitialized;
   private Binary[] encodedDeviceTags;
   private Chunk timeChunk;
   private long timeChunkSize;
@@ -134,12 +143,8 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private record Field(int logicalIndex, IChunkMetadata metadata) {}
 
-  private record ChunkGroupTask(
-      String tableName,
-      TableSchema tableSchema,
-      IDeviceID deviceID,
-      AbstractAlignedChunkMetadata group,
-      ModsOperationUtil.ModsInfo timeModsInfo) {}
+  /** Compact value-chunk statistics used only to prune fields for a bounded time range. */
+  private record ChunkStat(long offset, long startTime, long endTime, int count) {}
 
   private List<Field> fields;
 
@@ -241,6 +246,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     for (final Map.Entry<String, TableSchema> entry : fileMetadata.getTableSchemaMap().entrySet()) {
       if (predicate.test(entry)) {
         filteredTableSchemaList.add(entry);
+        tableSchemas.put(entry.getKey(), entry.getValue());
       }
     }
 
@@ -328,65 +334,274 @@ public class TsFileInsertionEventTableParserTabletIterator
   }
 
   private boolean advanceChunkGroup() throws IOException {
-    if (!chunkGroupTasksBuilt) {
-      buildChunkGroupTasks();
+    while (!fileFinished) {
+      final AbstractAlignedChunkMetadata group = readNextGroupHeaders();
+      if (group == null) {
+        return false;
+      }
+      currentChunkMetadata = group;
+      return true;
     }
-    if (nextChunkGroupTaskIndex >= chunkGroupTasks.size()) {
-      releaseDevice();
-      return false;
-    }
-    final ChunkGroupTask task = chunkGroupTasks.get(nextChunkGroupTaskIndex++);
-    prepareTable(task.tableName(), task.tableSchema());
-    prepareDevice(task.deviceID(), task.timeModsInfo());
-    currentChunkMetadata = task.group();
-    return true;
+    return false;
   }
 
-  private void buildChunkGroupTasks() throws IOException {
-    if (chunkGroupTasksBuilt) {
+  /**
+   * Builds a compact offset-to-statistics index used by the bounded-time-range field pruning. A
+   * full-range parse skips this metadata scan entirely.
+   */
+  private void ensureChunkStatsBuilt() throws IOException {
+    if (chunkStatsBuilt) {
       return;
     }
-    final List<ChunkGroupTask> tasks = new ArrayList<>();
-    long metadataBytes = 0L;
+    if (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE) {
+      chunkStats = Collections.emptyList();
+      chunkStatsBuilt = true;
+      return;
+    }
+    final List<ChunkStat> stats = new ArrayList<>();
     for (final Map.Entry<String, TableSchema> entry : filteredTableSchemaList) {
-      final String taskTableName = entry.getKey();
-      final TableSchema taskTableSchema = entry.getValue();
-      final MetadataIndexNode tableRoot = fileMetadata.getTableMetadataIndexNode(taskTableName);
-      final Iterator<Pair<IDeviceID, MetadataIndexNode>> deviceIterator =
+      final String table = entry.getKey();
+      final MetadataIndexNode tableRoot = fileMetadata.getTableMetadataIndexNode(table);
+      final Iterator<Pair<IDeviceID, MetadataIndexNode>> devices =
           metadataQuerier.deviceIterator(tableRoot, null);
-      while (deviceIterator.hasNext()) {
-        final IDeviceID taskDeviceID = deviceIterator.next().getLeft();
-        final ModsOperationUtil.ModsInfo taskTimeMods =
-            ModsOperationUtil.initializeTimeMods(taskDeviceID, modifications, true);
+      while (devices.hasNext()) {
+        final IDeviceID device = devices.next().getLeft();
         for (final AbstractAlignedChunkMetadata group :
-            metadataReader.getAlignedChunkMetadata(taskDeviceID, false)) {
+            metadataReader.getAlignedChunkMetadata(device, false)) {
           if (group == null) {
-            throw new PipeException(
-                DataNodePipeMessages.TABLE_MODEL_TSFILE_PARSING_DOES_NOT_SUPPORT);
-          }
-          if (group.getEndTime() < startTime
-              || group.getStartTime() > endTime
-              || (hasMods
-                  && coversRequestedRange(
-                      taskTimeMods, group.getStartTime(), group.getEndTime()))) {
             continue;
           }
-          tasks.add(
-              new ChunkGroupTask(
-                  taskTableName, taskTableSchema, taskDeviceID, group, taskTimeMods));
-          metadataBytes += PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(group);
+          for (final IChunkMetadata value : group.getValueChunkMetadataList()) {
+            if (value != null && value.getStatistics() != null) {
+              final Statistics<?> statistics = value.getStatistics();
+              stats.add(
+                  new ChunkStat(
+                      value.getOffsetOfChunkHeader(),
+                      statistics.getStartTime(),
+                      statistics.getEndTime(),
+                      statistics.getCount()));
+            }
+          }
         }
         metadataReader.clearCachedDeviceMetadata();
       }
     }
-    tasks.sort(
-        Comparator.comparingLong(
-            task -> task.group().getTimeChunkMetadata().getOffsetOfChunkHeader()));
-    if (allocatedMemoryBlockForChunkMeta.getMemoryUsageInBytes() < metadataBytes) {
-      allocatedMemoryBlockForChunkMeta.forceResize(metadataBytes);
+    stats.sort(Comparator.comparingLong(ChunkStat::offset));
+    chunkStats = stats;
+    chunkStatsBuilt = true;
+  }
+
+  /**
+   * Scans the next selected chunk group in physical file order. The table name is taken from the
+   * chunk group header's device ID and matched against the TableSchema map; the group's chunk
+   * headers and bodies are read once and cached, then consumed by the existing subset/tablet
+   * machinery. Only one group is retained at a time.
+   */
+  private AbstractAlignedChunkMetadata readNextGroupHeaders() throws IOException {
+    ensureChunkStatsBuilt();
+    if (!streamingStartInitialized) {
+      streamingStartInitialized = true;
+      reader.position(reader.getDataStartOffset());
     }
-    chunkGroupTasks = tasks;
-    chunkGroupTasksBuilt = true;
+    while (!fileFinished) {
+      final long markerOffset = reader.position();
+      final byte marker = reader.readMarker();
+      if (marker == MetaMarker.SEPARATOR) {
+        fileFinished = true;
+        return null;
+      }
+      if (marker == MetaMarker.OPERATION_INDEX_RANGE) {
+        reader.readPlanIndex();
+        continue;
+      }
+      if (marker != MetaMarker.CHUNK_GROUP_HEADER) {
+        // The data region starts with chunk-group headers. Skip an unexpected chunk marker safely.
+        if (isChunkHeaderMarker(marker)) {
+          final ChunkHeader header = reader.readChunkHeader(marker);
+          reader.position(reader.position() + header.getDataSize());
+          continue;
+        }
+        MetaMarker.handleUnexpectedMarker(marker);
+        continue;
+      }
+
+      final IDeviceID groupDeviceID = reader.readChunkGroupHeader().getDeviceID();
+      final String groupTableName = tableName(groupDeviceID);
+      final TableSchema groupTableSchema = tableSchemas.get(groupTableName);
+      if (groupTableSchema == null) {
+        skipCurrentGroupChunks();
+        continue;
+      }
+      prepareTable(groupTableName, groupTableSchema);
+      prepareDevice(
+          groupDeviceID, ModsOperationUtil.initializeTimeMods(groupDeviceID, modifications, true));
+
+      currentGroupHeaders.clear();
+      ChunkMetadata timeMetadata = null;
+      final List<IChunkMetadata> valueMetadataList = new ArrayList<>();
+      boolean groupEnded = false;
+      while (!groupEnded) {
+        final long chunkHeaderOffset = reader.position();
+        final byte chunkMarker = reader.readMarker();
+        if (chunkMarker == MetaMarker.CHUNK_GROUP_HEADER) {
+          // Replay the next group header for the next call.
+          reader.position(chunkHeaderOffset);
+          groupEnded = true;
+          continue;
+        }
+        if (chunkMarker == MetaMarker.SEPARATOR) {
+          reader.position(chunkHeaderOffset);
+          fileFinished = true;
+          groupEnded = true;
+          continue;
+        }
+        if (chunkMarker == MetaMarker.OPERATION_INDEX_RANGE) {
+          reader.readPlanIndex();
+          continue;
+        }
+        if (!isChunkHeaderMarker(chunkMarker)) {
+          MetaMarker.handleUnexpectedMarker(chunkMarker);
+          continue;
+        }
+        final ChunkHeader header = reader.readChunkHeader(chunkMarker);
+        currentGroupHeaders.put(chunkHeaderOffset, header);
+        final Chunk chunk =
+            new Chunk(header, reader.readChunk(-1, header.getDataSize()), reader.getEncryptParam());
+        currentGroupChunks.put(chunkHeaderOffset, chunk);
+        if (isTimeChunkMarker(chunkMarker, header)) {
+          if (timeMetadata == null) {
+            timeMetadata = syntheticChunkMetadata(chunkHeaderOffset, header, true);
+          }
+        } else {
+          final ChunkMetadata valueMetadata =
+              syntheticChunkMetadata(chunkHeaderOffset, header, false);
+          if (valueMetadata != null && header.getDataSize() > 0) {
+            valueMetadataList.add(valueMetadata);
+          }
+        }
+      }
+
+      if (timeMetadata == null) {
+        currentGroupHeaders.clear();
+        for (final Chunk chunk : currentGroupChunks.values()) {
+          chunk.close();
+        }
+        currentGroupChunks.clear();
+        continue;
+      }
+      final AlignedChunkMetadata group = new AlignedChunkMetadata(timeMetadata, valueMetadataList);
+      final long metadataBytes = PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(group);
+      try {
+        if (allocatedMemoryBlockForChunkMeta.getMemoryUsageInBytes() < metadataBytes) {
+          allocatedMemoryBlockForChunkMeta.forceResize(metadataBytes);
+        }
+      } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
+        currentGroupHeaders.clear();
+        fileFinished = false;
+        reader.position(markerOffset);
+        throw e;
+      }
+      return group;
+    }
+    return null;
+  }
+
+  private void skipCurrentGroupChunks() throws IOException {
+    while (true) {
+      final long markerOffset = reader.position();
+      final byte marker = reader.readMarker();
+      if (marker == MetaMarker.CHUNK_GROUP_HEADER) {
+        reader.position(markerOffset);
+        return;
+      }
+      if (marker == MetaMarker.SEPARATOR) {
+        reader.position(markerOffset);
+        fileFinished = true;
+        return;
+      }
+      if (marker == MetaMarker.OPERATION_INDEX_RANGE) {
+        reader.readPlanIndex();
+        continue;
+      }
+      if (isChunkHeaderMarker(marker)) {
+        final ChunkHeader header = reader.readChunkHeader(marker);
+        reader.position(reader.position() + header.getDataSize());
+        continue;
+      }
+      MetaMarker.handleUnexpectedMarker(marker);
+    }
+  }
+
+  private ChunkMetadata syntheticChunkMetadata(
+      final long offset, final ChunkHeader header, final boolean time) {
+    if (time) {
+      final LongStatistics statistics = new LongStatistics();
+      statistics.setCount(1);
+      statistics.setStartTime(Long.MIN_VALUE);
+      statistics.setEndTime(Long.MAX_VALUE);
+      statistics.initializeStats(Long.MIN_VALUE, Long.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE, 0);
+      return new ChunkMetadata(
+          header.getMeasurementID(),
+          header.getDataType(),
+          header.getEncodingType(),
+          header.getCompressionType(),
+          offset,
+          statistics);
+    }
+    final Statistics<?> cachedStats = findChunkStats(offset, header.getDataType());
+    return new ChunkMetadata(
+        header.getMeasurementID(),
+        header.getDataType(),
+        header.getEncodingType(),
+        header.getCompressionType(),
+        offset,
+        cachedStats);
+  }
+
+  private Statistics<?> findChunkStats(final long offset, final TSDataType dataType) {
+    if (chunkStats == null || chunkStats.isEmpty()) {
+      return null;
+    }
+    int low = 0;
+    int high = chunkStats.size();
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (chunkStats.get(middle).offset() < offset) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (low >= chunkStats.size() || chunkStats.get(low).offset() != offset) {
+      return null;
+    }
+    final ChunkStat stat = chunkStats.get(low);
+    final Statistics<?> statistics = Statistics.getStatsByType(dataType);
+    statistics.setCount(stat.count());
+    statistics.setStartTime(stat.startTime());
+    statistics.setEndTime(stat.endTime());
+    return statistics;
+  }
+
+  private static boolean isChunkHeaderMarker(final byte marker) {
+    return marker == MetaMarker.CHUNK_HEADER
+        || marker == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER
+        || marker == MetaMarker.TIME_CHUNK_HEADER
+        || marker == MetaMarker.ONLY_ONE_PAGE_TIME_CHUNK_HEADER
+        || marker == MetaMarker.VALUE_CHUNK_HEADER
+        || marker == MetaMarker.ONLY_ONE_PAGE_VALUE_CHUNK_HEADER;
+  }
+
+  private static boolean isTimeChunkMarker(final byte marker, final ChunkHeader header) {
+    return marker == MetaMarker.TIME_CHUNK_HEADER
+        || marker == MetaMarker.ONLY_ONE_PAGE_TIME_CHUNK_HEADER
+        || ((header.getChunkType() & TsFileConstant.TIME_COLUMN_MASK)
+            == TsFileConstant.TIME_COLUMN_MASK);
+  }
+
+  private static String tableName(final IDeviceID deviceID) {
+    final Object[] segments = deviceID.getSegments();
+    return segments.length == 0 ? null : String.valueOf(segments[0]);
   }
 
   private void prepareTable(final String nextTableName, final TableSchema tableSchema) {
@@ -463,6 +678,11 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private void releaseChunkGroup() {
     closePendingSubsetBoundaryChunk();
+    currentGroupHeaders.clear();
+    for (final Chunk chunk : currentGroupChunks.values()) {
+      chunk.close();
+    }
+    currentGroupChunks.clear();
     fields = null;
     offset = 0;
     if (timeChunk != null) {
@@ -686,8 +906,24 @@ public class TsFileInsertionEventTableParserTabletIterator
    * second time; keeping the header on the data reader also lets the data reader's buffer hold the
    * adjacent chunk body for the following read.
    */
+  private ChunkHeader readCachedChunkHeader(final ChunkMetadata metadata) throws IOException {
+    final ChunkHeader cached = currentGroupHeaders.get(metadata.getOffsetOfChunkHeader());
+    return cached != null ? cached : reader.readChunkHeader(metadata.getOffsetOfChunkHeader());
+  }
+
   private Chunk readChunkBody(final ChunkMetadata metadata, final ChunkHeader header)
       throws IOException {
+    final Chunk cached = currentGroupChunks.get(metadata.getOffsetOfChunkHeader());
+    if (cached != null) {
+      final java.nio.ByteBuffer body = cached.getData().duplicate();
+      body.rewind();
+      return new Chunk(
+          header,
+          body,
+          cached.getDeleteIntervalList(),
+          cached.getChunkStatistic(),
+          reader.getEncryptParam());
+    }
     return new Chunk(
         header,
         reader.readChunk(
@@ -700,7 +936,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (Objects.isNull(timeChunk)) {
       final ChunkMetadata timeMetadata =
           (ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata();
-      final ChunkHeader timeHeader = reader.readChunkHeader(timeMetadata.getOffsetOfChunkHeader());
+      final ChunkHeader timeHeader = readCachedChunkHeader(timeMetadata);
       final long timeReservation = chunkBaseline + timeHeader.getDataSize();
       if (allocatedMemoryBlockForChunk.getMemoryUsageInBytes() < timeReservation) {
         allocatedMemoryBlockForChunk.forceResize(timeReservation);
@@ -762,8 +998,7 @@ public class TsFileInsertionEventTableParserTabletIterator
         } else {
           closePendingSubsetBoundaryChunk();
           final ChunkMetadata chunkMetadata = (ChunkMetadata) metadata;
-          final ChunkHeader valueHeader =
-              reader.readChunkHeader(chunkMetadata.getOffsetOfChunkHeader());
+          final ChunkHeader valueHeader = readCachedChunkHeader(chunkMetadata);
           final long requiredBytes = size + valueHeader.getDataSize();
           final boolean reserved = reserveChunkMemory(requiredBytes, hasSelectedNonNullChunk);
           if (!reserved) {
@@ -1006,7 +1241,6 @@ public class TsFileInsertionEventTableParserTabletIterator
         releaseChunkGroup();
       } finally {
         releaseDevice();
-        chunkGroupTasks = null;
       }
     }
   }
