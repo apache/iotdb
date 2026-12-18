@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.cluster.RegionRoleType;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
@@ -359,7 +360,9 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
           receiverEnv, Collections.singletonList("root.db"));
     }
 
-    executeOnBothEnvs(TestUtils::restartCluster);
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -551,7 +554,9 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
           Collections.singleton("2,"));
     }
 
-    executeOnBothEnvs(TestUtils::restartCluster);
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -916,12 +921,7 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
 
     TestUtils.executeNonQuery(senderEnv, "flush", null);
 
-    try {
-      TestUtils.restartCluster(senderEnv);
-    } catch (final Throwable e) {
-      e.printStackTrace();
-      return;
-    }
+    TestUtils.restartCluster(senderEnv);
 
     TestUtils.assertDataEventuallyOnEnv(
         receiverEnv,

@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.tablemodel.manual.enhanced;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.it.utils.TestUtils;
@@ -29,6 +30,7 @@ import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTableManualEnhanced;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.PipeTestUtils.RetryFlushHandler;
 import org.apache.iotdb.pipe.it.dual.tablemodel.TableModelUtils;
 import org.apache.iotdb.pipe.it.dual.tablemodel.manual.AbstractPipeTableModelSharedClusterIT;
@@ -42,9 +44,9 @@ import org.junit.rules.TestName;
 import org.junit.runner.RunWith;
 
 import java.time.Duration;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -60,6 +62,9 @@ public class IoTDBPipeAutoConflictIT extends AbstractPipeTableModelSharedCluster
 
   @Override
   protected void setupConfig() {
+    for (final BaseEnv env : new BaseEnv[] {senderEnv, receiverEnv}) {
+      env.getConfig().getDataNodeConfig().setMetricReporterType(Collections.singletonList("JMX"));
+    }
 
     senderEnv
         .getConfig()
@@ -206,13 +211,11 @@ public class IoTDBPipeAutoConflictIT extends AbstractPipeTableModelSharedCluster
         logPhaseDuration("assert replicated rows [0, 400) before restart", phaseStartedNanos);
     logRetryFlushMetrics("before restart", preRestartRetryCount[0], preRestartFlushNanos[0]);
 
-    // Both restarts are part of the scenario; overlap them and propagate any recovery failure.
-    CompletableFuture.allOf(
-            CompletableFuture.runAsync(
-                () -> TestUtils.restartCluster(senderEnv, restartProbe("sender"))),
-            CompletableFuture.runAsync(
-                () -> TestUtils.restartCluster(receiverEnv, restartProbe("receiver"))))
-        .join();
+    // Keep the peer available while each sink reconnects.
+    TestUtils.restartCluster(senderEnv, restartProbe("sender"));
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
+    TestUtils.restartCluster(receiverEnv, restartProbe("receiver"));
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1", SqlDialect.TABLE);
     phaseStartedNanos =
         logPhaseDuration("restart both clusters and await readiness", phaseStartedNanos);
 

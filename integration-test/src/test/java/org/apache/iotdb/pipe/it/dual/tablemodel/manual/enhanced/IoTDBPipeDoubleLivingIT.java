@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.tablemodel.manual.enhanced;
 
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TDropPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
@@ -30,6 +31,7 @@ import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTableManualEnhanced;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.PipeTestUtils.RetryFlushHandler;
 import org.apache.iotdb.pipe.it.dual.tablemodel.TableModelUtils;
 import org.apache.iotdb.pipe.it.dual.tablemodel.manual.AbstractPipeTableModelSharedClusterIT;
@@ -45,11 +47,11 @@ import org.junit.runner.RunWith;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import static org.junit.Assert.fail;
@@ -59,6 +61,19 @@ import static org.junit.Assert.fail;
 public class IoTDBPipeDoubleLivingIT extends AbstractPipeTableModelSharedClusterIT {
 
   @Rule public final TestName testName = new TestName();
+
+  @Override
+  protected void setupConfig() {
+    super.setupConfig();
+    senderEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+    receiverEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+  }
 
   private String databaseName() {
     return "double_" + testName.getMethodName().toLowerCase(Locale.ROOT);
@@ -153,11 +168,13 @@ public class IoTDBPipeDoubleLivingIT extends AbstractPipeTableModelSharedCluster
       assertDoubleLivingData(400, handleFailure);
     }
 
-    // Independent restarts can overlap. Propagate a restart failure so recovery is always verified.
-    CompletableFuture.allOf(
-            CompletableFuture.runAsync(() -> TestUtils.restartCluster(senderEnv)),
-            CompletableFuture.runAsync(() -> TestUtils.restartCluster(receiverEnv)))
-        .join();
+    // Each restored sink needs its peer online. Both dialects must resume before the next restart.
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
+    TestUtils.restartCluster(receiverEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p2", SqlDialect.TREE);
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p2", SqlDialect.TABLE);
 
     // The pre-restart handler is closed above. Recovery gets fresh retry Sessions on demand.
     try (final Connection connection = receiverEnv.getConnection();

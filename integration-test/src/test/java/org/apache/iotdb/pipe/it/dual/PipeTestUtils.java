@@ -25,6 +25,8 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
+import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.rpc.thrift.TGetAllPipeInfoResp;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
@@ -161,6 +163,40 @@ public class PipeTestUtils {
   }
 
   /**
+   * Wait until every running DataRegion pipe task has processed a heartbeat after cluster startup.
+   * This confirms that the restored source and processor stages are active before the test writes.
+   */
+  public static void awaitDataPipeTasksStarted(
+      final BaseEnv senderEnv, final String pipeName, final SqlDialect dialect) throws Exception {
+    final PipeStaticMeta[] initialStaticMeta = {null};
+    await()
+        .alias("Started DataRegion tasks of " + dialect + " pipe " + pipeName)
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(500, TimeUnit.MILLISECONDS)
+        .atMost(120, TimeUnit.SECONDS)
+        .untilAsserted(
+            () -> {
+              final PipeTaskSnapshot before = readPipeTaskSnapshot(senderEnv, pipeName, dialect);
+              if (initialStaticMeta[0] == null) {
+                initialStaticMeta[0] = before.staticMeta;
+              }
+              Assert.assertEquals(
+                  "Pipe changed while awaiting task startup",
+                  initialStaticMeta[0],
+                  before.staticMeta);
+              assertPipeTaskHeartbeatsProcessed(before);
+
+              final PipeTaskSnapshot after = readPipeTaskSnapshot(senderEnv, pipeName, dialect);
+              Assert.assertEquals(
+                  "Pipe changed while checking task startup", before.staticMeta, after.staticMeta);
+              Assert.assertEquals(
+                  "DataRegion leaders changed while checking task startup",
+                  before.regionLeaders,
+                  after.regionLeaders);
+            });
+  }
+
+  /**
    * Wait for committed full-flush barriers, then let the caller verify the receiver's exact result.
    * The caller must stop writing and use a running, completion-capable pipe with at least one
    * captured DataRegion. Enable the sender's JMX reporter before cluster startup. This proves data
@@ -169,7 +205,10 @@ public class PipeTestUtils {
    */
   public static void awaitDataPipeCompletion(final BaseEnv senderEnv, final String pipeName)
       throws Exception {
-    final CompletionSnapshot initial = readCompletionSnapshot(senderEnv, pipeName);
+    final PipeTaskSnapshot initial = readPipeTaskSnapshot(senderEnv, pipeName);
+    Assert.assertTrue(
+        "Pipe does not support completion barriers: " + pipeName,
+        initial.staticMeta.supportsCompletionMark());
     // RemainingEventCount can briefly be zero before capture. A full flush publishes an ordered
     // barrier behind all preceding data, and completion_ready requires its successful commit.
     TestUtils.executeNonQuery(senderEnv, "flush", null);
@@ -181,7 +220,7 @@ public class PipeTestUtils {
         .atMost(120, TimeUnit.SECONDS)
         .untilAsserted(
             () -> {
-              final CompletionSnapshot before = readCompletionSnapshot(senderEnv, pipeName);
+              final PipeTaskSnapshot before = readPipeTaskSnapshot(senderEnv, pipeName);
 
               Assert.assertEquals(
                   "Pipe changed while awaiting completion", initial.staticMeta, before.staticMeta);
@@ -195,7 +234,7 @@ public class PipeTestUtils {
                 }
               }
 
-              final CompletionSnapshot after = readCompletionSnapshot(senderEnv, pipeName);
+              final PipeTaskSnapshot after = readPipeTaskSnapshot(senderEnv, pipeName);
               Assert.assertEquals(
                   "Pipe changed while reading metrics", before.staticMeta, after.staticMeta);
               Assert.assertEquals(
@@ -207,6 +246,48 @@ public class PipeTestUtils {
                 throw completionFailure;
               }
             });
+  }
+
+  private static void assertPipeTaskHeartbeatsProcessed(final PipeTaskSnapshot snapshot)
+      throws Exception {
+    final Map<DataNodeWrapper, List<Integer>> regionsByNode = new HashMap<>();
+    for (final Map.Entry<Integer, Integer> entry : snapshot.regionLeaders.entrySet()) {
+      final DataNodeWrapper node = snapshot.taskOwners.get(entry.getValue());
+      Assert.assertNotNull("Missing task owner for DataRegion " + entry.getKey(), node);
+      regionsByNode.computeIfAbsent(node, ignored -> new ArrayList<>()).add(entry.getKey());
+    }
+
+    for (final Map.Entry<DataNodeWrapper, List<Integer>> entry : regionsByNode.entrySet()) {
+      final DataNodeWrapper node = entry.getKey();
+      final JMXServiceURL url =
+          new JMXServiceURL(
+              "service:jmx:rmi:///jndi/rmi://"
+                  + UrlUtils.formatTEndPointIpv4AndIpv6Url(node.getIp(), node.getJmxPort())
+                  + "/jmxrmi");
+      try (final JMXConnector connector = JMXConnectorFactory.connect(url)) {
+        for (final int regionId : entry.getValue()) {
+          final ObjectName metric =
+              IoTDBMetricObjNameFactory.getInstance()
+                  .createName(
+                      "IoTDBRate",
+                      "org.apache.iotdb.metrics",
+                      Metric.PIPE_PROCESSOR_HEARTBEAT_PROCESS.toString(),
+                      Map.of(
+                          "name", snapshot.staticMeta.getPipeName(),
+                          "region", String.valueOf(regionId),
+                          "creation_time", String.valueOf(snapshot.staticMeta.getCreationTime())));
+          final Object value = connector.getMBeanServerConnection().getAttribute(metric, "Count");
+          if (!(value instanceof Number heartbeatCount)) {
+            throw new AssertionError("Non-numeric processor heartbeat count for " + metric);
+          }
+          Assert.assertTrue(
+              "Pipe task has not processed a heartbeat for " + metric,
+              heartbeatCount.longValue() > 0);
+        }
+      } catch (final InstanceNotFoundException | IOException e) {
+        throw new AssertionError("Pipe task heartbeat metrics unavailable at " + url, e);
+      }
+    }
   }
 
   private static void reflushIfNeeded(final BaseEnv senderEnv, final long[] lastFlushTimeNanos)
@@ -222,8 +303,14 @@ public class PipeTestUtils {
     }
   }
 
-  private static CompletionSnapshot readCompletionSnapshot(final BaseEnv env, final String pipeName)
+  private static PipeTaskSnapshot readPipeTaskSnapshot(final BaseEnv env, final String pipeName)
       throws Exception {
+    // Completion barriers cover every model captured by the pipe.
+    return readPipeTaskSnapshot(env, pipeName, null);
+  }
+
+  private static PipeTaskSnapshot readPipeTaskSnapshot(
+      final BaseEnv env, final String pipeName, final SqlDialect startupDialect) throws Exception {
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
       final TGetAllPipeInfoResp response = client.getAllPipeInfo();
@@ -234,15 +321,15 @@ public class PipeTestUtils {
       PipeMeta pipe = null;
       for (final ByteBuffer binary : response.getAllPipeInfo()) {
         final PipeMeta candidate = PipeMeta.deserialize4Coordinator(binary);
-        if (pipeName.equals(candidate.getStaticMeta().getPipeName())) {
+        // Double-living pipes can share a name but have a separate creation time per dialect.
+        if (pipeName.equals(candidate.getStaticMeta().getPipeName())
+            && (startupDialect == null
+                || candidate.getStaticMeta().visibleUnder(startupDialect == SqlDialect.TABLE))) {
           pipe = candidate;
           break;
         }
       }
       Assert.assertNotNull("Missing pipe " + pipeName, pipe);
-      Assert.assertTrue(
-          "Pipe does not support completion barriers: " + pipeName,
-          pipe.getStaticMeta().supportsCompletionMark());
       Assert.assertEquals(
           "Pipe is not running: " + pipeName,
           PipeStatus.RUNNING,
@@ -257,7 +344,11 @@ public class PipeTestUtils {
       final PipeStaticMeta staticMeta = pipe.getStaticMeta();
       final Map<Integer, Integer> regionLeaders = new HashMap<>();
       final Map<Integer, DataNodeWrapper> taskOwners = new HashMap<>();
-      for (final boolean tableModel : new boolean[] {false, true}) {
+      for (final SqlDialect model : SqlDialect.values()) {
+        if (startupDialect != null && startupDialect != model) {
+          continue;
+        }
+        final boolean tableModel = model == SqlDialect.TABLE;
         final TShowRegionResp regions =
             client.showRegion(
                 new TShowRegionReq()
@@ -268,19 +359,19 @@ public class PipeTestUtils {
             TSStatusCode.SUCCESS_STATUS.getStatusCode(),
             regions.getStatus().getCode());
         for (final TRegionInfo region : regions.getRegionInfoList()) {
-          // An excluded database creates no local source or completion metric. Match both models
-          // as the DataNode task builder does, so an excluded-only node is not mistaken for a
-          // missing source. Selected regions still require their task and completion metric.
+          // Startup must match the dialect of the restored task. For completion, preserve the
+          // DataNode builder's check for capture through either model.
           if (!DataRegionListeningFilter.shouldDatabaseBeListened(
                   staticMeta.getSourceParameters(),
-                  false,
+                  tableModel,
                   region.getDatabase(),
                   staticMeta.getPipeType())
-              && !DataRegionListeningFilter.shouldDatabaseBeListened(
-                  staticMeta.getSourceParameters(),
-                  true,
-                  region.getDatabase(),
-                  staticMeta.getPipeType())) {
+              && (startupDialect != null
+                  || !DataRegionListeningFilter.shouldDatabaseBeListened(
+                      staticMeta.getSourceParameters(),
+                      !tableModel,
+                      region.getDatabase(),
+                      staticMeta.getPipeType()))) {
             continue;
           }
           final int regionId = region.getConsensusGroupId().getId();
@@ -310,7 +401,7 @@ public class PipeTestUtils {
       Assert.assertTrue(
           "Missing task owner endpoints: " + regionLeaders,
           taskOwners.keySet().containsAll(regionLeaders.values()));
-      return new CompletionSnapshot(staticMeta, regionLeaders, taskOwners);
+      return new PipeTaskSnapshot(staticMeta, regionLeaders, taskOwners);
     }
   }
 
@@ -342,12 +433,12 @@ public class PipeTestUtils {
     }
   }
 
-  private static class CompletionSnapshot {
+  private static class PipeTaskSnapshot {
     private final PipeStaticMeta staticMeta;
     private final Map<Integer, Integer> regionLeaders;
     private final Map<Integer, DataNodeWrapper> taskOwners;
 
-    private CompletionSnapshot(
+    private PipeTaskSnapshot(
         final PipeStaticMeta staticMeta,
         final Map<Integer, Integer> regionLeaders,
         final Map<Integer, DataNodeWrapper> taskOwners) {
