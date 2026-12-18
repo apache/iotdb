@@ -130,10 +130,8 @@ public class TsFileInsertionEventTableParserTabletIterator
   // The chunk group currently being parsed. It is scanned from the data region in physical file
   // order, so the parser never keeps more than one group of metadata in memory.
   private AbstractAlignedChunkMetadata currentChunkMetadata;
-  // Headers and bodies of the one chunk group being scanned. The body cache lets the existing
-  // subset/tablet machinery consume the group without a second data-region read.
+  // Headers of the one chunk group being scanned. Bodies are read lazily after memory admission.
   private final Map<Long, ChunkHeader> currentGroupHeaders = new HashMap<>();
-  private final Map<Long, Chunk> currentGroupChunks = new HashMap<>();
   private boolean fileFinished;
   private boolean streamingStartInitialized;
   private Binary[] encodedDeviceTags;
@@ -353,7 +351,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     if (chunkStatsBuilt) {
       return;
     }
-    if (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE) {
+    if (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE && !hasMods) {
       chunkStats = Collections.emptyList();
       chunkStatsBuilt = true;
       return;
@@ -370,6 +368,16 @@ public class TsFileInsertionEventTableParserTabletIterator
             metadataReader.getAlignedChunkMetadata(device, false)) {
           if (group == null) {
             continue;
+          }
+          final IChunkMetadata time = group.getTimeChunkMetadata();
+          if (time != null && time.getStatistics() != null) {
+            final Statistics<?> statistics = time.getStatistics();
+            stats.add(
+                new ChunkStat(
+                    time.getOffsetOfChunkHeader(),
+                    statistics.getStartTime(),
+                    statistics.getEndTime(),
+                    statistics.getCount()));
           }
           for (final IChunkMetadata value : group.getValueChunkMetadataList()) {
             if (value != null && value.getStatistics() != null) {
@@ -433,8 +441,11 @@ public class TsFileInsertionEventTableParserTabletIterator
         continue;
       }
       prepareTable(groupTableName, groupTableSchema);
-      prepareDevice(
-          groupDeviceID, ModsOperationUtil.initializeTimeMods(groupDeviceID, modifications, true));
+      if (!groupDeviceID.equals(deviceID)) {
+        prepareDevice(
+            groupDeviceID,
+            ModsOperationUtil.initializeTimeMods(groupDeviceID, modifications, true));
+      }
 
       currentGroupHeaders.clear();
       ChunkMetadata timeMetadata = null;
@@ -465,11 +476,22 @@ public class TsFileInsertionEventTableParserTabletIterator
         }
         final ChunkHeader header = reader.readChunkHeader(chunkMarker);
         currentGroupHeaders.put(chunkHeaderOffset, header);
-        final Chunk chunk =
-            new Chunk(header, reader.readChunk(-1, header.getDataSize()), reader.getEncryptParam());
-        currentGroupChunks.put(chunkHeaderOffset, chunk);
+        reader.position(reader.position() + header.getDataSize());
         if (isTimeChunkMarker(chunkMarker, header)) {
           if (timeMetadata == null) {
+            final Statistics<?> timeStats = findChunkStats(chunkHeaderOffset, header.getDataType());
+            if (timeStats != null
+                    && (timeStats.getCount() <= 0
+                        || timeStats.getEndTime() < startTime
+                        || timeStats.getStartTime() > endTime)
+                || (timeStats != null
+                    && hasMods
+                    && isTimeDeletedByMods(timeStats.getStartTime(), timeStats.getEndTime()))) {
+              currentGroupHeaders.clear();
+              skipCurrentGroupChunks();
+              groupEnded = true;
+              continue;
+            }
             timeMetadata = syntheticChunkMetadata(chunkHeaderOffset, header, true);
           }
         } else {
@@ -483,10 +505,6 @@ public class TsFileInsertionEventTableParserTabletIterator
 
       if (timeMetadata == null) {
         currentGroupHeaders.clear();
-        for (final Chunk chunk : currentGroupChunks.values()) {
-          chunk.close();
-        }
-        currentGroupChunks.clear();
         continue;
       }
       final AlignedChunkMetadata group = new AlignedChunkMetadata(timeMetadata, valueMetadataList);
@@ -535,11 +553,15 @@ public class TsFileInsertionEventTableParserTabletIterator
   private ChunkMetadata syntheticChunkMetadata(
       final long offset, final ChunkHeader header, final boolean time) {
     if (time) {
-      final LongStatistics statistics = new LongStatistics();
-      statistics.setCount(1);
-      statistics.setStartTime(Long.MIN_VALUE);
-      statistics.setEndTime(Long.MAX_VALUE);
-      statistics.initializeStats(Long.MIN_VALUE, Long.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE, 0);
+      Statistics<?> statistics = findChunkStats(offset, header.getDataType());
+      if (statistics == null) {
+        final LongStatistics fallback = new LongStatistics();
+        fallback.setCount(1);
+        fallback.setStartTime(Long.MIN_VALUE);
+        fallback.setEndTime(Long.MAX_VALUE);
+        fallback.initializeStats(Long.MIN_VALUE, Long.MAX_VALUE, Long.MIN_VALUE, Long.MAX_VALUE, 0);
+        statistics = fallback;
+      }
       return new ChunkMetadata(
           header.getMeasurementID(),
           header.getDataType(),
@@ -679,10 +701,6 @@ public class TsFileInsertionEventTableParserTabletIterator
   private void releaseChunkGroup() {
     closePendingSubsetBoundaryChunk();
     currentGroupHeaders.clear();
-    for (final Chunk chunk : currentGroupChunks.values()) {
-      chunk.close();
-    }
-    currentGroupChunks.clear();
     fields = null;
     offset = 0;
     if (timeChunk != null) {
@@ -913,17 +931,6 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   private Chunk readChunkBody(final ChunkMetadata metadata, final ChunkHeader header)
       throws IOException {
-    final Chunk cached = currentGroupChunks.get(metadata.getOffsetOfChunkHeader());
-    if (cached != null) {
-      final java.nio.ByteBuffer body = cached.getData().duplicate();
-      body.rewind();
-      return new Chunk(
-          header,
-          body,
-          cached.getDeleteIntervalList(),
-          cached.getChunkStatistic(),
-          reader.getEncryptParam());
-    }
     return new Chunk(
         header,
         reader.readChunk(

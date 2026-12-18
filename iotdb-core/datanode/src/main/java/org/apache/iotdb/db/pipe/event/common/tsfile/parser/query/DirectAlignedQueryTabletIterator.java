@@ -684,7 +684,10 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           && endOffset > metadata.getOffsetOfChunkHeader()
           && endOffset - metadata.getOffsetOfChunkHeader() <= Integer.MAX_VALUE) {
         return DirectQueryChunk.sequential(
-            metadata, endOffset, metadata.getOffsetOfChunkHeader() == finalChunkOffset);
+            metadata,
+            endOffset,
+            metadata.getOffsetOfChunkHeader() == finalChunkOffset,
+            metadataReader);
       }
       if (metadata.getOffsetOfChunkHeader() == lastChunkOffset) {
         return DirectQueryChunk.deferred(metadata);

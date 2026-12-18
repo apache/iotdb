@@ -43,6 +43,7 @@ import java.util.Arrays;
  */
 final class DirectQueryChunk {
   private final ChunkMetadata metadata;
+  private final TsFileSequenceReader metadataReader;
   private ChunkHeader header;
   private final long endOffset;
   private final boolean allowGroupHeaderTrailingBytes;
@@ -50,6 +51,7 @@ final class DirectQueryChunk {
 
   private static final byte[] EMPTY_BYTES = new byte[0];
   private static final int MAX_CHUNK_GROUP_HEADER_BYTES = 64 * 1024;
+  private static final long MAX_SEQUENTIAL_CHUNK_BYTES = 16L * 1024 * 1024;
   private static final int MAX_HEADER_PROBES = 64;
   private static final int PROBE_BYTES = 128;
   private static final int MAX_PROBE_BYTES = 4096;
@@ -59,11 +61,11 @@ final class DirectQueryChunk {
 
   DirectQueryChunk(final TsFileSequenceReader reader, final ChunkMetadata metadata)
       throws IOException {
-    this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()), -1L, false);
+    this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()), -1L, false, null);
   }
 
   DirectQueryChunk(final ChunkMetadata metadata, final ChunkHeader header) {
-    this(metadata, header, -1L, false);
+    this(metadata, header, -1L, false, null);
   }
 
   DirectQueryChunk(
@@ -71,17 +73,29 @@ final class DirectQueryChunk {
       final ChunkHeader header,
       final long endOffset,
       final boolean allowGroupHeaderTrailingBytes) {
+    this(metadata, header, endOffset, allowGroupHeaderTrailingBytes, null);
+  }
+
+  DirectQueryChunk(
+      final ChunkMetadata metadata,
+      final ChunkHeader header,
+      final long endOffset,
+      final boolean allowGroupHeaderTrailingBytes,
+      final TsFileSequenceReader metadataReader) {
     this.metadata = metadata;
     this.header = header;
     this.endOffset = endOffset;
     this.allowGroupHeaderTrailingBytes = allowGroupHeaderTrailingBytes;
+    this.metadataReader = metadataReader;
   }
 
   static DirectQueryChunk sequential(
       final ChunkMetadata metadata,
       final long endOffset,
-      final boolean allowGroupHeaderTrailingBytes) {
-    return new DirectQueryChunk(metadata, null, endOffset, allowGroupHeaderTrailingBytes);
+      final boolean allowGroupHeaderTrailingBytes,
+      final TsFileSequenceReader metadataReader) {
+    return new DirectQueryChunk(
+        metadata, null, endOffset, allowGroupHeaderTrailingBytes, metadataReader);
   }
 
   static DirectQueryChunk deferred(final ChunkMetadata metadata) {
@@ -344,31 +358,71 @@ final class DirectQueryChunk {
 
   private Chunk readSequentialBody(final TsFileSequenceReader reader) throws IOException {
     final long offset = metadata.getOffsetOfChunkHeader();
-    final int rangeLength = (int) (endOffset - offset);
-    final ByteBuffer raw = reader.readChunk(offset, rangeLength);
-    final ByteBuffer headerView = raw.duplicate();
-    if (!headerView.hasRemaining()) {
+    final long rangeLengthLong = endOffset - offset;
+    if (rangeLengthLong <= 0 || rangeLengthLong > Integer.MAX_VALUE) {
       return null;
     }
-    final byte chunkType = headerView.get();
-    final ChunkHeader parsed =
-        ChunkHeader.deserializeFrom(new ByteBufferInputStream(headerView), chunkType);
-    final int headerSize = parsed.getSerializedSize();
-    final int dataSize = parsed.getDataSize();
-    final int trailingBytes = raw.remaining() - headerSize - dataSize;
+    final int rangeLength = (int) rangeLengthLong;
+    final ChunkHeader probe =
+        rangeLengthLong > MAX_SEQUENTIAL_CHUNK_BYTES && metadataReader != null
+            ? metadataReader.readChunkHeader(offset)
+            : null;
+    if (rangeLengthLong > MAX_SEQUENTIAL_CHUNK_BYTES && metadataReader == null) {
+      return null;
+    }
+    final ChunkHeader parsed;
+    final int headerSize;
+    final int dataSize;
+    if (probe == null) {
+      final ByteBuffer raw = reader.readChunk(offset, rangeLength);
+      final ByteBuffer headerView = raw.duplicate();
+      if (!headerView.hasRemaining()) {
+        return null;
+      }
+      final byte chunkType = headerView.get();
+      parsed = ChunkHeader.deserializeFrom(new ByteBufferInputStream(headerView), chunkType);
+      headerSize = parsed.getSerializedSize();
+      dataSize = parsed.getDataSize();
+      final int trailingBytes = raw.remaining() - headerSize - dataSize;
+      if (headerSize <= 0
+          || dataSize < 0
+          || trailingBytes < 0
+          || (trailingBytes != 0
+              && (!allowGroupHeaderTrailingBytes
+                  || trailingBytes > MAX_CHUNK_GROUP_HEADER_BYTES))) {
+        return null;
+      }
+      header = parsed;
+      final ByteBuffer body = raw.duplicate();
+      body.position(headerSize);
+      body.limit(headerSize + dataSize);
+      return new Chunk(
+          parsed,
+          body.slice(),
+          metadata.getDeleteIntervalList(),
+          metadata.getStatistics(),
+          reader.getEncryptParam());
+    }
+
+    parsed = probe;
+    headerSize = parsed.getSerializedSize();
+    dataSize = parsed.getDataSize();
+    final long expectedEnd = offset + headerSize + dataSize;
+    final long trailing = endOffset - expectedEnd;
     if (headerSize <= 0
         || dataSize < 0
-        || trailingBytes < 0
-        || (trailingBytes != 0
-            && (!allowGroupHeaderTrailingBytes || trailingBytes > MAX_CHUNK_GROUP_HEADER_BYTES))) {
-      // The metadata range was not an exact chunk boundary (for example an unsupported layout).
-      // Fall back to the legacy independent header/body reads.
+        || trailing < 0
+        || (trailing != 0
+            && (!allowGroupHeaderTrailingBytes || trailing > MAX_CHUNK_GROUP_HEADER_BYTES))) {
+      // A batched/compacted group can have a metadata gap much larger than its chunk body.
+      // Fall back to independent header/body reads instead of allocating the whole gap.
       return null;
     }
-    header = parsed;
+    final ByteBuffer raw = reader.readChunk(offset, rangeLength);
     final ByteBuffer body = raw.duplicate();
     body.position(headerSize);
     body.limit(headerSize + dataSize);
+    header = parsed;
     return new Chunk(
         parsed,
         body.slice(),

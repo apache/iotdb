@@ -79,6 +79,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
   private TsFileInsertionEventParserMemoryBlock allocatedMemoryBlock;
   private Map<IDeviceID, Boolean> deviceIsAlignedMap;
   private boolean deviceIsAlignedMapComplete;
+  private boolean deviceMeasurementsMapOverride;
   private Map<String, TSDataType> measurementDataTypeMap;
   private long[] globalChunkHeaderOffsets = new long[0];
   private boolean globalChunkHeaderOffsetsBuilt;
@@ -237,6 +238,7 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
         isWithMod,
         memoryManager);
     try {
+      this.deviceMeasurementsMapOverride = deviceMeasurementsMapOverride != null;
       initializeModifications(isWithMod);
       openDataReader(false);
 
@@ -604,7 +606,8 @@ public class TsFileInsertionEventQueryParser extends TsFileInsertionEventParser 
                       currentAligned = Boolean.TRUE.equals(deviceIsAlignedMap.get(entry.getKey()));
                       if (currentAligned) {
                         final long[] globalChunkHeaderOffsets =
-                            Objects.isNull(treePattern) || treePattern.isRoot()
+                            !deviceMeasurementsMapOverride
+                                    && (Objects.isNull(treePattern) || treePattern.isRoot())
                                 ? getGlobalChunkHeaderOffsets()
                                 : null;
                         final DirectAlignedQueryTabletIterator nextIterator =

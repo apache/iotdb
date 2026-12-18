@@ -128,6 +128,28 @@ public class DirectQueryChunkTest {
   }
 
   @Test
+  public void testSequentialReadRejectsLargeMetadataGapAfterHeaderProbe() throws IOException {
+    final ChunkMetadata metadata = mock(ChunkMetadata.class);
+    when(metadata.getOffsetOfChunkHeader()).thenReturn(0L);
+    final ChunkHeader header = mock(ChunkHeader.class);
+    when(header.getSerializedSize()).thenReturn(10);
+    when(header.getDataSize()).thenReturn(100);
+    final TsFileSequenceReader metadataReader = mock(TsFileSequenceReader.class);
+    when(metadataReader.readChunkHeader(0L)).thenReturn(header);
+    when(reader.readChunkHeader(0L)).thenReturn(header);
+    when(reader.readChunk(10L, 100)).thenReturn(ByteBuffer.wrap(new byte[100]));
+    final DirectQueryChunk chunk =
+        DirectQueryChunk.sequential(metadata, 1L << 30, false, metadataReader);
+
+    try (final Chunk body = chunk.readBody(reader, null)) {
+      Assert.assertEquals(100, body.getData().remaining());
+    }
+    verify(metadataReader).readChunkHeader(0L);
+    verify(reader, never()).readChunk(0L, 1 << 30);
+    verify(reader).readChunk(10L, 100);
+  }
+
+  @Test
   public void testEncryptedChunksNeverProbe() throws IOException {
     final EncryptParameter encryption = mock(EncryptParameter.class);
     when(reader.getEncryptParam()).thenReturn(encryption);
