@@ -411,6 +411,8 @@
                                     <include>src/**/*.c</include>
                                     <include>src/**/*.cc</include>
                                     <include>src/**/*.cpp</include>
+                                    <include>examples/**/*.c</include>
+                                    <include>examples/**/*.cpp</include>
                                 </includes>
                                 <excludes>
                                     <exclude>test/catch2/**</exclude>
