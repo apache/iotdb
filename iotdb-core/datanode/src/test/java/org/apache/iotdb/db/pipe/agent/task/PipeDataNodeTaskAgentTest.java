@@ -406,6 +406,57 @@ public class PipeDataNodeTaskAgentTest {
   }
 
   @Test
+  public void testRunPipeTasksCancelsTasksAndReturnsWhenInterrupted() throws Exception {
+    final PipeDataNodeTaskAgent taskAgent = new PipeDataNodeTaskAgent();
+    final CountDownLatch taskStarted = new CountDownLatch(1);
+    final CountDownLatch taskInterrupted = new CountDownLatch(1);
+    final CountDownLatch allowTaskToFinish = new CountDownLatch(1);
+    final CountDownLatch runTasksFinished = new CountDownLatch(1);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final AtomicReference<Boolean> interruptRestored = new AtomicReference<>(false);
+
+    final Thread runTasksThread =
+        new Thread(
+            () -> {
+              try {
+                taskAgent.runPipeTasks(
+                    List.of(Mockito.mock(PipeTask.class)),
+                    pipeTask -> {
+                      taskStarted.countDown();
+                      while (allowTaskToFinish.getCount() > 0) {
+                        try {
+                          allowTaskToFinish.await();
+                        } catch (final InterruptedException e) {
+                          taskInterrupted.countDown();
+                        }
+                      }
+                    });
+              } catch (final Throwable e) {
+                failure.set(e);
+              } finally {
+                interruptRestored.set(Thread.currentThread().isInterrupted());
+                runTasksFinished.countDown();
+              }
+            });
+    runTasksThread.start();
+
+    try {
+      Assert.assertTrue(taskStarted.await(5, TimeUnit.SECONDS));
+      runTasksThread.interrupt();
+
+      Assert.assertTrue(runTasksFinished.await(5, TimeUnit.SECONDS));
+      Assert.assertTrue(taskInterrupted.await(5, TimeUnit.SECONDS));
+    } finally {
+      allowTaskToFinish.countDown();
+      runTasksThread.join(TimeUnit.SECONDS.toMillis(5));
+    }
+
+    Assert.assertFalse(runTasksThread.isAlive());
+    Assert.assertTrue(failure.get() instanceof PipeException);
+    Assert.assertTrue(interruptRestored.get());
+  }
+
+  @Test
   public void testPartialAlterKeepsReplacementAndUnrelatedPipe() throws Exception {
     final PipeDataNodeTaskAgent agent = newActiveTaskAgent();
     final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");

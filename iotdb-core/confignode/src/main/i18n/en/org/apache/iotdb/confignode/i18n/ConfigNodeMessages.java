@@ -846,4 +846,7 @@ public final class ConfigNodeMessages {
   public static final String
       EXCEPTION_REGIONGROUP_POLICY_HOT_RELOAD_REQUIRES_IDENTICAL_CONFIGNODE_VERSIONS_AND_BUILDS_FA3BBFEA =
           "RegionGroup policy hot reload requires identical ConfigNode versions and builds.";
+  public static final String
+      LOG_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_ON_NODE_ARG_AT_ARG_A5760D99 =
+          "ConfigNode leader service transition failed on node {} at {}.";
 }

@@ -407,7 +407,7 @@ public class TopicConfig extends PipeParameters {
     final Map<String, String> attributesWithProcessorPrefix = new HashMap<>();
     attributes.forEach(
         (key, value) -> {
-          if (key.toLowerCase().startsWith("processor")) {
+          if (key != null && key.trim().toLowerCase(Locale.ROOT).startsWith("processor")) {
             attributesWithProcessorPrefix.put(key, value);
           }
         });

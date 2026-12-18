@@ -21,6 +21,8 @@ package org.apache.iotdb.confignode.persistence.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
@@ -56,6 +58,7 @@ import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.common.DataSet;
 import org.apache.iotdb.db.subscription.tagfilter.TagFilterParser;
 import org.apache.iotdb.mpp.rpc.thrift.TTopicOwnerLeaseEntry;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
@@ -364,7 +367,11 @@ public class SubscriptionInfo implements SnapshotProcessor {
         .getAllTopicMeta()
         .forEach(
             meta -> {
-              if (pipePluginName.equals(meta.getConfig().getAttribute().get("processor"))) {
+              final String topicProcessorName =
+                  PipePluginAgent.normalizeProcessorParameters(
+                          new PipeParameters(meta.generateProcessorAttributes()))
+                      .getString(PipeProcessorConstant.PROCESSOR_KEY);
+              if (pipePluginName.equals(topicProcessorName)) {
                 final String exceptionMessage =
                     String.format(
                         ManagerMessages
@@ -566,7 +573,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean onlySelectsAuditTableDatabase(final TopicConfig topicConfig) {
     final Map<String, String> sourceAttributes =
         new HashMap<>(topicConfig.getAttributesWithSourceDatabaseAndTableName());
-    sourceAttributes.putAll(topicConfig.getAttributesWithSourcePrefix());
+    mergeSourcePrefixAttributes(sourceAttributes, topicConfig.getAttributesWithSourcePrefix());
 
     try {
       return TABLE_MODEL_AUDIT_DATABASE.equalsIgnoreCase(
@@ -585,7 +592,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean onlySelectsAuditTreePaths(final TopicConfig topicConfig) {
     final Map<String, String> sourceAttributes =
         new HashMap<>(topicConfig.getAttributesWithSourcePathOrPattern());
-    sourceAttributes.putAll(topicConfig.getAttributesWithSourcePrefix());
+    mergeSourcePrefixAttributes(sourceAttributes, topicConfig.getAttributesWithSourcePrefix());
 
     try {
       final TreePattern treePattern =
@@ -614,6 +621,24 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean isTreeExclusionAttribute(final String key) {
     return PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY.equalsIgnoreCase(key)
         || PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY.equalsIgnoreCase(key);
+  }
+
+  private static void mergeSourcePrefixAttributes(
+      final Map<String, String> sourceAttributes, final Map<String, String> overrides) {
+    for (final String overrideKey : overrides.keySet()) {
+      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
+      sourceAttributes
+          .keySet()
+          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
+    }
+    sourceAttributes.putAll(overrides);
+  }
+
+  private static String reducePipeAttributeKey(final String key) {
+    if (key == null) {
+      return null;
+    }
+    return PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
   }
 
   private void validateIncrementalTopicAttributes(final TopicConfig topicConfig)
@@ -689,6 +714,16 @@ public class SubscriptionInfo implements SnapshotProcessor {
         LOGGER.warn(exceptionMessage);
         throw new SubscriptionException(exceptionMessage);
       }
+    }
+    final String duplicatePipeAttributeKey = TopicProperty.getDuplicatePipeAttributeKey(attributes);
+    if (duplicatePipeAttributeKey != null) {
+      final String exceptionMessage =
+          String.format(
+              ConfigNodeMessages
+                  .EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_DUPLICATE_ARG_ATTRIBUTES_ARE_NOT_ALLOWED_27315578,
+              duplicatePipeAttributeKey);
+      LOGGER.warn(exceptionMessage);
+      throw new SubscriptionException(exceptionMessage);
     }
   }
 

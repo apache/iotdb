@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
@@ -38,11 +39,16 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BinaryOperator;
 
 public class TopicMeta {
+
+  private static final Set<String> SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
+      Set.of("user", "username", "password", "user-id", "userid", "skipif");
 
   private String topicName;
   private long creationTime; // unit in ms
@@ -414,9 +420,23 @@ public class TopicMeta {
   }
 
   private static void canonicalizeTopicAttributesInPlace(final Map<String, String> attributes) {
-    final Map<String, String> canonicalAttributes = canonicalizeTopicAttributes(attributes);
+    // Legacy lookups used exact keys. When only aliases exist, choose one independently of map
+    // order.
+    final Map<String, String> selected = new HashMap<>();
+    final Map<String, String> aliases = new HashMap<>();
+    for (final String key : attributes.keySet()) {
+      final String canonicalKey = canonicalizeTopicAttributeKey(key);
+      if (Objects.equals(key, canonicalKey)) {
+        selected.put(key, attributes.get(key));
+      } else if (!attributes.containsKey(canonicalKey)) {
+        aliases.merge(canonicalKey, key, BinaryOperator.minBy(String::compareTo));
+      }
+    }
+    aliases.forEach((canonicalKey, key) -> selected.put(canonicalKey, attributes.get(key)));
     attributes.clear();
-    attributes.putAll(canonicalAttributes);
+    attributes.putAll(
+        TopicProperty.normalizePipeAttributesForDeserialization(
+            canonicalizeTopicAttributes(selected)));
   }
 
   private static String canonicalizeTopicAttributeKey(final String key) {
@@ -497,7 +517,16 @@ public class TopicMeta {
     // loose range or strict
     extractorAttributes.putAll(config.getAttributesWithSourceLooseRangeOrStrict());
     // backdoor configs
-    extractorAttributes.putAll(config.getAttributesWithSourcePrefix());
+    final Map<String, String> sourceBackdoorAttributes = new HashMap<>();
+    config
+        .getAttributesWithSourcePrefix()
+        .forEach(
+            (key, value) -> {
+              if (!SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key))) {
+                sourceBackdoorAttributes.put(key, value);
+              }
+            });
+    putAllWithEquivalentKeys(extractorAttributes, sourceBackdoorAttributes);
     return extractorAttributes;
   }
 
@@ -512,8 +541,25 @@ public class TopicMeta {
     connectorAttributes.put(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY, consumerGroupId);
     connectorAttributes.putAll(config.getAttributesWithSinkFormat());
     // backdoor configs
-    connectorAttributes.putAll(config.getAttributesWithSinkPrefix());
+    putAllWithEquivalentKeys(connectorAttributes, config.getAttributesWithSinkPrefix());
     return connectorAttributes;
+  }
+
+  private static void putAllWithEquivalentKeys(
+      final Map<String, String> attributes, final Map<String, String> overrides) {
+    for (final String overrideKey : overrides.keySet()) {
+      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
+      attributes
+          .keySet()
+          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
+    }
+    attributes.putAll(overrides);
+  }
+
+  private static String reducePipeAttributeKey(final String key) {
+    return key == null
+        ? null
+        : PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
   }
 
   /////////////////////////////////  Tree & Table Isolation  /////////////////////////////////
