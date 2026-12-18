@@ -736,6 +736,15 @@ public class WALNode implements IWALNode {
     return new PlanNodeIterator(startIndex);
   }
 
+  // LOAD commands and object chunks each own an index. Every processor logs the entire
+  // relational deletion, while tree deletions log one path at a time under the same index.
+  static boolean isLastFragment(WALEntryType type, long encodedSearchIndex) {
+    return switch (type) {
+      case LOAD_TSFILE_CONSENSUS_NODE, OBJECT_FILE_NODE, RELATIONAL_DELETE_DATA_NODE -> true;
+      default -> SearchNode.isLastFragment(encodedSearchIndex);
+    };
+  }
+
   private class PlanNodeIterator implements ReqIterator {
     /** search index of next element */
     private long nextSearchIndex;
@@ -761,8 +770,8 @@ public class WALNode implements IWALNode {
     /** WAL fragments collected for nextSearchIndex but not yet complete. */
     private List<IConsensusRequest> pendingNodes = new ArrayList<>();
 
-    /** Whether all fragments in pendingNodes have been collected. */
-    private boolean pendingSearchIndexComplete = true;
+    /** Tree deletions may span multiple paths and WAL files before the separator arrives. */
+    private boolean pendingTreeDelete;
 
     /**
      * Search index represented by pendingNodes, which may differ from nextSearchIndex after a gap.
@@ -1085,14 +1094,7 @@ public class WALNode implements IWALNode {
       currentFileIndex = -1;
       brokenFileId = -1;
       needUpdatingFilesToSearch = true;
-      pendingNodes.clear();
-      pendingSearchIndexComplete = true;
-      pendingSearchIndex = -1;
-      pendingMemorySize = 0;
-      pendingEntryLocalSeq = -1;
-      pendingEntryPhysicalTime = 0;
-      pendingEntryNodeId = -1;
-      pendingEntryContainsUserData = false;
+      discardPendingRequest();
       resumeFileVersion = -1;
       resumeEntryIndex = 0;
       resumeLogicalPosition = 0;
