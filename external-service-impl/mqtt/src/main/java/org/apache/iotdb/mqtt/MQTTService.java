@@ -25,6 +25,7 @@ import org.apache.iotdb.externalservice.api.IExternalService;
 import org.apache.iotdb.mqtt.i18n.MqttMessages;
 
 import io.moquette.BrokerConstants;
+import io.moquette.broker.ClientDescriptor;
 import io.moquette.broker.Server;
 import io.moquette.broker.config.IConfig;
 import io.moquette.broker.config.MemoryConfig;
@@ -57,7 +58,8 @@ public class MQTTService implements IExternalService {
   public void startup() {
     IoTDBConfig iotDBConfig = IoTDBDescriptor.getInstance().getConfig();
     IConfig config = createBrokerConfig(iotDBConfig);
-    MqttSessionRegistry sessionRegistry = new MqttSessionRegistry(iotDBConfig);
+    MqttSessionRegistry sessionRegistry =
+        new MqttSessionRegistry(iotDBConfig, this::isClientConnected);
     this.sessionRegistry = sessionRegistry;
     List<InterceptHandler> handlers = new ArrayList<>(1);
     handlers.add(new MPPPublishHandler(iotDBConfig, sessionRegistry));
@@ -91,9 +93,9 @@ public class MQTTService implements IExternalService {
     properties.setProperty(BrokerConstants.HOST_PROPERTY_NAME, iotDBConfig.getMqttHost());
     properties.setProperty(
         BrokerConstants.PORT_PROPERTY_NAME, String.valueOf(iotDBConfig.getMqttPort()));
-    // Intercept messages do not contain a connection identifier. Preserve callback order so
-    // session generations can be associated with each connection's queued publishes.
-    properties.setProperty(BrokerConstants.BROKER_INTERCEPTOR_THREAD_POOL_SIZE, "1");
+    properties.setProperty(
+        BrokerConstants.BROKER_INTERCEPTOR_THREAD_POOL_SIZE,
+        String.valueOf(iotDBConfig.getMqttHandlerPoolSize()));
     properties.setProperty(
         BrokerConstants.DATA_PATH_PROPERTY_NAME, String.valueOf(iotDBConfig.getMqttDataPath()));
     properties.setProperty(BrokerConstants.IMMEDIATE_BUFFER_FLUSH_PROPERTY_NAME, "true");
@@ -113,4 +115,20 @@ public class MQTTService implements IExternalService {
     }
   }
 
+  /** Returns whether the broker currently has an active connection for the given client ID. */
+  private boolean isClientConnected(String clientId) {
+    try {
+      for (ClientDescriptor descriptor : server.listConnectedClients()) {
+        if (clientId.equals(descriptor.getClientID())) {
+          return true;
+        }
+      }
+    } catch (IllegalStateException e) {
+      // The broker is starting up or has been stopped; no client is reported as connected.
+      LOG.debug(
+          MqttMessages.LOG_MQTT_BROKER_IS_NOT_STARTED_TREATING_CLIENT_ARG_AS_DISCONNECTED_04566A4C,
+          clientId);
+    }
+    return false;
+  }
 }

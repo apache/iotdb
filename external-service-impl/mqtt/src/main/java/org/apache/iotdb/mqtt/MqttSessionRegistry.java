@@ -44,19 +44,21 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 
 /**
  * Registry of the IoTDB sessions used to execute MQTT publishes.
  *
  * <p>Moquette notifies interceptors asynchronously on its own thread pool, while its authenticator
  * is called synchronously before CONNACK is sent. The session is therefore created and logged in
- * during authentication so that it exists before a client can publish. Interceptor notifications
- * are only used to release sessions after a connection ends.
+ * during authentication so that it exists before a client can publish. The asynchronous connect
+ * notification confirms successful handshakes, while a timeout releases sessions for connections
+ * that do not complete.
  *
  * <p>Moquette's interceptor messages contain a client ID and username, but no connection ID. Keep
- * a generation for each authenticated connection. The broker interceptor is configured to
- * dispatch callbacks serially, so the CONNECT callback activates a generation before its PUBLISH
- * callbacks, and old queued PUBLISH callbacks run before that connection's disconnect callback.
+ * each authenticated session generation until its delayed cleanup completes. PUBLISH callbacks use
+ * their username to find the corresponding generation, which preserves the login identity of queued
+ * messages when the client reconnects with different credentials.
  */
 public final class MqttSessionRegistry {
 
@@ -69,21 +71,32 @@ public final class MqttSessionRegistry {
    */
   static final long DEFAULT_CLEANUP_DELAY_MILLIS = 1000L;
 
+  /** Maximum time to wait for Moquette's asynchronous connect notification after authentication. */
+  static final long DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS = 30000L;
+
   private final SessionManager sessionManager;
   private final SqlDialect sqlDialect;
+  private final Predicate<String> isClientConnected;
   private final LongConsumer queryCleanup;
   private final long cleanupDelayMillis;
+  private final long connectCompletionTimeoutMillis;
   private final ScheduledExecutorService cleanupExecutor;
   private final AtomicLong nextGenerationId = new AtomicLong();
   private final ConcurrentHashMap<String, ClientSessions> clientIdToSessions =
       new ConcurrentHashMap<>();
 
   public MqttSessionRegistry(IoTDBConfig config) {
+    this(config, ignored -> false);
+  }
+
+  public MqttSessionRegistry(IoTDBConfig config, Predicate<String> isClientConnected) {
     this(
         SessionManager.getInstance(),
         resolveSqlDialect(config),
+        isClientConnected,
         queryId -> Coordinator.getInstance().cleanupQueryExecution(queryId),
-        DEFAULT_CLEANUP_DELAY_MILLIS);
+        DEFAULT_CLEANUP_DELAY_MILLIS,
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
   }
 
   MqttSessionRegistry(
@@ -91,10 +104,43 @@ public final class MqttSessionRegistry {
       SqlDialect sqlDialect,
       LongConsumer queryCleanup,
       long cleanupDelayMillis) {
+    this(
+        sessionManager,
+        sqlDialect,
+        ignored -> false,
+        queryCleanup,
+        cleanupDelayMillis,
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
+  }
+
+  MqttSessionRegistry(
+      SessionManager sessionManager,
+      SqlDialect sqlDialect,
+      Predicate<String> isClientConnected,
+      LongConsumer queryCleanup,
+      long cleanupDelayMillis) {
+    this(
+        sessionManager,
+        sqlDialect,
+        isClientConnected,
+        queryCleanup,
+        cleanupDelayMillis,
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
+  }
+
+  MqttSessionRegistry(
+      SessionManager sessionManager,
+      SqlDialect sqlDialect,
+      Predicate<String> isClientConnected,
+      LongConsumer queryCleanup,
+      long cleanupDelayMillis,
+      long connectCompletionTimeoutMillis) {
     this.sessionManager = sessionManager;
     this.sqlDialect = sqlDialect;
+    this.isClientConnected = isClientConnected;
     this.queryCleanup = queryCleanup;
     this.cleanupDelayMillis = cleanupDelayMillis;
+    this.connectCompletionTimeoutMillis = connectCompletionTimeoutMillis;
     this.cleanupExecutor =
         Executors.newSingleThreadScheduledExecutor(
             runnable -> {
@@ -118,17 +164,17 @@ public final class MqttSessionRegistry {
     return sessions == null ? null : sessions.getCurrentSession();
   }
 
-  /** Returns the active session generation for the client and username in a PUBLISH callback. */
+  /** Returns the session generation for the client and username in a PUBLISH callback. */
   public MqttClientSession getSession(String clientId, String username) {
     ClientSessions sessions = clientId == null ? null : clientIdToSessions.get(clientId);
-    return sessions == null ? null : sessions.getActiveSession(username);
+    return sessions == null ? null : sessions.getSession(username);
   }
 
-  /** Marks the authenticated generation whose CONNECT callback is being dispatched. */
-  public void connected(String clientId, String username) {
+  /** Marks the latest authenticated generation whose CONNECT callback is being dispatched. */
+  public void connectionEstablished(String clientId, String username) {
     ClientSessions sessions = clientId == null ? null : clientIdToSessions.get(clientId);
     if (sessions != null) {
-      sessions.activateOldestPendingGeneration(username);
+      sessions.activateLatestPendingGeneration(username);
     }
   }
 
@@ -147,22 +193,78 @@ public final class MqttSessionRegistry {
     if (session == null) {
       return false;
     }
+    SessionGeneration generation =
+        new SessionGeneration(nextGenerationId.incrementAndGet(), session);
     clientIdToSessions.compute(
         clientId,
         (ignored, sessions) -> {
           ClientSessions result = sessions == null ? new ClientSessions() : sessions;
-          result.add(new SessionGeneration(nextGenerationId.incrementAndGet(), session));
+          result.add(generation);
           return result;
         });
+    try {
+      cleanupExecutor.schedule(
+          () -> cleanupIncompleteConnection(clientId, generation),
+          connectCompletionTimeoutMillis,
+          TimeUnit.MILLISECONDS);
+    } catch (RejectedExecutionException e) {
+      cleanupGeneration(clientId, generation);
+      return false;
+    }
     return true;
+  }
+
+  private void cleanupIncompleteConnection(String clientId, SessionGeneration generation) {
+    ClientSessions sessions = clientIdToSessions.get(clientId);
+    if (sessions == null || !sessions.isPending(generation)) {
+      return;
+    }
+
+    // A later established generation owns the current connection for this client ID. Retire an
+    // earlier generation whose CONNECT callback never completed, even though that client ID is
+    // currently connected.
+    if (sessions.hasEstablishedGenerationAfter(generation)) {
+      if (sessions.disconnectPending(generation)) {
+        cleanupGeneration(clientId, generation);
+      }
+      return;
+    }
+
+    if (isClientConnected.test(clientId)) {
+      // A previous established generation still owns the client ID, so this pending generation
+      // did not complete a replacement CONNECT.
+      if (sessions.hasEstablishedGenerationBefore(generation)) {
+        if (sessions.disconnectPending(generation)) {
+          cleanupGeneration(clientId, generation);
+        }
+        return;
+      }
+      // The asynchronous connect notification may still be queued on Moquette's interceptor pool.
+      scheduleIncompleteConnectionCheck(clientId, generation);
+      return;
+    }
+    if (sessions.disconnectPending(generation)) {
+      cleanupGeneration(clientId, generation);
+    }
+  }
+
+  private void scheduleIncompleteConnectionCheck(String clientId, SessionGeneration generation) {
+    try {
+      cleanupExecutor.schedule(
+          () -> cleanupIncompleteConnection(clientId, generation),
+          cleanupDelayMillis,
+          TimeUnit.MILLISECONDS);
+    } catch (RejectedExecutionException e) {
+      // The registry is shutting down; its sessions are closed by shutdown().
+    }
   }
 
   /**
    * Releases the session of a client whose connection ended, either cleanly or because the
    * connection was lost.
    *
-   * <p>The notification retires the oldest active generation with the supplied username. This
-   * associates a delayed old-connection notification with its own session even if a newer
+   * <p>The notification retires the oldest non-disconnected generation with the supplied username.
+   * This associates a delayed old-connection notification with its own session even if a newer
    * generation with the same client ID and username already exists.
    */
   public void logout(String clientId, String username) {
@@ -176,9 +278,7 @@ public final class MqttSessionRegistry {
     }
     try {
       cleanupExecutor.schedule(
-          () -> cleanupGeneration(clientId, generation),
-          cleanupDelayMillis,
-          TimeUnit.MILLISECONDS);
+          () -> cleanupGeneration(clientId, generation), cleanupDelayMillis, TimeUnit.MILLISECONDS);
     } catch (RejectedExecutionException e) {
       // The registry is shutting down; its sessions are closed by shutdown().
     }
@@ -272,34 +372,86 @@ public final class MqttSessionRegistry {
       return current == null ? null : current.session;
     }
 
-    private synchronized MqttClientSession getActiveSession(String username) {
+    private synchronized void activateLatestPendingGeneration(String username) {
       if (username == null) {
-        return null;
+        return;
       }
       var iterator = generations.descendingIterator();
       while (iterator.hasNext()) {
         SessionGeneration generation = iterator.next();
-        if (generation.active
+        if (!generation.active
             && !generation.disconnected
             && username.equals(generation.session.getUsername())) {
+          generation.active = true;
+          return;
+        }
+      }
+    }
+
+    private synchronized boolean isPending(SessionGeneration target) {
+      for (SessionGeneration generation : generations) {
+        if (generation.id == target.id) {
+          return !generation.active && !generation.disconnected;
+        }
+      }
+      return false;
+    }
+
+    private synchronized boolean hasEstablishedGenerationAfter(SessionGeneration target) {
+      for (SessionGeneration generation : generations) {
+        if (generation.id > target.id && generation.active && !generation.disconnected) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private synchronized boolean hasEstablishedGenerationBefore(SessionGeneration target) {
+      for (SessionGeneration generation : generations) {
+        if (generation.id < target.id && generation.active && !generation.disconnected) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private synchronized boolean disconnectPending(SessionGeneration target) {
+      for (SessionGeneration generation : generations) {
+        if (generation.id == target.id && !generation.active && !generation.disconnected) {
+          generation.disconnected = true;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private synchronized MqttClientSession getSession(String username) {
+      if (username == null) {
+        return null;
+      }
+
+      // Prefer the latest non-disconnected generation for new messages. This also keeps a
+      // replacement session in use while the old generation waits for delayed cleanup.
+      var iterator = generations.descendingIterator();
+      while (iterator.hasNext()) {
+        SessionGeneration generation = iterator.next();
+        if (!generation.disconnected && username.equals(generation.session.getUsername())) {
+          return generation.session;
+        }
+      }
+
+      // A PUBLISH callback for a disconnected connection may already be queued. Keep its session
+      // available during the cleanup grace period so it still runs with the login that accepted
+      // it. If the replacement uses the same username, the branch above has already selected the
+      // replacement generation.
+      iterator = generations.descendingIterator();
+      while (iterator.hasNext()) {
+        SessionGeneration generation = iterator.next();
+        if (username.equals(generation.session.getUsername())) {
           return generation.session;
         }
       }
       return null;
-    }
-
-    private synchronized void activateOldestPendingGeneration(String username) {
-      if (username == null) {
-        return;
-      }
-      for (SessionGeneration generation : generations) {
-        if (!generation.active && !generation.disconnected) {
-          if (username.equals(generation.session.getUsername())) {
-            generation.active = true;
-            return;
-          }
-        }
-      }
     }
 
     private synchronized SessionGeneration disconnect(String username) {
@@ -307,8 +459,8 @@ public final class MqttSessionRegistry {
         return null;
       }
       for (SessionGeneration generation : generations) {
-        if (!generation.disconnected
-            && generation.active
+        if (generation.active
+            && !generation.disconnected
             && username.equals(generation.session.getUsername())) {
           generation.disconnected = true;
           return generation;
@@ -316,8 +468,8 @@ public final class MqttSessionRegistry {
       }
       // The connection may have authenticated but failed before its CONNECT callback.
       for (SessionGeneration generation : generations) {
-        if (!generation.disconnected
-            && !generation.active
+        if (!generation.active
+            && !generation.disconnected
             && username.equals(generation.session.getUsername())) {
           generation.disconnected = true;
           return generation;

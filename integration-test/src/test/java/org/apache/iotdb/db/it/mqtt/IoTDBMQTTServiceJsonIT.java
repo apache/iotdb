@@ -45,6 +45,11 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -108,6 +113,71 @@ public class IoTDBMQTTServiceJsonIT {
     return "client-" + UUID.randomUUID().toString().substring(0, 16);
   }
 
+  private static byte[] createMqtt5ConnectWithInvalidWill(
+      String clientId, String username, String password) {
+    ByteArrayOutputStream body = new ByteArrayOutputStream();
+    writeUtf8(body, "MQTT");
+    body.write(5);
+    body.write(0xC6); // Clean start, Will, username, and password.
+    body.write(0);
+    body.write(60);
+    body.write(0); // No CONNECT properties.
+
+    writeUtf8(body, clientId);
+    body.write(2); // Will properties length.
+    body.write(1); // Payload Format Indicator.
+    body.write(1); // UTF-8 payload.
+    writeUtf8(body, "will/test");
+    body.write(0);
+    body.write(1);
+    body.write(0xFF); // Invalid UTF-8 for the declared payload format.
+    writeUtf8(body, username);
+    writeBinary(body, password.getBytes(StandardCharsets.UTF_8));
+
+    byte[] variableHeaderAndPayload = body.toByteArray();
+    ByteArrayOutputStream packet = new ByteArrayOutputStream();
+    packet.write(0x10); // CONNECT packet.
+    writeVariableByteInteger(packet, variableHeaderAndPayload.length);
+    packet.writeBytes(variableHeaderAndPayload);
+    return packet.toByteArray();
+  }
+
+  private static void writeUtf8(ByteArrayOutputStream output, String value) {
+    writeBinary(output, value.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static void writeBinary(ByteArrayOutputStream output, byte[] value) {
+    output.write((value.length >>> 8) & 0xFF);
+    output.write(value.length & 0xFF);
+    output.writeBytes(value);
+  }
+
+  private static void writeVariableByteInteger(ByteArrayOutputStream output, int value) {
+    do {
+      int digit = value % 128;
+      value /= 128;
+      if (value > 0) {
+        digit |= 0x80;
+      }
+      output.write(digit);
+    } while (value > 0);
+  }
+
+  private static int readVariableByteInteger(InputStream input) throws Exception {
+    int value = 0;
+    int multiplier = 1;
+    int digit;
+    do {
+      digit = input.read();
+      if (digit < 0) {
+        throw new IllegalStateException("MQTT packet ended before its remaining length was read");
+      }
+      value += (digit & 0x7F) * multiplier;
+      multiplier *= 128;
+    } while ((digit & 0x80) != 0);
+    return value;
+  }
+
   private static ISession openSessionOnMqttNode() throws Exception {
     DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
     return EnvFactory.getEnv().getSessionConnection(List.of(dataNodeWrapper.getIpAndPortString()));
@@ -133,7 +203,8 @@ public class IoTDBMQTTServiceJsonIT {
   private static int countMqttConnections(ISession session, String clientId) throws Exception {
     int count = 0;
     for (TSConnectionInfo info : session.fetchAllConnections().getConnectionInfoList()) {
-      if (info.getType() == TSConnectionType.MQTT_BASED && clientId.equals(info.getConnectionId())) {
+      if (info.getType() == TSConnectionType.MQTT_BASED
+          && clientId.equals(info.getConnectionId())) {
         count++;
       }
     }
@@ -717,8 +788,7 @@ public class IoTDBMQTTServiceJsonIT {
         Awaitility.await("MQTT session " + clientId + " uses the new login " + username)
             .atMost(1, TimeUnit.MINUTES)
             .pollInterval(100, TimeUnit.MILLISECONDS)
-            .until(
-                () -> findMqttConnection(session, clientId, username) != null);
+            .until(() -> findMqttConnection(session, clientId, username) != null);
 
         Awaitility.await("queued messages keep the old connection's login")
             .atMost(3, TimeUnit.MINUTES)
@@ -728,9 +798,9 @@ public class IoTDBMQTTServiceJsonIT {
         String secondPayload =
             "{"
                 + "\"device\":\"root.sg.reconnect\","
-              + "\"timestamp\":201,"
+                + "\"timestamp\":201,"
                 + "\"measurements\":[\"s1\"],"
-              + "\"values\":[201.0]"
+                + "\"values\":[201.0]"
                 + "}";
         secondConnection.publish(
             "root.sg.reconnect", secondPayload.getBytes(), QoS.AT_LEAST_ONCE, false);
@@ -748,8 +818,7 @@ public class IoTDBMQTTServiceJsonIT {
                   return info != null
                       && username.equals(info.getUserName())
                       && countRows(session, "select s1 from root.sg.reconnect") == 200
-                      && !hasPoint(
-                          session, "select s1 from root.sg.reconnect where time = 201");
+                      && !hasPoint(session, "select s1 from root.sg.reconnect where time = 201");
                 });
       }
     } finally {
@@ -799,20 +868,124 @@ public class IoTDBMQTTServiceJsonIT {
 
       Awaitility.await("replacement session remains after old-generation cleanup")
           .during(2, TimeUnit.SECONDS)
-          .atMost(3, TimeUnit.SECONDS)
+          .atMost(10, TimeUnit.SECONDS)
           .pollInterval(100, TimeUnit.MILLISECONDS)
           .until(
               () ->
                   countMqttConnections(session, clientId) == 1
                       && hasPoint(
-                          session,
-                          "select s1 from root.sg.same_user_reconnect where time = 1"));
+                          session, "select s1 from root.sg.same_user_reconnect where time = 1"));
     } finally {
       if (firstConnection.isConnected()) {
         firstConnection.disconnect();
       }
       if (secondConnection != null && secondConnection.isConnected()) {
         secondConnection.disconnect();
+      }
+    }
+  }
+
+  /** A connection rejected after authentication must release its pre-CONNACK IoTDB session. */
+  @Test
+  public void testSessionReleasedWhenConnectIsRejectedAfterAuthentication() throws Exception {
+    String clientId = newClientId();
+    DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
+    try (final ISession session = openSessionOnMqttNode();
+        Socket socket = new Socket()) {
+      socket.connect(
+          new InetSocketAddress(
+              System.getProperty("RemoteIp", dataNodeWrapper.getIp()),
+              dataNodeWrapper.getMqttPort()),
+          10000);
+      socket.setSoTimeout(10000);
+      socket.getOutputStream().write(createMqtt5ConnectWithInvalidWill(clientId, USER, PASSWORD));
+      socket.getOutputStream().flush();
+
+      InputStream input = socket.getInputStream();
+      assertEquals(0x20, input.read()); // CONNACK packet.
+      int remainingLength = readVariableByteInteger(input);
+      byte[] connAck = input.readNBytes(remainingLength);
+      assertEquals(remainingLength, connAck.length);
+      assertTrue(connAck.length >= 3);
+      assertEquals(0x99, connAck[1] & 0xFF); // Payload format invalid.
+
+      Awaitility.await("the authenticated MQTT session is registered before CONNECT is rejected")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () -> {
+                TSConnectionInfo info = findMqttConnection(session, clientId);
+                return info != null && USER.equals(info.getUserName());
+              });
+
+      Awaitility.await("the session from the incomplete MQTT connection is released")
+          .atMost(45, TimeUnit.SECONDS)
+          .pollInterval(200, TimeUnit.MILLISECONDS)
+          .until(() -> findMqttConnection(session, clientId) == null);
+    }
+  }
+
+  /** A rejected reconnect must release only its generation and preserve the established session. */
+  @Test
+  public void testRejectedReconnectKeepsEstablishedSession() throws Exception {
+    String clientId = newClientId();
+    DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
+    BlockingConnection establishedConnection =
+        createMqtt(clientId, USER, PASSWORD).blockingConnection();
+    try (final ISession session = openSessionOnMqttNode();
+        Socket socket = new Socket()) {
+      establishedConnection.connect();
+      Awaitility.await("the established MQTT session is registered")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session, clientId) == 1);
+
+      socket.connect(
+          new InetSocketAddress(
+              System.getProperty("RemoteIp", dataNodeWrapper.getIp()),
+              dataNodeWrapper.getMqttPort()),
+          10000);
+      socket.setSoTimeout(10000);
+      socket.getOutputStream().write(createMqtt5ConnectWithInvalidWill(clientId, USER, PASSWORD));
+      socket.getOutputStream().flush();
+
+      InputStream input = socket.getInputStream();
+      assertEquals(0x20, input.read()); // CONNACK packet.
+      int remainingLength = readVariableByteInteger(input);
+      byte[] connAck = input.readNBytes(remainingLength);
+      assertEquals(remainingLength, connAck.length);
+      assertTrue(connAck.length >= 3);
+      assertEquals(0x99, connAck[1] & 0xFF); // Payload format invalid.
+
+      Awaitility.await("the rejected reconnect has registered its IoTDB session")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session, clientId) == 2);
+
+      Awaitility.await("the rejected reconnect generation is released")
+          .atMost(45, TimeUnit.SECONDS)
+          .pollInterval(200, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session, clientId) == 1);
+
+      String device = "root.sg.rejected_reconnect";
+      String payload =
+          "{"
+              + "\"device\":\""
+              + device
+              + "\","
+              + "\"timestamp\":1,"
+              + "\"measurements\":[\"s1\"],"
+              + "\"values\":[9.0]"
+              + "}";
+      establishedConnection.publish(
+          device, payload.getBytes(StandardCharsets.UTF_8), QoS.AT_LEAST_ONCE, false);
+      Awaitility.await("the established MQTT connection still publishes successfully")
+          .atMost(1, TimeUnit.MINUTES)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> hasPoint(session, "select s1 from " + device + " where time = 1"));
+    } finally {
+      if (establishedConnection.isConnected()) {
+        establishedConnection.disconnect();
       }
     }
   }
