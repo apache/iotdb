@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.treemodel.auto.basic;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
@@ -37,6 +38,7 @@ import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.treemodel.auto.AbstractPipeTreeModelSharedClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.UrlUtils;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.write.record.Tablet;
@@ -46,6 +48,11 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
+
+import javax.management.ObjectName;
+import javax.management.remote.JMXConnector;
+import javax.management.remote.JMXConnectorFactory;
+import javax.management.remote.JMXServiceURL;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -1149,54 +1156,32 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
         final SyncConfigNodeIServiceClient client =
             (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
       statement.execute("create timeseries " + device + ".s1 with datatype=INT64,encoding=RLE");
-      for (int file = 0; file < 24; file++) {
-        final StringBuilder insert =
-            new StringBuilder("insert into " + device + "(time,s1) values ");
-        for (int point = 0; point < 64; point++) {
-          final int value = file * 64 + point;
-          if (point > 0) {
-            insert.append(',');
-          }
-          insert.append('(').append(value).append(',').append(value).append(')');
-          expectedRows.add(value + "," + value + ",");
-        }
-        statement.execute(insert.toString());
-        statement.execute("flush");
-      }
-
-      // The newest files occupy the send slot in a separate time partition. This leaves every
-      // source of the older compaction queued, including while the first send finishes.
-      final long blockerTime = TimeUnit.DAYS.toMillis(7);
       statement.execute(
           "create timeseries " + device + ".payload with datatype=TEXT,encoding=PLAIN");
+      final long blockerTime = 0;
+      final long sourceTimeBase = TimeUnit.DAYS.toMillis(7);
       final byte[] payload = new byte[65536];
       final Random random = new Random(0);
-      for (int blocker = 0; blocker < 2; blocker++) {
-        random.nextBytes(payload);
-        final long time = blockerTime + blocker;
-        final int value = 1536 + blocker;
-        statement.execute(
-            "insert into "
-                + device
-                + "(time,s1,payload) values ("
-                + time
-                + ","
-                + value
-                + ",'"
-                + Base64.getEncoder().encodeToString(payload)
-                + "')");
-        statement.execute("flush");
-        expectedRows.add(time + "," + value + ",");
-      }
+      random.nextBytes(payload);
+      statement.execute(
+          "insert into "
+              + device
+              + "(time,s1,payload) values ("
+              + blockerTime
+              + ",1536,'"
+              + Base64.getEncoder().encodeToString(payload)
+              + "')");
+      statement.execute("flush");
+      expectedRows.add(blockerTime + ",1536,");
 
       final Map<String, String> sinkAttributes = new HashMap<>();
-      sinkAttributes.put("sink", "iotdb-thrift-sink");
+      sinkAttributes.put("sink", "iotdb-thrift-sync-sink");
       sinkAttributes.put("sink.ip", receiver.getIp());
       sinkAttributes.put("sink.port", Integer.toString(receiver.getPort()));
       sinkAttributes.put("sink.enable-compaction", "true");
       sinkAttributes.put("sink.parallel.tasks", "1");
-      // Keep a send in flight while the remaining historical files are compacted.
-      sinkAttributes.put("sink.rate-limit-bytes-per-second", "8192");
+      // Keep a synchronous send in flight while the remaining historical files are compacted.
+      sinkAttributes.put("sink.rate-limit-bytes-per-second", "16384");
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           client
@@ -1210,13 +1195,43 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
               .getCode());
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe(pipeName).getCode());
-      TestUtils.assertDataEventuallyOnEnv(
-          receiverEnv,
-          query + " where time = " + (blockerTime + 1),
-          header,
-          Collections.singleton((blockerTime + 1) + ",1537,"));
 
       try {
+        // Wait for the blocker TsFile to enter the sink before creating the compaction sources.
+        await()
+            .alias("The blocker TsFile queued for " + pipeName)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .atMost(60, TimeUnit.SECONDS)
+            .until(
+                () ->
+                    getPipeMetricSum(senderEnv, pipeName, Metric.UNTRANSFERRED_TSFILE_COUNT) >= 1);
+
+        final int sourceFileCount = 24;
+        for (int file = 0; file < sourceFileCount; file++) {
+          final StringBuilder insert =
+              new StringBuilder("insert into " + device + "(time,s1) values ");
+          for (int point = 0; point < 64; point++) {
+            final int value = file * 64 + point;
+            if (point > 0) {
+              insert.append(',');
+            }
+            final long time = sourceTimeBase + value;
+            insert.append('(').append(time).append(',').append(value).append(')');
+            expectedRows.add(time + "," + value + ",");
+          }
+          statement.execute(insert.toString());
+          statement.execute("flush");
+        }
+
+        await()
+            .alias("All compaction source TsFiles queued for " + pipeName)
+            .pollInterval(1, TimeUnit.SECONDS)
+            .atMost(60, TimeUnit.SECONDS)
+            .until(
+                () ->
+                    getPipeMetricSum(senderEnv, pipeName, Metric.UNTRANSFERRED_TSFILE_COUNT)
+                        >= sourceFileCount + 1);
+
         statement.execute("set configuration 'enable_seq_space_compaction'='true'");
         final Pattern replacementMessage =
             Pattern.compile(
@@ -1227,14 +1242,25 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
             .atMost(60, TimeUnit.SECONDS)
             .until(() -> hasCompactionReplacement(pipeName, replacementMessage));
 
-        PipeTestUtils.awaitDataPipeCompletion(senderEnv, pipeName);
+        TestUtils.assertDataEventuallyOnEnv(
+            receiverEnv,
+            query + " where time = " + blockerTime,
+            header,
+            Collections.singleton(blockerTime + ",1536,"));
+
+        try {
+          PipeTestUtils.awaitDataPipeCompletion(senderEnv, pipeName);
+        } catch (final Exception e) {
+          throw new AssertionError(
+              "Pipe completion did not settle: " + getPipeMetricSummary(senderEnv, pipeName), e);
+        }
         TestUtils.assertDataEventuallyOnEnv(senderEnv, query, header, expectedRows);
         TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, expectedRows);
 
         // A later overwrite must also arrive and commit after the compacted backlog is drained.
         statement.execute("insert into " + device + "(time,s1) values (0,-1),(1536,1536)");
         statement.execute("flush");
-        expectedRows.remove("0,0,");
+        expectedRows.remove("0,1536,");
         expectedRows.add("0,-1,");
         expectedRows.add("1536,1536,");
         PipeTestUtils.awaitDataPipeCompletion(senderEnv, pipeName);
@@ -1243,6 +1269,53 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
       } finally {
         statement.execute("set configuration 'enable_seq_space_compaction'='false'");
       }
+    }
+  }
+
+  private int getPipeMetricSum(final BaseEnv env, final String pipeName, final Metric metric)
+      throws Exception {
+    int valueSum = 0;
+    final ObjectName metricPattern =
+        new ObjectName("org.apache.iotdb.metrics:name=" + metric + ",*");
+    for (final DataNodeWrapper node : env.getDataNodeWrapperList()) {
+      final JMXServiceURL url =
+          new JMXServiceURL(
+              "service:jmx:rmi:///jndi/rmi://"
+                  + UrlUtils.formatTEndPointIpv4AndIpv6Url(node.getIp(), node.getJmxPort())
+                  + "/jmxrmi");
+      try (final JMXConnector connector = JMXConnectorFactory.connect(url)) {
+        for (final ObjectName name :
+            connector.getMBeanServerConnection().queryNames(metricPattern, null)) {
+          if (!"IoTDBAutoGauge".equals(name.getKeyProperty("type"))
+              || (!isMetricTagValue(pipeName, name.getKeyProperty("tag.pipe"))
+                  && !isMetricTagValue(pipeName, name.getKeyProperty("tag.name")))) {
+            continue;
+          }
+          final Object value = connector.getMBeanServerConnection().getAttribute(name, "Value");
+          if (value instanceof Number number) {
+            valueSum += number.intValue();
+          }
+        }
+      }
+    }
+    return valueSum;
+  }
+
+  private static boolean isMetricTagValue(final String expectedValue, final String actualValue) {
+    return actualValue != null
+        && expectedValue.equals(
+            actualValue.startsWith("\"") ? ObjectName.unquote(actualValue) : actualValue);
+  }
+
+  private String getPipeMetricSummary(final BaseEnv env, final String pipeName) {
+    try {
+      return String.format(
+          "remainingEventCount=%d, untransferredTsFileCount=%d, commitQueueSize=%d",
+          getPipeMetricSum(env, pipeName, Metric.PIPE_DATANODE_REMAINING_EVENT_COUNT),
+          getPipeMetricSum(env, pipeName, Metric.UNTRANSFERRED_TSFILE_COUNT),
+          getPipeMetricSum(env, pipeName, Metric.PIPE_EVENT_COMMIT_QUEUE_SIZE));
+    } catch (final Exception e) {
+      return "pipe metrics unavailable: " + e.getMessage();
     }
   }
 

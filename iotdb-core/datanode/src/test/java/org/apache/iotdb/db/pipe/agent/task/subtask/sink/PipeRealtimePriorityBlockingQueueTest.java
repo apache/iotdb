@@ -49,6 +49,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.awaitility.Awaitility.await;
@@ -508,6 +509,27 @@ public class PipeRealtimePriorityBlockingQueueTest {
   }
 
   @Test
+  public void testReplaceRestoresSourcesWhenTargetReferenceCannotBeIncreased() throws Exception {
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
+    final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
+    final File sourceFile = newTsFile("source.tsfile");
+    final File targetFile = newTsFile("missing-target.tsfile");
+    Assert.assertTrue(targetFile.delete());
+    final PipeTsFileInsertionEvent sourceEvent = createEvent(sourceFile, committerKey, 1L);
+    queue.offer(sourceEvent);
+
+    queue.replace(
+        "1",
+        Collections.singleton(new TsFileResource(sourceFile)),
+        Collections.singletonList(new TsFileResource(targetFile)));
+
+    Assert.assertSame(sourceEvent, queue.directPoll());
+    Assert.assertNull(queue.directPoll());
+    verify(sourceEvent, never())
+        .decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
+  }
+
+  @Test
   public void testReplaceKeepsCompactedEventsAtTheOldestQueuePosition() throws Exception {
     final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
@@ -602,13 +624,57 @@ public class PipeRealtimePriorityBlockingQueueTest {
   }
 
   @Test
-  public void testPollCanRaceWithReplacementWithoutCorruptingQueue() throws Exception {
+  public void testCascadedReplacementPreservesAllCommitIds() throws Exception {
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
+    final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
+    final File sourceFile0 = newTsFile("source0.tsfile");
+    final File sourceFile1 = newTsFile("source1.tsfile");
+    final File firstTargetFile = newTsFile("first-target.tsfile");
+    final File secondTargetFile = newTsFile("second-target.tsfile");
+    final PipeTsFileInsertionEvent sourceEvent0 = createEvent(sourceFile0, committerKey, 1L);
+    final PipeTsFileInsertionEvent sourceEvent1 = createEvent(sourceFile1, committerKey, 2L);
+
+    try {
+      queue.offer(sourceEvent0);
+      queue.offer(sourceEvent1);
+      queue.replace(
+          "1",
+          new HashSet<>(
+              Arrays.asList(new TsFileResource(sourceFile0), new TsFileResource(sourceFile1))),
+          Collections.singletonList(new TsFileResource(firstTargetFile)));
+      Assert.assertTrue(queue.peek() instanceof PipeCompactedTsFileInsertionEvent);
+
+      queue.replace(
+          "1",
+          Collections.singleton(new TsFileResource(firstTargetFile)),
+          Collections.singletonList(new TsFileResource(secondTargetFile)));
+
+      final Event queuedEvent = queue.directPoll();
+      Assert.assertTrue(queuedEvent instanceof PipeCompactedTsFileInsertionEvent);
+      final PipeCompactedTsFileInsertionEvent compactedEvent =
+          (PipeCompactedTsFileInsertionEvent) queuedEvent;
+      Assert.assertEquals(Arrays.asList(1L, 2L), compactedEvent.getCommitIds());
+      Assert.assertEquals(2L, compactedEvent.getCommitId());
+      Assert.assertEquals(
+          secondTargetFile.getAbsoluteFile(), compactedEvent.getSourceTsFile().getAbsoluteFile());
+      compactedEvent.decreaseReferenceCount(
+          PipeRealtimePriorityBlockingQueue.class.getName(), false);
+      Assert.assertNull(queue.directPoll());
+    } finally {
+      queue.discardAllEvents();
+    }
+  }
+
+  @Test
+  public void testPollWaitsForReplacementToCommitItsSourceEventsAtomically() throws Exception {
     final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
     final File sourceFile = newTsFile("source.tsfile");
     final PipeTsFileInsertionEvent event = createEvent(sourceFile, committerKey, 1L);
-    final CountDownLatch sourcePathRead = new CountDownLatch(1);
+    final AtomicInteger sourcePathReads = new AtomicInteger(0);
+    final CountDownLatch sourceRemovedFromQueue = new CountDownLatch(1);
     final CountDownLatch allowReplacementToContinue = new CountDownLatch(1);
+    final CountDownLatch pollAttempting = new CountDownLatch(1);
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     final File targetFile = newTsFile("target.tsfile");
     PipeCompactedTsFileInsertionEvent replacement = null;
@@ -616,8 +682,10 @@ public class PipeRealtimePriorityBlockingQueueTest {
     try {
       doAnswer(
               invocation -> {
-                sourcePathRead.countDown();
-                Assert.assertTrue(allowReplacementToContinue.await(5, TimeUnit.SECONDS));
+                if (sourcePathReads.incrementAndGet() == 3) {
+                  sourceRemovedFromQueue.countDown();
+                  Assert.assertTrue(allowReplacementToContinue.await(5, TimeUnit.SECONDS));
+                }
                 return sourceFile;
               })
           .when(event)
@@ -631,18 +699,23 @@ public class PipeRealtimePriorityBlockingQueueTest {
                       "1",
                       Collections.singleton(new TsFileResource(sourceFile)),
                       Collections.singletonList(new TsFileResource(targetFile))));
-      Assert.assertTrue(sourcePathRead.await(5, TimeUnit.SECONDS));
-      final Future<Event> pollFuture = executor.submit(queue::directPoll);
-      Assert.assertSame(event, pollFuture.get(5, TimeUnit.SECONDS));
+      Assert.assertTrue(sourceRemovedFromQueue.await(5, TimeUnit.SECONDS));
+      final Future<Event> pollFuture =
+          executor.submit(
+              () -> {
+                pollAttempting.countDown();
+                return queue.directPoll();
+              });
+      Assert.assertTrue(pollAttempting.await(5, TimeUnit.SECONDS));
+      Assert.assertThrows(TimeoutException.class, () -> pollFuture.get(100, TimeUnit.MILLISECONDS));
 
       allowReplacementToContinue.countDown();
       replacementFuture.get(5, TimeUnit.SECONDS);
-      verify(event, never())
-          .decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
-      Assert.assertEquals(1, queue.getTsFileInsertionEventCount());
-      final Event queuedEvent = queue.directPoll();
+      final Event queuedEvent = pollFuture.get(5, TimeUnit.SECONDS);
       Assert.assertTrue(queuedEvent instanceof PipeCompactedTsFileInsertionEvent);
       replacement = (PipeCompactedTsFileInsertionEvent) queuedEvent;
+      verify(event)
+          .decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
       Assert.assertEquals(
           targetFile.getAbsoluteFile(), replacement.getSourceTsFile().getAbsoluteFile());
       Assert.assertEquals(Collections.singletonList(1L), replacement.getCommitIds());

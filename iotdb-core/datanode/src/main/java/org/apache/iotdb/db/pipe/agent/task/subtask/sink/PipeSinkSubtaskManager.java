@@ -104,7 +104,9 @@ public class PipeSinkSubtaskManager {
                   PipeSinkConstant.CONNECTOR_ENABLE_COMPACTION_KEY,
                   PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY),
               PipeSinkConstant.CONNECTOR_ENABLE_COMPACTION_DEFAULT_VALUE);
-      realTimeFirst |= enableCompaction;
+      // Compaction replacement requires the realtime-priority queue, but an explicit FIFO choice
+      // takes precedence and disables replacement for this sink.
+      enableCompaction &= realTimeFirst;
     }
     final String attributeDisplayStringWithPrefix =
         isDataRegionSink
