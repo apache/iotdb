@@ -21,6 +21,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.predicate;
 
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
@@ -32,6 +33,7 @@ import org.apache.tsfile.read.common.type.IntType;
 import org.apache.tsfile.read.common.type.LongType;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.read.filter.operator.FalseLiteralFilter;
+import org.apache.tsfile.read.filter.operator.IntegerFilterOperators;
 import org.apache.tsfile.read.filter.operator.LongFilterOperators;
 import org.apache.tsfile.read.filter.operator.ValueIsNotNullOperator;
 import org.junit.Assert;
@@ -502,5 +504,171 @@ public class TablePredicateConversionTest {
             predicate, int32MeasurementColumnsIndexMap, int32SchemaMap, null, null, null);
 
     Assert.assertEquals(new LongFilterOperators.ValueGtEq(0, 123), actualFilter);
+  }
+
+  @Test
+  public void testBetweenIntAndDoubleLiteralAndInt32Column() {
+    // int32Column BETWEEN 1 AND 2.5
+    // The lower bound is rounded up to 1 and the upper bound is rounded down to 2, so the
+    // floating point bounds are converted to the integral bounds [1, 2].
+    // Result: IntegerFilterOperators.ValueBetweenAnd(1, 2)
+    LongLiteral int64Constant = new LongLiteral("1");
+    DoubleLiteral doubleLiteral = new DoubleLiteral("2.5");
+
+    Expression predicate = new BetweenPredicate(int32Column, int64Constant, doubleLiteral);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int32MeasurementColumnsIndexMap, int32SchemaMap, null, null, null);
+
+    Assert.assertEquals(new IntegerFilterOperators.ValueBetweenAnd(0, 1, 2), actualFilter);
+  }
+
+  @Test
+  public void testBetweenDoubleLiteralsAndInt32Column() {
+    // int32Column BETWEEN 1.5 AND 2.5
+    // The range [1.5, 2.5] contains only one integer, so the filter is converted to an
+    // equality predicate.
+    // Result: IntegerFilterOperators.ValueEq(2)
+    DoubleLiteral lowerDoubleLiteral = new DoubleLiteral("1.5");
+    DoubleLiteral upperDoubleLiteral = new DoubleLiteral("2.5");
+
+    Expression predicate =
+        new BetweenPredicate(int32Column, lowerDoubleLiteral, upperDoubleLiteral);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int32MeasurementColumnsIndexMap, int32SchemaMap, null, null, null);
+
+    Assert.assertEquals(new IntegerFilterOperators.ValueEq(0, 2), actualFilter);
+  }
+
+  @Test
+  public void testBetweenDoubleLiteralsWithoutIntegerAndInt32Column() {
+    // int32Column BETWEEN 1.2 AND 1.8
+    // No integer lies in [1.2, 1.8], so the range is empty.
+    // Result: FalseLiteralFilter (Always False)
+    DoubleLiteral lowerDoubleLiteral = new DoubleLiteral("1.2");
+    DoubleLiteral upperDoubleLiteral = new DoubleLiteral("1.8");
+
+    Expression predicate =
+        new BetweenPredicate(int32Column, lowerDoubleLiteral, upperDoubleLiteral);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int32MeasurementColumnsIndexMap, int32SchemaMap, null, null, null);
+
+    Assert.assertEquals(new FalseLiteralFilter(), actualFilter);
+  }
+
+  @Test
+  public void testBetweenIntLiteralOverIntegerMaxAndInt32Column() {
+    // int32Column BETWEEN 1 AND 4294967298
+    // 4294967298 is greater than Integer.MAX_VALUE, so the bounds are kept as Long values and
+    // the filter is constructed with INT64, which is the same promotion as the compare filter.
+    // Result: LongFilterOperators.ValueBetweenAnd(1, 4294967298)
+    LongLiteral int64Constant = new LongLiteral("1");
+    LongLiteral overIntegerMaxConstant = new LongLiteral("4294967298");
+
+    Expression predicate = new BetweenPredicate(int32Column, int64Constant, overIntegerMaxConstant);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int32MeasurementColumnsIndexMap, int32SchemaMap, null, null, null);
+
+    Assert.assertEquals(new LongFilterOperators.ValueBetweenAnd(0, 1L, 4294967298L), actualFilter);
+  }
+
+  @Test
+  public void testBetweenIntLiteralsOverIntegerMaxAndInt32Column() {
+    // Both bounds are greater than Integer.MAX_VALUE (approximately 2.14E9), so no value of
+    // int32Column can satisfy the predicate.
+    // Result: FalseLiteralFilter (Always False)
+    LongLiteral outPositiveRangeLowerConstant = new LongLiteral("3000000000");
+    LongLiteral outPositiveRangeUpperConstant = new LongLiteral("4000000000");
+
+    Expression predicate =
+        new BetweenPredicate(
+            int32Column, outPositiveRangeLowerConstant, outPositiveRangeUpperConstant);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int32MeasurementColumnsIndexMap, int32SchemaMap, null, null, null);
+
+    Assert.assertEquals(new FalseLiteralFilter(), actualFilter);
+  }
+
+  @Test
+  public void testBetweenLargeIntLiteralAndInt64Column() {
+    // int64Column BETWEEN 9007199254740993 AND 9007199254740995
+    // Both bounds are greater than 2^53, so converting them to double would lose precision.
+    // The integral bounds are passed to the filter as they are.
+    // Result: LongFilterOperators.ValueBetweenAnd(9007199254740993, 9007199254740995)
+    LongLiteral belowPrecisionLimitLowerConstant = new LongLiteral("9007199254740993");
+    LongLiteral belowPrecisionLimitUpperConstant = new LongLiteral("9007199254740995");
+
+    Expression predicate =
+        new BetweenPredicate(
+            int64Column, belowPrecisionLimitLowerConstant, belowPrecisionLimitUpperConstant);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int64MeasurementColumnsIndexMap, int64SchemaMap, null, null, null);
+
+    Assert.assertEquals(
+        new LongFilterOperators.ValueBetweenAnd(0, 9007199254740993L, 9007199254740995L),
+        actualFilter);
+  }
+
+  @Test
+  public void testBetweenIntLiteralsAndInt32Column() {
+    // Regression test: both bounds are within the range of INT32, the filter keeps unchanged.
+    // Result: IntegerFilterOperators.ValueBetweenAnd(1, 2)
+    LongLiteral int64Constant = new LongLiteral("1");
+    LongLiteral int64UpperConstant = new LongLiteral("2");
+
+    Expression predicate = new BetweenPredicate(int32Column, int64Constant, int64UpperConstant);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int32MeasurementColumnsIndexMap, int32SchemaMap, null, null, null);
+
+    Assert.assertEquals(new IntegerFilterOperators.ValueBetweenAnd(0, 1, 2), actualFilter);
+  }
+
+  @Test
+  public void testBetweenDoubleLiteralsAtLongMaxBoundaryAndInt64Column() {
+    // 9223372036854775808.0 is exactly 2^63, which is out of the range of INT64.
+    // (double) Long.MAX_VALUE rounds to the same value, so a "greater than Long.MAX_VALUE" check
+    // would let it through and saturate to Long.MAX_VALUE, while the correct result is empty.
+    // Result: FalseLiteralFilter
+    DoubleLiteral boundaryConstant = new DoubleLiteral("9223372036854775808.0");
+
+    Expression predicate = new BetweenPredicate(int64Column, boundaryConstant, boundaryConstant);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int64MeasurementColumnsIndexMap, int64SchemaMap, null, null, null);
+
+    Assert.assertEquals(new FalseLiteralFilter(), actualFilter);
+  }
+
+  @Test
+  public void testBetweenDoubleLiteralAtLongMaxBoundaryAndInt64Column() {
+    // int64Column BETWEEN 0.0 AND 9223372036854775808.0
+    // The lower bound keeps 0, while the upper bound is 2^63 and saturates to Long.MAX_VALUE,
+    // which is the expected upper bound of the whole INT64 range.
+    // Result: LongFilterOperators.ValueBetweenAnd(0, Long.MAX_VALUE)
+    DoubleLiteral zeroConstant = new DoubleLiteral("0.0");
+    DoubleLiteral boundaryConstant = new DoubleLiteral("9223372036854775808.0");
+
+    Expression predicate = new BetweenPredicate(int64Column, zeroConstant, boundaryConstant);
+
+    Filter actualFilter =
+        PredicateUtils.convertPredicateToFilter(
+            predicate, int64MeasurementColumnsIndexMap, int64SchemaMap, null, null, null);
+
+    Assert.assertEquals(
+        new LongFilterOperators.ValueBetweenAnd(0, 0L, Long.MAX_VALUE), actualFilter);
   }
 }
