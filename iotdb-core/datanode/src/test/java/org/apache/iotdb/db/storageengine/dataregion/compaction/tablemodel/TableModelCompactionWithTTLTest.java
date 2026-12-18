@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
@@ -99,7 +100,12 @@ public class TableModelCompactionWithTTLTest extends AbstractTableModelCompactio
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -128,7 +134,12 @@ public class TableModelCompactionWithTTLTest extends AbstractTableModelCompactio
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertTrue(target.getFileStartTime() > startTime && target.getFileEndTime() == endTime);
@@ -157,7 +168,12 @@ public class TableModelCompactionWithTTLTest extends AbstractTableModelCompactio
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertTrue(target.getFileStartTime() == startTime && target.getFileEndTime() == endTime);

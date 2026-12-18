@@ -1938,7 +1938,12 @@ public class MTreeBelowDatabaseMemoryImpl {
     return notExistNum;
   }
 
-  public void createOrUpdateTableDevice(
+  /**
+   * Creates a table device when absent and updates its attributes when requested.
+   *
+   * @return whether a new table device was created
+   */
+  public boolean createOrUpdateTableDevice(
       final String tableName,
       final String[] devicePath,
       final IntSupplier attributePointerGetter,
@@ -1964,6 +1969,7 @@ public class MTreeBelowDatabaseMemoryImpl {
     }
 
     final IDeviceMNode<IMemMNode> entityMNode;
+    final boolean created;
 
     synchronized (this) {
       if (cur.isDevice()) {
@@ -1980,11 +1986,13 @@ public class MTreeBelowDatabaseMemoryImpl {
         final TableDeviceInfo<IMemMNode> deviceInfo =
             (TableDeviceInfo<IMemMNode>) entityMNode.getDeviceInfo();
         attributeUpdater.accept(deviceInfo.getAttributePointer());
+        created = false;
       } else {
         entityMNode = setToEntityAndUpdateFlags(cur);
         final TableDeviceInfo<IMemMNode> deviceInfo = new TableDeviceInfo<>();
         deviceInfo.setAttributePointer(attributePointerGetter.getAsInt());
         entityMNode.getAsInternalMNode().setDeviceInfo(deviceInfo);
+        created = true;
         regionStatistics.addTableDevice(tableName);
         if (LOGGER.isDebugEnabled()) {
           LOGGER.debug(
@@ -1992,6 +2000,7 @@ public class MTreeBelowDatabaseMemoryImpl {
         }
       }
     }
+    return created;
   }
 
   public void updateTableDevice(

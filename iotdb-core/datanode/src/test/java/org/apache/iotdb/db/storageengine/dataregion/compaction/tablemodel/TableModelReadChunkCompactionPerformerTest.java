@@ -24,6 +24,7 @@ import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.read.control.FileReaderManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -105,7 +106,12 @@ public class TableModelReadChunkCompactionPerformerTest extends AbstractTableMod
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource targetResource = tsFileManager.getTsFileList(true).get(0);
     try (TsFileSequenceReader reader =
@@ -167,7 +173,12 @@ public class TableModelReadChunkCompactionPerformerTest extends AbstractTableMod
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource targetResource = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(1, targetResource.getDevices().size());
@@ -222,7 +233,12 @@ public class TableModelReadChunkCompactionPerformerTest extends AbstractTableMod
     try {
       InnerSpaceCompactionTask task =
           new InnerSpaceCompactionTask(
-              0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+              0,
+              tsFileManager,
+              seqResources,
+              true,
+              new ReadChunkCompactionPerformer(),
+              CompactionTaskSerialID.ZERO);
       Assert.assertTrue(task.start());
     } finally {
       config.setChunkMetadataSizeProportion(originalChunkMetadataSizeProportion);

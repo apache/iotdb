@@ -60,11 +60,10 @@ public class CompactionAlignedChunkWriter extends AlignedChunkWriterImpl {
     super(timeSchema, valueSchemaList, encryptParameter);
   }
 
-  protected CompactionAlignedChunkWriter(
+  protected final void initializeChunkWriters(
       TimeChunkWriter timeChunkWriter,
       List<IMeasurementSchema> valueSchemaList,
       EncryptParameter encryptParameter) {
-    super();
     this.timeChunkWriter = timeChunkWriter;
     this.encryptParam = encryptParameter;
     this.valueChunkWriterList = new ArrayList<>(valueSchemaList.size());

@@ -333,35 +333,41 @@ public class TsFileNameGenerator {
     return resource;
   }
 
-  public static List<TsFileResource> getNewInnerCompactionTargetFileResources(
-      List<TsFileResource> tsFileResources, boolean sequence)
+  public static List<TsFileResource> createLocalInnerCompactionTargetTsFileResources(
+      List<TsFileResource> orderedTargetPositionSources,
+      List<TsFileResource> performerSources,
+      boolean sequence,
+      String targetFileSuffix)
       throws IOException, DiskSpaceInsufficientException {
     long maxInnerCompactionCount = Long.MIN_VALUE;
     long maxCrossMergeCount = Long.MIN_VALUE;
     int maxTierLevel = 0;
-    for (TsFileResource resource : tsFileResources) {
+    for (TsFileResource resource : orderedTargetPositionSources) {
       TsFileName tsFileName = getTsFileName(resource.getTsFile().getName());
       maxInnerCompactionCount = Math.max(tsFileName.innerCompactionCnt, maxInnerCompactionCount);
       maxCrossMergeCount = Math.max(tsFileName.crossCompactionCnt, maxCrossMergeCount);
+    }
+    for (TsFileResource resource : performerSources) {
       maxTierLevel = Math.max(resource.getTierLevel(), maxTierLevel);
     }
-    List<TsFileResource> targetResources = new ArrayList<>(tsFileResources.size());
-    for (TsFileResource resource : tsFileResources) {
+    int targetTierLevel = maxTierLevel;
+    List<TsFileResource> targetResources = new ArrayList<>(orderedTargetPositionSources.size());
+    for (TsFileResource resource : orderedTargetPositionSources) {
       TsFileName tsFileName = getTsFileName(resource.getTsFile().getName());
       TsFileResource targetResource =
           new TsFileResource(
               new File(
                   generateNewTsFilePathWithMkdir(
                       sequence,
-                      tsFileResources.get(0).getDatabaseName(),
-                      tsFileResources.get(0).getDataRegionId(),
-                      tsFileResources.get(0).getTimePartition(),
+                      orderedTargetPositionSources.get(0).getDatabaseName(),
+                      orderedTargetPositionSources.get(0).getDataRegionId(),
+                      orderedTargetPositionSources.get(0).getTimePartition(),
                       tsFileName.time,
                       tsFileName.version,
                       (int) maxInnerCompactionCount + 1,
                       (int) maxCrossMergeCount,
-                      maxTierLevel,
-                      IoTDBConstant.INNER_COMPACTION_TMP_FILE_SUFFIX)),
+                      targetTierLevel,
+                      targetFileSuffix)),
               TsFileResourceStatus.COMPACTING);
       targetResource.setSeq(sequence);
       targetResources.add(targetResource);
@@ -371,12 +377,20 @@ public class TsFileNameGenerator {
 
   public static TsFileResource getSettleCompactionTargetFileResources(
       List<TsFileResource> tsFileResources, boolean sequence) throws IOException {
+    return getSettleCompactionTargetFileResources(
+        tsFileResources, sequence, IoTDBConstant.SETTLE_SUFFIX);
+  }
+
+  public static TsFileResource getSettleCompactionTargetFileResources(
+      List<TsFileResource> tsFileResources, boolean sequence, String targetSuffix)
+      throws IOException {
     long minTime = Long.MAX_VALUE;
     long maxTime = Long.MIN_VALUE;
     long minVersion = Long.MAX_VALUE;
     long maxVersion = Long.MIN_VALUE;
     long maxInnerMergeCount = Long.MIN_VALUE;
     long maxCrossMergeCount = Long.MIN_VALUE;
+    int maxTierLevel = 0;
     for (TsFileResource resource : tsFileResources) {
       TsFileName tsFileName = getTsFileName(resource.getTsFile().getName());
       minTime = Math.min(tsFileName.time, minTime);
@@ -385,33 +399,34 @@ public class TsFileNameGenerator {
       maxVersion = Math.max(tsFileName.version, maxVersion);
       maxInnerMergeCount = Math.max(tsFileName.innerCompactionCnt, maxInnerMergeCount);
       maxCrossMergeCount = Math.max(tsFileName.crossCompactionCnt, maxCrossMergeCount);
+      maxTierLevel = Math.max(resource.getTierLevel(), maxTierLevel);
     }
-    // set target resource to COMPACTING until the end of this task
-    return sequence
-        ? new TsFileResource(
-            new File(
-                tsFileResources.get(0).getTsFile().getParent(),
-                minTime
-                    + FILE_NAME_SEPARATOR
-                    + minVersion
-                    + FILE_NAME_SEPARATOR
-                    + (maxInnerMergeCount + 1)
-                    + FILE_NAME_SEPARATOR
-                    + maxCrossMergeCount
-                    + IoTDBConstant.SETTLE_SUFFIX),
-            TsFileResourceStatus.COMPACTING)
-        : new TsFileResource(
-            new File(
-                tsFileResources.get(0).getTsFile().getParent(),
-                maxTime
-                    + FILE_NAME_SEPARATOR
-                    + maxVersion
-                    + FILE_NAME_SEPARATOR
-                    + (maxInnerMergeCount + 1)
-                    + FILE_NAME_SEPARATOR
-                    + maxCrossMergeCount
-                    + IoTDBConstant.SETTLE_SUFFIX),
-            TsFileResourceStatus.COMPACTING);
+    long time = sequence ? minTime : maxTime;
+    long version = sequence ? minVersion : maxVersion;
+    int innerCompactionCount = (int) maxInnerMergeCount + 1;
+    int crossCompactionCount = (int) maxCrossMergeCount;
+    try {
+      int targetTierLevel = maxTierLevel;
+      TsFileResource targetResource =
+          new TsFileResource(
+              new File(
+                  generateNewTsFilePathWithMkdir(
+                      sequence,
+                      tsFileResources.get(0).getDatabaseName(),
+                      tsFileResources.get(0).getDataRegionId(),
+                      tsFileResources.get(0).getTimePartition(),
+                      time,
+                      version,
+                      innerCompactionCount,
+                      crossCompactionCount,
+                      targetTierLevel,
+                      targetSuffix)),
+              TsFileResourceStatus.COMPACTING);
+      targetResource.setSeq(sequence);
+      return targetResource;
+    } catch (DiskSpaceInsufficientException e) {
+      throw new IOException(e);
+    }
   }
 
   public static class TsFileName {

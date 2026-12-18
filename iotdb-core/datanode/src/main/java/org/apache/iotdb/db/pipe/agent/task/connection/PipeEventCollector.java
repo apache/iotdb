@@ -197,8 +197,7 @@ public class PipeEventCollector implements EventCollector {
       return;
     }
 
-    // Only used by events containing delete data node, no need to bind progress index here since
-    // delete data event does not have progress index currently
+    // An empty intersection leaves the original delete and its progress with the processor.
     (deleteDataEvent.getDeleteDataNode() instanceof DeleteDataNode
             ? IoTDBSchemaRegionSource.TREE_PATTERN_PARSE_VISITOR
                 .process(

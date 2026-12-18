@@ -413,7 +413,7 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     if (chunkMetadata == null || chunkMetadata.getStatistics().getCount() == 0) {
       return new InstantChunkLoader();
     }
-    Chunk chunk = reader.readMemChunk(chunkMetadata);
+    Chunk chunk = reader.readMemChunk(chunkMetadata).decryptToPlaintext();
     return new InstantChunkLoader(reader.getFileName(), chunkMetadata, chunk);
   }
 
@@ -423,7 +423,11 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     if (chunkMetadata == null || chunkMetadata.getStatistics().getCount() == 0) {
       return new InstantChunkLoader();
     }
-    Chunk chunk = reader.readMemChunk(chunkMetadata).rewrite(chunkMetadata.getNewType(), timeChunk);
+    Chunk sourceChunk = reader.readMemChunk(chunkMetadata).decryptToPlaintext();
+    Chunk chunk =
+        chunkMetadata.getNewType() != null
+            ? sourceChunk.rewrite(chunkMetadata.getNewType(), timeChunk)
+            : sourceChunk;
 
     if (chunkMetadata.getNewType() != null) {
       chunkMetadata.setTsDataType(chunkMetadata.getNewType());

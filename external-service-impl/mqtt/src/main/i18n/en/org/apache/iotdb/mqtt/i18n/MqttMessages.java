@@ -33,6 +33,34 @@ public final class MqttMessages {
       "onPublish execution exception, msg is [{}], error is ";
   public static final String PROCESS_RESULT = "process result: {}";
 
+  // --- TsFileTopicHandler ---
+  public static final String TSFILE_MESSAGE_DROPPED =
+      "TsFile message from client {} on topic {} dropped: {}";
+  public static final String TSFILE_MESSAGE_HANDED_OVER =
+      "TsFile message from client {} on topic {} handed to active loading as {}";
+  public static final String TSFILE_REASON_LOAD_DISABLED = "active loading is disabled";
+  public static final String TSFILE_REASON_READ_ONLY = "the node is read-only";
+  public static final String TSFILE_REASON_NO_USER = "the client has no user name";
+  public static final String TSFILE_TOPIC_PREFIX =
+      "MQTT messages on topic prefix {} are complete TsFiles handed to active loading";
+  public static final String TSFILE_TOPIC_PREFIX_INVALID =
+      "Invalid mqtt_tsfile_topic_prefix '%s': %s";
+  public static final String TSFILE_TOPIC_PREFIX_WILDCARD = "it must not contain '+' or '#'";
+  public static final String TSFILE_TOPIC_PREFIX_EMPTY_LEVEL =
+      "it must not contain empty topic levels";
+  public static final String TSFILE_REASON_RESERVED_TOPIC =
+      "topic levels below the prefix that start with '$' are reserved for future versions";
+  public static final String TSFILE_REASON_RESERVED_PAYLOAD =
+      "the payload of %d bytes does not start with the TsFile magic; such payloads are reserved"
+          + " for future versions";
+  public static final String TSFILE_REASON_INCOMPLETE =
+      "the payload of %d bytes starts with the TsFile magic but is not a complete TsFile";
+  public static final String TSFILE_REASON_NO_STAGING_DIR =
+      "no active loading directory available to stage the payload of %d bytes";
+  public static final String TSFILE_REASON_LOAD_REFUSED = "no active loading directory available";
+  public static final String TSFILE_REASON_HAND_OVER_FAILED =
+      "staging the payload of %d bytes or handing it to active loading failed";
+
   // --- MQTTService ---
   public static final String SERVER_START_EXCEPTION = "Exception while starting server";
   public static final String STOPPING_MQTT_SERVICE = "Stopping IoTDB MQTT service...";

@@ -90,7 +90,7 @@ public class FirstBatchCompactionAlignedChunkWriter extends CompactionAlignedChu
       IMeasurementSchema timeSchema,
       List<IMeasurementSchema> valueSchemaList,
       EncryptParameter param) {
-    super(
+    initializeChunkWriters(
         new FirstBatchCompactionTimeChunkWriter(
             timeSchema.getMeasurementName(),
             timeSchema.getCompressor(),
@@ -197,10 +197,14 @@ public class FirstBatchCompactionAlignedChunkWriter extends CompactionAlignedChu
     }
 
     @Override
-    public void writePageHeaderAndDataIntoBuff(ByteBuffer data, PageHeader header)
+    protected void writePageHeaderAndDataIntoBuffInternal(ByteBuffer data, PageHeader header)
         throws PageException {
+      recordPage(header);
+      super.writePageHeaderAndDataIntoBuffInternal(data, header);
+    }
+
+    private void recordPage(PageHeader header) {
       pageTimeRanges.add(new CompactPagePlan(header.getStartTime(), header.getEndTime(), true));
-      super.writePageHeaderAndDataIntoBuff(data, header);
     }
 
     public List<CompactPagePlan> getPageTimeRanges() {

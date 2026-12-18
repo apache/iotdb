@@ -37,6 +37,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.service.metrics.CompactionMetrics;
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.ICompactionFileOperationAdaptor;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -80,6 +81,8 @@ import java.util.stream.Collectors;
 public class CompactionUtils {
   private static final Logger logger =
       LoggerFactory.getLogger(IoTDBConstant.COMPACTION_LOGGER_NAME);
+  private static final ICompactionFileOperationAdaptor FILE_OPERATION_ADAPTOR =
+      ICompactionFileOperationAdaptor.getInstance();
   private static final String SYSTEM = "system";
 
   private static ISchemaFetcher schemaFetcherForTest = null;
@@ -402,7 +405,7 @@ public class CompactionUtils {
   }
 
   public static void deleteTsFileResourceWithoutLock(TsFileResource resource) {
-    if (!resource.remove()) {
+    if (!FILE_OPERATION_ADAPTOR.remove(resource)) {
       logger.warn(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_DELETE_FILE_FAILED_FILE_PATH_IS_6E1D2670,
           resource.getTsFile().getAbsolutePath());

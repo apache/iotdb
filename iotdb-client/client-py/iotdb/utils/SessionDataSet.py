@@ -124,9 +124,8 @@ class SessionDataSet(object):
         Evaluate if there are more DataFrames to be fetched.
         :return: whether there are more DataFrames to be fetched
         """
-        # Check if buffer has data or if there are more results to fetch
         rpc_ds = self.iotdb_rpc_data_set
-        return rpc_ds._has_buffered_data() or rpc_ds._has_next_result_set()
+        return rpc_ds._has_buffered_data() or rpc_ds.next()
 
     def next_df(self) -> Optional[pd.DataFrame]:
         """

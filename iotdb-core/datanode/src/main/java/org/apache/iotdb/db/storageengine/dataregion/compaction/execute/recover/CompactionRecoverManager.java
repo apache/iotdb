@@ -22,6 +22,7 @@ package org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InsertionCrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.SettleCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionLogger;
@@ -45,9 +46,8 @@ import static org.apache.iotdb.commons.conf.IoTDBConstant.MODS_SETTLE_FILE_SUFFI
 import static org.apache.iotdb.commons.conf.IoTDBConstant.SETTLE_SUFFIX;
 
 /**
- * CompactionRecoverManager searches compaction log and call {@link CompactionRecoverTask} to
- * execute the recover process for all compaction task sequentially, including InnerCompactionTask
- * in sequence/unsequence space, CrossSpaceCompaction.
+ * CompactionRecoverManager searches compaction logs and dispatches recovery to the corresponding
+ * compaction task implementation.
  */
 public class CompactionRecoverManager {
   private static final Logger logger =
@@ -79,28 +79,29 @@ public class CompactionRecoverManager {
             logicalDatabaseName,
             databaseDir.getAbsolutePath());
         if (!databaseDir.exists()) {
-          return;
+          continue;
         }
         File[] timePartitionDirs = databaseDir.listFiles();
         if (timePartitionDirs == null) {
-          return;
+          continue;
         }
         for (File timePartitionDir : timePartitionDirs) {
           if (!timePartitionDir.isDirectory()
               || !Pattern.compile("-?\\d+").matcher(timePartitionDir.getName()).matches()) {
             continue;
           }
+          long timePartition = Long.parseLong(timePartitionDir.getName());
           logger.info(
               StorageEngineMessages
                   .STORAGE_LOG_COMPACTION_RECOVER_RECOVER_COMPACTION_IN_TIME_PARTITION_FA2FC44D,
               logicalDatabaseName,
               timePartitionDir.getAbsolutePath());
           // including repair task
-          recoverCompaction(CompactionTaskType.INNER_SEQ, timePartitionDir);
-          recoverCompaction(CompactionTaskType.INNER_UNSEQ, timePartitionDir);
-          recoverCompaction(CompactionTaskType.CROSS, timePartitionDir);
-          recoverCompaction(CompactionTaskType.INSERTION, timePartitionDir);
-          recoverCompaction(CompactionTaskType.SETTLE, timePartitionDir);
+          recoverCompaction(CompactionTaskType.INNER_SEQ, timePartitionDir, timePartition);
+          recoverCompaction(CompactionTaskType.INNER_UNSEQ, timePartitionDir, timePartition);
+          recoverCompaction(CompactionTaskType.CROSS, timePartitionDir, timePartition);
+          recoverCompaction(CompactionTaskType.INSERTION, timePartitionDir, timePartition);
+          recoverCompaction(CompactionTaskType.SETTLE, timePartitionDir, timePartition);
 
           // recover temporary files generated during .mods file settled
           recoverModSettleFile(timePartitionDir.toPath());
@@ -136,16 +137,17 @@ public class CompactionRecoverManager {
     }
   }
 
-  private void recoverCompaction(CompactionTaskType type, File timePartitionDir) {
+  private void recoverCompaction(
+      CompactionTaskType type, File timePartitionDir, long timePartition) {
     File[] compactionLogs = CompactionLogger.findCompactionLogs(type, timePartitionDir);
     for (File compactionLog : compactionLogs) {
       switch (type) {
         case INNER_SEQ:
         case INNER_UNSEQ:
         case REPAIR:
-          new CompactionRecoverTask(
-                  logicalDatabaseName, dataRegionId, tsFileManager, compactionLog, true)
-              .doCompaction();
+          new InnerSpaceCompactionTask(
+                  logicalDatabaseName, dataRegionId, timePartition, tsFileManager, compactionLog)
+              .recover();
           break;
         case CROSS:
           new CompactionRecoverTask(
@@ -158,7 +160,8 @@ public class CompactionRecoverManager {
               .recover();
           break;
         case SETTLE:
-          new SettleCompactionTask(logicalDatabaseName, dataRegionId, tsFileManager, compactionLog)
+          new SettleCompactionTask(
+                  logicalDatabaseName, dataRegionId, timePartition, tsFileManager, compactionLog)
               .recover();
           break;
         default:

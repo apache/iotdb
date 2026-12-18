@@ -116,4 +116,31 @@ public class SubscriptionRuntimeCoordinatorTest {
     // ReadOnly is not runtime-sensitive: the runtime leader pairs stay untouched.
     verify(procedureManager, never()).subscriptionHandleLeaderChange(any(Map.class), anyLong());
   }
+
+  @Test
+  public void testReconnectNotifiesSubscriptionCoordinatorEvenWithZeroTopics() {
+    when(configManager.getSubscriptionManager()).thenReturn(subscriptionManager);
+    when(subscriptionManager.getSubscriptionCoordinator()).thenReturn(subscriptionCoordinator);
+    when(subscriptionCoordinator.getSubscriptionInfo()).thenReturn(subscriptionInfo);
+    when(subscriptionInfo.getAllTopicMeta()).thenReturn(Collections.emptyList());
+
+    coordinator.handleNodeStatisticsChange(eventOf(NodeStatus.Unknown, NodeStatus.Running));
+
+    verify(subscriptionCoordinator).onDataNodeReconnected(DATA_NODE_ID);
+    verify(procedureManager, never()).subscriptionHandleLeaderChange(any(Map.class), anyLong());
+  }
+
+  @Test
+  public void testRemovedNodeClearsPendingSubscriptionMetaSync() {
+    when(configManager.getSubscriptionManager()).thenReturn(subscriptionManager);
+    when(subscriptionManager.getSubscriptionCoordinator()).thenReturn(subscriptionCoordinator);
+    when(subscriptionCoordinator.getSubscriptionInfo()).thenReturn(subscriptionInfo);
+    when(subscriptionInfo.getAllTopicMeta()).thenReturn(Collections.emptyList());
+
+    final Map<Integer, Pair<NodeStatistics, NodeStatistics>> map = new HashMap<>();
+    map.put(DATA_NODE_ID, new Pair<>(new NodeStatistics(NodeStatus.Removing), null));
+    coordinator.handleNodeStatisticsChange(new NodeStatisticsChangeEvent(map));
+
+    verify(subscriptionCoordinator).clearPendingMetaSyncForNode(DATA_NODE_ID);
+  }
 }

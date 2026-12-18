@@ -46,6 +46,11 @@ public final class QueryMessages {
 
   public static final String MULTIPLE_PLAN_NODE_DESERIALIZER_PROVIDER =
       "Multiple IPlanNodeDeserializerProvider found";
+  public static final String
+      EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_RESERVED_BY_BUILT_IN_NODE_TYPES_A736D4EC =
+          "Plan node type id %d is reserved by built-in node types.";
+  public static final String EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_ALREADY_REGISTERED_2C6B2D77 =
+      "Plan node type id %d is already registered.";
 
   // ======================== Row Pattern ========================
 

@@ -125,6 +125,15 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   /** The mqtt message payload formatter. */
   private String mqttPayloadFormatter = "json";
 
+  /** Topic prefix whose MQTT messages are complete TsFiles handed to active loading. Empty: off. */
+  private String mqttTsFileTopicPrefix = "";
+
+  /**
+   * Tablet conversion threshold in bytes passed with every TsFile handed over from the MQTT TsFile
+   * topic; a file at or below it is inserted as tablets. Negative: off, no attribute is passed.
+   */
+  private long mqttTsFileTabletConversionThresholdBytes = -1;
+
   /** The mqtt save data path */
   private String mqttDataPath = "data/";
 
@@ -1228,6 +1237,14 @@ public class IoTDBConfig implements DefaultEncodingProvider {
    */
   private String[] copyToAllowedExportDirs = new String[0];
 
+  /**
+   * Directories from which the read_tsfile table function may read TsFiles. Empty (the default)
+   * rejects all read_tsfile paths. No additional restriction is applied to symbolic links: the
+   * existing path normalization is reused for the requested PATHS entries, and files discovered
+   * while scanning an allowed directory are not re-checked individually.
+   */
+  private String[] readTsFileAllowedDirs = new String[0];
+
   private String loadActiveListeningPipeDir =
       IoTDBConstant.EXT_FOLDER_NAME
           + File.separator
@@ -1479,6 +1496,9 @@ public class IoTDBConfig implements DefaultEncodingProvider {
     loadTsFileAllowedDirCanonicalPaths = canonicalPaths(loadTsFileAllowedDirs);
     for (int i = 0; i < copyToAllowedExportDirs.length; i++) {
       copyToAllowedExportDirs[i] = addDataHomeDir(copyToAllowedExportDirs[i]);
+    }
+    for (int i = 0; i < readTsFileAllowedDirs.length; i++) {
+      readTsFileAllowedDirs[i] = addDataHomeDir(readTsFileAllowedDirs[i]);
     }
     loadActiveListeningPipeDir = addDataHomeDir(loadActiveListeningPipeDir);
     loadActiveListeningFailDir = addDataHomeDir(loadActiveListeningFailDir);
@@ -2906,6 +2926,23 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public void setMqttHandlerPoolSize(int mqttHandlerPoolSize) {
     this.mqttHandlerPoolSize = mqttHandlerPoolSize;
+  }
+
+  public String getMqttTsFileTopicPrefix() {
+    return mqttTsFileTopicPrefix;
+  }
+
+  public void setMqttTsFileTopicPrefix(String mqttTsFileTopicPrefix) {
+    this.mqttTsFileTopicPrefix = mqttTsFileTopicPrefix == null ? "" : mqttTsFileTopicPrefix;
+  }
+
+  public long getMqttTsFileTabletConversionThresholdBytes() {
+    return mqttTsFileTabletConversionThresholdBytes;
+  }
+
+  public void setMqttTsFileTabletConversionThresholdBytes(
+      long mqttTsFileTabletConversionThresholdBytes) {
+    this.mqttTsFileTabletConversionThresholdBytes = mqttTsFileTabletConversionThresholdBytes;
   }
 
   public String getMqttPayloadFormatter() {
@@ -4557,6 +4594,24 @@ public class IoTDBConfig implements DefaultEncodingProvider {
     }
     this.copyToAllowedExportDirs =
         Arrays.stream(copyToAllowedExportDirs)
+            .filter(Objects::nonNull)
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .map(IoTDBConfig::addDataHomeDir)
+            .toArray(String[]::new);
+  }
+
+  public String[] getReadTsFileAllowedDirs() {
+    return readTsFileAllowedDirs;
+  }
+
+  public void setReadTsFileAllowedDirs(final String[] readTsFileAllowedDirs) {
+    if (readTsFileAllowedDirs == null) {
+      this.readTsFileAllowedDirs = new String[0];
+      return;
+    }
+    this.readTsFileAllowedDirs =
+        Arrays.stream(readTsFileAllowedDirs)
             .filter(Objects::nonNull)
             .map(String::trim)
             .filter(dir -> !dir.isEmpty())

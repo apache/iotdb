@@ -54,6 +54,8 @@ public interface DataNodeConfig {
 
   DataNodeConfig setMqttPayloadFormatter(String mqttPayloadFormatter);
 
+  DataNodeConfig setMqttTsFileTopicPrefix(String mqttTsFileTopicPrefix);
+
   DataNodeConfig setMqttHandlerPoolSize(int mqttHandlerPoolSize);
 
   DataNodeConfig setLoadLastCacheStrategy(String strategyName);

@@ -40,6 +40,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
@@ -55,6 +56,7 @@ import org.apache.iotdb.db.protocol.session.PreparedStatementInfo;
 import org.apache.iotdb.db.queryengine.common.DataNodeEndPoints;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext.ExplainType;
+import org.apache.iotdb.db.queryengine.common.PivotInputStore;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.QueryIdGenerator;
 import org.apache.iotdb.db.queryengine.execution.QueryState;
@@ -259,6 +261,7 @@ public class Coordinator {
   private static final IMemoryBlock coordinatorMemoryBlock;
 
   private final ConcurrentHashMap<Long, IQueryExecution> queryExecutionMap;
+  private final ConcurrentHashMap<String, MPPQueryContext> pivotDiscoveryContexts;
 
   private final BlockingDeque<QueryInfo> currentQueriesInfo = new LinkedBlockingDeque<>();
   private final AtomicInteger[] currentQueriesCostHistogram = new AtomicInteger[61];
@@ -412,6 +415,7 @@ public class Coordinator {
 
   private Coordinator() {
     this.queryExecutionMap = new ConcurrentHashMap<>();
+    this.pivotDiscoveryContexts = new ConcurrentHashMap<>();
     this.typeManager = new InternalTypeManager();
     this.executor = getQueryExecutor();
     this.scheduledExecutor = getScheduledExecutor();
@@ -457,6 +461,48 @@ public class Coordinator {
       boolean debug,
       boolean readOnlyInternalQuery,
       BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
+    return execution(
+        queryId,
+        session,
+        sql,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        null,
+        iQueryExecutionFactory);
+  }
+
+  private ExecutionResult execution(
+      long queryId,
+      SessionInfo session,
+      String sql,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      MPPQueryContext parentQueryContext,
+      BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
+    return execution(
+        queryId,
+        session,
+        sql,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        parentQueryContext,
+        null,
+        iQueryExecutionFactory);
+  }
+
+  private ExecutionResult execution(
+      long queryId,
+      SessionInfo session,
+      String sql,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      MPPQueryContext parentQueryContext,
+      Runnable beforeDispatch,
+      BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
     long startTime = System.currentTimeMillis();
     QueryId globalQueryId = queryIdGenerator.createNextQueryId();
     MPPQueryContext queryContext = null;
@@ -474,7 +520,13 @@ public class Coordinator {
               DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT);
       queryContext.setUserQuery(userQuery);
       queryContext.setDebug(debug);
+      if (parentQueryContext != null) {
+        queryContext.setParentQueryContext(parentQueryContext);
+      }
       IQueryExecution execution = iQueryExecutionFactory.apply(queryContext, startTime);
+      if (parentQueryContext != null || queryContext.isPivotDiscoveryRegistered()) {
+        queryContext.setQueryExecution(execution);
+      }
       if (readOnlyInternalQuery) {
         try {
           InternalQueryExecutor.validateReadOnlyQuery(execution);
@@ -487,11 +539,15 @@ public class Coordinator {
       }
       if (execution.isQuery()) {
         queryExecutionMap.put(queryId, execution);
+        // Publish the execution before retiring its early cancellation handle.
+        if (queryContext.isPivotDiscoveryRegistered()) {
+          unregisterPivotDiscovery(queryContext);
+        }
       } else {
         // we won't limit write operation's execution time
         queryContext.setTimeOut(Long.MAX_VALUE);
       }
-      execution.start();
+      execution.startWithPreDispatch(beforeDispatch);
       ExecutionResult result = execution.getStatus();
       if (!execution.isQuery() && result.status != null && needRetry(result.status)) {
         // if it's write request and the result status needs to retry
@@ -507,6 +563,9 @@ public class Coordinator {
       throw e;
     } finally {
       if (queryContext != null) {
+        if (queryContext.isPivotDiscoveryRegistered()) {
+          unregisterPivotDiscovery(queryContext);
+        }
         queryContext.releaseAllMemoryReservedForFrontEnd();
       }
       DataNodeSchemaLockManager.getInstance().releaseReadLock(queryContext);
@@ -645,15 +704,128 @@ public class Coordinator {
       boolean userQuery,
       boolean debug,
       boolean isVerbose) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        cteQueries,
+        Map.of(),
+        explainType,
+        explainOutputFormat,
+        timeOut,
+        userQuery,
+        debug,
+        isVerbose);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      Map<NodeRef<Table>, Query> cteQueries,
+      Map<NodeRef<PivotRelation>, PivotInputStore> pivotInputStores,
+      ExplainType explainType,
+      ExplainOutputFormat explainOutputFormat,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean isVerbose) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        cteQueries,
+        pivotInputStores,
+        explainType,
+        explainOutputFormat,
+        timeOut,
+        userQuery,
+        debug,
+        isVerbose,
+        null);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      Map<NodeRef<Table>, Query> cteQueries,
+      Map<NodeRef<PivotRelation>, PivotInputStore> pivotInputStores,
+      ExplainType explainType,
+      ExplainOutputFormat explainOutputFormat,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean isVerbose,
+      MPPQueryContext parentQueryContext) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        cteQueries,
+        pivotInputStores,
+        explainType,
+        explainOutputFormat,
+        timeOut,
+        userQuery,
+        debug,
+        isVerbose,
+        parentQueryContext,
+        Collections.emptyList(),
+        Collections.emptyMap());
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      Map<NodeRef<Table>, Query> cteQueries,
+      Map<NodeRef<PivotRelation>, PivotInputStore> pivotInputStores,
+      ExplainType explainType,
+      ExplainOutputFormat explainOutputFormat,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean isVerbose,
+      MPPQueryContext parentQueryContext,
+      List<Expression> parameters,
+      Map<NodeRef<Parameter>, Expression> parameterLookup) {
     return execution(
         queryId,
         session,
         sql,
         userQuery,
         debug,
+        false,
+        parentQueryContext,
         ((queryContext, startTime) -> {
           queryContext.setInnerTriggeredQuery(true);
           queryContext.setCteQueries(cteQueries);
+          queryContext.borrowPivotInputStores(pivotInputStores);
           queryContext.setExplainType(explainType);
           queryContext.setExplainOutputFormat(explainOutputFormat);
           queryContext.setVerbose(isVerbose);
@@ -664,7 +836,9 @@ public class Coordinator {
               queryContext,
               metadata,
               timeOut > 0 ? timeOut : CONFIG.getQueryTimeoutThreshold(),
-              startTime);
+              startTime,
+              parameters,
+              parameterLookup);
         }));
   }
 
@@ -704,7 +878,62 @@ public class Coordinator {
       long timeOut,
       boolean userQuery,
       boolean debug,
+      Runnable beforeDispatch) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        timeOut,
+        userQuery,
+        debug,
+        false,
+        beforeDispatch);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
       boolean readOnlyInternalQuery) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        timeOut,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        null);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      Runnable beforeDispatch) {
     ExecutionResult result = null;
     try {
       result =
@@ -715,6 +944,8 @@ public class Coordinator {
               userQuery,
               debug,
               readOnlyInternalQuery,
+              null,
+              beforeDispatch,
               ((queryContext, startTime) ->
                   createQueryExecutionForTableModel(
                       statement,
@@ -844,6 +1075,28 @@ public class Coordinator {
       final Metadata metadata,
       final long timeOut,
       final long startTime) {
+    return createQueryExecutionForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryContext,
+        metadata,
+        timeOut,
+        startTime,
+        Collections.emptyList(),
+        Collections.emptyMap());
+  }
+
+  private IQueryExecution createQueryExecutionForTableModel(
+      final org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      final SqlParser sqlParser,
+      final IClientSession clientSession,
+      final MPPQueryContext queryContext,
+      final Metadata metadata,
+      final long timeOut,
+      final long startTime,
+      final List<Expression> initialParameters,
+      final Map<NodeRef<Parameter>, Expression> initialParameterLookup) {
     queryContext.setTimeOut(timeOut);
     queryContext.setStartTime(startTime);
     if (statement instanceof DropDB
@@ -932,8 +1185,8 @@ public class Coordinator {
     // Initialize variables for TableModelPlanner
     org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statementToUse =
         statement;
-    List<Expression> parameters = Collections.emptyList();
-    Map<NodeRef<Parameter>, Expression> parameterLookup = Collections.emptyMap();
+    List<Expression> parameters = initialParameters;
+    Map<NodeRef<Parameter>, Expression> parameterLookup = initialParameterLookup;
 
     // Unwrap Explain/ExplainAnalyze to check for inner Execute/ExecuteImmediate
     org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement innerStatement =
@@ -1030,6 +1283,29 @@ public class Coordinator {
 
   public IQueryExecution getQueryExecution(Long queryId) {
     return queryExecutionMap.get(queryId);
+  }
+
+  public void registerPivotDiscovery(MPPQueryContext context) {
+    // Retry already has a queryExecutionMap entry.
+    if (!context.isPivotDiscoveryRegistered()
+        && context.getQueryAttemptId() == 0
+        && context.isQuery()) {
+      pivotDiscoveryContexts.put(context.getQueryId().getId(), context);
+      context.setPivotDiscoveryRegistered(true);
+    }
+  }
+
+  private void unregisterPivotDiscovery(MPPQueryContext context) {
+    pivotDiscoveryContexts.remove(context.getQueryId().getId(), context);
+    context.setPivotDiscoveryRegistered(false);
+  }
+
+  public MPPQueryContext getPivotDiscoveryContext(String queryId) {
+    return pivotDiscoveryContexts.get(queryId);
+  }
+
+  public List<MPPQueryContext> getPivotDiscoveryContexts() {
+    return new ArrayList<>(pivotDiscoveryContexts.values());
   }
 
   public List<IQueryExecution> getAllQueryExecutions() {

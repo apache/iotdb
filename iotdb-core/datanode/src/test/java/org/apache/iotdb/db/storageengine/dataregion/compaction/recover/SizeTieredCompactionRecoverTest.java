@@ -32,6 +32,7 @@ import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
@@ -199,6 +200,60 @@ public class SizeTieredCompactionRecoverTest {
     }
   }
 
+  @Test
+  public void testRecoverCompactionContinuesAfterMissingDataRegionDirectory() throws Exception {
+    String databaseName = "root.recoverSkipTest";
+    String dataRegionId = "0";
+    File unseqDataRegionDir =
+        new File(
+            TestConstant.OUTPUT_DATA_DIR
+                + "unsequence"
+                + File.separator
+                + databaseName
+                + File.separator
+                + dataRegionId);
+    File seqDataRegionDir =
+        new File(
+            TestConstant.OUTPUT_DATA_DIR
+                + "sequence"
+                + File.separator
+                + databaseName
+                + File.separator
+                + dataRegionId);
+    File unseqTimePartitionDir = new File(unseqDataRegionDir, "0");
+    try {
+      Assert.assertTrue(unseqTimePartitionDir.mkdirs());
+      Assert.assertFalse(seqDataRegionDir.exists());
+
+      File sourceTsFile = new File(unseqTimePartitionDir, "1-1-0-0.tsfile");
+      Assert.assertTrue(sourceTsFile.createNewFile());
+      TsFileResource sourceResource = new TsFileResource(sourceTsFile);
+      File logFile =
+          new File(
+              unseqTimePartitionDir,
+              sourceTsFile.getName() + CompactionLogger.SETTLE_COMPACTION_LOG_NAME_SUFFIX);
+      try (SimpleCompactionLogger logger = new SimpleCompactionLogger(logFile)) {
+        logger.logSourceFile(sourceResource);
+        logger.logEmptyTargetFile(sourceResource);
+        logger.force();
+      }
+
+      TsFileManager recoverManager =
+          new TsFileManager(databaseName, dataRegionId, TestConstant.BASE_OUTPUT_PATH);
+      new CompactionRecoverManager(recoverManager, databaseName, dataRegionId).recoverCompaction();
+
+      Assert.assertFalse(logFile.exists());
+      Assert.assertFalse(sourceTsFile.exists());
+    } finally {
+      if (unseqDataRegionDir.exists()) {
+        FileUtils.deleteDirectory(unseqDataRegionDir);
+      }
+      if (seqDataRegionDir.exists()) {
+        FileUtils.deleteDirectory(seqDataRegionDir);
+      }
+    }
+  }
+
   /**
    * Test a compaction task in finished. The compaction log use file info to record files. The
    * sources file are all existed.
@@ -279,7 +334,8 @@ public class SizeTieredCompactionRecoverTest {
         COMPACTION_TEST_DB);
 
     InnerSpaceCompactionTask innerSpaceCompactionTask =
-        new InnerSpaceCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+        new InnerSpaceCompactionTask(
+            COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
     innerSpaceCompactionTask.recover();
     for (TsFileResource resource : sourceFiles) {
       Assert.assertTrue(resource.getTsFile().exists());
@@ -346,7 +402,8 @@ public class SizeTieredCompactionRecoverTest {
     channel.truncate(targetResource.getTsFile().length() - 100);
     channel.close();
     InnerSpaceCompactionTask recoverTask =
-        new InnerSpaceCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+        new InnerSpaceCompactionTask(
+            COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
     recoverTask.recover();
     // all the source file should be deleted
     for (TsFileResource resource : sourceFiles) {
@@ -407,7 +464,8 @@ public class SizeTieredCompactionRecoverTest {
         CompactionTaskType.INNER_SEQ,
         COMPACTION_TEST_DB);
     InnerSpaceCompactionTask innerSpaceCompactionTask =
-        new InnerSpaceCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+        new InnerSpaceCompactionTask(
+            COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
     innerSpaceCompactionTask.recover();
     // all the source file should still exist
     for (TsFileResource resource : sourceFiles) {
@@ -475,7 +533,8 @@ public class SizeTieredCompactionRecoverTest {
     channel.truncate(targetResource.getTsFile().length() - 100);
     channel.close();
     InnerSpaceCompactionTask innerSpaceCompactionTask =
-        new InnerSpaceCompactionTask(COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+        new InnerSpaceCompactionTask(
+            COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
     innerSpaceCompactionTask.recover();
     // all the source file should be deleted
     for (TsFileResource resource : sourceFiles) {
@@ -588,7 +647,7 @@ public class SizeTieredCompactionRecoverTest {
       setDataDirs(new String[][] {{TestConstant.BASE_OUTPUT_PATH + File.separator + "data1"}});
       InnerSpaceCompactionTask recoverTask =
           new InnerSpaceCompactionTask(
-              COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+              COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
       recoverTask.recover();
       // all the source files should exist
       for (String sourceFileName : sourceFileNames) {
@@ -741,7 +800,7 @@ public class SizeTieredCompactionRecoverTest {
       setDataDirs(new String[][] {{TestConstant.BASE_OUTPUT_PATH + File.separator + "data1"}});
       InnerSpaceCompactionTask recoverTask =
           new InnerSpaceCompactionTask(
-              COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+              COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
       recoverTask.recover();
       // all the source file should be deleted
       for (String sourceFileName : sourceFileNames) {
@@ -885,7 +944,7 @@ public class SizeTieredCompactionRecoverTest {
       setDataDirs(new String[][] {{TestConstant.BASE_OUTPUT_PATH + File.separator + "data1"}});
       InnerSpaceCompactionTask recoverTask =
           new InnerSpaceCompactionTask(
-              COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+              COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
       recoverTask.recover();
       // all the source files should exist
       for (String sourceFileName : sourceFileNames) {
@@ -1038,7 +1097,7 @@ public class SizeTieredCompactionRecoverTest {
       setDataDirs(new String[][] {{TestConstant.BASE_OUTPUT_PATH + File.separator + "data1"}});
       InnerSpaceCompactionTask recoverTask =
           new InnerSpaceCompactionTask(
-              COMPACTION_TEST_DB, "0", tsFileManager, new File(logFilePath));
+              COMPACTION_TEST_DB, "0", 0L, tsFileManager, new File(logFilePath));
       recoverTask.recover();
       // all the source file should be deleted
       for (String sourceFileName : sourceFileNames) {
