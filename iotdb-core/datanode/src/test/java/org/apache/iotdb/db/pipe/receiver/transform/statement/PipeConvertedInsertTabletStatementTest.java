@@ -25,12 +25,18 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 import org.apache.iotdb.db.storageengine.load.converter.LoadConvertedInsertTabletStatement;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
 
 public class PipeConvertedInsertTabletStatementTest {
 
@@ -143,6 +149,102 @@ public class PipeConvertedInsertTabletStatementTest {
     Assert.assertEquals(TSDataType.INT64, loadInsert.getDataTypes()[0]);
     Assert.assertArrayEquals(
         (long[]) ordinaryInsert.getColumns()[0], (long[]) loadInsert.getColumns()[0]);
+  }
+
+  @Test
+  public void testPipeVariantValuesAreConvertedUsingEachValuesType() throws Exception {
+    final PipeConvertedInsertTabletStatement converted =
+        new PipeConvertedInsertTabletStatement(createVariantStatement());
+
+    converted.selfCheckDataTypes(0);
+
+    Assert.assertEquals(TSDataType.DOUBLE, converted.getDataTypes()[0]);
+    Assert.assertArrayEquals(
+        new double[] {7.0, 0.0, 2.5}, (double[]) converted.getColumns()[0], 0.0);
+    Assert.assertTrue(converted.getBitMaps()[0].isMarked(1));
+  }
+
+  @Test
+  public void testLoadVariantValuesAreConvertedUsingEachValuesType() throws Exception {
+    final LoadConvertedInsertTabletStatement converted =
+        new LoadConvertedInsertTabletStatement(createVariantStatement(), true);
+
+    converted.selfCheckDataTypes(0);
+
+    Assert.assertEquals(TSDataType.DOUBLE, converted.getDataTypes()[0]);
+    Assert.assertArrayEquals(
+        new double[] {7.0, 0.0, 2.5}, (double[]) converted.getColumns()[0], 0.0);
+    Assert.assertTrue(converted.getBitMaps()[0].isMarked(1));
+  }
+
+  @Test
+  public void testPipeValuesAreWrappedWithTheirTypeWhenTargetIsVariant() throws Exception {
+    final PipeConvertedInsertTabletStatement converted =
+        new PipeConvertedInsertTabletStatement(createTypedStatementWithVariantTarget());
+
+    converted.selfCheckDataTypes(0);
+
+    Assert.assertEquals(TSDataType.VARIANT, converted.getDataTypes()[0]);
+    final VariantArray values = (VariantArray) converted.getColumns()[0];
+    final Type variantType = Type.fromTsDataType(TSDataType.VARIANT);
+    Assert.assertEquals(
+        TSDataType.INT32, variantType.getValueAsTsPrimitiveType(values, 0).getDataType());
+    Assert.assertEquals(7, variantType.getValueAsTsPrimitiveType(values, 0).getInt());
+    Assert.assertEquals(
+        TSDataType.INT32, variantType.getValueAsTsPrimitiveType(values, 1).getDataType());
+    Assert.assertEquals(42, variantType.getValueAsTsPrimitiveType(values, 1).getInt());
+  }
+
+  @Test
+  public void testLoadValuesAreWrappedWithTheirTypeWhenTargetIsVariant() throws Exception {
+    final LoadConvertedInsertTabletStatement converted =
+        new LoadConvertedInsertTabletStatement(createTypedStatementWithVariantTarget(), true);
+
+    converted.selfCheckDataTypes(0);
+
+    Assert.assertEquals(TSDataType.VARIANT, converted.getDataTypes()[0]);
+    final VariantArray values = (VariantArray) converted.getColumns()[0];
+    final Type variantType = Type.fromTsDataType(TSDataType.VARIANT);
+    Assert.assertEquals(
+        TSDataType.INT32, variantType.getValueAsTsPrimitiveType(values, 0).getDataType());
+    Assert.assertEquals(7, variantType.getValueAsTsPrimitiveType(values, 0).getInt());
+    Assert.assertEquals(
+        TSDataType.INT32, variantType.getValueAsTsPrimitiveType(values, 1).getDataType());
+    Assert.assertEquals(42, variantType.getValueAsTsPrimitiveType(values, 1).getInt());
+  }
+
+  private static InsertTabletStatement createVariantStatement() throws Exception {
+    final VariantArray values = new VariantArray(3);
+    values.setValue(0, new TsPrimitiveType.TsInt(7));
+    values.clear(1);
+    values.setValue(
+        2,
+        new TsPrimitiveType.TsBinary(
+            new Binary("2.5".getBytes(StandardCharsets.UTF_8)), TSDataType.STRING));
+
+    final InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setDevicePath(new PartialPath("root.sg.d1"));
+    statement.setMeasurements(new String[] {"s1"});
+    statement.setDataTypes(new TSDataType[] {TSDataType.VARIANT});
+    statement.setMeasurementSchemas(
+        new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.DOUBLE)});
+    statement.setTimes(new long[] {1L, 2L, 3L});
+    statement.setColumns(new Object[] {values});
+    statement.setRowCount(3);
+    return statement;
+  }
+
+  private static InsertTabletStatement createTypedStatementWithVariantTarget() throws Exception {
+    final InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setDevicePath(new PartialPath("root.sg.d1"));
+    statement.setMeasurements(new String[] {"s1"});
+    statement.setDataTypes(new TSDataType[] {TSDataType.INT32});
+    statement.setMeasurementSchemas(
+        new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.VARIANT)});
+    statement.setTimes(new long[] {1L, 2L});
+    statement.setColumns(new Object[] {new int[] {7, 42}});
+    statement.setRowCount(2);
+    return statement;
   }
 
   private static InsertTabletStatement createPartiallyFailedStatementWithMissingColumn()

@@ -62,6 +62,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   private final Chunk timeChunk;
   private final List<Chunk> valueChunks;
   private final List<TSDataType> fieldDataTypes;
+  private final TSDataType[] valueDataTypes;
   private final TableColumnKind[] columnKinds;
   private final int fieldCount;
   private final int deviceIdSize;
@@ -106,6 +107,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
     this.valueChunks = valueChunks;
     this.fieldDataTypes = fieldDataTypes;
     this.fieldCount = fieldDataTypes.size();
+    this.valueDataTypes = new TSDataType[fieldCount];
     this.deviceIdSize = deviceIdSize;
     this.startTime = startTime;
     this.endTime = endTime;
@@ -130,7 +132,11 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       valueTableDeleteIntervals[i] =
           new TableDeleteIntervals(valueChunk == null ? null : valueChunk.getDeleteIntervalList());
       pageStates[i] = new TableValuePage();
-      columnKinds[i] = TableColumnKind.of(fieldDataTypes.get(i));
+      valueDataTypes[i] =
+          fieldDataTypes.get(i) == TSDataType.VARIANT && valueChunk != null
+              ? valueChunkHeaders[i].getDataType()
+              : fieldDataTypes.get(i);
+      columnKinds[i] = TableColumnKind.of(valueDataTypes[i]);
     }
   }
 
@@ -156,7 +162,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   long binaryValueBytes() {
     long bytes = 0;
     for (int i = 0; i < fieldCount; ++i) {
-      if (columnKinds[i] == TableColumnKind.BINARY) {
+      if (columnKinds[i] == TableColumnKind.BINARY || columnKinds[i] == TableColumnKind.VARIANT) {
         bytes += pageStates[i].valueBytes;
       }
     }
@@ -437,7 +443,15 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
       }
       if (decodable > 0) {
         final TableColumnKind kind = columnKinds[i];
-        if (state.hasNulls) {
+        if (fieldDataTypes.get(i) == TSDataType.VARIANT) {
+          kind.decodeVariant(
+              state,
+              columnValues,
+              destRowIndex,
+              decodable,
+              valueDataTypes[i],
+              state.hasNulls ? nullMarks(tablet, columnIndex) : null);
+        } else if (state.hasNulls) {
           kind.decodeWithNulls(
               state, columnValues, destRowIndex, decodable, nullMarks(tablet, columnIndex));
         } else {
@@ -747,8 +761,8 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   private static BitMap nullMarks(final Tablet tablet, final int columnIndex) {
     BitMap[] bitMaps = tablet.getBitMaps();
     if (bitMaps == null) {
-      bitMaps = new BitMap[tablet.getValues().length];
-      tablet.setBitMaps(bitMaps);
+      tablet.initBitMaps();
+      bitMaps = tablet.getBitMaps();
     }
     if (bitMaps[columnIndex] == null) {
       bitMaps[columnIndex] = new BitMap(tablet.getMaxRowNumber());
