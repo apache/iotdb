@@ -30,7 +30,15 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertFalse;
@@ -178,6 +186,38 @@ public class IoTDBSinkRateLimiterTest {
   }
 
   @Test
+  public void testAirGapAbortClosesActiveSocketAndUnblocksTransfer() throws Exception {
+    final IoTDBAirGapSinkTestSink sink = new IoTDBAirGapSinkTestSink();
+    final ExecutorService executor =
+        Executors.newSingleThreadExecutor(
+            runnable -> {
+              final Thread thread = new Thread(runnable, "air-gap-sink-abort-test");
+              thread.setDaemon(true);
+              return thread;
+            });
+
+    try (ServerSocket serverSocket = new ServerSocket(0)) {
+      final IoTDBAirGapSink.AirGapSocket socket =
+          new IoTDBAirGapSink.AirGapSocket("127.0.0.1", serverSocket.getLocalPort());
+      socket.connect(new InetSocketAddress("127.0.0.1", serverSocket.getLocalPort()), 1000);
+      try (Socket ignored = serverSocket.accept()) {
+        sink.addSocket(socket);
+        final Future<Boolean> transferFuture =
+            executor.submit(() -> sink.blockOnSocketResponse(socket));
+
+        assertTrue(sink.readStarted.await(1, TimeUnit.SECONDS));
+        sink.abortTransfers();
+
+        assertFalse(transferFuture.get(1, TimeUnit.SECONDS));
+        assertTrue(socket.isClosed());
+      }
+    } finally {
+      executor.shutdownNow();
+      executor.awaitTermination(1, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
   public void testClearingOldPipeGenerationKeepsReplacementRateLimiter() throws Exception {
     final String pipeName = "same_name_rate_limiter_lifecycle_test";
     final long oldCreationTime = System.nanoTime();
@@ -211,6 +251,21 @@ public class IoTDBSinkRateLimiterTest {
   private static class IoTDBAirGapSinkTestSink extends IoTDBAirGapSink {
 
     private boolean sentRequest;
+    private final CountDownLatch readStarted = new CountDownLatch(1);
+
+    private void addSocket(final AirGapSocket socket) {
+      sockets.add(socket);
+    }
+
+    private boolean blockOnSocketResponse(final AirGapSocket socket) {
+      readStarted.countDown();
+      try {
+        socket.getInputStream().read();
+      } catch (final IOException e) {
+        return false;
+      }
+      return false;
+    }
 
     private boolean sendPipeRequest(final String pipeName, final long creationTime)
         throws IOException {

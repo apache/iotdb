@@ -700,7 +700,8 @@ public abstract class IoTDBSink implements PipeConnector, PipeConnectorWithEvent
       }
     }
 
-    GLOBAL_RATE_LIMITER.acquire(bytesLength);
+    GLOBAL_RATE_LIMITER.acquire(
+        bytesLength, () -> PipeEndPointRateLimiter.isPipeAlive(pipeName, creationTime));
   }
 
   protected boolean rateLimitIfNeededAndCheckPipeAlive(

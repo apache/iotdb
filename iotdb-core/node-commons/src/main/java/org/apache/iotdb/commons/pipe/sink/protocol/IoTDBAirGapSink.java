@@ -64,6 +64,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
@@ -183,7 +184,7 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
 
   protected static final PipeConfig PIPE_CONFIG = PipeConfig.getInstance();
 
-  protected final List<AirGapSocket> sockets = new ArrayList<>();
+  protected final List<AirGapSocket> sockets = new CopyOnWriteArrayList<>();
   protected final List<Boolean> isSocketAlive = new ArrayList<>();
   private long lastCheckClientStatusTimestamp = 0L;
 
@@ -761,6 +762,23 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
             AirGapELanguageConstant.E_LANGUAGE_PREFIX,
             bytes,
             AirGapELanguageConstant.E_LANGUAGE_SUFFIX));
+  }
+
+  @Override
+  public void abortTransfers() {
+    final List<AirGapSocket> activeSockets = new ArrayList<>(sockets);
+    for (int i = 0; i < activeSockets.size(); ++i) {
+      final AirGapSocket socket = activeSockets.get(i);
+      if (socket == null) {
+        continue;
+      }
+
+      try {
+        socket.close();
+      } catch (final Exception e) {
+        LOGGER.warn(PipeMessages.FAILED_TO_CLOSE_CLIENT, i, e);
+      }
+    }
   }
 
   @Override
