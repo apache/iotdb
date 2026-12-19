@@ -28,7 +28,9 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingEx
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.exception.metadata.DatabaseNotSetException;
 import org.apache.iotdb.db.exception.sql.StatementAnalyzeException;
+import org.apache.iotdb.db.utils.ErrorHandlingUtils;
 import org.apache.iotdb.rest.protocol.exception.RequestLimitExceededException;
+import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.model.ExecutionStatus;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -46,6 +48,19 @@ public class ExceptionHandler {
   private ExceptionHandler() {}
 
   public static ExecutionStatus tryCatchException(Exception e) {
+    return tryCatchException(e, null, null);
+  }
+
+  /**
+   * Converts the exception of a failed REST request to the response status and logs the failure
+   * together with the request context.
+   *
+   * @param e the exception thrown while handling the request
+   * @param requestContent the SQL statement or a concise request summary, may be null
+   * @param queryId the queryId of the request, may be null if none has been allocated
+   */
+  public static ExecutionStatus tryCatchException(
+      Exception e, String requestContent, String queryId) {
     ExecutionStatus responseResult = new ExecutionStatus();
     if (e instanceof RequestLimitExceededException) {
       responseResult.setMessage(e.getMessage());
@@ -93,7 +108,12 @@ public class ExceptionHandler {
       responseResult.setMessage(e.getMessage());
       responseResult.setCode(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
     }
-    LOGGER.warn(e.getMessage(), e);
+    ErrorHandlingUtils.logQueryException(
+        LOGGER,
+        RestRequestLogUtils.buildFailureMessage(
+            responseResult.getCode(), requestContent, queryId, e.getMessage()),
+        responseResult.getCode(),
+        e);
     return responseResult;
   }
 
