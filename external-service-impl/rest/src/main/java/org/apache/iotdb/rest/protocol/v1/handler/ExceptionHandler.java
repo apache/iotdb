@@ -46,6 +46,10 @@ public class ExceptionHandler {
   private ExceptionHandler() {}
 
   public static ExecutionStatus tryCatchException(Exception e) {
+    return tryCatchException(e, null, null);
+  }
+
+  public static ExecutionStatus tryCatchException(Exception e, String operation, Long queryId) {
     ExecutionStatus responseResult = new ExecutionStatus();
     if (e instanceof RequestLimitExceededException) {
       responseResult.setMessage(e.getMessage());
@@ -90,7 +94,12 @@ public class ExceptionHandler {
       responseResult.setMessage(e.getMessage());
       responseResult.setCode(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
     }
-    ErrorHandlingUtils.logQueryException(LOGGER, e.getMessage(), responseResult.getCode(), e);
+    String message = e.getMessage();
+    if (operation != null) {
+      message =
+          (queryId == null ? operation : "queryId: " + queryId + ", " + operation) + ". " + message;
+    }
+    ErrorHandlingUtils.logQueryException(LOGGER, message, responseResult.getCode(), e);
     return responseResult;
   }
 

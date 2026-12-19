@@ -76,6 +76,7 @@ public class RestApiServiceImpl extends RestApiService {
   public Response executeQueryInternal(
       SQL sql, Statement statement, IClientSession clientSession, SqlParser relationSqlParser) {
     Long queryId = null;
+    Throwable t = null;
     try {
       queryId = SESSION_MANAGER.requestQueryId();
       Metadata metadata = LocalExecutionPlanner.getInstance().metadata;
@@ -114,12 +115,15 @@ public class RestApiServiceImpl extends RestApiService {
         return res;
       }
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql == null ? "execute query" : sql.getSql(), queryId))
           .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, t);
       }
     }
   }
@@ -128,6 +132,7 @@ public class RestApiServiceImpl extends RestApiService {
       throws NotFoundException {
     SqlParser relationSqlParser = new SqlParser();
     Statement statement = null;
+    Throwable t = null;
     long startTime = System.nanoTime();
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSession();
@@ -139,8 +144,11 @@ public class RestApiServiceImpl extends RestApiService {
 
       return executeQueryInternal(sql, statement, clientSession, relationSqlParser);
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql == null ? "execute query" : sql.getSql(), null))
           .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
@@ -159,6 +167,7 @@ public class RestApiServiceImpl extends RestApiService {
     Long queryId = null;
     long startTime = System.nanoTime();
     InsertTabletStatement insertTabletStatement = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateInsertTabletRequest(insertTabletRequest);
       insertTabletStatement =
@@ -183,8 +192,9 @@ public class RestApiServiceImpl extends RestApiService {
 
       return responseGenerateHelper(result);
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(ExceptionHandler.tryCatchException(e, "insertTablet", queryId))
           .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
@@ -194,7 +204,7 @@ public class RestApiServiceImpl extends RestApiService {
                   CommonUtils.addStatementExecutionLatency(
                       OperationType.INSERT_TABLET, s.getType().name(), costTime));
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, t);
       }
     }
   }
@@ -205,6 +215,7 @@ public class RestApiServiceImpl extends RestApiService {
     SqlParser relationSqlParser = new SqlParser();
     Long queryId = null;
     Statement statement = null;
+    Throwable t = null;
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSession();
       statement = createStatement(sql, clientSession, relationSqlParser);
@@ -241,12 +252,15 @@ public class RestApiServiceImpl extends RestApiService {
       }
       return responseGenerateHelper(result);
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql == null ? "execute non-query" : sql.getSql(), queryId))
           .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, t);
       }
     }
   }
