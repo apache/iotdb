@@ -117,6 +117,36 @@ public class ExceptionHandlerTest {
         null);
   }
 
+  @Test
+  public void testQueryContextIsIncludedInLog() {
+    Exception exception = new NullPointerException("query failure");
+    Logger logger =
+        (Logger)
+            LoggerFactory.getLogger(
+                version == 1
+                    ? org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.class
+                    : org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.class);
+    ListAppender<ILoggingEvent> appender = new ListAppender<>();
+    appender.start();
+    logger.addAppender(appender);
+    try {
+      if (version == 1) {
+        org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.tryCatchException(
+            exception, "select * from root", 42L);
+      } else {
+        org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.tryCatchException(
+            exception, "select * from root", 42L);
+      }
+      assertEquals(1, appender.list.size());
+      assertEquals(
+          "queryId: 42, select * from root. query failure",
+          appender.list.get(0).getFormattedMessage());
+    } finally {
+      logger.detachAppender(appender);
+      appender.stop();
+    }
+  }
+
   private void assertException(Exception exception, TSStatusCode code, Level expectedLevel) {
     Logger logger =
         (Logger)
