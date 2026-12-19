@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
@@ -59,6 +60,7 @@ import java.io.RandomAccessFile;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -492,7 +494,14 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
   @Override
   protected void onErrorInternal(final Exception exception) {
     try {
-      if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
+      if (client == null && isClientPoolBorrowTimeout(exception)) {
+        PipeLogger.log(
+            LOGGER::info,
+            DataNodePipeMessages
+                .LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_FROM_THE_CLIENT_POOL_WITHIN_ARG_THE_RECEIVER_MAY_BE_PROCESSING_A_LARGE_HISTORICAL_TSFILE_SO_ALL_CLIENTS_ARE_TEMPORARILY_OCCUPIED_THIS_IS_A_TRANSIENT_RESOURCE_SHORTAGE_AND_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_35744120,
+            tsFile,
+            exception.getMessage());
+      } else if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
         PipeLogger.log(
             LOGGER::warn,
             exception,
@@ -530,6 +539,18 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         }
       }
     }
+  }
+
+  static boolean isClientPoolBorrowTimeout(final Exception exception) {
+    for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+      if (cause instanceof ClientManagerException
+          && cause.getCause() instanceof NoSuchElementException
+          && cause.getCause().getMessage() != null
+          && cause.getCause().getMessage().contains("Timeout waiting for idle object")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private void returnClientIfNecessary() {

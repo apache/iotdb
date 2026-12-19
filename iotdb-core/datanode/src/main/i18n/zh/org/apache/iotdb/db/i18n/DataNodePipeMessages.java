@@ -2964,4 +2964,7 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "表 {} 的 tablet：估算 {} 行/{} 字节，实际填充 {} 行/{} 字节";
+  public static final String
+      LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_FROM_THE_CLIENT_POOL_WITHIN_ARG_THE_RECEIVER_MAY_BE_PROCESSING_A_LARGE_HISTORICAL_TSFILE_SO_ALL_CLIENTS_ARE_TEMPORARILY_OCCUPIED_THIS_IS_A_TRANSIENT_RESOURCE_SHORTAGE_AND_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_35744120 =
+          "TsFileInsertionEvent {} 无法在客户端池等待 {} 内借用异步客户端。接收端可能正在处理较大的历史 TsFile，因此所有客户端暂时处于占用状态。这是暂时的资源不足，不代表同步失败。该事件将重试。";
 }

@@ -3182,4 +3182,10 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
+  public static final String
+      LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_FROM_THE_CLIENT_POOL_WITHIN_ARG_THE_RECEIVER_MAY_BE_PROCESSING_A_LARGE_HISTORICAL_TSFILE_SO_ALL_CLIENTS_ARE_TEMPORARILY_OCCUPIED_THIS_IS_A_TRANSIENT_RESOURCE_SHORTAGE_AND_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_35744120 =
+          "TsFileInsertionEvent {} could not borrow an asynchronous client from the client pool "
+              + "within {}. The receiver may be processing a large historical TsFile, so all "
+              + "clients are temporarily occupied. This is a transient resource shortage and "
+              + "does not indicate synchronization failure. The event will be retried.";
 }
