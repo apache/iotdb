@@ -2494,6 +2494,12 @@ mqtt_payload_formatter=json
 # Datatype: int
 mqtt_max_message_size=1048576
 
+# the directory in which the mqtt broker keeps its store (sessions and queued messages).
+# A relative path is resolved against IOTDB_DATA_HOME, or IOTDB_HOME if that is not set.
+# effectiveMode: restart
+# Datatype: String
+mqtt_data_path=data/
+
 # topic prefix whose mqtt messages are complete TsFiles: a message on this topic or below it
 # (<prefix>/...) is handed to active loading (load_active_listening_dirs) and loaded with the
 # permissions of the publishing mqtt user, who needs WRITE_DATA and WRITE_SCHEMA on the series;
