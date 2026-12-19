@@ -3097,7 +3097,7 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
                   context.getNextOperatorId(),
                   node.getPlanNodeId(),
                   LastQueryOperator.class.getSimpleName());
-      return new LastQueryOperator(operatorContext, operatorList, builder);
+      return new LastQueryOperator(operatorContext, operatorList, builder.build());
     } else {
       // order by timeseries
       Comparator<Binary> comparator =
@@ -3359,9 +3359,9 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
           firstChildIndex = firstChildIndex == -1 ? i : firstChildIndex;
           // deal with exchangeNode at head
         } else if (firstChildIndex == -1) {
-          Operator childOperation = node.getChildren().get(i).accept(this, context);
-          finalExchangeNum += 1;
-          parentPipelineChildren.add(childOperation);
+          finalExchangeNum +=
+              visitChildInCurrentPipeline(
+                  node.getChildren().get(i), context, parentPipelineChildren);
           afterwardsNodes.add(node.getChildren().get(i));
         }
       }
@@ -3377,9 +3377,8 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
         for (int i = firstChildIndex; i < node.getChildren().size(); i++) {
           PlanNode childNode = node.getChildren().get(i);
           if (childNode instanceof ExchangeNode) {
-            Operator childOperation = childNode.accept(this, context);
-            finalExchangeNum += 1;
-            parentPipelineChildren.add(childOperation);
+            finalExchangeNum +=
+                visitChildInCurrentPipeline(childNode, context, parentPipelineChildren);
           } else {
             LocalExecutionPlanContext subContext = context.createSubContext();
             subContext.setDegreeOfParallelism(dopForChild);
@@ -3410,8 +3409,9 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
           if (i == 0) {
             for (int j = startIndex; j < endIndex; j++) {
               context.setDegreeOfParallelism(1);
-              Operator childOperation = node.getChildren().get(j).accept(this, context);
-              parentPipelineChildren.add(childOperation);
+              finalExchangeNum +=
+                  visitChildInCurrentPipeline(
+                      node.getChildren().get(j), context, parentPipelineChildren);
               afterwardsNodes.add(node.getChildren().get(j));
             }
             continue;
@@ -3449,6 +3449,25 @@ public class OperatorTreeGenerator implements PlanVisitor<Operator, LocalExecuti
       context.setExchangeSumNum(finalExchangeNum);
     }
     return parentPipelineChildren;
+  }
+
+  /**
+   * Visits a child that stays in the current pipeline, appends its operator to {@code operators},
+   * and returns the number of exchanges the child added to the current FragmentInstance.
+   *
+   * <p>The returned value is taken from the context instead of being assumed to be 1 per
+   * ExchangeNode: {@code visitExchange} only counts remote exchanges, since a same-node
+   * ExchangeNode (LocalSourceHandle) is charged to the upstream FragmentInstance. The
+   * exchangeSumNum of the context is restored afterwards, so that the caller's accumulated value is
+   * the only one written back to the context.
+   */
+  private int visitChildInCurrentPipeline(
+      PlanNode child, LocalExecutionPlanContext context, List<Operator> operators) {
+    int exchangeNumBeforeVisit = context.getExchangeSumNum();
+    operators.add(child.accept(this, context));
+    int addedExchangeNum = context.getExchangeSumNum() - exchangeNumBeforeVisit;
+    context.setExchangeSumNum(exchangeNumBeforeVisit);
+    return addedExchangeNum;
   }
 
   /**
