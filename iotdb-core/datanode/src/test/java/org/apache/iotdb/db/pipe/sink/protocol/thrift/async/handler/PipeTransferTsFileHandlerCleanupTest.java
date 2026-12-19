@@ -77,6 +77,11 @@ public class PipeTransferTsFileHandlerCleanupTest {
     final EnrichedEvent event = Mockito.mock(EnrichedEvent.class);
     try {
       final PipeTransferTsFileHandler handler = createHandler(file, event);
+      final IoTDBDataNodeAsyncClientManager clientManager =
+          Mockito.mock(IoTDBDataNodeAsyncClientManager.class);
+      Mockito.when(clientManager.getInFlightPipeTransferRequestsByType())
+          .thenReturn("TRANSFER_TS_FILE_SEAL=32");
+      setHandlerField(handler, "clientManager", clientManager);
       handler.onError(
           new ClientManagerException(
               new NoSuchElementException(
@@ -89,7 +94,9 @@ public class PipeTransferTsFileHandlerCleanupTest {
               .orElseThrow();
       Assert.assertEquals(Level.INFO, logEvent.getLevel());
       Assert.assertFalse(logEvent.getFormattedMessage().contains("\n\tat "));
+      Assert.assertNull(logEvent.getThrowableProxy());
       Assert.assertTrue(logEvent.getFormattedMessage().contains("large historical TsFile"));
+      Assert.assertTrue(logEvent.getFormattedMessage().contains("TRANSFER_TS_FILE_SEAL=32"));
     } finally {
       Files.deleteIfExists(file.toPath());
     }

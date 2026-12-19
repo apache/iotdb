@@ -121,7 +121,8 @@ public class PipeDataNodeRuntimeAgent implements IService {
               .resize(pipeLogReducerMemoryBlock, Math.max(0, targetSizeInBytes), false);
           return pipeLogReducerMemoryBlock.getMemoryUsageInBytes();
         });
-    PipeLogger.setLogger(LoggerPeriodicalLogReducer::log);
+    PipeLogger.setLogger(
+        LoggerPeriodicalLogReducer::log, LoggerPeriodicalLogReducer::logWithDeduplicationKey);
   }
 
   private static MeasurementPath getPath(final IDeviceID device, final String measurement)

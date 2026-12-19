@@ -69,6 +69,8 @@ import java.util.stream.Collectors;
 public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTransferTsFileHandler.class);
+  private static final String CLIENT_POOL_BORROW_TIMEOUT_DEDUPLICATION_KEY =
+      "pipe-client-pool-borrow-timeout";
 
   // Used to rate limit the transfer
   private final Map<Pair<String, Long>, Double> pipeName2WeightMap;
@@ -189,6 +191,10 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
   public File getTsFile() {
     return tsFile;
+  }
+
+  public void setClientManager(final IoTDBDataNodeAsyncClientManager clientManager) {
+    this.clientManager = clientManager;
   }
 
   public void transfer(
@@ -495,12 +501,16 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
   protected void onErrorInternal(final Exception exception) {
     try {
       if (client == null && isClientPoolBorrowTimeout(exception)) {
-        PipeLogger.log(
+        PipeLogger.logWithDeduplicationKey(
             LOGGER::info,
+            CLIENT_POOL_BORROW_TIMEOUT_DEDUPLICATION_KEY,
             DataNodePipeMessages
-                .LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_FROM_THE_CLIENT_POOL_WITHIN_ARG_THE_RECEIVER_MAY_BE_PROCESSING_A_LARGE_HISTORICAL_TSFILE_SO_ALL_CLIENTS_ARE_TEMPORARILY_OCCUPIED_THIS_IS_A_TRANSIENT_RESOURCE_SHORTAGE_AND_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_35744120,
+                .LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_BEFORE_THE_POOL_TIMEOUT_ARG_THE_POOL_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ALL_CLIENTS_ALLOWED_FOR_THIS_RECEIVER_WERE_BORROWED_IN_FLIGHT_PIPE_RPCS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARG_A_CLIENT_CAN_STAY_BORROWED_BETWEEN_RPCS_WHILE_PROCESSING_A_TSFILE_AND_A_LARGE_HISTORICAL_TSFILE_CAN_KEEP_IT_OCCUPIED_LONGER_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_15E4B15A,
             tsFile,
-            exception.getMessage());
+            exception.getMessage(),
+            Objects.isNull(clientManager)
+                ? "-"
+                : clientManager.getInFlightPipeTransferRequestsByType());
       } else if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
         PipeLogger.log(
             LOGGER::warn,

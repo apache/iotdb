@@ -27,9 +27,13 @@ import org.apache.iotdb.commons.client.property.ThriftClientProperty;
 import org.apache.iotdb.commons.i18n.ClientMessages;
 import org.apache.iotdb.rpc.TNonblockingTransportWrapper;
 import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
+import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
+import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
 import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
+import org.apache.thrift.TException;
+import org.apache.thrift.async.AsyncMethodCallback;
 import org.apache.thrift.async.TAsyncClientManager;
 import org.apache.thrift.transport.TNonblockingSocket;
 import org.apache.thrift.transport.TNonblockingTransport;
@@ -57,6 +61,8 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
 
   private final TEndPoint endpoint;
   private final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager;
+  private final PipeTransferRequestTypeCounter inFlightRequestTypeCounter;
+  private ActiveRequest activeRequest;
 
   private final AtomicBoolean shouldReturnSelf = new AtomicBoolean(true);
 
@@ -78,6 +84,17 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
       final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager,
       final SSLContext sslContext)
       throws IOException {
+    this(property, endpoint, tClientManager, clientManager, sslContext, null);
+  }
+
+  public AsyncPipeDataTransferServiceClient(
+      final ThriftClientProperty property,
+      final TEndPoint endpoint,
+      final TAsyncClientManager tClientManager,
+      final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager,
+      final SSLContext sslContext,
+      final PipeTransferRequestTypeCounter inFlightRequestTypeCounter)
+      throws IOException {
     super(
         property.getProtocolFactory(),
         tClientManager,
@@ -86,6 +103,7 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
     this.printLogWhenEncounterException = property.isPrintLogWhenEncounterException();
     this.endpoint = endpoint;
     this.clientManager = clientManager;
+    this.inFlightRequestTypeCounter = inFlightRequestTypeCounter;
   }
 
   private static TNonblockingTransport createTransport(
@@ -100,12 +118,14 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
 
   @Override
   public void onComplete() {
+    finishActiveRequest();
     super.onComplete();
     returnSelf();
   }
 
   @Override
   public void onError(final Exception e) {
+    finishActiveRequest();
     super.onError(e);
     ThriftClient.resolveException(e, this);
     setPrintLogWhenEncounterException(false);
@@ -113,6 +133,52 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
         (i) ->
             i instanceof IllegalStateException
                 && ClientMessages.EXCEPTION_CLIENT_HAS_AN_ERROR_50E34F89.equals(i.getMessage()));
+  }
+
+  @Override
+  public void pipeTransfer(
+      final TPipeTransferReq req, final AsyncMethodCallback<TPipeTransferResp> resultHandler)
+      throws TException {
+    final ActiveRequest request = startRequest(req.getType());
+    try {
+      super.pipeTransfer(req, resultHandler);
+    } catch (final TException | RuntimeException e) {
+      finishRequest(request);
+      throw e;
+    }
+  }
+
+  private synchronized ActiveRequest startRequest(final short requestType) {
+    if (inFlightRequestTypeCounter == null || activeRequest != null) {
+      return null;
+    }
+    final ActiveRequest request = new ActiveRequest(requestType);
+    activeRequest = request;
+    inFlightRequestTypeCounter.requestStarted(requestType);
+    return request;
+  }
+
+  private synchronized void finishRequest(final ActiveRequest request) {
+    if (request != null && activeRequest == request) {
+      activeRequest = null;
+      inFlightRequestTypeCounter.requestFinished(request.requestType);
+    }
+  }
+
+  private synchronized void finishActiveRequest() {
+    if (activeRequest != null) {
+      final ActiveRequest request = activeRequest;
+      activeRequest = null;
+      inFlightRequestTypeCounter.requestFinished(request.requestType);
+    }
+  }
+
+  private static class ActiveRequest {
+    private final short requestType;
+
+    private ActiveRequest(final short requestType) {
+      this.requestType = requestType;
+    }
   }
 
   @Override
@@ -174,6 +240,7 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   }
 
   public void close() {
+    finishActiveRequest();
     ___transport.close();
     ___currentMethod = null;
   }
@@ -208,6 +275,7 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   // and the returnSelf method may not be called, resulting in resource leakage.
   public void resetMethodStateIfStopped() {
     if (!___manager.isRunning()) {
+      finishActiveRequest();
       if (___transport != null && ___transport.isOpen()) {
         ___transport.close();
         LOGGER.warn(ClientMessages.MANUALLY_CLOSING_TRANSPORT);
@@ -238,12 +306,13 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
       extends AsyncThriftClientFactory<TEndPoint, AsyncPipeDataTransferServiceClient> {
 
     private final SSLContext sslContext;
+    private final PipeTransferRequestTypeCounter inFlightRequestTypeCounter;
 
     public Factory(
         final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager,
         final ThriftClientProperty thriftClientProperty,
         final String threadName) {
-      this(clientManager, thriftClientProperty, threadName, null);
+      this(clientManager, thriftClientProperty, threadName, null, null);
     }
 
     public Factory(
@@ -251,8 +320,18 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
         final ThriftClientProperty thriftClientProperty,
         final String threadName,
         final SSLContext sslContext) {
+      this(clientManager, thriftClientProperty, threadName, sslContext, null);
+    }
+
+    public Factory(
+        final ClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clientManager,
+        final ThriftClientProperty thriftClientProperty,
+        final String threadName,
+        final SSLContext sslContext,
+        final PipeTransferRequestTypeCounter inFlightRequestTypeCounter) {
       super(clientManager, thriftClientProperty, threadName);
       this.sslContext = sslContext;
+      this.inFlightRequestTypeCounter = inFlightRequestTypeCounter;
     }
 
     @Override
@@ -271,7 +350,8 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
               endPoint,
               tManagers[Math.floorMod(clientCnt.incrementAndGet(), tManagers.length)],
               clientManager,
-              sslContext));
+              sslContext,
+              inFlightRequestTypeCounter));
     }
 
     @Override
