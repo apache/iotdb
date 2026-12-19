@@ -28,6 +28,8 @@ import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 
 import java.nio.ByteBuffer;
 import java.time.LocalDate;
@@ -86,6 +88,11 @@ enum TableColumnKind {
       }
       state.position = position;
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsLong(state.decoder.readLong(state.buffer), dataType);
+    }
   },
   INT {
     @Override
@@ -134,6 +141,11 @@ enum TableColumnKind {
         }
       }
       state.position = position;
+    }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsInt(state.decoder.readInt(state.buffer), dataType);
     }
   },
   FLOAT {
@@ -184,6 +196,11 @@ enum TableColumnKind {
       }
       state.position = position;
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsFloat(state.decoder.readFloat(state.buffer));
+    }
   },
   DOUBLE {
     @Override
@@ -233,6 +250,11 @@ enum TableColumnKind {
       }
       state.position = position;
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsDouble(state.decoder.readDouble(state.buffer));
+    }
   },
   BOOLEAN {
     @Override
@@ -281,6 +303,11 @@ enum TableColumnKind {
         }
       }
       state.position = position;
+    }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsBoolean(state.decoder.readBoolean(state.buffer));
     }
   },
   BINARY {
@@ -332,6 +359,11 @@ enum TableColumnKind {
       }
       state.position = position;
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsBinary(state.decoder.readBinary(state.buffer), dataType);
+    }
   },
   DATE {
     @Override
@@ -381,6 +413,47 @@ enum TableColumnKind {
       }
       state.position = position;
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsInt(state.decoder.readInt(state.buffer), TSDataType.DATE);
+    }
+  },
+  VARIANT {
+    @Override
+    void decode(
+        final TableValuePage state, final Object values, final int offset, final int count) {
+      decodeVariant(state, values, offset, count, TSDataType.VARIANT, null);
+    }
+
+    @Override
+    void decodeWithNulls(
+        final TableValuePage state,
+        final Object values,
+        final int offset,
+        final int count,
+        final BitMap nullMarks) {
+      decodeVariant(state, values, offset, count, TSDataType.VARIANT, nullMarks);
+    }
+
+    @Override
+    void skip(final TableValuePage state, final int count) {
+      final byte[] nullBitmap = state.nullBitmap;
+      int position = state.position;
+      for (int row = 0; row < count; ++row, ++position) {
+        if (TableValuePage.isValuePresent(nullBitmap, position)) {
+          state.decoder.readBinary(state.buffer);
+        }
+      }
+      state.position = position;
+    }
+
+    @Override
+    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
+      final Binary value = state.decoder.readBinary(state.buffer);
+      return Type.fromTsDataType(TSDataType.VARIANT)
+          .deserialize(ByteBuffer.wrap(value.getValues()));
+    }
   };
 
   abstract void decode(TableValuePage state, Object values, int offset, int count);
@@ -389,6 +462,29 @@ enum TableColumnKind {
       TableValuePage state, Object values, int offset, int count, BitMap nullMarks);
 
   abstract void skip(TableValuePage state, int count);
+
+  abstract TsPrimitiveType readVariantValue(TableValuePage state, TSDataType dataType);
+
+  void decodeVariant(
+      final TableValuePage state,
+      final Object values,
+      final int offset,
+      final int count,
+      final TSDataType valueDataType,
+      final BitMap nullMarks) {
+    final VariantArray target = (VariantArray) values;
+    final byte[] nullBitmap = state.nullBitmap;
+    int position = state.position;
+    for (int row = 0; row < count; ++row, ++position) {
+      if (!state.hasNulls || TableValuePage.isValuePresent(nullBitmap, position)) {
+        target.setValue(offset + row, readVariantValue(state, valueDataType));
+      } else {
+        target.clear(offset + row);
+        nullMarks.mark(offset + row);
+      }
+    }
+    state.position = position;
+  }
 
   // The arch rule forbids switching on TSDataType outside TypeService, so the dispatch on the
   // column type goes through a TypeService, which is also exhaustive on the type enum.
@@ -402,6 +498,7 @@ enum TableColumnKind {
             case BOOLEAN -> BOOLEAN;
             case DATE -> DATE;
             case TEXT, STRING, BLOB, OBJECT -> BINARY;
+            case VARIANT -> VARIANT;
             // A tablet has no cell for a vector, a row or an unknown value, and such a column
             // cannot be read as if it were binary: the receiver would get bytes that it cannot
             // insert. The column is therefore rejected instead of being decoded into a wrong

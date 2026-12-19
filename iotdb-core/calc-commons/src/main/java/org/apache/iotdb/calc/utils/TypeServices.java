@@ -198,7 +198,7 @@ public class TypeServices {
             case FLOAT -> FloatLinearFill::new;
             case DOUBLE -> DoubleLinearFill::new;
             case BOOLEAN, TEXT, STRING, BLOB, OBJECT -> () -> IDENTITY_LINEAR_FILL;
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 () -> {
                   throw unsupportedDataType(type);
                 };
@@ -237,7 +237,7 @@ public class TypeServices {
                     filter == null
                         ? new DoublePreviousFill()
                         : new DoublePreviousFillWithTimeDuration(filter);
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 filter -> {
                   throw unsupportedDataType(type);
                 };
@@ -252,7 +252,7 @@ public class TypeServices {
             case INT64, TIMESTAMP -> LongNextFill::new;
             case FLOAT -> FloatNextFill::new;
             case DOUBLE -> DoubleNextFill::new;
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 filter -> {
                   throw unsupportedDataType(type);
                 };
@@ -292,7 +292,7 @@ public class TypeServices {
                         ascending
                             ? AscBinaryTypeJoinKeyComparator.getInstance()
                             : DescBinaryTypeJoinKeyComparator.getInstance();
-                case OBJECT, ROW, UNKNOWN, VECTOR ->
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     ascending -> {
                       throw new UnsupportedOperationException(
                           CalcMessages.UNSUPPORTED_DATA_TYPE + type);
@@ -335,7 +335,7 @@ public class TypeServices {
                                 type.getBoolean(
                                     sortKey.tsBlock.getColumn(index), sortKey.rowIndex));
                 // TypeService.check() must be able to build a strategy for every enum value.
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     index -> {
                       throw new IllegalArgumentException(
                           String.format(CalcMessages.DATA_TYPE_CANNOT_BE_ORDERED, type));
@@ -350,7 +350,7 @@ public class TypeServices {
                 case INT32, FLOAT, DATE -> 4;
                 case INT64, DOUBLE, TIMESTAMP -> 8;
                 case TEXT, STRING, BLOB, OBJECT -> 16;
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     throw new UnSupportedDataTypeException(CalcMessages.UNKNOWN_DATATYPE + type)
                         .setChecked(true);
               });
@@ -368,7 +368,7 @@ public class TypeServices {
                     case TEXT, BLOB, STRING, OBJECT ->
                         byteArrayLength ->
                             MIN_OBJECT_HEADER_SIZE + MIN_ARRAY_HEADER_SIZE + byteArrayLength;
-                    case ROW, UNKNOWN, VECTOR ->
+                    case ROW, UNKNOWN, VECTOR, VARIANT ->
                         throw new UnSupportedDataTypeException(type.toString()).setChecked(true);
                   });
 
@@ -422,7 +422,7 @@ public class TypeServices {
                   Double value = literal.accept(new CastToDoubleLiteralVisitor(), null);
                   return value == null ? IDENTITY_FILL : new DoubleConstantFill(value);
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (literal, zoneId) -> {
                   throw unsupportedDataType(type);
                 };
@@ -465,7 +465,7 @@ public class TypeServices {
             case OBJECT ->
                 (column, columnBuilder, position, castValueService, zoneId) ->
                     castValueService.castObject(columnBuilder, type.getBinary(column, position));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (column, columnBuilder, position, castValueService, zoneId) -> {
                   throw unsupportedCastSource(type);
                 };
@@ -487,7 +487,7 @@ public class TypeServices {
                     type.writeBinary(columnBuilder, BytesUtils.valueOf(String.valueOf(value)));
                 case BLOB ->
                     type.writeBinary(columnBuilder, new Binary(BytesUtils.intToBytes(value)));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               }
             }
 
@@ -509,7 +509,7 @@ public class TypeServices {
                         columnBuilder, BytesUtils.valueOf(DateUtils.formatDate(value)));
                 case BLOB ->
                     type.writeBinary(columnBuilder, new Binary(BytesUtils.intToBytes(value)));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               }
             }
 
@@ -534,7 +534,7 @@ public class TypeServices {
                           BytesUtils.valueOf(DateTimeUtils.convertLongToDate(value, zoneId)));
                   case BLOB ->
                       type.writeBinary(columnBuilder, new Binary(BytesUtils.longToBytes(value)));
-                  case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                  case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
                 }
               } catch (DateTimeParseException e) {
                 throw new IoTDBRuntimeException(
@@ -557,7 +557,7 @@ public class TypeServices {
                     type.writeBinary(columnBuilder, BytesUtils.valueOf(String.valueOf(value)));
                 case BLOB ->
                     type.writeBinary(columnBuilder, new Binary(BytesUtils.longToBytes(value)));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               }
             }
 
@@ -575,7 +575,7 @@ public class TypeServices {
                     type.writeBinary(columnBuilder, BytesUtils.valueOf(String.valueOf(value)));
                 case BLOB ->
                     type.writeBinary(columnBuilder, new Binary(BytesUtils.floatToBytes(value)));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               }
             }
 
@@ -594,7 +594,7 @@ public class TypeServices {
                     type.writeBinary(columnBuilder, BytesUtils.valueOf(String.valueOf(value)));
                 case BLOB ->
                     type.writeBinary(columnBuilder, new Binary(BytesUtils.doubleToBytes(value)));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               }
             }
 
@@ -610,7 +610,7 @@ public class TypeServices {
                     type.writeBinary(columnBuilder, BytesUtils.valueOf(String.valueOf(value)));
                 case BLOB ->
                     type.writeBinary(columnBuilder, new Binary(BytesUtils.boolToBytes(value)));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               }
             }
 
@@ -637,7 +637,7 @@ public class TypeServices {
                       type.writeBoolean(
                           columnBuilder, CastFunctionUtils.castTextToBoolean(stringValue));
                   case TEXT, STRING, BLOB, OBJECT -> type.writeBinary(columnBuilder, value);
-                  case ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                  case ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
                 }
               } catch (DateTimeParseException | NumberFormatException e) {
                 throw new SemanticException(
@@ -671,7 +671,7 @@ public class TypeServices {
                       type.writeBoolean(
                           columnBuilder, CastFunctionUtils.castTextToBoolean(stringValue));
                   case TEXT, STRING, BLOB -> type.writeBinary(columnBuilder, value);
-                  case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                  case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
                 }
               } catch (DateTimeParseException | NumberFormatException e) {
                 throw new SemanticException(
@@ -701,7 +701,8 @@ public class TypeServices {
                     OBJECT,
                     ROW,
                     UNKNOWN,
-                    VECTOR ->
+                    VECTOR,
+                    VARIANT ->
                     throw unsupportedCastTarget(type);
               }
             }
@@ -720,7 +721,7 @@ public class TypeServices {
                 case BOOLEAN -> value != 0;
                 case TEXT, STRING -> BytesUtils.valueOf(String.valueOf(value));
                 case BLOB -> new Binary(BytesUtils.intToBytes(value));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               };
             }
 
@@ -736,7 +737,7 @@ public class TypeServices {
                 case BOOLEAN -> value != 0;
                 case TEXT, STRING -> BytesUtils.valueOf(DateUtils.formatDate(value));
                 case BLOB -> new Binary(BytesUtils.intToBytes(value));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               };
             }
 
@@ -754,7 +755,7 @@ public class TypeServices {
                 case TEXT, STRING ->
                     BytesUtils.valueOf(DateTimeUtils.convertLongToDate(value, zoneId));
                 case BLOB -> new Binary(BytesUtils.longToBytes(value));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               };
             }
 
@@ -768,7 +769,7 @@ public class TypeServices {
                 case BOOLEAN -> value != 0L;
                 case TEXT, STRING -> BytesUtils.valueOf(String.valueOf(value));
                 case BLOB -> new Binary(BytesUtils.longToBytes(value));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               };
             }
 
@@ -782,7 +783,7 @@ public class TypeServices {
                 case BOOLEAN -> value != 0.0f;
                 case TEXT, STRING -> BytesUtils.valueOf(String.valueOf(value));
                 case BLOB -> new Binary(BytesUtils.floatToBytes(value));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               };
             }
 
@@ -796,7 +797,7 @@ public class TypeServices {
                 case BOOLEAN -> value != 0.0d;
                 case TEXT, STRING -> BytesUtils.valueOf(String.valueOf(value));
                 case BLOB -> new Binary(BytesUtils.doubleToBytes(value));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               };
             }
 
@@ -810,7 +811,7 @@ public class TypeServices {
                 case BOOLEAN -> value;
                 case TEXT, STRING -> BytesUtils.valueOf(String.valueOf(value));
                 case BLOB -> new Binary(BytesUtils.boolToBytes(value));
-                case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
               };
             }
 
@@ -827,7 +828,7 @@ public class TypeServices {
                   case DOUBLE -> CastFunctionUtils.castTextToDouble(stringValue);
                   case BOOLEAN -> CastFunctionUtils.castTextToBoolean(stringValue);
                   case TEXT, STRING, BLOB -> value;
-                  case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedCastTarget(type);
+                  case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> throw unsupportedCastTarget(type);
                 };
               } catch (DateTimeParseException | NumberFormatException e) {
                 throw new SemanticException(
@@ -866,7 +867,7 @@ public class TypeServices {
             case TEXT, STRING, BLOB ->
                 (value, castValueService, zoneId) ->
                     castValueService.castBinary((Binary) value, zoneId);
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (value, castValueService, zoneId) -> {
                   throw unsupportedCastSource(type);
                 };
@@ -885,7 +886,7 @@ public class TypeServices {
             case TIMESTAMP ->
                 (column, position, zoneId) ->
                     DateTimeUtils.convertToZonedDateTime(column.getLong(position), zoneId);
-            case OBJECT, ROW, VECTOR ->
+            case OBJECT, ROW, VECTOR, VARIANT ->
                 (column, position, zoneId) -> {
                   throw new UnsupportedOperationException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum());
@@ -903,7 +904,7 @@ public class TypeServices {
                 case DOUBLE -> new DoubleGroupedApproxMostFrequentAccumulator();
                 case TEXT, STRING -> new BinaryGroupedApproxMostFrequentAccumulator();
                 case BLOB -> new BlobGroupedApproxMostFrequentAccumulator();
-                case OBJECT, ROW, UNKNOWN, VECTOR ->
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     throw unsupportedApproxMostFrequentDataType(type);
               };
 
@@ -917,7 +918,8 @@ public class TypeServices {
             case DOUBLE -> new DoubleApproxMostFrequentAccumulator();
             case TEXT, STRING -> new BinaryApproxMostFrequentAccumulator();
             case BLOB -> new BlobApproxMostFrequentAccumulator();
-            case OBJECT, ROW, UNKNOWN, VECTOR -> throw unsupportedApproxMostFrequentDataType(type);
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+                throw unsupportedApproxMostFrequentDataType(type);
           };
 
   public static final TypeService<Function<List<ColumnTransformer>, ColumnTransformer>>
@@ -942,7 +944,7 @@ public class TypeServices {
                 case STRING, TEXT ->
                     columnTransformers ->
                         new BinaryGreatestColumnTransformer(type, columnTransformers);
-                case BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     columnTransformers -> {
                       throw unsupportedGreatestLeastDataType(type);
                     };
@@ -967,7 +969,7 @@ public class TypeServices {
                 case STRING, TEXT ->
                     columnTransformers ->
                         new BinaryLeastColumnTransformer(type, columnTransformers);
-                case BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     columnTransformers -> {
                       throw unsupportedGreatestLeastDataType(type);
                     };
@@ -1007,7 +1009,7 @@ public class TypeServices {
                 case TEXT, STRING, BLOB, OBJECT ->
                     (target, column, position) ->
                         target.setBinary(type.getBinary(column, position));
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     (target, column, position) -> {
                       throw new UnSupportedDataTypeException(
                               CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
@@ -1033,7 +1035,7 @@ public class TypeServices {
                 (target, value, exceptionSupplier) -> target.setBoolean((boolean) value);
             case TEXT, STRING, BLOB, OBJECT ->
                 (target, value, exceptionSupplier) -> target.setBinary(toBinary(value));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (target, value, exceptionSupplier) -> {
                   throw exceptionSupplier.get();
                 };
@@ -1122,7 +1124,7 @@ public class TypeServices {
                           .collect(Collectors.toSet());
                   return (column, position) -> stringSet.contains(type.getBinary(column, position));
                 };
-            case BLOB, DATE, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BLOB, DATE, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 values -> {
                   throw new UnsupportedOperationException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE_LOWER + type.getTypeEnum());
@@ -1257,7 +1259,7 @@ public class TypeServices {
                       }
                       return new InBinaryMultiColumnTransformer(binarySet, valueColumnTransformers);
                     };
-                case OBJECT, ROW, UNKNOWN, VECTOR ->
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     (valueColumnTransformers, values) -> {
                       throw new UnsupportedOperationException(
                           CalcMessages.UNSUPPORTED_DATA_TYPE_LOWER + type.getTypeEnum());
@@ -1322,7 +1324,7 @@ public class TypeServices {
                   }
                   return false;
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (result, value, initialized, exceptionSupplier) -> {
                   throw exceptionSupplier.get();
                 };
@@ -1386,7 +1388,7 @@ public class TypeServices {
                   }
                   return false;
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (result, value, initialized, exceptionSupplier) -> {
                   throw exceptionSupplier.get();
                 };
@@ -1440,7 +1442,17 @@ public class TypeServices {
                   }
                   return false;
                 };
-            case BOOLEAN, DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN,
+                DATE,
+                TIMESTAMP,
+                TEXT,
+                STRING,
+                BLOB,
+                OBJECT,
+                ROW,
+                UNKNOWN,
+                VECTOR,
+                VARIANT ->
                 (result, value, initialized, exceptionSupplier) -> {
                   throw exceptionSupplier.get();
                 };
@@ -1456,7 +1468,7 @@ public class TypeServices {
                 case INT64, TIMESTAMP -> accumulator -> accumulator::addLongInput;
                 case FLOAT -> accumulator -> accumulator::addFloatInput;
                 case DOUBLE -> accumulator -> accumulator::addDoubleInput;
-                case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     accumulator ->
                         (arguments, mask) -> {
                           throw new UnSupportedDataTypeException(
@@ -1479,7 +1491,7 @@ public class TypeServices {
                 case INT64, TIMESTAMP -> accumulator -> accumulator::addLongInput;
                 case FLOAT -> accumulator -> accumulator::addFloatInput;
                 case DOUBLE -> accumulator -> accumulator::addDoubleInput;
-                case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     accumulator ->
                         (groupIds, arguments, mask) -> {
                           throw new UnSupportedDataTypeException(
@@ -1662,7 +1674,7 @@ public class TypeServices {
                     columnBuilder.writeBoolean(accessor.getBooleanValues().get(groupId));
                   }
                 };
-            case ROW, UNKNOWN, VECTOR -> unsupportedGroupedValueService(type);
+            case ROW, UNKNOWN, VECTOR, VARIANT -> unsupportedGroupedValueService(type);
           };
 
   /** Reads grouped input and intermediate columns using the native column accessor. */
@@ -1824,7 +1836,7 @@ public class TypeServices {
                     }
                   }
                 };
-            case ROW, UNKNOWN, VECTOR -> unsupportedGroupedInputReader(type);
+            case ROW, UNKNOWN, VECTOR, VARIANT -> unsupportedGroupedInputReader(type);
           };
 
   /** Restricts grouped EXTREME to the numeric types supported by the aggregate. */
@@ -1832,7 +1844,17 @@ public class TypeServices {
       type ->
           switch (type.getTypeEnum()) {
             case INT32, INT64, FLOAT, DOUBLE -> GROUPED_VALUE_SERVICE.call(type);
-            case BOOLEAN, DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN,
+                DATE,
+                TIMESTAMP,
+                TEXT,
+                STRING,
+                BLOB,
+                OBJECT,
+                ROW,
+                UNKNOWN,
+                VECTOR,
+                VARIANT ->
                 unsupportedGroupedValueService(type);
           };
 
@@ -1840,7 +1862,17 @@ public class TypeServices {
       type ->
           switch (type.getTypeEnum()) {
             case INT32, INT64, FLOAT, DOUBLE -> GROUPED_INPUT_READER_SERVICE.call(type);
-            case BOOLEAN, DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN,
+                DATE,
+                TIMESTAMP,
+                TEXT,
+                STRING,
+                BLOB,
+                OBJECT,
+                ROW,
+                UNKNOWN,
+                VECTOR,
+                VARIANT ->
                 unsupportedGroupedInputReader(type);
           };
 
@@ -1926,7 +1958,7 @@ public class TypeServices {
                                 arguments[1].isNull(position)
                                     ? 0
                                     : arguments[1].getLong(position)));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (groupIds, arguments, mask, consumer) -> {
                   throw unsupportedDataType(type);
                 };
@@ -2020,7 +2052,7 @@ public class TypeServices {
                                 arguments[2].isNull(position)
                                     ? 0
                                     : arguments[2].getLong(position)));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (groupIds, arguments, mask, consumer) -> {
                   throw unsupportedDataType(type);
                 };
@@ -2108,7 +2140,7 @@ public class TypeServices {
                     BytesUtils.boolToBytes(accessor.getBooleanValues().get(index), bytes, offset);
                   }
                 };
-            case ROW, UNKNOWN, VECTOR -> unsupportedGroupedValueSerializer(type);
+            case ROW, UNKNOWN, VECTOR, VARIANT -> unsupportedGroupedValueSerializer(type);
           };
 
   /** Stores a column value in the typed big array selected for a grouped accumulator. */
@@ -2133,7 +2165,7 @@ public class TypeServices {
             case BOOLEAN ->
                 (accessor, index, column, position) ->
                     accessor.getBooleanValues().set(index, type.getBoolean(column, position));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (accessor, index, column, position) -> {
                   throw unsupportedDataType(type);
                 };
@@ -2176,7 +2208,7 @@ public class TypeServices {
                     (bytes, offset, groupId, time, timeNull, consumer) ->
                         consumer.updateBoolean(
                             groupId, BytesUtils.bytesToBool(bytes, offset), timeNull, time);
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     (bytes, offset, groupId, time, timeNull, consumer) -> {
                       throw unsupportedDataType(type);
                     };
@@ -2237,7 +2269,7 @@ public class TypeServices {
                             xNull ? false : BytesUtils.bytesToBool(bytes, offset),
                             timeNull,
                             time);
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     (bytes, offset, groupId, xNull, time, timeNull, consumer) -> {
                       throw unsupportedDataType(type);
                     };
@@ -2295,7 +2327,7 @@ public class TypeServices {
                         position ->
                             updater.updateBoolean(
                                 arguments[1].getBoolean(position), arguments[0], position));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (arguments, mask, updater) -> {
                   throw unsupportedMaxMinByDataType(type);
                 };
@@ -2343,7 +2375,7 @@ public class TypeServices {
                   readMaxMinByXFromBytes(bytes, 1, xType, columnBuilder);
                   updater.updateBoolean(value, columnBuilder.build(), 0);
                 };
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (bytes, xType, columnBuilder, updater) -> {
                   throw unsupportedMaxMinByDataType(type);
                 };
@@ -2419,7 +2451,7 @@ public class TypeServices {
                                 arguments[1].getBoolean(position),
                                 arguments[0],
                                 position));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (groupIds, arguments, mask, updater) -> {
                   throw unsupportedMaxMinByDataType(type);
                 };
@@ -2468,7 +2500,7 @@ public class TypeServices {
                       readMaxMinByXFromBytes(bytes, Byte.BYTES, xType, columnBuilder);
                       updater.updateBoolean(groupId, value, columnBuilder.build(), 0);
                     };
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     (groupId, bytes, xType, columnBuilder, updater) -> {
                       throw unsupportedMaxMinByDataType(type);
                     };
@@ -2509,7 +2541,7 @@ public class TypeServices {
                 (bytes, offset, time, isOrderTimeNull, updater) ->
                     updater.updateBoolean(
                         BytesUtils.bytesToBool(bytes, offset), time, isOrderTimeNull);
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (bytes, offset, time, isOrderTimeNull, updater) -> {
                   throw new UnSupportedDataTypeException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum());
@@ -2529,7 +2561,7 @@ public class TypeServices {
                           ? Binary.EMPTY_VALUE
                           : binary;
                     };
-                case OBJECT, ROW, UNKNOWN, VECTOR ->
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     primitiveType -> {
                       throw new UnSupportedDataTypeException(
                               CalcMessages.UNSUPPORTED_DATA_TYPE + primitiveType.getDataType())
@@ -2598,7 +2630,7 @@ public class TypeServices {
                     TypeServices::deserializeModeBinary,
                     TypeServices::serializeModeBinary,
                     (columnBuilder, value) -> type.writeBinary(columnBuilder, (Binary) value));
-            case OBJECT, ROW, UNKNOWN, VECTOR -> unsupportedModeValueService(type);
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT -> unsupportedModeValueService(type);
           };
 
   // The caller supplies the exception so shared conversion keeps each aggregation API's contract.
@@ -2607,7 +2639,7 @@ public class TypeServices {
           type ->
               switch (type.getTypeEnum()) {
                 case INT32, DATE, INT64, TIMESTAMP, FLOAT, DOUBLE -> ignored -> type::getDouble;
-                case BOOLEAN, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     exceptionSupplier ->
                         (column, position) -> {
                           throw exceptionSupplier.get();
@@ -2727,7 +2759,7 @@ public class TypeServices {
                       }
                       return initialized;
                     };
-                case OBJECT, ROW, UNKNOWN, VECTOR ->
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     (result, column, mask, initialized) -> {
                       int count = mask.getSelectedPositionCount();
                       boolean selectAll = mask.isSelectAll();
@@ -2850,7 +2882,7 @@ public class TypeServices {
                       }
                       return initialized;
                     };
-                case OBJECT, ROW, UNKNOWN, VECTOR ->
+                case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     (result, column, mask, initialized) -> {
                       int count = mask.getSelectedPositionCount();
                       boolean selectAll = mask.isSelectAll();
@@ -2951,7 +2983,17 @@ public class TypeServices {
                       }
                       return initialized;
                     };
-                case BOOLEAN, DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN,
+                    DATE,
+                    TIMESTAMP,
+                    TEXT,
+                    STRING,
+                    BLOB,
+                    OBJECT,
+                    ROW,
+                    UNKNOWN,
+                    VECTOR,
+                    VARIANT ->
                     (result, column, mask, initialized) -> {
                       int count = mask.getSelectedPositionCount();
                       boolean selectAll = mask.isSelectAll();
@@ -3103,7 +3145,7 @@ public class TypeServices {
                         }
                       }
                     };
-            case BOOLEAN, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 exceptionSupplier ->
                     new NumericBatchReader() {
                       @Override
@@ -3235,7 +3277,8 @@ public class TypeServices {
                           OBJECT,
                           ROW,
                           UNKNOWN,
-                          VECTOR ->
+                          VECTOR,
+                          VARIANT ->
                           null;
                     };
             case INT64 ->
@@ -3319,7 +3362,8 @@ public class TypeServices {
                           OBJECT,
                           ROW,
                           UNKNOWN,
-                          VECTOR ->
+                          VECTOR,
+                          VARIANT ->
                           null;
                     };
             case FLOAT ->
@@ -3404,7 +3448,8 @@ public class TypeServices {
                           OBJECT,
                           ROW,
                           UNKNOWN,
-                          VECTOR ->
+                          VECTOR,
+                          VARIANT ->
                           null;
                     };
             case DOUBLE ->
@@ -3490,10 +3535,21 @@ public class TypeServices {
                           OBJECT,
                           ROW,
                           UNKNOWN,
-                          VECTOR ->
+                          VECTOR,
+                          VARIANT ->
                           null;
                     };
-            case BOOLEAN, DATE, TIMESTAMP, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN,
+                DATE,
+                TIMESTAMP,
+                TEXT,
+                BLOB,
+                STRING,
+                OBJECT,
+                ROW,
+                UNKNOWN,
+                VECTOR,
+                VARIANT ->
                 target -> null;
           };
 
@@ -3563,7 +3619,17 @@ public class TypeServices {
                         }
                       }
                     };
-                case BOOLEAN, DATE, TIMESTAMP, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN,
+                    DATE,
+                    TIMESTAMP,
+                    TEXT,
+                    BLOB,
+                    STRING,
+                    OBJECT,
+                    ROW,
+                    UNKNOWN,
+                    VECTOR,
+                    VARIANT ->
                     (column, mask, functionType, consumer) ->
                         forEachSelectedPosition(
                             column,
@@ -3600,7 +3666,17 @@ public class TypeServices {
                 case INT64 -> TypeServices::addGroupedLongSumInput;
                 case FLOAT -> TypeServices::addGroupedFloatSumInput;
                 case DOUBLE -> TypeServices::addGroupedDoubleSumInput;
-                case BOOLEAN, DATE, TIMESTAMP, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN,
+                    DATE,
+                    TIMESTAMP,
+                    TEXT,
+                    BLOB,
+                    STRING,
+                    OBJECT,
+                    ROW,
+                    UNKNOWN,
+                    VECTOR,
+                    VARIANT ->
                     (groupIds, column, mask, sums, states) ->
                         forEachSelectedPosition(
                             column,
@@ -3621,7 +3697,17 @@ public class TypeServices {
                 case INT64 -> TypeServices::addGroupedLongAvgInput;
                 case FLOAT -> TypeServices::addGroupedFloatAvgInput;
                 case DOUBLE -> TypeServices::addGroupedDoubleAvgInput;
-                case BOOLEAN, DATE, TIMESTAMP, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN,
+                    DATE,
+                    TIMESTAMP,
+                    TEXT,
+                    BLOB,
+                    STRING,
+                    OBJECT,
+                    ROW,
+                    UNKNOWN,
+                    VECTOR,
+                    VARIANT ->
                     (groupIds, column, mask, sums, states) ->
                         forEachSelectedPosition(
                             column,
@@ -3911,7 +3997,17 @@ public class TypeServices {
                         ignored -> type::getDouble,
                         new SumInputStrategy(
                             TypeServices::addDoubleSumInput, TypeServices::removeDoubleSumInput));
-                case BOOLEAN, DATE, TIMESTAMP, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN,
+                    DATE,
+                    TIMESTAMP,
+                    TEXT,
+                    BLOB,
+                    STRING,
+                    OBJECT,
+                    ROW,
+                    UNKNOWN,
+                    VECTOR,
+                    VARIANT ->
                     new AggregationNumericConverterFactory(
                         exceptionSupplier ->
                             (column, position) -> {
@@ -4080,7 +4176,7 @@ public class TypeServices {
           type ->
               switch (type.getTypeEnum()) {
                 case INT32, INT64, TIMESTAMP, FLOAT, DOUBLE -> ignored -> type::getDouble;
-                case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+                case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                     exceptionSupplier ->
                         (column, position) -> {
                           throw exceptionSupplier.get();
@@ -4095,7 +4191,7 @@ public class TypeServices {
             case INT64, TIMESTAMP -> (builder, value) -> type.writeLong(builder, (long) value);
             case FLOAT -> (builder, value) -> type.writeFloat(builder, (float) value);
             case DOUBLE -> (builder, value) -> type.writeDouble(builder, value);
-            case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN, DATE, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (builder, value) -> {
                   throw new UnSupportedDataTypeException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum());
@@ -4160,7 +4256,7 @@ public class TypeServices {
                   }
                   return false;
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (result, column, position, initialized) -> {
                   throw new UnSupportedDataTypeException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum());
@@ -4225,7 +4321,7 @@ public class TypeServices {
                   }
                   return false;
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (result, column, position, initialized) -> {
                   throw new UnSupportedDataTypeException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum());
@@ -4284,7 +4380,17 @@ public class TypeServices {
                   }
                   return false;
                 };
-            case BOOLEAN, DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN,
+                DATE,
+                TIMESTAMP,
+                TEXT,
+                STRING,
+                BLOB,
+                OBJECT,
+                ROW,
+                UNKNOWN,
+                VECTOR,
+                VARIANT ->
                 (result, column, position, initialized) -> {
                   throw new UnSupportedDataTypeException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum());
@@ -4302,7 +4408,7 @@ public class TypeServices {
             case DOUBLE -> (hll, column, position) -> hll.add(column.getDouble(position));
             case TEXT, BLOB, STRING, OBJECT ->
                 (hll, column, position) -> hll.add(column.getBinary(position));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 (hll, column, position) -> {
                   throw new UnSupportedDataTypeException(
                           CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
@@ -4366,7 +4472,7 @@ public class TypeServices {
                   double boundary = offsetOperation.apply(current, offset);
                   return comparison.compare(column.getDouble(recentIndex), boundary);
                 };
-            case BOOLEAN, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
                 (column,
                     partition,
                     currentIndex,
@@ -4388,7 +4494,7 @@ public class TypeServices {
                 case FLOAT -> DefaultEncodingProvider::getDefaultFloatEncoding;
                 case DOUBLE -> DefaultEncodingProvider::getDefaultDoubleEncoding;
                 case STRING, BLOB, OBJECT, TEXT -> DefaultEncodingProvider::getDefaultTextEncoding;
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     throw new UnSupportedDataTypeException(CalcMessages.UNKNOWN_DATATYPE + type)
                         .setChecked(true);
               };
@@ -4414,7 +4520,7 @@ public class TypeServices {
             case TEXT, STRING, BLOB, OBJECT ->
                 (partition, channel, index, builder) ->
                     builder.writeBinary(partition.getBinary(channel, index));
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 throw new UnSupportedDataTypeException(
                         CalcMessages.UNSUPPORTED_DEFAULT_VALUE_DATA_TYPE_IN_LAG + type)
                     .setChecked(true);
@@ -4447,7 +4553,7 @@ public class TypeServices {
                 (accumulator, isX, index, bytes, offset) ->
                     (isX ? accumulator.getXBooleanValues() : accumulator.getYBooleanValues())
                         .toBytes(index, bytes, offset);
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 throw new UnSupportedDataTypeException(CalcMessages.UNKNOWN_DATATYPE + type)
                     .setChecked(true);
           };
@@ -4504,7 +4610,7 @@ public class TypeServices {
                         accumulator.setYBooleanValues(new BooleanBigArray());
                       }
                     };
-                case ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR, VARIANT ->
                     throw new UnSupportedDataTypeException(CalcMessages.UNKNOWN_DATATYPE + type)
                         .setChecked(true);
               };

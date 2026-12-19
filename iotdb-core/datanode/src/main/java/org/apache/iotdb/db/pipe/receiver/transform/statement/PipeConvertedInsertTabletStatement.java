@@ -26,6 +26,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 
 import org.apache.tsfile.annotations.TableModel;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -109,9 +113,79 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
           dataTypes[columnIndex],
           dataType);
     }
+    // TODO: SchemaRegion currently provides one type per table field. Once it stores per-device
+    // types, resolve the target type for each row's device before converting the tablet column.
+    if (dataType == TSDataType.VARIANT) {
+      return convertToVariantColumn(columnIndex);
+    }
+    if (dataTypes[columnIndex] == TSDataType.VARIANT) {
+      return convertVariantColumn(columnIndex, dataType);
+    }
     columns[columnIndex] =
         ArrayConverter.convert(dataTypes[columnIndex], dataType, columns[columnIndex]);
     dataTypes[columnIndex] = dataType;
+    return true;
+  }
+
+  private boolean convertToVariantColumn(final int columnIndex) {
+    final Type sourceType = Type.fromTsDataType(dataTypes[columnIndex]);
+    final Object sourceValues = columns[columnIndex];
+    final VariantArray targetValues = new VariantArray(rowCount);
+    final BitMap nullMarks =
+        nullBitMaps != null && columnIndex < nullBitMaps.length ? nullBitMaps[columnIndex] : null;
+
+    for (int rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
+      if (nullMarks != null && nullMarks.isMarked(rowIndex)) {
+        targetValues.clear(rowIndex);
+      } else {
+        targetValues.setValue(
+            rowIndex, sourceType.getValueAsTsPrimitiveType(sourceValues, rowIndex));
+      }
+    }
+
+    columns[columnIndex] = targetValues;
+    dataTypes[columnIndex] = TSDataType.VARIANT;
+    return true;
+  }
+
+  private boolean convertVariantColumn(final int columnIndex, final TSDataType targetDataType) {
+    if (!(columns[columnIndex] instanceof VariantArray)) {
+      return false;
+    }
+
+    final VariantArray sourceValues = (VariantArray) columns[columnIndex];
+    final Object targetValues = Type.fromTsDataType(targetDataType).createArray(rowCount);
+    BitMap nullMarks =
+        nullBitMaps != null && columnIndex < nullBitMaps.length ? nullBitMaps[columnIndex] : null;
+    for (int rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
+      if ((nullMarks != null && nullMarks.isMarked(rowIndex)) || sourceValues.isVacant(rowIndex)) {
+        if (nullMarks == null) {
+          if (nullBitMaps == null) {
+            nullBitMaps = new BitMap[columns.length];
+          } else if (columnIndex >= nullBitMaps.length) {
+            nullBitMaps = Arrays.copyOf(nullBitMaps, columns.length);
+          }
+          nullMarks = nullBitMaps[columnIndex] = new BitMap(rowCount);
+        }
+        nullMarks.mark(rowIndex);
+        continue;
+      }
+
+      final TsPrimitiveType value =
+          Type.fromTsDataType(TSDataType.VARIANT).getValueAsTsPrimitiveType(sourceValues, rowIndex);
+      final TSDataType sourceDataType = value.getDataType();
+      final Type sourceType = Type.fromTsDataType(sourceDataType);
+      final Object singleSourceValue = sourceType.createArray(1);
+      sourceType.write(value, singleSourceValue, 0);
+      final Object convertedValue =
+          ArrayConverter.convert(sourceDataType, targetDataType, singleSourceValue);
+      final TsPrimitiveType convertedPrimitive =
+          Type.fromTsDataType(targetDataType).getValueAsTsPrimitiveType(convertedValue, 0);
+      Type.fromTsDataType(targetDataType).write(convertedPrimitive, targetValues, rowIndex);
+    }
+
+    columns[columnIndex] = targetValues;
+    dataTypes[columnIndex] = targetDataType;
     return true;
   }
 

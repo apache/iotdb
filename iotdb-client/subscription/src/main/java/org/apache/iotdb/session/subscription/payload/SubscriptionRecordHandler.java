@@ -32,6 +32,8 @@ import org.apache.tsfile.read.query.dataset.AbstractResultSet;
 import org.apache.tsfile.read.query.dataset.ResultSet;
 import org.apache.tsfile.read.query.dataset.ResultSetMetadata;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -364,6 +366,10 @@ public class SubscriptionRecordHandler implements Iterable<ResultSet>, Subscript
         final Field field;
         if (isNullValue(tablet.getValues(), bitMaps, columnIndex, rowPosition)) {
           field = new Field(null);
+        } else if (tablet.getSchemas().get(columnIndex).getType() == TSDataType.VARIANT) {
+          final TsPrimitiveType value =
+              TypeServices.getVariantValue(tablet.getValues()[columnIndex], rowPosition);
+          field = Field.getField(value.getValue(), value.getDataType());
         } else {
           final TSDataType dataType = tablet.getSchemas().get(columnIndex).getType();
           field =
@@ -402,6 +408,10 @@ public class SubscriptionRecordHandler implements Iterable<ResultSet>, Subscript
       if (Objects.isNull(values)
           || columnIndex >= values.length
           || Objects.isNull(values[columnIndex])) {
+        return true;
+      }
+      if (values[columnIndex] instanceof VariantArray
+          && ((VariantArray) values[columnIndex]).isVacant(rowIndex)) {
         return true;
       }
       return bitMaps != null

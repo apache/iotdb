@@ -31,10 +31,13 @@ import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.TableSchema;
+import org.apache.tsfile.file.metadata.TsFileMetadata;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
+import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
@@ -60,7 +63,102 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class TsFileInsertionEventTableParserTabletIteratorTest {
 
   private static final String TABLE_NAME = "resume_table";
+  private static final String VARIANT_TABLE_NAME = "variant_pipe_table";
   private static final int ROW_COUNT = 4_000;
+
+  @Test
+  public void testVariantValuesArePreservedByTheTablePipeParser() throws Exception {
+    final File file =
+        new File(Files.createTempDirectory("variant-pipe-parser").toFile(), "variant.tsfile");
+    writeScalarTableModelTsFile(file);
+
+    long parsedRows = 0;
+    try (final TsFileSequenceReader reader = variantSchemaReader(file);
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                Long.MIN_VALUE,
+                Long.MAX_VALUE)) {
+      Assert.assertTrue(iterator.hasNext());
+      final Tablet tablet = iterator.next();
+      Assert.assertEquals(VARIANT_TABLE_NAME, tablet.getTableName());
+      Assert.assertEquals(TSDataType.VARIANT, tablet.getSchemas().get(1).getType());
+      Assert.assertEquals(4, tablet.getRowSize());
+      Assert.assertFalse(tablet.isNull(0, 1));
+      Assert.assertEquals(TSDataType.INT32, getVariantValue(tablet, 0).getDataType());
+      Assert.assertEquals(7, getVariantValue(tablet, 0).getInt());
+      Assert.assertEquals(TSDataType.INT32, getVariantValue(tablet, 1).getDataType());
+      Assert.assertEquals(42, getVariantValue(tablet, 1).getInt());
+      Assert.assertTrue(tablet.isNull(2, 1));
+      Assert.assertNull(getVariantValue(tablet, 2));
+      Assert.assertEquals(TSDataType.INT32, getVariantValue(tablet, 3).getDataType());
+      Assert.assertEquals(100, getVariantValue(tablet, 3).getInt());
+      parsedRows += tablet.getRowSize();
+      Assert.assertFalse(iterator.hasNext());
+    }
+
+    Assert.assertEquals(4, parsedRows);
+  }
+
+  private static TsPrimitiveType getVariantValue(final Tablet tablet, final int row) {
+    return Type.fromTsDataType(TSDataType.VARIANT)
+        .getValueAsTsPrimitiveType(tablet.getValues()[1], row);
+  }
+
+  private static TsFileSequenceReader variantSchemaReader(final File file) throws IOException {
+    return new TsFileSequenceReader(file.getAbsolutePath()) {
+      @Override
+      public TsFileMetadata readFileMetadata() throws IOException {
+        final TsFileMetadata metadata = super.readFileMetadata();
+        // Preserve the scalar chunk header while modeling Variant metadata exposed to the parser.
+        metadata
+            .getTableSchemaMap()
+            .put(
+                VARIANT_TABLE_NAME,
+                new TableSchema(
+                    VARIANT_TABLE_NAME,
+                    Arrays.asList(
+                        new MeasurementSchema("tag0", TSDataType.STRING),
+                        new MeasurementSchema("value", TSDataType.VARIANT)),
+                    Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD)));
+        return metadata;
+      }
+    };
+  }
+
+  private static void writeScalarTableModelTsFile(final File file) throws Exception {
+    final List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("tag0", TSDataType.STRING),
+            new MeasurementSchema("value", TSDataType.INT32));
+    final List<ColumnCategory> categories = Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD);
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTableSchema(new TableSchema(VARIANT_TABLE_NAME, schemas, categories));
+      final Tablet tablet =
+          new Tablet(
+              VARIANT_TABLE_NAME,
+              Arrays.asList("tag0", "value"),
+              Arrays.asList(TSDataType.STRING, TSDataType.INT32),
+              categories,
+              4);
+      for (int row = 0; row < 4; row++) {
+        tablet.addTimestamp(row, row + 1L);
+        tablet.addValue("tag0", row, "device0");
+      }
+      tablet.addValue("value", 0, 7);
+      tablet.addValue("value", 1, 42);
+      tablet.addValue("value", 2, (Object) null);
+      tablet.addValue("value", 3, 100);
+      writer.writeTable(tablet);
+    }
+  }
 
   @Test
   public void testTabletIsResumedAfterOutOfMemoryOnPageTransition() throws Exception {

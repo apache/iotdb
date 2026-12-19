@@ -49,6 +49,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -71,6 +72,7 @@ public class IoTDBLoadTableSchemaCompletionIT {
   private static final String TIME_ONLY_TABLE = "t_time_only";
   private static final String PIPE_TABLE = "t_pipe";
   private static final String AUTO_CREATE_TABLE = "t_auto_create";
+  private static final String VARIANT_TABLE = "t_variant";
   private static final String TAG_VALUE = "tagA";
   private static final int ROW_COUNT = 3;
 
@@ -99,6 +101,8 @@ public class IoTDBLoadTableSchemaCompletionIT {
           "CREATE TABLE IF NOT EXISTS " + TIME_ONLY_TABLE + " (tag1 STRING TAG, s1 INT32 FIELD)");
       statement.execute(
           "CREATE TABLE IF NOT EXISTS " + PIPE_TABLE + " (tag1 STRING TAG, s1 INT32 FIELD)");
+      statement.execute(
+          "CREATE TABLE IF NOT EXISTS " + VARIANT_TABLE + " (tag1 STRING TAG, s1 DOUBLE FIELD)");
       // This one must stay absent so that LOAD has to create it.
       statement.execute("DROP TABLE IF EXISTS " + AUTO_CREATE_TABLE);
     }
@@ -126,6 +130,43 @@ public class IoTDBLoadTableSchemaCompletionIT {
     // The table does not exist and the file describes every column, so LOAD has to create the
     // table with all of them, including the tag column that is only carried by the device id.
     loadAndVerify(AUTO_CREATE_TABLE, SchemaEntry.FULL);
+  }
+
+  @Test
+  public void testLoadVariantColumnConvertsValuesForEachDevice() throws Exception {
+    final Path tempDir = Files.createTempDirectory("load-variant-values");
+    try {
+      final Path tsFile = writeVariantTableModelTsFile(tempDir, VARIANT_TABLE);
+      try (final Connection connection =
+              EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+          final Statement statement = connection.createStatement()) {
+        statement.execute("USE " + DATABASE);
+        statement.execute(String.format("LOAD '%s'", tsFile.toAbsolutePath()));
+
+        try (final ResultSet resultSet =
+            statement.executeQuery("SELECT tag1, s1 FROM " + VARIANT_TABLE + " ORDER BY time")) {
+          Assert.assertTrue(resultSet.next());
+          Assert.assertEquals("deviceA", resultSet.getString(1));
+          Assert.assertEquals(7.0, resultSet.getDouble(2), 0.0);
+
+          Assert.assertTrue(resultSet.next());
+          Assert.assertEquals("deviceA", resultSet.getString(1));
+          resultSet.getDouble(2);
+          Assert.assertTrue(resultSet.wasNull());
+
+          Assert.assertTrue(resultSet.next());
+          Assert.assertEquals("deviceB", resultSet.getString(1));
+          Assert.assertEquals(42.0, resultSet.getDouble(2), 0.0);
+
+          Assert.assertTrue(resultSet.next());
+          Assert.assertEquals("deviceB", resultSet.getString(1));
+          Assert.assertEquals(44.0, resultSet.getDouble(2), 0.0);
+          Assert.assertFalse(resultSet.next());
+        }
+      }
+    } finally {
+      deleteRecursively(tempDir);
+    }
   }
 
   private static void loadAndVerify(final String tableName, final SchemaEntry schemaEntry)
@@ -199,6 +240,66 @@ public class IoTDBLoadTableSchemaCompletionIT {
       writer.endFile();
     }
     return tsFile;
+  }
+
+  private static Path writeVariantTableModelTsFile(final Path dir, final String tableName)
+      throws Exception {
+    final Path tsFile = dir.resolve(tableName + "-variant.tsfile");
+    final List<IMeasurementSchema> tableSchema =
+        Arrays.asList(
+            new MeasurementSchema("tag1", TSDataType.STRING),
+            new MeasurementSchema("s1", TSDataType.VARIANT));
+    try (final TsFileIOWriter writer = new TsFileIOWriter(tsFile.toFile())) {
+      // Keep VARIANT in the table schema and the actual scalar type in each device's chunk header.
+      writer
+          .getSchema()
+          .registerTableSchema(
+              new TableSchema(
+                  tableName, tableSchema, Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD)));
+      writeVariantDeviceChunk(writer, tableName, "deviceA", TSDataType.INT32, 100L, 7, null);
+      writeVariantDeviceChunk(writer, tableName, "deviceB", TSDataType.INT64, 200L, 42L, 44L);
+      writer.addTsFileProperty(TABLE_MODEL_PROPERTY, "true".getBytes(StandardCharsets.UTF_8));
+      writer.endFile();
+    }
+    return tsFile;
+  }
+
+  private static void writeVariantDeviceChunk(
+      final TsFileIOWriter writer,
+      final String tableName,
+      final String tagValue,
+      final TSDataType valueType,
+      final long startTime,
+      final Number firstValue,
+      final Number secondValue)
+      throws Exception {
+    writer.startChunkGroup(new StringArrayDeviceID(tableName, tagValue));
+    final AlignedChunkWriterImpl chunkWriter =
+        new AlignedChunkWriterImpl(
+            Collections.singletonList(new MeasurementSchema("s1", valueType)));
+    writeVariantValue(chunkWriter, valueType, startTime, firstValue);
+    writeVariantValue(chunkWriter, valueType, startTime + 1, secondValue);
+    chunkWriter.writeToFileWriter(writer);
+    writer.endChunkGroup();
+  }
+
+  private static void writeVariantValue(
+      final AlignedChunkWriterImpl chunkWriter,
+      final TSDataType valueType,
+      final long time,
+      final Number value) {
+    chunkWriter.getTimeChunkWriter().write(time);
+    switch (valueType) {
+      case INT32 ->
+          chunkWriter
+              .getValueChunkWriterByIndex(0)
+              .write(time, value == null ? 0 : value.intValue(), value == null);
+      case INT64 ->
+          chunkWriter
+              .getValueChunkWriterByIndex(0)
+              .write(time, value == null ? 0L : value.longValue(), value == null);
+      default -> throw new IllegalArgumentException("Unsupported Variant test type: " + valueType);
+    }
   }
 
   private static void assertTsFileContent(
