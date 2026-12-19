@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.metrics.AbstractMetricService;
+import org.apache.iotdb.metrics.impl.DoNothingMetric;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
 import org.apache.iotdb.metrics.type.Histogram;
 import org.apache.iotdb.metrics.type.Rate;
@@ -39,7 +40,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 public class PipeDataRegionSinkMetrics implements IMetricSet {
 
@@ -55,6 +58,10 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   private final Map<String, Rate> tsFileRateMap = new ConcurrentHashMap<>();
 
   private final Map<String, Rate> pipeHeartbeatRateMap = new ConcurrentHashMap<>();
+
+  private final Map<String, Rate> tabletPointCountRateMap = new ConcurrentHashMap<>();
+
+  private final Map<String, Rate> tsFileTransferSizeRateMap = new ConcurrentHashMap<>();
 
   private final Map<String, Timer> compressionTimerMap = new ConcurrentHashMap<>();
 
@@ -187,6 +194,18 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
             Metric.PIPE_CONNECTOR_HEARTBEAT_TRANSFER.toString(),
             MetricLevel.IMPORTANT,
             getIndexedTags(sink)));
+    tabletPointCountRateMap.put(
+        taskID,
+        metricService.getOrCreateRate(
+            Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            getIndexedTags(sink)));
+    tsFileTransferSizeRateMap.put(
+        taskID,
+        metricService.getOrCreateRate(
+            Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
+            MetricLevel.IMPORTANT,
+            getIndexedTags(sink)));
   }
 
   private void createTimer(final String taskID) {
@@ -287,9 +306,17 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
         MetricType.RATE, Metric.PIPE_CONNECTOR_TSFILE_TRANSFER.toString(), getIndexedTags(sink));
     metricService.remove(
         MetricType.RATE, Metric.PIPE_CONNECTOR_HEARTBEAT_TRANSFER.toString(), getIndexedTags(sink));
+    metricService.remove(
+        MetricType.RATE, Metric.PIPE_CONNECTOR_TABLET_POINT_COUNT.toString(), getIndexedTags(sink));
+    metricService.remove(
+        MetricType.RATE,
+        Metric.PIPE_CONNECTOR_TSFILE_TRANSFER_SIZE.toString(),
+        getIndexedTags(sink));
     tabletRateMap.remove(taskID);
     tsFileRateMap.remove(taskID);
     pipeHeartbeatRateMap.remove(taskID);
+    tabletPointCountRateMap.remove(taskID);
+    tsFileTransferSizeRateMap.remove(taskID);
   }
 
   private void removeTimer(final String taskID) {
@@ -344,6 +371,15 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
   }
 
   public void markTabletEvent(final String taskID) {
+    markTabletEvent(taskID, OptionalLong.empty());
+  }
+
+  public void markTabletEvent(final String taskID, final OptionalLong pointCount) {
+    markTabletEvent(taskID, () -> pointCount);
+  }
+
+  public void markTabletEvent(
+      final String taskID, final Supplier<OptionalLong> pointCountSupplier) {
     if (Objects.isNull(metricService)) {
       return;
     }
@@ -354,9 +390,24 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
       return;
     }
     rate.mark();
+    final Rate pointCountRate = tabletPointCountRateMap.get(taskID);
+    if (pointCountRate != null && !(pointCountRate instanceof DoNothingMetric)) {
+      final OptionalLong pointCount = pointCountSupplier.get();
+      if (pointCount.isPresent()) {
+        pointCountRate.mark(pointCount.getAsLong());
+      }
+    }
+  }
+
+  public void markTsFileEvent(final String taskID, final long fileSize) {
+    markTsFileEvent(taskID, OptionalLong.of(fileSize));
   }
 
   public void markTsFileEvent(final String taskID) {
+    markTsFileEvent(taskID, OptionalLong.empty());
+  }
+
+  private void markTsFileEvent(final String taskID, final OptionalLong fileSize) {
     if (Objects.isNull(metricService)) {
       return;
     }
@@ -367,6 +418,12 @@ public class PipeDataRegionSinkMetrics implements IMetricSet {
       return;
     }
     rate.mark();
+    if (fileSize.isPresent()) {
+      final Rate fileSizeRate = tsFileTransferSizeRateMap.get(taskID);
+      if (fileSizeRate != null) {
+        fileSizeRate.mark(fileSize.getAsLong());
+      }
+    }
   }
 
   private String getDisplayTaskID(final String taskID) {

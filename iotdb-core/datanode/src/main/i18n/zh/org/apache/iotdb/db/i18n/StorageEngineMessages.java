@@ -20,6 +20,13 @@
 package org.apache.iotdb.db.i18n;
 
 public final class StorageEngineMessages {
+
+  public static final String LOG_LOADING_ORIGINAL_TSFILE_WITH_SIZE_ARG_ARG_62F1F677 =
+      "正在加载原始 TsFile {}，文件大小为 {} 字节。";
+
+  public static final String
+      LOG_TSFILE_IS_SUCCESSFULLY_LOADED_IN_UNSEQUENCE_LIST_SIZE_ARG_ARG_0826EFE4 =
+          "TsFile {} 已成功加载到乱序列表中（文件大小：{} 字节）。";
   public static final String EXCEPTION_CANNOT_ENABLE_WAL_NODE_ARG_BECAUSE_ITS_PREVIOUS_RECOVERY_FAILED_RESTART_AFTER_RESOLVING_THE_RECOVERY_FAILURE_56DF9750 =
       "WAL 节点 %s 上次恢复失败，无法启用；请解决恢复失败原因后重启。";
   public static final String LOG_WAL_NODE_RECOVERY_IN_ARG_WAS_INCOMPLETE_RETAINING_WAL_AND_CHECKPOINT_FILES_FOR_RETRY_48C1F7BF =
