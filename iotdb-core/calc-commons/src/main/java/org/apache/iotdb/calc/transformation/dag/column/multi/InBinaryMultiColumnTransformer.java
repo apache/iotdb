@@ -46,7 +46,7 @@ public class InBinaryMultiColumnTransformer extends InMultiColumnTransformer {
     } else {
       for (int i = 1, size = childrenColumns.size(); i < size; i++) {
         Column valueColumn = childrenColumns.get(i);
-        if (!valueColumn.isNull(i)) {
+        if (!valueColumn.isNull(index)) {
           Type valueType = columnTransformerList.get(i).getType();
           if (value.equals(valueType.getBinary(valueColumn, index))) {
             return true;
