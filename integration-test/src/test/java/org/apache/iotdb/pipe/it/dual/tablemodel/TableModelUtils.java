@@ -732,6 +732,26 @@ public class TableModelUtils {
       final int end,
       final boolean allowNullValue,
       final boolean allowNullDeviceColumn) {
+    return generateTablet(
+        tableName,
+        deviceStartIndex,
+        deviceEndIndex,
+        start,
+        end,
+        allowNullValue,
+        allowNullDeviceColumn,
+        new Random());
+  }
+
+  public static Tablet generateTablet(
+      final String tableName,
+      final int deviceStartIndex,
+      final int deviceEndIndex,
+      final int start,
+      final int end,
+      final boolean allowNullValue,
+      final boolean allowNullDeviceColumn,
+      final Random random) {
     List<IMeasurementSchema> schemaList = new ArrayList<>();
     schemaList.add(new MeasurementSchema("s0", TSDataType.STRING));
     schemaList.add(new MeasurementSchema("s1", TSDataType.STRING));
@@ -768,7 +788,6 @@ public class TableModelUtils {
             columnTypes,
             (deviceEndIndex - deviceStartIndex) * (end - start));
     tablet.initBitMaps();
-    final Random random = new Random();
     int nullDeviceIndex = allowNullDeviceColumn ? random.nextInt(4) : 4;
 
     for (int deviceIndex = deviceStartIndex; deviceIndex < deviceEndIndex; deviceIndex++) {
