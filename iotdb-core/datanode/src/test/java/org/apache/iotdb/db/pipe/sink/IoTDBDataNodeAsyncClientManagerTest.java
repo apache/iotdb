@@ -211,6 +211,23 @@ public class IoTDBDataNodeAsyncClientManagerTest {
   }
 
   @Test
+  public void testRequestTypeCounterIsSharedWithClientPool() throws Exception {
+    final List<TEndPoint> endPoints = Collections.singletonList(new TEndPoint("127.0.0.1", 6667));
+    final IoTDBDataNodeAsyncClientManager firstManager = createAsyncManager(endPoints);
+    final IoTDBDataNodeAsyncClientManager secondManager = createAsyncManager(endPoints);
+
+    try {
+      final Field counterField =
+          IoTDBDataNodeAsyncClientManager.class.getDeclaredField("inFlightRequestTypeCounter");
+      counterField.setAccessible(true);
+      Assert.assertSame(counterField.get(firstManager), counterField.get(secondManager));
+    } finally {
+      firstManager.close();
+      secondManager.close();
+    }
+  }
+
+  @Test
   public void testAsyncManagerShouldIgnoreWildcardAndAcceptIPv6LeaderEndPoints() {
     final TEndPoint originalEndPoint = new TEndPoint("127.0.0.1", 6667);
     final List<TEndPoint> endPoints = new ArrayList<>(Collections.singletonList(originalEndPoint));

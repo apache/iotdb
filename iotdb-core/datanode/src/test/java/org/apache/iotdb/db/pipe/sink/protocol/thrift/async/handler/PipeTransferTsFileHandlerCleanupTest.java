@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.receiver.PipeReceiverStatusHandler;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
@@ -30,10 +31,17 @@ import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncS
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -42,10 +50,57 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.Collections;
+import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class PipeTransferTsFileHandlerCleanupTest {
+
+  private final Logger handlerLogger =
+      (Logger) LoggerFactory.getLogger(PipeTransferTsFileHandler.class);
+  private final ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+
+  @Before
+  public void setUpLogger() {
+    logAppender.start();
+    handlerLogger.addAppender(logAppender);
+  }
+
+  @After
+  public void tearDownLogger() {
+    handlerLogger.detachAppender(logAppender);
+  }
+
+  @Test
+  public void testClientPoolBorrowTimeoutIsLoggedAtInfoWithoutStackTrace() throws Exception {
+    final File file = Files.createTempFile("pipe-transfer-client-pool-timeout", ".tsfile").toFile();
+    final EnrichedEvent event = Mockito.mock(EnrichedEvent.class);
+    try {
+      final PipeTransferTsFileHandler handler = createHandler(file, event);
+      final IoTDBDataNodeAsyncClientManager clientManager =
+          Mockito.mock(IoTDBDataNodeAsyncClientManager.class);
+      Mockito.when(clientManager.getInFlightPipeTransferRequestsByType())
+          .thenReturn("TRANSFER_TS_FILE_SEAL=32");
+      setHandlerField(handler, "clientManager", clientManager);
+      handler.onError(
+          new ClientManagerException(
+              new NoSuchElementException(
+                  "Timeout waiting for idle object, borrowMaxWaitMillis=30000")));
+
+      final ILoggingEvent logEvent =
+          logAppender.list.stream()
+              .filter(loggingEvent -> loggingEvent.getFormattedMessage().contains(file.toString()))
+              .findFirst()
+              .orElseThrow();
+      Assert.assertEquals(Level.INFO, logEvent.getLevel());
+      Assert.assertFalse(logEvent.getFormattedMessage().contains("\n\tat "));
+      Assert.assertNull(logEvent.getThrowableProxy());
+      Assert.assertTrue(logEvent.getFormattedMessage().contains("large historical TsFile"));
+      Assert.assertTrue(logEvent.getFormattedMessage().contains("TRANSFER_TS_FILE_SEAL=32"));
+    } finally {
+      Files.deleteIfExists(file.toPath());
+    }
+  }
 
   @Test
   public void testCloseDeletesBatchFile() throws Exception {
