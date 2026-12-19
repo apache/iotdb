@@ -61,6 +61,20 @@ public class DataNodeMemoryConfigTest {
   }
 
   @Test
+  public void testZeroSumSchemaMemoryProportionFallsBackToDefault()
+      throws ReflectiveOperationException {
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("schema_memory_proportion", "0:0:0");
+
+    final DataNodeMemoryConfig memoryConfig = initializeSchemaEngineMemory(properties);
+
+    assertEquals(500_000L, memoryConfig.getSchemaRegionMemoryManager().getTotalMemorySizeInBytes());
+    assertEquals(400_000L, memoryConfig.getSchemaCacheMemoryManager().getTotalMemorySizeInBytes());
+    assertEquals(
+        100_000L, memoryConfig.getPartitionCacheMemoryManager().getTotalMemorySizeInBytes());
+  }
+
+  @Test
   public void testSubscriptionDoesNotReserveQueryMemoryWhenDisabledByDefault()
       throws ReflectiveOperationException {
     final TrimProperties properties = new TrimProperties();
@@ -284,6 +298,17 @@ public class DataNodeMemoryConfigTest {
             "initQueryEngineMemoryAllocate", MemoryManager.class, TrimProperties.class);
     initQueryEngineMemoryAllocate.setAccessible(true);
     initQueryEngineMemoryAllocate.invoke(memoryConfig, new MemoryManager(1_000_000L), properties);
+    return memoryConfig;
+  }
+
+  private DataNodeMemoryConfig initializeSchemaEngineMemory(TrimProperties properties)
+      throws ReflectiveOperationException {
+    final DataNodeMemoryConfig memoryConfig = new DataNodeMemoryConfig();
+    final Method initSchemaMemoryAllocate =
+        DataNodeMemoryConfig.class.getDeclaredMethod(
+            "initSchemaMemoryAllocate", MemoryManager.class, TrimProperties.class);
+    initSchemaMemoryAllocate.setAccessible(true);
+    initSchemaMemoryAllocate.invoke(memoryConfig, new MemoryManager(1_000_000L), properties);
     return memoryConfig;
   }
 }
