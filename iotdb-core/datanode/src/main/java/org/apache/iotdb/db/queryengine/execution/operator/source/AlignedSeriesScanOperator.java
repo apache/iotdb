@@ -52,19 +52,13 @@ public class AlignedSeriesScanOperator extends AbstractSeriesScanOperator {
       AlignedFullPath seriesPath,
       Ordering scanOrder,
       SeriesScanOptions seriesScanOptions,
-      boolean queryAllSensors,
       List<TSDataType> dataTypes,
       int maxTsBlockLineNum) {
     this.sourceId = sourceId;
     this.operatorContext = context;
     this.seriesScanUtil =
         new AlignedSeriesScanUtil(
-            seriesPath,
-            scanOrder,
-            seriesScanOptions,
-            context.getInstanceContext(),
-            queryAllSensors,
-            dataTypes);
+            seriesPath, scanOrder, seriesScanOptions, context.getInstanceContext(), dataTypes);
     this.valueColumnCount = seriesPath.getColumnNum();
     this.maxReturnSize =
         Math.min(

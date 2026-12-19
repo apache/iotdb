@@ -156,7 +156,6 @@ public class DeviceIteratorScanOperatorTest {
                       alignedPath,
                       Ordering.ASC,
                       getDefaultSeriesScanOptions(alignedPath),
-                      false,
                       null,
                       -1);
             }
