@@ -94,7 +94,6 @@ import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.block.TsBlock;
-import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.IntColumn;
 import org.apache.tsfile.read.common.block.column.LongColumn;
 import org.apache.tsfile.read.common.block.column.TimeColumn;
@@ -358,31 +357,28 @@ public class OperatorMemoryTest {
 
   @Test
   public void lastQueryOperatorTest() {
-    TsBlockBuilder builder = Mockito.mock(TsBlockBuilder.class);
-    Mockito.when(builder.getRetainedSizeInBytes()).thenReturn(1024L);
+    TsBlock cachedTsBlock = Mockito.mock(TsBlock.class);
+    Mockito.when(cachedTsBlock.getRetainedSizeInBytes()).thenReturn(4 * 1024 * 1024L);
+    Mockito.when(cachedTsBlock.isEmpty()).thenReturn(false);
     List<Operator> children = new ArrayList<>(4);
-    long expectedMaxReturnSize = DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES;
     for (int i = 0; i < 4; i++) {
       UpdateLastCacheOperator child = Mockito.mock(UpdateLastCacheOperator.class);
       Mockito.when(child.calculateMaxPeekMemory()).thenReturn(2 * 1024 * 1024L);
       Mockito.when(child.calculateMaxReturnSize()).thenReturn(1024L);
       Mockito.when(child.calculateRetainedSizeAfterCallingNext()).thenReturn(512L);
       children.add(child);
-      expectedMaxReturnSize = Math.max(expectedMaxReturnSize, 1024L);
     }
     LastQueryOperator lastQueryOperator =
-        new LastQueryOperator(Mockito.mock(OperatorContext.class), children, builder);
+        new LastQueryOperator(Mockito.mock(OperatorContext.class), children, cachedTsBlock);
 
     assertEquals(
-        DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES + 2 * 1024 * 1024L,
+        DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES + 4 * 1024 * 1024L + 2 * 1024 * 1024L,
         lastQueryOperator.calculateMaxPeekMemory());
-    assertEquals(expectedMaxReturnSize, lastQueryOperator.calculateMaxReturnSize());
-    assertEquals(512L, lastQueryOperator.calculateRetainedSizeAfterCallingNext());
-
-    Mockito.when(builder.getRetainedSizeInBytes()).thenReturn(4 * 1024 * 1024L);
-    assertEquals(4 * 1024 * 1024L + 2 * 1024 * 1024L, lastQueryOperator.calculateMaxPeekMemory());
-    assertEquals(4 * 1024 * 1024L, lastQueryOperator.calculateMaxReturnSize());
-    assertEquals(512L, lastQueryOperator.calculateRetainedSizeAfterCallingNext());
+    // the returned TsBlock is bounded by max_tsblock_size_in_bytes no matter how many values hit
+    // the last cache
+    assertEquals(DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES, lastQueryOperator.calculateMaxReturnSize());
+    assertEquals(
+        4 * 1024 * 1024L + 1024L + 512L, lastQueryOperator.calculateRetainedSizeAfterCallingNext());
   }
 
   @Test

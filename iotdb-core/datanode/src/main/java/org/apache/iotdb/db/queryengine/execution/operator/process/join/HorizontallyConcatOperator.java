@@ -69,6 +69,11 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
 
   @Override
   public TsBlock next() throws Exception {
+    // return the remaining part of the previously built TsBlock which exceeds
+    // max_tsblock_size_in_bytes first
+    if (retainedTsBlock != null) {
+      return getResultFromRetainedTsBlock();
+    }
     if (!prepareInput()) {
       return null;
     }
@@ -107,13 +112,17 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
       }
       inputIndex[i] += maxRowCanBuild;
     }
-    return tsBlockBuilder.build();
+    resultTsBlock = tsBlockBuilder.build();
+    return checkTsBlockSizeAndGetResult();
   }
 
   @Override
   public boolean hasNext() throws Exception {
     if (finished) {
       return false;
+    }
+    if (retainedTsBlock != null) {
+      return true;
     }
     return !isEmpty(readyChildIndex)
         || (children.get(readyChildIndex) != null
@@ -124,6 +133,9 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
   public boolean isFinished() throws Exception {
     if (finished) {
       return true;
+    }
+    if (retainedTsBlock != null) {
+      return false;
     }
     finished =
         isEmpty(readyChildIndex)

@@ -120,10 +120,12 @@ public class LastQuerySortOperator implements ProcessOperator {
   @Override
   public TsBlock next() throws Exception {
     // we have consumed up data from children Operator, just return all remaining cached data in
-    // cachedTsBlock, tsBlockBuilder and previousTsBlock
+    // cachedTsBlock, tsBlockBuilder and previousTsBlock, the returned TsBlock is bounded by
+    // max_tsblock_size_in_bytes, so it may take several calls to return all of them
     if (currentIndex >= inputOperatorsCount) {
       if (previousTsBlock != null) {
-        while (previousTsBlockIndex < previousTsBlock.getPositionCount()) {
+        while (previousTsBlockIndex < previousTsBlock.getPositionCount()
+            && !tsBlockBuilder.isFull()) {
           if (canUseDataFromCachedTsBlock(previousTsBlock, previousTsBlockIndex)) {
             LastQueryUtil.appendLastValue(tsBlockBuilder, cachedTsBlock, cachedTsBlockRowIndex++);
           } else {
@@ -131,13 +133,13 @@ public class LastQuerySortOperator implements ProcessOperator {
           }
         }
       }
-      TsBlock res = cachedTsBlock.subTsBlock(cachedTsBlockRowIndex);
-      cachedTsBlockRowIndex = cachedTsBlockSize;
-      if (!tsBlockBuilder.isEmpty()) {
-        LastQueryUtil.appendLastValue(tsBlockBuilder, res);
-        res = tsBlockBuilder.build();
-        tsBlockBuilder.reset();
+      if (previousTsBlock == null || previousTsBlockIndex >= previousTsBlock.getPositionCount()) {
+        cachedTsBlockRowIndex =
+            LastQueryUtil.appendLastValueUntilFull(
+                tsBlockBuilder, cachedTsBlock, cachedTsBlockRowIndex);
       }
+      TsBlock res = tsBlockBuilder.build();
+      tsBlockBuilder.reset();
       return res;
     }
 
