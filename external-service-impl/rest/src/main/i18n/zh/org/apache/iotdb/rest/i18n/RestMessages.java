@@ -21,6 +21,14 @@ package org.apache.iotdb.rest.i18n;
 
 public final class RestMessages {
 
+  // --- RestQueryErrorHandler ---
+  public static final String LOG_REST_REQUEST_FAILED_STATUSCODE_ARG_QUERYID_ARG_REQUEST_ARG_ARG_D912A323 =
+      "REST 请求失败（statusCode=%d，queryId=%s，request=%s）：%s";
+
+  // --- GrafanaApiServiceImpl ---
+  public static final String LOG_GRAFANA_EXPRESSION_730CD412 = "Grafana 表达式查询";
+  public static final String LOG_GRAFANA_NODE_CCC8019B = "Grafana 节点查询";
+
   // --- RestService ---
   public static final String REST_SERVICE_START_FAILED = "RestService 启动失败：{}";
   public static final String REST_SERVICE_START_SUCCESS = "RestService 启动成功";

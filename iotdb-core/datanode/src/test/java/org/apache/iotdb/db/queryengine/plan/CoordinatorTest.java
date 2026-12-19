@@ -111,6 +111,22 @@ public class CoordinatorTest {
   }
 
   @Test
+  public void testCleanupWithoutNativeRequestPreservesFailure() {
+    Coordinator coordinator = Coordinator.getInstance();
+    long id = NEXT_QUERY_ID.getAndIncrement();
+    executedQueryIds.add(id);
+    IQueryExecution execution = mock(IQueryExecution.class);
+    when(execution.getQueryId()).thenReturn("rest_query");
+    coordinator.registerQueryExecution(id, execution);
+    Exception failure = new IllegalStateException("fetch failed");
+
+    coordinator.cleanupQueryExecution(id, failure);
+
+    verify(execution).stopAndCleanup(failure);
+    assertNull(coordinator.getQueryExecution(id));
+  }
+
+  @Test
   public void testKillAllExcludesConfigurationAndCancelsDiscovery() throws Throwable {
     Coordinator coordinator = Coordinator.getInstance();
     DataNodeInternalRPCServiceImpl service = mock(DataNodeInternalRPCServiceImpl.class);

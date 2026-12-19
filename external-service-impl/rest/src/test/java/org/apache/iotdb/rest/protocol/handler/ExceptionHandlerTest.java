@@ -37,17 +37,18 @@ import java.util.Collection;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
 @RunWith(Parameterized.class)
 public class ExceptionHandlerTest {
-  @Parameterized.Parameters(name = "REST v{0}")
+  @Parameterized.Parameters(name = "REST {0}")
   public static Collection<Object[]> versions() {
-    return Arrays.asList(new Object[][] {{1}, {2}});
+    return Arrays.asList(new Object[][] {{"v1"}, {"v2"}, {"table/v1"}});
   }
 
-  private final int version;
+  private final String version;
 
-  public ExceptionHandlerTest(int version) {
+  public ExceptionHandlerTest(String version) {
     this.version = version;
   }
 
@@ -117,27 +118,68 @@ public class ExceptionHandlerTest {
         null);
   }
 
+  @Test
+  public void testQueryContextStaysInLog() {
+    assertException(
+        new ParseCancellationException("invalid SQL"),
+        TSStatusCode.SQL_PARSE_ERROR,
+        Level.INFO,
+        null,
+        "select from root.sg");
+    assertException(
+        new IoTDBException("fetch failed", TSStatusCode.QUERY_PROCESS_ERROR.getStatusCode()),
+        TSStatusCode.QUERY_PROCESS_ERROR,
+        Level.WARN,
+        42L,
+        "select s1 from root.sg.d1");
+  }
+
   private void assertException(Exception exception, TSStatusCode code, Level expectedLevel) {
+    assertException(exception, code, expectedLevel, null, null);
+  }
+
+  private void assertException(
+      Exception exception, TSStatusCode code, Level expectedLevel, Long queryId, String request) {
     Logger logger =
         (Logger)
             LoggerFactory.getLogger(
-                version == 1
-                    ? org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.class
-                    : org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.class);
+                switch (version) {
+                  case "v1" -> org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.class;
+                  case "v2" -> org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.class;
+                  default -> org.apache.iotdb.rest.protocol.table.v1.handler.ExceptionHandler.class;
+                });
     Level originalLevel = logger.getLevel();
     ListAppender<ILoggingEvent> appender = new ListAppender<>();
     appender.start();
     logger.addAppender(appender);
     logger.setLevel(Level.INFO);
     try {
-      if (version == 1) {
+      if ("v1".equals(version)) {
         org.apache.iotdb.rest.protocol.v1.model.ExecutionStatus response =
-            org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.tryCatchException(exception);
+            request == null
+                ? org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.tryCatchException(
+                    exception)
+                : org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.tryCatchException(
+                    exception, queryId, request);
         assertEquals(code.getStatusCode(), response.getCode().intValue());
         assertEquals(exception.getMessage(), response.getMessage());
       } else {
-        org.apache.iotdb.rest.protocol.model.ExecutionStatus response =
-            org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.tryCatchException(exception);
+        org.apache.iotdb.rest.protocol.model.ExecutionStatus response;
+        if ("v2".equals(version)) {
+          response =
+              request == null
+                  ? org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.tryCatchException(
+                      exception)
+                  : org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.tryCatchException(
+                      exception, queryId, request);
+        } else {
+          response =
+              request == null
+                  ? org.apache.iotdb.rest.protocol.table.v1.handler.ExceptionHandler
+                      .tryCatchException(exception)
+                  : org.apache.iotdb.rest.protocol.table.v1.handler.ExceptionHandler
+                      .tryCatchException(exception, queryId, request);
+        }
         assertEquals(code.getStatusCode(), response.getCode().intValue());
         assertEquals(exception.getMessage(), response.getMessage());
       }
@@ -145,7 +187,15 @@ public class ExceptionHandlerTest {
       if (expectedLevel != null) {
         ILoggingEvent event = appender.list.get(0);
         assertEquals(expectedLevel, event.getLevel());
-        assertEquals(exception.getMessage(), event.getFormattedMessage());
+        String message = event.getFormattedMessage();
+        if (request == null) {
+          assertEquals(exception.getMessage(), message);
+        } else {
+          assertTrue(message.contains("statusCode=" + code.getStatusCode()));
+          assertTrue(message.contains("queryId=" + (queryId == null ? "-" : queryId)));
+          assertTrue(message.contains(request));
+          assertTrue(message.contains(exception.getMessage()));
+        }
         if (expectedLevel == Level.INFO) {
           assertNull(event.getThrowableProxy());
         } else {
