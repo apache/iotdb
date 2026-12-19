@@ -31,10 +31,13 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -339,6 +342,47 @@ public class SegmentDeviceEntrySourceTest {
     Field spillersField = DeviceEntrySpillManager.class.getDeclaredField("querySpillers");
     spillersField.setAccessible(true);
     assertFalse(((Map<?, ?>) spillersField.get(manager)).containsKey(queryId));
+  }
+
+  @Test
+  public void testQueryCleanupDropsReaderAfterCloseFailureAndRetriesUnderlyingClose()
+      throws Exception {
+    String queryId = "q-cleanup-reader-close-failure";
+    DeviceEntrySpillManager manager = DeviceEntrySpillManager.getInstance();
+    Path ownerDirectory = manager.register(queryId, new PlanNodeId("scan-reader-close-failure"));
+    DeviceEntryFileSpillerReader reader =
+        manager.createReader(queryId, ownerDirectory, List.of(), false, null, false);
+    AtomicInteger closeCalls = new AtomicInteger();
+    InputStream fileInput =
+        new InputStream() {
+          @Override
+          public int read() {
+            return -1;
+          }
+
+          @Override
+          public void close() throws IOException {
+            if (closeCalls.incrementAndGet() == 1) {
+              throw new IOException("Simulated input close failure");
+            }
+          }
+        };
+    Field fileInputField = DeviceEntryFileSpillerReader.class.getDeclaredField("fileInput");
+    fileInputField.setAccessible(true);
+    fileInputField.set(reader, fileInput);
+    Field inputField = DeviceEntryFileSpillerReader.class.getDeclaredField("input");
+    inputField.setAccessible(true);
+    inputField.set(reader, new DataInputStream(new BufferedInputStream(fileInput)));
+
+    IOException closeFailure =
+        assertThrows(IOException.class, () -> manager.deregisterQuery(queryId));
+
+    assertEquals("Simulated input close failure", closeFailure.getMessage());
+    assertEquals(2, closeCalls.get());
+    assertFalse(Files.exists(ownerDirectory.getParent()));
+    Field readersField = DeviceEntrySpillManager.class.getDeclaredField("queryReaders");
+    readersField.setAccessible(true);
+    assertFalse(((Map<?, ?>) readersField.get(manager)).containsKey(queryId));
   }
 
   private static AtomicInteger simulateSpillerCloseFailure(DeviceEntryDiskSpiller spiller)

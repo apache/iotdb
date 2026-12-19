@@ -28,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -47,6 +48,7 @@ public final class DeviceEntryFileSpillerReader implements DeviceEntryReader {
   private final DeviceEntryIOContext ioContext;
   private final boolean duringFetchSchema;
   private int segmentIndex;
+  private InputStream fileInput;
   private DataInputStream input;
   private Path currentSegment;
   private DeviceEntry next;
@@ -136,13 +138,26 @@ public final class DeviceEntryFileSpillerReader implements DeviceEntryReader {
       return false;
     }
     currentSegment = segments.get(segmentIndex++);
-    input = new DataInputStream(new BufferedInputStream(Files.newInputStream(currentSegment)));
+    fileInput = Files.newInputStream(currentSegment);
+    input = new DataInputStream(new BufferedInputStream(fileInput));
     return true;
   }
 
   private void closeCurrentSegment(boolean fullyConsumed) throws IOException {
-    input.close();
+    try {
+      input.close();
+    } catch (IOException closeFailure) {
+      try {
+        fileInput.close();
+      } catch (IOException fileCloseFailure) {
+        if (closeFailure != fileCloseFailure) {
+          closeFailure.addSuppressed(fileCloseFailure);
+        }
+      }
+      throw closeFailure;
+    }
     input = null;
+    fileInput = null;
     if (fullyConsumed && deleteSegmentAfterRead) {
       try {
         Files.deleteIfExists(currentSegment);

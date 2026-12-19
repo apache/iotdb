@@ -149,6 +149,7 @@ public final class DeviceEntrySpillManager {
             true);
     if (cleanupResult.closed()) {
       lock.awaitNoReferences();
+      queryReaders.remove(queryId);
       querySpillers.remove(queryId);
       queryDirectoryLocks.remove(queryId, lock);
     }
