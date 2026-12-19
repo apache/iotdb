@@ -867,6 +867,7 @@ struct TCreatePipePluginReq {
   4: required binary jarFile
   5: required string jarMD5
   6: optional bool ifNotExistsCondition
+  7: optional string uriString
 }
 
 struct TDropPipePluginReq {

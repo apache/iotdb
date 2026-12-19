@@ -190,7 +190,8 @@ public class PipeDataNodePluginAgent {
             pipePluginMeta.isBuiltin(),
             pipePluginMeta.getJarName(),
             pipePluginMeta.getJarMD5(),
-            getRootCauseMessage(throwable)));
+            getRootCauseMessage(throwable),
+            pipePluginMeta.getUriString()));
     pipePluginMetaKeeper.addPipePluginVisibility(pluginName, Visibility.BOTH);
   }
 
