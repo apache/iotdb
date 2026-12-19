@@ -3183,10 +3183,11 @@ public final class DataNodePipeMessages {
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
   public static final String
-      LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_BEFORE_THE_POOL_TIMEOUT_ARG_THE_POOL_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ALL_CLIENTS_ALLOWED_FOR_THIS_RECEIVER_WERE_BORROWED_IN_FLIGHT_PIPE_RPCS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARG_A_CLIENT_CAN_STAY_BORROWED_BETWEEN_RPCS_WHILE_PROCESSING_A_TSFILE_AND_A_LARGE_HISTORICAL_TSFILE_CAN_KEEP_IT_OCCUPIED_LONGER_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_15E4B15A =
+      LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_BEFORE_THE_POOL_TIMEOUT_ARG_THE_POOL_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ALL_CLIENTS_ALLOWED_FOR_THIS_RECEIVER_WERE_BORROWED_IN_FLIGHT_PIPE_RPC_COUNTS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARE_ARG_A_CLIENT_CAN_STAY_BORROWED_BETWEEN_RPCS_WHILE_PROCESSING_A_TSFILE_AND_A_LARGE_HISTORICAL_TSFILE_CAN_KEEP_IT_OCCUPIED_LONGER_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_C10BC937 =
           "TsFileInsertionEvent {} could not borrow an asynchronous client before the pool timeout "
               + "({}). The pool had no idle client, usually because all clients allowed for this "
-              + "receiver were borrowed. In-flight Pipe RPCs by type across the shared pool: {}. "
+              + "receiver were borrowed. In-flight Pipe RPC counts by type across the shared pool "
+              + "are {}. "
               + "A client can stay borrowed between RPCs while processing a TsFile, and a large "
               + "historical TsFile can keep it occupied longer. This temporary shortage does not "
               + "indicate synchronization failure. The event will be retried.";
