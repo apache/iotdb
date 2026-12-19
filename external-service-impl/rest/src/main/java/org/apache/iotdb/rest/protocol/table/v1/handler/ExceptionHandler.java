@@ -29,6 +29,7 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.exception.metadata.DatabaseNotSetException;
 import org.apache.iotdb.db.exception.sql.StatementAnalyzeException;
 import org.apache.iotdb.rest.protocol.exception.RequestLimitExceededException;
+import org.apache.iotdb.rest.protocol.handler.RestQueryErrorHandler;
 import org.apache.iotdb.rest.protocol.model.ExecutionStatus;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -46,6 +47,10 @@ public class ExceptionHandler {
   private ExceptionHandler() {}
 
   public static ExecutionStatus tryCatchException(Exception e) {
+    return tryCatchException(e, null, null);
+  }
+
+  public static ExecutionStatus tryCatchException(Exception e, Long queryId, String request) {
     ExecutionStatus responseResult = new ExecutionStatus();
     if (e instanceof RequestLimitExceededException) {
       responseResult.setMessage(e.getMessage());
@@ -93,7 +98,7 @@ public class ExceptionHandler {
       responseResult.setMessage(e.getMessage());
       responseResult.setCode(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
     }
-    LOGGER.warn(e.getMessage(), e);
+    RestQueryErrorHandler.logException(LOGGER, e, responseResult.getCode(), queryId, request);
     return responseResult;
   }
 

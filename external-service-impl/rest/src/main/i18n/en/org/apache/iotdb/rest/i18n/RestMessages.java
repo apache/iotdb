@@ -21,6 +21,14 @@ package org.apache.iotdb.rest.i18n;
 
 public final class RestMessages {
 
+  // --- RestQueryErrorHandler ---
+  public static final String LOG_REST_REQUEST_FAILED_STATUSCODE_ARG_QUERYID_ARG_REQUEST_ARG_ARG_D912A323 =
+      "REST request failed (statusCode=%d, queryId=%s, request=%s): %s";
+
+  // --- GrafanaApiServiceImpl ---
+  public static final String LOG_GRAFANA_EXPRESSION_730CD412 = "Grafana expression";
+  public static final String LOG_GRAFANA_NODE_CCC8019B = "Grafana node";
+
   // --- RestService ---
   public static final String REST_SERVICE_START_FAILED = "RestService failed to start: {}";
   public static final String REST_SERVICE_START_SUCCESS = "start RestService successfully";

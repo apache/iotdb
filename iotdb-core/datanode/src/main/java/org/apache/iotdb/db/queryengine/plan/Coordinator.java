@@ -1463,7 +1463,12 @@ public class Coordinator {
   }
 
   public void cleanupQueryExecution(Long queryId) {
-    cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, null);
+    cleanupQueryExecution(queryId, null);
+  }
+
+  /** Clean up a query without a native RPC request, retaining the failure for query recording. */
+  public void cleanupQueryExecution(Long queryId, Throwable failure) {
+    cleanupQueryExecution(queryId, (TBase<?, ?>) null, failure);
   }
 
   public IClientManager<TEndPoint, SyncDataNodeInternalServiceClient>
