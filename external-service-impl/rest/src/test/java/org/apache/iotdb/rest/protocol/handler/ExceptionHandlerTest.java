@@ -19,6 +19,7 @@ package org.apache.iotdb.rest.protocol.handler;
 
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import ch.qos.logback.classic.Level;
@@ -117,7 +118,72 @@ public class ExceptionHandlerTest {
         null);
   }
 
+  @Test
+  public void testFailureLogContainsRequestContentAndQueryId() {
+    String sql = "select s1 from root.sg.d1";
+    String queryId = "20261219_102348_00012_1";
+    IoTDBException unexpected =
+        new IoTDBException("query failure", TSStatusCode.QUERY_PROCESS_ERROR.getStatusCode());
+    assertException(
+        unexpected,
+        TSStatusCode.QUERY_PROCESS_ERROR,
+        Level.WARN,
+        sql,
+        queryId,
+        String.format(
+            RestMessages
+                .LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C,
+            TSStatusCode.QUERY_PROCESS_ERROR.getStatusCode(),
+            queryId,
+            sql,
+            unexpected.getMessage()));
+
+    IoTDBException expected =
+        new IoTDBException(
+            "not enough memory", TSStatusCode.QUERY_EXECUTION_MEMORY_NOT_ENOUGH.getStatusCode());
+    assertException(
+        expected,
+        TSStatusCode.QUERY_EXECUTION_MEMORY_NOT_ENOUGH,
+        Level.INFO,
+        sql,
+        queryId,
+        String.format(
+            RestMessages
+                .LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C,
+            TSStatusCode.QUERY_EXECUTION_MEMORY_NOT_ENOUGH.getStatusCode(),
+            queryId,
+            sql,
+            expected.getMessage()));
+  }
+
+  @Test
+  public void testFailureLogWithoutQueryIdContainsRequestContent() {
+    String sql = "select s1 from";
+    ParseCancellationException exception = new ParseCancellationException("invalid SQL");
+    assertException(
+        exception,
+        TSStatusCode.SQL_PARSE_ERROR,
+        Level.INFO,
+        sql,
+        null,
+        String.format(
+            RestMessages.LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC,
+            TSStatusCode.SQL_PARSE_ERROR.getStatusCode(),
+            sql,
+            exception.getMessage()));
+  }
+
   private void assertException(Exception exception, TSStatusCode code, Level expectedLevel) {
+    assertException(exception, code, expectedLevel, null, null, exception.getMessage());
+  }
+
+  private void assertException(
+      Exception exception,
+      TSStatusCode code,
+      Level expectedLevel,
+      String requestContent,
+      String queryId,
+      String expectedLogMessage) {
     Logger logger =
         (Logger)
             LoggerFactory.getLogger(
@@ -132,12 +198,14 @@ public class ExceptionHandlerTest {
     try {
       if (version == 1) {
         org.apache.iotdb.rest.protocol.v1.model.ExecutionStatus response =
-            org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.tryCatchException(exception);
+            org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler.tryCatchException(
+                exception, requestContent, queryId);
         assertEquals(code.getStatusCode(), response.getCode().intValue());
         assertEquals(exception.getMessage(), response.getMessage());
       } else {
         org.apache.iotdb.rest.protocol.model.ExecutionStatus response =
-            org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.tryCatchException(exception);
+            org.apache.iotdb.rest.protocol.v2.handler.ExceptionHandler.tryCatchException(
+                exception, requestContent, queryId);
         assertEquals(code.getStatusCode(), response.getCode().intValue());
         assertEquals(exception.getMessage(), response.getMessage());
       }
@@ -145,7 +213,7 @@ public class ExceptionHandlerTest {
       if (expectedLevel != null) {
         ILoggingEvent event = appender.list.get(0);
         assertEquals(expectedLevel, event.getLevel());
-        assertEquals(exception.getMessage(), event.getFormattedMessage());
+        assertEquals(expectedLogMessage, event.getFormattedMessage());
         if (expectedLevel == Level.INFO) {
           assertNull(event.getThrowableProxy());
         } else {
