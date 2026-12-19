@@ -162,7 +162,9 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   long binaryValueBytes() {
     long bytes = 0;
     for (int i = 0; i < fieldCount; ++i) {
-      if (columnKinds[i] == TableColumnKind.BINARY || columnKinds[i] == TableColumnKind.VARIANT) {
+      if (fieldDataTypes.get(i) == TSDataType.VARIANT
+          || columnKinds[i] == TableColumnKind.BINARY
+          || columnKinds[i] == TableColumnKind.VARIANT) {
         bytes += pageStates[i].valueBytes;
       }
     }
