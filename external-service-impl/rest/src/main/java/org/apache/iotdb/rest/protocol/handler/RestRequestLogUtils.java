@@ -17,11 +17,13 @@
 
 package org.apache.iotdb.rest.protocol.handler;
 
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.rest.i18n.RestMessages;
 
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * Builds the context (SQL statement or request summary, and queryId) attached to REST failure logs,
@@ -63,19 +65,33 @@ public class RestRequestLogUtils {
   }
 
   /**
-   * Resolves the queryId to print in REST failure logs. The global queryId of the query execution
-   * (the one used as thread name and in {@code Coordinator} logs) is preferred when the execution
-   * is still registered; otherwise the internal numeric id is used.
+   * Resolves the queryId to print in REST failure logs, i.e. the global queryId of the registered
+   * query execution, which is also used as thread name, in {@code Coordinator} logs and in {@code
+   * SHOW QUERIES}.
    *
-   * @param queryId the internal numeric queryId requested from {@code SessionManager}, may be null
-   * @return the queryId for logging, or null if no queryId has been allocated
+   * <p>Returns null if the execution is not registered in {@code Coordinator} (e.g. writes, DDL, or
+   * failures during analysis), so that the queryId is left out of the log. The numeric queryId
+   * requested from {@code SessionManager} is never used as a fallback: it is a session-local
+   * counter that does not appear in any other log, so it cannot be correlated with anything.
+   *
+   * @param queryId the numeric queryId requested from {@code SessionManager}, may be null
+   * @return the global queryId for logging, or null if it is unknown
    */
   public static String getQueryIdForLog(Long queryId) {
     if (queryId == null) {
       return null;
     }
-    IQueryExecution queryExecution = Coordinator.getInstance().getQueryExecution(queryId);
-    return queryExecution != null ? queryExecution.getQueryId() : String.valueOf(queryId);
+    return getQueryIdForLog(queryId, Coordinator.getInstance()::getQueryExecution);
+  }
+
+  @TestOnly
+  static String getQueryIdForLog(
+      Long queryId, Function<Long, IQueryExecution> queryExecutionGetter) {
+    if (queryId == null) {
+      return null;
+    }
+    IQueryExecution queryExecution = queryExecutionGetter.apply(queryId);
+    return queryExecution != null ? queryExecution.getQueryId() : null;
   }
 
   /** Summarizes an insertTablet request without its values, e.g. for failure logs. */

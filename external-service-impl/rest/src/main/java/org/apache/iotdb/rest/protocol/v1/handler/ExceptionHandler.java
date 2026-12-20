@@ -46,10 +46,6 @@ public class ExceptionHandler {
 
   private ExceptionHandler() {}
 
-  public static ExecutionStatus tryCatchException(Exception e) {
-    return tryCatchException(e, null, null);
-  }
-
   /**
    * Converts the exception of a failed REST request to the response status and logs the failure
    * together with the request context.

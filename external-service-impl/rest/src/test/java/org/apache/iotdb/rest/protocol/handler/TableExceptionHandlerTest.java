@@ -18,6 +18,7 @@
 package org.apache.iotdb.rest.protocol.handler;
 
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingException;
 import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rest.protocol.model.ExecutionStatus;
 import org.apache.iotdb.rest.protocol.table.v1.handler.ExceptionHandler;
@@ -30,9 +31,6 @@ import ch.qos.logback.core.read.ListAppender;
 import org.junit.Test;
 import org.slf4j.LoggerFactory;
 
-import java.util.Arrays;
-import java.util.Collections;
-
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -44,7 +42,7 @@ public class TableExceptionHandlerTest {
 
   @Test
   public void testExpectedErrorLogsRequestContextWithoutStackTrace() {
-    IllegalArgumentException exception = new IllegalArgumentException("invalid SQL");
+    ParsingException exception = new ParsingException("invalid SQL");
     assertException(
         exception,
         TSStatusCode.SQL_PARSE_ERROR,
@@ -54,6 +52,26 @@ public class TableExceptionHandlerTest {
         String.format(
             RestMessages.LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC,
             TSStatusCode.SQL_PARSE_ERROR.getStatusCode(),
+            SQL,
+            exception.getMessage()));
+  }
+
+  @Test
+  public void testIllegalArgumentExceptionKeepsStackTrace() {
+    IllegalArgumentException exception =
+        new IllegalArgumentException(
+            "Query is aborted since it requests more memory than can be allocated.");
+    assertException(
+        exception,
+        TSStatusCode.SQL_PARSE_ERROR,
+        Level.WARN,
+        SQL,
+        QUERY_ID,
+        String.format(
+            RestMessages
+                .LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C,
+            TSStatusCode.SQL_PARSE_ERROR.getStatusCode(),
+            QUERY_ID,
             SQL,
             exception.getMessage()));
   }
@@ -86,24 +104,6 @@ public class TableExceptionHandlerTest {
         SQL,
         QUERY_ID,
         null);
-  }
-
-  @Test
-  public void testDescribeInsertRequests() {
-    assertEquals(
-        "insertTablet(target=db1.table1, columnCount=2, rowCount=3)",
-        RestRequestLogUtils.describeInsertTablet(
-            "db1.table1", Arrays.asList("tag1", "s1"), Arrays.asList(1L, 2L, 3L)));
-    assertEquals(
-        "insertTablet(target=root.sg.d1, columnCount=0, rowCount=0)",
-        RestRequestLogUtils.describeInsertTablet("root.sg.d1", null, null));
-    assertEquals(
-        "insertRecords(firstDevice=root.sg.d1, rowCount=2)",
-        RestRequestLogUtils.describeInsertRecords(
-            Arrays.asList("root.sg.d1", "root.sg.d2"), Arrays.asList(1L, 2L)));
-    assertEquals(
-        "insertRecords(firstDevice=null, rowCount=0)",
-        RestRequestLogUtils.describeInsertRecords(Collections.emptyList(), null));
   }
 
   private void assertException(
