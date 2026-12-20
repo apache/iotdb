@@ -20,6 +20,7 @@
 package org.apache.iotdb.relational.it.db.it;
 
 import org.apache.iotdb.commons.utils.FileUtils;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
@@ -1537,7 +1538,7 @@ public class IoTDBInsertTableIT {
           "create table insert_with_changed_schema(d1 string tag, s1 int32 field, s2 int32 field)");
       st1.execute("insert into insert_with_changed_schema(time, d1,s1,s2) values(1,'a',1, 1)");
 
-      st1.execute("drop  table insert_with_changed_schema");
+      TestUtils.dropTable(connection, "test", "insert_with_changed_schema");
       st1.execute(
           "create table insert_with_changed_schema(d3 string tag, d2 string tag, s1 int32 field, s2 int32 field)");
       st1.execute(

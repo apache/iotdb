@@ -1010,6 +1010,17 @@ public class IoTDBTableIT {
         executor.shutdownNow();
         executor.awaitTermination(10, TimeUnit.SECONDS);
       }
+
+      final List<String> expectedColumns =
+          new ArrayList<>(
+              Arrays.asList("time,TIMESTAMP,TIME,", "tag1,STRING,TAG,", "attr1,STRING,ATTRIBUTE,"));
+      for (int i = 100; i < 200; ++i) {
+        expectedColumns.add("m" + i + ",DOUBLE,FIELD,");
+      }
+      try (final ResultSet result = adminStmt.executeQuery("DESCRIBE db1.table8")) {
+        TestUtils.assertResultSetEqualUnordered(
+            result, "ColumnName,DataType,Category,", expectedColumns);
+      }
     }
   }
 
