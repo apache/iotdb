@@ -133,10 +133,11 @@ public class SingleSeriesCompactionExecutor {
       TsFileSequenceReader reader = readerListPair.left;
       List<ChunkMetadata> chunkMetadataList = readerListPair.right;
       for (ChunkMetadata chunkMetadata : chunkMetadataList) {
+        Chunk sourceChunk = reader.readMemChunk(chunkMetadata).decryptToPlaintext();
         Chunk currentChunk =
             chunkMetadata.getNewType() != null
-                ? reader.readMemChunk(chunkMetadata).rewrite(chunkMetadata.getNewType())
-                : reader.readMemChunk(chunkMetadata);
+                ? sourceChunk.rewrite(chunkMetadata.getNewType())
+                : sourceChunk;
         byte chunkType = currentChunk.getHeader().getChunkType();
         if (chunkType != MetaMarker.CHUNK_HEADER
             && chunkType != MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER) {

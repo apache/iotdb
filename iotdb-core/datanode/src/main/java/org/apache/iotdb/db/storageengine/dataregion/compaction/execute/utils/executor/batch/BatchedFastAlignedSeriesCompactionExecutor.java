@@ -250,20 +250,23 @@ public class BatchedFastAlignedSeriesCompactionExecutor
     @Override
     public void execute()
         throws PageException, IllegalPathException, IOException, WriteProcessException {
-      FirstBatchCompactionAlignedChunkWriter firstBatchCompactionAlignedChunkWriter =
-          new FirstBatchCompactionAlignedChunkWriter(
-              this.measurementSchemas.remove(0),
-              this.measurementSchemas,
-              EncryptUtils.getEncryptParameter(compactionWriter.getEncryptParameter()));
-
-      firstBatchCompactionAlignedChunkWriter.registerBeforeFlushChunkWriterCallback(
-          chunkWriter -> {
-            batchCompactionPlan.recordCompactedChunk(
-                ((FirstBatchCompactionAlignedChunkWriter) chunkWriter).getCompactedChunkRecord());
-          });
-
+      IMeasurementSchema timeSchema = this.measurementSchemas.remove(0);
       compactionWriter.startMeasurement(
-          TsFileConstant.TIME_COLUMN_ID, firstBatchCompactionAlignedChunkWriter, subTaskId);
+          TsFileConstant.TIME_COLUMN_ID,
+          encryptParameter -> {
+            FirstBatchCompactionAlignedChunkWriter chunkWriter =
+                new FirstBatchCompactionAlignedChunkWriter(
+                    timeSchema,
+                    measurementSchemas,
+                    EncryptUtils.getEncryptParameter(encryptParameter));
+            chunkWriter.registerBeforeFlushChunkWriterCallback(
+                writer ->
+                    batchCompactionPlan.recordCompactedChunk(
+                        ((FirstBatchCompactionAlignedChunkWriter) writer)
+                            .getCompactedChunkRecord()));
+            return chunkWriter;
+          },
+          subTaskId);
       compactFiles();
       compactionWriter.endMeasurement(subTaskId);
     }
@@ -360,20 +363,38 @@ public class BatchedFastAlignedSeriesCompactionExecutor
     @Override
     public void execute()
         throws PageException, IllegalPathException, IOException, WriteProcessException {
+      IMeasurementSchema timeSchema = this.measurementSchemas.remove(0);
+      FollowingBatchCompactionAlignedChunkWriter[] initialChunkWriter =
+          new FollowingBatchCompactionAlignedChunkWriter[1];
+      // Keep the flush controller attached to the writer of the active target file.
+      compactionWriter.startMeasurement(
+          TsFileConstant.TIME_COLUMN_ID,
+          encryptParameter -> {
+            int chunkIndex = flushController == null ? 0 : flushController.currentCompactChunk;
+            FollowingBatchCompactionAlignedChunkWriter chunkWriter =
+                new FollowingBatchCompactionAlignedChunkWriter(
+                    timeSchema,
+                    measurementSchemas,
+                    batchCompactionPlan.getCompactChunkPlan(chunkIndex),
+                    EncryptUtils.getEncryptParameter(encryptParameter));
+            if (flushController == null) {
+              initialChunkWriter[0] = chunkWriter;
+            } else {
+              chunkWriter.registerAfterFlushChunkWriterCallback(
+                  writer -> flushController.nextChunk());
+              flushController.chunkWriter = chunkWriter;
+            }
+            return chunkWriter;
+          },
+          subTaskId);
+
       FollowingBatchCompactionAlignedChunkWriter followingBatchCompactionAlignedChunkWriter =
-          new FollowingBatchCompactionAlignedChunkWriter(
-              measurementSchemas.remove(0),
-              measurementSchemas,
-              batchCompactionPlan.getCompactChunkPlan(0),
-              EncryptUtils.getEncryptParameter(compactionWriter.getEncryptParameter()));
+          initialChunkWriter[0];
       flushController =
           new FollowedBatchedCompactionFlushController(
               batchCompactionPlan, followingBatchCompactionAlignedChunkWriter);
       followingBatchCompactionAlignedChunkWriter.registerAfterFlushChunkWriterCallback(
-          (chunkWriter) -> flushController.nextChunk());
-
-      compactionWriter.startMeasurement(
-          TsFileConstant.TIME_COLUMN_ID, followingBatchCompactionAlignedChunkWriter, subTaskId);
+          chunkWriter -> flushController.nextChunk());
       compactFiles();
       compactionWriter.endMeasurement(subTaskId);
     }

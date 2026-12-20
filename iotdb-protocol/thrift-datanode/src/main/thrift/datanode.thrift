@@ -384,6 +384,7 @@ struct TUpdateTree2TableView{
 struct TInvalidateTableCacheReq {
   1: required string database
   2: required string tableName
+  3: optional bool cleanDataNodeTableCache
 }
 
 struct TInvalidateColumnCacheReq {
@@ -957,6 +958,26 @@ struct TFetchDeviceEntrySegmentResp {
   2: optional binary payload
 }
 
+struct TPinQueryReadReq {
+  1: required common.TConsensusGroupId regionId
+  2: required string pinId
+  3: required i64 waitMs
+  4: required i64 ttlMs
+}
+
+struct TPinQueryReadResp {
+  1: required common.TSStatus status
+}
+
+struct TUnpinQueryReadReq {
+  1: required common.TConsensusGroupId regionId
+  2: required string pinId
+}
+
+struct TUnpinQueryReadResp {
+  1: required common.TSStatus status
+}
+
 /**
 * END: Used for EXPLAIN ANALYZE
 **/
@@ -973,10 +994,17 @@ service IDataNodeRPCService {
 
   TSendFragmentInstanceResp sendFragmentInstance(TSendFragmentInstanceReq req);
 
+  TPinQueryReadResp pinQueryRead(TPinQueryReadReq req);
+
+  TUnpinQueryReadResp unpinQueryRead(TUnpinQueryReadReq req);
+
   /**
   * dispatch PlanNodes in batches to remote node for write request in order to save resource
   */
   TSendBatchPlanNodeResp sendBatchPlanNode(TSendBatchPlanNodeReq req);
+
+  // Deserialize and validate insertion plans without executing them.
+  TSendBatchPlanNodeResp testInsertPlanNodes(TSendBatchPlanNodeReq req);
 
   TFragmentInstanceInfoResp fetchFragmentInstanceInfo(TFetchFragmentInstanceInfoReq req);
 

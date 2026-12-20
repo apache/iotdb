@@ -107,12 +107,12 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
   @Override
   public void execute()
       throws PageException, IllegalPathException, IOException, WriteProcessException {
+    IMeasurementSchema timeSchema = measurementSchemas.remove(0);
     compactionWriter.startMeasurement(
         TsFileConstant.TIME_COLUMN_ID,
-        new AlignedChunkWriterImpl(
-            measurementSchemas.remove(0),
-            measurementSchemas,
-            EncryptUtils.getEncryptParameter(compactionWriter.getEncryptParameter())),
+        encryptParameter ->
+            new AlignedChunkWriterImpl(
+                timeSchema, measurementSchemas, EncryptUtils.getEncryptParameter(encryptParameter)),
         subTaskId);
     compactFiles();
     compactionWriter.endMeasurement(subTaskId);
@@ -395,8 +395,9 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
     AbstractAlignedChunkMetadata alignedChunkMetadata =
         (AbstractAlignedChunkMetadata) chunkMetadataElement.chunkMetadata;
     TsFileSequenceReader reader = readerCacheMap.get(chunkMetadataElement.fileElement.resource);
-    chunkMetadataElement.chunk =
+    Chunk timeChunk =
         readChunk(reader, (ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
+    chunkMetadataElement.chunk = timeChunk;
     List<Chunk> valueChunks = new ArrayList<>();
     for (IChunkMetadata valueChunkMetadata : alignedChunkMetadata.getValueChunkMetadataList()) {
       if (valueChunkMetadata == null || valueChunkMetadata.getStatistics().getCount() == 0) {
@@ -404,11 +405,9 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
         valueChunks.add(null);
         continue;
       }
+      Chunk sourceChunk = readChunk(reader, (ChunkMetadata) valueChunkMetadata);
       if (valueChunkMetadata.getNewType() != null) {
-        Chunk chunk =
-            readChunk(reader, (ChunkMetadata) valueChunkMetadata)
-                .rewrite(
-                    ((ChunkMetadata) valueChunkMetadata).getNewType(), chunkMetadataElement.chunk);
+        Chunk chunk = sourceChunk.rewrite(valueChunkMetadata.getNewType(), timeChunk);
         valueChunks.add(chunk);
 
         ChunkMetadata chunkMetadata = (ChunkMetadata) valueChunkMetadata;
@@ -417,7 +416,7 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
         statistics.mergeStatistics(chunk.getChunkStatistic());
         chunkMetadata.setStatistics(statistics);
       } else {
-        valueChunks.add(readChunk(reader, (ChunkMetadata) valueChunkMetadata));
+        valueChunks.add(sourceChunk);
       }
     }
     chunkMetadataElement.valueChunks = valueChunks;
@@ -426,7 +425,7 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
 
   protected Chunk readChunk(TsFileSequenceReader reader, ChunkMetadata chunkMetadata)
       throws IOException {
-    return reader.readMemChunk(chunkMetadata);
+    return reader.readMemChunk(chunkMetadata).decryptToPlaintext();
   }
 
   @Override

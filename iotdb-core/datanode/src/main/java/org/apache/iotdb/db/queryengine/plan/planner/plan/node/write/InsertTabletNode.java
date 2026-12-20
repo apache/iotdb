@@ -797,7 +797,6 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
     }
 
     rowCount = buffer.getInt();
-    times = new long[rowCount];
     times = QueryDataSetUtils.readTimesFromBuffer(buffer, rowCount);
 
     boolean hasBitMaps = BytesUtils.byteToBool(buffer.get());
@@ -1143,7 +1142,6 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
     }
 
     rowCount = buffer.getInt();
-    times = new long[rowCount];
     times = QueryDataSetUtils.readTimesFromBuffer(buffer, rowCount);
 
     boolean hasBitMaps = BytesUtils.byteToBool(buffer.get());
@@ -1401,12 +1399,7 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
     }
     TreeDeviceSchemaCacheManager.getInstance()
         .updateLastCacheIfExists(
-            databaseName,
-            getDeviceID(),
-            measurements,
-            timeValuePairs,
-            isAligned,
-            measurementSchemas);
+            databaseName, getDeviceID(), measurements, timeValuePairs, measurementSchemas);
   }
 
   @Override

@@ -81,7 +81,7 @@ public class InstantPageLoader extends PageLoader {
   @Override
   public void flushToTimeChunkWriter(AlignedChunkWriterImpl alignedChunkWriter)
       throws PageException {
-    alignedChunkWriter.writePageHeaderAndDataIntoTimeBuff(pageData, pageHeader);
+    alignedChunkWriter.writePlaintextPageHeaderAndDataIntoTimeBuff(pageData, pageHeader);
     clear();
   }
 
@@ -92,9 +92,8 @@ public class InstantPageLoader extends PageLoader {
     if (isEmpty()) {
       alignedChunkWriter.getValueChunkWriterByIndex(valueColumnIndex).writeEmptyPageToPageBuffer();
     } else {
-      alignedChunkWriter
-          .getValueChunkWriterByIndex(valueColumnIndex)
-          .writePageHeaderAndDataIntoBuff(pageData, pageHeader);
+      alignedChunkWriter.writePlaintextPageHeaderAndDataIntoValueBuff(
+          pageData, pageHeader, valueColumnIndex);
       clear();
     }
   }

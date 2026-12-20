@@ -60,6 +60,7 @@ import org.junit.Before;
 import org.junit.FixMethodOrder;
 import org.junit.Test;
 import org.junit.runners.MethodSorters;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
@@ -641,9 +642,106 @@ public class SessionPoolTest {
 
   @Test
   public void testTimeZone() throws IoTDBConnectionException, StatementExecutionException {
-    String zoneId = ZoneId.systemDefault().getId();
-    sessionPool.setTimeZone(ZoneId.systemDefault().getId());
-    Assert.assertEquals(zoneId, sessionPool.getZoneId().toString());
+    String zoneId = "Asia/Shanghai";
+    sessionPool.setTimeZone(zoneId);
+    assertEquals(ZoneId.of(zoneId), sessionPool.getZoneId());
+
+    Mockito.when(session.getConfiguredZoneId()).thenReturn(ZoneId.of(zoneId));
+    sessionPool.executeNonQueryStatement("flush");
+    Mockito.verify(session, Mockito.never()).getTimeZone();
+    Mockito.verify(session).setTimeZone(zoneId);
+  }
+
+  @Test
+  public void testTimeZoneChangeWhileResultIsOpen() throws Exception {
+    Session other = Mockito.mock(Session.class);
+    Mockito.when(session.executeQueryStatement("show databases"))
+        .thenReturn(Mockito.mock(SessionDataSet.class));
+    Mockito.when(session.getConfiguredZoneId()).thenReturn(ZoneId.of("UTC"));
+    try (SessionDataSetWrapper result = sessionPool.executeQueryStatement("show databases")) {
+      ((SessionPool) sessionPool).putBack(other);
+      sessionPool.setTimeZone("Asia/Shanghai");
+      Mockito.verify(other).setTimeZone("Asia/Shanghai");
+      Mockito.verify(session, Mockito.never()).setTimeZone(anyString());
+      Mockito.verify(session, Mockito.never()).setTimeZoneOfSession(anyString());
+    }
+
+    sessionPool.executeNonQueryStatement("flush");
+    InOrder order = Mockito.inOrder(session);
+    order.verify(session).setTimeZone("Asia/Shanghai");
+    order.verify(session).executeNonQueryStatement("flush");
+  }
+
+  @Test
+  public void testTimeZoneSyncRetriesBrokenConnectionBeforeExecutingSql() throws Exception {
+    Session replacement = Mockito.mock(Session.class);
+    SessionPool pool = new MockReplacementSessionPool(replacement);
+    try {
+      pool.putBack(session);
+      Whitebox.setInternalState(pool, "size", 1);
+      Whitebox.setInternalState(pool, "zoneId", ZoneId.of("Asia/Shanghai"));
+      Mockito.when(replacement.getConfiguredZoneId()).thenReturn(ZoneId.of("Asia/Shanghai"));
+      doThrow(new IoTDBConnectionException("broken connection"))
+          .when(session)
+          .setTimeZone("Asia/Shanghai");
+
+      pool.executeNonQueryStatement("flush");
+
+      Mockito.verify(session).close();
+      Mockito.verify(session, Mockito.never()).executeNonQueryStatement(anyString());
+      Mockito.verify(replacement, Mockito.never()).setTimeZone(anyString());
+      Mockito.verify(replacement).executeNonQueryStatement("flush");
+      assertEquals(1, pool.currentAvailableSize());
+    } finally {
+      pool.close();
+    }
+  }
+
+  @Test
+  public void testTimeZoneSyncStopsAfterThreeBrokenConnections() throws Exception {
+    Session replacement = Mockito.mock(Session.class);
+    SessionPool pool = new MockReplacementSessionPool(replacement);
+    try {
+      Whitebox.setInternalState(pool, "zoneId", ZoneId.of("Asia/Shanghai"));
+      IoTDBConnectionException failure = new IoTDBConnectionException("broken connection");
+      doThrow(failure).when(replacement).setTimeZone("Asia/Shanghai");
+
+      IoTDBConnectionException thrown =
+          assertThrows(
+              IoTDBConnectionException.class, () -> pool.executeNonQueryStatement("flush"));
+      Assert.assertSame(failure, thrown.getCause());
+      Mockito.verify(replacement, Mockito.times(3)).close();
+      Mockito.verify(replacement, Mockito.never()).executeNonQueryStatement(anyString());
+      assertEquals(1, pool.currentAvailableSize());
+    } finally {
+      pool.close();
+    }
+  }
+
+  @Test
+  public void testTimeZoneRejectionReplacesSessionWithoutRetryingSql() throws Exception {
+    Session replacement = Mockito.mock(Session.class);
+    SessionPool pool = new MockReplacementSessionPool(replacement);
+    try {
+      pool.putBack(session);
+      Whitebox.setInternalState(pool, "size", 1);
+      Whitebox.setInternalState(pool, "zoneId", ZoneId.of("Asia/Shanghai"));
+      Mockito.when(replacement.getConfiguredZoneId()).thenReturn(ZoneId.of("Asia/Shanghai"));
+      Mockito.when(session.getConfiguredZoneId()).thenReturn(ZoneId.of("UTC"));
+      StatementExecutionException failure = new StatementExecutionException("time zone rejected");
+      doThrow(failure).when(session).setTimeZone("Asia/Shanghai");
+      IoTDBConnectionException thrown =
+          assertThrows(
+              IoTDBConnectionException.class, () -> pool.executeNonQueryStatement("flush"));
+      Assert.assertSame(failure, thrown.getCause());
+      Mockito.verify(session, Mockito.never()).executeNonQueryStatement(anyString());
+      Mockito.verify(session).close();
+      assertEquals(1, pool.currentAvailableSize());
+      pool.executeNonQueryStatement("flush");
+      Mockito.verify(replacement).executeNonQueryStatement("flush");
+    } finally {
+      pool.close();
+    }
   }
 
   @Test

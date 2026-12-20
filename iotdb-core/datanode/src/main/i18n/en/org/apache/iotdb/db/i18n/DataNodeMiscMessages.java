@@ -21,7 +21,12 @@ package org.apache.iotdb.db.i18n;
 
 /** Compile-time i18n constants for DataNode misc subsystems (English). */
 public final class DataNodeMiscMessages {
+
+  public static final String MESSAGE_TEST_INSERTION_REQUIRES_A_KNOWN_STAGE_AND_EXACTLY_ONE_INSERTION_PAYLOAD_B0F3D171 =
+      "Test insertion requires a known stage and exactly one insertion payload";
+
   public static final String EXCEPTION_INVALID_IOTCONSENSUS_LOG_COMPRESSION_CODEC_ARG_2B9C27F7 = "Invalid IoTConsensus log compression codec: %s";
+
   public static final String LOG_FAILED_TO_AUTHORIZE_CQ_ARG_FOR_USER_ARG_ARG_B436A81F =
       "Failed to authorize CQ {} for user {}: {}";
 
@@ -1515,7 +1520,7 @@ public final class DataNodeMiscMessages {
   public static final String DATA_PARTITION_TABLE_GENERATION_FAILED_FMT =
       "DataPartitionTable generation failed: %s";
   public static final String BATCH_PROCESS_FAILED_FMT = "Batch process failed:%s";
-  public static final String STORAGE_GROUP_NOT_READY_FMT =
+  public static final String DATABASE_NOT_READY_FMT =
       "the sg %s may not ready now, please wait and retry later";
   public static final String BAD_NODE_URL_FORMAT_FMT =
       "Node url %s has bad format, which should be {IP/DomainName}:{Port}";
@@ -2011,7 +2016,22 @@ public final class DataNodeMiscMessages {
       LOG_FAILED_TO_CLEAN_UP_INTERNAL_CLIENT_SESSION_AFTER_CONNECTION_CLOSED_9BD1700E =
           "Failed to clean up internal client session after connection closed";
 
+  public static final String LOG_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_KEEPING_ARG_FCB21FF0 =
+      "Invalid PIVOT configuration value for {}: {}; keeping {}";
   public static final String
       EXCEPTION_THE_FIRST_RESPONSE_OF_A_FRAGMENTED_FAST_LAST_RESULT_MUST_NOT_BE_COMPLETE_DEF121D5 =
           "The first response of a fragmented Fast LAST result must not be complete";
+
+  public static final String EXCEPTION_INVALID_TABLET_ROW_COUNT_ARG_MAXIMUM_ARG_607C841E =
+      "Invalid tablet row count %s, maximum allowed is %s";
+  public static final String EXCEPTION_INVALID_TABLET_BUFFER_SIZE_ARG_AVAILABLE_ARG_198A42BC =
+      "Invalid tablet buffer size %s bytes, available bytes %s";
+  public static final String EXCEPTION_INVALID_TABLET_COLUMN_COUNT_ARG_EXPECTED_ARG_31028900 =
+      "Invalid tablet column count %s, expected %s";
+  public static final String
+      EXCEPTION_INVALID_TABLET_UNCOMPRESSED_LENGTH_ARG_MAXIMUM_ALLOWED_ARG_59F6680B =
+          "Invalid tablet uncompressed length %s bytes, maximum allowed is %s bytes";
+  public static final String
+      EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295 =
+          "Decoded tablet allocation %s bytes exceeds remaining budget %s bytes";
 }

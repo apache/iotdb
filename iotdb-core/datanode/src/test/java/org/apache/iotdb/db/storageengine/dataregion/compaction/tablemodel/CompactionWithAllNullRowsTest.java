@@ -32,6 +32,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
@@ -130,14 +131,20 @@ public class CompactionWithAllNullRowsTest extends AbstractTableModelCompactionT
     }
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(10, target.getFileStartTime());
     Assert.assertEquals(12, target.getFileEndTime());
     InnerSpaceCompactionTask task2 =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, tsFileManager.getTsFileList(true), true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            tsFileManager.getTsFileList(true),
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task2.start());
     TsFileResource target2 = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(10, target2.getFileStartTime());
@@ -165,14 +172,20 @@ public class CompactionWithAllNullRowsTest extends AbstractTableModelCompactionT
     }
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(1, target.getFileStartTime());
     Assert.assertEquals(12, target.getFileEndTime());
     InnerSpaceCompactionTask task2 =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, tsFileManager.getTsFileList(true), true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            tsFileManager.getTsFileList(true),
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task2.start());
     TsFileResource target2 = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(1, target2.getFileStartTime());
@@ -198,14 +211,20 @@ public class CompactionWithAllNullRowsTest extends AbstractTableModelCompactionT
     }
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(10000, target.getFileStartTime());
     Assert.assertEquals(19999, target.getFileEndTime());
     InnerSpaceCompactionTask task2 =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, tsFileManager.getTsFileList(true), true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            tsFileManager.getTsFileList(true),
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task2.start());
     TsFileResource target2 = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(10000, target2.getFileStartTime());
@@ -231,14 +250,20 @@ public class CompactionWithAllNullRowsTest extends AbstractTableModelCompactionT
     }
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(100000, target.getFileStartTime());
     Assert.assertEquals(199999, target.getFileEndTime());
     InnerSpaceCompactionTask task2 =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, tsFileManager.getTsFileList(true), true, getPerformer(), 0);
+            0,
+            tsFileManager,
+            tsFileManager.getTsFileList(true),
+            true,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task2.start());
     TsFileResource target2 = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(100000, target2.getFileStartTime());
@@ -271,7 +296,8 @@ public class CompactionWithAllNullRowsTest extends AbstractTableModelCompactionT
     resource1.getModFileForWrite().close();
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertTrue(tsFileManager.getTsFileList(true).isEmpty());
   }
@@ -302,7 +328,8 @@ public class CompactionWithAllNullRowsTest extends AbstractTableModelCompactionT
     resource1.getModFileForWrite().close();
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(12, target.getFileStartTime());
@@ -365,7 +392,8 @@ public class CompactionWithAllNullRowsTest extends AbstractTableModelCompactionT
     resource1.getModFileForWrite().close();
     seqResources.add(resource1);
     InnerSpaceCompactionTask task =
-        new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, getPerformer(), 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, getPerformer(), CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource target = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(10, target.getFileStartTime());

@@ -33,6 +33,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ISeqCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.IUnseqCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.CompactionSubTaskGroup;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionPerformerSubTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionSeriesContext;
@@ -64,6 +65,7 @@ import org.apache.tsfile.write.schema.Schema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -91,6 +93,8 @@ public class FastCompactionPerformer
       IoTDBDescriptor.getInstance().getConfig().getSubCompactionTaskNum();
 
   private Map<TsFileResource, TsFileSequenceReader> readerCacheMap = new ConcurrentHashMap<>();
+
+  private Map<TsFileResource, File> sourceFileReaderOverrides = Collections.emptyMap();
 
   private FastCompactionTaskSummary subTaskSummary;
 
@@ -159,7 +163,8 @@ public class FastCompactionPerformer
   public void perform() throws Exception {
     this.subTaskSummary.setTemporalFileNum(targetFiles.size());
     try (MultiTsFileDeviceIterator deviceIterator =
-            new MultiTsFileDeviceIterator(seqFiles, unseqFiles, readerCacheMap);
+            new MultiTsFileDeviceIterator(
+                seqFiles, unseqFiles, readerCacheMap, sourceFileReaderOverrides);
         AbstractCompactionWriter compactionWriter =
             isCrossCompaction
                 ? new FastCrossCompactionWriter(
@@ -235,7 +240,11 @@ public class FastCompactionPerformer
       MultiTsFileDeviceIterator deviceIterator,
       AbstractCompactionWriter fastCrossCompactionWriter,
       boolean ignoreAllNullRows)
-      throws PageException, IOException, WriteProcessException, IllegalPathException {
+      throws PageException,
+          IOException,
+          WriteProcessException,
+          IllegalPathException,
+          InterruptedException {
     // measurement -> tsfile resource -> timeseries metadata <startOffset, endOffset>, including
     // empty value chunk metadata
     Map<String, Map<TsFileResource, Pair<Long, Long>>> timeseriesMetadataOffsetMap =
@@ -300,57 +309,50 @@ public class FastCompactionPerformer
       measurementsForEachSubTask[idx % subTaskNums].add(allMeasurements.get(idx));
     }
 
-    // construct sub tasks and start compacting measurements in parallel
+    CompactionSubTaskGroup subTaskGroup = new CompactionSubTaskGroup();
     List<Future<Void>> futures = new ArrayList<>();
     List<FastCompactionTaskSummary> taskSummaryList = new ArrayList<>();
-    for (int i = 0; i < subTaskNums; i++) {
-      FastCompactionTaskSummary taskSummary = new FastCompactionTaskSummary();
-      futures.add(
-          CompactionTaskManager.getInstance()
-              .submitSubTask(
-                  new FastCompactionPerformerSubTask(
-                      compactionSeriesContextMap,
-                      fastCrossCompactionWriter,
-                      readerCacheMap,
-                      modificationCache,
-                      sortedSourceFiles,
-                      measurementsForEachSubTask[i],
-                      deviceID,
-                      taskSummary,
-                      i)));
-      taskSummaryList.add(taskSummary);
-    }
+    boolean success = false;
+    try {
+      // construct sub tasks and start compacting measurements in parallel
+      for (int i = 0; i < subTaskNums; i++) {
+        FastCompactionTaskSummary taskSummary = new FastCompactionTaskSummary();
+        futures.add(
+            CompactionTaskManager.getInstance()
+                .submitSubTask(
+                    subTaskGroup.wrap(
+                        new FastCompactionPerformerSubTask(
+                            compactionSeriesContextMap,
+                            fastCrossCompactionWriter,
+                            readerCacheMap,
+                            modificationCache,
+                            sortedSourceFiles,
+                            measurementsForEachSubTask[i],
+                            deviceID,
+                            taskSummary,
+                            i))));
+        taskSummaryList.add(taskSummary);
+      }
 
-    // wait for all sub tasks to finish
-    for (int i = 0; i < subTaskNums; i++) {
-      try {
+      // wait for all sub tasks to finish
+      for (int i = 0; i < subTaskNums; i++) {
         futures.get(i).get();
         subTaskSummary.increase(taskSummaryList.get(i));
-      } catch (ExecutionException e) {
-        Throwable cause = e.getCause();
-        if (cause instanceof CompactionLastTimeCheckFailedException) {
-          throw (CompactionLastTimeCheckFailedException) cause;
-        } else if (cause instanceof StopReadTsFileByInterruptException) {
-          throw (StopReadTsFileByInterruptException) cause;
-        } else if (cause instanceof ChunkTypeInconsistentException) {
-          throw (ChunkTypeInconsistentException) cause;
-        }
-        throw new IOException(StorageEngineMessages.SUB_COMPACTION_TASK_MEET_ERRORS, e);
-      } catch (InterruptedException e) {
-        abortAllSubTasks(futures);
-        throw e;
       }
-    }
-  }
-
-  private void abortAllSubTasks(List<Future<Void>> futures) {
-    for (Future<Void> future : futures) {
-      future.cancel(true);
-    }
-    for (Future<Void> future : futures) {
-      try {
-        future.get();
-      } catch (Exception ignored) {
+      success = true;
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof CompactionLastTimeCheckFailedException) {
+        throw (CompactionLastTimeCheckFailedException) cause;
+      } else if (cause instanceof StopReadTsFileByInterruptException) {
+        throw (StopReadTsFileByInterruptException) cause;
+      } else if (cause instanceof ChunkTypeInconsistentException) {
+        throw (ChunkTypeInconsistentException) cause;
+      }
+      throw new IOException(StorageEngineMessages.SUB_COMPACTION_TASK_MEET_ERRORS, e);
+    } finally {
+      if (!success) {
+        subTaskGroup.abortAndAwait(futures);
       }
     }
   }
@@ -358,6 +360,12 @@ public class FastCompactionPerformer
   @Override
   public void setTargetFiles(List<TsFileResource> targetFiles) {
     this.targetFiles = targetFiles;
+  }
+
+  @Override
+  public void setSourceFileReaderOverrides(Map<TsFileResource, File> sourceFileReaderOverrides) {
+    this.sourceFileReaderOverrides =
+        sourceFileReaderOverrides == null ? Collections.emptyMap() : sourceFileReaderOverrides;
   }
 
   @Override

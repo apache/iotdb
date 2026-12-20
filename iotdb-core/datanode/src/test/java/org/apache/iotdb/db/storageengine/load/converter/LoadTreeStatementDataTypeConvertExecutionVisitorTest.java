@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParseFailureException;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.scan.TsFileInsertionEventScanParser;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
@@ -34,6 +35,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
+import org.apache.iotdb.db.storageengine.load.TsFileStructureCorruptionUtils;
 import org.apache.iotdb.db.storageengine.load.memory.LoadTsFileMemoryManager;
 import org.apache.iotdb.db.storageengine.load.memory.LoadTsFileParserMemoryManager;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -62,6 +64,7 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
+import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -135,6 +138,41 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
     final int loadedPointCountAfterFallback = pointCountByDevice.getOrDefault(DEVICE_2, 0);
     Assert.assertTrue(loadedPointCountBeforeCorruption > 0);
     Assert.assertEquals(loadedPointCountBeforeCorruption, loadedPointCountAfterFallback);
+  }
+
+  @Test
+  public void testQueryParserCreationFailureRetainsStructureCorruptionDiagnostic()
+      throws Exception {
+    tsFile = File.createTempFile("load-tree-query-parser-creation-corruption-", ".tsfile");
+    writeTsFile(tsFile);
+
+    final long scanCorruptionOffset = 123L;
+    final TsFileInsertionEventScanParser scanParser = mock(TsFileInsertionEventScanParser.class);
+    when(scanParser.toTabletWithIsAligneds())
+        .thenThrow(
+            new TsFileParseFailureException(
+                scanCorruptionOffset, new EOFException("Truncated scan-parser chunk")));
+
+    try (final LoadTreeTsFileTabletIterator iterator =
+        new LoadTreeTsFileTabletIterator(
+            tsFile,
+            true,
+            ignored -> scanParser,
+            (sourceFile, device, measurements, startTime, endTime, withMod) -> {
+              throw new EOFException("Query-parser creation reached truncated metadata");
+            })) {
+      final RuntimeException failure =
+          Assert.assertThrows(
+              RuntimeException.class,
+              () -> {
+                while (iterator.hasNext()) {
+                  iterator.next();
+                }
+              });
+
+      Assert.assertTrue(TsFileStructureCorruptionUtils.hasDiagnosticMessage(failure));
+      Assert.assertTrue(failure.getMessage().contains(Long.toString(scanCorruptionOffset)));
+    }
   }
 
   @Test
@@ -546,6 +584,55 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
         loadedPointData, ALIGNED_DEVICE + ".s1", "0=false", "1=true", "2=false", "3=true");
     Assert.assertEquals(2, loadedPointData.size());
     Assert.assertFalse("Successfully loaded TsFile should be deleted.", tsFile.exists());
+  }
+
+  @Test
+  public void testPointCountMismatchIncludesDeviceMeasurementAndCounts() throws Exception {
+    tsFile = new File("load-tree-point-count-mismatch-diagnostic.tsfile");
+    writeAlignedBooleanTsFile(tsFile);
+
+    final IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create(ALIGNED_DEVICE);
+    final List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("s0", TSDataType.BOOLEAN, TSEncoding.PLAIN),
+            new MeasurementSchema("s1", TSDataType.BOOLEAN, TSEncoding.PLAIN));
+    final Tablet tablet = new Tablet(ALIGNED_DEVICE, schemas, 5);
+    for (int row = 0; row < 5; row++) {
+      tablet.addTimestamp(row, row);
+      tablet.addValue("s0", row, row % 2 == 0);
+      if (row < 4) {
+        tablet.addValue("s1", row, row % 2 != 0);
+      }
+    }
+    final TsFileInsertionEventScanParser scanParser = mock(TsFileInsertionEventScanParser.class);
+    when(scanParser.toTabletWithIsAligneds())
+        .thenReturn(Collections.singletonList(new Pair<>(tablet, true)));
+    when(scanParser.getParsedPointCounts())
+        .thenReturn(Collections.singletonMap(device, Map.of("s0", 5L, "s1", 4L)));
+    when(scanParser.getExpectedPointCounts()).thenReturn(Collections.emptyMap());
+
+    try (final LoadTreeTsFileTabletIterator tabletIterator =
+        new LoadTreeTsFileTabletIterator(
+            tsFile,
+            true,
+            ignored -> scanParser,
+            (queryFile, queryDevice, measurements, startTime, endTime, withMod) ->
+                createEmptyQueryParser())) {
+      final IllegalStateException exception =
+          Assert.assertThrows(
+              IllegalStateException.class,
+              () -> {
+                while (tabletIterator.hasNext()) {
+                  tabletIterator.next();
+                }
+              });
+
+      Assert.assertTrue(exception.getMessage().contains(ALIGNED_DEVICE));
+      Assert.assertTrue(exception.getMessage().contains("s0"));
+      Assert.assertTrue(exception.getMessage().contains(tsFile.getAbsolutePath()));
+      Assert.assertTrue(exception.getMessage().contains("4"));
+      Assert.assertTrue(exception.getMessage().contains("5"));
+    }
   }
 
   @Test

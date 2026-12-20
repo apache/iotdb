@@ -876,6 +876,13 @@ public class ConfigNodeConfig {
     return leaderDistributionPolicy;
   }
 
+  static boolean isSupportedLeaderDistributionPolicy(String policy) {
+    return AbstractLeaderBalancer.CFS_POLICY.equals(policy)
+        || AbstractLeaderBalancer.GREEDY_POLICY.equals(policy)
+        || AbstractLeaderBalancer.HASH_POLICY.equals(policy)
+        || AbstractLeaderBalancer.DB_FIXED_ORDER_POLICY.equals(policy);
+  }
+
   public void setLeaderDistributionPolicy(String leaderDistributionPolicy) {
     this.leaderDistributionPolicy = leaderDistributionPolicy;
   }

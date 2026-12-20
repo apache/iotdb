@@ -471,7 +471,7 @@ public class IoTDBStatement implements Statement {
                   execResp.tracingInfo,
                   execReq.timeout,
                   execResp.moreData,
-                  zoneId,
+                  getResultTimeZone(execResp),
                   charset,
                   execResp.isSetTableModel() && execResp.isTableModel(),
                   execResp.getColumnIndex2TsBlockColumnIndexList(),
@@ -620,7 +620,7 @@ public class IoTDBStatement implements Statement {
                 execResp.tracingInfo,
                 execReq.timeout,
                 execResp.moreData,
-                zoneId,
+                getResultTimeZone(execResp),
                 charset,
                 execResp.isSetTableModel() && execResp.isTableModel(),
                 execResp.getColumnIndex2TsBlockColumnIndexList(),
@@ -632,6 +632,14 @@ public class IoTDBStatement implements Statement {
       }
     }
     return resultSet;
+  }
+
+  /**
+   * TZ() of the query overrides the session time zone when rendering timestamp columns; the server
+   * only sets it when the query actually carries a TZ() clause.
+   */
+  protected ZoneId getResultTimeZone(TSExecuteStatementResp execResp) {
+    return execResp.isSetTimeZoneInSql() ? ZoneId.of(execResp.getTimeZoneInSql()) : zoneId;
   }
 
   private BitSet listToBitSet(List<Byte> listAlias) {

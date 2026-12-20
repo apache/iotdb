@@ -21,6 +21,8 @@ package org.apache.iotdb.confignode.service.thrift;
 
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
+import org.apache.iotdb.confignode.conf.ConfigNodeConfig;
+import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
 import org.apache.iotdb.metrics.utils.MetricLevel;
@@ -45,6 +47,13 @@ public class ConfigNodeRPCServiceHandlerMetrics implements IMetricSet {
         AtomicLong::get,
         Tag.NAME.toString(),
         "ConfigNodeRPC");
+    metricService.createAutoGauge(
+        Metric.THRIFT_MAX_CONNECTIONS.toString(),
+        MetricLevel.CORE,
+        ConfigNodeDescriptor.getInstance().getConf(),
+        ConfigNodeConfig::getCnRpcMaxConcurrentClientNum,
+        Tag.NAME.toString(),
+        "ConfigNodeRPC");
   }
 
   @Override
@@ -52,6 +61,11 @@ public class ConfigNodeRPCServiceHandlerMetrics implements IMetricSet {
     metricService.remove(
         MetricType.AUTO_GAUGE,
         Metric.THRIFT_CONNECTIONS.toString(),
+        Tag.NAME.toString(),
+        "ConfigNodeRPC");
+    metricService.remove(
+        MetricType.AUTO_GAUGE,
+        Metric.THRIFT_MAX_CONNECTIONS.toString(),
         Tag.NAME.toString(),
         "ConfigNodeRPC");
   }

@@ -155,6 +155,9 @@ public class DeviceAttributeCacheUpdater {
 
   public Pair<Long, Map<TDataNodeLocation, byte[]>> getAttributeUpdateInfo(
       final @Nonnull AtomicInteger limit, final @Nonnull AtomicBoolean hasRemaining) {
+    // A write that finishes during serialization may be absent from these bytes. Its version
+    // belongs to a later batch.
+    final long batchVersion = version.get();
     // Note that the "updateContainerStatistics" is unsafe to use here for whole read of detail
     // container because the update map is read by GRASS thread, and the container's size may change
     // during the read process
@@ -183,7 +186,7 @@ public class DeviceAttributeCacheUpdater {
       limit.addAndGet(-5);
       updateBytes.put(location, container.getUpdateContent(limit, hasRemaining));
     }
-    return new Pair<>(version.get(), updateBytes);
+    return new Pair<>(batchVersion, updateBytes);
   }
 
   public void commit(final TableDeviceAttributeCommitUpdateNode node) {

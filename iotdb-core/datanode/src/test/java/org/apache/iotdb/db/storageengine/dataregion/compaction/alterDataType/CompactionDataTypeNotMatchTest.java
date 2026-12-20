@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.db.exception.StorageEngineException;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
@@ -55,7 +56,7 @@ import java.util.List;
 @RunWith(Parameterized.class)
 public class CompactionDataTypeNotMatchTest extends AbstractCompactionAlterDataTypeTest {
   private final IDeviceID device =
-      IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_SG + ".d1");
+      IDeviceID.Factory.DEFAULT_FACTORY.create(COMPACTION_TEST_DB + ".d1");
   private String performerType;
 
   @Before
@@ -87,7 +88,12 @@ public class CompactionDataTypeNotMatchTest extends AbstractCompactionAlterDataT
     generateDataTypeNotMatchFilesWithNonAlignedSeries();
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResourceUtils.validateTsFileDataCorrectness(tsFileManager.getTsFileList(true).get(0));
     Assert.assertEquals(
@@ -110,7 +116,12 @@ public class CompactionDataTypeNotMatchTest extends AbstractCompactionAlterDataT
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResourceUtils.validateTsFileDataCorrectness(tsFileManager.getTsFileList(true).get(0));
     Assert.assertEquals(
@@ -125,7 +136,12 @@ public class CompactionDataTypeNotMatchTest extends AbstractCompactionAlterDataT
     generateDataTypeNotMatchFilesWithAlignedSeries();
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResourceUtils.validateTsFileDataCorrectness(tsFileManager.getTsFileList(true).get(0));
     Assert.assertEquals(
@@ -152,7 +168,12 @@ public class CompactionDataTypeNotMatchTest extends AbstractCompactionAlterDataT
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, getPerformer(performerType), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            getPerformer(performerType),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResourceUtils.validateTsFileDataCorrectness(tsFileManager.getTsFileList(true).get(0));
     Assert.assertEquals(
