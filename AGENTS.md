@@ -116,6 +116,7 @@ including when the task starts from the repository root.
 | Area | Instructions | Module-specific guidance |
 | --- | --- | --- |
 | AINode | [iotdb-core/ainode/AGENTS.md](iotdb-core/ainode/AGENTS.md) | Python environment, generated sources, formatting, tests, and binary packaging |
+| Python client | [iotdb-client/client-py/AGENTS.md](iotdb-client/client-py/AGENTS.md) | Black formatting and pre-push verification |
 | Tree-model SQL grammar | [iotdb-core/antlr/AGENTS.md](iotdb-core/antlr/AGENTS.md) | Lexer keywords, identifier compatibility, and grammar verification |
 | Table-model SQL grammar | [iotdb-core/relational-grammar/AGENTS.md](iotdb-core/relational-grammar/AGENTS.md) | Reserved/non-reserved keywords, identifier compatibility, and grammar verification |
 | Shared node models and infrastructure | [iotdb-core/node-commons/AGENTS.md](iotdb-core/node-commons/AGENTS.md) | Shared paths, schema, partition/auth/configuration models, and RPC/service abstractions |
@@ -137,8 +138,16 @@ the corresponding module file; link to existing guidance instead of copying it.
 - Every new IoTDB-authored file that supports comments MUST include the complete **ASF source header**. Match the comment syntax to the file format. Use `<!-- -->` for Markdown, `/* */` for Java, and `#` for `.properties`, `.py`, Git configuration, and Java SPI descriptors under `META-INF/services`. JSON files are exempt because they have no comment syntax. Preserve third-party license and copyright notices. [ASF source header policy](https://www.apache.org/legal/src-headers.html)
   - Keep license headers intact during bulk replacements and refactors. When adding or repairing a standard ASF header, copy the complete text from an existing IoTDB-authored file and check that the disclaimer is present. ATR checks the header wording separately from Maven RAT. [ATR license checks](https://releases.apache.org/docs/license-checks#lightweight-license-check)
 - **Spotless** with Google Java Format (GOOGLE style). Import order: `org.apache.iotdb`, blank, `javax`, `java`, static.
+- **Java type names.** Prefer simple type names in source code and add explicit imports when needed.
+  Use fully qualified names when necessary to resolve a naming conflict.
 - **Checkstyle** is also configured (see `checkstyle.xml` at project root).
 - Java source/target level is 17 (compiled with `maven.compiler.release=17` on JDK 17+).
+- **Exception context.** Include enough diagnostic context to identify the failed operation and
+  condition, such as the field being decoded, the expected condition, and the actual value or
+  available input length when safe. Avoid empty or generic exceptions such as `throw new IOException()`
+  when useful context is available. Preserve the cause when wrapping another exception. Do not include
+  secrets or entire payloads in messages. User-facing exception messages must follow the i18n rules
+  below.
 
 ## Architecture
 

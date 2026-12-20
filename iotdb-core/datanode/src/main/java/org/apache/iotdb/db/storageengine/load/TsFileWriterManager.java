@@ -759,7 +759,7 @@ final class TsFileWriterManager {
         }
         if (sealed) {
           resource.deserialize();
-          resource.setStatus(TsFileResourceStatus.NORMAL);
+          resource.toNormalStatus();
         }
       }
       // A resource sidecar and a completed footer record a successful PREPARE. Its coordinator

@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.plan;
 
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.ClientPoolFactory;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.async.AsyncDataNodeInternalServiceClient;
@@ -39,6 +40,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
@@ -54,20 +56,28 @@ import org.apache.iotdb.db.protocol.session.PreparedStatementInfo;
 import org.apache.iotdb.db.queryengine.common.DataNodeEndPoints;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext.ExplainType;
+import org.apache.iotdb.db.queryengine.common.PivotInputStore;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.QueryIdGenerator;
 import org.apache.iotdb.db.queryengine.execution.QueryState;
+import org.apache.iotdb.db.queryengine.plan.analyze.IAnalysis;
 import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.TestInsertPlanValidator;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor;
 import org.apache.iotdb.db.queryengine.plan.execution.config.TreeConfigTaskVisitor;
+import org.apache.iotdb.db.queryengine.plan.execution.config.session.PreparedStatementHelper;
+import org.apache.iotdb.db.queryengine.plan.planner.IPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.TreeModelPlanner;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.DistributedQueryPlan;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.FragmentInstance;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.LogicalQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.TableModelPlanner;
@@ -103,7 +113,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExplainAnalyze;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExplainOutputFormat;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ExtendRegion;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Flush;
-import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRows;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.KillQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadConfiguration;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadModel;
@@ -132,7 +141,10 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCluster;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfigNodes;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -159,10 +171,18 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.rewrite.StatementRewr
 import org.apache.iotdb.db.queryengine.plan.relational.sql.rewrite.StatementRewriteFactory;
 import org.apache.iotdb.db.queryengine.plan.statement.IConfigStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.pipe.PipeEnrichedStatement;
 import org.apache.iotdb.db.queryengine.udf.InternalQueryExecutor;
 import org.apache.iotdb.db.utils.SetThreadName;
+import org.apache.iotdb.mpp.rpc.thrift.TPlanNode;
+import org.apache.iotdb.mpp.rpc.thrift.TSendBatchPlanNodeReq;
+import org.apache.iotdb.mpp.rpc.thrift.TSendBatchPlanNodeResp;
+import org.apache.iotdb.mpp.rpc.thrift.TSendSinglePlanNodeReq;
+import org.apache.iotdb.rpc.RpcUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
 
 import org.apache.thrift.TBase;
 import org.apache.tsfile.utils.Accountable;
@@ -241,6 +261,7 @@ public class Coordinator {
   private static final IMemoryBlock coordinatorMemoryBlock;
 
   private final ConcurrentHashMap<Long, IQueryExecution> queryExecutionMap;
+  private final ConcurrentHashMap<String, MPPQueryContext> pivotDiscoveryContexts;
 
   private final BlockingDeque<QueryInfo> currentQueriesInfo = new LinkedBlockingDeque<>();
   private final AtomicInteger[] currentQueriesCostHistogram = new AtomicInteger[61];
@@ -283,8 +304,118 @@ public class Coordinator {
     }
   }
 
+  /** Analyze and plan an insertion without scheduling any writes. */
+  public TSStatus testInsert(
+      InsertBaseStatement statement,
+      TestInsertStage stage,
+      long queryId,
+      SessionInfo session,
+      SqlParser sqlParser,
+      Metadata metadata,
+      IPartitionFetcher partitionFetcher,
+      ISchemaFetcher schemaFetcher)
+      throws Exception {
+    MPPQueryContext context =
+        new MPPQueryContext(
+            "",
+            queryIdGenerator.createNextQueryId(),
+            queryId,
+            session,
+            DataNodeEndPoints.LOCAL_HOST_DATA_BLOCK_ENDPOINT,
+            DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT);
+    context.setTestInsert(true);
+    context.setStartTime(System.currentTimeMillis());
+    context.setTimeOut(CONFIG.getQueryTimeoutThreshold());
+    try {
+      IPlanner planner =
+          statement.isWriteToTable()
+              ? new TableModelPlanner(
+                  statement.toRelationalStatement(context),
+                  sqlParser,
+                  metadata,
+                  scheduledExecutor,
+                  SYNC_INTERNAL_SERVICE_CLIENT_MANAGER,
+                  ASYNC_INTERNAL_SERVICE_CLIENT_MANAGER,
+                  statementRewrite,
+                  logicalPlanOptimizers,
+                  distributionPlanOptimizers,
+                  AuthorityChecker.getAccessControl(),
+                  dataNodeLocationSupplier,
+                  Collections.emptyList(),
+                  Collections.emptyMap(),
+                  typeManager)
+              : new TreeModelPlanner(
+                  statement,
+                  executor,
+                  scheduledExecutor,
+                  partitionFetcher,
+                  schemaFetcher,
+                  SYNC_INTERNAL_SERVICE_CLIENT_MANAGER,
+                  ASYNC_INTERNAL_SERVICE_CLIENT_MANAGER);
+      IAnalysis analysis = planner.analyze(context);
+      if (analysis.isFailed()) {
+        return analysis.getFailStatus();
+      }
+      context.checkTimeOut();
+      if (stage == TestInsertStage.UNTIL_ANALYZED) {
+        return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+      }
+      if (analysis.isFinishQueryAfterAnalyze()) {
+        throw new SemanticException(
+            DataNodeQueryMessages
+                .EXCEPTION_TEST_INSERTION_HAS_NO_EXECUTABLE_INSERTION_PLAN_803B3A76);
+      }
+      context.checkTimeOut();
+      LogicalQueryPlan logicalPlan = planner.doLogicalPlan(analysis, context);
+      if (analysis.isFailed()) {
+        return analysis.getFailStatus();
+      }
+      DistributedQueryPlan plan = planner.doDistributionPlan(analysis, logicalPlan, context);
+      context.reserveMemoryForFrontEndImmediately();
+      if (stage == TestInsertStage.UNTIL_WRITE_TARGET_RECEIVED) {
+        for (FragmentInstance instance : plan.getInstances()) {
+          context.checkTimeOut();
+          TSendBatchPlanNodeReq request =
+              new TSendBatchPlanNodeReq(
+                  Collections.singletonList(
+                      new TSendSinglePlanNodeReq(
+                          new TPlanNode(
+                              instance.getFragment().getPlanNodeTree().serializeToByteBuffer()),
+                          instance.getRegionReplicaSet().getRegionId())));
+          TEndPoint endpoint = instance.getHostDataNode().getInternalEndPoint();
+          TSendBatchPlanNodeResp response;
+          if (DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT.equals(endpoint)) {
+            response = TestInsertPlanValidator.validate(request);
+          } else {
+            try (SyncDataNodeInternalServiceClient client =
+                SYNC_INTERNAL_SERVICE_CLIENT_MANAGER.borrowClient(endpoint)) {
+              response = client.testInsertPlanNodes(request);
+            }
+          }
+          if (response.getResponsesSize() != 1) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_INVALID_TEST_INSERTION_ACKNOWLEDGEMENT_FROM_ARG_E2F722A6,
+                    endpoint));
+          }
+          if (!response.getResponses().get(0).isAccepted()) {
+            return response.getResponses().get(0).getStatus();
+          }
+          RpcUtils.verifySuccess(response.getResponses().get(0).getStatus());
+        }
+      }
+      context.checkTimeOut();
+      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+    } finally {
+      context.releaseAllMemoryReservedForFrontEnd();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+    }
+  }
+
   private Coordinator() {
     this.queryExecutionMap = new ConcurrentHashMap<>();
+    this.pivotDiscoveryContexts = new ConcurrentHashMap<>();
     this.typeManager = new InternalTypeManager();
     this.executor = getQueryExecutor();
     this.scheduledExecutor = getScheduledExecutor();
@@ -330,6 +461,48 @@ public class Coordinator {
       boolean debug,
       boolean readOnlyInternalQuery,
       BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
+    return execution(
+        queryId,
+        session,
+        sql,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        null,
+        iQueryExecutionFactory);
+  }
+
+  private ExecutionResult execution(
+      long queryId,
+      SessionInfo session,
+      String sql,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      MPPQueryContext parentQueryContext,
+      BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
+    return execution(
+        queryId,
+        session,
+        sql,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        parentQueryContext,
+        null,
+        iQueryExecutionFactory);
+  }
+
+  private ExecutionResult execution(
+      long queryId,
+      SessionInfo session,
+      String sql,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      MPPQueryContext parentQueryContext,
+      Runnable beforeDispatch,
+      BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
     long startTime = System.currentTimeMillis();
     QueryId globalQueryId = queryIdGenerator.createNextQueryId();
     MPPQueryContext queryContext = null;
@@ -347,7 +520,13 @@ public class Coordinator {
               DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT);
       queryContext.setUserQuery(userQuery);
       queryContext.setDebug(debug);
+      if (parentQueryContext != null) {
+        queryContext.setParentQueryContext(parentQueryContext);
+      }
       IQueryExecution execution = iQueryExecutionFactory.apply(queryContext, startTime);
+      if (parentQueryContext != null || queryContext.isPivotDiscoveryRegistered()) {
+        queryContext.setQueryExecution(execution);
+      }
       if (readOnlyInternalQuery) {
         try {
           InternalQueryExecutor.validateReadOnlyQuery(execution);
@@ -360,11 +539,15 @@ public class Coordinator {
       }
       if (execution.isQuery()) {
         queryExecutionMap.put(queryId, execution);
+        // Publish the execution before retiring its early cancellation handle.
+        if (queryContext.isPivotDiscoveryRegistered()) {
+          unregisterPivotDiscovery(queryContext);
+        }
       } else {
         // we won't limit write operation's execution time
         queryContext.setTimeOut(Long.MAX_VALUE);
       }
-      execution.start();
+      execution.startWithPreDispatch(beforeDispatch);
       ExecutionResult result = execution.getStatus();
       if (!execution.isQuery() && result.status != null && needRetry(result.status)) {
         // if it's write request and the result status needs to retry
@@ -380,6 +563,9 @@ public class Coordinator {
       throw e;
     } finally {
       if (queryContext != null) {
+        if (queryContext.isPivotDiscoveryRegistered()) {
+          unregisterPivotDiscovery(queryContext);
+        }
         queryContext.releaseAllMemoryReservedForFrontEnd();
       }
       DataNodeSchemaLockManager.getInstance().releaseReadLock(queryContext);
@@ -518,15 +704,128 @@ public class Coordinator {
       boolean userQuery,
       boolean debug,
       boolean isVerbose) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        cteQueries,
+        Map.of(),
+        explainType,
+        explainOutputFormat,
+        timeOut,
+        userQuery,
+        debug,
+        isVerbose);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      Map<NodeRef<Table>, Query> cteQueries,
+      Map<NodeRef<PivotRelation>, PivotInputStore> pivotInputStores,
+      ExplainType explainType,
+      ExplainOutputFormat explainOutputFormat,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean isVerbose) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        cteQueries,
+        pivotInputStores,
+        explainType,
+        explainOutputFormat,
+        timeOut,
+        userQuery,
+        debug,
+        isVerbose,
+        null);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      Map<NodeRef<Table>, Query> cteQueries,
+      Map<NodeRef<PivotRelation>, PivotInputStore> pivotInputStores,
+      ExplainType explainType,
+      ExplainOutputFormat explainOutputFormat,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean isVerbose,
+      MPPQueryContext parentQueryContext) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        cteQueries,
+        pivotInputStores,
+        explainType,
+        explainOutputFormat,
+        timeOut,
+        userQuery,
+        debug,
+        isVerbose,
+        parentQueryContext,
+        Collections.emptyList(),
+        Collections.emptyMap());
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      Map<NodeRef<Table>, Query> cteQueries,
+      Map<NodeRef<PivotRelation>, PivotInputStore> pivotInputStores,
+      ExplainType explainType,
+      ExplainOutputFormat explainOutputFormat,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean isVerbose,
+      MPPQueryContext parentQueryContext,
+      List<Expression> parameters,
+      Map<NodeRef<Parameter>, Expression> parameterLookup) {
     return execution(
         queryId,
         session,
         sql,
         userQuery,
         debug,
+        false,
+        parentQueryContext,
         ((queryContext, startTime) -> {
           queryContext.setInnerTriggeredQuery(true);
           queryContext.setCteQueries(cteQueries);
+          queryContext.borrowPivotInputStores(pivotInputStores);
           queryContext.setExplainType(explainType);
           queryContext.setExplainOutputFormat(explainOutputFormat);
           queryContext.setVerbose(isVerbose);
@@ -537,7 +836,9 @@ public class Coordinator {
               queryContext,
               metadata,
               timeOut > 0 ? timeOut : CONFIG.getQueryTimeoutThreshold(),
-              startTime);
+              startTime,
+              parameters,
+              parameterLookup);
         }));
   }
 
@@ -577,7 +878,62 @@ public class Coordinator {
       long timeOut,
       boolean userQuery,
       boolean debug,
+      Runnable beforeDispatch) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        timeOut,
+        userQuery,
+        debug,
+        false,
+        beforeDispatch);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
       boolean readOnlyInternalQuery) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        timeOut,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        null);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      Runnable beforeDispatch) {
     ExecutionResult result = null;
     try {
       result =
@@ -588,6 +944,8 @@ public class Coordinator {
               userQuery,
               debug,
               readOnlyInternalQuery,
+              null,
+              beforeDispatch,
               ((queryContext, startTime) ->
                   createQueryExecutionForTableModel(
                       statement,
@@ -717,6 +1075,28 @@ public class Coordinator {
       final Metadata metadata,
       final long timeOut,
       final long startTime) {
+    return createQueryExecutionForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryContext,
+        metadata,
+        timeOut,
+        startTime,
+        Collections.emptyList(),
+        Collections.emptyMap());
+  }
+
+  private IQueryExecution createQueryExecutionForTableModel(
+      final org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      final SqlParser sqlParser,
+      final IClientSession clientSession,
+      final MPPQueryContext queryContext,
+      final Metadata metadata,
+      final long timeOut,
+      final long startTime,
+      final List<Expression> initialParameters,
+      final Map<NodeRef<Parameter>, Expression> initialParameterLookup) {
     queryContext.setTimeOut(timeOut);
     queryContext.setStartTime(startTime);
     if (statement instanceof DropDB
@@ -771,6 +1151,9 @@ public class Coordinator {
         || statement instanceof CreateFunction
         || statement instanceof DropFunction
         || statement instanceof ShowFunctions
+        || statement instanceof ShowCreateFunction
+        || statement instanceof ShowCreateTrigger
+        || statement instanceof ShowCreateContinuousQuery
         || statement instanceof CreateExternalService
         || statement instanceof StartExternalService
         || statement instanceof StopExternalService
@@ -802,8 +1185,8 @@ public class Coordinator {
     // Initialize variables for TableModelPlanner
     org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statementToUse =
         statement;
-    List<Expression> parameters = Collections.emptyList();
-    Map<NodeRef<Parameter>, Expression> parameterLookup = Collections.emptyMap();
+    List<Expression> parameters = initialParameters;
+    Map<NodeRef<Parameter>, Expression> parameterLookup = initialParameterLookup;
 
     // Unwrap Explain/ExplainAnalyze to check for inner Execute/ExecuteImmediate
     org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement innerStatement =
@@ -827,10 +1210,7 @@ public class Coordinator {
 
       org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement resolvedSql =
           preparedInfo.getSql();
-      if (resolvedSql instanceof InsertRows) {
-        resolvedSql = ((InsertRows) resolvedSql).copyForPreparedExecution();
-      }
-      innerStatement = resolvedSql;
+      PreparedStatementHelper.validatePreparedStatement(resolvedSql);
       parameterLookup =
           ParameterExtractor.bindParameters(resolvedSql, executeStatement.getParameters());
       parameters = new ArrayList<>(executeStatement.getParameters());
@@ -852,9 +1232,13 @@ public class Coordinator {
       String sql = executeImmediateStatement.getSqlString();
       List<Literal> literalParameters = executeImmediateStatement.getParameters();
 
-      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement resolvedSql =
-          sqlParser.createStatement(sql, clientSession.getZoneId(), clientSession);
-      innerStatement = resolvedSql;
+      Query resolvedSql =
+          sqlParser.createQueryStatement(
+              sql,
+              clientSession.getZoneId(),
+              clientSession,
+              DataNodeQueryMessages
+                  .EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313);
 
       if (!literalParameters.isEmpty()) {
         parameterLookup = ParameterExtractor.bindParameters(resolvedSql, literalParameters);
@@ -873,8 +1257,8 @@ public class Coordinator {
       }
     }
 
-    if (innerStatement instanceof WrappedInsertStatement) {
-      ((WrappedInsertStatement) innerStatement).setContext(queryContext);
+    if (statement instanceof WrappedInsertStatement wrappedInsertStatement) {
+      wrappedInsertStatement.setContext(queryContext);
     }
 
     // Create QueryExecution with TableModelPlanner
@@ -899,6 +1283,29 @@ public class Coordinator {
 
   public IQueryExecution getQueryExecution(Long queryId) {
     return queryExecutionMap.get(queryId);
+  }
+
+  public void registerPivotDiscovery(MPPQueryContext context) {
+    // Retry already has a queryExecutionMap entry.
+    if (!context.isPivotDiscoveryRegistered()
+        && context.getQueryAttemptId() == 0
+        && context.isQuery()) {
+      pivotDiscoveryContexts.put(context.getQueryId().getId(), context);
+      context.setPivotDiscoveryRegistered(true);
+    }
+  }
+
+  private void unregisterPivotDiscovery(MPPQueryContext context) {
+    pivotDiscoveryContexts.remove(context.getQueryId().getId(), context);
+    context.setPivotDiscoveryRegistered(false);
+  }
+
+  public MPPQueryContext getPivotDiscoveryContext(String queryId) {
+    return pivotDiscoveryContexts.get(queryId);
+  }
+
+  public List<MPPQueryContext> getPivotDiscoveryContexts() {
+    return new ArrayList<>(pivotDiscoveryContexts.values());
   }
 
   public List<IQueryExecution> getAllQueryExecutions() {
@@ -1050,8 +1457,23 @@ public class Coordinator {
         });
   }
 
+  /** Registers an already materialized execution, e.g. an oversized Fast LAST cache hit. */
+  public void registerQueryExecution(Long queryId, IQueryExecution queryExecution) {
+    queryExecutionMap.put(queryId, queryExecution);
+  }
+
   public void cleanupQueryExecution(Long queryId) {
-    cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, null);
+    cleanupQueryExecution(queryId, (Throwable) null);
+  }
+
+  /**
+   * Cleans up a query execution that has no native API request, e.g. one submitted by the REST
+   * service.
+   *
+   * @param t the failure of the query, or null if the query succeeded
+   */
+  public void cleanupQueryExecution(Long queryId, Throwable t) {
+    cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, t);
   }
 
   public IClientManager<TEndPoint, SyncDataNodeInternalServiceClient>

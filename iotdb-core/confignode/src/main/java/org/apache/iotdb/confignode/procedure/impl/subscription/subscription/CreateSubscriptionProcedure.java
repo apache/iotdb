@@ -239,8 +239,8 @@ public class CreateSubscriptionProcedure extends AbstractOperateSubscriptionAndP
             .collect(Collectors.toList());
     if (!pipeStaticMetas.isEmpty()) {
       final String exceptionMessage =
-          AbstractOperatePipeProcedureV2.parsePushPipeMetaExceptionForPipe(
-              null, pushMultiPipeMetaToDataNodes(pipeStaticMetas, env));
+          parsePushPipeMetaExceptionForPipeIgnoringOfflineDataNodeTransportFailures(
+              env, null, pushMultiPipeMetaToDataNodes(pipeStaticMetas, env));
       if (!exceptionMessage.isEmpty()) {
         // throw exception instead of logging warn, do not rely on metadata synchronization
         throw new SubscriptionException(
@@ -306,8 +306,8 @@ public class CreateSubscriptionProcedure extends AbstractOperateSubscriptionAndP
 
     // Push all pipe metas to datanode, may be time-consuming
     final String exceptionMessage =
-        AbstractOperatePipeProcedureV2.parsePushPipeMetaExceptionForPipe(
-            null, AbstractOperatePipeProcedureV2.pushPipeMetaToDataNodes(env, pipeTaskInfo));
+        parsePushPipeMetaExceptionForPipeIgnoringOfflineDataNodeTransportFailures(
+            env, null, AbstractOperatePipeProcedureV2.pushPipeMetaToDataNodes(env, pipeTaskInfo));
     if (!exceptionMessage.isEmpty()) {
       // throw exception instead of logging warn, do not rely on metadata synchronization
       throw new SubscriptionException(

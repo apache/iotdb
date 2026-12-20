@@ -24,8 +24,8 @@ import org.apache.iotdb.calc.execution.operator.process.ProcessOperator;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.db.queryengine.execution.operator.OperatorContext;
 
-import com.google.common.util.concurrent.Futures;
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
@@ -35,7 +35,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import static com.google.common.util.concurrent.Futures.successfulAsList;
+import static org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures.successfulAsList;
 
 // collect all last query result in the same data region and there is no order guarantee
 public class LastQueryOperator implements ProcessOperator {
@@ -59,13 +59,27 @@ public class LastQueryOperator implements ProcessOperator {
 
   private TsBlockBuilder tsBlockBuilder;
 
+  private final long cachedTsBlockRetainedSize;
+
+  // TsBlock whose rows have not been fully copied into tsBlockBuilder, it is the TsBlock of values
+  // hitting the last cache at first, and then the last TsBlock got from children. Rows are copied
+  // into tsBlockBuilder in slices bounded by max_tsblock_size_in_bytes, so that the output TsBlock
+  // won't exceed it even if there are lots of series hitting the last cache in one DataRegion.
+  private TsBlock pendingTsBlock;
+
+  // read index for pendingTsBlock
+  private int pendingTsBlockRowIndex;
+
   public LastQueryOperator(
-      OperatorContext operatorContext, List<Operator> children, TsBlockBuilder builder) {
+      OperatorContext operatorContext, List<Operator> children, TsBlock cachedTsBlock) {
     this.operatorContext = operatorContext;
     this.children = children;
     this.inputOperatorsCount = children.size();
     this.currentIndex = 0;
-    this.tsBlockBuilder = builder;
+    this.tsBlockBuilder = LastQueryUtil.createTsBlockBuilder();
+    this.cachedTsBlockRetainedSize = cachedTsBlock.getRetainedSizeInBytes();
+    this.pendingTsBlock = cachedTsBlock.isEmpty() ? null : cachedTsBlock;
+    this.pendingTsBlockRowIndex = 0;
   }
 
   @Override
@@ -92,13 +106,21 @@ public class LastQueryOperator implements ProcessOperator {
 
   @Override
   public TsBlock next() throws Exception {
+    if (canReturnPendingTsBlockDirectly()) {
+      TsBlock res = pendingTsBlock;
+      pendingTsBlock = null;
+      return res;
+    }
+
+    // copy remaining rows of the cached TsBlock or of the last TsBlock got from children first
+    if (appendPendingTsBlock()) {
+      return buildResult();
+    }
 
     // we have consumed up data from children Operator, just return all remaining cached data in
     // tsBlockBuilder
     if (currentIndex >= inputOperatorsCount) {
-      TsBlock res = tsBlockBuilder.build();
-      tsBlockBuilder.reset();
-      return res;
+      return buildResult();
     }
 
     // start stopwatch
@@ -113,7 +135,11 @@ public class LastQueryOperator implements ProcessOperator {
       if (children.get(currentIndex).hasNextWithTimer()) {
         TsBlock tsBlock = children.get(currentIndex).nextWithTimer();
         if (tsBlock != null && !tsBlock.isEmpty()) {
-          LastQueryUtil.appendLastValue(tsBlockBuilder, tsBlock);
+          pendingTsBlock = tsBlock;
+          pendingTsBlockRowIndex = 0;
+          if (appendPendingTsBlock()) {
+            return buildResult();
+          }
         }
         return null;
       } else {
@@ -124,6 +150,39 @@ public class LastQueryOperator implements ProcessOperator {
       currentIndex++;
     }
 
+    return buildResult();
+  }
+
+  private boolean canReturnPendingTsBlockDirectly() {
+    return currentIndex >= inputOperatorsCount
+        && tsBlockBuilder.isEmpty()
+        && pendingTsBlock != null
+        && pendingTsBlockRowIndex == 0
+        && pendingTsBlock.getPositionCount() <= tsBlockBuilder.getMaxTsBlockLineNumber()
+        && pendingTsBlock.getSizeInBytes() <= DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES;
+  }
+
+  /**
+   * Copy rows of pendingTsBlock into tsBlockBuilder until tsBlockBuilder is full or there is no
+   * more row in pendingTsBlock.
+   *
+   * @return true if tsBlockBuilder is full, which means the result should be returned now
+   */
+  private boolean appendPendingTsBlock() {
+    if (pendingTsBlock == null) {
+      return tsBlockBuilder.isFull();
+    }
+    pendingTsBlockRowIndex =
+        LastQueryUtil.appendLastValueUntilFull(
+            tsBlockBuilder, pendingTsBlock, pendingTsBlockRowIndex);
+    if (pendingTsBlockRowIndex >= pendingTsBlock.getPositionCount()) {
+      pendingTsBlock = null;
+      pendingTsBlockRowIndex = 0;
+    }
+    return tsBlockBuilder.isFull();
+  }
+
+  private TsBlock buildResult() {
     TsBlock res = tsBlockBuilder.build();
     tsBlockBuilder.reset();
     return res;
@@ -131,7 +190,9 @@ public class LastQueryOperator implements ProcessOperator {
 
   @Override
   public boolean hasNext() throws Exception {
-    return currentIndex < inputOperatorsCount || !tsBlockBuilder.isEmpty();
+    return currentIndex < inputOperatorsCount
+        || pendingTsBlock != null
+        || !tsBlockBuilder.isEmpty();
   }
 
   @Override
@@ -147,6 +208,7 @@ public class LastQueryOperator implements ProcessOperator {
       }
     }
     tsBlockBuilder = null;
+    pendingTsBlock = null;
   }
 
   private int getEndIndex() {
@@ -155,9 +217,8 @@ public class LastQueryOperator implements ProcessOperator {
 
   @Override
   public long calculateMaxPeekMemory() {
-    long maxPeekMemory =
-        Math.max(DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES, tsBlockBuilder.getRetainedSizeInBytes());
-    long res = 0;
+    long maxPeekMemory = DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES + cachedTsBlockRetainedSize;
+    long res = maxPeekMemory;
     for (Operator child : children) {
       res = Math.max(res, maxPeekMemory + child.calculateMaxPeekMemory());
     }
@@ -166,16 +227,20 @@ public class LastQueryOperator implements ProcessOperator {
 
   @Override
   public long calculateMaxReturnSize() {
-    return Math.max(DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES, tsBlockBuilder.getRetainedSizeInBytes());
+    return DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES;
   }
 
   @Override
   public long calculateRetainedSizeAfterCallingNext() {
-    long max = 0;
-    for (Operator operator : children) {
-      max = Math.max(max, operator.calculateRetainedSizeAfterCallingNext());
+    long childrenMaxReturnSize = 0;
+    long childrenMaxRetainedSize = 0;
+    for (Operator child : children) {
+      childrenMaxReturnSize = Math.max(childrenMaxReturnSize, child.calculateMaxReturnSize());
+      childrenMaxRetainedSize =
+          Math.max(childrenMaxRetainedSize, child.calculateRetainedSizeAfterCallingNext());
     }
-    return max;
+    // pendingTsBlock holds either the cached TsBlock or one child's TsBlock at a time
+    return Math.max(cachedTsBlockRetainedSize, childrenMaxReturnSize) + childrenMaxRetainedSize;
   }
 
   @Override
@@ -187,6 +252,7 @@ public class LastQueryOperator implements ProcessOperator {
             : children.stream()
                 .mapToLong(MemoryEstimationHelper::getEstimatedSizeOfAccountableObject)
                 .sum())
-        + (tsBlockBuilder == null ? 0 : tsBlockBuilder.getRetainedSizeInBytes());
+        + (tsBlockBuilder == null ? 0 : tsBlockBuilder.getRetainedSizeInBytes())
+        + (pendingTsBlock == null ? 0 : pendingTsBlock.getRetainedSizeInBytes());
   }
 }

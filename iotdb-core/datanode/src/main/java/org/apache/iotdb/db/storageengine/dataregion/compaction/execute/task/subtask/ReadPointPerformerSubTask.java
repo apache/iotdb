@@ -78,6 +78,9 @@ public class ReadPointPerformerSubTask implements Callable<Void> {
   @Override
   public Void call() throws Exception {
     for (String measurement : measurementList) {
+      if (Thread.interrupted()) {
+        throw new InterruptedException();
+      }
       List<IMeasurementSchema> measurementSchemas =
           Collections.singletonList(schemaMap.get(measurement));
       IDataBlockReader dataBlockReader =

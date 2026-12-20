@@ -558,27 +558,16 @@ public class ConsensusPrefetchingQueueDeliveryTest {
     // Install the request a public seek hands to the serial worker. Drive it synchronously so the
     // test does not depend on a process-wide executor being enabled.
     final long oldGeneration = queue.getCurrentSeekGeneration();
-    final Class<?> requestClass =
-        Class.forName(ConsensusPrefetchingQueue.class.getName() + "$PendingSeekRequest");
-    final Constructor<?> constructor =
-        requestClass.getDeclaredConstructor(
-            long.class, RegionProgress.class, String.class, boolean.class, long.class, long.class);
-    constructor.setAccessible(true);
-    final Field generation = ConsensusPrefetchingQueue.class.getDeclaredField("seekGeneration");
-    generation.setAccessible(true);
-    ((AtomicLong) generation.get(queue)).incrementAndGet();
-    final Field pendingSeek =
-        ConsensusPrefetchingQueue.class.getDeclaredField("pendingSeekRequest");
-    pendingSeek.setAccessible(true);
-    pendingSeek.set(
-        queue,
-        constructor.newInstance(
-            1L,
-            new RegionProgress(Collections.emptyMap()),
-            "beginning",
-            true,
-            oldGeneration,
-            oldGeneration + 1));
+    final Method enqueueSeek =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "enqueueResolvedSeekUnderWriteLock",
+            long.class,
+            RegionProgress.class,
+            String.class,
+            boolean.class);
+    enqueueSeek.setAccessible(true);
+    enqueueSeek.invoke(queue, 1L, new RegionProgress(Collections.emptyMap()), "beginning", true);
+    assertEquals(oldGeneration + 1, queue.getCurrentSeekGeneration());
     queue.drivePrefetchOnce();
 
     assertEquals(0, deliveryRecordCount(queue));

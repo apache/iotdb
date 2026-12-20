@@ -21,9 +21,11 @@ package org.apache.iotdb.db.queryengine.plan.relational.analyzer;
 
 import org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils;
 import org.apache.iotdb.common.rpc.thrift.Model;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.i18n.CommonMessages;
 import org.apache.iotdb.commons.i18n.QueryMessages;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
@@ -43,6 +45,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CoalesceExpr
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Columns;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Except;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ExistsPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
@@ -75,13 +78,16 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NaturalJoin;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullIfExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Offset;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.OrderBy;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuantifiedComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QueryBody;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuerySpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Relation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
@@ -106,7 +112,9 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableFunctio
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TableSubquery;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TimeDurationLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Trim;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
@@ -133,9 +141,11 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext.ExplainType;
+import org.apache.iotdb.db.queryengine.common.PivotInputStore;
 import org.apache.iotdb.db.queryengine.execution.warnings.IoTDBWarning;
 import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
 import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
+import org.apache.iotdb.db.queryengine.plan.analyze.ClusterPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
 import org.apache.iotdb.db.queryengine.plan.analyze.load.LoadTsFileAnalyzer;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
@@ -198,9 +208,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Property;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.RenameColumn;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.RenameTable;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetProperties;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDB;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDevice;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowFunctions;
@@ -217,6 +231,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.UpdateAssignment;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Use;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.WrappedInsertStatement;
 import org.apache.iotdb.db.queryengine.plan.relational.type.CompatibleResolver;
+import org.apache.iotdb.db.queryengine.plan.relational.type.UnpivotTypeUnifier;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTreeViewSchemaUtils;
@@ -229,21 +244,23 @@ import org.apache.iotdb.udf.api.relational.table.argument.Argument;
 import org.apache.iotdb.udf.api.relational.table.argument.DescribedSchema;
 import org.apache.iotdb.udf.api.relational.table.argument.ScalarArgument;
 import org.apache.iotdb.udf.api.relational.table.argument.TableArgument;
+import org.apache.iotdb.udf.api.relational.table.specification.OrderByRequirement;
 import org.apache.iotdb.udf.api.relational.table.specification.ParameterSpecification;
 import org.apache.iotdb.udf.api.relational.table.specification.ScalarParameterSpecification;
 import org.apache.iotdb.udf.api.relational.table.specification.TableParameterSpecification;
 
-import com.google.common.base.Joiner;
-import com.google.common.base.VerifyException;
-import com.google.common.collect.ArrayListMultimap;
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableMultimap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.Iterables;
-import com.google.common.collect.ListMultimap;
-import com.google.common.collect.Streams;
+import org.apache.ratis.thirdparty.com.google.common.base.Joiner;
+import org.apache.ratis.thirdparty.com.google.common.base.VerifyException;
+import org.apache.ratis.thirdparty.com.google.common.collect.ArrayListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.Iterables;
+import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.Streams;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.BinaryType;
 import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.read.common.type.RowType;
@@ -255,6 +272,7 @@ import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Pair;
 
 import java.io.File;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -280,14 +298,6 @@ import java.util.regex.PatternSyntaxException;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.base.Preconditions.checkNotNull;
-import static com.google.common.base.Preconditions.checkState;
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableMap.toImmutableMap;
-import static com.google.common.collect.ImmutableSet.toImmutableSet;
-import static com.google.common.collect.Iterables.getLast;
-import static com.google.common.collect.Iterables.getOnlyElement;
 import static java.lang.Math.toIntExact;
 import static java.util.Collections.emptyList;
 import static java.util.Locale.ENGLISH;
@@ -301,6 +311,8 @@ import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.LEFT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Join.Type.RIGHT;
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation.RowsPerMatch.ONE;
+import static org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager.getTSDataType;
+import static org.apache.iotdb.commons.queryengine.plan.relational.type.TypeSignatureTranslator.toSqlType;
 import static org.apache.iotdb.commons.schema.table.TsTable.TABLE_ALLOWED_PROPERTIES;
 import static org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction.DATE_BIN;
 import static org.apache.iotdb.db.queryengine.execution.warnings.StandardWarningCode.REDUNDANT_ORDER_BY;
@@ -316,6 +328,14 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.IrExpressi
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.PushPredicateIntoTableScan.containsDiffFunction;
 import static org.apache.iotdb.db.queryengine.plan.relational.sql.util.AstUtil.preOrder;
 import static org.apache.iotdb.db.queryengine.plan.relational.utils.NodeUtils.getSortItemsFromOrderBy;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkNotNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap.toImmutableMap;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet.toImmutableSet;
+import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.getLast;
+import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.getOnlyElement;
 import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 
 public class StatementAnalyzer {
@@ -822,6 +842,7 @@ public class StatementAnalyzer {
     private final Optional<Scope> outerQueryScope;
     private final WarningCollector warningCollector;
     private final Optional<UpdateKind> updateKind;
+    private final TimeZoneBinderVisitor timeZoneBinderVisitor = new TimeZoneBinderVisitor();
 
     private Visitor(
         final Optional<Scope> outerQueryScope,
@@ -1248,19 +1269,48 @@ public class StatementAnalyzer {
       return false;
     }
 
-    // Do not consider type coercion at the moment
-    private boolean typesMatchForInsert(List<Type> tableTypes, List<Type> queryTypes) {
-      if (tableTypes.size() != queryTypes.size()) {
+    private boolean typesMatchForInsert(List<ColumnSchema> targetColumns, List<Type> queryTypes) {
+      if (targetColumns.size() != queryTypes.size()) {
         return false;
       }
 
-      for (int i = 0; i < tableTypes.size(); i++) {
-        if (!tableTypes.get(i).equals(queryTypes.get(i))) {
+      for (int i = 0; i < targetColumns.size(); i++) {
+        ColumnSchema targetColumn = targetColumns.get(i);
+        Type tableType = targetColumn.getType();
+        Type queryType = queryTypes.get(i);
+        if (tableType.equals(queryType)) {
+          continue;
+        }
+        if (!isCompatibleSinkType(targetColumn, queryType)) {
           return false;
         }
       }
 
       return true;
+    }
+
+    private static boolean isCompatibleSinkType(ColumnSchema targetColumn, Type queryType) {
+      TSDataType sink = toScalarTsDataType(targetColumn.getType());
+      TSDataType source = toScalarTsDataType(queryType);
+      if (sink == null || source == null || !sink.isCompatible(source)) {
+        return false;
+      }
+      // TAG segments are converted to UTF-8 strings via Binary.toString() for IDeviceID; raw BLOB
+      // bytes containing invalid UTF-8 would decode to '\uFFFD' and collide distinct devices.
+      return !(targetColumn.getColumnCategory() == TsTableColumnCategory.TAG
+          && source == TSDataType.BLOB);
+    }
+
+    private static TSDataType toScalarTsDataType(Type type) {
+      switch (type.getTypeEnum()) {
+        case ROW:
+        case VECTOR:
+        case OBJECT:
+        case UNKNOWN:
+          return null;
+        default:
+          return getTSDataType(type);
+      }
     }
 
     @Override
@@ -1269,40 +1319,65 @@ public class StatementAnalyzer {
       // analyze the query that creates the data
       Scope queryScope = analyze(insert.getQuery(), Optional.empty(), false);
 
-      // verify the insert table exists
-      QualifiedObjectName targetTable =
-          createQualifiedObjectName(sessionContext, insert.getTarget());
-      if (!metadata.tableExists(targetTable)) {
+      List<ColumnSchema> insertColumnSchemas =
+          analyzeTableForInsert(insert.getTable(), insert.getColumns().orElse(null), queryScope);
+
+      // set Insert in analysis
+      analysis.setInsert(new Analysis.Insert(insert.getTable(), insertColumnSchemas));
+
+      return createAndAssignScope(
+          insert, scope, Field.newUnqualified(Insert.ROWS, Insert.ROWS_TYPE, Insert.ROWS_CATEGORY));
+    }
+
+    /**
+     * Validates the table for INSERT operations. This includes: 1. Verifying the table exists 2.
+     * Verifying INSERT access privileges 3. Validating target columns if specified 4. Checking type
+     * compatibility between query outputs and target columns
+     *
+     * @param targetTable the table object to validate
+     * @param targetColumns the target column identifiers (null means all columns)
+     * @param queryScope the scope containing query outputs for type checking
+     * @return List of ColumnSchema representing the validated target columns
+     */
+    private List<ColumnSchema> analyzeTableForInsert(
+        Table targetTable, List<Identifier> targetColumns, Scope queryScope) {
+      QualifiedObjectName tableName =
+          createQualifiedObjectName(sessionContext, targetTable.getName());
+
+      // verify the table exists
+      if (!metadata.tableExists(tableName)) {
         CommonMetadataUtils.throwTableNotExistsException(
-            targetTable.getDatabaseName(), targetTable.getObjectName());
+            tableName.getDatabaseName(), tableName.getObjectName());
       }
-      // verify access privileges
-      accessControl.checkCanInsertIntoTable(
-          sessionContext.getUserName(), targetTable, queryContext);
+      // check INSERT access privileges
+      accessControl.checkCanInsertIntoTable(sessionContext.getUserName(), tableName, queryContext);
+
+      analysis.setRelationName(
+          targetTable, QualifiedName.of(tableName.getDatabaseName(), tableName.getObjectName()));
 
       // verify the insert destination columns match the query
-      Optional<TableSchema> tableSchema = metadata.getTableSchema(sessionContext, targetTable);
-      if (!tableSchema.isPresent()) {
+      Optional<TableSchema> tableSchema = metadata.getTableSchema(sessionContext, tableName);
+      if (tableSchema.isEmpty()) {
         CommonMetadataUtils.throwTableNotExistsException(
-            targetTable.getDatabaseName(), targetTable.getObjectName());
+            tableName.getDatabaseName(), tableName.getObjectName());
       }
-      List<ColumnSchema> columns =
+      List<ColumnSchema> tableColumnSchemas =
           tableSchema.get().getColumns().stream()
               .filter(column -> !column.isHidden())
               .collect(toImmutableList());
-      analysis.registerTable(insert.getTable(), tableSchema, targetTable);
+      analysis.registerTable(targetTable, tableSchema, tableName);
 
       LinkedHashSet<String> tableColumns = new LinkedHashSet<>();
       String actualTimeColumnName = null;
-      for (ColumnSchema column : columns) {
-        tableColumns.add(column.getName().toLowerCase(ENGLISH));
+      for (ColumnSchema columnSchema : tableColumnSchemas) {
+        tableColumns.add(columnSchema.getName().toLowerCase(ENGLISH));
 
-        if (column.getColumnCategory() == TsTableColumnCategory.TIME) {
+        if (columnSchema.getColumnCategory() == TsTableColumnCategory.TIME) {
           if (actualTimeColumnName != null) {
             throw new SemanticException(
                 DataNodeQueryMessages.MULTIPLE_COLUMNS_FOUND_WITH_TIME_CATEGORY_IN_TABLE_SCHEMA);
           }
-          actualTimeColumnName = column.getName();
+          actualTimeColumnName = columnSchema.getName();
         }
       }
       if (actualTimeColumnName == null) {
@@ -1311,24 +1386,27 @@ public class StatementAnalyzer {
       }
 
       LinkedHashSet<String> insertColumns;
-      if (insert.getColumns().isPresent()) {
-        insertColumns =
-            insert.getColumns().get().stream()
-                .map(Identifier::getValue)
-                .map(column -> column.toLowerCase(ENGLISH))
-                .collect(Collectors.toCollection(LinkedHashSet::new));
-        Set<String> columnNames = new HashSet<>();
+      if (targetColumns != null) {
+        // Check for duplicate columns and collect to LinkedHashSet in one pass
+        insertColumns = new LinkedHashSet<>();
+        int index = 0;
+        for (Identifier c : targetColumns) {
+          String columnName = c.getValue().toLowerCase(ENGLISH);
+          index++;
+          insertColumns.add(columnName);
+          if (insertColumns.size() != index) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages.INSERT_COLUMN_NAME_IS_SPECIFIED_MORE_THAN_ONCE_S,
+                    columnName));
+          }
+        }
+        // Validate all columns exist in the target table
         for (String insertColumn : insertColumns) {
           if (!tableColumns.contains(insertColumn)) {
             throw new SemanticException(
                 String.format(
                     DataNodeQueryMessages.INSERT_COLUMN_NAME_DOES_NOT_EXIST_IN_TARGET_TABLE_S,
-                    insertColumn));
-          }
-          if (!columnNames.add(insertColumn)) {
-            throw new SemanticException(
-                String.format(
-                    DataNodeQueryMessages.INSERT_COLUMN_NAME_IS_SPECIFIED_MORE_THAN_ONCE_S,
                     insertColumn));
           }
         }
@@ -1346,21 +1424,16 @@ public class StatementAnalyzer {
         throw new SemanticException(DataNodeQueryMessages.NO_FIELD_COLUMN_PRESENT);
       }
 
-      // set Insert in analysis
-      analysis.setInsert(
-          new Analysis.Insert(
-              insert.getTable(),
-              insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList())));
+      List<ColumnSchema> targetColumnSchemas =
+          insertColumns.stream().map(columnSchemaMap::get).collect(toImmutableList());
 
-      List<Type> tableTypes =
-          insertColumns.stream()
-              .map(insertColumn -> tableSchema.get().getColumn(insertColumn).getType())
-              .collect(toImmutableList());
       List<Type> queryTypes =
           queryScope.getRelationType().getVisibleFields().stream()
               .map(Field::getType)
               .collect(toImmutableList());
-      if (!typesMatchForInsert(tableTypes, queryTypes)) {
+      if (!typesMatchForInsert(targetColumnSchemas, queryTypes)) {
+        List<Type> tableTypes =
+            targetColumnSchemas.stream().map(ColumnSchema::getType).collect(toImmutableList());
         throw new SemanticException(
             String.format(
                 DataNodeQueryMessages.INSERT_QUERY_HAS_MISMATCHED_COLUMN_TYPES_TABLE_S_QUERY_S,
@@ -1368,8 +1441,7 @@ public class StatementAnalyzer {
                 Joiner.on(QueryMessages.EXCEPTION_COMMA_50AD1C01).join(queryTypes)));
       }
 
-      return createAndAssignScope(
-          insert, scope, Field.newUnqualified(Insert.ROWS, Insert.ROWS_TYPE, Insert.ROWS_CATEGORY));
+      return targetColumnSchemas;
     }
 
     @Override
@@ -1403,7 +1475,9 @@ public class StatementAnalyzer {
               context,
               innerInsert,
               () -> SchemaValidator.validate(metadata, insert, context, accessControl),
-              metadata::getOrCreateDataPartition,
+              context.isTestInsert()
+                  ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+                  : metadata::getOrCreateDataPartition,
               AnalyzeUtils::computeTableDataPartitionParams,
               analysis,
               false);
@@ -1513,6 +1587,10 @@ public class StatementAnalyzer {
       hasDiffFunctionInParentScope =
           containsDiffFunctionInQuery(node) || hasDiffFunctionInParentScope;
       Scope queryBodyScope = process(node.getQueryBody(), withScope);
+      analyzeQueryTimeZone(node);
+      if (isTopLevel) {
+        analysis.setRootTimeZone(analysis.getTz(node));
+      }
 
       if (node.getFill().isPresent()) {
         analyzeFill(node.getFill().get(), queryBodyScope);
@@ -1570,6 +1648,7 @@ public class StatementAnalyzer {
               .build();
 
       analysis.setScope(node, queryScope);
+      timeZoneBinderVisitor.bindQuery(node, analysis);
       hasFillInParentScope = originalHasFillInParentScope;
       hasDiffFunctionInParentScope = originalHasDiffFunctionInParentScope;
       return queryScope;
@@ -1829,6 +1908,7 @@ public class StatementAnalyzer {
           containsDiffFunctionInQuerySpecification(node) || hasDiffFunctionInParentScope;
 
       Scope sourceScope = analyzeFrom(node, scope);
+      analyzeQuerySpecificationTimeZone(node);
       analyzeWindowDefinitions(node, sourceScope);
       resolveFunctionCallAndMeasureWindows(node);
 
@@ -1931,6 +2011,7 @@ public class StatementAnalyzer {
 
       hasFillInParentScope = originalHasFillInParentScope;
       hasDiffFunctionInParentScope = originalHasDiffFunctionInParentScope;
+      timeZoneBinderVisitor.bindQuerySpecification(node, analysis);
       return outputScope;
     }
 
@@ -2223,7 +2304,19 @@ public class StatementAnalyzer {
         }
       }
 
-      ExpressionAnalysis expressionAnalysis = analyzeExpression(predicate, scope);
+      ExpressionAnalysis expressionAnalysis =
+          ExpressionAnalyzer.analyzeExpression(
+              metadata,
+              queryContext,
+              sessionContext,
+              statementAnalyzerFactory,
+              accessControl,
+              scope,
+              analysis,
+              predicate,
+              warningCollector,
+              correlationSupport,
+              node instanceof QuerySpecification);
       analysis.recordSubqueries(node, expressionAnalysis);
 
       Type predicateType = expressionAnalysis.getType(predicate);
@@ -2752,6 +2845,10 @@ public class StatementAnalyzer {
 
       @Override
       public List<Expression> visitInPredicate(InPredicate node, Scope context) {
+        // Keep a tuple predicate intact when COLUMNS() occurs elsewhere in the expression.
+        if (node.getValue() instanceof Row && !containsColumns(node)) {
+          return Collections.singletonList(node);
+        }
         List<Expression> leftResult = process(node.getValue(), context);
         List<Expression> rightResult = process(node.getValueList(), context);
 
@@ -4529,6 +4626,585 @@ public class StatementAnalyzer {
     }
 
     @Override
+    public Scope visitPivotRelation(PivotRelation node, Optional<Scope> scope) {
+      Scope inputScope;
+      if (node.isDynamic()) {
+        analysis.enterDynamicPivot();
+        try {
+          inputScope = process(node.getInput(), scope);
+        } finally {
+          analysis.exitDynamicPivot();
+        }
+      } else {
+        inputScope = process(node.getInput(), scope);
+      }
+      RelationType inputType = inputScope.getRelationType();
+      List<Expression> onExpressions = new ArrayList<>();
+      List<List<PivotRelation.Value>> valueSets = new ArrayList<>();
+      Set<Integer> consumed = new HashSet<>();
+      for (PivotRelation.OnItem item : node.getOnItems()) {
+        Expression expression = item.expression();
+        if (!extractAggregateFunctions(ImmutableList.of(expression)).isEmpty()
+            || !extractWindowFunctions(ImmutableList.of(expression)).isEmpty()
+            || preOrder(expression).anyMatch(SubqueryExpression.class::isInstance)) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_PIVOT_ON_EXPRESSIONS_MUST_NOT_CONTAIN_AGGREGATES_WINDOW_FUNCTIONS_OR_SUBQUERIES_7871DB04);
+        }
+        analyzeExpression(expression, inputScope, CorrelationSupport.DISALLOWED);
+        consumed.addAll(pivotReferencedFields(expression));
+        onExpressions.add(expression);
+      }
+      List<FunctionCall> aggregates = new ArrayList<>();
+      List<Expression> finalExpressions = new ArrayList<>();
+      for (PivotRelation.UsingItem item : node.getUsingItems()) {
+        Expression expression = item.expression();
+        List<FunctionCall> found = extractAggregateFunctions(ImmutableList.of(expression));
+        if (found.size() != 1
+            || !extractWindowFunctions(ImmutableList.of(expression)).isEmpty()
+            || preOrder(expression).anyMatch(SubqueryExpression.class::isInstance)) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_PIVOT_USING_MUST_CONTAIN_EXACTLY_ONE_AGGREGATE_WITHOUT_WINDOW_FUNCTIONS_OR_SUBQUERIES_FCBE60F2);
+        }
+        FunctionCall aggregate = found.get(0);
+        analyzeExpression(expression, inputScope, CorrelationSupport.DISALLOWED);
+        // References outside the aggregate cannot be evaluated after grouping.
+        if (!pivotOutsideAggregateFields(expression, aggregate).isEmpty()) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_PIVOT_USING_CANNOT_REFERENCE_INPUT_COLUMNS_OUTSIDE_ITS_AGGREGATE_54DA6E29);
+        }
+        consumed.addAll(pivotReferencedFields(aggregate));
+        aggregates.add(aggregate);
+        finalExpressions.add(expression);
+      }
+      List<Integer> grouping = new ArrayList<>();
+      if (node.getGroupBy().isPresent()) {
+        for (Expression expression : node.getGroupBy().get()) {
+          if (!(expression instanceof Identifier || expression instanceof DereferenceExpression)) {
+            throw new SemanticException(
+                DataNodeQueryMessages
+                    .EXCEPTION_PIVOT_GROUP_BY_ACCEPTS_ONLY_INPUT_COLUMN_REFERENCES_4C143F37);
+          }
+          analyzeExpression(expression, inputScope, CorrelationSupport.DISALLOWED);
+          Set<Integer> indexes = pivotReferencedFields(expression);
+          if (indexes.size() != 1) {
+            throw new SemanticException(
+                DataNodeQueryMessages
+                    .EXCEPTION_PIVOT_GROUP_BY_ACCEPTS_ONLY_INPUT_COLUMN_REFERENCES_4C143F37);
+          }
+          int index = indexes.iterator().next();
+          if (!grouping.contains(index)) {
+            grouping.add(index);
+          }
+        }
+      } else {
+        for (Field field : inputType.getVisibleFields()) {
+          int index = inputType.indexOf(field);
+          if (!consumed.contains(index)) {
+            grouping.add(index);
+          }
+        }
+      }
+      PivotInputStore dynamicInput = null;
+      if (node.isDynamic()) {
+        List<Integer> projection = pivotProjection(node, inputType, consumed, grouping);
+        dynamicInput = queryContext.getPivotInputStore(node);
+        if (dynamicInput == null) {
+          List<WithQuery> visible = inputScope.getVisibleWithQueries();
+          analysis
+              .getPivotInputPreparer()
+              .prepare(
+                  node,
+                  visible.isEmpty() ? null : new With(false, visible),
+                  projection,
+                  inputType,
+                  queryContext,
+                  sessionContext,
+                  analysis.getPivotParameters(),
+                  analysis.getParameters());
+          dynamicInput = queryContext.getPivotInputStore(node);
+        }
+        if (dynamicInput == null) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_DYNAMIC_PIVOT_REQUIRES_INPUT_MATERIALIZATION_BEFORE_ANALYSIS_7867520A);
+        }
+        validateDynamicPivotInput(dynamicInput, inputType, projection);
+      }
+      int onIndex = 0;
+      for (PivotRelation.OnItem item : node.getOnItems()) {
+        Expression expression = item.expression();
+        // Discovery already deduplicated these values in the native ON type.
+        if (item.values().isEmpty()) {
+          valueSets.add(dynamicInput.getValues().get(onIndex++));
+          continue;
+        }
+        Set<Object> distinct = new HashSet<>();
+        List<PivotRelation.Value> selectedValues = new ArrayList<>();
+        for (PivotRelation.Value value : item.values().get()) {
+          Expression constant = value.expression();
+          if (hasPivotValueReference(constant)) {
+            throw new SemanticException(
+                DataNodeQueryMessages
+                    .EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC);
+          }
+          Object typed;
+          try {
+            typed =
+                evaluateConstantExpression(
+                    constant instanceof NullLiteral
+                        ? constant
+                        : new Cast(constant, toSqlType(analysis.getType(expression))),
+                    new PlannerContext(metadata, typeManager),
+                    sessionContext);
+          } catch (RuntimeException e) {
+            throw new SemanticException(
+                DataNodeQueryMessages
+                    .EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC);
+          }
+          if (!distinct.add(typed)) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages.EXCEPTION_DUPLICATE_VALUE_IN_PIVOT_IN_LIST_ARG_9051FEC2,
+                    constant));
+          }
+          // A folded NULL uses the same IS NULL mask and default name as a literal NULL.
+          selectedValues.add(
+              typed == null ? new PivotRelation.Value(new NullLiteral(), value.alias()) : value);
+        }
+        valueSets.add(selectedValues);
+        onIndex++;
+      }
+      boolean emptyDimension = valueSets.stream().anyMatch(List::isEmpty);
+      if (emptyDimension && grouping.isEmpty()) {
+        throw new SemanticException(
+            DataNodeQueryMessages
+                .EXCEPTION_DYNAMIC_PIVOT_PRODUCED_NO_COLUMNS_AND_NO_ROW_DIMENSION_COLUMNS_ARE_AVAILABLE_25DD42E0);
+      }
+      PivotLimitValidator.validate(
+          grouping.size(),
+          aggregates.size(),
+          valueSets.stream().map(List::size).collect(Collectors.toList()),
+          CommonDescriptor.getInstance().getConfig().getPivotLimit());
+      List<Field> fields = new ArrayList<>();
+      Set<String> usedNames = new HashSet<>();
+      for (int index : grouping) {
+        Field field = inputType.getFieldByIndex(index);
+        fields.add(
+            Field.newUnqualified(field.getName(), field.getType(), field.getColumnCategory()));
+        field.getName().ifPresent(name -> usedNames.add(name.toLowerCase(Locale.ENGLISH)));
+      }
+      List<PivotBinding.Output> outputs = new ArrayList<>();
+      if (!emptyDimension) {
+        buildPivotOutputs(
+            node,
+            inputScope,
+            valueSets,
+            0,
+            new ArrayList<>(),
+            aggregates,
+            finalExpressions,
+            usedNames,
+            fields,
+            outputs);
+      }
+      analysis.setPivotBinding(
+          node, new PivotBinding(grouping, onExpressions, aggregates, finalExpressions, outputs));
+      return createAndAssignScope(node, scope, fields);
+    }
+
+    private boolean hasPivotValueReference(Node node) {
+      if (node instanceof Cast cast) {
+        // The target type may contain identifiers that are not column references.
+        return hasPivotValueReference(cast.getExpression());
+      }
+      return node instanceof Identifier
+          || node instanceof DereferenceExpression
+          || node instanceof SubqueryExpression
+          || node instanceof Parameter
+          || node.getChildren().stream().anyMatch(this::hasPivotValueReference);
+    }
+
+    private List<Integer> pivotProjection(
+        PivotRelation node, RelationType inputType, Set<Integer> consumed, List<Integer> grouping) {
+      if (node.getGroupBy().isPresent() && node.getInput() instanceof Table) {
+        Set<Integer> required = new LinkedHashSet<>(grouping);
+        required.addAll(consumed);
+        return required.stream().sorted().toList();
+      }
+      return inputType.getVisibleFields().stream().map(inputType::indexOf).toList();
+    }
+
+    private void validateDynamicPivotInput(
+        PivotInputStore input, RelationType inputType, List<Integer> projection) {
+      if (!input.getProjectedFields().equals(projection)
+          || projection.size() != input.getInputColumnCount()) {
+        throw new SemanticException(
+            DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
+      }
+      for (int i = 0; i < projection.size(); i++) {
+        Field field = inputType.getFieldByIndex(projection.get(i));
+        int physical = input.getData().getColumnIndex2TsBlockColumnIndexList().get(i);
+        if ((field.getName().isPresent()
+                && !field.getName().get().equalsIgnoreCase(input.getInputColumnNames().get(i)))
+            || !field
+                .getType()
+                .equals(input.getData().getTableSchema().getColumns().get(physical).getType())) {
+          throw new SemanticException(
+              DataNodeQueryMessages.EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0);
+        }
+      }
+    }
+
+    private Set<Integer> pivotReferencedFields(Node node) {
+      Set<Integer> result = new HashSet<>();
+      preOrder(node)
+          .filter(Expression.class::isInstance)
+          .map(Expression.class::cast)
+          .map(ref -> analysis.getColumnReferenceFields().get(NodeRef.of(ref)))
+          .filter(java.util.Objects::nonNull)
+          .filter(ResolvedField::isLocal)
+          .forEach(ref -> result.add(ref.getRelationFieldIndex()));
+      return result;
+    }
+
+    private Set<Integer> pivotOutsideAggregateFields(Node node, FunctionCall aggregate) {
+      if (node == aggregate) {
+        return java.util.Collections.emptySet();
+      }
+      Set<Integer> result = new HashSet<>();
+      if (node instanceof Expression) {
+        ResolvedField ref = analysis.getColumnReferenceFields().get(NodeRef.of((Expression) node));
+        if (ref != null && ref.isLocal()) {
+          result.add(ref.getRelationFieldIndex());
+        }
+      }
+      for (Node child : node.getChildren()) {
+        result.addAll(pivotOutsideAggregateFields(child, aggregate));
+      }
+      return result;
+    }
+
+    private void buildPivotOutputs(
+        PivotRelation node,
+        Scope inputScope,
+        List<List<PivotRelation.Value>> valueSets,
+        int depth,
+        List<PivotRelation.Value> values,
+        List<FunctionCall> aggregates,
+        List<Expression> finalExpressions,
+        Set<String> usedNames,
+        List<Field> fields,
+        List<PivotBinding.Output> outputs) {
+      if (depth != valueSets.size()) {
+        for (PivotRelation.Value value : valueSets.get(depth)) {
+          values.add(value);
+          buildPivotOutputs(
+              node,
+              inputScope,
+              valueSets,
+              depth + 1,
+              values,
+              aggregates,
+              finalExpressions,
+              usedNames,
+              fields,
+              outputs);
+          values.remove(values.size() - 1);
+        }
+        return;
+      }
+      List<Expression> terms = new ArrayList<>();
+      List<String> names = new ArrayList<>();
+      for (int i = 0; i < values.size(); i++) {
+        PivotRelation.Value value = values.get(i);
+        Expression constant = value.expression();
+        PivotRelation.OnItem item = node.getOnItems().get(i);
+        Expression on = item.expression();
+        Type type = analysis.getType(on);
+        if (constant instanceof NullLiteral) {
+          terms.add(new IsNullPredicate(on));
+        } else if (item.values().isEmpty()
+            && constant instanceof DoubleLiteral number
+            && number.getValue() == 0.0) {
+          // Numeric column comparisons distinguish the signs of zero. Discovery uses a single key.
+          terms.add(
+              new LogicalExpression(
+                  LogicalExpression.Operator.OR,
+                  List.of(
+                      new ComparisonExpression(
+                          ComparisonExpression.Operator.EQUAL,
+                          on,
+                          new Cast(number, toSqlType(type))),
+                      new ComparisonExpression(
+                          ComparisonExpression.Operator.EQUAL,
+                          on,
+                          new Cast(new DoubleLiteral(-0.0d), toSqlType(type))))));
+        } else if (item.values().isEmpty()
+            && constant instanceof StringLiteral
+            && (getTSDataType(type) == TSDataType.FLOAT
+                || getTSDataType(type) == TSDataType.DOUBLE)) {
+          // Non-finite values use their canonical spelling. In particular NaN never equals itself.
+          terms.add(
+              new ComparisonExpression(
+                  ComparisonExpression.Operator.EQUAL,
+                  new Cast(on, toSqlType(StringType.STRING)),
+                  constant));
+        } else {
+          terms.add(
+              new ComparisonExpression(
+                  ComparisonExpression.Operator.EQUAL, on, new Cast(constant, toSqlType(type))));
+        }
+        names.add(
+            value.alias().map(Identifier::getValue).orElseGet(() -> pivotValueName(constant)));
+      }
+      Expression mask =
+          terms.size() == 1
+              ? terms.get(0)
+              : new LogicalExpression(LogicalExpression.Operator.AND, terms);
+      analyzeExpression(mask, inputScope, CorrelationSupport.DISALLOWED);
+      String prefix = String.join("_", names);
+      for (int i = 0; i < aggregates.size(); i++) {
+        PivotRelation.UsingItem using = node.getUsingItems().get(i);
+        String base = prefix;
+        if (aggregates.size() != 1 || using.alias().isPresent()) {
+          base +=
+              "_"
+                  + using
+                      .alias()
+                      .map(Identifier::getValue)
+                      .orElseGet(
+                          () ->
+                              org.apache.iotdb.commons.queryengine.plan.relational.sql.util
+                                  .ExpressionFormatter.formatExpression(using.expression())
+                                  .toLowerCase(Locale.ENGLISH));
+        }
+        String unique = base;
+        for (int suffix = 1; !usedNames.add(unique.toLowerCase(Locale.ENGLISH)); suffix++) {
+          unique = base + "_" + suffix;
+        }
+        fields.add(
+            Field.newUnqualified(
+                unique, analysis.getType(finalExpressions.get(i)), TsTableColumnCategory.FIELD));
+        outputs.add(new PivotBinding.Output(mask, i));
+      }
+    }
+
+    private String pivotValueName(Expression expression) {
+      if (expression instanceof NullLiteral) {
+        return "NULL";
+      }
+      if (expression instanceof StringLiteral) {
+        String value = ((StringLiteral) expression).getValue();
+        return value.isEmpty() ? "empty_string" : value;
+      }
+      return org.apache.iotdb.commons.queryengine.plan.relational.sql.util.ExpressionFormatter
+          .formatExpression(expression);
+    }
+
+    @Override
+    public Scope visitUnpivotRelation(UnpivotRelation node, Optional<Scope> scope) {
+      Scope inputScope = process(node.getInput(), scope);
+      RelationType inputType = inputScope.getRelationType();
+      if (node.isSimplified() && node.isIncludeNulls()) {
+        throw new SemanticException(
+            DataNodeQueryMessages
+                .EXCEPTION_INCLUDE_NULLS_IS_ONLY_SUPPORTED_IN_SQL_STYLE_UNPIVOT_055D9EEA);
+      }
+      if (node.getItems().stream().anyMatch(item -> item.excluded().isPresent())
+          && node.getValueColumns().size() != 1) {
+        throw new SemanticException(
+            DataNodeQueryMessages
+                .EXCEPTION_COLUMNS_EXPRESSIONS_CANNOT_BE_USED_TO_INFER_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_D780C590);
+      }
+      List<UnpivotRelation.Item> items = new ArrayList<>();
+      // COLUMNS(*) items keep their input field index: duplicate names introduced by a join
+      // cannot be resolved back to a single field by name.
+      Map<NodeRef<Expression>, Integer> expandedFieldIndexes = new HashMap<>();
+      for (UnpivotRelation.Item item : node.getItems()) {
+        if (!item.excluded().isPresent()) {
+          items.add(item);
+          continue;
+        }
+        Set<Integer> excluded = new HashSet<>();
+        for (Identifier identifier : item.excluded().get()) {
+          excluded.add(resolveUnpivotColumn(inputType, identifier));
+        }
+        int countBeforeSelector = items.size();
+        for (Field field : inputType.getVisibleFields()) {
+          int index = inputType.indexOf(field);
+          if (!excluded.contains(index)) {
+            Expression source = new Identifier(field.getName().orElse("_col" + index));
+            expandedFieldIndexes.put(NodeRef.of(source), index);
+            items.add(
+                new UnpivotRelation.Item(
+                    ImmutableList.of(source), Optional.empty(), Optional.empty()));
+          }
+        }
+        if (items.size() == countBeforeSelector) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_COLUMNS_EXPRESSION_IN_UNPIVOT_DID_NOT_SELECT_ANY_SOURCE_COLUMNS_933A605D);
+        }
+      }
+      List<List<Expression>> sources = new ArrayList<>();
+      List<List<Integer>> sourceFieldIndexes = new ArrayList<>();
+      List<String> names = new ArrayList<>();
+      List<Type> valueTypes = new ArrayList<>();
+      Set<Integer> consumed = new HashSet<>();
+      for (UnpivotRelation.Item item : items) {
+        List<Expression> expressions = item.expressions();
+        if (!sources.isEmpty() && expressions.size() != sources.get(0).size()) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_ALL_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_MUST_CONTAIN_THE_SAME_NUMBER_OF_COLUMNS_3B42B00F);
+        }
+        if (expressions.size() != node.getValueColumns().size()) {
+          throw new SemanticException(
+              DataNodeQueryMessages
+                  .EXCEPTION_THE_NUMBER_OF_SOURCE_COLUMNS_IN_EACH_UNPIVOT_GROUP_MUST_MATCH_THE_NUMBER_OF_VALUE_COLUMNS_B6681F40);
+        }
+        List<String> sourceNames = new ArrayList<>();
+        List<Integer> groupFieldIndexes = new ArrayList<>();
+        for (int i = 0; i < expressions.size(); i++) {
+          Expression expression = expressions.get(i);
+          Integer expandedFieldIndex = expandedFieldIndexes.get(NodeRef.of(expression));
+          Type type;
+          int fieldIndex;
+          if (expandedFieldIndex != null) {
+            fieldIndex = expandedFieldIndex;
+            type = inputType.getFieldByIndex(fieldIndex).getType();
+          } else {
+            if (expressions.size() > 1
+                && !(expression instanceof Identifier)
+                && !(expression instanceof DereferenceExpression)) {
+              throw new SemanticException(
+                  DataNodeQueryMessages
+                      .EXCEPTION_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_DO_NOT_SUPPORT_EXPRESSIONS_OR_CASTS_2234733C);
+            }
+            if (!extractAggregateFunctions(ImmutableList.of(expression)).isEmpty()
+                || !extractWindowFunctions(ImmutableList.of(expression)).isEmpty()
+                || preOrder(expression).anyMatch(SubqueryExpression.class::isInstance)) {
+              throw new SemanticException(
+                  DataNodeQueryMessages
+                      .EXCEPTION_UNPIVOT_SOURCE_EXPRESSIONS_CANNOT_CONTAIN_AGGREGATE_WINDOW_OR_SUBQUERY_EXPRESSIONS_D0BF754B);
+            }
+            if (expression instanceof Identifier) {
+              List<Field> candidates =
+                  inputType.resolveFields(QualifiedName.of(((Identifier) expression).getValue()));
+              if (candidates.size() > 1) {
+                throw new SemanticException(
+                    String.format(
+                        DataNodeQueryMessages
+                            .EXCEPTION_UNPIVOT_SOURCE_COLUMN_IS_AMBIGUOUS_ARG_8533957A,
+                        ((Identifier) expression).getValue()));
+              }
+            }
+            type =
+                analyzeExpression(expression, inputScope, CorrelationSupport.DISALLOWED)
+                    .getType(expression);
+            Set<Integer> references = new HashSet<>();
+            preOrder(expression)
+                .filter(Expression.class::isInstance)
+                .map(Expression.class::cast)
+                .map(ref -> analysis.getColumnReferenceFields().get(NodeRef.of(ref)))
+                .filter(java.util.Objects::nonNull)
+                .forEach(
+                    ref -> {
+                      if (ref.isLocal()) {
+                        references.add(ref.getRelationFieldIndex());
+                      }
+                    });
+            if (references.size() != 1) {
+              throw new SemanticException(
+                  DataNodeQueryMessages
+                      .EXCEPTION_EACH_SOURCE_EXPRESSION_IN_A_SINGLE_VALUE_UNPIVOT_MUST_REFERENCE_EXACTLY_ONE_INPUT_COLUMN_8A926C8E);
+            }
+            fieldIndex = references.iterator().next();
+          }
+          groupFieldIndexes.add(expandedFieldIndex == null ? -1 : expandedFieldIndex);
+          consumed.add(fieldIndex);
+          sourceNames.add(
+              inputType.getFieldByIndex(fieldIndex).getName().orElse("_col" + fieldIndex));
+          if (valueTypes.size() <= i) {
+            valueTypes.add(type);
+          } else {
+            valueTypes.set(
+                i,
+                UnpivotTypeUnifier.getCommonType(valueTypes.get(i), type)
+                    .orElseThrow(
+                        () ->
+                            new SemanticException(
+                                DataNodeQueryMessages
+                                    .EXCEPTION_UNPIVOT_SOURCE_TYPES_ARE_NOT_COMPATIBLE_C171107C)));
+          }
+        }
+        sources.add(expressions);
+        sourceFieldIndexes.add(groupFieldIndexes);
+        names.add(item.alias().map(Identifier::getValue).orElse(String.join("_", sourceNames)));
+      }
+      List<Integer> retained = new ArrayList<>();
+      List<Field> output = new ArrayList<>();
+      for (Field field : inputType.getVisibleFields()) {
+        int index = inputType.indexOf(field);
+        if (!consumed.contains(index)) {
+          retained.add(index);
+          output.add(
+              Field.newUnqualified(
+                  Optional.of(field.getName().orElse("_col" + index)),
+                  field.getType(),
+                  field.getColumnCategory(),
+                  field.getOriginTable(),
+                  field.getOriginColumnName(),
+                  field.isAliased()));
+        }
+      }
+      output.add(
+          Field.newUnqualified(
+              node.getNameColumn().getValue(), StringType.STRING, TsTableColumnCategory.FIELD));
+      for (int i = 0; i < valueTypes.size(); i++) {
+        output.add(
+            Field.newUnqualified(
+                node.getValueColumns().get(i).getValue(),
+                valueTypes.get(i),
+                TsTableColumnCategory.FIELD));
+      }
+      Set<String> outputNames = new HashSet<>();
+      for (Field field : output) {
+        String name = field.getName().orElseThrow();
+        if (!outputNames.add(name.toLowerCase(Locale.ENGLISH))) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_DUPLICATE_COLUMN_NAME_IN_UNPIVOT_OUTPUT_ARG_75EC57F1,
+                  name));
+        }
+      }
+      analysis.setUnpivotBinding(
+          node, new UnpivotBinding(retained, sources, sourceFieldIndexes, names, valueTypes));
+      return createAndAssignScope(node, scope, output);
+    }
+
+    private int resolveUnpivotColumn(RelationType inputType, Identifier identifier) {
+      List<Field> fields = inputType.resolveFields(QualifiedName.of(identifier.getValue()));
+      if (fields.isEmpty()) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages.EXCEPTION_UNPIVOT_SOURCE_COLUMN_DOES_NOT_EXIST_ARG_F62BA0EC,
+                identifier.getValue()));
+      }
+      if (fields.size() > 1) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages.EXCEPTION_UNPIVOT_SOURCE_COLUMN_IS_AMBIGUOUS_ARG_8533957A,
+                identifier.getValue()));
+      }
+      return inputType.indexOf(fields.get(0));
+    }
+
+    @Override
     public Scope visitAliasedRelation(AliasedRelation relation, Optional<Scope> scope) {
       analysis.setRelationName(relation, QualifiedName.of(ImmutableList.of(relation.getAlias())));
       analysis.addAliased(relation.getRelation());
@@ -5050,6 +5726,80 @@ public class StatementAnalyzer {
       }
 
       return resolveSelectAlias((Identifier) expression, selectAliases);
+    }
+
+    private void analyzeQueryTimeZone(Query query) {
+      Optional<ZoneId> ownTimeZone = query.getTz().map(Tz::getZoneId);
+      List<ZoneId> inheritedTimeZones = new ArrayList<>();
+      if (ownTimeZone.isEmpty()) {
+        collectTimeZones(query.getQueryBody(), inheritedTimeZones);
+      }
+      analysis.setTz(query, resolveTimeZone(ownTimeZone, inheritedTimeZones));
+    }
+
+    private void analyzeQuerySpecificationTimeZone(QuerySpecification querySpecification) {
+      Optional<ZoneId> ownTimeZone = querySpecification.getTz().map(Tz::getZoneId);
+      List<ZoneId> inheritedTimeZones = new ArrayList<>();
+      if (ownTimeZone.isEmpty()) {
+        querySpecification
+            .getFrom()
+            .ifPresent(from -> collectRelationTimeZones(from, inheritedTimeZones));
+      }
+      analysis.setTz(querySpecification, resolveTimeZone(ownTimeZone, inheritedTimeZones));
+    }
+
+    private void collectTimeZones(QueryBody queryBody, List<ZoneId> timeZones) {
+      if (queryBody instanceof QuerySpecification) {
+        // The effective time zone of a query specification already includes the ones inherited
+        // from its FROM clause.
+        analysis.getTz(queryBody).ifPresent(timeZones::add);
+      } else if (queryBody instanceof TableSubquery) {
+        analysis.getTz(((TableSubquery) queryBody).getQuery()).ifPresent(timeZones::add);
+      } else if (queryBody instanceof SetOperation) {
+        for (Relation relation : ((SetOperation) queryBody).getRelations()) {
+          if (relation instanceof QueryBody) {
+            collectTimeZones((QueryBody) relation, timeZones);
+          }
+        }
+      }
+    }
+
+    private void collectRelationTimeZones(Relation relation, List<ZoneId> timeZones) {
+      if (relation instanceof AliasedRelation) {
+        collectRelationTimeZones(((AliasedRelation) relation).getRelation(), timeZones);
+      } else if (relation instanceof Join) {
+        collectRelationTimeZones(((Join) relation).getLeft(), timeZones);
+        collectRelationTimeZones(((Join) relation).getRight(), timeZones);
+      } else if (relation instanceof PatternRecognitionRelation) {
+        // MATCH_RECOGNIZE has no time zone of its own; its rows come from the input relation.
+        collectRelationTimeZones(((PatternRecognitionRelation) relation).getInput(), timeZones);
+      } else if (relation instanceof TableFunctionInvocation) {
+        // the invocation has no time zone of its own; its rows come from the table arguments
+        for (TableFunctionArgument argument : ((TableFunctionInvocation) relation).getArguments()) {
+          if (argument.getValue() instanceof TableFunctionTableArgument) {
+            collectRelationTimeZones(
+                ((TableFunctionTableArgument) argument.getValue()).getTable(), timeZones);
+          }
+        }
+      } else if (relation instanceof TableSubquery) {
+        analysis.getTz(((TableSubquery) relation).getQuery()).ifPresent(timeZones::add);
+      }
+    }
+
+    private Optional<ZoneId> resolveTimeZone(
+        Optional<ZoneId> ownTimeZone, List<ZoneId> inheritedTimeZones) {
+      if (ownTimeZone.isPresent() || inheritedTimeZones.isEmpty()) {
+        return ownTimeZone;
+      }
+      Set<ZoneId> distinctTimeZones = new LinkedHashSet<>(inheritedTimeZones);
+      if (distinctTimeZones.size() > 1) {
+        throw new SemanticException(
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902,
+                distinctTimeZones.stream().map(ZoneId::getId).collect(Collectors.joining(", "))));
+      }
+      return Optional.of(distinctTimeZones.iterator().next());
     }
 
     private void analyzeOffset(Offset node, Scope scope) {
@@ -5770,6 +6520,27 @@ public class StatementAnalyzer {
     }
 
     @Override
+    public Scope visitShowCreatePipePlugin(ShowCreatePipePlugin node, Optional<Scope> context) {
+      return createAndAssignScope(node, context);
+    }
+
+    @Override
+    public Scope visitShowCreateFunction(ShowCreateFunction node, Optional<Scope> context) {
+      return createAndAssignScope(node, context);
+    }
+
+    @Override
+    public Scope visitShowCreateTrigger(ShowCreateTrigger node, Optional<Scope> context) {
+      return createAndAssignScope(node, context);
+    }
+
+    @Override
+    public Scope visitShowCreateContinuousQuery(
+        ShowCreateContinuousQuery node, Optional<Scope> context) {
+      return createAndAssignScope(node, context);
+    }
+
+    @Override
     public Scope visitCreatePipePlugin(CreatePipePlugin node, Optional<Scope> context) {
       return createAndAssignScope(node, context);
     }
@@ -6115,7 +6886,9 @@ public class StatementAnalyzer {
           || TableBuiltinTableFunction.LOWPASS.getFunctionName().equalsIgnoreCase(functionName)
           || TableBuiltinTableFunction.HIGHPASS.getFunctionName().equalsIgnoreCase(functionName)
           || TableBuiltinTableFunction.XCORR.getFunctionName().equalsIgnoreCase(functionName)
-          || TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(functionName);
+          || TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(functionName)
+          || TableBuiltinTableFunction.SAMPLE.getFunctionName().equalsIgnoreCase(functionName)
+          || TableBuiltinTableFunction.DERIVATIVE.getFunctionName().equalsIgnoreCase(functionName);
     }
 
     private void tryAppendFFTInternalArguments(
@@ -6142,35 +6915,10 @@ public class StatementAnalyzer {
         throw new SemanticException(QueryMessages.FFT_N_MUST_BE_POSITIVE_INTEGER);
       }
 
-      validateFFTOrderBySortOrder(arguments, parameterSpecifications);
       passedArguments.put(
           FFTTableFunction.SAMPLE_INTERVAL_SPECIFIED_PARAMETER_NAME,
           new ScalarArgument(
               org.apache.iotdb.udf.api.type.Type.BOOLEAN, sampleIntervalArgument.isPresent()));
-    }
-
-    private void validateFFTOrderBySortOrder(
-        List<TableFunctionArgument> arguments,
-        List<ParameterSpecification> parameterSpecifications) {
-      Optional<TableFunctionArgument> dataArgument =
-          findOptionalTableFunctionArgument(
-              arguments, parameterSpecifications, FFTTableFunction.DATA_PARAMETER_NAME);
-      if (!dataArgument.isPresent()
-          || !(dataArgument.get().getValue() instanceof TableFunctionTableArgument)) {
-        return;
-      }
-
-      Optional<OrderBy> orderBy =
-          ((TableFunctionTableArgument) dataArgument.get().getValue()).getOrderBy();
-      if (!orderBy.isPresent()) {
-        return;
-      }
-
-      for (SortItem sortItem : orderBy.get().getSortItems()) {
-        if (sortItem.getOrdering() != SortItem.Ordering.ASCENDING) {
-          throw new SemanticException(QueryMessages.FFT_ORDER_BY_MUST_SORT_ASCENDING);
-        }
-      }
     }
 
     private void tryAppendM4ModeArgument(
@@ -6217,36 +6965,9 @@ public class StatementAnalyzer {
             QueryMessages
                 .EXCEPTION_THE_ORIGIN_ARGUMENT_IS_ONLY_SUPPORTED_IN_TIME_WINDOW_MODE_B3F358B9);
       }
-      validateM4OrderBySortOrder(arguments, parameterSpecifications);
       passedArguments.put(
           M4TableFunction.WINDOW_MODE_PARAMETER_NAME,
           new ScalarArgument(org.apache.iotdb.udf.api.type.Type.BOOLEAN, isTimeWindow));
-    }
-
-    private void validateM4OrderBySortOrder(
-        List<TableFunctionArgument> arguments,
-        List<ParameterSpecification> parameterSpecifications) {
-      Optional<TableFunctionArgument> dataArgument =
-          findOptionalTableFunctionArgument(
-              arguments, parameterSpecifications, M4TableFunction.DATA_PARAMETER_NAME);
-      if (!dataArgument.isPresent()
-          || !(dataArgument.get().getValue() instanceof TableFunctionTableArgument)) {
-        return;
-      }
-
-      Optional<OrderBy> orderBy =
-          ((TableFunctionTableArgument) dataArgument.get().getValue()).getOrderBy();
-      if (!orderBy.isPresent()) {
-        return;
-      }
-
-      for (SortItem sortItem : orderBy.get().getSortItems()) {
-        if (sortItem.getOrdering() != SortItem.Ordering.ASCENDING) {
-          throw new SemanticException(
-              QueryMessages
-                  .EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_DATA_ARGUMENT_MUST_SORT_THE_TIME_COLUMN_IN_ASCENDING_ORDER_C3FD0F6A);
-        }
-      }
     }
 
     private boolean containsTableFunctionArgument(
@@ -6513,6 +7234,14 @@ public class StatementAnalyzer {
                 .collect(toImmutableList());
       }
 
+      Optional<OrderByRequirement> orderByRequirement =
+          argumentSpecification.getOrderByRequirement();
+      if (orderByRequirement.isPresent() && tableArgument.getOrderBy().isEmpty()) {
+        throw new SemanticException(
+            CommonMessages
+                .EXCEPTION_TABLE_ARGUMENT_WITH_SET_SEMANTICS_REQUIRES_AN_ORDER_BY_CLAUSE_10C986D9);
+      }
+
       // analyze ORDER BY
       if (tableArgument.getOrderBy().isPresent()) {
         if (argumentSpecification.isRowSemantics()) {
@@ -6524,6 +7253,10 @@ public class StatementAnalyzer {
         }
         OrderBy orderByExpression = tableArgument.getOrderBy().get();
         analysisBuilder.withOrderBy(orderByExpression);
+        orderByRequirement.ifPresent(
+            order ->
+                validateOrderByDirection(
+                    order, orderByExpression, argumentSpecification.getName()));
         orderByExpression.getSortItems().stream()
             .map(SortItem::getSortKey)
             .forEach(
@@ -6569,6 +7302,30 @@ public class StatementAnalyzer {
           Optional.of(analysisBuilder.build()));
     }
 
+    private static void validateOrderByDirection(
+        OrderByRequirement orderByRequirement, OrderBy orderBy, String argumentName) {
+      if (orderByRequirement == OrderByRequirement.ORDERED) {
+        // any direction is accepted, only the presence of the clause matters
+        return;
+      }
+      final SortItem.Ordering requiredOrdering =
+          orderByRequirement == OrderByRequirement.ASCENDING
+              ? SortItem.Ordering.ASCENDING
+              : SortItem.Ordering.DESCENDING;
+      for (SortItem sortItem : orderBy.getSortItems()) {
+        if (sortItem.getOrdering() != requiredOrdering) {
+          throw new SemanticException(
+              String.format(
+                  requiredOrdering == SortItem.Ordering.ASCENDING
+                      ? DataNodeQueryMessages
+                          .EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_ARGUMENT_S_MUST_BE_IN_ASCENDING_ORDER_5E26E74A
+                      : DataNodeQueryMessages
+                          .EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_ARGUMENT_S_MUST_BE_IN_DESCENDING_ORDER_C2B688D7,
+                  argumentName));
+        }
+      }
+    }
+
     private ArgumentAnalysis analyzeScalarArgument(
         Expression expression, ScalarParameterSpecification argumentSpecification) {
       if (expression instanceof TimeDurationLiteral) {
@@ -6594,7 +7351,15 @@ public class StatementAnalyzer {
           constantValue = ((Binary) constantValue).getStringValue(TSFileConfig.STRING_CHARSET);
         } else if (argumentSpecification.getType().equals(org.apache.iotdb.udf.api.type.Type.INT32)
             && constantValue instanceof Long) {
-          constantValue = ((Long) constantValue).intValue();
+          try {
+            constantValue = toIntExact((Long) constantValue);
+          } catch (ArithmeticException e) {
+            throw new SemanticException(
+                String.format(
+                    DataNodeQueryMessages
+                        .INVALID_SCALAR_ARGUMENT_S_VALUE_OUT_OF_RANGE_FOR_INT32_A865664C,
+                    argumentSpecification.getName()));
+          }
         } else {
           throw new SemanticException(
               String.format(

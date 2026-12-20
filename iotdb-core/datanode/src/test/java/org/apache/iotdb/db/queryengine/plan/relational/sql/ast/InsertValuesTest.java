@@ -37,8 +37,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.enums.TSDataType;
 import org.junit.After;
 import org.junit.Before;
@@ -48,7 +48,6 @@ import java.time.ZoneId;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -76,32 +75,25 @@ public class InsertValuesTest {
   }
 
   @Test
-  public void testPreparedExecutionsMaterializeIndependentRows() {
+  public void testMaterializeIsIdempotentAndTracksMemory() {
     for (String columns : new String[] {" (time, device_id, value)", ""}) {
-      InsertValues original = parse(columns + " VALUES (1 + 1, 'd1', 2 + 3)");
-      long originalSize = original.ramBytesUsed();
-      InsertRowStatement previousRow = null;
-      for (int i = 0; i < 2; i++) {
-        InsertValues execution = original.copyForPreparedExecution();
-        assertNotSame(original, execution);
-        assertEquals(DATABASE, execution.getDatabase());
-        assertTrue(execution.getInnerTreeStatement().getInsertRowStatementList().isEmpty());
-        execution.materialize(plannerContext, session);
-        InsertRowsStatement statement = execution.getInnerTreeStatement();
-        InsertRowStatement row = statement.getInsertRowStatementList().get(0);
-        assertNotSame(previousRow, row);
-        assertEquals(DATABASE, row.getDatabaseName().get());
-        assertEquals(2, row.getTime());
-        assertArrayEquals(new String[] {"device_id", "value"}, row.getMeasurements());
-        assertEquals(5, ((Number) row.getValues()[1]).intValue());
-        execution.materialize(plannerContext, session);
-        assertSame(statement, execution.getInnerTreeStatement());
-        row.getMeasurements()[0] = "changed";
-        row.getValues()[1] = -1;
-        previousRow = row;
-      }
-      assertTrue(original.getInnerTreeStatement().getInsertRowStatementList().isEmpty());
-      assertEquals(originalSize, original.ramBytesUsed());
+      InsertValues insert = parse(columns + " VALUES (1 + 1, 'd1', 2 + 3)");
+      long beforeMaterializeSize = insert.ramBytesUsed();
+      assertTrue(beforeMaterializeSize > 0);
+      assertEquals(DATABASE, insert.getDatabase());
+      assertTrue(insert.getInnerTreeStatement().getInsertRowStatementList().isEmpty());
+
+      insert.materialize(plannerContext, session);
+      InsertRowsStatement statement = insert.getInnerTreeStatement();
+      InsertRowStatement row = statement.getInsertRowStatementList().get(0);
+      assertEquals(DATABASE, row.getDatabaseName().get());
+      assertEquals(2, row.getTime());
+      assertArrayEquals(new String[] {"device_id", "value"}, row.getMeasurements());
+      assertEquals(5, ((Number) row.getValues()[1]).intValue());
+      assertTrue(insert.ramBytesUsed() > beforeMaterializeSize);
+
+      insert.materialize(plannerContext, session);
+      assertSame(statement, insert.getInnerTreeStatement());
     }
   }
 

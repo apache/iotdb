@@ -20,10 +20,13 @@
 package org.apache.iotdb.confignode.manager;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.conf.TrimProperties;
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.schema.table.TableNodeStatus;
+import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
@@ -47,7 +50,9 @@ import org.apache.iotdb.confignode.procedure.store.ConfigProcedureStore;
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterOrDropTableReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
+import org.apache.iotdb.confignode.rpc.thrift.TDeleteTimeSeriesProcedureInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TDropTableProcedureInfo;
+import org.apache.iotdb.db.exception.metadata.PathNotExistException;
 import org.apache.iotdb.mpp.rpc.thrift.TDropTableModProgress;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -86,6 +91,10 @@ public class AsyncTimeSeriesDeletionTest {
   private ConcurrentHashMap<Long, Procedure<ConfigNodeProcedureEnv>> running;
   private List<Procedure<ConfigNodeProcedureEnv>> completed;
   private ClusterSchemaManager schemaManager;
+  private int deletionTargetPrecheckCount;
+  private boolean failDeletionTargetPrecheck;
+  private boolean addDuplicateDuringDeletionTargetPrecheck;
+  private boolean addOverlapDuringDeletionTargetPrecheck;
 
   @Before
   public void setUp() throws Exception {
@@ -116,8 +125,38 @@ public class AsyncTimeSeriesDeletionTest {
     manager =
         new ProcedureManager(configManager, mock(ProcedureInfo.class)) {
           @Override
+          protected void precheckTimeSeriesDeletionTarget(
+              PathPatternTree patternTree, boolean mayDeleteAudit) throws MetadataException {
+            deletionTargetPrecheckCount++;
+            if (addDuplicateDuringDeletionTargetPrecheck) {
+              final DeleteTimeSeriesProcedure duplicate =
+                  new DeleteTimeSeriesProcedure("concurrent", patternTree, false, false);
+              duplicate.setProcId(1L);
+              duplicate.setProcRunnable();
+              running.put(duplicate.getProcId(), duplicate);
+            }
+            if (addOverlapDuringDeletionTargetPrecheck) {
+              final DeleteTimeSeriesProcedure overlapping =
+                  new DeleteTimeSeriesProcedure("overlapping", patternTree, false, false);
+              overlapping.setProcId(2L);
+              overlapping.setProcRunnable();
+              running.put(overlapping.getProcId(), overlapping);
+            }
+            if (failDeletionTargetPrecheck) {
+              throw new PathNotExistException(
+                  Collections.singletonList("root.async.d.missing"), false);
+            }
+          }
+
+          @Override
           protected TSStatus waitingProcedureFinished(Procedure<?> procedure, long timeout) {
             throw new AssertionError("SQL submission must not wait for deletion");
+          }
+
+          @Override
+          TSStatus waitForSchemaDeletionIfEnabled(
+              Procedure<?> procedure, TSStatus asynchronousStatus) {
+            return asynchronousStatus;
           }
         };
     manager.setExecutor(executor);
@@ -138,6 +177,14 @@ public class AsyncTimeSeriesDeletionTest {
         .setTableName("t")
         .setQueryId(queryId)
         .setUpdateInfo(ByteBuffer.wrap(bytes.toByteArray()));
+  }
+
+  private TAlterOrDropTableReq dropTableRequest(String queryId, boolean isView) {
+    return new TAlterOrDropTableReq()
+        .setDatabase("test")
+        .setTableName("t")
+        .setQueryId(queryId)
+        .setIsView(isView);
   }
 
   @Test
@@ -304,6 +351,75 @@ public class AsyncTimeSeriesDeletionTest {
   }
 
   @Test
+  public void testTableDeletionIsDurableAsynchronousAndIdempotent() throws Exception {
+    final TsTable table = new TsTable("t");
+    when(schemaManager.getTableAndStatusIfExists("test", "t"))
+        .thenReturn(Optional.of(new Pair<>(table, TableNodeStatus.USING)));
+
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        manager.dropTable(dropTableRequest("query", false)).getCode());
+    assertTrue(
+        manager.dropTable(dropTableRequest("query", false)).getMessage().contains("asynchronous"));
+    assertEquals(
+        TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode(),
+        manager.dropTable(dropTableRequest("another", false)).getCode());
+    verify(executor, times(1)).submitProcedureAndPersist(any());
+  }
+
+  @Test
+  public void testPreCreateTableDeletionIsRejectedBeforeSubmission() throws Exception {
+    final TsTable table = new TsTable("t");
+    when(schemaManager.getTableAndStatusIfExists("test", "t"))
+        .thenReturn(Optional.of(new Pair<>(table, TableNodeStatus.PRE_CREATE)));
+
+    assertEquals(
+        TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode(),
+        manager.dropTable(dropTableRequest("query", false)).getCode());
+    verify(executor, times(0)).submitProcedureAndPersist(any());
+  }
+
+  @Test
+  public void testViewDeletionTypeMismatchIsRejectedBeforeSubmission() throws Exception {
+    final TsTable table = new TsTable("t");
+    when(schemaManager.getTableAndStatusIfExists("test", "t"))
+        .thenReturn(Optional.of(new Pair<>(table, TableNodeStatus.USING)));
+
+    assertEquals(
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode(),
+        manager.dropTable(dropTableRequest("query", true)).getCode());
+    verify(executor, times(0)).submitProcedure(any());
+  }
+
+  @Test
+  public void testViewColumnDeletionTypeMismatchIsRejectedBeforeSubmission() throws Exception {
+    final TsTable table = new TsTable("t");
+    table.addColumnSchema(new FieldColumnSchema("s", TSDataType.INT32));
+    when(schemaManager.getTableAndStatusIfExists("test", "t"))
+        .thenReturn(Optional.of(new Pair<>(table, TableNodeStatus.USING)));
+
+    assertEquals(
+        TSStatusCode.SEMANTIC_ERROR.getStatusCode(),
+        manager.alterTableDropColumn(dropColumnRequest("query", "s").setIsView(true)).getCode());
+    verify(executor, times(0)).submitProcedure(any());
+  }
+
+  @Test
+  public void testMissingViewColumnIsRejectedBeforeSubmission() throws Exception {
+    final TsTable table = new TsTable("t");
+    table.addProp(TreeViewSchema.TREE_PATH_PATTERN, "root.async.**");
+    when(schemaManager.getTableAndStatusIfExists("test", "t"))
+        .thenReturn(Optional.of(new Pair<>(table, TableNodeStatus.USING)));
+
+    assertEquals(
+        TSStatusCode.COLUMN_NOT_EXISTS.getStatusCode(),
+        manager
+            .alterTableDropColumn(dropColumnRequest("query", "missing").setIsView(true))
+            .getCode());
+    verify(executor, times(0)).submitProcedure(any());
+  }
+
+  @Test
   public void testCompletionDuringSnapshotDoesNotLoseTaskOrResubmit() throws Exception {
     final PathPatternTree tree = pattern("root.async.d.s");
     manager.deleteTimeSeries("query", tree, false, false);
@@ -334,6 +450,60 @@ public class AsyncTimeSeriesDeletionTest {
     completed.add(running.remove(1L));
     assertEquals("SUCCESS", manager.getDeleteTimeSeriesProcedures().get(0).getState());
     assertEquals("SUCCESS", manager.getDeleteTimeSeriesProcedures().get(0).getProgress());
+  }
+
+  @Test
+  public void testSuccessfulDeletionReportsZeroRemainingWhenFinalProgressIsUnknown()
+      throws Exception {
+    final DeleteTimeSeriesProcedure procedure = mock(DeleteTimeSeriesProcedure.class);
+    when(procedure.getProcId()).thenReturn(1L);
+    when(procedure.getQueryId()).thenReturn("1");
+    when(procedure.getPatternTree()).thenReturn(new PathPatternTree());
+    when(procedure.isFinished()).thenReturn(true);
+    when(procedure.isSuccess()).thenReturn(true);
+    when(procedure.getState()).thenReturn(ProcedureState.SUCCESS);
+    when(procedure.getDeleteProgress()).thenReturn("SUCCESS");
+    when(executor.isCompleted(1L)).thenReturn(true);
+    completed.add(procedure);
+
+    final TDeleteTimeSeriesProcedureInfo info = manager.getDeleteTimeSeriesProcedures().get(0);
+
+    assertFalse(info.isSetWrittenModFileCount());
+    assertTrue(info.isSetRemainingModFileCount());
+    assertEquals(0, info.getRemainingModFileCount());
+  }
+
+  @Test
+  public void testSuccessfulTableAndColumnDropsReportZeroRemainingWhenProgressIsUnknown() {
+    final DropTableProcedure dropTable = mock(DropTableProcedure.class);
+    when(dropTable.getProcId()).thenReturn(1L);
+    when(dropTable.getDatabase()).thenReturn("test");
+    when(dropTable.getTableName()).thenReturn("t");
+    when(dropTable.isSuccess()).thenReturn(true);
+    when(dropTable.getState()).thenReturn(ProcedureState.SUCCESS);
+    when(dropTable.getDropProgress()).thenReturn("SUCCESS");
+    completed.add(dropTable);
+
+    final DropTableColumnProcedure dropColumn = mock(DropTableColumnProcedure.class);
+    when(dropColumn.getProcId()).thenReturn(2L);
+    when(dropColumn.getDatabase()).thenReturn("test");
+    when(dropColumn.getTableName()).thenReturn("t");
+    when(dropColumn.getColumnName()).thenReturn("reading");
+    when(dropColumn.isSuccess()).thenReturn(true);
+    when(dropColumn.getState()).thenReturn(ProcedureState.SUCCESS);
+    when(dropColumn.getDropProgress()).thenReturn("SUCCESS");
+    when(executor.isCompleted(2L)).thenReturn(true);
+    completed.add(dropColumn);
+
+    final TDropTableProcedureInfo tableInfo = manager.getDropTableProcedures().get(0);
+    final TDropTableProcedureInfo columnInfo = manager.getDropTableColumnProcedures().get(0);
+
+    assertFalse(tableInfo.isSetWrittenModFileCount());
+    assertTrue(tableInfo.isSetRemainingModFileCount());
+    assertEquals(0, tableInfo.getRemainingModFileCount());
+    assertFalse(columnInfo.isSetWrittenModFileCount());
+    assertTrue(columnInfo.isSetRemainingModFileCount());
+    assertEquals(0, columnInfo.getRemainingModFileCount());
   }
 
   @Test
@@ -407,7 +577,54 @@ public class AsyncTimeSeriesDeletionTest {
         TSStatusCode.SUCCESS_STATUS.getStatusCode(),
         manager.deleteTimeSeries("query", tree, false, false).getCode());
     verify(executor, times(1)).submitProcedureAndPersist(any());
+    assertEquals(1, deletionTargetPrecheckCount);
     assertEquals(1, manager.getDeleteTimeSeriesProcedures().size());
+  }
+
+  @Test
+  public void testDeletionTargetPrecheckFailureDoesNotEnqueue() throws Exception {
+    failDeletionTargetPrecheck = true;
+
+    assertEquals(
+        TSStatusCode.PATH_NOT_EXIST.getStatusCode(),
+        manager
+            .deleteTimeSeries("missing", pattern("root.async.d.missing"), false, false)
+            .getCode());
+
+    assertEquals(1, deletionTargetPrecheckCount);
+    assertTrue(running.isEmpty());
+    assertEquals(0, executor.getDeleteTimeSeriesScheduler().getWaitingTaskCount());
+    verify(executor, times(0)).submitProcedureAndPersist(any());
+  }
+
+  @Test
+  public void testConcurrentDuplicateWinsOverDeletionTargetPrecheckFailure() throws Exception {
+    failDeletionTargetPrecheck = true;
+    addDuplicateDuringDeletionTargetPrecheck = true;
+
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        manager
+            .deleteTimeSeries("concurrent", pattern("root.async.d.missing"), false, false)
+            .getCode());
+
+    assertEquals(1, deletionTargetPrecheckCount);
+    assertEquals(1, running.size());
+    verify(executor, times(0)).submitProcedureAndPersist(any());
+  }
+
+  @Test
+  public void testConcurrentOverlapWinsOverDeletionTargetPrecheckFailure() throws Exception {
+    failDeletionTargetPrecheck = true;
+    addOverlapDuringDeletionTargetPrecheck = true;
+
+    assertEquals(
+        TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode(),
+        manager.deleteTimeSeries("query", pattern("root.async.d.missing"), false, false).getCode());
+
+    assertEquals(1, deletionTargetPrecheckCount);
+    assertEquals(1, running.size());
+    verify(executor, times(0)).submitProcedureAndPersist(any());
   }
 
   @Test
@@ -438,6 +655,31 @@ public class AsyncTimeSeriesDeletionTest {
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           manager.deleteTimeSeries("first", pattern("root.async.d.s1"), false, false).getCode());
       verify(executor, times(1)).submitProcedureAndPersist(any());
+    } finally {
+      config.setTimeseriesDeletionQueueCapacity(capacity);
+    }
+  }
+
+  @Test
+  public void testHotReloadedQueueCapacityPreservesAlreadyQueuedTasks() throws Exception {
+    final ConfigNodeConfig config = ConfigNodeDescriptor.getInstance().getConf();
+    final int capacity = config.getTimeseriesDeletionQueueCapacity();
+    config.setTimeseriesDeletionQueueCapacity(2);
+    try {
+      manager.deleteTimeSeries("first", pattern("root.async.d.s1"), false, false);
+      manager.deleteTimeSeries("second", pattern("root.async.d.s2"), false, false);
+
+      final TrimProperties properties = new TrimProperties();
+      properties.setProperty("timeseries_deletion_queue_capacity", "1");
+      ConfigNodeDescriptor.getInstance().loadHotModifiedProps(properties);
+
+      assertEquals(1, config.getTimeseriesDeletionQueueCapacity());
+      assertEquals(2, executor.getDeleteTimeSeriesScheduler().getWaitingTaskCount());
+      assertEquals(
+          TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode(),
+          manager.deleteTimeSeries("third", pattern("root.async.d.s3"), false, false).getCode());
+      assertEquals(2, executor.getDeleteTimeSeriesScheduler().getWaitingTaskCount());
+      verify(executor, times(2)).submitProcedureAndPersist(any());
     } finally {
       config.setTimeseriesDeletionQueueCapacity(capacity);
     }

@@ -22,7 +22,7 @@ package org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.conta
 import org.apache.iotdb.commons.schema.node.utils.IMNodeContainer;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.IMemMNode;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.AbstractMap;
 import java.util.Collection;
@@ -70,18 +70,18 @@ public class MemMNodeContainer extends KeyNullableConcurrentHashMap<String, IMem
     }
 
     @Override
-    @NotNull
+    @Nonnull
     public Set<String> keySet() {
       return emptySet();
     }
 
     @Override
-    @NotNull
+    @Nonnull
     public Collection<IMemMNode> values() {
       return emptySet();
     }
 
-    @NotNull
+    @Nonnull
     public Set<Map.Entry<String, IMemMNode>> entrySet() {
       return emptySet();
     }

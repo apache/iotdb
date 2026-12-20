@@ -250,8 +250,10 @@ public class ConfigNodeConfig {
   private int procedureCoreWorkerThreadsCount =
       Math.max(Runtime.getRuntime().availableProcessors() / 4, 16);
 
+  private volatile boolean enableSyncSchemaDeletion = false;
+
   /** Maximum number of tree-model timeseries deletion tasks waiting to execute. */
-  private int timeseriesDeletionQueueCapacity = 1024;
+  private volatile int timeseriesDeletionQueueCapacity = 1024;
 
   /** Minimum interval between starting tree-model timeseries deletion tasks, in milliseconds. */
   private long timeseriesDeletionExecutionIntervalMs = 1000;
@@ -805,6 +807,14 @@ public class ConfigNodeConfig {
     this.procedureCoreWorkerThreadsCount = procedureCoreWorkerThreadsCount;
   }
 
+  public boolean isEnableSyncSchemaDeletion() {
+    return enableSyncSchemaDeletion;
+  }
+
+  public void setEnableSyncSchemaDeletion(boolean enableSyncSchemaDeletion) {
+    this.enableSyncSchemaDeletion = enableSyncSchemaDeletion;
+  }
+
   public int getLoadStatisticsPublisherThreadCount() {
     return loadStatisticsPublisherThreadCount;
   }
@@ -864,6 +874,13 @@ public class ConfigNodeConfig {
 
   public String getLeaderDistributionPolicy() {
     return leaderDistributionPolicy;
+  }
+
+  static boolean isSupportedLeaderDistributionPolicy(String policy) {
+    return AbstractLeaderBalancer.CFS_POLICY.equals(policy)
+        || AbstractLeaderBalancer.GREEDY_POLICY.equals(policy)
+        || AbstractLeaderBalancer.HASH_POLICY.equals(policy)
+        || AbstractLeaderBalancer.DB_FIXED_ORDER_POLICY.equals(policy);
   }
 
   public void setLeaderDistributionPolicy(String leaderDistributionPolicy) {

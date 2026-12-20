@@ -54,7 +54,7 @@ import java.util.List;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.PATH_SEPARATOR;
 
 public class SizeTieredCompactionTest {
-  static final String COMPACTION_TEST_SG = "root.compactionTest";
+  static final String COMPACTION_TEST_DB = "root.compactionTest";
 
   protected int seqFileNum = 6;
   int unseqFileNum = 0;
@@ -97,7 +97,7 @@ public class SizeTieredCompactionTest {
     }
     deviceIds = new String[deviceNum];
     for (int i = 0; i < deviceNum; i++) {
-      deviceIds[i] = COMPACTION_TEST_SG + PATH_SEPARATOR + "device" + i;
+      deviceIds[i] = COMPACTION_TEST_DB + PATH_SEPARATOR + "device" + i;
     }
   }
 

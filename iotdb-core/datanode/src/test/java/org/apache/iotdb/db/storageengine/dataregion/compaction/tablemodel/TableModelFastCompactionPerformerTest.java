@@ -22,6 +22,7 @@ package org.apache.iotdb.db.storageengine.dataregion.compaction.tablemodel;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -126,7 +127,7 @@ public class TableModelFastCompactionPerformerTest extends AbstractTableModelCom
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource targetResource0 = tsFileManager.getTsFileList(true).get(0);
     try (TsFileSequenceReader reader =
@@ -169,7 +170,12 @@ public class TableModelFastCompactionPerformerTest extends AbstractTableModelCom
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     try (TsFileSequenceReader reader =
         new TsFileSequenceReader(
@@ -232,7 +238,7 @@ public class TableModelFastCompactionPerformerTest extends AbstractTableModelCom
             unseqResources,
             new FastCompactionPerformer(true),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     TsFileResource targetResource = tsFileManager.getTsFileList(true).get(0);
     Assert.assertEquals(1, targetResource.getDevices().size());

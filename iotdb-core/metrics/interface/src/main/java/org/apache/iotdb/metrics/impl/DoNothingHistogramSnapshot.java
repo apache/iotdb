@@ -40,6 +40,11 @@ public class DoNothingHistogramSnapshot extends AbstractMetricMBean
   }
 
   @Override
+  public boolean hasSamples() {
+    return false;
+  }
+
+  @Override
   public double getMax() {
     return 0.0D;
   }

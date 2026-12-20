@@ -63,8 +63,8 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.AstVisitor;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.Iterables;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.Iterables;
 
 import java.util.Iterator;
 import java.util.List;
@@ -453,7 +453,11 @@ public final class ExpressionTreeRewriter<C> {
 
       if (!sameElements(node.getArguments(), arguments)) {
         return new FunctionCall(
-            node.getName(), node.isDistinct(), node.getProcessingMode(), arguments);
+            node.getName(),
+            node.isDistinct(),
+            node.getProcessingMode(),
+            arguments,
+            node.getTimeZone());
       }
       return node;
     }
@@ -643,7 +647,7 @@ public final class ExpressionTreeRewriter<C> {
       Expression expression = rewrite(node.getExpression(), context.get());
 
       if (node.getExpression() != expression) {
-        return new Extract(expression, node.getField());
+        return new Extract(expression, node.getField(), node.getTimeZone());
       }
 
       return node;

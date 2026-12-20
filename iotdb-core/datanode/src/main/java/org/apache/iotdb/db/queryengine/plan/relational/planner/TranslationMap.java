@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Extract;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FieldReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.GenericDataType;
@@ -40,8 +41,9 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.ExpressionRewr
 import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.ExpressionTreeRewriter;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.util.AstUtil;
 
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -51,11 +53,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-import static com.google.common.base.Preconditions.checkState;
-import static com.google.common.base.Verify.verify;
 import static java.lang.String.format;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.ScopeAware.scopeAwareKey;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
+import static org.apache.ratis.thirdparty.com.google.common.base.Verify.verify;
 
 /**
  * Keeps mappings of fields and AST expressions to symbols in the current plan within query
@@ -295,7 +297,28 @@ public class TranslationMap {
                 node.getArguments().stream()
                     .map(TranslationMap.this::rewrite)
                     .collect(Collectors.toList());
-            return new FunctionCall(node.getName(), node.isDistinct(), newArguments);
+            Optional<ZoneId> timeZone = analysis.getExpressionTimeZone(node);
+            return new FunctionCall(
+                node.getName(),
+                node.isDistinct(),
+                node.getProcessingMode(),
+                newArguments,
+                timeZone.isPresent() ? timeZone : node.getTimeZone());
+          }
+
+          @Override
+          public Expression rewriteExtract(
+              Extract node, Void context, ExpressionTreeRewriter<Void> treeRewriter) {
+            Optional<SymbolReference> mapped = tryGetMapping(node);
+            if (mapped.isPresent()) {
+              return mapped.get();
+            }
+
+            Optional<ZoneId> timeZone = analysis.getExpressionTimeZone(node);
+            return new Extract(
+                treeRewriter.rewrite(node.getExpression(), context),
+                node.getField(),
+                timeZone.isPresent() ? timeZone : node.getTimeZone());
           }
 
           @Override

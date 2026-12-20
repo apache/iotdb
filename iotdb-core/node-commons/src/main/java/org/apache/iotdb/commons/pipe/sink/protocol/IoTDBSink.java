@@ -616,10 +616,7 @@ public abstract class IoTDBSink implements PipeConnector, PipeConnectorWithEvent
   }
 
   @Override
-  public void close() {
-    // TODO: Not all the limiters should be closed here, but it's fine for now.
-    PIPE_END_POINT_RATE_LIMITER_MAP.clear();
-  }
+  public void close() {}
 
   public void discardReceiverRuntimeSessions() {
     // Do nothing by default.

@@ -33,6 +33,7 @@
         <commons.it.skip>${commons.test.skip}</commons.it.skip>
         <commons.test.skip>false</commons.test.skip>
         <commons.ut.skip>${commons.test.skip}</commons.ut.skip>
+        <sonar.cpd.exclusions>**/org/apache/iotdb/commons/external/caffeine/**</sonar.cpd.exclusions>
     </properties>
     <dependencies>
         <dependency>
@@ -126,10 +127,6 @@
             <version>2.0.13-SNAPSHOT</version>
         </dependency>
         <dependency>
-            <groupId>io.dropwizard.metrics</groupId>
-            <artifactId>metrics-core</artifactId>
-        </dependency>
-        <dependency>
             <groupId>org.slf4j</groupId>
             <artifactId>slf4j-api</artifactId>
         </dependency>
@@ -146,12 +143,13 @@
             <artifactId>commons-cli</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.google.guava</groupId>
-            <artifactId>guava</artifactId>
+            <groupId>org.apache.ratis</groupId>
+            <artifactId>ratis-thirdparty-misc</artifactId>
         </dependency>
         <dependency>
             <groupId>com.google.code.findbugs</groupId>
             <artifactId>jsr305</artifactId>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>cglib</groupId>
@@ -160,15 +158,12 @@
         <dependency>
             <groupId>com.google.errorprone</groupId>
             <artifactId>error_prone_annotations</artifactId>
+            <scope>provided</scope>
             <optional>true</optional>
         </dependency>
         <dependency>
             <groupId>org.antlr</groupId>
             <artifactId>antlr4-runtime</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.github.ben-manes.caffeine</groupId>
-            <artifactId>caffeine</artifactId>
         </dependency>
         <dependency>
             <groupId>com.github.luben</groupId>

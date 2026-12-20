@@ -112,6 +112,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static junit.framework.TestCase.assertTrue;
 import static org.apache.iotdb.db.storageengine.dataregion.DataRegionTest.buildInsertRowNodeByTSRecord;
@@ -125,8 +126,8 @@ public class TsFileProcessorTest {
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
   private TsFileProcessor processor;
-  private final String storageGroup = "root.vehicle";
-  private DataRegionInfo sgInfo;
+  private final String database = "root.vehicle";
+  private DataRegionInfo databaseInfo;
   private final String filePath = TestConstant.getTestTsFilePath("root.vehicle", 0, 0, 0);
   private final String deviceId = "root.vehicle.d0";
   private final String measurementId = "s0";
@@ -150,7 +151,7 @@ public class TsFileProcessorTest {
     defaultTargetChunkPointNum = config.getTargetChunkPointNum();
     defaultTargetChunkSize = config.getTargetChunkSize();
     EnvironmentUtils.envSetUp();
-    sgInfo = new DataRegionInfo(new DataRegionTest.DummyDataRegion(systemDir, storageGroup));
+    databaseInfo = new DataRegionInfo(new DataRegionTest.DummyDataRegion(systemDir, database));
     context = EnvironmentUtils.TEST_QUERY_CONTEXT;
   }
 
@@ -175,35 +176,59 @@ public class TsFileProcessorTest {
   public void testRegisterToTsFileCachesTableSchemaByVersion() throws IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
     final AtomicInteger supplierCalls = new AtomicInteger();
     final AtomicInteger secondTableSupplierCalls = new AtomicInteger();
+    final AtomicLong tableCacheVersion = new AtomicLong(1);
     final TableSchema firstSchema = new TableSchema("table1");
     final TableSchema updatedSchema = new TableSchema("table1");
     final TableSchema secondTableSchema = new TableSchema("table2");
 
     processor.registerToTsFile(
         "table1",
-        1,
-        tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
+        tableCacheVersion::get,
+        tableName -> {
+          if (supplierCalls.incrementAndGet() == 1) {
+            tableCacheVersion.incrementAndGet();
+            return firstSchema;
+          }
+          return updatedSchema;
+        });
     processor.registerToTsFile(
         "table1",
-        1,
+        tableCacheVersion::get,
         tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
 
-    Assert.assertEquals(1, supplierCalls.get());
+    Assert.assertEquals(2, supplierCalls.get());
     Assert.assertSame(
-        firstSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
+        updatedSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
+
+    final AtomicInteger registrationVersionReads = new AtomicInteger();
+    final AtomicInteger racingSchemaCalls = new AtomicInteger();
+    final AtomicLong racingCacheVersion = new AtomicLong(10);
+    final TableSchema staleSchema = new TableSchema("race_table");
+    final TableSchema currentSchema = new TableSchema("race_table");
+    processor.registerToTsFile(
+        "race_table",
+        () ->
+            registrationVersionReads.incrementAndGet() == 4
+                ? racingCacheVersion.incrementAndGet()
+                : racingCacheVersion.get(),
+        tableName -> racingSchemaCalls.incrementAndGet() == 1 ? staleSchema : currentSchema);
+
+    Assert.assertEquals(2, racingSchemaCalls.get());
+    Assert.assertSame(
+        currentSchema, processor.getWriter().getSchema().getTableSchemaMap().get("race_table"));
 
     processor.registerToTsFile(
         "table2",
-        1,
+        tableCacheVersion::get,
         tableName -> {
           secondTableSupplierCalls.incrementAndGet();
           return secondTableSchema;
@@ -213,12 +238,13 @@ public class TsFileProcessorTest {
     Assert.assertSame(
         secondTableSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table2"));
 
+    tableCacheVersion.incrementAndGet();
     processor.registerToTsFile(
         "table1",
-        2,
+        tableCacheVersion::get,
         tableName -> supplierCalls.incrementAndGet() == 1 ? firstSchema : updatedSchema);
 
-    Assert.assertEquals(2, supplierCalls.get());
+    Assert.assertEquals(3, supplierCalls.get());
     Assert.assertSame(
         updatedSchema, processor.getWriter().getSchema().getTableSchemaMap().get("table1"));
   }
@@ -230,17 +256,17 @@ public class TsFileProcessorTest {
     try {
       processor =
           new TsFileProcessor(
-              storageGroup,
+              database,
               SystemFileFactory.INSTANCE.getFile(filePath),
-              sgInfo,
+              databaseInfo,
               this::closeTsFileProcessor,
               (tsFileProcessor, updateMap, systemFlushTime) -> {
                 // Take over flushing after asyncClose's guard, before FlushManager registration.
                 tsFileProcessor.setManagedByFlushManager(true);
               },
               true);
-      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(sgInfo));
-      sgInfo.initTsFileProcessorInfo(processor);
+      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(databaseInfo));
+      databaseInfo.initTsFileProcessorInfo(processor);
       TSRecord record = new TSRecord(deviceId, 1);
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, "1"));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
@@ -315,21 +341,21 @@ public class TsFileProcessorTest {
     try {
       processor =
           new TsFileProcessor(
-              storageGroup,
+              database,
               SystemFileFactory.INSTANCE.getFile(filePath),
-              sgInfo,
+              databaseInfo,
               this::closeTsFileProcessor,
               (tsFileProcessor, updateMap, systemFlushTime) -> {
                 // Take over flushing after asyncClose's guard, before FlushManager registration.
                 tsFileProcessor.setManagedByFlushManager(true);
               },
               true);
-      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(sgInfo));
-      sgInfo.initTsFileProcessorInfo(processor);
+      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(databaseInfo));
+      databaseInfo.initTsFileProcessorInfo(processor);
       WALNode walNode =
           (WALNode)
               WALManager.getInstance()
-                  .applyForWALNode(WALManager.getApplicantUniqueId(storageGroup, true));
+                  .applyForWALNode(WALManager.getApplicantUniqueId(database, true));
 
       Assert.assertNull(processor.getWorkMemTable());
       logDeletionForTest(tableModel, 1);
@@ -408,7 +434,7 @@ public class TsFileProcessorTest {
               new PlanNodeId(""),
               new TableDeletionEntry(
                   new DeletionPredicate("t2"), new TimeRange(Long.MIN_VALUE, Long.MAX_VALUE)),
-              storageGroup);
+              database);
       deletion.setSearchIndex(searchIndex);
       listener = processor.logDeleteDataNodeInWAL(deletion);
     } else {
@@ -430,17 +456,17 @@ public class TsFileProcessorTest {
     logger.info("testWriteAndFlush begin..");
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     NonAlignedFullPath fullPath =
         new NonAlignedFullPath(
@@ -499,17 +525,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkPointNum(40);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     NonAlignedFullPath fullPath =
         new NonAlignedFullPath(
@@ -568,17 +594,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkSize(1536L);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     NonAlignedFullPath fullPath =
         new NonAlignedFullPath(
@@ -641,17 +667,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkPointNum(40);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     AlignedFullPath fullPath =
         new AlignedFullPath(
@@ -721,17 +747,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkSize(1536L);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     AlignedFullPath fullPath =
         new AlignedFullPath(
@@ -803,16 +829,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     // Test Tablet
     processor.insertTablet(
         genInsertTableNode(0, true),
@@ -821,21 +847,22 @@ public class TsFileProcessorTest {
         true,
         new long[5]);
     IMemTable memTable = processor.getWorkMemTable();
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    // Pins the exact container cost: one LazyBlockList per written column plus its slot array.
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     Assert.assertEquals(90000, memTable.getTotalPointsNum());
     Assert.assertEquals(720360, memTable.memSize());
     // Test records
@@ -844,7 +871,7 @@ public class TsFileProcessorTest {
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(1790320, memTable.getTVListsRamCost());
+    Assert.assertEquals(1910784, memTable.getTVListsRamCost());
     Assert.assertEquals(90100, memTable.getTotalPointsNum());
     Assert.assertEquals(721560, memTable.memSize());
   }
@@ -1066,16 +1093,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     // Test Tablet
     processor.insertTablet(
         genInsertTableNode(0, true),
@@ -1084,56 +1111,57 @@ public class TsFileProcessorTest {
         true,
         new long[5]);
     IMemTable memTable = processor.getWorkMemTable();
-    Assert.assertEquals(1788704, memTable.getTVListsRamCost());
+    // The cost follows the value and bitmap containers as the device grows.
+    Assert.assertEquals(1909168, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(0, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(100, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(200, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4152744, memTable.getTVListsRamCost());
+    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNode(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(5761296, memTable.getTVListsRamCost());
+    Assert.assertEquals(6194136, memTable.getTVListsRamCost());
     processor.insertTablet(
         genInsertTableNodeFors3000ToS6000(300, true),
         Collections.singletonList(new int[] {0, 10}),
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(7633296, memTable.getTVListsRamCost());
+    Assert.assertEquals(7922136, memTable.getTVListsRamCost());
 
     Assert.assertEquals(240000, memTable.getTotalPointsNum());
     Assert.assertEquals(1920960, memTable.memSize());
@@ -1143,14 +1171,14 @@ public class TsFileProcessorTest {
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7634912, memTable.getTVListsRamCost());
+    Assert.assertEquals(7923752, memTable.getTVListsRamCost());
     // Test records
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
       record.addTuple(DataPoint.getDataPoint(dataType, "s1", String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7636528, memTable.getTVListsRamCost());
+    Assert.assertEquals(7925368, memTable.getTVListsRamCost());
     Assert.assertEquals(240200, memTable.getTotalPointsNum());
     Assert.assertEquals(1923360, memTable.memSize());
   }
@@ -1160,16 +1188,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     // Test tablet
     processor.insertTablet(
         genInsertTableNode(0, false),
@@ -1211,16 +1239,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
@@ -1231,16 +1259,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     // insert 100 rows by insertRows
     for (int i = 1; i <= 100; i++) {
@@ -1304,16 +1332,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
@@ -1326,16 +1354,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     insertRowsNode.setAligned(true);
     // insert 100 rows by insertRows
@@ -1435,16 +1463,16 @@ public class TsFileProcessorTest {
       throws IllegalPathException, WriteProcessException, IOException {
     TsFileProcessor relationalProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(databaseInfo);
     relationalProcessor.setTsFileProcessorInfo(relationalInfo);
-    this.sgInfo.initTsFileProcessorInfo(relationalProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, relationalProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(relationalProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, relationalProcessor);
 
     RelationalInsertRowNode relationalNode =
         new RelationalInsertRowNode(
@@ -1477,16 +1505,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor fieldOnlyProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(databaseInfo);
     fieldOnlyProcessor.setTsFileProcessorInfo(fieldOnlyInfo);
-    this.sgInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, fieldOnlyProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, fieldOnlyProcessor);
 
     InsertRowNode fieldOnlyNode =
         new InsertRowNode(
@@ -1519,16 +1547,16 @@ public class TsFileProcessorTest {
       throws IllegalPathException, WriteProcessException, IOException {
     TsFileProcessor relationalProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(databaseInfo);
     relationalProcessor.setTsFileProcessorInfo(relationalInfo);
-    this.sgInfo.initTsFileProcessorInfo(relationalProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, relationalProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(relationalProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, relationalProcessor);
 
     RelationalInsertRowNode relationalNode =
         new RelationalInsertRowNode(
@@ -1561,16 +1589,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor fieldOnlyProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(databaseInfo);
     fieldOnlyProcessor.setTsFileProcessorInfo(fieldOnlyInfo);
-    this.sgInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, fieldOnlyProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, fieldOnlyProcessor);
 
     InsertRowNode fieldOnlyNode =
         new InsertRowNode(
@@ -1603,16 +1631,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(i <= 50 ? deviceId : "root.vehicle.d2", i);
@@ -1627,16 +1655,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     insertRowsNode.setAligned(true);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRows
@@ -1663,16 +1691,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(i <= 50 ? deviceId : "root.vehicle.d2", i);
@@ -1688,16 +1716,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     insertRowsNode.setAligned(true);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRows
@@ -1725,17 +1753,17 @@ public class TsFileProcessorTest {
       throws IOException, WriteProcessException, MetadataException, ExecutionException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
 
     NonAlignedFullPath fullPath =
@@ -1784,15 +1812,15 @@ public class TsFileProcessorTest {
     assertTrue(memTable.getArrayMemoryBlock().getUsedMemoryInBytes() > 0);
     assertTrue(memTable.getBinaryMemoryBlock().getUsedMemoryInBytes() > 0);
     long metadataBytes =
-        sgInfo.getWriteMemoryManager().getMemoryBlocks().stream()
+        databaseInfo.getWriteMemoryManager().getMemoryBlocks().stream()
             .filter(b -> b.getCategory() == WriteMemoryBlock.Category.TSFILE_METADATA)
             .mapToLong(WriteMemoryBlock::getUsedMemoryInBytes)
             .sum();
     assertTrue(metadataBytes > 0);
-    assertEquals(memTable.getTVListsRamCost() + metadataBytes, sgInfo.getMemCost());
+    assertEquals(memTable.getTVListsRamCost() + metadataBytes, databaseInfo.getMemCost());
     processor.syncClose();
-    assertEquals(0, sgInfo.getMemCost());
-    assertTrue(sgInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
+    assertEquals(0, databaseInfo.getMemCost());
+    assertTrue(databaseInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
   }
 
   @Test
@@ -1800,7 +1828,7 @@ public class TsFileProcessorTest {
     processor = newTestProcessor(filePath);
     insertAlignedRow(processor, deviceId, 0, false);
     IMemTable memTable = processor.getWorkMemTable();
-    long regionBefore = sgInfo.getMemCost();
+    long regionBefore = databaseInfo.getMemCost();
     long ramBefore = memTable.getTVListsRamCost();
     long logicalBefore = memTable.memSize();
     long structureBefore = memTable.getStructureMemoryBlock().getUsedMemoryInBytes();
@@ -1856,14 +1884,14 @@ public class TsFileProcessorTest {
     int originalWait = config.getMaxWaitingTimeWhenInsertBlocked();
     int originalPeriod = config.getCheckPeriodWhenInsertBlocked();
     // Keep selection empty so rejection cannot launch an asynchronous flush in this test.
-    sgInfo.getAllReportedTsp().clear();
+    databaseInfo.getAllReportedTsp().clear();
     try (WriteMemoryBlock pressure =
-        sgInfo
+        databaseInfo
             .getWriteMemoryManager()
             .createBlock("pressure", WriteMemoryBlock.Category.TSFILE_METADATA)) {
       pressure.add((long) SystemInfo.getInstance().getRejectThreshold() + 1);
-      long before = sgInfo.getMemCost();
-      sgInfo.setNeedToReportToSystem(true);
+      long before = databaseInfo.getMemCost();
+      databaseInfo.setNeedToReportToSystem(true);
       config.setMaxWaitingTimeWhenInsertBlocked(0);
       config.setCheckPeriodWhenInsertBlocked(1);
       TSRecord record = new TSRecord(deviceId, 1);
@@ -1876,11 +1904,11 @@ public class TsFileProcessorTest {
     } finally {
       config.setMaxWaitingTimeWhenInsertBlocked(originalWait);
       config.setCheckPeriodWhenInsertBlocked(originalPeriod);
-      SystemInfo.getInstance().resetStorageGroupStatus(sgInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(databaseInfo);
       processor.putMemTableBackAndClose();
     }
-    assertEquals(0, sgInfo.getMemCost());
-    assertTrue(sgInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
+    assertEquals(0, databaseInfo.getMemCost());
+    assertTrue(databaseInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
   }
 
   @Test
@@ -1894,14 +1922,14 @@ public class TsFileProcessorTest {
     long logicalBefore = memTable.memSize();
     int originalWait = config.getMaxWaitingTimeWhenInsertBlocked();
     int originalPeriod = config.getCheckPeriodWhenInsertBlocked();
-    sgInfo.getAllReportedTsp().clear();
+    databaseInfo.getAllReportedTsp().clear();
     try (WriteMemoryBlock pressure =
-        sgInfo
+        databaseInfo
             .getWriteMemoryManager()
             .createBlock("pressure", WriteMemoryBlock.Category.TSFILE_METADATA)) {
       pressure.add((long) SystemInfo.getInstance().getRejectThreshold() + 1);
-      long before = sgInfo.getMemCost();
-      sgInfo.setNeedToReportToSystem(true);
+      long before = databaseInfo.getMemCost();
+      databaseInfo.setNeedToReportToSystem(true);
       config.setMaxWaitingTimeWhenInsertBlocked(0);
       config.setCheckPeriodWhenInsertBlocked(1);
       // The next numeric row reuses both its value/timestamp arrays and its metadata.
@@ -1915,17 +1943,17 @@ public class TsFileProcessorTest {
     } finally {
       config.setMaxWaitingTimeWhenInsertBlocked(originalWait);
       config.setCheckPeriodWhenInsertBlocked(originalPeriod);
-      SystemInfo.getInstance().resetStorageGroupStatus(sgInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(databaseInfo);
       processor.putMemTableBackAndClose();
     }
-    assertEquals(0, sgInfo.getMemCost());
+    assertEquals(0, databaseInfo.getMemCost());
   }
 
   private void assertMemoryUnchanged(long regionBytes, long ramBytes, long logicalBytes) {
-    assertEquals(regionBytes, sgInfo.getMemCost());
+    assertEquals(regionBytes, databaseInfo.getMemCost());
     assertEquals(ramBytes, processor.getWorkMemTable().getTVListsRamCost());
     assertEquals(logicalBytes, processor.getWorkMemTable().memSize());
-    for (WriteMemoryBlock block : sgInfo.getWriteMemoryManager().getMemoryBlocks()) {
+    for (WriteMemoryBlock block : databaseInfo.getWriteMemoryManager().getMemoryBlocks()) {
       assertEquals(0, block.getReservedMemoryInBytes());
     }
   }
@@ -1948,16 +1976,16 @@ public class TsFileProcessorTest {
   private TsFileProcessor newTestProcessor(String path) throws IOException, WriteProcessException {
     TsFileProcessor newProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(path),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     newProcessor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(newProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, newProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(newProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, newProcessor);
     return newProcessor;
   }
 

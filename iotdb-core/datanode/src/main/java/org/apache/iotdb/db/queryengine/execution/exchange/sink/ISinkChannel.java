@@ -30,5 +30,16 @@ public interface ISinkChannel extends ISink {
   /** Return the number of TsBlocks the channel has in buffer. */
   int getNumOfBufferedTsBlocks();
 
+  /**
+   * Return true if this channel has completed normal {@link #close()} cleanup.
+   *
+   * <p>Unlike {@link #close()}, which only returns {@code true} to the caller that performs the
+   * open-to-closed transition, and unlike {@link LocalSinkChannel#isClosed()}, which delegates to
+   * {@code SharedTsBlockQueue.isClosed()} and is also {@code true} after {@code queue.abort()},
+   * this method strictly indicates that the channel itself was closed normally (neither aborted nor
+   * failed) and has already released its {@code MemoryPool} reservations.
+   */
+  boolean isClosedNormally();
+
   void checkState();
 }

@@ -139,6 +139,8 @@ public class IoTDBConnection implements Connection {
   // ms is 1_000, us is 1_000_000, ns is 1_000_000_000
   private int timeFactor = 1_000;
 
+  private volatile String lastStatementMessage;
+
   public IoTDBConnection() {
     // allowed to create an instance without parameter input.
   }
@@ -181,6 +183,14 @@ public class IoTDBConnection implements Connection {
 
   public IoTDBConnectionParams getParams() {
     return params;
+  }
+
+  public void setLastStatementMessage(String message) {
+    lastStatementMessage = message;
+  }
+
+  public String getLastStatementMessage() {
+    return lastStatementMessage;
   }
 
   @Override
@@ -704,6 +714,8 @@ public class IoTDBConnection implements Connection {
     openReq.setZoneId(getTimeZone());
     openReq.putToConfiguration(Config.VERSION, params.getVersion().toString());
     openReq.putToConfiguration(Config.SQL_DIALECT, params.getSqlDialect());
+    // this client can assemble fragmented query results, see TSFetchResultsReq#offset
+    openReq.putToConfiguration(Config.ENABLE_RESULT_CHUNKING, Boolean.TRUE.toString());
     params.getDb().ifPresent(db -> openReq.putToConfiguration(Config.DATABASE, db));
 
     TSOpenSessionResp openResp = null;

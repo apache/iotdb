@@ -50,6 +50,7 @@ import org.apache.iotdb.commons.queryengine.plan.udf.UDFManagementService;
 import org.apache.iotdb.commons.service.JMXService;
 import org.apache.iotdb.commons.service.RegisterManager;
 import org.apache.iotdb.commons.service.ServiceType;
+import org.apache.iotdb.commons.service.WindowsShutdownEvent;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.trigger.TriggerInformation;
@@ -795,7 +796,7 @@ public class DataNode extends ServerCommandLine implements DataNodeMBean {
     }
   }
 
-  private void cleanupSortTmpDir() {
+  protected void cleanupTmpDir() {
     String sortTmpDir = config.getSortTmpDir();
     File tmpDir = new File(sortTmpDir);
     if (tmpDir.exists()) {
@@ -860,13 +861,14 @@ public class DataNode extends ServerCommandLine implements DataNodeMBean {
     registerManager.register(new JMXService());
     JMXService.registerMBean(getInstance(), mbeanName);
 
-    // Clean up stale sort temp files left from previous runs
-    cleanupSortTmpDir();
+    // Clean up stale temporary files left from previous runs
+    cleanupTmpDir();
 
     // Get resources for trigger,udf,pipe...
     prepareResources();
 
     Runtime.getRuntime().addShutdownHook(new DataNodeShutdownHook(generateDataNodeLocation()));
+    WindowsShutdownEvent.install();
     setUncaughtExceptionHandler();
 
     logger.info(DataNodeMiscMessages.RECOVER_SCHEMA);

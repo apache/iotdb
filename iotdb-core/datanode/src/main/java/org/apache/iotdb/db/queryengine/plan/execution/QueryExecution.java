@@ -56,31 +56,35 @@ import org.apache.iotdb.mpp.rpc.thrift.TFragmentInstanceId;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.SettableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.SettableFuture;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.ByteBuffer;
 import java.time.format.DateTimeParseException;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.base.Throwables.throwIfUnchecked;
 import static org.apache.iotdb.calc.metric.QueryExecutionMetricSet.WAIT_FOR_RESULT;
 import static org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils.getRootCause;
 import static org.apache.iotdb.db.queryengine.common.DataNodeEndPoints.LOCAL_CLIENT_RPC_ENDPOINT;
 import static org.apache.iotdb.db.queryengine.common.DataNodeEndPoints.LOCAL_HOST_INTERNAL_ENDPOINT;
 import static org.apache.iotdb.db.queryengine.common.DataNodeEndPoints.isSameNode;
 import static org.apache.iotdb.rpc.TSStatusCode.DATE_OUT_OF_RANGE;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Throwables.throwIfUnchecked;
 
 /**
  * QueryExecution stores all the status of a query which is being prepared or running inside the MPP
@@ -113,6 +117,10 @@ public class QueryExecution implements IQueryExecution {
   // used for cleaning resultHandle up exactly once
   private final AtomicBoolean resultHandleCleanUp;
 
+  // the serialized TsBlock partially sent to the client, accounted by the query-owned account
+  private final PendingResultFragment pendingResultFragment;
+  private final QueryOwnedFragmentAccount pendingFragmentAccount;
+
   private final UDFClassLoaderManager.QueryScope udfQueryScope;
 
   // cost time in ns of finished rpc
@@ -134,6 +142,8 @@ public class QueryExecution implements IQueryExecution {
   public QueryExecution(IPlanner planner, MPPQueryContext context, ExecutorService executor) {
     this.context = context;
     this.planner = planner;
+    this.pendingFragmentAccount = new QueryOwnedFragmentAccount(context.getQueryId().getId());
+    this.pendingResultFragment = new PendingResultFragment(pendingFragmentAccount);
     UDFClassLoaderManager classLoaderManager = UDFClassLoaderManager.getInstance();
     this.udfQueryScope =
         classLoaderManager == null
@@ -189,16 +199,21 @@ public class QueryExecution implements IQueryExecution {
 
   @Override
   public void start() {
+    startWithPreDispatch(null);
+  }
+
+  @Override
+  public void startWithPreDispatch(Runnable beforeDispatch) {
     boolean failed = false;
     try {
       UDFClassLoaderManager classLoaderManager = UDFClassLoaderManager.getInstance();
       if (classLoaderManager == null || udfQueryScope == null) {
-        startInternalWithPlanCleanup();
+        startInternalWithPlanCleanup(beforeDispatch);
       } else {
         classLoaderManager.withQueryScope(
             udfQueryScope,
             () -> {
-              startInternalWithPlanCleanup();
+              startInternalWithPlanCleanup(beforeDispatch);
               return null;
             });
       }
@@ -228,7 +243,7 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
-  private void startInternalWithPlanCleanup() {
+  private void startInternalWithPlanCleanup(Runnable beforeDispatch) {
     final long startTime = System.nanoTime();
     if (skipExecute()) {
       LOGGER.debug(DataNodeQueryMessages.SKIP_EXECUTE);
@@ -266,7 +281,7 @@ public class QueryExecution implements IQueryExecution {
       initResultHandle();
     }
     PERFORMANCE_OVERVIEW_METRICS.recordPlanCost(System.nanoTime() - startTime);
-    schedule();
+    schedule(beforeDispatch);
 
     // The last batch of memory reserved by the front end
     context.reserveMemoryForFrontEndImmediately();
@@ -379,8 +394,11 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
-  private void schedule() {
+  private void schedule(Runnable beforeDispatch) {
     final long startTime = System.nanoTime();
+    if (beforeDispatch != null) {
+      beforeDispatch.run();
+    }
     SchedulingAttempt attempt = schedulingAttempt.get();
     IScheduler scheduler =
         planner.createScheduler(analysis, distributedPlan, context, stateMachine);
@@ -478,15 +496,41 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
+  /**
+   * One synchronous KILL ALL traversal, including children of already published retrying queries.
+   */
+  public static final class CancellationBatch implements Consumer<IQueryExecution> {
+    private final Set<IQueryExecution> cancelled =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+
+    @Override
+    public void accept(IQueryExecution execution) {
+      if (!cancelled.add(execution)) {
+        return;
+      }
+      if (execution instanceof QueryExecution query) {
+        query.cancel(this);
+      } else {
+        execution.cancel();
+      }
+    }
+  }
+
   @Override
   public void cancel() {
+    cancel(IQueryExecution::cancel);
+  }
+
+  private void cancel(Consumer<IQueryExecution> cancelChild) {
     Throwable cause = new KilledByOthersException();
     boolean cancelled =
         stateMachine.transitionToCanceled(
             cause,
             new TSStatus(TSStatusCode.QUERY_WAS_KILLED.getStatusCode())
                 .setMessage(KilledByOthersException.MESSAGE));
-    if (!cancelled) {
+    if (cancelled) {
+      context.cancelQuery(this, cancelChild);
+    } else {
       // cancel failed, means this query has already in a done state, we can do nothing to change
       // the state but clean up the resource if needed
       // we don't need to do cleanUpCoordinatorContextMapIfNeeded if cancel succeed, because it will
@@ -548,7 +592,17 @@ public class QueryExecution implements IQueryExecution {
    * @param isRetry whether cleanup is for retry; the UDF query scope remains reusable in this case
    */
   private void releaseResource(Throwable t, boolean isRetry) {
+    if (isRetry) {
+      context.releaseOwnedPivotInputStores();
+    } else {
+      context.releasePivotInputStores();
+    }
     context.recordDeviceEntryDiskIOMetricsOnRelease();
+    // release the pending fragment, so that a retried execution does not continue a stale one
+    pendingResultFragment.clear();
+    if (!isRetry) {
+      pendingFragmentAccount.deregister();
+    }
     // close ResultHandle to unblock client's getResult request
     // Actually, we should not close the ResultHandle when the QueryExecution is Finished.
     // There are only two scenarios where the ResultHandle should be closed:
@@ -719,6 +773,24 @@ public class QueryExecution implements IQueryExecution {
   @Override
   public Optional<ByteBuffer> getByteBufferBatchResult() throws IoTDBException {
     return getResult(this::getSerializedTsBlock);
+  }
+
+  @Override
+  public PendingResultFragment getPendingResultFragment() {
+    return pendingResultFragment;
+  }
+
+  /**
+   * Mirrors the waiting conditions of {@link #getResult}: a batch can be obtained without waiting
+   * once the result handle is finished or aborted, or once the future returned by {@link
+   * ISourceHandle#isBlocked()} completes, since the request thread is the only consumer.
+   */
+  @Override
+  public boolean isResultAvailable() {
+    return resultHandle == null
+        || resultHandle.isFinished()
+        || resultHandle.isAborted()
+        || resultHandle.isBlocked().isDone();
   }
 
   private ByteBuffer getSerializedTsBlock() throws IoTDBException {

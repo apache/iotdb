@@ -31,7 +31,7 @@ import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricLevel;
 import org.apache.iotdb.metrics.utils.MetricType;
 
-import com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -53,6 +53,13 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   private final Map<String, Counter> pipeTabletCountMap = new ConcurrentHashMap<>();
   private final Map<String, Counter> pipeTabletMemoryMap = new ConcurrentHashMap<>();
   private final Map<String, Counter> pipeParseFileCountMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeParseBytesMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> pipeParseBytesRateMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeTabletRowCountMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> pipeTabletRowRateMap = new ConcurrentHashMap<>();
+  private final Map<String, Rate> pipeTabletRateMap = new ConcurrentHashMap<>();
+  private final Map<String, Timer> pipeTabletTimeMap = new ConcurrentHashMap<>();
+  private final Map<String, Counter> pipeEmptyTabletCountMap = new ConcurrentHashMap<>();
 
   //////////////////////////// bindTo & unbindFrom (metric framework) ////////////////////////////
 
@@ -98,6 +105,55 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
             MetricLevel.IMPORTANT,
             Tag.NAME.toString(),
             pipeID));
+    pipeParseBytesMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_PARSE_BYTES.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeParseBytesRateMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateRate(
+            Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeTabletRowCountMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeTabletRowRateMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateRate(
+            Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeTabletRateMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateRate(
+            Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeTabletTimeMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateTimer(
+            Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
+    pipeEmptyTabletCountMap.putIfAbsent(
+        pipeID,
+        metricService.getOrCreateCounter(
+            Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT.toString(),
+            MetricLevel.IMPORTANT,
+            Tag.NAME.toString(),
+            pipeID));
   }
 
   @Override
@@ -109,48 +165,89 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
   }
 
   private void removeMetrics(final String pipeID) {
-    pipeTimerMap.remove(pipeID);
+    // The state of the pipe is dropped here, and the metric service is only told about it when it
+    // is bound: a pipe can be registered before the service is bound, and its drop must neither
+    // fail nor leave the maps behind
+    removeMetricMaps(pipeID);
+    if (Objects.isNull(metricService)) {
+      return;
+    }
     metricService.remove(
         MetricType.TIMER,
         Metric.PIPE_TSFILE_TO_TABLETS_TIME.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeRateMap.remove(pipeID);
     metricService.remove(
         MetricType.RATE,
         Metric.PIPE_TSFILE_TO_TABLETS_RATE.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeTabletMemoryMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_TO_TABLETS_TOTAL_MEMORY.toString(),
         Tag.NAME.toString(),
         pipeID);
-
-    pipeParseFileCountMap.remove(pipeID);
     metricService.remove(
         MetricType.COUNTER,
         Metric.PIPE_TSFILE_PARSE_FILE_COUNT.toString(),
         Tag.NAME.toString(),
         pipeID);
+    metricService.remove(
+        MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES.toString(), Tag.NAME.toString(), pipeID);
+    metricService.remove(
+        MetricType.RATE,
+        Metric.PIPE_TSFILE_PARSE_BYTES_RATE.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.COUNTER,
+        Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.RATE,
+        Metric.PIPE_TSFILE_TO_TABLETS_ROW_RATE.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.RATE,
+        Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.TIMER,
+        Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME.toString(),
+        Tag.NAME.toString(),
+        pipeID);
+    metricService.remove(
+        MetricType.COUNTER,
+        Metric.PIPE_TSFILE_TO_TABLETS_EMPTY_COUNT.toString(),
+        Tag.NAME.toString(),
+        pipeID);
   }
 
-  private void removePipeStats(final String pipeID) {
+  /**
+   * Drops the state of the pipe that the recording methods keep: the service entries of a bound
+   * service are removed by {@link #removeMetrics(String)}, the maps are always dropped here.
+   */
+  private void removeMetricMaps(final String pipeID) {
     pipeTimerMap.remove(pipeID);
     pipeRateMap.remove(pipeID);
     pipeTabletCountMap.remove(pipeID);
     pipeTabletMemoryMap.remove(pipeID);
+    pipeTabletRowCountMap.remove(pipeID);
+    pipeTabletRowRateMap.remove(pipeID);
+    pipeTabletRateMap.remove(pipeID);
+    pipeTabletTimeMap.remove(pipeID);
     pipeParseFileCountMap.remove(pipeID);
+    pipeParseBytesMap.remove(pipeID);
+    pipeParseBytesRateMap.remove(pipeID);
+    pipeEmptyTabletCountMap.remove(pipeID);
   }
 
   //////////////////////////// register & deregister ////////////////////////////
@@ -169,11 +266,9 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
       return;
     }
     try {
-      if (Objects.nonNull(metricService)) {
-        removeMetrics(pipeID);
-      } else {
-        removePipeStats(pipeID);
-      }
+      // The maps of the counters are cleared even when the service is not bound, otherwise a
+      // deregistered pipe leaves its entries behind
+      removeMetrics(pipeID);
     } finally {
       pipe.remove(pipeID);
     }
@@ -210,7 +305,19 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     }
   }
 
-  public void recordTabletGenerated(final String taskID, long tabletMemorySize) {
+  /**
+   * Records one tablet that the parser produced: its count and memory, the rows that it carries
+   * and, when the parser measures it, the time that was spent on producing it.
+   *
+   * @param rowCount the rows of the tablet, 0 when the caller does not know them
+   * @param costTimeInNanos the time that was spent on producing the tablet, negative when the
+   *     caller does not measure it
+   */
+  public void recordTabletGenerated(
+      final String taskID,
+      final long tabletMemorySize,
+      final int rowCount,
+      final long costTimeInNanos) {
     if (Objects.isNull(metricService)) {
       return;
     }
@@ -223,6 +330,66 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     final Counter tabletMemory = pipeTabletMemoryMap.get(taskID);
     if (tabletMemory != null) {
       tabletMemory.inc(tabletMemorySize);
+    }
+
+    // The rows of the tablets are the output of the parser, so their rate is the rate at which the
+    // parser turns the TsFile into rows of a tablet, next to the rate of the bytes of the TsFile
+    final Counter tabletRowCount = pipeTabletRowCountMap.get(taskID);
+    if (tabletRowCount != null) {
+      tabletRowCount.inc(rowCount);
+    }
+    final Rate tabletRowRate = pipeTabletRowRateMap.get(taskID);
+    if (tabletRowRate != null) {
+      tabletRowRate.mark(rowCount);
+    }
+    final Rate tabletRate = pipeTabletRateMap.get(taskID);
+    if (tabletRate != null) {
+      tabletRate.mark();
+    }
+
+    if (costTimeInNanos >= 0) {
+      final Timer tabletTime = pipeTabletTimeMap.get(taskID);
+      if (tabletTime != null) {
+        tabletTime.updateNanos(costTimeInNanos);
+      }
+    }
+  }
+
+  /**
+   * Records a tablet that the parser produced and then dropped, because the rows that it carries
+   * are all null or all deleted, so that the work that the parse wasted is visible next to the
+   * tablets that it kept.
+   */
+  public void recordEmptyTablet(final String taskID) {
+    if (Objects.isNull(metricService)) {
+      return;
+    }
+    final Counter emptyTabletCount = pipeEmptyTabletCountMap.get(taskID);
+    if (emptyTabletCount == null) {
+      LOGGER.info(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_GENERATED_PIPEID_DOES, taskID);
+      return;
+    }
+    emptyTabletCount.inc();
+  }
+
+  /**
+   * Records the bytes of a TsFile that the parser read, so that the rate of these bytes is the IO
+   * throughput of the parse and the sum over the files divided by the parse time is the cost of one
+   * byte of TsFile.
+   */
+  public void recordTsFileParseBytes(final String taskID, final long bytes) {
+    if (Objects.isNull(metricService)) {
+      return;
+    }
+    final Counter bytesCounter = pipeParseBytesMap.get(taskID);
+    if (bytesCounter == null) {
+      LOGGER.info(DataNodePipeMessages.FAILED_TO_RECORD_PIPE_TSFILE_TO_TABLETS, taskID);
+      return;
+    }
+    bytesCounter.inc(bytes);
+    final Rate bytesRate = pipeParseBytesRateMap.get(taskID);
+    if (bytesRate != null) {
+      bytesRate.mark(bytes);
     }
   }
 

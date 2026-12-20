@@ -24,6 +24,7 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskQueue;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.comparator.DefaultCompactionTaskComparatorImpl;
@@ -185,7 +186,7 @@ public class CompactionTaskQueueTest extends AbstractCompactionTest {
             Collections.singletonList(seqResources.get(seqResources.size() - 1)),
             true,
             new ReadChunkCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     InnerSpaceCompactionTask mockTask = Mockito.spy(task);
     Mockito.doReturn(memCost).when(mockTask).getEstimatedMemoryCost();
     Mockito.doReturn(fileNum).when(mockTask).getProcessedFileNum();
