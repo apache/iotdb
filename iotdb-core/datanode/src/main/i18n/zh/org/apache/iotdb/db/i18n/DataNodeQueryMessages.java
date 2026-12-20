@@ -76,4 +76,12 @@ public final class DataNodeQueryMessages {
           "等待重试 ConfigNode 连接时发生意外中断。";
   public static final String LOG_FAILED_TO_AUTHORIZE_CQ_ARG_FOR_USER_ARG_ARG_B436A81F =
       "CQ {} 的用户 {} 鉴权失败：{}";
+
+  // --- REST ExceptionHandler (v1 / v2) ---
+  public static final String LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC =
+      "状态码：%s，REST 请求：\"%s\" 执行失败，原因：%s";
+
+  public static final String
+      LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C =
+          "状态码：%s，queryId：%s，REST 请求：\"%s\" 执行失败，原因：%s";
 }
