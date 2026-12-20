@@ -138,6 +138,9 @@ public class TabletTagFilterTest {
   @Test
   public void testInPredicateWithMaxValuesAndNullSemantics() throws Exception {
     final int maxInLiterals = TagFilterValidator.MAX_IN_VALUES;
+    final String middle = String.format("d_%03d", maxInLiterals / 2);
+    final String last = String.format("d_%03d", maxInLiterals - 1);
+    final String outside = String.format("d_%03d", maxInLiterals);
     final List<String> literals = new ArrayList<>(maxInLiterals);
     for (int i = 0; i < maxInLiterals; i++) {
       literals.add(String.format("\"d_%03d\"", i));
@@ -159,12 +162,12 @@ public class TabletTagFilterTest {
 
     tablet.addTimestamp(1, 2L);
     tablet.addValue(1, 0, "south");
-    tablet.addValue(1, 1, "d_255");
+    tablet.addValue(1, 1, last);
     tablet.addValue(1, 2, 20.0);
 
     tablet.addTimestamp(2, 3L);
     tablet.addValue(2, 0, "west");
-    tablet.addValue(2, 1, "d_999");
+    tablet.addValue(2, 1, outside);
     tablet.addValue(2, 2, 30.0);
 
     tablet.addTimestamp(3, 4L);
@@ -173,7 +176,7 @@ public class TabletTagFilterTest {
 
     tablet.addTimestamp(4, 5L);
     tablet.addValue(4, 0, "north");
-    tablet.addValue(4, 1, "d_128");
+    tablet.addValue(4, 1, middle);
     tablet.addValue(4, 2, 50.0);
     tablet.setRowSize(5);
 
@@ -184,8 +187,8 @@ public class TabletTagFilterTest {
     Assert.assertEquals(2L, filtered.getTimestamp(1));
     Assert.assertEquals(5L, filtered.getTimestamp(2));
     Assert.assertEquals("d_000", filtered.getValue(0, 1).toString());
-    Assert.assertEquals("d_255", filtered.getValue(1, 1).toString());
-    Assert.assertEquals("d_128", filtered.getValue(2, 1).toString());
+    Assert.assertEquals(last, filtered.getValue(1, 1).toString());
+    Assert.assertEquals(middle, filtered.getValue(2, 1).toString());
   }
 
   private static TagFilterMatcher matcher(final String filter) throws Exception {

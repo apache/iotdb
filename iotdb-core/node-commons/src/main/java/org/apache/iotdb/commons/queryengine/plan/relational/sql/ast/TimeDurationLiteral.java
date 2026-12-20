@@ -63,6 +63,11 @@ public class TimeDurationLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "INTERVAL";
+  }
+
+  @Override
   public int hashCode() {
     return Objects.hash(value);
   }

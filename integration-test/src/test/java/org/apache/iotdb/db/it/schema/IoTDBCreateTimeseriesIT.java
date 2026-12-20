@@ -320,4 +320,87 @@ public class IoTDBCreateTimeseriesIT extends AbstractSchemaIT {
       fail();
     }
   }
+
+  // Creating aligned measurements preserves their declared type, encoding, and compression.
+  @Test
+  public void testCreateAlignedTimeseries() throws Exception {
+    String[] timeSeriesArray =
+        new String[] {
+          "root.sg1.d1.vector1.s1,FLOAT,PLAIN,UNCOMPRESSED", "root.sg1.d1.vector1.s2,INT64,RLE,LZ4"
+        };
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE root.sg1");
+      try {
+        statement.execute(
+            "CREATE ALIGNED TIMESERIES root.sg1.d1.vector1(s1 FLOAT encoding=PLAIN compressor=UNCOMPRESSED,s2 INT64 encoding=RLE)");
+      } catch (SQLException ignored) {
+      }
+
+      assertTimeseriesEquals(timeSeriesArray);
+    }
+  }
+
+  // Deleting an aligned measurement and recreating it with new metadata updates its schema.
+  @Test
+  public void testCreateAlignedTimeseriesWithDeletion() throws Exception {
+    String[] timeSeriesArray =
+        new String[] {
+          "root.sg1.d1.vector1.s1,DOUBLE,PLAIN,SNAPPY", "root.sg1.d1.vector1.s2,INT64,RLE,LZ4"
+        };
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE root.sg1");
+      try {
+        statement.execute(
+            "CREATE ALIGNED TIMESERIES root.sg1.d1.vector1(s1 FLOAT encoding=PLAIN compressor=UNCOMPRESSED,s2 INT64 encoding=RLE)");
+        TestUtils.deleteTimeSeries(statement, "DELETE TIMESERIES root.sg1.d1.vector1.s1");
+        statement.execute(
+            "CREATE ALIGNED TIMESERIES root.sg1.d1.vector1(s1 DOUBLE encoding=PLAIN compressor=SNAPPY)");
+      } catch (SQLException e) {
+        e.printStackTrace();
+      }
+    }
+
+    assertTimeseriesEquals(timeSeriesArray);
+    assertTimeseriesEquals(timeSeriesArray);
+  }
+
+  // Creating measurements in aligned-first order still preserves the device's alignment metadata.
+  @Test
+  public void testCreateAlignedDeviceBeforeNonAlignedMeasurement() {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("create aligned timeseries root.sg2.d (s2 int64, s3 int64)");
+      statement.execute("create timeseries root.sg2.d.s1 with datatype=INT64");
+      statement.execute("insert into root.sg2.d (time, s4) values (-1, 1)");
+      TestUtils.assertResultSetEqual(
+          statement.executeQuery("select * from root.sg2.d"),
+          "Time,root.sg2.d.s3,root.sg2.d.s4,root.sg2.d.s1,root.sg2.d.s2,",
+          Collections.singleton("-1,null,1.0,null,null,"));
+    } catch (SQLException ignored) {
+      fail();
+    }
+  }
+
+  private void assertTimeseriesEquals(String[] timeSeriesArray) throws SQLException {
+    int actualSeriesCount = 0;
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement();
+        ResultSet resultSet = statement.executeQuery("SHOW TIMESERIES root.sg1.**")) {
+      while (resultSet.next()) {
+        String actualSeries =
+            resultSet.getString(ColumnHeaderConstant.TIMESERIES)
+                + ","
+                + resultSet.getString(ColumnHeaderConstant.DATATYPE)
+                + ","
+                + resultSet.getString(ColumnHeaderConstant.ENCODING)
+                + ","
+                + resultSet.getString(ColumnHeaderConstant.COMPRESSION);
+        Assert.assertEquals(timeSeriesArray[actualSeriesCount], actualSeries);
+        actualSeriesCount++;
+      }
+    }
+    Assert.assertEquals(timeSeriesArray.length, actualSeriesCount);
+  }
 }

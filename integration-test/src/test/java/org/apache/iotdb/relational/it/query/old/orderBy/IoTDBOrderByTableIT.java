@@ -24,6 +24,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.relational.it.query.view.old.orderby.IoTDBOrderByTableViewBase;
 
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
@@ -48,6 +49,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.assertQueryFails;
 import static org.apache.iotdb.relational.it.query.old.aligned.TableUtils.USE_DB;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -55,7 +57,7 @@ import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBOrderByTableIT {
+public class IoTDBOrderByTableIT extends IoTDBOrderByTableViewBase {
 
   // the data can be viewed in
   // https://docs.google.com/spreadsheets/d/1OWA1bKraArCwWVnuTjuhJ5yLG0PFLdD78gD6FjquepI/edit#gid=0
@@ -106,6 +108,7 @@ public class IoTDBOrderByTableIT {
     EnvFactory.getEnv().getConfig().getDataNodeCommonConfig().setSortBufferSize(1024 * 1024L);
     EnvFactory.getEnv().initClusterEnvironment();
     insertData();
+    prepareViewData();
   }
 
   @AfterClass
@@ -324,7 +327,8 @@ public class IoTDBOrderByTableIT {
     String sql =
         "select Time,num,bigNum,floatNum,str,bool from table0 where device='d1' order by str desc, floatNum desc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderBy(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -404,7 +408,8 @@ public class IoTDBOrderByTableIT {
     String sql =
         "select Time,num,bigNum,floatNum,str,bool from table0 where device='d1' order by str desc, str asc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderBy(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderBy(sql, ans);
   }
 
   @Test
@@ -793,7 +798,8 @@ public class IoTDBOrderByTableIT {
     String sql =
         "select Time,device,num,bigNum,floatNum,str,bool from table0 order by num desc, device asc";
     int[] ans = {2, 1, 0, 7, 8, 5, 9, 4, 3, 6, 10, 11, 13, 12, 14};
-    testNormalOrderByAlignByDevice(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   @Test
@@ -801,7 +807,8 @@ public class IoTDBOrderByTableIT {
     String sql =
         "select Time,device,num,bigNum,floatNum,str,bool from table0 order by str desc, device asc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderByAlignByDevice(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   @Test
@@ -825,7 +832,8 @@ public class IoTDBOrderByTableIT {
     String sql =
         "select Time,device,num,bigNum,floatNum,str,bool from table0 order by str desc, floatNum desc, device asc";
     int[] ans = {3, 2, 5, 12, 0, 9, 13, 8, 4, 7, 1, 10, 6, 11, 14};
-    testNormalOrderByAlignByDevice(sql, org.bouncycastle.util.Arrays.reverse(ans));
+    ArrayUtils.reverse(ans);
+    testNormalOrderByAlignByDevice(sql, ans);
   }
 
   private void testNormalOrderByMixAlignBy(String sql, int[] ans) {
@@ -1303,7 +1311,7 @@ public class IoTDBOrderByTableIT {
   private void errorTest(String sql, String error) {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
-      statement.executeQuery(sql);
+      assertEquals(error, assertQueryFails(statement, sql).getMessage());
     } catch (Exception e) {
       assertEquals(error, e.getMessage());
     }

@@ -18,6 +18,7 @@
 @REM
 
 @echo off
+setlocal
 
 pushd %~dp0..\..
 if NOT DEFINED CONFIGNODE_HOME set CONFIGNODE_HOME=%cd%
@@ -34,8 +35,7 @@ IF EXIST "%CONFIGNODE_HOME%\conf\iotdb-system.properties" (
   )
 )
 
-for /f  "eol=; tokens=2,2 delims==" %%i in ('findstr /i "^cn_internal_port"
-"%config_file%"') do (
+for /f  "eol=; tokens=2,2 delims==" %%i in ('findstr /i "^cn_internal_port" %config_file%') do (
   set cn_internal_port=%%i
 )
 @REM trim the port
@@ -59,7 +59,12 @@ if not defined cn_internal_port (
 echo "check whether the cn_internal_port is used..., port is %cn_internal_port%"
 
 echo %cn_internal_address%:%cn_internal_port%;
-for /f "tokens=5" %%a in ('netstat /ano ^| findstr :%cn_internal_port% ^| findstr LISTENING ') do (
-  taskkill /f /pid %%a
-    echo "close ConfigNode, PID:" %%a
+for /f "tokens=5" %%a in ('netstat /ano ^| findstr /c:":%cn_internal_port% " ^| findstr LISTENING') do (
+  call "%~dp0..\..\conf\windows\iotdb-common.bat" stop-node %%a
+  if errorlevel 1 (
+    taskkill /f /pid %%a
+    if errorlevel 1 exit /b 1
+  )
+  echo "close ConfigNode, PID:" %%a
 )
+exit /b 0

@@ -31,7 +31,7 @@ import org.junit.runner.RunWith;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBAlignedLastQuery2IT extends IoTDBAlignedLastQueryIT {
+public class IoTDBAlignedLastQuery2IT extends IoTDBAlignedLastQueryTestBase {
 
   @BeforeClass
   public static void setUp() throws Exception {

@@ -126,6 +126,66 @@ public class ResultChunkingEndToEndTest {
   }
 
   @Test(timeout = 60_000)
+  public void testHeldBlockLargerThanPayloadRoundTrip() throws Exception {
+    // the continuation holds the second block, which is larger than a whole payload, and the
+    // response resuming it has to start its fragment with a total length for the client
+    int[] textSizes = {300 * 1024, 400 * 1024, 8};
+    char[] fills = {'a', 'b', 'c'};
+    List<ByteBuffer> blocks = new ArrayList<>();
+    for (int i = 0; i < textSizes.length; i++) {
+      blocks.add(
+          new TsBlockSerde()
+              .serialize(buildTsBlockWithText(1_000L * (i + 1), fills[i], textSizes[i])));
+    }
+
+    ServerSideSimulation server = new ServerSideSimulation(blocks, 100);
+
+    IClientRPCService.Iface client = mock(IClientRPCService.Iface.class);
+    when(client.closeOperation(any(TSCloseOperationReq.class)))
+        .thenReturn(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
+    when(client.fetchResultsV2(any(TSFetchResultsReq.class)))
+        .thenAnswer(invocation -> server.handleFetchResults(invocation.getArgument(0)));
+
+    IoTDBRpcDataSet dataSet =
+        new IoTDBRpcDataSet(
+            "",
+            List.of(COLUMN, TEXT_COLUMN),
+            List.of(TSDataType.INT64.name(), TSDataType.TEXT.name()),
+            null,
+            true,
+            true,
+            1L,
+            2L,
+            client,
+            3L,
+            null,
+            100,
+            0,
+            ZoneId.systemDefault(),
+            RpcUtils.DEFAULT_TIME_FORMAT,
+            1_000_000,
+            true,
+            new ArrayList<>(Arrays.asList(0, 1)));
+
+    for (int i = 0; i < textSizes.length; i++) {
+      assertTrue(dataSet.next());
+      String value = dataSet.getString(TEXT_COLUMN);
+      assertEquals(textSizes[i], value.length());
+      assertEquals(fills[i], value.charAt(0));
+    }
+    assertFalse(dataSet.next());
+
+    assertEquals("the held block must cost no extra response", 4, server.rpcCount.get());
+    for (int payload : server.payloadSizes) {
+      assertTrue(
+          String.format("one response payload %d exceeds the bound %d", payload, MAX_PAYLOAD_SIZE),
+          payload <= MAX_PAYLOAD_SIZE);
+    }
+    assertTrue(server.releaseCount.get() > 0);
+    assertEquals("the pending fragment must be cleared in the end", null, server.getPendingBlock());
+  }
+
+  @Test(timeout = 60_000)
   public void testSmallResultUsesOneResponseWithoutFragment() throws Exception {
     TsBlockBuilder builder = new TsBlockBuilder(List.of(TSDataType.INT64));
     builder.getTimeColumnBuilder().writeLong(1L);
@@ -197,12 +257,17 @@ public class ResultChunkingEndToEndTest {
 
     private ServerSideSimulation(ByteBuffer serialized, int positionCount, int totalLength)
         throws Exception {
-      this.serialized = serialized;
-      this.positionCount = positionCount;
-      this.totalLength = totalLength;
-      this.remainingBlocks.add(serialized);
+      this(List.of(serialized), positionCount);
+    }
+
+    private ServerSideSimulation(List<ByteBuffer> blocks, int fetchSize) throws Exception {
+      this.serialized = null;
+      this.positionCount = fetchSize;
+      this.totalLength = -1;
+      this.remainingBlocks.addAll(blocks);
       this.queryExecution = Mockito.mock(IQueryExecution.class);
       Mockito.when(queryExecution.getPendingResultFragment()).thenReturn(pendingFragment);
+      Mockito.when(queryExecution.isResultAvailable()).thenReturn(true);
       Mockito.when(queryExecution.getByteBufferBatchResult())
           .thenAnswer(
               invocation ->
@@ -245,6 +310,18 @@ public class ResultChunkingEndToEndTest {
     private ByteBuffer getPendingBlock() {
       return pendingFragment.getBlock();
     }
+  }
+
+  /** [time=time, v=time/1000, text=textSize bytes of {@code fill}]. */
+  private static TsBlock buildTsBlockWithText(long time, char fill, int textSize) {
+    byte[] value = new byte[textSize];
+    Arrays.fill(value, (byte) fill);
+    TsBlockBuilder builder = new TsBlockBuilder(Arrays.asList(TSDataType.INT64, TSDataType.TEXT));
+    builder.getTimeColumnBuilder().writeLong(time);
+    builder.getColumnBuilder(0).writeLong(time / 1000);
+    builder.getColumnBuilder(1).writeBinary(new Binary(value));
+    builder.declarePosition();
+    return builder.build();
   }
 
   /** [time=1, v=10, text="small"], [time=2, v=20, text=<LARGE_VALUE_SIZE bytes>]. */

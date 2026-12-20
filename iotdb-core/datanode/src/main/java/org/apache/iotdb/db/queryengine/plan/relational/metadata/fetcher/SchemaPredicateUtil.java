@@ -22,7 +22,15 @@ package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNotNullPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNullPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LikePredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.filter.SchemaFilterType;
 import org.apache.iotdb.commons.schema.filter.impl.StringValueFilterVisitor;
@@ -36,20 +44,208 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.schema
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.schema.ConvertSchemaPredicateToFilterVisitor;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.IrUtils;
 
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Pair;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public class SchemaPredicateUtil {
 
   private SchemaPredicateUtil() {}
+
+  // Resolve the permutation once per IN list. Separating the columns into scalar INs would
+  // introduce devices that do not occur in any of the supplied tuples.
+  static Set<IDeviceID> getTupleDeviceIds(InPredicate predicate, TsTable table) {
+    int size = table.getTagNum();
+    if (size == 0
+        || !(predicate.getValue() instanceof Row columns)
+        || columns.getItems().size() != size
+        || !(predicate.getValueList() instanceof InListExpression list)) {
+      return Collections.emptySet();
+    }
+    int[] ordinals = new int[size];
+    boolean[] seen = new boolean[size];
+    for (int i = 0; i < size; i++) {
+      if (!(columns.getItems().get(i) instanceof SymbolReference symbol)) {
+        return Collections.emptySet();
+      }
+      int ordinal = table.getTagColumnOrdinal(symbol.getName());
+      if (ordinal < 0 || ordinal >= size || seen[ordinal]) {
+        return Collections.emptySet();
+      }
+      seen[ordinal] = true;
+      ordinals[i] = ordinal;
+    }
+
+    Set<IDeviceID> devices = new LinkedHashSet<>();
+    String[] values = new String[size];
+    for (Expression item : list.getValues()) {
+      if (!(item instanceof Row row) || row.getItems().size() != size) {
+        return Collections.emptySet();
+      }
+      for (int i = 0; i < size; i++) {
+        if (!(row.getItems().get(i) instanceof StringLiteral literal)) {
+          return Collections.emptySet();
+        }
+        values[ordinals[i]] = literal.getValue();
+      }
+      devices.add(
+          TableDeviceSchemaFetcher.convertTagValuesToDeviceID(table.getTableName(), values));
+    }
+    return devices;
+  }
+
+  // Reuse the common bindings for all disjunctions in a conjunction. The residual filter
+  // still checks every outer predicate, including constraints that cannot supply a TAG.
+  static final class ExactTagTuple {
+    private final String tableName;
+    private final Map<String, Integer> tagOrdinals = new HashMap<>();
+    private final Function<String, Integer> lookupOrdinal;
+    private final String[] commonValues;
+    private final boolean[] commonBound;
+    private final String[] values;
+    private final boolean[] bound;
+
+    ExactTagTuple(TsTable table, List<Expression> predicates) {
+      tableName = table.getTableName();
+      lookupOrdinal = table::getTagColumnOrdinal;
+      values = new String[table.getTagNum()];
+      // A bound SQL NULL is distinct from a TAG missing from this arm.
+      bound = new boolean[values.length];
+      for (Expression predicate : predicates) {
+        bind(predicate);
+      }
+      commonValues = values.clone();
+      commonBound = bound.clone();
+    }
+
+    Set<IDeviceID> getDeviceIds(LogicalExpression disjunction) {
+      // Validate first so even a late fuzzy arm can fall back without allocating device IDs.
+      if (values.length == 0
+          || disjunction.getOperator() != LogicalExpression.Operator.OR
+          || !collect(disjunction, null)) {
+        return Collections.emptySet();
+      }
+      Set<IDeviceID> devices = new LinkedHashSet<>();
+      collect(disjunction, devices);
+      return devices;
+    }
+
+    private boolean collect(Expression arm, Set<IDeviceID> devices) {
+      if (arm instanceof LogicalExpression logical
+          && logical.getOperator() == LogicalExpression.Operator.OR) {
+        for (int i = 0; i < logical.getTerms().size(); i++) {
+          if (!collect(logical.getTerms().get(i), devices)) {
+            return false;
+          }
+        }
+        return true;
+      }
+      System.arraycopy(commonValues, 0, values, 0, values.length);
+      System.arraycopy(commonBound, 0, bound, 0, bound.length);
+      if (!bind(arm)) {
+        return false;
+      }
+      if (devices != null) {
+        devices.add(TableDeviceSchemaFetcher.convertTagValuesToDeviceID(tableName, values));
+        return true;
+      }
+      for (boolean present : bound) {
+        if (!present) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    private boolean bind(Expression expression) {
+      if (expression instanceof LogicalExpression logical
+          && logical.getOperator() == LogicalExpression.Operator.AND) {
+        for (int i = 0; i < logical.getTerms().size(); i++) {
+          if (!bind(logical.getTerms().get(i))) {
+            return false;
+          }
+        }
+        return true;
+      }
+      if (expression instanceof IsNullPredicate isNull) {
+        return bindTag(isNull.getValue(), null);
+      }
+      if (!(expression instanceof ComparisonExpression equality)
+          || equality.getOperator() != ComparisonExpression.Operator.EQUAL) {
+        return false;
+      }
+      if (equality.getRight() instanceof StringLiteral literal) {
+        return bindTag(equality.getLeft(), literal.getValue());
+      }
+      return equality.getLeft() instanceof StringLiteral literal
+          && bindTag(equality.getRight(), literal.getValue());
+    }
+
+    private boolean bindTag(Expression column, String value) {
+      if (!(column instanceof SymbolReference symbol)) {
+        return false;
+      }
+      int index = tagOrdinals.computeIfAbsent(symbol.getName(), lookupOrdinal);
+      if (index < 0
+          || index >= bound.length
+          || (bound[index] && !Objects.equals(values[index], value))) {
+        return false;
+      }
+      bound[index] = true;
+      values[index] = value;
+      return true;
+    }
+  }
+
+  // The schema filter visitor assumes simple string predicates. Keep computed expressions and
+  // predicates that need SQL three-valued logic on the normal ShowDevice path.
+  static boolean canFilterDevice(Expression predicate, TsTable table, List<String> attributes) {
+    if (predicate instanceof LogicalExpression logical) {
+      return logical.getTerms().stream().allMatch(term -> canFilterDevice(term, table, attributes));
+    }
+    Expression column;
+    if (predicate instanceof ComparisonExpression comparison
+        && comparison.getOperator() != ComparisonExpression.Operator.IS_DISTINCT_FROM
+        && (comparison.getLeft() instanceof StringLiteral
+            || comparison.getRight() instanceof StringLiteral)) {
+      column =
+          comparison.getLeft() instanceof StringLiteral
+              ? comparison.getRight()
+              : comparison.getLeft();
+    } else if (predicate instanceof IsNullPredicate isNull) {
+      column = isNull.getValue();
+    } else if (predicate instanceof IsNotNullPredicate isNotNull) {
+      column = isNotNull.getValue();
+    } else if (predicate instanceof InPredicate in
+        && in.getValueList() instanceof InListExpression list
+        && list.getValues().stream().allMatch(StringLiteral.class::isInstance)) {
+      column = in.getValue();
+    } else if (predicate instanceof LikePredicate like
+        && like.getPattern() instanceof StringLiteral
+        && like.getEscape().map(StringLiteral.class::isInstance).orElse(true)) {
+      column = like.getValue();
+    } else if (predicate instanceof BetweenPredicate between
+        && between.getMin() instanceof StringLiteral
+        && between.getMax() instanceof StringLiteral) {
+      column = between.getValue();
+    } else {
+      return false;
+    }
+    return column instanceof SymbolReference symbol
+        && (table.getTagColumnOrdinal(symbol.getName()) >= 0
+            || attributes.contains(symbol.getName()));
+  }
 
   // pair.left is expressions that only contain tag columns
   // pair.right is expressions that contain at least one attribute column
@@ -65,6 +261,11 @@ public class SchemaPredicateUtil {
         new CheckSchemaPredicateVisitor.Context(table, queryContext, isDirectDeviceQuery);
     for (final Expression expression : expressionList) {
       if (Objects.isNull(expression)) {
+        continue;
+      }
+      if (expression instanceof InPredicate in && in.getValue() instanceof Row) {
+        // Evaluate unsupported combinations and nullable tuples as rows in SchemaRegion.
+        tagFuzzyList.add(in);
         continue;
       }
       if (expression instanceof BetweenPredicate) {

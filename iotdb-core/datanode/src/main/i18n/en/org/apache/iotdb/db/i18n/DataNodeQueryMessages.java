@@ -20,6 +20,43 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodeQueryMessages {
+
+  public static final String
+      EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801 =
+          "No external pipe plugin named %s is visible in the current SQL dialect";
+  public static final String
+      EXCEPTION_FAILED_TO_READ_THE_PIPE_PLUGIN_JAR_AT_ARG_AC8E571A =
+          "Failed to read the pipe plugin JAR at %s";
+
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_FUNCTION_ARG_THE_FUNCTION_DOES_NOT_EXIST_6E9A8A0B =
+          "Failed to show create function %s, the function does not exist.";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_TRIGGER_ARG_THE_TRIGGER_DOES_NOT_EXIST_F7121173 =
+          "Failed to show create trigger %s, the trigger does not exist.";
+  public static final String
+      EXCEPTION_FAILED_TO_SHOW_CREATE_CONTINUOUS_QUERY_ARG_THE_CONTINUOUS_QUERY_DOES_NOT_EXIST_AC12C361 =
+          "Failed to show create continuous query %s, the continuous query does not exist.";
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATA_PARTITION_FOR_ARG_AT_ARG_A5AABFF2 =
+      "Test insertion requires an existing data partition for %s at %s";
+
+  public static final String EXCEPTION_INVALID_TEST_INSERTION_ACKNOWLEDGEMENT_FROM_ARG_E2F722A6 =
+      "Invalid test insertion acknowledgement from %s";
+
+  public static final String MESSAGE_TEST_INSERTION_TARGET_REGION_DOES_NOT_EXIST_A4645EC1 =
+      "Test insertion target region does not exist";
+
+  public static final String MESSAGE_TEST_INSERTION_ACCEPTS_ONLY_INSERTION_PLANS_TARGETING_DATA_REGIONS_319E02A6 =
+      "Test insertion accepts only insertion plans targeting data regions";
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_AN_EXISTING_DATABASE_FOR_EVERY_DEVICE_22548137 =
+      "Test insertion requires an existing database for every device";
+
+  public static final String EXCEPTION_TEST_INSERTION_HAS_NO_EXECUTABLE_INSERTION_PLAN_803B3A76 =
+      "Test insertion has no executable insertion plan";
+
+  public static final String EXCEPTION_TEST_INSERTION_REQUIRES_EXISTING_SCHEMA_DEVICES_AND_ATTRIBUTES_METADATA_CHANGES_ARE_NOT_ALLOWED_8CF4EF1B =
+      "Test insertion requires existing schema, devices and attributes; metadata changes are not allowed";
   public static final String EXCEPTION_QUERY_ATTEMPT_ARG_IS_CLOSED_12143E89 = "Query attempt %s is closed.";
   public static final String EXCEPTION_QUERY_ATTEMPT_ARG_ADMISSION_EXPIRED_DEADLINE_ARG_NS_NOW_ARG_NS_16A9846C = "Query attempt %s admission expired: deadline=%d ns, now=%d ns.";
   public static final String EXCEPTION_INVALID_QUERY_ADMISSION_ISSUER_FOR_ATTEMPT_ARG_9D1C4E9C = "Invalid query admission issuer for attempt %s.";
@@ -44,6 +81,11 @@ public final class DataNodeQueryMessages {
       "Failed to read TsFile model information before tablet conversion for statement %s: %s";
   public static final String EXCEPTION_FAILED_TO_LOAD_TSFILES_AFTER_TABLET_CONVERSION_DETAILS_ARG_53647EC5 =
       "Failed to load TsFiles after tablet conversion. Details: %s";
+  public static final String
+      EXCEPTION_TSFILE_ARG_HAS_AN_UNCERTAIN_LOAD_OUTCOME_RETRY_WAS_SKIPPED_70149528 =
+          "TsFile %s has an uncertain LOAD outcome; retry was skipped.";
+  public static final String EXCEPTION_FAILED_TO_LOAD_TSFILES_DETAILS_ARG_D79C19DB =
+      "Failed to load TsFiles. Details: %s";
   public static final String LOG_LOAD_REJECTED_UUID_ARG_REGION_ARG_ENDPOINT_ARG_STATUS_ARG_8ED0679E =
       "LOAD rejected: uuid={}, region={}, endpoint={}, status={}";
   public static final String MESSAGE_TARGET_NODE_REJECTED_LOAD_WITHOUT_A_STATUS_OR_A_MESSAGE_F4E4C645 =
@@ -201,8 +243,6 @@ public final class DataNodeQueryMessages {
       "Failed to send new data block event, attempt times: {}";
   public static final String FAILED_TO_SEND_END_OF_DATA_BLOCK_EVENT =
       "Failed to send end of data block event, attempt times: {}";
-  public static final String FAILED_TO_SEND_END_OF_DATA_BLOCK_EVENT_2 =
-      "Failed to send end of data block event after all retry";
   public static final String SOURCE_HANDLE_IS_BLOCKED =
       "Source handle is blocked.";
   public static final String RESERVED_DATA_BLOCK_SIZE_IS_NULL =
@@ -320,8 +360,6 @@ public final class DataNodeQueryMessages {
       "Some specified tag columns are not exist in query dataset.";
   public static final String NUMBER_OF_FIELD_COLUMNS_SHOULD_BE_LARGER_THAN =
       "Number of field columns should be larger than 0.";
-  public static final String ALL_CHILD_SHOULD_HAVE_SAME_TIME_COLUMN_RESULT =
-      "All child should have same time column result!";
   public static final String LAST_READ_RESULT_SHOULD_ONLY_HAVE_ONE_RECORD =
       "last read result should only have one record";
 
@@ -1045,8 +1083,9 @@ public final class DataNodeQueryMessages {
       "Argument %s should be a number";
   public static final String ARGUMENT_SHOULD_CONTAIN_AT_LEAST_ONE_PATH =
       "Argument %s should contain at least one path";
-  public static final String READ_TSFILE_PATH_IS_NOT_ALLOWED =
-      "readTsFile path %s is not allowed because it may access IoTDB data directory %s";
+  public static final String
+      READTSFILE_PATH_ARG_DOES_NOT_EXIST_OR_IS_NOT_IN_AN_ALLOWED_DIRECTORY_79968D82 =
+          "readTsFile path %s does not exist or is not in an allowed directory";
   public static final String OUTPUT_COLUMN_NAMES_AND_TYPES_SIZE_MISMATCH =
       "Output column names and types size mismatch";
   public static final String OUTPUT_COLUMN_NAMES_AND_CATEGORIES_SIZE_MISMATCH =
@@ -2202,6 +2241,10 @@ public final class DataNodeQueryMessages {
       "Second argument of Aggregate functions [%s] should be orderable";
   public static final String AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_TWO_OR_THREE_ARGUMENTS =
       "Aggregate functions [%s] should only have two or three arguments";
+  public static final String AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_ONE_TWO_OR_THREE_ARGUMENTS_C1ADA261 =
+      "Aggregate functions [%s] should only have one, two or three arguments";
+  public static final String SECOND_ARGUMENT_OF_AGGREGATE_FUNCTIONS_S_SHOULD_BE_A_POSITIVE_DURATION_LITERAL_OR_INTEGER_498530E4 =
+      "Second argument of Aggregate functions [%s] should be a positive duration literal (e.g. 1s, 1m, 1h) or an integer literal";
   public static final String AGGREGATE_FUNCTIONS_S_SHOULD_ONLY_HAVE_TWO_ARGUMENTS =
       "Aggregate functions [%s] should only have two arguments";
   public static final String SECOND_ARGUMENT_OF_AGGREGATE_FUNCTIONS_S_SHOULD_BE_NUMBERIC_TYPE_AND_DO_NOT_USE =
@@ -2425,6 +2468,12 @@ public final class DataNodeQueryMessages {
       "Invalid argument %s. Partitioning can not be specified for table argument with row semantics";
   public static final String INVALID_ARGUMENT_S_ORDERING_CAN_NOT_BE_SPECIFIED_FOR_TABLE_ARGUMENT_WITH_ROW_SEMANTICS =
       "Invalid argument %s. Ordering can not be specified for table argument with row semantics";
+  public static final String
+      EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_ARGUMENT_S_MUST_BE_IN_ASCENDING_ORDER_5E26E74A =
+          "The ORDER BY clause of the %s argument must be in ascending order.";
+  public static final String
+      EXCEPTION_THE_ORDER_BY_CLAUSE_OF_THE_ARGUMENT_S_MUST_BE_IN_DESCENDING_ORDER_C2B688D7 =
+          "The ORDER BY clause of the %s argument must be in descending order.";
   public static final String INVALID_SCALAR_ARGUMENT_S_EXPECTED_TYPE_S_GOT_S =
       "Invalid scalar argument '%s'. Expected type %s, got %s";
   public static final String INVALID_SCALAR_ARGUMENT_S_S =
@@ -2774,7 +2823,13 @@ public final class DataNodeQueryMessages {
   public static final String LOADTSFILEANALYZER_CURRENT_DATANODE_IS_READ_ONLY_WILL_TRY_TO_CONVERT_TO_TABLETS_AND =
       "LoadTsFileAnalyzer: Current datanode is read only, will try to convert to tablets and insert later.";
   public static final String LOAD_ANALYSIS_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_ANALYZED_PROGRESS_ARG_PERCENT =
-      "Load - Analysis Stage: {}/{} tsfiles have been analyzed, progress: {}%";
+      "Load - Analysis Stage: {}/{} tsfiles have been analyzed, progress: {}% ({} MB/s, ETA {}s).";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_ANALYZING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_066251CF =
+      "Load - Analysis Stage: analyzing {} tsfiles ({} bytes in total).";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_TSFILE_ARG_ARG_ARG_ANALYZED_IN_ARG_MS_PROGRESS_ARG_PERCENT_318700FB =
+      "Load - Analysis Stage: tsfile [{}/{}] {} analyzed in {} ms, progress: {}%.";
+  public static final String LOG_LOAD_ANALYSIS_STAGE_FINISHED_ARG_TSFILES_ARG_BYTES_ANALYZED_IN_ARG_MS_ARG_MB_S_0DF2E133 =
+      "Load - Analysis Stage: finished, {} tsfiles ({} bytes) analyzed in {} ms, {} MB/s.";
   public static final String THE_FILE_ARG_IS_NOT_A_VALID_TSFILE_PLEASE_CHECK_THE_INPUT_FILE =
       "The file {} is not a valid tsfile. Please check the input file.";
   public static final String TSFILE_ARG_IS_A_ARG_MODEL_FILE =
@@ -2880,6 +2935,18 @@ public final class DataNodeQueryMessages {
       "LoadTsFileScheduler: Region migration was detected during loading TsFile {}, will convert to insertion to avoid data loss";
   public static final String LOAD_TSFILE_ARG_SUCCESSFULLY_LOAD_PROCESS_ARG_ARG =
       "Load TsFile {} Successfully, load process [{}/{}]";
+  public static final String LOG_LOAD_LOADING_STAGE_LOADING_ARG_TSFILES_ARG_BYTES_IN_TOTAL_0B0317B1 =
+      "Load - Loading Stage: loading {} tsfiles ({} bytes in total).";
+  public static final String LOG_LOAD_LOADING_STAGE_ARG_ARG_TSFILES_HAVE_BEEN_LOADED_PROGRESS_ARG_ARG_MB_S_ETA_ARGS_5C0CACFE =
+      "Load - Loading Stage: {}/{} tsfiles have been loaded, progress: {}% ({} MB/s, ETA {}s).";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_ARG_ARG_LOADED_IN_ARG_MS_D207F667 =
+      "Load - Loading Stage: tsfile [{}/{}] {} loaded in {} ms.";
+  public static final String LOG_LOAD_LOADING_STAGE_FINISHED_ARG_ARG_TSFILES_LOADED_IN_ARG_MS_ARG_MB_S_ARG_FAILED_9CBD7E37 =
+      "Load - Loading Stage: finished, {}/{} tsfiles loaded in {} ms, {} MB/s, {} failed.";
+  public static final String LOG_LOAD_LOADING_STAGE_FAILED_TSFILES_BY_REASON_ARG_40D0FAA8 =
+      "Load - Loading Stage: failed tsfiles by reason: {}.";
+  public static final String LOG_REGION_MIGRATION_B31E0BF5 = "Region migration";
+  public static final String LOG_LOAD_FAILED_2F1CD0C3 = "load failed";
   public static final String
       LOG_LOAD_BATCH_FINISHED_DELETING_ARG_SOURCE_TSFILES_AFTER_LOAD_3A9E4F5B =
           "LOAD batch finished, deleting {} source TSFiles after load";
@@ -3071,8 +3138,6 @@ public final class DataNodeQueryMessages {
       "Data type %s is not supported.";
   public static final String QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC =
       "data type %s is not supported when convert data at client";
-  public static final String QUERY_EXCEPTION_CHILD_SIZE_OF_INNERTIMEJOINOPERATOR_SHOULD_BE_LARGER_THAN_4E7CF105 =
-      "Child size of InnerTimeJoinOperator should be larger than 1.";
   public static final String QUERY_EXCEPTION_THE_OPERATOR_CANNOT_CONTINUE_UNTIL_THE_FORECAST_EXECUTION_AF8A3145 =
       "The operator cannot continue until the forecast execution is done.";
   public static final String QUERY_EXCEPTION_RESULT_TYPE_MISMATCH_FOR_ATTRIBUTE_S_EXPECTED_S_ACTUAL_S_E5637B91 =
@@ -3642,7 +3707,6 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_CURRENT_THREAD_DOES_NOT_HOLD_LOCK_68FFB1D9 = "Current thread does not hold lock";
   public static final String EXCEPTION_ROOT_OPERATOR_SHOULD_NOT_BE_NULL_F4890A7A = "root Operator should not be null";
   public static final String EXCEPTION_SINK_SHOULD_NOT_BE_NULL_3CC4F006 = "Sink should not be null";
-  public static final String EXCEPTION_INITIALCOUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_8B333953 = "initialCount shouldn't be null here";
   public static final String EXCEPTION_COUNT_SHOULDN_QUOTE_T_BE_NULL_HERE_1EBA9339 = "count shouldn't be null here";
   public static final String EXCEPTION_TASKID_IS_NULL_E1221EB2 = "taskId is null";
   public static final String EXCEPTION_INSTANCEID_IS_NULL_343234DC = "instanceId is null";
@@ -4740,6 +4804,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ALL_COALESCE_OPERANDS_A5374A6A = "All COALESCE operands";
 
+  public static final String EXCEPTION_TUPLE_IN_REQUIRES_COLUMN_REFERENCES_ON_THE_LEFT_AND_ROWS_OF_STRING_LITERALS_OR_NULL_ON_THE_RIGHT_C27A8F43 =
+      "Tuple IN requires column references on the left and rows of string literals or NULL on the right";
+
   public static final String EXCEPTION_IN_VALUE_AND_LIST_ITEMS_5D5CF98A = "IN value and list items";
 
   public static final String EXCEPTION_CONSTANT_EXPRESSION_CANNOT_CONTAIN_A_SUBQUERY_60319D92 =
@@ -4764,6 +4831,9 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_ORDER_BY_IN_SUBQUERY_MAY_HAVE_NO_EFFECT_8A480B62 =
       "ORDER BY in subquery may have no effect";
+
+  public static final String EXCEPTION_TZ_CLAUSES_OF_SUBQUERIES_ARE_INCONSISTENT_ARG_11B52902 =
+      "TZ() clauses of subqueries are inconsistent: %s";
 
   public static final String EXCEPTION_WHERE_CLAUSE_6F66E904 = "WHERE clause";
 
@@ -4975,6 +5045,66 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_ARG_ARG_MS_ARG_INVOCATIONS_ARG_APPLICATIONS_F056BD84 =
       "%s: %s ms, %s invocations, %s applications";
 
+  public static final String EXCEPTION_COLUMNS_EXPRESSIONS_CANNOT_BE_USED_TO_INFER_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_D780C590 =
+      "COLUMNS expressions cannot be used to infer source column groups in a multi-value UNPIVOT";
+  public static final String EXCEPTION_COLUMNS_EXPRESSION_IN_UNPIVOT_DID_NOT_SELECT_ANY_SOURCE_COLUMNS_933A605D =
+      "COLUMNS expression in UNPIVOT did not select any source columns";
+  public static final String EXCEPTION_ALL_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_MUST_CONTAIN_THE_SAME_NUMBER_OF_COLUMNS_3B42B00F =
+      "All source column groups in a multi-value UNPIVOT must contain the same number of columns";
+  public static final String EXCEPTION_THE_NUMBER_OF_SOURCE_COLUMNS_IN_EACH_UNPIVOT_GROUP_MUST_MATCH_THE_NUMBER_OF_VALUE_COLUMNS_B6681F40 =
+      "The number of source columns in each UNPIVOT group must match the number of value columns";
+  public static final String EXCEPTION_SOURCE_COLUMN_GROUPS_IN_A_MULTI_VALUE_UNPIVOT_DO_NOT_SUPPORT_EXPRESSIONS_OR_CASTS_2234733C =
+      "Source column groups in a multi-value UNPIVOT do not support expressions or casts";
+  public static final String EXCEPTION_EACH_SOURCE_EXPRESSION_IN_A_SINGLE_VALUE_UNPIVOT_MUST_REFERENCE_EXACTLY_ONE_INPUT_COLUMN_8A926C8E =
+      "Each source expression in a single-value UNPIVOT must reference exactly one input column";
+  public static final String EXCEPTION_DUPLICATE_COLUMN_NAME_IN_UNPIVOT_OUTPUT_ARG_75EC57F1 =
+      "Duplicate column name in UNPIVOT output: %s";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_TYPES_ARE_NOT_COMPATIBLE_C171107C =
+      "UNPIVOT source types are not compatible";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_COLUMN_DOES_NOT_EXIST_ARG_F62BA0EC =
+      "UNPIVOT source column does not exist: %s";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_COLUMN_IS_AMBIGUOUS_ARG_8533957A =
+      "UNPIVOT source column is ambiguous: %s";
+  public static final String EXCEPTION_INCLUDE_NULLS_IS_ONLY_SUPPORTED_IN_SQL_STYLE_UNPIVOT_055D9EEA =
+      "INCLUDE NULLS is only supported in SQL-style UNPIVOT";
+  public static final String EXCEPTION_UNPIVOT_SOURCE_EXPRESSIONS_CANNOT_CONTAIN_AGGREGATE_WINDOW_OR_SUBQUERY_EXPRESSIONS_D0BF754B =
+      "UNPIVOT source expressions cannot contain aggregate, window, or subquery expressions";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_REQUIRES_INPUT_MATERIALIZATION_BEFORE_ANALYSIS_7867520A =
+      "Dynamic PIVOT requires input materialization before analysis";
+  public static final String EXCEPTION_PIVOT_ON_EXPRESSIONS_MUST_NOT_CONTAIN_AGGREGATES_WINDOW_FUNCTIONS_OR_SUBQUERIES_7871DB04 =
+      "PIVOT ON expressions must not contain aggregates, window functions or subqueries";
+  public static final String EXCEPTION_PIVOT_USING_MUST_CONTAIN_EXACTLY_ONE_AGGREGATE_WITHOUT_WINDOW_FUNCTIONS_OR_SUBQUERIES_FCBE60F2 =
+      "PIVOT USING must contain exactly one aggregate without window functions or subqueries";
+  public static final String EXCEPTION_PIVOT_GROUP_BY_ACCEPTS_ONLY_INPUT_COLUMN_REFERENCES_4C143F37 =
+      "PIVOT GROUP BY accepts only input column references";
+  public static final String EXCEPTION_PIVOT_IN_VALUES_MUST_BE_CONSTANT_AND_CONVERTIBLE_TO_THE_ON_EXPRESSION_TYPE_760875BC =
+      "PIVOT IN values must be constant and convertible to the ON expression type";
+  public static final String EXCEPTION_DUPLICATE_VALUE_IN_PIVOT_IN_LIST_ARG_9051FEC2 =
+      "Duplicate value in PIVOT IN list: %s";
+  public static final String EXCEPTION_PIVOT_USING_CANNOT_REFERENCE_INPUT_COLUMNS_OUTSIDE_ITS_AGGREGATE_54DA6E29 =
+      "PIVOT USING cannot reference input columns outside its aggregate";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_NESTING_DEPTH_EXCEEDS_EIGHT_A3F4F166 =
+      "Dynamic PIVOT nesting depth exceeds eight";
+  public static final String MESSAGE_DISCOVER_DYNAMIC_PIVOT_INPUT_5EBD15BB =
+      "Discover dynamic PIVOT input";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_INPUT_SCHEMA_CHANGED_6A26E6B0 =
+      "Dynamic PIVOT input schema changed";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_INPUT_EXCEEDS_PIVOT_INPUT_BUFFER_SIZE_IN_BYTES_9E2FA334 =
+      "Dynamic PIVOT input exceeds pivot_input_buffer_size_in_bytes";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_INPUT_EXCEEDS_PIVOT_INPUT_MAX_ROWS_BC1F0F40 =
+      "Dynamic PIVOT input exceeds pivot_input_max_rows";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_ON_TYPE_IS_NOT_SUPPORTED_A8F057D9 =
+      "Dynamic PIVOT ON type is not supported";
+  public static final String EXCEPTION_DYNAMIC_PIVOT_PRODUCED_NO_COLUMNS_AND_NO_ROW_DIMENSION_COLUMNS_ARE_AVAILABLE_25DD42E0 =
+      "Dynamic PIVOT produced no columns and no row dimension columns are available";
+  public static final String MESSAGE_UNPIVOT_ARG_8F0CF12D = "Unpivot-%s";
+  public static final String MESSAGE_SOURCES_ARG_C7AF5307 = "Sources: %s";
+  public static final String MESSAGE_INCLUDENULLS_ARG_13BDAF67 = "IncludeNulls: %s";
+  public static final String EXCEPTION_PIVOT_OUTPUT_COLUMN_COUNT_ARG_EXCEEDS_PIVOT_LIMIT_ARG_644AC9B8 =
+      "PIVOT output column count %d exceeds pivot_limit %d";
+  public static final String INVALID_SCALAR_ARGUMENT_S_VALUE_OUT_OF_RANGE_FOR_INT32_A865664C =
+      "Invalid scalar argument '%s'. Value out of range for INT32";
+
   public static final String
       EXCEPTION_REQUEST_OFFSET_ARG_DOES_NOT_MATCH_THE_PENDING_RESULT_FRAGMENT_OFFSET_ARG_A1B13DBC =
           "Request offset %d does not match the pending result fragment offset %d";
@@ -4999,4 +5129,26 @@ public final class DataNodeQueryMessages {
 
   public static final String LOG_QUERYFAILED_QUERYID_ARG_SQL_ARG_249264E9 =
       "[QueryFailed] queryId: {}, sql: {}";
+
+  public static final String EXCEPTION_ROWLIMIT_MUST_BE_POSITIVE_BUT_WAS_ARG_E10AF0CD =
+      "rowLimit must be positive, but was: %d";
+
+  public static final String EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1 =
+      "PREPARE only supports query statements";
+
+  public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
+      "EXECUTE IMMEDIATE only supports query statements";
+
+  public static final String EXCEPTION_QUERY_DISPATCH_EXTENSION_IS_ALREADY_REGISTERED_B35169AD =
+      "Query dispatch extension is already registered.";
+
+  public static final String EXCEPTION_QUERY_READ_LEASE_HANDLER_IS_ALREADY_REGISTERED_74A744D8 =
+      "Query read lease handler is already registered.";
+
+  public static final String EXCEPTION_QUERY_READ_LEASE_IS_NOT_ENABLED_ON_THIS_DATANODE_39385D6D =
+      "Query read lease is not enabled on this DataNode.";
+
+  public static final String
+      EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B =
+          "Query read lease timed out for region %d with pin %s.";
 }

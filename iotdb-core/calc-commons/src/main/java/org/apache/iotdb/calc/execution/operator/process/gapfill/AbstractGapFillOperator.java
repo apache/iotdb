@@ -27,7 +27,7 @@ import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
 import org.apache.iotdb.calc.utils.datastructure.SortKey;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.enums.TSDataType;
@@ -38,7 +38,7 @@ import org.apache.tsfile.utils.RamUsageEstimator;
 
 import java.util.List;
 
-import static com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
 abstract class AbstractGapFillOperator implements ProcessOperator {
 
@@ -53,12 +53,13 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
 
   // start time(inclusive) of gapfill, already adjust according to the third parameter(origin) of
   // date_bin_gapfill
-  private final long startTime;
+  protected final long startTime;
   // end time(inclusive) of gapfill, already adjust according to the third parameter(origin) of
   // date_bin_gapfill
   private final long endTime;
 
   protected long currentTime;
+  private boolean timeIteratorExhausted;
   private SortKey lastGroupKey = null;
 
   AbstractGapFillOperator(
@@ -138,8 +139,20 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
             CommonOperatorUtils.TIME_COLUMN_TEMPLATE, resultBuilder.getPositionCount()));
   }
 
-  private void resetTimeIterator() {
+  protected void resetTimeIterator() {
     currentTime = startTime;
+    timeIteratorExhausted = false;
+    resetTimeState();
+  }
+
+  // subclasses that keep an unadjusted wall clock cursor reset it here as well
+  void resetTimeState() {}
+
+  private void advanceTimeIterator() {
+    long previousTime = currentTime;
+    nextTime();
+    // Saturation leaves no later timestamp to mark the consumed window across next() calls.
+    timeIteratorExhausted |= currentTime <= previousTime;
   }
 
   private void writeCurrentRow(TsBlock block, int rowIndex) {
@@ -153,7 +166,7 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
         columnBuilder.write(column, rowIndex);
       }
     }
-    nextTime();
+    advanceTimeIterator();
   }
 
   private void fillGaps(TsBlock block, int rowIndex, long currentEndTime) {
@@ -162,13 +175,10 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
 
   private void fillGaps(
       TsBlock block, int rowIndex, long currentEndTime, boolean endTimeInclusive) {
-    while (currentTime < currentEndTime || (endTimeInclusive && currentTime == currentEndTime)) {
-      long previousTime = currentTime;
+    while (!timeIteratorExhausted
+        && (currentTime < currentEndTime || (endTimeInclusive && currentTime == currentEndTime))) {
       gapFillRow(currentTime, block, rowIndex);
-      nextTime();
-      if (currentTime <= previousTime) {
-        break;
-      }
+      advanceTimeIterator();
     }
   }
 
@@ -224,7 +234,7 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
   }
 
   private boolean hasRemainingGapInPreviousGroup() {
-    return lastGroupKey != null && currentTime < endTime;
+    return lastGroupKey != null && !timeIteratorExhausted && currentTime <= endTime;
   }
 
   @Override

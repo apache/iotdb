@@ -206,7 +206,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       final PartialPath partialPathName = getQualifiedDatabasePartialPath(databaseSchema.getName());
 
       final ConfigMTree mTree = databaseSchema.isIsTableModel() ? tableModelMTree : treeModelMTree;
-      mTree.setStorageGroup(partialPathName);
+      mTree.setDatabase(partialPathName);
 
       // Set DatabaseSchema
       mTree
@@ -704,17 +704,17 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       final String database, final TConsensusGroupType consensusGroupType) {
     databaseReadWriteLock.readLock().lock();
     try {
-      final TDatabaseSchema storageGroupSchema =
+      final TDatabaseSchema databaseSchema =
           (PathUtils.isTableModelDatabase(database) ? tableModelMTree : treeModelMTree)
               .getDatabaseNodeByDatabasePath(getQualifiedDatabasePartialPath(database))
               .getAsMNode()
               .getDatabaseSchema();
       switch (consensusGroupType) {
         case SchemaRegion:
-          return storageGroupSchema.getMinSchemaRegionGroupNum();
+          return databaseSchema.getMinSchemaRegionGroupNum();
         case DataRegion:
         default:
-          return storageGroupSchema.getMinDataRegionGroupNum();
+          return databaseSchema.getMinDataRegionGroupNum();
       }
     } catch (final MetadataException e) {
       LOGGER.warn(ERROR_NAME, e);
@@ -735,17 +735,17 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       final String database, final TConsensusGroupType consensusGroupType) {
     databaseReadWriteLock.readLock().lock();
     try {
-      final TDatabaseSchema storageGroupSchema =
+      final TDatabaseSchema databaseSchema =
           (PathUtils.isTableModelDatabase(database) ? tableModelMTree : treeModelMTree)
               .getDatabaseNodeByDatabasePath(getQualifiedDatabasePartialPath(database))
               .getAsMNode()
               .getDatabaseSchema();
       switch (consensusGroupType) {
         case SchemaRegion:
-          return storageGroupSchema.getMaxSchemaRegionGroupNum();
+          return databaseSchema.getMaxSchemaRegionGroupNum();
         case DataRegion:
         default:
-          return storageGroupSchema.getMaxDataRegionGroupNum();
+          return databaseSchema.getMaxDataRegionGroupNum();
       }
     } catch (final MetadataException e) {
       LOGGER.warn(ERROR_NAME, e);
@@ -919,7 +919,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       result.setTemplateList(list);
       result.setStatus(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
     } catch (MetadataException e) {
-      LOGGER.error(e.getMessage(), e);
+      LOGGER.warn(e.getMessage());
       result.setStatus(RpcUtils.getStatus(e.getErrorCode(), e.getMessage()));
     }
     return result;
@@ -948,7 +948,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
           Collections.singletonList(
               templateTable.getTemplate(checkTemplateSettablePlan.getName())));
     } catch (final MetadataException e) {
-      LOGGER.error(e.getMessage(), e);
+      LOGGER.warn(e.getMessage());
       resp.setStatus(RpcUtils.getStatus(e.getErrorCode(), e.getMessage()));
     }
 
@@ -1141,7 +1141,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       resp.setPatternTemplateMap(result);
       return resp;
     } catch (MetadataException e) {
-      LOGGER.error(e.getMessage(), e);
+      LOGGER.warn(e.getMessage());
       resp.setStatus(RpcUtils.getStatus(e.getErrorCode(), e.getMessage()));
     }
     return resp;
@@ -1152,7 +1152,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       treeModelMTree.preUnsetTemplate(plan.getTemplateId(), plan.getPath());
       return StatusUtils.OK;
     } catch (MetadataException e) {
-      LOGGER.error(e.getMessage(), e);
+      LOGGER.warn(e.getMessage());
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
   }
@@ -1162,7 +1162,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       treeModelMTree.rollbackUnsetTemplate(plan.getTemplateId(), plan.getPath());
       return StatusUtils.OK;
     } catch (MetadataException e) {
-      LOGGER.error(e.getMessage(), e);
+      LOGGER.warn(e.getMessage());
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
   }
@@ -1172,7 +1172,7 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
       treeModelMTree.unsetTemplate(plan.getTemplateId(), plan.getPath());
       return StatusUtils.OK;
     } catch (MetadataException e) {
-      LOGGER.error(e.getMessage(), e);
+      LOGGER.warn(e.getMessage());
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
   }

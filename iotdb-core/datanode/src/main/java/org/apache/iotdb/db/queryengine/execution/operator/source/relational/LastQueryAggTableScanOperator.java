@@ -51,11 +51,11 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.concurrent.TimeUnit;
 
-import static com.google.common.base.Preconditions.checkState;
 import static org.apache.iotdb.calc.execution.operator.source.relational.aggregation.Utils.serializeTimeValueWithNull;
 import static org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager.getTSDataType;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceLastCache.PLACEHOLDER_EMPTY_COLUMN;
 import static org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceLastCache.PLACEHOLDER_NO_VALUE;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
 
 /**
  * This class is used to execute aggregation table scan when apply {@code canUseLastCacheOptimize()}
@@ -189,10 +189,10 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
       TsTableColumnCategory category = schema.getColumnCategory();
       switch (category) {
         case TAG:
-          String id =
-              getNthIdColumnValue(
+          String tagValue =
+              getNthTagColumnValue(
                   cachedDeviceEntries.get(currentHitCacheIndex), aggColumnsIndexArray[columnIdx]);
-          if (id == null) {
+          if (tagValue == null) {
             if (aggregator.getStep().isOutputPartial()) {
               columnBuilder.writeBinary(
                   new Binary(
@@ -211,9 +211,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
                           false,
                           false,
                           new TsPrimitiveType.TsBinary(
-                              new Binary(id, TSFileConfig.STRING_CHARSET)))));
+                              new Binary(tagValue, TSFileConfig.STRING_CHARSET)))));
             } else {
-              columnBuilder.writeBinary(new Binary(id, TSFileConfig.STRING_CHARSET));
+              columnBuilder.writeBinary(new Binary(tagValue, TSFileConfig.STRING_CHARSET));
             }
           }
           break;
@@ -347,11 +347,11 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
       TsTableColumnCategory category = schema.getColumnCategory();
       switch (category) {
         case TAG:
-          String id =
-              getNthIdColumnValue(
+          String tagValue =
+              getNthTagColumnValue(
                   cachedDeviceEntries.get(currentHitCacheIndex), aggColumnsIndexArray[columnIdx]);
           if (aggregator.getAccumulator() instanceof LastDescAccumulator) {
-            if (deviceHasNoData || id == null) {
+            if (deviceHasNoData || tagValue == null) {
               columnBuilder.appendNull();
             } else {
               if (aggregator.getStep().isOutputPartial()) {
@@ -362,9 +362,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
                             lastRowTime,
                             false,
                             new TsPrimitiveType.TsBinary(
-                                new Binary(id, TSFileConfig.STRING_CHARSET)))));
+                                new Binary(tagValue, TSFileConfig.STRING_CHARSET)))));
               } else {
-                columnBuilder.writeBinary(new Binary(id, TSFileConfig.STRING_CHARSET));
+                columnBuilder.writeBinary(new Binary(tagValue, TSFileConfig.STRING_CHARSET));
               }
             }
           } else {
@@ -375,7 +375,7 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
 
             if (sourceLast.getValue() == PLACEHOLDER_NO_VALUE) {
               columnBuilder.appendNull();
-            } else if (id == null) {
+            } else if (tagValue == null) {
               if (aggregator.getStep().isOutputPartial()) {
                 columnBuilder.writeBinary(
                     new Binary(
@@ -394,9 +394,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
                             false,
                             false,
                             new TsPrimitiveType.TsBinary(
-                                new Binary(id, TSFileConfig.STRING_CHARSET)))));
+                                new Binary(tagValue, TSFileConfig.STRING_CHARSET)))));
               } else {
-                columnBuilder.writeBinary(new Binary(id, TSFileConfig.STRING_CHARSET));
+                columnBuilder.writeBinary(new Binary(tagValue, TSFileConfig.STRING_CHARSET));
               }
             }
           }
@@ -689,47 +689,30 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
 
   private void checkIfUpdated(
       List<String> updateMeasurementList, List<TimeValuePair> updateTimeValuePairList) {
+    if (dataNodeQueryContext.isLastCacheInvalidationStarted()) {
+      return;
+    }
     if (!updateMeasurementList.isEmpty()) {
       currentDeviceEntry = deviceEntries.get(currentDeviceIndex);
 
       boolean deviceInMultiRegion =
           deviceCountMap != null && deviceCountMap.containsKey(currentDeviceEntry);
       if (!deviceInMultiRegion) {
-        TABLE_DEVICE_SCHEMA_CACHE.updateLastCacheFromQuery(
+        TABLE_DEVICE_SCHEMA_CACHE.putBackLastCache(
             dbName,
             currentDeviceEntry.getDeviceID(),
             updateMeasurementList.toArray(new String[0]),
-            updateTimeValuePairList.toArray(new TimeValuePair[0]));
+            null,
+            updateTimeValuePairList.toArray(new TimeValuePair[0]),
+            true);
         return;
       }
 
-      dataNodeQueryContext.lock(true);
-      try {
-        Pair<Integer, Map<String, TimeValuePair>> deviceInfo =
-            dataNodeQueryContext.getDeviceInfo(tableCompleteName, currentDeviceEntry);
-        Map<String, TimeValuePair> values = deviceInfo.getRight();
-
-        int size = updateMeasurementList.size();
-        for (int i = 0; i < size; i++) {
-          String measurementName = updateMeasurementList.get(i);
-          TimeValuePair timeValuePair = updateTimeValuePairList.get(i);
-          if (values.containsKey(measurementName)) {
-            TimeValuePair oldValue = values.get(measurementName);
-            if (timeValuePair.getTimestamp() > oldValue.getTimestamp()) {
-              values.put(measurementName, timeValuePair);
-            }
-          } else {
-            values.put(measurementName, timeValuePair);
-          }
-        }
-
-        deviceInfo.left--;
-        if (deviceInfo.left == 0) {
-          dataNodeQueryContext.updateLastCache(tableCompleteName, currentDeviceEntry);
-        }
-      } finally {
-        dataNodeQueryContext.unLock(true);
-      }
+      // A device already served from the cache by a sibling fragment instance is not registered
+      // for scanning, and mergeScannedValuesAndDecreaseScanCount ignores it, so the scan below
+      // only answers the query and never writes the cache back.
+      dataNodeQueryContext.mergeScannedValuesAndDecreaseScanCount(
+          tableCompleteName, currentDeviceEntry, updateMeasurementList, updateTimeValuePairList);
     }
   }
 
@@ -756,9 +739,9 @@ public class LastQueryAggTableScanOperator extends AbstractAggTableScanOperator 
   }
 
   @Override
-  String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex) {
+  String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex) {
     // +1 for skipping the table name segment
-    return ((String) deviceEntry.getNthSegment(idColumnIndex + 1));
+    return ((String) deviceEntry.getNthSegment(tagColumnIndex + 1));
   }
 
   private TsPrimitiveType cloneTsPrimitiveType(TsPrimitiveType originalValue) {

@@ -550,7 +550,7 @@ public final class DataNodeSchemaMessages {
   public static final String CANNOT_DESERIALIZE_SCHEMA_REGION_PLAN =
       "Cannot deserialize SchemaRegionPlan from buffer";
 
-  // ======================== MTreeBelowSGMemoryImpl ========================
+  // ======================== MTreeBelowDatabaseMemoryImpl ========================
 
   public static final String TIMESERIES_NUM_UPPER_LIMIT =
       "The number of timeseries has reached the upper limit";

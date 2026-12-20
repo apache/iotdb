@@ -78,9 +78,9 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
           MNodeFactoryLoader.getInstance().getCachedMNodeIMNodeFactory();
       ReleaseFlushMonitor.getInstance().forceFlushAndRelease();
       // schemaRegion1
-      final IMNode<ICachedMNode> sg1 = nodeFactory.createDatabaseMNode(null, "sg1");
-      sg1.setFullPath("root.sg1");
-      final long size1 = sg1.estimateSize();
+      final IMNode<ICachedMNode> database1 = nodeFactory.createDatabaseMNode(null, "sg1");
+      database1.setFullPath("root.sg1");
+      final long size1 = database1.estimateSize();
       Assert.assertEquals(size1, schemaRegion1.getSchemaRegionStatistics().getRegionMemoryUsage());
     }
     Assert.assertEquals(0, schemaRegion1.getSchemaRegionStatistics().getSchemaRegionId());
@@ -113,14 +113,14 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
           MNodeFactoryLoader.getInstance().getCachedMNodeIMNodeFactory();
       ReleaseFlushMonitor.getInstance().forceFlushAndRelease();
       // schemaRegion1
-      final IMNode<?> sg1 = nodeFactory.createDatabaseMNode(null, "sg1");
-      sg1.setFullPath("root.sg1");
-      final long size1 = sg1.estimateSize();
+      final IMNode<?> database1 = nodeFactory.createDatabaseMNode(null, "sg1");
+      database1.setFullPath("root.sg1");
+      final long size1 = database1.estimateSize();
       Assert.assertEquals(size1, schemaRegion1.getSchemaRegionStatistics().getRegionMemoryUsage());
       // schemaRegion2
-      final IMNode<?> sg2 = nodeFactory.createDatabaseMNode(null, "sg2");
-      sg2.setFullPath("root.sg2");
-      long size2 = sg2.estimateSize();
+      final IMNode<?> database2 = nodeFactory.createDatabaseMNode(null, "sg2");
+      database2.setFullPath("root.sg2");
+      long size2 = database2.estimateSize();
       Assert.assertEquals(size2, schemaRegion2.getSchemaRegionStatistics().getRegionMemoryUsage());
       Assert.assertEquals(size1 + size2, engineStatistics.getMemoryUsage());
     } else {
@@ -129,10 +129,10 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
               ? MNodeFactoryLoader.getInstance().getMemMNodeIMNodeFactory()
               : MNodeFactoryLoader.getInstance().getCachedMNodeIMNodeFactory();
       // schemaRegion1
-      final IMNode<?> sg1 = nodeFactory.createDatabaseMNode(null, "sg1");
-      sg1.setFullPath("root.sg1");
-      long size1 = sg1.estimateSize();
-      IMNode<?> tmp = nodeFactory.createDeviceMNode(sg1, "v");
+      final IMNode<?> database1 = nodeFactory.createDatabaseMNode(null, "sg1");
+      database1.setFullPath("root.sg1");
+      long size1 = database1.estimateSize();
+      IMNode<?> tmp = nodeFactory.createDeviceMNode(database1, "v");
       size1 += tmp.estimateSize();
       tmp =
           nodeFactory.createMeasurementMNode(
@@ -142,7 +142,7 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
                   "d0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.SNAPPY),
               null);
       size1 += tmp.estimateSize();
-      tmp = nodeFactory.createInternalMNode(sg1.getAsMNode(), "d1");
+      tmp = nodeFactory.createInternalMNode(database1.getAsMNode(), "d1");
       size1 += tmp.estimateSize();
       tmp = nodeFactory.createInternalMNode(tmp, "s2");
       size1 += tmp.estimateSize();
@@ -159,10 +159,10 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
               .estimateSize();
       Assert.assertEquals(size1, schemaRegion1.getSchemaRegionStatistics().getRegionMemoryUsage());
       // schemaRegion2
-      final IMNode<?> sg2 = nodeFactory.createDatabaseMNode(null, "sg2");
-      sg2.setFullPath("root.sg2");
-      long size2 = sg2.estimateSize();
-      tmp = nodeFactory.createInternalMNode(sg2, "d1");
+      final IMNode<?> database2 = nodeFactory.createDatabaseMNode(null, "sg2");
+      database2.setFullPath("root.sg2");
+      long size2 = database2.estimateSize();
+      tmp = nodeFactory.createInternalMNode(database2, "d1");
       size2 += tmp.estimateSize();
       tmp = nodeFactory.createDeviceMNode(tmp, "v");
       size2 += tmp.estimateSize();
@@ -175,7 +175,7 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
                       "s3", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.SNAPPY),
                   null)
               .estimateSize();
-      tmp = nodeFactory.createInternalMNode(sg2, "d2");
+      tmp = nodeFactory.createInternalMNode(database2, "d2");
       size2 += tmp.estimateSize();
       tmp = nodeFactory.createDeviceMNode(tmp, "v");
       size2 += tmp.estimateSize();
@@ -221,14 +221,14 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
           MNodeFactoryLoader.getInstance().getCachedMNodeIMNodeFactory();
       ReleaseFlushMonitor.getInstance().forceFlushAndRelease();
       // schemaRegion1
-      final IMNode<ICachedMNode> sg1 = nodeFactory.createDatabaseDeviceMNode(null, "sg1");
-      sg1.setFullPath("root.sg1");
-      final long size1 = sg1.estimateSize();
+      final IMNode<ICachedMNode> database1 = nodeFactory.createDatabaseDeviceMNode(null, "sg1");
+      database1.setFullPath("root.sg1");
+      final long size1 = database1.estimateSize();
       Assert.assertEquals(size1, schemaRegion1.getSchemaRegionStatistics().getRegionMemoryUsage());
       // schemaRegion2
-      final IMNode<?> sg2 = nodeFactory.createDatabaseMNode(null, "sg2");
-      sg2.setFullPath("root.sg2");
-      final long size2 = sg2.estimateSize();
+      final IMNode<?> database2 = nodeFactory.createDatabaseMNode(null, "sg2");
+      database2.setFullPath("root.sg2");
+      final long size2 = database2.estimateSize();
       Assert.assertEquals(size2, schemaRegion2.getSchemaRegionStatistics().getRegionMemoryUsage());
       Assert.assertEquals(size1 + size2, engineStatistics.getMemoryUsage());
     } else {
@@ -237,18 +237,18 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
               ? MNodeFactoryLoader.getInstance().getMemMNodeIMNodeFactory()
               : MNodeFactoryLoader.getInstance().getCachedMNodeIMNodeFactory();
       // schemaRegion1
-      final IMNode<?> sg1 = nodeFactory.createDatabaseDeviceMNode(null, "sg1");
-      sg1.setFullPath("root.sg1");
-      long size1 = sg1.estimateSize();
+      final IMNode<?> database1 = nodeFactory.createDatabaseDeviceMNode(null, "sg1");
+      database1.setFullPath("root.sg1");
+      long size1 = database1.estimateSize();
       IMNode<?> tmp =
           nodeFactory.createMeasurementMNode(
-              sg1.getAsDeviceMNode(),
+              database1.getAsDeviceMNode(),
               "d0",
               new MeasurementSchema(
                   "d0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.SNAPPY),
               null);
       size1 += tmp.estimateSize();
-      tmp = nodeFactory.createInternalMNode(sg1.getAsMNode(), "d1");
+      tmp = nodeFactory.createInternalMNode(database1.getAsMNode(), "d1");
       size1 += tmp.estimateSize();
       tmp = nodeFactory.createDeviceMNode(tmp, "s2");
       size1 += tmp.estimateSize();
@@ -263,10 +263,10 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
               .estimateSize();
       Assert.assertEquals(size1, schemaRegion1.getSchemaRegionStatistics().getRegionMemoryUsage());
       // schemaRegion2
-      final IMNode<?> sg2 = nodeFactory.createDatabaseMNode(null, "sg2");
-      sg2.setFullPath("root.sg2");
-      long size2 = sg2.estimateSize();
-      tmp = nodeFactory.createDeviceMNode(sg2, "d1");
+      final IMNode<?> database2 = nodeFactory.createDatabaseMNode(null, "sg2");
+      database2.setFullPath("root.sg2");
+      long size2 = database2.estimateSize();
+      tmp = nodeFactory.createDeviceMNode(database2, "d1");
       size2 += tmp.estimateSize();
       size2 +=
           nodeFactory
@@ -277,7 +277,7 @@ public class SchemaStatisticsTest extends AbstractSchemaRegionTest {
                       "s3", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.SNAPPY),
                   null)
               .estimateSize();
-      tmp = nodeFactory.createDeviceMNode(sg2, "d2");
+      tmp = nodeFactory.createDeviceMNode(database2, "d2");
       size2 += tmp.estimateSize();
       size2 +=
           nodeFactory

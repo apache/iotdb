@@ -25,7 +25,6 @@ import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.isession.pool.ISessionPool;
 import org.apache.iotdb.isession.pool.SessionDataSetWrapper;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.env.cluster.EnvUtils;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
@@ -293,10 +292,7 @@ public class SessionPoolIT {
       EnvFactory.getEnv().shutdownDataNode(0);
       EnvFactory.getEnv()
           .ensureNodeStatus(
-              // A gracefully stopped DataNode is reported as Stopped by its shutdown hook (on
-              // Windows the process is hard-killed, so it is marked Unknown instead)
-              Collections.singletonList(node),
-              Collections.singletonList(EnvUtils.getNodeStatusAfterLocalStop()));
+              Collections.singletonList(node), Collections.singletonList(NodeStatus.Stopped));
       // user does not know what happens.
       while (wrapper.hasNext()) {
         wrapper.next();
@@ -307,10 +303,7 @@ public class SessionPoolIT {
       EnvFactory.getEnv().shutdownDataNode(0);
       EnvFactory.getEnv()
           .ensureNodeStatus(
-              // A gracefully stopped DataNode is reported as Stopped by its shutdown hook (on
-              // Windows the process is hard-killed, so it is marked Unknown instead)
-              Collections.singletonList(node),
-              Collections.singletonList(EnvUtils.getNodeStatusAfterLocalStop()));
+              Collections.singletonList(node), Collections.singletonList(NodeStatus.Stopped));
       node.start();
       EnvFactory.getEnv()
           .ensureNodeStatus(
@@ -336,10 +329,7 @@ public class SessionPoolIT {
         EnvFactory.getEnv().shutdownDataNode(0);
         EnvFactory.getEnv()
             .ensureNodeStatus(
-                // A gracefully stopped DataNode is reported as Stopped by its shutdown hook (on
-                // Windows the process is hard-killed, so it is marked Unknown instead)
-                Collections.singletonList(node),
-                Collections.singletonList(EnvUtils.getNodeStatusAfterLocalStop()));
+                Collections.singletonList(node), Collections.singletonList(NodeStatus.Stopped));
         node.start();
         EnvFactory.getEnv()
             .ensureNodeStatus(
@@ -397,10 +387,7 @@ public class SessionPoolIT {
     EnvFactory.getEnv().shutdownDataNode(0);
     EnvFactory.getEnv()
         .ensureNodeStatus(
-            // A gracefully stopped DataNode is reported as Stopped by its shutdown hook (on
-            // Windows the process is hard-killed, so it is marked Unknown instead)
-            Collections.singletonList(node),
-            Collections.singletonList(EnvUtils.getNodeStatusAfterLocalStop()));
+            Collections.singletonList(node), Collections.singletonList(NodeStatus.Stopped));
     pool = EnvFactory.getEnv().getSessionPool(1);
     // all this ten data will fail.
     write10Data(pool, false);
@@ -451,6 +438,37 @@ public class SessionPoolIT {
     // some other test cases are not covered:
     // e.g., thread A created a new session, but not returned; thread B close the pool; A get the
     // session.
+  }
+
+  @Test
+  public void testSetTimeZoneOnExistingSessions() throws Exception {
+    ISessionPool pool = EnvFactory.getEnv().getSessionPool(2);
+    try {
+      pool.setTimeZone("UTC");
+      String device = database + ".d1";
+      pool.executeNonQueryStatement(
+          "INSERT INTO " + device + "(time,s1) VALUES (0,1),(28800000,2)");
+      String sql = "SELECT s1 FROM " + device + " WHERE time = 1970-01-01T08:00:00";
+      assertTimestampOnBothSessions(pool, sql, TimeUnit.HOURS.toMillis(8));
+
+      pool.setTimeZone("Asia/Shanghai");
+      assertTimestampOnBothSessions(pool, sql, 0L);
+    } finally {
+      pool.close();
+    }
+  }
+
+  private void assertTimestampOnBothSessions(ISessionPool pool, String sql, long expected)
+      throws IoTDBConnectionException, StatementExecutionException {
+    // Hold the first result open so the second query must use a different session.
+    try (SessionDataSetWrapper first = pool.executeQueryStatement(sql);
+        SessionDataSetWrapper second = pool.executeQueryStatement(sql)) {
+      for (SessionDataSetWrapper result : List.of(first, second)) {
+        assertTrue(result.hasNext());
+        assertEquals(expected, result.next().getTimestamp());
+        assertFalse(result.hasNext());
+      }
+    }
   }
 
   // Pool setters update their corresponding observable configuration values.

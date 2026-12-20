@@ -111,6 +111,9 @@ public class TagFilterParserTest {
   @Test
   public void testValidateAndCompileBuildsInPredicateHashSets() throws Exception {
     final int maxInLiterals = TagFilterValidator.MAX_IN_VALUES;
+    final String middle = String.format("d_%03d", maxInLiterals / 2);
+    final String last = String.format("d_%03d", maxInLiterals - 1);
+    final String outside = String.format("d_%03d", maxInLiterals);
     final List<String> literals = new ArrayList<>(maxInLiterals);
     for (int i = 0; i < maxInLiterals; i++) {
       literals.add(String.format("\"d_%03d\"", i));
@@ -124,19 +127,19 @@ public class TagFilterParserTest {
     final Set<String> compiledMaxSet = maxValidation.getCompiledInSets().values().iterator().next();
     Assert.assertEquals(maxInLiterals, compiledMaxSet.size());
     Assert.assertTrue(compiledMaxSet.contains("d_000"));
-    Assert.assertTrue(compiledMaxSet.contains("d_127"));
-    Assert.assertTrue(compiledMaxSet.contains("d_255"));
+    Assert.assertTrue(compiledMaxSet.contains(middle));
+    Assert.assertTrue(compiledMaxSet.contains(last));
 
     Assert.assertTrue(
         TagFilterEvaluator.evaluate(
             maxInExpr,
-            id -> "d_127",
+            id -> middle,
             maxValidation.getCompiledPatterns(),
             maxValidation.getCompiledInSets()));
     Assert.assertFalse(
         TagFilterEvaluator.evaluate(
             maxInExpr,
-            id -> "d_256",
+            id -> outside,
             maxValidation.getCompiledPatterns(),
             maxValidation.getCompiledInSets()));
     Assert.assertFalse(
@@ -146,7 +149,7 @@ public class TagFilterParserTest {
             maxValidation.getCompiledPatterns(),
             maxValidation.getCompiledInSets()));
 
-    literals.add("\"d_256\"");
+    literals.add("\"" + outside + "\"");
     assertRejected(
         "device IN (" + String.join(", ", literals) + ")",
         "IN list exceeds maximum of " + TagFilterValidator.MAX_IN_VALUES);

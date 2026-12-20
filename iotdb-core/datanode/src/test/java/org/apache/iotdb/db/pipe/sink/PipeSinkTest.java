@@ -32,8 +32,6 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.sink.protocol.legacy.IoTDBLegacyPipeSink;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncSink;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.sync.IoTDBDataRegionSyncSink;
-import org.apache.iotdb.db.pipe.sink.protocol.websocket.WebSocketConnectorServer;
-import org.apache.iotdb.db.pipe.sink.protocol.websocket.WebSocketSink;
 import org.apache.iotdb.db.pipe.sink.protocol.writeback.WriteBackSink;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
@@ -46,7 +44,6 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
-import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -291,7 +288,7 @@ public class PipeSinkTest {
   }
 
   @Test
-  public void testIoTDBThriftAsyncSinkRejectsSslKeyStoreParameters() {
+  public void testIoTDBThriftAsyncSinkAcceptsSslParameters() {
     try (final IoTDBDataRegionAsyncSink connector = new IoTDBDataRegionAsyncSink()) {
       connector.validate(
           new PipeParameterValidator(
@@ -302,13 +299,15 @@ public class PipeSinkTest {
                           PipeSinkConstant.CONNECTOR_KEY,
                           BuiltinPipePlugin.IOTDB_THRIFT_ASYNC_CONNECTOR.getPipePluginName());
                       put(PipeSinkConstant.CONNECTOR_IOTDB_NODE_URLS_KEY, "127.0.0.1:6668");
+                      put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_ENABLE_KEY, "true");
+                      put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_TRUST_STORE_PATH_KEY, "truststore");
+                      put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_TRUST_STORE_PWD_KEY, "trustpwd");
                       put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_KEY_STORE_PATH_KEY, "keystore");
                       put(PipeSinkConstant.CONNECTOR_IOTDB_SSL_KEY_STORE_PWD_KEY, "keypwd");
                     }
                   })));
-      Assert.fail();
     } catch (Exception e) {
-      Assert.assertTrue(e.getMessage().contains("Only 'iotdb-thrift-ssl-sink' supports SSL"));
+      Assert.fail(e.getMessage());
     }
   }
 
@@ -402,45 +401,6 @@ public class PipeSinkTest {
       Assert.assertEquals(1, connector.getRetryEventQueueSize());
       connector.clearRetryEventsReferenceCount();
       Assert.assertTrue(recreatedPipeEvent.isReleased());
-    }
-  }
-
-  @Test
-  public void testWebSocketSinkDropDoesNotRequeueDroppedPipeEvents() {
-    final String pipeName = "pipe_" + System.nanoTime();
-    final WebSocketConnectorServer server = WebSocketConnectorServer.getOrCreateInstance(0);
-    final WebSocketSink connector = Mockito.mock(WebSocketSink.class);
-    Mockito.when(connector.getPipeName()).thenReturn(pipeName);
-
-    server.register(connector);
-    try {
-      final PipeRawTabletInsertionEvent droppedEvent =
-          createPipeRawTabletInsertionEvent(pipeName, 1L, 1);
-      droppedEvent.increaseReferenceCount(WebSocketSink.class.getName());
-      droppedEvent.setCommitterKeyAndCommitId(new CommitterKey(pipeName, 1L, 1, -1), 1L);
-      server.addEvent(droppedEvent, connector);
-
-      server.discardEventsOfPipe(pipeName, 1L, 1);
-      Assert.assertTrue(droppedEvent.isReleased());
-
-      final PipeRawTabletInsertionEvent recreatedDroppedPipeEvent =
-          createPipeRawTabletInsertionEvent(pipeName, 1L, 1);
-      recreatedDroppedPipeEvent.increaseReferenceCount(WebSocketSink.class.getName());
-      recreatedDroppedPipeEvent.setCommitterKeyAndCommitId(
-          new CommitterKey(pipeName, 1L, 1, -1), 2L);
-      server.addEvent(recreatedDroppedPipeEvent, connector);
-
-      Assert.assertTrue(recreatedDroppedPipeEvent.isReleased());
-
-      final PipeRawTabletInsertionEvent recreatedPipeEvent =
-          createPipeRawTabletInsertionEvent(pipeName, 2L, 1);
-      recreatedPipeEvent.increaseReferenceCount(WebSocketSink.class.getName());
-      recreatedPipeEvent.setCommitterKeyAndCommitId(new CommitterKey(pipeName, 2L, 1, -1), 3L);
-      server.addEvent(recreatedPipeEvent, connector);
-
-      Assert.assertFalse(recreatedPipeEvent.isReleased());
-    } finally {
-      server.unregister(connector);
     }
   }
 

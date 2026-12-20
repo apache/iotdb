@@ -20,11 +20,18 @@
 package org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.runtime.CommitProgressHandleMetaChangePlan;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
+import org.apache.iotdb.confignode.manager.load.LoadManager;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionManager;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
+import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
+import org.apache.iotdb.confignode.procedure.scheduler.LockQueue;
+import org.apache.iotdb.confignode.procedure.state.ProcedureState;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -32,6 +39,7 @@ import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
 
+import org.junit.After;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
@@ -43,8 +51,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -72,6 +82,33 @@ public class CommitProgressSyncProcedureTest {
     }
 
     Mockito.verify(env, Mockito.never()).getConfigManager();
+  }
+
+  @Test
+  public void requiredSyncShouldIgnoreOfflineTransportFailure() throws Exception {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final LoadManager loadManager = Mockito.mock(LoadManager.class);
+    final ConsensusManager consensusManager = Mockito.mock(ConsensusManager.class);
+    final Map<Integer, TPullCommitProgressResp> responses = new LinkedHashMap<>();
+    responses.put(
+        2,
+        new TPullCommitProgressResp(
+            DataNodeTransportFailureUtils.markTransportFailure(
+                new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode())
+                    .setMessage("Connection refused"))));
+    Mockito.when(env.pullCommitProgressFromDataNodes()).thenReturn(responses);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getLoadManager()).thenReturn(loadManager);
+    Mockito.when(loadManager.getNodeStatus(2)).thenReturn(NodeStatus.Unknown);
+    Mockito.when(configManager.getConsensusManager()).thenReturn(consensusManager);
+    Mockito.when(consensusManager.write(Mockito.any()))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+
+    CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(
+        env, new SubscriptionInfo());
+
+    Mockito.verify(consensusManager).write(Mockito.any());
   }
 
   @Test
@@ -179,6 +216,84 @@ public class CommitProgressSyncProcedureTest {
         new RegionProgress(expectedWriterProgress),
         RegionProgress.deserialize(persistedProgress.get(mergedProgressKey).slice()));
     Mockito.verify(env, Mockito.never()).pullCommitProgressFromDataNodesBestEffort();
+  }
+
+  @After
+  public void tearDown() {
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(0L);
+  }
+
+  @Test
+  public void syncCompletionTrackingShouldDistinguishSkippedFailedAndCompletedRuns()
+      throws Exception {
+    final SubscriptionInfo info = new SubscriptionInfo();
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final ConsensusManager consensusManager = Mockito.mock(ConsensusManager.class);
+    final SubscriptionManager subscriptionManager = new SubscriptionManager(configManager, info);
+    Mockito.when(configManager.getSubscriptionManager()).thenReturn(subscriptionManager);
+    Mockito.when(configManager.getConsensusManager()).thenReturn(consensusManager);
+    Mockito.when(consensusManager.write(Mockito.any(CommitProgressHandleMetaChangePlan.class)))
+        .thenAnswer(invocation -> info.handleCommitProgressChanges(invocation.getArgument(0)));
+
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(env.getSchedulerLock()).thenReturn(new ReentrantLock());
+    Mockito.when(env.getNodeLock()).thenReturn(new LockQueue());
+    Mockito.when(env.pullCommitProgressFromDataNodesBestEffort())
+        .thenReturn(Collections.emptyMap());
+
+    // 1. Throttled / skipped run: executor marks NO_MORE_STATE as SUCCESS, but syncCompleted stays
+    // false.
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(System.currentTimeMillis());
+    final CommitProgressSyncProcedure skippedProc =
+        new CommitProgressSyncProcedure() {
+          CommitProgressSyncProcedure runSkipped() {
+            acquireLock(env);
+            setState(ProcedureState.SUCCESS);
+            releaseLock(env);
+            return this;
+          }
+        }.runSkipped();
+    assertFalse(skippedProc.isSyncCompleted());
+    assertFalse(info.canSkipNextSync());
+
+    // 2. Failed run: syncCompleted stays false and lastSyncedVersion is untouched.
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(0L);
+    final CommitProgressSyncProcedure failedProc =
+        new CommitProgressSyncProcedure() {
+          CommitProgressSyncProcedure runFailedLifecycle() {
+            acquireLock(env);
+            executeFromValidate(env);
+            info.handleCommitProgressChanges(
+                new CommitProgressHandleMetaChangePlan(Collections.emptyMap()));
+            setFailure(new ProcedureException("failed"));
+            releaseLock(env);
+            return this;
+          }
+        }.runFailedLifecycle();
+    assertFalse(failedProc.isSyncCompleted());
+    assertFalse(info.canSkipNextSync());
+
+    // 3. Completed run: syncCompleted becomes true with recorded versions, while releaseLock itself
+    // does not unilaterally mark the whole SubscriptionInfo synced without the preceding stages.
+    CommitProgressSyncProcedure.setLastExecutionTimeForTest(0L);
+    final long versionBefore = info.getLatestVersion();
+    final CommitProgressSyncProcedure succeededProc =
+        new CommitProgressSyncProcedure() {
+          CommitProgressSyncProcedure runSucceededLifecycle() throws Exception {
+            acquireLock(env);
+            executeFromValidate(env);
+            executeFromOperateOnConfigNodes(env);
+            executeFromOperateOnDataNodes(env);
+            setState(ProcedureState.SUCCESS);
+            releaseLock(env);
+            return this;
+          }
+        }.runSucceededLifecycle();
+    assertTrue(succeededProc.isSyncCompleted());
+    assertEquals(versionBefore, succeededProc.getVersionBeforeSync());
+    assertEquals(versionBefore + 1, succeededProc.getVersionAfterSync());
+    assertFalse(info.canSkipNextSync());
   }
 
   private static ByteBuffer serialize(final RegionProgress regionProgress) throws Exception {

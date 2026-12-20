@@ -30,6 +30,7 @@ import org.apache.iotdb.consensus.iot.IoTConsensusServerImpl;
 import org.apache.iotdb.consensus.iot.SubscriptionWalRetentionPolicy;
 import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker;
 import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker.SafeFrontier;
+import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker.SafeFrontierSnapshot;
 import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.consensus.iot.logdispatcher.IoTConsensusMemoryManager;
 import org.apache.iotdb.consensus.iot.subscription.SubscriptionQueueAdmission;
@@ -124,6 +125,7 @@ public class ConsensusPrefetchingQueue {
   private final String consumerGroupId;
   private final String topicName;
   private final ConsensusGroupId consensusGroupId;
+  private final String consensusGroupIdString;
 
   private final IoTConsensusServerImpl serverImpl;
 
@@ -238,6 +240,11 @@ public class ConsensusPrefetchingQueue {
   private static final int MAX_PREFETCHING_QUEUE_SIZE =
       SubscriptionConfig.getInstance().getSubscriptionConsensusPrefetchingQueueCapacity();
 
+  private static final long INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS =
+      TimeUnit.MILLISECONDS.toNanos(100L);
+
+  private static final long MAX_RUNTIME_REFRESH_RETRY_DELAY_NANOS = TimeUnit.SECONDS.toNanos(5L);
+
   private final AtomicLong walGapSkippedEntries = new AtomicLong(0);
 
   private final AtomicLong unreadableWalFileCount = new AtomicLong(0);
@@ -245,6 +252,8 @@ public class ConsensusPrefetchingQueue {
   private final AtomicLong unreadableWalEntryCount = new AtomicLong(0);
 
   private final AtomicReference<String> pendingWalReplayError = new AtomicReference<>();
+
+  private final AtomicReference<String> pendingRuntimeRecoveryError = new AtomicReference<>();
 
   private int reportedSkippedBrokenWalFileCount = 0;
 
@@ -339,6 +348,19 @@ public class ConsensusPrefetchingQueue {
   /** Active runtime state waiting for an explicitly available ConfigNode frontier. */
   private volatile ConsensusRegionRuntimeState pendingActivationRuntimeState;
 
+  private volatile long pendingActivationRetryAfterNanos;
+
+  private volatile long pendingActivationRetryDelayNanos =
+      INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+
+  private volatile boolean pendingActivationWalRolled;
+
+  private final AtomicReference<ActiveRuntimeRefresh> pendingActiveRuntimeRefresh =
+      new AtomicReference<>();
+
+  private final AtomicReference<ConsensusSubscriptionPrefetchExecutor>
+      activeRuntimeRefreshExecutor = new AtomicReference<>();
+
   private final DeliveryBatchState lingerBatch = new DeliveryBatchState();
 
   private volatile long observedSeekGeneration;
@@ -409,6 +431,8 @@ public class ConsensusPrefetchingQueue {
   // converting or retaining their Tablets, so a long writer prefix cannot exhaust the memory
   // needed to find an older record from another writer.
   private final Map<Integer, WriterReplayState> orderedWriterReplay = new ConcurrentHashMap<>();
+  private Map<Integer, SafeFrontier> safeFrontierSnapshot;
+  private long safeFrontierSnapshotVersion = Long.MIN_VALUE;
   private long orderedReplayStartSearchIndex = Long.MIN_VALUE;
   private int orderedWriterRoundRobinStart;
   private final AtomicLong orderedRequestBytes = new AtomicLong();
@@ -667,6 +691,28 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
+  private static final class ActiveRuntimeRefresh {
+    private final long seekGeneration;
+    private volatile long retryAfterNanos;
+    private volatile long retryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+    private volatile boolean walRolled;
+    private volatile boolean locateFailed;
+
+    private ActiveRuntimeRefresh(final long seekGeneration) {
+      this.seekGeneration = seekGeneration;
+    }
+
+    private boolean isRetryReady() {
+      return retryAfterNanos == 0L || System.nanoTime() - retryAfterNanos >= 0L;
+    }
+
+    private void deferRetry() {
+      final long delayNanos = retryDelayNanos;
+      retryAfterNanos = System.nanoTime() + delayNanos;
+      retryDelayNanos = Math.min(delayNanos * 2L, MAX_RUNTIME_REFRESH_RETRY_DELAY_NANOS);
+    }
+  }
+
   public ConsensusPrefetchingQueue(
       final String consumerGroupId,
       final String topicName,
@@ -713,6 +759,7 @@ public class ConsensusPrefetchingQueue {
     this.consumerGroupId = consumerGroupId;
     this.topicName = topicName;
     this.consensusGroupId = consensusGroupId;
+    this.consensusGroupIdString = consensusGroupId.toString();
     this.serverImpl = serverImpl;
     this.consensusReqReader = serverImpl.getConsensusReqReader();
     this.retentionPolicy = retentionPolicy;
@@ -1008,8 +1055,17 @@ public class ConsensusPrefetchingQueue {
   public SubscriptionEvent poll(
       final String consumerId, final RegionProgress regionProgress, final PollTimer timer) {
     timer.update();
-    if (timer.isExpired() || !retryPendingRuntimeActivation()) {
+    if (timer.isExpired()) {
       return null;
+    }
+    if (!retryPendingRuntimeActivation()) {
+      final String recoveryError = pendingRuntimeRecoveryError.get();
+      return Objects.isNull(recoveryError) ? null : generateErrorResponse(recoveryError, true);
+    }
+    requestActiveRuntimeRefresh();
+    final String recoveryError = pendingRuntimeRecoveryError.get();
+    if (Objects.nonNull(recoveryError)) {
+      return generateErrorResponse(recoveryError, true);
     }
     try {
       timer.update();
@@ -1307,7 +1363,7 @@ public class ConsensusPrefetchingQueue {
   }
 
   private WriterId toWriterId(final IndexedConsensusRequest request) {
-    return new WriterId(consensusGroupId.toString(), request.getNodeId());
+    return new WriterId(consensusGroupIdString, request.getNodeId());
   }
 
   private WriterProgress toWriterProgress(final IndexedConsensusRequest request) {
@@ -2109,12 +2165,9 @@ public class ConsensusPrefetchingQueue {
         lingerBatch.reset();
       }
     }
-    final Map<Integer, SafeFrontier> safeFrontiers =
-        serverImpl.getWriterSafeFrontierTracker().snapshotSafeFrontiers();
-    for (final int writerNodeId : replayActiveWriterNodeIds) {
-      getOrCreateWriterReplay(writerNodeId).wasRuntimeActive = true;
-    }
-    safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+    final Map<Integer, SafeFrontier> initialSafeFrontiers = refreshSafeFrontierSnapshot();
+    replayActiveWriterNodeIds.forEach(this::getOrCreateWriterReplay);
+    initialSafeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
     recoveryWriterProgressByWriter.keySet().forEach(id -> getOrCreateWriterReplay(id.getNodeId()));
     realtimeEntriesByWriter.keySet().forEach(this::getOrCreateWriterReplay);
     for (final IndexedConsensusRequest request : pendingEntries) {
@@ -2148,11 +2201,19 @@ public class ConsensusPrefetchingQueue {
       if (orderedWriterReplay.size() != writerCount && remainingEntryBudget[0] > 0) {
         continue;
       }
+      final Map<Integer, SafeFrontier> safeFrontiers = refreshSafeFrontierSnapshot();
+      final int writerCountBeforeFrontierRefresh = orderedWriterReplay.size();
+      safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+      if (orderedWriterReplay.size() != writerCountBeforeFrontierRefresh
+          && remainingEntryBudget[0] > 0) {
+        continue;
+      }
       if (replayActiveWriterNodeIds != activeWriterNodeIds) {
         return PrefetchRoundResult.rescheduleNow();
       }
 
       final PriorityQueue<WriterFrontier> frontiers = new PriorityQueue<>();
+      boolean releasedRetiredWriter = false;
       for (final Map.Entry<Integer, WriterReplayState> writer : orderedWriterReplay.entrySet()) {
         final int writerNodeId = writer.getKey();
         final WriterReplayState state = writer.getValue();
@@ -2173,7 +2234,8 @@ public class ConsensusPrefetchingQueue {
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
           if (!isWriterRuntimeActive(replayActiveWriterNodeIds, writerNodeId)
               && state.caughtUp
-              && !(state.wasRuntimeActive && hasUnreadAppliedProgress)) {
+              && !hasUnreadAppliedProgress) {
+            releasedRetiredWriter = true;
             continue;
           }
           final long safePt =
@@ -2182,6 +2244,12 @@ public class ConsensusPrefetchingQueue {
                   : Long.MIN_VALUE;
           frontiers.add(WriterFrontier.forBarrier(writerNodeId, safePt));
         }
+      }
+      if (releasedRetiredWriter
+          && safeFrontierSnapshotVersion
+              != serverImpl.getWriterSafeFrontierTracker().getSafeFrontierVersion()) {
+        refreshSafeFrontierSnapshot();
+        continue;
       }
       final WriterFrontier next = frontiers.peek();
       if (Objects.isNull(next) || next.isBarrier) {
@@ -2310,7 +2378,7 @@ public class ConsensusPrefetchingQueue {
         ignored -> {
           final WriterProgress recovered =
               recoveryWriterProgressByWriter.get(
-                  new WriterId(consensusGroupId.toString(), writerNodeId));
+                  new WriterId(consensusGroupIdString, writerNodeId));
           final WriterProgress materialized = materializedProgressByWriter.get(writerNodeId);
           return new WriterReplayState(
               createSubscriptionWALIterator(Long.MIN_VALUE),
@@ -2318,6 +2386,17 @@ public class ConsensusPrefetchingQueue {
                   Objects.nonNull(recovered) ? recovered.getLocalSeq() : 0L,
                   Objects.nonNull(materialized) ? materialized.getLocalSeq() : 0L));
         });
+  }
+
+  private Map<Integer, SafeFrontier> refreshSafeFrontierSnapshot() {
+    final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
+    final long version = tracker.getSafeFrontierVersion();
+    if (Objects.isNull(safeFrontierSnapshot) || safeFrontierSnapshotVersion != version) {
+      final SafeFrontierSnapshot snapshot = tracker.snapshotSafeFrontiersWithVersion();
+      safeFrontierSnapshot = snapshot.getSafeFrontiers();
+      safeFrontierSnapshotVersion = snapshot.getVersion();
+    }
+    return safeFrontierSnapshot;
   }
 
   private boolean fillOrderedWriterHead(
@@ -2330,8 +2409,11 @@ public class ConsensusPrefetchingQueue {
       return true;
     }
     for (final IndexedConsensusRequest request : pendingEntries) {
-      if (shouldSkipForRecoveryProgress(request)
-          || shouldSkipForMaterializedProgress(request)
+      final boolean skipForRecoveryProgress = shouldSkipForRecoveryProgress(request);
+      final boolean skipForMaterializedProgress =
+          !skipForRecoveryProgress && shouldSkipForMaterializedProgress(request);
+      if (skipForRecoveryProgress
+          || skipForMaterializedProgress
           || (hasLocalSearchIndex(request)
               && request.getSearchIndex() < orderedReplayStartSearchIndex)) {
         if (pendingEntries.remove(request)) {
@@ -2340,8 +2422,6 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
       if (request.getNodeId() == writerNodeId
-          && !shouldSkipForRecoveryProgress(request)
-          && !shouldSkipForMaterializedProgress(request)
           && (Objects.isNull(state.iterator)
               || request.getProgressLocalSeq() == state.consumedLocalSeq + 1L)) {
         state.head = request;
@@ -2467,7 +2547,6 @@ public class ConsensusPrefetchingQueue {
     private IndexedConsensusRequest head;
     private boolean fromPending;
     private boolean caughtUp;
-    private boolean wasRuntimeActive;
 
     private WriterReplayState(final ProgressWALIterator iterator, final long consumedLocalSeq) {
       this.iterator = iterator;
@@ -2628,8 +2707,7 @@ public class ConsensusPrefetchingQueue {
       sample.put("materializedProgress", materializedProgressByWriter.get(writerNodeId));
       sample.put(
           "recoveryProgress",
-          recoveryWriterProgressByWriter.get(
-              new WriterId(consensusGroupId.toString(), writerNodeId)));
+          recoveryWriterProgressByWriter.get(new WriterId(consensusGroupIdString, writerNodeId)));
       final WriterReplayState replay = orderedWriterReplay.get(writerNodeId);
       if (Objects.nonNull(replay)) {
         sample.put("consumedLocalSeq", replay.consumedLocalSeq);
@@ -2786,7 +2864,7 @@ public class ConsensusPrefetchingQueue {
       final long physicalTime, final int nodeId, final long localSeq) {
     final WriterProgress candidate = new WriterProgress(physicalTime, localSeq);
     final WriterProgress recoveryProgress =
-        recoveryWriterProgressByWriter.get(new WriterId(consensusGroupId.toString(), nodeId));
+        recoveryWriterProgressByWriter.get(new WriterId(consensusGroupIdString, nodeId));
     if (Objects.nonNull(recoveryProgress)
         && compareWriterProgress(candidate, recoveryProgress) <= 0) {
       return true;
@@ -3513,7 +3591,7 @@ public class ConsensusPrefetchingQueue {
         batchWriterNodeId >= 0
             ? batchWriterNodeId
             : IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
-    final WriterId writerId = new WriterId(consensusGroupId.toString(), effectiveNodeId);
+    final WriterId writerId = new WriterId(consensusGroupIdString, effectiveNodeId);
     final WriterProgress writerProgress = new WriterProgress(batchPhysicalTime, localSeq);
     return new SubscriptionCommitContext(
         IoTDBDescriptor.getInstance().getConfig().getDataNodeId(),
@@ -4409,7 +4487,7 @@ public class ConsensusPrefetchingQueue {
 
   private WriterId extractCommitWriterId(final SubscriptionCommitContext commitContext) {
     final WriterId writerId = commitContext.getWriterId();
-    return Objects.nonNull(writerId) ? writerId : new WriterId(consensusGroupId.toString(), -1);
+    return Objects.nonNull(writerId) ? writerId : new WriterId(consensusGroupIdString, -1);
   }
 
   private WriterProgress extractCommitWriterProgress(
@@ -4682,11 +4760,7 @@ public class ConsensusPrefetchingQueue {
       seekToEnd(explicitSeek, expectedSeekGeneration);
       return;
     }
-    final WALNode walNode = (WALNode) consensusReqReader;
-    walNode.rollWALFile();
-
-    final ReplayLocateDecision replayTarget =
-        locateReplayStartForRegionProgress(regionProgress, true);
+    final ReplayLocateDecision replayTarget = locateReplayStartAfterRegionProgress(regionProgress);
     switch (replayTarget.getStatus()) {
       case FOUND:
       case AT_END:
@@ -4717,6 +4791,12 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
+  private ReplayLocateDecision locateReplayStartAfterRegionProgress(
+      final RegionProgress regionProgress) {
+    ((WALNode) consensusReqReader).rollWALFile();
+    return locateReplayStartForRegionProgress(regionProgress, true);
+  }
+
   private synchronized void seekToResolvedPosition(
       final long targetSearchIndex,
       final RegionProgress committedRegionProgress,
@@ -4735,22 +4815,13 @@ public class ConsensusPrefetchingQueue {
       if (!explicitSeek && seekGeneration.get() != expectedSeekGeneration) {
         return;
       }
-      // Fence old commit contexts immediately. The grouped reset itself is applied later by the
-      // prefetch worker so WAL state and queue state still move under the queue's serial context.
-      final boolean previousPrefetchInitialized = prefetchInitialized;
-      final long previousSeekGeneration = seekGeneration.get();
-      final long targetSeekGeneration = seekGeneration.incrementAndGet();
       request =
-          new PendingSeekRequest(
-              targetSearchIndex,
-              committedRegionProgress,
-              seekReason,
-              explicitSeek,
-              previousPrefetchInitialized,
-              previousSeekGeneration,
-              targetSeekGeneration);
-      pendingSeekRequest = request;
-      prefetchInitialized = true;
+          enqueueResolvedSeekUnderWriteLock(
+              targetSearchIndex, committedRegionProgress, seekReason, explicitSeek);
+      if (explicitSeek) {
+        pendingActiveRuntimeRefresh.set(null);
+        pendingRuntimeRecoveryError.set(null);
+      }
     } finally {
       releaseWriteLock();
     }
@@ -4764,6 +4835,29 @@ public class ConsensusPrefetchingQueue {
 
     subtask.requestWakeupNow();
     request.awaitCompletion();
+  }
+
+  private PendingSeekRequest enqueueResolvedSeekUnderWriteLock(
+      final long targetSearchIndex,
+      final RegionProgress committedRegionProgress,
+      final String seekReason,
+      final boolean explicitSeek) {
+    // Fence old commit contexts immediately. The prefetch worker applies the reset in order
+    // with the queue's WAL reads.
+    final boolean previousPrefetchInitialized = prefetchInitialized;
+    final long previousSeekGeneration = seekGeneration.getAndIncrement();
+    final PendingSeekRequest request =
+        new PendingSeekRequest(
+            targetSearchIndex,
+            committedRegionProgress,
+            seekReason,
+            explicitSeek,
+            previousPrefetchInitialized,
+            previousSeekGeneration,
+            previousSeekGeneration + 1);
+    pendingSeekRequest = request;
+    prefetchInitialized = true;
+    return request;
   }
 
   private boolean applyPendingSeekRequestIfNecessary() {
@@ -5136,8 +5230,7 @@ public class ConsensusPrefetchingQueue {
       if (Objects.isNull(requirement)) {
         try (final ProgressWALReader reader = openProgressWALReader(walFile)) {
           requirement =
-              WalFileCommitRequirement.fromMetadata(
-                  consensusGroupId.toString(), reader.getMetaData());
+              WalFileCommitRequirement.fromMetadata(consensusGroupIdString, reader.getMetaData());
           walFileCommitRequirements.put(versionId, requirement);
         } catch (final IOException e) {
           LOGGER.warn(
@@ -5321,7 +5414,7 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
 
-      final WriterId writerId = new WriterId(consensusGroupId.toString(), writerNodeId);
+      final WriterId writerId = new WriterId(consensusGroupIdString, writerNodeId);
       final WriterProgress candidateProgress = new WriterProgress(physicalTime, localSeq);
       final WriterProgress currentProgress = tailProgressByWriter.get(writerId);
       if (Objects.isNull(currentProgress)
@@ -5716,7 +5809,7 @@ public class ConsensusPrefetchingQueue {
         consumerGroupId,
         INVALID_COMMIT_ID,
         seekGeneration.get(),
-        consensusGroupId.toString());
+        consensusGroupIdString);
   }
 
   public boolean isCommitContextOutdated(final SubscriptionCommitContext commitContext) {
@@ -5768,6 +5861,9 @@ public class ConsensusPrefetchingQueue {
 
   private void setActiveUnderRuntimeLock(final boolean active) {
     PendingSeekRequest seekRequestToFail = null;
+    if (!active) {
+      pendingRuntimeRecoveryError.set(null);
+    }
     if (this.isActive != active) {
       if (active) {
         this.isActive = true;
@@ -5776,6 +5872,7 @@ public class ConsensusPrefetchingQueue {
       } else {
         // Fence admission before waiting for the write lock so no new realtime reference can race
         // with the lifecycle cleanup below.
+        pendingActiveRuntimeRefresh.set(null);
         this.isActive = false;
         subscriptionMemoryHandle.setActive(false);
         blockRealtimeAdmission(SubscriptionQueueRejectionReason.INACTIVE_OR_CLOSED);
@@ -5943,7 +6040,7 @@ public class ConsensusPrefetchingQueue {
         IoTDBDescriptor.getInstance().getConfig().getDataNodeId(),
         consumerGroupId,
         topicName,
-        consensusGroupId.toString(),
+        consensusGroupIdString,
         isActive,
         prefetchInitialized,
         currentWalSearchIndex,
@@ -6087,13 +6184,12 @@ public class ConsensusPrefetchingQueue {
   public void applyRuntimeState(final ConsensusRegionRuntimeState runtimeState) {
     Objects.requireNonNull(runtimeState, DataNodeMiscMessages.EXCEPTION_RUNTIMESTATE_D4D018BA);
     synchronized (runtimeActivationLock) {
-      final boolean requiresAuthoritativeActivation = runtimeState.isActive() && !isActive;
-      if (requiresAuthoritativeActivation) {
-        pendingActivationRuntimeState = runtimeState;
-        // Keep the worker dormant until every routing field is installed and the authoritative
-        // seek has either completed or remains pending.
-        setActive(false);
-      }
+      final boolean shouldRefreshActiveProgress =
+          isActive
+              && runtimeState.isActive()
+              && runtimeState.getRuntimeVersion() > runtimeVersion
+              && commitManager.isConfigNodeProgressAvailable(
+                  consumerGroupId, topicName, consensusGroupId);
       this.runtimeVersion = runtimeState.getRuntimeVersion();
       runtimeVersionChangeCount.incrementAndGet();
       LOGGER.info(
@@ -6105,20 +6201,26 @@ public class ConsensusPrefetchingQueue {
         updateRuntimeActiveWritersUnderLock(runtimeState.getActiveWriterNodeIds());
         refreshEffectiveActiveWriterNodeIds();
       }
-      // "active" decides whether this replica should serve subscription traffic on the current
-      // node.
-      // In multi-writer mode, activeWriterNodeIds may intentionally include follower replicas for
-      // ordering/watermark coordination, so it must not be reused as the local service-activation
-      // signal.
-      if (!runtimeState.isActive()) {
-        pendingActivationRuntimeState = null;
-      }
-      if (requiresAuthoritativeActivation) {
+      // Only the local activation flag controls delivery. Active writer IDs may also include
+      // followers that participate in ordering and watermark coordination.
+      if (runtimeState.isActive() && !isActive) {
+        pendingActivationRuntimeState = runtimeState;
+        pendingActivationRetryAfterNanos = 0L;
+        pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+        pendingActivationWalRolled = false;
         if (!tryActivatePendingRuntimeState()) {
           requestPrefetch();
         }
       } else {
-        setActive(runtimeState.isActive() && Objects.isNull(pendingActivationRuntimeState));
+        pendingActivationRuntimeState = null;
+        pendingActivationRetryAfterNanos = 0L;
+        pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+        pendingActivationWalRolled = false;
+        setActiveUnderRuntimeLock(runtimeState.isActive());
+        if (shouldRefreshActiveProgress) {
+          pendingActiveRuntimeRefresh.set(new ActiveRuntimeRefresh(seekGeneration.get()));
+        }
+        requestActiveRuntimeRefresh();
       }
       LOGGER.info(
           DataNodePipeMessages
@@ -6133,10 +6235,11 @@ public class ConsensusPrefetchingQueue {
     if (Objects.isNull(pendingActivationRuntimeState)) {
       return true;
     }
-    if (isClosed || closeRequested) {
+    if (pendingActivationRetryAfterNanos != 0L
+        && System.nanoTime() - pendingActivationRetryAfterNanos < 0L) {
       return false;
     }
-    return tryActivatePendingRuntimeState();
+    return !isClosed && !closeRequested && tryActivatePendingRuntimeState();
   }
 
   private boolean tryActivatePendingRuntimeState() {
@@ -6155,6 +6258,7 @@ public class ConsensusPrefetchingQueue {
                 consumerGroupId, topicName, consensusGroupId);
       }
       if (!queryResult.isAvailable()) {
+        deferPendingRuntimeActivationRetry();
         return false;
       }
 
@@ -6162,14 +6266,236 @@ public class ConsensusPrefetchingQueue {
       if (prefetchInitialized) {
         if (authoritativeProgress.getWriterPositions().isEmpty()) {
           seekToBeginning(false, activationSeekGeneration);
+        } else if (consensusReqReader instanceof WALNode) {
+          if (!pendingActivationWalRolled) {
+            ((WALNode) consensusReqReader).rollWALFile();
+            pendingActivationWalRolled = true;
+          }
+          final ReplayLocateDecision replayTarget =
+              locateReplayStartForRegionProgress(authoritativeProgress, true);
+          if (seekGeneration.get() != activationSeekGeneration) {
+            pendingActivationRuntimeState = null;
+            pendingActivationRetryAfterNanos = 0L;
+            pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+            pendingActivationWalRolled = false;
+            pendingRuntimeRecoveryError.set(null);
+            setActiveUnderRuntimeLock(true);
+            return true;
+          }
+          switch (replayTarget.getStatus()) {
+            case RETRY_LATER:
+              deferPendingRuntimeActivationRetry();
+              return false;
+            case LOCATE_MISS:
+              pendingRuntimeRecoveryError.set(
+                  String.format(
+                      DataNodePipeMessages
+                          .PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_CANNOT_SEEKAFTERREGIONPROGRESS_48A500C3,
+                      this,
+                      authoritativeProgress,
+                      replayTarget.getDetail()));
+              pendingActivationRuntimeState = null;
+              return false;
+            case FOUND:
+            case AT_END:
+              seekToResolvedPosition(
+                  replayTarget.getStartSearchIndex(),
+                  replayTarget.getRecoveryRegionProgress(),
+                  "regionProgressAfter",
+                  false,
+                  activationSeekGeneration);
+              break;
+          }
         } else {
           seekAfterRegionProgress(authoritativeProgress, false, activationSeekGeneration);
         }
       }
       pendingActivationRuntimeState = null;
-      setActive(true);
+      pendingActivationRetryAfterNanos = 0L;
+      pendingActivationRetryDelayNanos = INITIAL_RUNTIME_REFRESH_RETRY_DELAY_NANOS;
+      pendingActivationWalRolled = false;
+      pendingRuntimeRecoveryError.set(null);
+      setActiveUnderRuntimeLock(true);
       return true;
     }
+  }
+
+  private void deferPendingRuntimeActivationRetry() {
+    final long delayNanos = pendingActivationRetryDelayNanos;
+    pendingActivationRetryAfterNanos = System.nanoTime() + delayNanos;
+    pendingActivationRetryDelayNanos =
+        Math.min(delayNanos * 2L, MAX_RUNTIME_REFRESH_RETRY_DELAY_NANOS);
+  }
+
+  private void requestActiveRuntimeRefresh() {
+    final ActiveRuntimeRefresh refresh = pendingActiveRuntimeRefresh.get();
+    if (Objects.isNull(refresh)
+        || refresh.locateFailed
+        || !refresh.isRetryReady()
+        || isClosed
+        || closeRequested) {
+      return;
+    }
+    final ConsensusSubscriptionPrefetchExecutor inFlightExecutor =
+        activeRuntimeRefreshExecutor.get();
+    // A stopped executor may have discarded a queued refresh before it ran.
+    if (Objects.nonNull(inFlightExecutor) && !inFlightExecutor.isShutdown()) {
+      return;
+    }
+    final ConsensusSubscriptionPrefetchExecutor executor =
+        ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+    if (Objects.isNull(executor)
+        || !activeRuntimeRefreshExecutor.compareAndSet(inFlightExecutor, executor)) {
+      return;
+    }
+    if (!executor.submitProgressQuery(
+        () -> {
+          try {
+            refreshActiveRuntimeProgress(refresh, executor);
+          } finally {
+            activeRuntimeRefreshExecutor.compareAndSet(executor, null);
+          }
+        })) {
+      activeRuntimeRefreshExecutor.compareAndSet(executor, null);
+    }
+  }
+
+  private boolean isActiveRuntimeRefreshCurrent(final ActiveRuntimeRefresh refresh) {
+    if (pendingActiveRuntimeRefresh.get() != refresh) {
+      return false;
+    }
+    final PendingSeekRequest seek = pendingSeekRequest;
+    if (!isActive
+        || isClosed
+        || closeRequested
+        || seekGeneration.get() != refresh.seekGeneration
+        || (Objects.nonNull(seek) && seek.explicitSeek)
+        || commitManager.isExplicitSeekReset(consumerGroupId, topicName, consensusGroupId)) {
+      pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+      return false;
+    }
+    return true;
+  }
+
+  private void refreshActiveRuntimeProgress(
+      final ActiveRuntimeRefresh refresh, final ConsensusSubscriptionPrefetchExecutor executor) {
+    if (executor.isShutdown() || !isActiveRuntimeRefreshCurrent(refresh)) {
+      return;
+    }
+    final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult fetchedProgress =
+        commitManager.queryAuthoritativeProgress(consumerGroupId, topicName, consensusGroupId);
+    if (fetchedProgress.getAvailability()
+        == ConsensusSubscriptionCommitManager.ConfigNodeProgressAvailability.UNAVAILABLE) {
+      refresh.deferRetry();
+      return;
+    }
+    if (!fetchedProgress.isAvailable()) {
+      pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+      return;
+    }
+    final RegionProgress authoritativeProgress = fetchedProgress.getRegionProgress();
+    final RegionProgress localProgress =
+        commitManager.getCommittedRegionProgress(consumerGroupId, topicName, consensusGroupId);
+    if (isProgressAtLeast(localProgress, authoritativeProgress)) {
+      pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+      pendingRuntimeRecoveryError.set(null);
+      return;
+    }
+    if (!prefetchInitialized) {
+      synchronized (runtimeActivationLock) {
+        acquireWriteLock();
+        try {
+          if (executor.isShutdown() || !isActiveRuntimeRefreshCurrent(refresh)) {
+            return;
+          }
+          if (!prefetchInitialized) {
+            commitManager.refreshAuthoritativeProgress(
+                consumerGroupId, topicName, consensusGroupId, fetchedProgress);
+            pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+            pendingRuntimeRecoveryError.set(null);
+            return;
+          }
+        } finally {
+          releaseWriteLock();
+        }
+      }
+    }
+
+    if (executor.isShutdown() || !isActiveRuntimeRefreshCurrent(refresh)) {
+      return;
+    }
+    final RegionProgress replayProgress =
+        mergeRecoveryRegionProgress(localProgress, authoritativeProgress);
+    final boolean hasWal = consensusReqReader instanceof WALNode;
+    final ReplayLocateDecision target =
+        hasWal
+            ? locateReplayStartForActiveRuntimeRefresh(refresh, replayProgress)
+            : ReplayLocateDecision.atEnd(
+                nextSearchIndexAfterCurrent(), computeTailRegionProgress(), "");
+    switch (target.getStatus()) {
+      case RETRY_LATER:
+        refresh.deferRetry();
+        return;
+      case LOCATE_MISS:
+        synchronized (runtimeActivationLock) {
+          if (isActiveRuntimeRefreshCurrent(refresh)) {
+            refresh.locateFailed = true;
+            final String recoveryError =
+                String.format(
+                    DataNodePipeMessages
+                        .PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_CANNOT_SEEKAFTERREGIONPROGRESS_48A500C3,
+                    this,
+                    replayProgress,
+                    target.getDetail());
+            pendingRuntimeRecoveryError.set(recoveryError);
+            pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+            LOGGER.warn(recoveryError);
+          }
+        }
+        return;
+      case FOUND:
+      case AT_END:
+        break;
+    }
+    final ConsensusPrefetchSubtask subtask = ensurePrefetchSubtaskBound();
+    if (Objects.isNull(subtask)) {
+      return;
+    }
+    synchronized (runtimeActivationLock) {
+      acquireWriteLock();
+      try {
+        if (executor.isShutdown()
+            || subtask.isClosed()
+            || !isActiveRuntimeRefreshCurrent(refresh)
+            || Objects.nonNull(pendingSeekRequest)) {
+          return;
+        }
+        // ACKs may have caught up while the lookup was running.
+        if (!isProgressAtLeast(
+            commitManager.getCommittedRegionProgress(consumerGroupId, topicName, consensusGroupId),
+            authoritativeProgress)) {
+          enqueueResolvedSeekUnderWriteLock(
+              target.getStartSearchIndex(),
+              target.getRecoveryRegionProgress(),
+              hasWal ? "regionProgressAfter" : "end",
+              false);
+        }
+        pendingActiveRuntimeRefresh.compareAndSet(refresh, null);
+        pendingRuntimeRecoveryError.set(null);
+      } finally {
+        releaseWriteLock();
+      }
+    }
+    subtask.requestWakeupNow();
+  }
+
+  private ReplayLocateDecision locateReplayStartForActiveRuntimeRefresh(
+      final ActiveRuntimeRefresh refresh, final RegionProgress replayProgress) {
+    if (!refresh.walRolled) {
+      ((WALNode) consensusReqReader).rollWALFile();
+      refresh.walRolled = true;
+    }
+    return locateReplayStartForRegionProgress(replayProgress, true);
   }
 
   public String getPrefetchingQueueId() {
@@ -6290,7 +6616,7 @@ public class ConsensusPrefetchingQueue {
     final Map<String, String> result = new HashMap<>();
     result.put("consumerGroupId", consumerGroupId);
     result.put("topicName", topicName);
-    result.put("consensusGroupId", consensusGroupId.toString());
+    result.put("consensusGroupId", consensusGroupIdString);
     result.put("currentReadSearchIndex", String.valueOf(nextExpectedSearchIndex.get()));
     result.put("prefetchingQueueSize", String.valueOf(prefetchingQueue.size()));
     result.put("inFlightEventsSize", String.valueOf(inFlightEvents.size()));

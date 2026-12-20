@@ -155,6 +155,28 @@ public class IoTDBSQLFunctionManagementIT {
   }
 
   @Test
+  public void testShowCreateFunction() {
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute(
+          "CREATE FUNCTION SHOW_CREATE_FUNCTION AS 'org.apache.iotdb.db.query.udf.example.relational.ContainNull'");
+      try (ResultSet resultSet =
+          statement.executeQuery("SHOW CREATE FUNCTION SHOW_CREATE_FUNCTION")) {
+        assertEquals(2, resultSet.getMetaData().getColumnCount());
+        assertTrue(resultSet.next());
+        assertEquals("SHOW_CREATE_FUNCTION", resultSet.getString(1));
+        assertEquals(
+            "CREATE FUNCTION \"SHOW_CREATE_FUNCTION\" AS "
+                + "'org.apache.iotdb.db.query.udf.example.relational.ContainNull'",
+            resultSet.getString(2));
+        assertFalse(resultSet.next());
+      }
+    } catch (SQLException throwable) {
+      fail(throwable.getMessage());
+    }
+  }
+
+  @Test
   public void testInformationSchemaFunctionsShowsExternalScalarType() {
     try (Connection connection = EnvFactory.getEnv().getTableConnection();
         Statement statement = connection.createStatement()) {

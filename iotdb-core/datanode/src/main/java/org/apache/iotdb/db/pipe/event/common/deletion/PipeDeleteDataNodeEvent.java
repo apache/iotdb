@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.pipe.consensus.deletion.DeletionResource;
+import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.AbstractDeleteDataNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalDeleteDataNode;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
@@ -101,11 +102,19 @@ public class PipeDeleteDataNodeEvent extends EnrichedEvent implements Serializab
 
   @Override
   public boolean internallyIncreaseResourceReferenceCount(final String holderMessage) {
+    if (pipeName != null) {
+      PipeDataNodeSinglePipeMetrics.getInstance()
+          .increaseDeletionEventCount(pipeName, creationTime);
+    }
     return true;
   }
 
   @Override
   public boolean internallyDecreaseResourceReferenceCount(final String holderMessage) {
+    if (pipeName != null) {
+      PipeDataNodeSinglePipeMetrics.getInstance()
+          .decreaseDeletionEventCount(pipeName, creationTime);
+    }
     return true;
   }
 

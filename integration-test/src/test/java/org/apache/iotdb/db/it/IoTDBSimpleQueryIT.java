@@ -778,25 +778,25 @@ public class IoTDBSimpleQueryIT {
         statement.execute("flush");
 
         // Verify single Region scenario - offset only
-        List<String> sg1AllPaths = new ArrayList<>();
+        List<String> database1AllPaths = new ArrayList<>();
         try (ResultSet resultSet = statement.executeQuery("show timeseries root.db1.**")) {
           while (resultSet.next()) {
-            sg1AllPaths.add(resultSet.getString(1));
+            database1AllPaths.add(resultSet.getString(1));
           }
         }
-        Assert.assertEquals(3, sg1AllPaths.size());
+        Assert.assertEquals(3, database1AllPaths.size());
 
         int offset1 = 2;
-        List<String> sg1ResultPaths = new ArrayList<>();
+        List<String> database1ResultPaths = new ArrayList<>();
         try (ResultSet resultSet =
             statement.executeQuery("show timeseries root.db1.** offset " + offset1)) {
           while (resultSet.next()) {
-            sg1ResultPaths.add(resultSet.getString(1));
+            database1ResultPaths.add(resultSet.getString(1));
           }
         }
-        Assert.assertEquals(sg1AllPaths.size() - offset1, sg1ResultPaths.size());
-        for (int i = 0; i < sg1ResultPaths.size(); i++) {
-          Assert.assertEquals(sg1AllPaths.get(offset1 + i), sg1ResultPaths.get(i));
+        Assert.assertEquals(database1AllPaths.size() - offset1, database1ResultPaths.size());
+        for (int i = 0; i < database1ResultPaths.size(); i++) {
+          Assert.assertEquals(database1AllPaths.get(offset1 + i), database1ResultPaths.get(i));
         }
 
         // Test Case 2: Single Region - different path patterns with offset
@@ -909,25 +909,25 @@ public class IoTDBSimpleQueryIT {
         statement.execute("INSERT INTO root.db1.d1(timestamp, s3) VALUES (1, 3)");
         statement.execute("flush");
 
-        List<String> sg1AllDevices = new ArrayList<>();
+        List<String> database1AllDevices = new ArrayList<>();
         try (ResultSet resultSet = statement.executeQuery("show devices root.db1.**")) {
           while (resultSet.next()) {
-            sg1AllDevices.add(resultSet.getString(1));
+            database1AllDevices.add(resultSet.getString(1));
           }
         }
-        Assert.assertEquals(2, sg1AllDevices.size());
+        Assert.assertEquals(2, database1AllDevices.size());
 
         int offset1 = 1;
-        List<String> sg1ResultDevices = new ArrayList<>();
+        List<String> database1ResultDevices = new ArrayList<>();
         try (ResultSet resultSet =
             statement.executeQuery("show devices root.db1.** offset " + offset1)) {
           while (resultSet.next()) {
-            sg1ResultDevices.add(resultSet.getString(1));
+            database1ResultDevices.add(resultSet.getString(1));
           }
         }
-        Assert.assertEquals(sg1AllDevices.size() - offset1, sg1ResultDevices.size());
-        for (int i = 0; i < sg1ResultDevices.size(); i++) {
-          Assert.assertEquals(sg1AllDevices.get(offset1 + i), sg1ResultDevices.get(i));
+        Assert.assertEquals(database1AllDevices.size() - offset1, database1ResultDevices.size());
+        for (int i = 0; i < database1ResultDevices.size(); i++) {
+          Assert.assertEquals(database1AllDevices.get(offset1 + i), database1ResultDevices.get(i));
         }
 
         List<String> d0Devices = new ArrayList<>();

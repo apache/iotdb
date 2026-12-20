@@ -31,6 +31,8 @@ public interface ICompactionTaskComparator extends Comparator<AbstractCompaction
   int compareInnerSpaceCompactionTask(
       InnerSpaceCompactionTask task1, InnerSpaceCompactionTask task2);
 
-  int compareCrossSpaceCompactionTask(
-      CrossSpaceCompactionTask task1, CrossSpaceCompactionTask task2);
+  default int compareCrossSpaceCompactionTask(
+      CrossSpaceCompactionTask task1, CrossSpaceCompactionTask task2) {
+    throw new UnsupportedOperationException();
+  }
 }

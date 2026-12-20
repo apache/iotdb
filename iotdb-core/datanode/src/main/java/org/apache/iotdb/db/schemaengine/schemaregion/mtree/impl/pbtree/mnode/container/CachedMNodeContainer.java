@@ -24,8 +24,6 @@ import org.apache.iotdb.commons.schema.node.utils.IMNodeContainer;
 import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.mnode.ICachedMNode;
 
-import jakarta.validation.constraints.NotNull;
-
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
@@ -474,18 +472,18 @@ public class CachedMNodeContainer implements ICachedMNodeContainer {
     }
 
     @Override
-    @NotNull
+    @Nonnull
     public Set<String> keySet() {
       return emptySet();
     }
 
     @Override
-    @NotNull
+    @Nonnull
     public Collection<ICachedMNode> values() {
       return emptySet();
     }
 
-    @NotNull
+    @Nonnull
     public Set<Map.Entry<String, ICachedMNode>> entrySet() {
       return emptySet();
     }

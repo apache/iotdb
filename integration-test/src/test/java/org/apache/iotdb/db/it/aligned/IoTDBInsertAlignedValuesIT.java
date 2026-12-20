@@ -160,6 +160,49 @@ public class IoTDBInsertAlignedValuesIT {
     }
   }
 
+  // The time column can appear first, between measurements, or as a quoted final column.
+  @Test
+  public void testInsertTimeAtAnyIndex() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.addBatch("insert into root.db.d1(s1, s2, time) aligned values (2, 3, 1)");
+      statement.addBatch("insert into root.db.d1(s1, time, s2) aligned values (20, 10, 30)");
+      statement.addBatch("insert into root.db.d1(`time`, s1, s2) aligned values (100, 200, 300)");
+      statement.executeBatch();
+
+      try (ResultSet resultSet = statement.executeQuery("select s1 from root.db.d1")) {
+        assertTrue(resultSet.next());
+        assertEquals(1, resultSet.getLong(1));
+        assertEquals(2, resultSet.getDouble(2), 0.00001);
+        assertTrue(resultSet.next());
+        assertEquals(10, resultSet.getLong(1));
+        assertEquals(20, resultSet.getDouble(2), 0.00001);
+        assertTrue(resultSet.next());
+        assertEquals(100, resultSet.getLong(1));
+        assertEquals(200, resultSet.getDouble(2), 0.00001);
+        assertFalse(resultSet.next());
+      }
+    }
+  }
+
+  // Repeating the time column in an aligned INSERT is rejected.
+  @Test
+  public void testInsertMultiTime() {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      try {
+        statement.addBatch(
+            "insert into root.db.d1(s1, s2, time, time) aligned values (2, 3, 1, 1)");
+        statement.executeBatch();
+        fail();
+      } catch (SQLException e) {
+        // The statement must fail because an aligned row can have only one time column.
+      }
+    } catch (SQLException e) {
+      fail();
+    }
+  }
+
   @Test
   public void testUpdatingAlignedValues() throws SQLException {
     try (Connection connection = EnvFactory.getEnv().getConnection();
