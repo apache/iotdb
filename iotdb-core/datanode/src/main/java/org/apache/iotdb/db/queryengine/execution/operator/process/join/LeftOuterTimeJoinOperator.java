@@ -98,8 +98,12 @@ public class LeftOuterTimeJoinOperator implements ProcessOperator {
 
   @Override
   public ListenableFuture<?> isBlocked() {
-    ListenableFuture<?> leftBlocked = left.isBlocked();
-    ListenableFuture<?> rightBlocked = right.isBlocked();
+    ListenableFuture<?> leftBlocked =
+        tsBlockIsNotEmpty(leftTsBlock, leftIndex) ? NOT_BLOCKED : left.isBlocked();
+    ListenableFuture<?> rightBlocked =
+        rightFinished || tsBlockIsNotEmpty(rightTsBlock, rightIndex)
+            ? NOT_BLOCKED
+            : right.isBlocked();
     if (leftBlocked.isDone()) {
       return rightBlocked;
     } else if (rightBlocked.isDone()) {
@@ -252,53 +256,42 @@ public class LeftOuterTimeJoinOperator implements ProcessOperator {
 
   private void appendAllLeftTableAndFillNullForRightTable() {
     int rowSize = leftTsBlock.getPositionCount();
-    // append time column
     TimeColumnBuilder timeColumnBuilder = resultBuilder.getTimeColumnBuilder();
     TimeColumn leftTimeColumn = leftTsBlock.getTimeColumn();
-    for (int i = leftIndex; i < rowSize; i++) {
-      timeColumnBuilder.writeLong(leftTimeColumn.getLong(i));
+    Column[] leftColumns = new Column[leftColumnCount];
+    ColumnBuilder[] leftColumnBuilders = new ColumnBuilder[leftColumnCount];
+    for (int i = 0; i < leftColumnCount; i++) {
+      leftColumns[i] = leftTsBlock.getColumn(i);
+      leftColumnBuilders[i] = resultBuilder.getColumnBuilder(i);
+    }
+    int rightColumnCount = outputColumnCount - leftColumnCount;
+    ColumnBuilder[] rightColumnBuilders = new ColumnBuilder[rightColumnCount];
+    for (int i = 0; i < rightColumnCount; i++) {
+      rightColumnBuilders[i] = resultBuilder.getColumnBuilder(leftColumnCount + i);
     }
 
-    resultBuilder.declarePositions(rowSize - leftIndex);
-
-    // append value column of left table
-    appendValueColumnForLeftTable(rowSize);
-
-    // append null for each column of right table
-    appendNullForRightTable(rowSize);
-
-    // clean leftTsBlock
-    leftTsBlock = null;
-    leftIndex = 0;
-  }
-
-  private void appendValueColumnForLeftTable(int rowSize) {
-    for (int i = 0; i < leftColumnCount; i++) {
-      ColumnBuilder columnBuilder = resultBuilder.getColumnBuilder(i);
-      Column valueColumn = leftTsBlock.getColumn(i);
-
-      if (valueColumn.mayHaveNull()) {
-        for (int rowIndex = leftIndex; rowIndex < rowSize; rowIndex++) {
-          if (valueColumn.isNull(rowIndex)) {
-            columnBuilder.appendNull();
-          } else {
-            columnBuilder.write(valueColumn, rowIndex);
-          }
-        }
-      } else {
-        // no null in current column, no need to do isNull judgement for each row in for-loop
-        for (int rowIndex = leftIndex; rowIndex < rowSize; rowIndex++) {
-          columnBuilder.write(valueColumn, rowIndex);
+    // append row by row, so that the result is bounded by max_tsblock_size_in_bytes, remaining rows
+    // of leftTsBlock will be output in the next call
+    while (leftIndex < rowSize && !resultBuilder.isFull()) {
+      timeColumnBuilder.writeLong(leftTimeColumn.getLong(leftIndex));
+      for (int i = 0; i < leftColumnCount; i++) {
+        if (leftColumns[i].isNull(leftIndex)) {
+          leftColumnBuilders[i].appendNull();
+        } else {
+          leftColumnBuilders[i].write(leftColumns[i], leftIndex);
         }
       }
+      for (int i = 0; i < rightColumnCount; i++) {
+        rightColumnBuilders[i].appendNull();
+      }
+      resultBuilder.declarePosition();
+      leftIndex++;
     }
-  }
 
-  private void appendNullForRightTable(int rowSize) {
-    int nullCount = rowSize - leftIndex;
-    for (int i = leftColumnCount; i < outputColumnCount; i++) {
-      ColumnBuilder columnBuilder = resultBuilder.getColumnBuilder(i);
-      columnBuilder.appendNull(nullCount);
+    if (leftIndex == rowSize) {
+      // clean leftTsBlock
+      leftTsBlock = null;
+      leftIndex = 0;
     }
   }
 
@@ -315,6 +308,8 @@ public class LeftOuterTimeJoinOperator implements ProcessOperator {
     if (right != null) {
       right.close();
     }
+    leftTsBlock = null;
+    rightTsBlock = null;
   }
 
   @Override
