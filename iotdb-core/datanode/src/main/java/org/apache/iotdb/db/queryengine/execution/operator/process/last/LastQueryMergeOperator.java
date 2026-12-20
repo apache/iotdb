@@ -111,15 +111,11 @@ public class LastQueryMergeOperator implements ProcessOperator {
 
   @Override
   public TsBlock next() throws Exception {
-
     // end time series for returned TsBlock this time, it's the min/max end time series among all
-    // the children
-    // TsBlocks order by asc/desc
+    // the children TsBlocks order by asc/desc
     Binary currentEndTimeSeries = null;
-    boolean init = false;
     // get TsBlock for each input, put their time series into TimeSeriesSelector and then use the
-    // min/max TimeSeries
-    // among all the input TsBlock as the current output TsBlock's endTimeSeries.
+    // min/max TimeSeries among all the input TsBlock as the current output TsBlock's endTimeSeries.
     for (int i = 0; i < inputOperatorsCount; i++) {
       Operator currentChild = children.get(i);
       if (needCallNext(i, currentChild) && prepareNext(i, currentChild)) {
@@ -127,17 +123,7 @@ public class LastQueryMergeOperator implements ProcessOperator {
       }
       // update the currentEndTimeSeries if the TsBlock is not empty
       if (!empty(i)) {
-        Binary endTimeSeries =
-            getTimeSeries(inputTsBlocks[i], inputTsBlocks[i].getPositionCount() - 1);
-        if (init) {
-          currentEndTimeSeries =
-              comparator.compare(currentEndTimeSeries, endTimeSeries) < 0
-                  ? currentEndTimeSeries
-                  : endTimeSeries;
-        } else {
-          currentEndTimeSeries = endTimeSeries;
-          init = true;
-        }
+        currentEndTimeSeries = updateEndTimeSeries(currentEndTimeSeries, i);
       }
     }
 
@@ -160,6 +146,17 @@ public class LastQueryMergeOperator implements ProcessOperator {
     TsBlock res = tsBlockBuilder.build();
     tsBlockBuilder.reset();
     return res;
+  }
+
+  private Binary updateEndTimeSeries(Binary currentEndTimeSeries, int index) {
+    Binary endTimeSeries =
+        getTimeSeries(inputTsBlocks[index], inputTsBlocks[index].getPositionCount() - 1);
+    if (currentEndTimeSeries == null) {
+      return endTimeSeries;
+    }
+    return comparator.compare(currentEndTimeSeries, endTimeSeries) < 0
+        ? currentEndTimeSeries
+        : endTimeSeries;
   }
 
   private boolean needCallNext(int i, Operator currentChild) {

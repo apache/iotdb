@@ -118,6 +118,7 @@ import static org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil
 import static org.apache.iotdb.db.queryengine.execution.operator.process.last.LastQueryMergeOperator.MAP_NODE_RETRAINED_SIZE;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class OperatorMemoryTest {
@@ -356,7 +357,7 @@ public class OperatorMemoryTest {
   }
 
   @Test
-  public void lastQueryOperatorTest() {
+  public void lastQueryOperatorTest() throws Exception {
     TsBlock cachedTsBlock = Mockito.mock(TsBlock.class);
     Mockito.when(cachedTsBlock.getRetainedSizeInBytes()).thenReturn(4 * 1024 * 1024L);
     Mockito.when(cachedTsBlock.isEmpty()).thenReturn(false);
@@ -378,11 +379,16 @@ public class OperatorMemoryTest {
     // the last cache
     assertEquals(DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES, lastQueryOperator.calculateMaxReturnSize());
     assertEquals(
-        4 * 1024 * 1024L + 1024L + 512L, lastQueryOperator.calculateRetainedSizeAfterCallingNext());
+        4 * 1024 * 1024L + 512L, lastQueryOperator.calculateRetainedSizeAfterCallingNext());
+    assertTrue(lastQueryOperator.ramBytesUsed() > 4 * 1024 * 1024L);
+    lastQueryOperator.close();
+    assertTrue(
+        lastQueryOperator.ramBytesUsed() > 0
+            && lastQueryOperator.ramBytesUsed() < 4 * 1024 * 1024L);
   }
 
   @Test
-  public void lastQuerySortOperatorTest() {
+  public void lastQuerySortOperatorTest() throws Exception {
     TsBlock tsBlock = Mockito.mock(TsBlock.class);
     Mockito.when(tsBlock.getRetainedSizeInBytes()).thenReturn(16 * 1024L);
     Mockito.when(tsBlock.getSizeInBytes()).thenReturn(16 * 1024L);
@@ -408,6 +414,7 @@ public class OperatorMemoryTest {
     assertEquals(
         16 * 1024L + 1024L + 4 * 512L,
         lastQuerySortOperator.calculateRetainedSizeAfterCallingNext());
+    assertTrue(lastQuerySortOperator.ramBytesUsed() > 16 * 1024L);
 
     // all the series hit the last cache, there is no child
     LastQuerySortOperator allCachedLastQuerySortOperator =
@@ -422,6 +429,10 @@ public class OperatorMemoryTest {
     assertEquals(
         tsBlock.getRetainedSizeInBytes(),
         allCachedLastQuerySortOperator.calculateRetainedSizeAfterCallingNext());
+    allCachedLastQuerySortOperator.close();
+    assertTrue(
+        allCachedLastQuerySortOperator.ramBytesUsed() > 0
+            && allCachedLastQuerySortOperator.ramBytesUsed() < 16 * 1024L);
   }
 
   @Test

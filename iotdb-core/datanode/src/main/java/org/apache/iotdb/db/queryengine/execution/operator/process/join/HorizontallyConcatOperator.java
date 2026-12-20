@@ -93,18 +93,7 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
       // Build TimeColumn according to the first inputTsBlock
       timeColumnBuilder.writeLong(firstTimeColumn.getLong(inputIndex[0] + row));
       // Build ValueColumns according to inputTsBlocks
-      int valueBuilderIndex = 0; // Indicate which valueColumnBuilder should use
-      for (int i = 0; i < inputOperatorsCount; i++) {
-        int position = inputIndex[i] + row;
-        for (Column column : valueColumns[i]) {
-          if (column.isNull(position)) {
-            valueColumnBuilders[valueBuilderIndex].appendNull();
-          } else {
-            valueColumnBuilders[valueBuilderIndex].write(column, position);
-          }
-          valueBuilderIndex++;
-        }
-      }
+      appendValueColumns(valueColumns, valueColumnBuilders, row);
       tsBlockBuilder.declarePosition();
       row++;
     }
@@ -120,6 +109,22 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
     TsBlock result = tsBlockBuilder.build();
     tsBlockBuilder.reset();
     return result;
+  }
+
+  private void appendValueColumns(
+      Column[][] valueColumns, ColumnBuilder[] valueColumnBuilders, int rowOffset) {
+    int valueBuilderIndex = 0; // Indicate which valueColumnBuilder should use
+    for (int i = 0; i < inputOperatorsCount; i++) {
+      int position = inputIndex[i] + rowOffset;
+      for (Column column : valueColumns[i]) {
+        if (column.isNull(position)) {
+          valueColumnBuilders[valueBuilderIndex].appendNull();
+        } else {
+          valueColumnBuilders[valueBuilderIndex].write(column, position);
+        }
+        valueBuilderIndex++;
+      }
+    }
   }
 
   @Override

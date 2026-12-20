@@ -97,8 +97,12 @@ public class LeftOuterTimeJoinOperator implements ProcessOperator {
 
   @Override
   public ListenableFuture<?> isBlocked() {
-    ListenableFuture<?> leftBlocked = left.isBlocked();
-    ListenableFuture<?> rightBlocked = right.isBlocked();
+    ListenableFuture<?> leftBlocked =
+        tsBlockIsNotEmpty(leftTsBlock, leftIndex) ? NOT_BLOCKED : left.isBlocked();
+    ListenableFuture<?> rightBlocked =
+        rightFinished || tsBlockIsNotEmpty(rightTsBlock, rightIndex)
+            ? NOT_BLOCKED
+            : right.isBlocked();
     if (leftBlocked.isDone()) {
       return rightBlocked;
     } else if (rightBlocked.isDone()) {
@@ -254,17 +258,35 @@ public class LeftOuterTimeJoinOperator implements ProcessOperator {
     int rowSize = leftTsBlock.getPositionCount();
     TimeColumnBuilder timeColumnBuilder = resultBuilder.getTimeColumnBuilder();
     Column leftTimeColumn = leftTsBlock.getTimeColumn();
+    Column[] leftColumns = new Column[leftColumnCount];
+    ColumnBuilder[] leftColumnBuilders = new ColumnBuilder[leftColumnCount];
+    for (int i = 0; i < leftColumnCount; i++) {
+      leftColumns[i] = leftTsBlock.getColumn(i);
+      leftColumnBuilders[i] = resultBuilder.getColumnBuilder(getOutputColumnIndex(i, true));
+    }
+    int rightColumnCount = outputColumnCount - leftColumnCount;
+    ColumnBuilder[] rightColumnBuilders = new ColumnBuilder[rightColumnCount];
+    for (int i = 0; i < rightColumnCount; i++) {
+      rightColumnBuilders[i] =
+          resultBuilder.getColumnBuilder(getOutputColumnIndex(leftColumnCount + i, false));
+    }
+
     // append row by row, so that the result is bounded by max_tsblock_size_in_bytes, remaining rows
     // of leftTsBlock will be output in the next call
     while (leftIndex < rowSize && !resultBuilder.isFull()) {
       timeColumnBuilder.writeLong(leftTimeColumn.getLong(leftIndex));
-      resultBuilder.declarePosition();
-      // append null for each column of right table
-      for (int i = leftColumnCount; i < outputColumnCount; i++) {
-        resultBuilder.getColumnBuilder(getOutputColumnIndex(i, false)).appendNull();
+      for (int i = 0; i < leftColumnCount; i++) {
+        if (leftColumns[i].isNull(leftIndex)) {
+          leftColumnBuilders[i].appendNull();
+        } else {
+          leftColumnBuilders[i].write(leftColumns[i], leftIndex);
+        }
       }
-      // append value columns of left table, leftIndex will be increased by one
-      appendLeftTableRow();
+      for (int i = 0; i < rightColumnCount; i++) {
+        rightColumnBuilders[i].appendNull();
+      }
+      resultBuilder.declarePosition();
+      leftIndex++;
     }
 
     if (leftIndex == rowSize) {
@@ -287,6 +309,8 @@ public class LeftOuterTimeJoinOperator implements ProcessOperator {
     if (right != null) {
       right.close();
     }
+    leftTsBlock = null;
+    rightTsBlock = null;
   }
 
   @Override

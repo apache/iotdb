@@ -126,32 +126,54 @@ public class LastQuerySortOperator implements ProcessOperator {
     // cachedTsBlock, tsBlockBuilder and previousTsBlock, the returned TsBlock is bounded by
     // max_tsblock_size_in_bytes, so it may take several calls to return all of them
     if (currentIndex >= inputOperatorsCount) {
-      if (previousTsBlock != null) {
-        while (previousTsBlockIndex < previousTsBlock.getPositionCount()
-            && !tsBlockBuilder.isFull()) {
-          if (canUseDataFromCachedTsBlock(previousTsBlock, previousTsBlockIndex)) {
-            LastQueryUtil.appendLastValue(tsBlockBuilder, cachedTsBlock, cachedTsBlockRowIndex++);
-          } else {
-            LastQueryUtil.appendLastValue(tsBlockBuilder, previousTsBlock, previousTsBlockIndex++);
-          }
+      return buildRemainingResult();
+    }
+
+    return buildResult();
+  }
+
+  private TsBlock buildRemainingResult() {
+    if (canReturnCachedTsBlockDirectly()) {
+      TsBlock res = cachedTsBlock;
+      cachedTsBlock = null;
+      cachedTsBlockRowIndex = cachedTsBlockSize;
+      return res;
+    }
+    if (previousTsBlock != null) {
+      while (previousTsBlockIndex < previousTsBlock.getPositionCount()
+          && !tsBlockBuilder.isFull()) {
+        if (canUseDataFromCachedTsBlock(previousTsBlock, previousTsBlockIndex)) {
+          LastQueryUtil.appendLastValue(tsBlockBuilder, cachedTsBlock, cachedTsBlockRowIndex++);
+        } else {
+          LastQueryUtil.appendLastValue(tsBlockBuilder, previousTsBlock, previousTsBlockIndex++);
         }
       }
-      if (previousTsBlock != null && previousTsBlockIndex >= previousTsBlock.getPositionCount()) {
+      if (previousTsBlockIndex >= previousTsBlock.getPositionCount()) {
         // release the consumed TsBlock as early as possible, it may be large
         previousTsBlock = null;
         previousTsBlockIndex = 0;
       }
-      if (previousTsBlock == null) {
-        cachedTsBlockRowIndex =
-            LastQueryUtil.appendLastValueUntilFull(
-                tsBlockBuilder, cachedTsBlock, cachedTsBlockRowIndex);
-      }
-      TsBlock res = tsBlockBuilder.build();
-      tsBlockBuilder.reset();
-      return res;
     }
+    if (previousTsBlock == null && cachedTsBlock != null) {
+      cachedTsBlockRowIndex =
+          LastQueryUtil.appendLastValueUntilFull(
+              tsBlockBuilder, cachedTsBlock, cachedTsBlockRowIndex);
+      if (cachedTsBlockRowIndex >= cachedTsBlockSize) {
+        cachedTsBlock = null;
+      }
+    }
+    TsBlock res = tsBlockBuilder.build();
+    tsBlockBuilder.reset();
+    return res;
+  }
 
-    return buildResult();
+  private boolean canReturnCachedTsBlockDirectly() {
+    return previousTsBlock == null
+        && tsBlockBuilder.isEmpty()
+        && cachedTsBlock != null
+        && cachedTsBlockRowIndex == 0
+        && cachedTsBlockSize <= tsBlockBuilder.getMaxTsBlockLineNumber()
+        && cachedTsBlock.getSizeInBytes() <= DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES;
   }
 
   private TsBlock buildResult() throws Exception {

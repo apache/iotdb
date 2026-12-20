@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.parameter.InputLoc
 import org.apache.iotdb.db.queryengine.execution.operator.process.join.HorizontallyConcatOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.process.join.InnerTimeJoinOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.process.join.LeftOuterTimeJoinOperator;
+import org.apache.iotdb.db.queryengine.execution.operator.process.join.TableLeftOuterTimeJoinOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.process.join.merge.AscTimeComparator;
 import org.apache.iotdb.db.queryengine.execution.operator.process.last.LastQueryMergeOperator;
 import org.apache.iotdb.db.queryengine.execution.operator.process.last.LastQueryOperator;
@@ -43,6 +44,7 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -53,6 +55,7 @@ import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -380,6 +383,164 @@ public class MaxTsBlockSizeBoundTest {
     assertEquals(rowCount, row);
   }
 
+  @Test
+  public void lastQueryOperatorReturnsSmallLastCacheHitZeroCopy() throws Exception {
+    TsBlock cachedTsBlock = buildLastQueryTsBlock(0, 100, 1);
+    assertTrue(cachedTsBlock.getSizeInBytes() <= MAX_TSBLOCK_SIZE_IN_BYTES);
+
+    LastQueryOperator operator =
+        new LastQueryOperator(mockOperatorContext(), new ArrayList<>(), cachedTsBlock);
+
+    assertTrue(operator.hasNext());
+    TsBlock result = operator.next();
+    assertSame(cachedTsBlock, result);
+    assertFalse(operator.hasNext());
+    assertTrue(operator.isFinished());
+    operator.close();
+  }
+
+  @Test
+  public void lastQuerySortOperatorReturnsSmallLastCacheHitZeroCopy() throws Exception {
+    TsBlock cachedTsBlock = buildLastQueryTsBlock(0, 100, 1);
+    assertTrue(cachedTsBlock.getSizeInBytes() <= MAX_TSBLOCK_SIZE_IN_BYTES);
+
+    LastQuerySortOperator operator =
+        new LastQuerySortOperator(
+            mockOperatorContext(), cachedTsBlock, new ArrayList<>(), Comparator.naturalOrder());
+
+    assertTrue(operator.hasNext());
+    TsBlock result = operator.next();
+    assertSame(cachedTsBlock, result);
+    assertFalse(operator.hasNext());
+    assertTrue(operator.isFinished());
+    operator.close();
+  }
+
+  @Test
+  public void lastQueryMergeOperatorDeduplicatesOverlappingMultiBatchDescWithBoundedTsBlocks()
+      throws Exception {
+    int totalSeries = 16_000;
+    // Two regions with overlapping series, asymmetric multi-batch boundaries, and DESC ordering:
+    // child 0: [15999..6000], [5999..0] (wins even series with higher timestamp)
+    // child 1: [15999..8000], [7999..0] (wins odd series with higher timestamp)
+    List<TsBlock> child0Blocks =
+        Arrays.asList(
+            buildDescLastQueryTsBlock(0, totalSeries - 1, 6_000),
+            buildDescLastQueryTsBlock(0, 5_999, 0));
+    List<TsBlock> child1Blocks =
+        Arrays.asList(
+            buildDescLastQueryTsBlock(1, totalSeries - 1, 8_000),
+            buildDescLastQueryTsBlock(1, 7_999, 0));
+    assertTrue(child0Blocks.get(0).getSizeInBytes() > MAX_TSBLOCK_SIZE_IN_BYTES);
+    assertTrue(child1Blocks.get(0).getSizeInBytes() > MAX_TSBLOCK_SIZE_IN_BYTES);
+
+    List<Operator> children =
+        Arrays.asList(
+            new TsBlockSourceOperator(child0Blocks), new TsBlockSourceOperator(child1Blocks));
+    LastQueryMergeOperator operator =
+        new LastQueryMergeOperator(
+            mockOperatorContext(), children, Comparator.<Binary>naturalOrder().reversed());
+
+    List<TsBlock> results = drain(operator);
+    assertTrue(results.size() > 4);
+    assertBounded(results);
+
+    int expectedSeries = totalSeries - 1;
+    for (TsBlock result : results) {
+      for (int i = 0; i < result.getPositionCount(); i++, expectedSeries--) {
+        int s = expectedSeries;
+        assertEquals(
+            String.format("root.sg.d%08d.%s", s, PATH_PADDING),
+            result.getColumn(0).getBinary(i).toString());
+        if (s % 2 == 0) {
+          assertEquals(200_000L + s, result.getTimeByIndex(i));
+          assertEquals("c0_" + s, result.getColumn(1).getBinary(i).toString());
+        } else {
+          assertEquals(300_000L + s, result.getTimeByIndex(i));
+          assertEquals("c1_" + s, result.getColumn(1).getBinary(i).toString());
+        }
+      }
+    }
+    assertEquals(-1, expectedSeries);
+  }
+
+  @Test
+  public void tableLeftOuterTimeJoinOperatorSplitsWideResultAndRespectsOutputColumnMap()
+      throws Exception {
+    int rowCount = 1_000;
+    int columnCountOfEachChild = 30;
+    // Left batch 0 [0, 1000) is strictly < right batch 0 [1000, 1998] (even timestamps),
+    // while left batch 1 [1000, 2000) overlaps right batch 0. Second batches start blocked.
+    TsBlockSourceOperator leftSource =
+        new TsBlockSourceOperator(
+            Arrays.asList(
+                buildWideTsBlock(0, 0, rowCount, 1, columnCountOfEachChild),
+                buildWideTsBlock(0, rowCount, rowCount, 1, columnCountOfEachChild)),
+            1);
+    TsBlockSourceOperator rightSource =
+        new TsBlockSourceOperator(
+            Arrays.asList(
+                buildWideTsBlock(1, rowCount, rowCount / 2, 2, columnCountOfEachChild),
+                buildWideTsBlock(1, 2L * rowCount, 10, 1, columnCountOfEachChild)),
+            1);
+
+    // Non-identity output mapping: right columns -> even indexes, left columns -> odd indexes
+    Map<InputLocation, Integer> outputColumnMap = new HashMap<>();
+    for (int column = 0; column < columnCountOfEachChild; column++) {
+      outputColumnMap.put(new InputLocation(1, column), 2 * column);
+      outputColumnMap.put(new InputLocation(0, column), 2 * column + 1);
+    }
+    List<TSDataType> dataTypes =
+        new ArrayList<>(Collections.nCopies(2 * columnCountOfEachChild, TSDataType.TEXT));
+
+    TableLeftOuterTimeJoinOperator operator =
+        new TableLeftOuterTimeJoinOperator(
+            mockOperatorContext(),
+            leftSource,
+            rightSource,
+            columnCountOfEachChild,
+            outputColumnMap,
+            dataTypes,
+            new AscTimeComparator());
+
+    List<TsBlock> resultsBeforeBlocked = new ArrayList<>();
+    while (operator.isBlocked().isDone() && operator.hasNext()) {
+      TsBlock result = operator.next();
+      if (result != null && !result.isEmpty()) {
+        resultsBeforeBlocked.add(result);
+      }
+    }
+    // All slices of left batch 0 must be emitted without waiting on leftSource's blocked batch 1
+    assertFalse(operator.isBlocked().isDone());
+    assertTrue(resultsBeforeBlocked.size() > 1);
+    assertBounded(resultsBeforeBlocked);
+    assertEquals(rowCount, rowCountOf(resultsBeforeBlocked));
+
+    leftSource.release();
+    rightSource.release();
+    List<TsBlock> allResults = new ArrayList<>(resultsBeforeBlocked);
+    allResults.addAll(drain(operator));
+    assertBounded(allResults);
+
+    int row = 0;
+    for (TsBlock result : allResults) {
+      for (int i = 0; i < result.getPositionCount(); i++, row++) {
+        assertEquals(row, result.getTimeByIndex(i));
+        for (int column = 0; column < columnCountOfEachChild; column++) {
+          assertEquals(
+              wideValue(0, column, row), result.getColumn(2 * column + 1).getBinary(i).toString());
+          if (row >= rowCount && row % 2 == 0) {
+            assertEquals(
+                wideValue(1, column, row), result.getColumn(2 * column).getBinary(i).toString());
+          } else {
+            assertTrue(result.getColumn(2 * column).isNull(i));
+          }
+        }
+      }
+    }
+    assertEquals(2 * rowCount, row);
+  }
+
   private static List<TsBlock> drain(Operator operator) throws Exception {
     List<TsBlock> results = new ArrayList<>();
     while (!operator.isFinished()) {
@@ -435,6 +596,30 @@ public class MaxTsBlockSizeBoundTest {
           series,
           String.format("root.sg.d%08d.%s", series, PATH_PADDING),
           String.valueOf(series),
+          TSDataType.INT64.name());
+    }
+    return builder.build();
+  }
+
+  /**
+   * Last query result of series [startSeriesInclusive..endSeriesInclusive] in descending order,
+   * where child 0 has newer timestamps for even series and child 1 has newer timestamps for odd
+   * series.
+   */
+  private static TsBlock buildDescLastQueryTsBlock(
+      int child, int startSeriesInclusive, int endSeriesInclusive) {
+    int count = startSeriesInclusive - endSeriesInclusive + 1;
+    TsBlockBuilder builder = LastQueryUtil.createTsBlockBuilder(count);
+    for (int s = startSeriesInclusive; s >= endSeriesInclusive; s--) {
+      long timestamp =
+          child == 0
+              ? ((s % 2 == 0) ? 200_000L + s : 100_000L + s)
+              : ((s % 2 == 1) ? 300_000L + s : 50_000L + s);
+      LastQueryUtil.appendLastValue(
+          builder,
+          timestamp,
+          String.format("root.sg.d%08d.%s", s, PATH_PADDING),
+          "c" + child + "_" + s,
           TSDataType.INT64.name());
     }
     return builder.build();

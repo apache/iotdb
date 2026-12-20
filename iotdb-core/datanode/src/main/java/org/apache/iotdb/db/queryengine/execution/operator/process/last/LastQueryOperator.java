@@ -106,6 +106,12 @@ public class LastQueryOperator implements ProcessOperator {
 
   @Override
   public TsBlock next() throws Exception {
+    if (canReturnPendingTsBlockDirectly()) {
+      TsBlock res = pendingTsBlock;
+      pendingTsBlock = null;
+      return res;
+    }
+
     // copy remaining rows of the cached TsBlock or of the last TsBlock got from children first
     if (appendPendingTsBlock()) {
       return buildResult();
@@ -145,6 +151,15 @@ public class LastQueryOperator implements ProcessOperator {
     }
 
     return buildResult();
+  }
+
+  private boolean canReturnPendingTsBlockDirectly() {
+    return currentIndex >= inputOperatorsCount
+        && tsBlockBuilder.isEmpty()
+        && pendingTsBlock != null
+        && pendingTsBlockRowIndex == 0
+        && pendingTsBlock.getPositionCount() <= tsBlockBuilder.getMaxTsBlockLineNumber()
+        && pendingTsBlock.getSizeInBytes() <= DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES;
   }
 
   /**
@@ -224,8 +239,8 @@ public class LastQueryOperator implements ProcessOperator {
       childrenMaxRetainedSize =
           Math.max(childrenMaxRetainedSize, child.calculateRetainedSizeAfterCallingNext());
     }
-    // the cached TsBlock and the TsBlock got from children may be partially consumed
-    return cachedTsBlockRetainedSize + childrenMaxReturnSize + childrenMaxRetainedSize;
+    // pendingTsBlock holds either the cached TsBlock or one child's TsBlock at a time
+    return Math.max(cachedTsBlockRetainedSize, childrenMaxReturnSize) + childrenMaxRetainedSize;
   }
 
   @Override
