@@ -145,4 +145,12 @@ public final class RestMessages {
       "Illegal format of authorization header.";
 
   public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "Invalid time zone: %s";
+
+  // --- ExceptionHandler (v1 / v2 / table) ---
+  public static final String LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC =
+      "Status code: %s, REST request: \"%s\" failed because %s";
+
+  public static final String
+      LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C =
+          "Status code: %s, queryId: %s, REST request: \"%s\" failed because %s";
 }
