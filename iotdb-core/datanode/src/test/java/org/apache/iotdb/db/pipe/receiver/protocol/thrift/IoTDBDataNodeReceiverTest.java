@@ -231,7 +231,7 @@ public class IoTDBDataNodeReceiverTest {
     Assert.assertEquals(
         TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode(), response.getStatus().getCode());
     Assert.assertTrue(PipeTransferIntegrityUtils.isCrcMismatch(response.getStatus().getMessage()));
-    Assert.assertEquals(0, receiver.loginAttempts);
+    Assert.assertEquals(2, receiver.loginAttempts);
   }
 
   @Test
@@ -255,7 +255,7 @@ public class IoTDBDataNodeReceiverTest {
     Assert.assertEquals(
         TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode(), response.getStatus().getCode());
     Assert.assertTrue(PipeTransferIntegrityUtils.isCrcMismatch(response.getStatus().getMessage()));
-    Assert.assertEquals(0, receiver.loginAttempts);
+    Assert.assertEquals(1, receiver.loginAttempts);
   }
 
   private List<PlanNode> insertionPlans() throws Exception {

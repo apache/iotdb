@@ -90,6 +90,8 @@ public class ActiveLoadUtilTest {
     final File tsFile = createTsFileAndCompanions("multi-disk.tsfile").get(2);
     final Map<String, String> attributes =
         new HashMap<>(Collections.singletonMap(ActiveLoadPathHelper.USER_KEY, "pipe"));
+    attributes.put(ActiveLoadPathHelper.AUTHENTICATED_USER_KEY, Boolean.TRUE.toString());
+    attributes.put(ActiveLoadPathHelper.PIPE_AUTHENTICATED_USER_KEY, Boolean.TRUE.toString());
     PowerMockito.mockStatic(JVMCommonUtils.class);
     PowerMockito.when(JVMCommonUtils.hasSpace(anyString())).thenReturn(true);
     final double minimumFreeRatio =
