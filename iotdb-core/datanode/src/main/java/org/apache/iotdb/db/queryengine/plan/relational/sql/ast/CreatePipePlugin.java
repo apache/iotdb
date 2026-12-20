@@ -27,8 +27,8 @@ import org.apache.tsfile.utils.RamUsageEstimator;
 
 import java.util.Objects;
 
-import static com.google.common.base.MoreObjects.toStringHelper;
 import static java.util.Objects.requireNonNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.MoreObjects.toStringHelper;
 
 public class CreatePipePlugin extends PipeStatement {
   private static final long INSTANCE_SIZE =
@@ -51,8 +51,7 @@ public class CreatePipePlugin extends PipeStatement {
     this.className =
         requireNonNull(
             className, DataNodeQueryMessages.EXCEPTION_CLASS_NAME_CAN_NOT_BE_NULL_1D276677);
-    this.uriString =
-        requireNonNull(uriString, DataNodeQueryMessages.EXCEPTION_URI_CAN_NOT_BE_NULL_B3535EDC);
+    this.uriString = uriString;
   }
 
   public String getPluginName() {
@@ -112,7 +111,7 @@ public class CreatePipePlugin extends PipeStatement {
     size += AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal());
     size += RamUsageEstimator.sizeOf(pluginName);
     size += RamUsageEstimator.sizeOf(className);
-    size += RamUsageEstimator.sizeOf(uriString);
+    size += uriString == null ? 0 : RamUsageEstimator.sizeOf(uriString);
     return size;
   }
 }

@@ -38,6 +38,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.DistributedQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.LogicalQueryPlan;
 import org.apache.iotdb.db.queryengine.plan.scheduler.ClusterScheduler;
 import org.apache.iotdb.db.queryengine.plan.scheduler.IScheduler;
+import org.apache.iotdb.db.queryengine.plan.scheduler.StandaloneScheduler;
 import org.apache.iotdb.db.queryengine.plan.scheduler.load.LoadTsFileScheduler;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
@@ -156,6 +157,16 @@ public class TreeModelPlanner implements IPlanner {
               syncInternalServiceClientManager,
               partitionFetcher,
               isPipeEnrichedTsFileLoad);
+    } else if (StandaloneScheduler.canScheduleLocally(distributedPlan)) {
+      scheduler =
+          new StandaloneScheduler(
+              context,
+              stateMachine,
+              distributedPlan,
+              context.getQueryType(),
+              scheduledExecutor,
+              syncInternalServiceClientManager,
+              asyncInternalServiceClientManager);
     } else {
       scheduler =
           new ClusterScheduler(

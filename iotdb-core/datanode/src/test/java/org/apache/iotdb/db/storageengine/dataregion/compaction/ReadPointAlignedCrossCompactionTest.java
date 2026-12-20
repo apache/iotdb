@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.read.control.FileReaderManager;
@@ -101,7 +102,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -125,11 +126,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             599);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -148,7 +149,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -170,11 +171,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             200);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2199);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -193,7 +194,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -217,11 +218,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             900);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1999);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -240,7 +241,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -264,11 +265,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1599);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -293,7 +294,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -307,7 +308,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -327,7 +328,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -350,11 +351,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -373,7 +374,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -410,11 +411,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             900);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -433,7 +434,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -468,11 +469,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -491,7 +492,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -519,11 +520,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -542,7 +543,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -570,11 +571,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -598,7 +599,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -612,7 +613,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -631,7 +632,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -654,11 +655,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -677,7 +678,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -714,11 +715,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             900);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -737,7 +738,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -772,11 +773,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -795,7 +796,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -823,11 +824,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -846,7 +847,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -874,11 +875,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -902,7 +903,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -916,7 +917,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -935,7 +936,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -971,11 +972,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -994,7 +995,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1021,11 +1022,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1044,7 +1045,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1084,11 +1085,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1107,7 +1108,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1135,11 +1136,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1158,7 +1159,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1195,11 +1196,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1223,7 +1224,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -1237,7 +1238,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -1256,7 +1257,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1292,11 +1293,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1315,7 +1316,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1342,11 +1343,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1365,7 +1366,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1398,11 +1399,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2630);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1421,7 +1422,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1461,11 +1462,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1484,7 +1485,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1519,11 +1520,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3900);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1542,7 +1543,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1570,11 +1571,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1593,7 +1594,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1631,11 +1632,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3550);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1659,7 +1660,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -1673,7 +1674,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -1692,7 +1693,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1728,11 +1729,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1751,7 +1752,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1778,11 +1779,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2620);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1801,7 +1802,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1834,11 +1835,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1857,7 +1858,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1897,11 +1898,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1920,7 +1921,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -1955,11 +1956,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3900);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -1978,7 +1979,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2006,11 +2007,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2029,7 +2030,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2075,11 +2076,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3550);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2103,7 +2104,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -2117,7 +2118,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -2136,7 +2137,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2172,11 +2173,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2197,7 +2198,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2228,17 +2229,17 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         if (deviceIndex < 2) {
           resource.updateEndTime(
               IDeviceID.Factory.DEFAULT_FACTORY.create(
-                  COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                  COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
               2650);
         } else {
           resource.updateEndTime(
               IDeviceID.Factory.DEFAULT_FACTORY.create(
-                  COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                  COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
               2620);
         }
         timeserisPathList.addAll(timeseriesPath);
@@ -2258,7 +2259,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2291,11 +2292,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2314,7 +2315,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2354,11 +2355,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2377,7 +2378,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2412,11 +2413,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3900);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2435,7 +2436,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2463,11 +2464,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2486,7 +2487,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2532,11 +2533,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3550);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2560,7 +2561,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -2574,7 +2575,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -2593,7 +2594,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2629,11 +2630,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2652,7 +2653,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2679,11 +2680,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2702,7 +2703,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2737,11 +2738,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2630);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2760,7 +2761,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2800,11 +2801,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2823,7 +2824,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2858,11 +2859,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2881,7 +2882,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2909,11 +2910,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2932,7 +2933,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -2970,11 +2971,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3850);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -2998,7 +2999,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -3012,7 +3013,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -3031,7 +3032,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3067,11 +3068,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3090,7 +3091,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3117,11 +3118,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3140,7 +3141,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3175,11 +3176,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3198,7 +3199,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3238,11 +3239,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3261,7 +3262,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3296,11 +3297,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3319,7 +3320,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3347,11 +3348,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3370,7 +3371,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3409,11 +3410,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3850);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3437,7 +3438,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -3451,7 +3452,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -3470,7 +3471,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3506,11 +3507,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3531,7 +3532,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3562,17 +3563,17 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         if (deviceIndex < 2) {
           resource.updateEndTime(
               IDeviceID.Factory.DEFAULT_FACTORY.create(
-                  COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                  COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
               2650);
         } else {
           resource.updateEndTime(
               IDeviceID.Factory.DEFAULT_FACTORY.create(
-                  COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                  COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
               2500);
         }
         timeserisPathList.addAll(timeseriesPath);
@@ -3592,7 +3593,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3627,11 +3628,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3650,7 +3651,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3690,11 +3691,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3713,7 +3714,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3748,11 +3749,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3771,7 +3772,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3799,11 +3800,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3822,7 +3823,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3861,11 +3862,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3850);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3890,7 +3891,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -3904,7 +3905,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -3923,7 +3924,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -3959,11 +3960,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -3982,7 +3983,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4009,11 +4010,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4035,7 +4036,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4070,11 +4071,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4096,7 +4097,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4136,11 +4137,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4165,7 +4166,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4200,11 +4201,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4225,7 +4226,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4253,11 +4254,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4276,7 +4277,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4315,11 +4316,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4342,7 +4343,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4370,11 +4371,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4402,7 +4403,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -4416,7 +4417,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -4435,7 +4436,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4471,11 +4472,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4496,7 +4497,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4523,11 +4524,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4549,7 +4550,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4584,11 +4585,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4610,7 +4611,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4650,11 +4651,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4680,7 +4681,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4715,11 +4716,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4740,7 +4741,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4768,11 +4769,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4791,7 +4792,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4830,11 +4831,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4857,7 +4858,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4885,11 +4886,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -4917,7 +4918,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -4931,7 +4932,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -4950,7 +4951,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -4986,11 +4987,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5011,7 +5012,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5038,11 +5039,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5064,7 +5065,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5099,11 +5100,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5125,7 +5126,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5165,11 +5166,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5195,7 +5196,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5230,11 +5231,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5255,7 +5256,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5283,11 +5284,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5306,7 +5307,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5345,11 +5346,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5372,7 +5373,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5400,11 +5401,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5432,7 +5433,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -5446,7 +5447,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -5465,7 +5466,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5501,11 +5502,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5526,7 +5527,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5553,11 +5554,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5579,7 +5580,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5614,11 +5615,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5640,7 +5641,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5680,11 +5681,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5710,7 +5711,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5745,11 +5746,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5770,7 +5771,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5798,11 +5799,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5821,7 +5822,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5860,11 +5861,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5887,7 +5888,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5915,11 +5916,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -5942,7 +5943,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -5977,11 +5978,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6007,7 +6008,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -6021,7 +6022,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -6040,7 +6041,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6076,11 +6077,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6101,7 +6102,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6128,11 +6129,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6154,7 +6155,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6189,11 +6190,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6215,7 +6216,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6255,11 +6256,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6282,7 +6283,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6317,11 +6318,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6342,7 +6343,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6370,11 +6371,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6393,7 +6394,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6432,11 +6433,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6459,7 +6460,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -6487,11 +6488,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2250);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -6519,7 +6520,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -6533,7 +6534,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -6780,7 +6781,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -6794,7 +6795,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -7111,7 +7112,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -7125,7 +7126,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -7593,7 +7594,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -7607,7 +7608,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -7626,7 +7627,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -7662,11 +7663,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -7685,7 +7686,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -7712,11 +7713,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -7735,7 +7736,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -7770,11 +7771,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -7793,7 +7794,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -7833,11 +7834,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             100);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -7856,7 +7857,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -7891,11 +7892,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2700);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -7914,7 +7915,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -7942,11 +7943,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             550);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2200);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -7965,7 +7966,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -8004,11 +8005,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             350);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             3850);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -8032,7 +8033,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -8046,7 +8047,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -8337,7 +8338,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -8351,7 +8352,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -8504,7 +8505,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -8518,7 +8519,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -8730,7 +8731,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -8744,7 +8745,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);
@@ -8764,7 +8765,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -8787,11 +8788,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -8810,7 +8811,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -8846,11 +8847,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             900);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -8869,7 +8870,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -8913,11 +8914,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             500);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -8936,7 +8937,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -8973,11 +8974,11 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             500);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -9001,7 +9002,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -9015,7 +9016,7 @@ public class ReadPointAlignedCrossCompactionTest extends AbstractCompactionTest 
             tsFileManager.getTsFileList(true),
             true,
             new ReadPointCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(innerTask.start());
     validateSeqFiles(true);
     validateTargetDatas(sourceDatas, tsDataTypes);

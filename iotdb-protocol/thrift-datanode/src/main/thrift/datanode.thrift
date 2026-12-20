@@ -152,6 +152,8 @@ struct TSendFragmentInstanceReq {
   // Attempt metadata is absent for a legacy coordinator. Do not change the binary FI body.
   3: optional i32 queryAttemptId
   4: optional TQueryAdmissionToken admissionToken
+  // The receiver anchors the remaining duration to its own clock at RPC receipt.
+  5: optional i64 remainingQueryTimeMs
 }
 
 struct TSendFragmentInstanceResp {
@@ -382,6 +384,7 @@ struct TUpdateTree2TableView{
 struct TInvalidateTableCacheReq {
   1: required string database
   2: required string tableName
+  3: optional bool cleanDataNodeTableCache
 }
 
 struct TInvalidateColumnCacheReq {
@@ -397,12 +400,14 @@ struct TDeleteColumnDataReq {
   3: required string columnName,
   4: required bool isAttributeColumn
   5: optional i64 procedureId
+  6: optional bool trackModFileProgress
 }
 
 struct TDeleteDataOrDevicesForDropTableReq {
   1: required list<common.TConsensusGroupId> regionIdList
   2: required string tableName
   3: optional i64 procedureId
+  4: optional bool trackModFileProgress
 }
 
 struct TDropTableModProgress {
@@ -414,6 +419,7 @@ struct TDropTableModProgress {
 struct TGetDropTableModProgressReq {
   1: required i64 procedureId
   2: required list<common.TConsensusGroupId> regionIdList
+  3: optional bool clearProgress
 }
 
 struct TGetDropTableModProgressResp {
@@ -515,6 +521,8 @@ struct TDeleteDataForDeleteSchemaReq {
   1: required list<common.TConsensusGroupId> dataRegionIdList
   2: required binary pathPatternTree
   3: optional bool isGeneratedByPipe
+  4: optional i64 procedureId
+  5: optional bool trackModFileProgress
 }
 
 struct TDeleteTimeSeriesReq {
@@ -950,6 +958,26 @@ struct TFetchDeviceEntrySegmentResp {
   2: optional binary payload
 }
 
+struct TPinQueryReadReq {
+  1: required common.TConsensusGroupId regionId
+  2: required string pinId
+  3: required i64 waitMs
+  4: required i64 ttlMs
+}
+
+struct TPinQueryReadResp {
+  1: required common.TSStatus status
+}
+
+struct TUnpinQueryReadReq {
+  1: required common.TConsensusGroupId regionId
+  2: required string pinId
+}
+
+struct TUnpinQueryReadResp {
+  1: required common.TSStatus status
+}
+
 /**
 * END: Used for EXPLAIN ANALYZE
 **/
@@ -966,10 +994,17 @@ service IDataNodeRPCService {
 
   TSendFragmentInstanceResp sendFragmentInstance(TSendFragmentInstanceReq req);
 
+  TPinQueryReadResp pinQueryRead(TPinQueryReadReq req);
+
+  TUnpinQueryReadResp unpinQueryRead(TUnpinQueryReadReq req);
+
   /**
   * dispatch PlanNodes in batches to remote node for write request in order to save resource
   */
   TSendBatchPlanNodeResp sendBatchPlanNode(TSendBatchPlanNodeReq req);
+
+  // Deserialize and validate insertion plans without executing them.
+  TSendBatchPlanNodeResp testInsertPlanNodes(TSendBatchPlanNodeReq req);
 
   TFragmentInstanceInfoResp fetchFragmentInstanceInfo(TFetchFragmentInstanceInfoReq req);
 

@@ -30,7 +30,7 @@ import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchemaUtil;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
@@ -102,6 +102,8 @@ public class TsTable {
   private transient Boolean needLastCache = null;
   private transient int tagNums = 0;
   private transient int fieldNum = 0;
+  // Column mutations invalidate this cache so callers can avoid rescanning the schema on each use.
+  private transient volatile Boolean hasAttributeColumns = null;
 
   // Initiated during creation and never changed the reference
   private transient TsTableColumnSchema timeColumnSchema;
@@ -140,13 +142,18 @@ public class TsTable {
   }
 
   public TsTable(TsTable origin) {
-    this.tableName = origin.tableName;
-    origin.columnSchemaMap.forEach((col, schema) -> this.columnSchemaMap.put(col, schema.copy()));
-    this.tagColumnIndexMap.putAll(origin.tagColumnIndexMap);
-    this.props = origin.props == null ? null : new HashMap<>(origin.props);
-    this.ttlValue = origin.ttlValue;
-    this.tagNums = origin.tagNums;
-    this.fieldNum = origin.fieldNum;
+    origin.readWriteLock.readLock().lock();
+    try {
+      this.tableName = origin.tableName;
+      origin.columnSchemaMap.forEach((col, schema) -> this.columnSchemaMap.put(col, schema.copy()));
+      this.tagColumnIndexMap.putAll(origin.tagColumnIndexMap);
+      this.props = origin.props == null ? null : new HashMap<>(origin.props);
+      this.ttlValue = origin.ttlValue;
+      this.tagNums = origin.tagNums;
+      this.fieldNum = origin.fieldNum;
+    } finally {
+      origin.readWriteLock.readLock().unlock();
+    }
   }
 
   public String getTableName() {
@@ -171,6 +178,36 @@ public class TsTable {
     readWriteLock.readLock().lock();
     try {
       return columnSchemaMap.get(columnName);
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
+  }
+
+  /**
+   * Checks whether this table contains an ATTRIBUTE column, caching the result until its schema
+   * changes.
+   *
+   * @return true if the table contains an ATTRIBUTE column
+   */
+  public boolean hasAttributeColumns() {
+    final long versionBefore = instanceVersion.get();
+    final Boolean cachedResult = hasAttributeColumns;
+    if (cachedResult != null && isNotWrite.get() && instanceVersion.get() == versionBefore) {
+      return cachedResult;
+    }
+
+    readWriteLock.readLock().lock();
+    try {
+      Boolean result = hasAttributeColumns;
+      if (result == null) {
+        result =
+            columnSchemaMap.values().stream()
+                .anyMatch(
+                    columnSchema ->
+                        TsTableColumnCategory.ATTRIBUTE.equals(columnSchema.getColumnCategory()));
+        hasAttributeColumns = result;
+      }
+      return result;
     } finally {
       readWriteLock.readLock().unlock();
     }
@@ -249,6 +286,7 @@ public class TsTable {
     executeWrite(
         () -> {
           columnSchemaMap.put(columnSchema.getColumnName(), columnSchema);
+          hasAttributeColumns = null;
           if (columnSchema.getColumnCategory().equals(TsTableColumnCategory.TAG)) {
             tagNums++;
             tagColumnIndexMap.put(columnSchema.getColumnName(), tagNums - 1);
@@ -277,6 +315,7 @@ public class TsTable {
     oldProps.computeIfAbsent(TreeViewSchema.ORIGINAL_NAME, k -> schema.getColumnName());
     schema.setColumnName(newName);
     columnSchemaMap.put(newName, schema);
+    hasAttributeColumns = null;
 
     if (TsTableColumnCategory.TAG.equals(schema.getColumnCategory())) {
       final Integer ordinal = tagColumnIndexMap.remove(oldName);
@@ -296,6 +335,7 @@ public class TsTable {
                 SchemaMessages.CANNOT_REMOVE_TAG_COLUMN + columnName);
           } else if (columnSchema != null) {
             columnSchemaMap.remove(columnName);
+            hasAttributeColumns = null;
             if (columnSchema.getColumnCategory().equals(TsTableColumnCategory.FIELD)) {
               fieldNum--;
             }

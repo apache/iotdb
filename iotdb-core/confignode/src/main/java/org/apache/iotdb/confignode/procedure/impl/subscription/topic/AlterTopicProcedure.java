@@ -22,6 +22,7 @@ package org.apache.iotdb.confignode.procedure.impl.subscription.topic;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.subscription.meta.consumer.CommitProgressKeeper;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
@@ -43,8 +44,11 @@ import org.apache.iotdb.confignode.procedure.impl.subscription.subscription.Abst
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.mpp.rpc.thrift.TPushConsumerGroupMetaResp;
+import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.subscription.config.TopicConfig;
+import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -171,7 +175,11 @@ public class AlterTopicProcedure extends AbstractOperateSubscriptionAndPipeProce
       updatedTopicMeta = existedTopicMeta.deepCopyWithUpdatedAttributes(updatedTopicAttributes);
     }
 
-    subscriptionInfo.get().validateBeforeAlteringTopic(updatedTopicMeta);
+    migrateLegacyRealtimeMode();
+
+    subscriptionInfo
+        .get()
+        .validateBeforeAlteringTopic(updatedTopicMeta, hasExistingSubscriptionPipe());
 
     if (Objects.nonNull(existedTopicMeta)
         && existedTopicMeta.getConfig().isProgressRetainedAfterUnsubscribe()
@@ -180,6 +188,43 @@ public class AlterTopicProcedure extends AbstractOperateSubscriptionAndPipeProce
     }
 
     return true;
+  }
+
+  private void migrateLegacyRealtimeMode() {
+    if (Objects.isNull(existedTopicMeta)
+        || TopicConfig.isValidRealtimeMode(existedTopicMeta.getConfig().getRealtimeMode())
+        || (Objects.nonNull(updatedTopicAttributes)
+            && updatedTopicAttributes.keySet().stream()
+                .anyMatch(
+                    key ->
+                        Objects.nonNull(key)
+                            && TopicConstant.REALTIME_MODE_KEY.equalsIgnoreCase(key.trim())))) {
+      return;
+    }
+
+    updatedTopicMeta
+        .getConfig()
+        .getAttribute()
+        .put(TopicConstant.REALTIME_MODE_KEY, TopicConstant.REALTIME_MODE_DEFAULT_VALUE);
+  }
+
+  private boolean hasExistingSubscriptionPipe() {
+    if (Objects.isNull(pipeTaskInfo) || Objects.isNull(pipeTaskInfo.get())) {
+      return false;
+    }
+
+    final boolean isTableModel = updatedTopicMeta.visibleUnderTableModel();
+    for (final PipeMeta pipeMeta : pipeTaskInfo.get().getPipeMetaList()) {
+      final PipeStaticMeta staticMeta = pipeMeta.getStaticMeta();
+      if (PipeStaticMeta.isSubscriptionPipe(staticMeta.getPipeName())
+          && staticMeta.visibleUnder(isTableModel)
+          && Objects.equals(
+              updatedTopicMeta.getTopicName(),
+              staticMeta.getSinkParameters().getString(PipeSinkConstant.SINK_TOPIC_KEY))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private void prepareRetainedProgressCleanup(final ConfigNodeProcedureEnv env) {
@@ -271,25 +316,40 @@ public class AlterTopicProcedure extends AbstractOperateSubscriptionAndPipeProce
 
     if (!retainedPipeProcedures.isEmpty()) {
       final String exceptionMessage =
-          AbstractOperatePipeProcedureV2.parsePushPipeMetaExceptionForPipe(
-              null, dropMultiPipeOnDataNodes(retainedPipeProcedures, env));
+          parsePushPipeMetaExceptionForPipeIgnoringOfflineDataNodeTransportFailures(
+              env, null, dropMultiPipeOnDataNodes(retainedPipeProcedures, env));
       if (!exceptionMessage.isEmpty()) {
         throw new SubscriptionException(exceptionMessage);
       }
     }
 
     for (final ConsumerGroupMeta consumerGroupMeta : getUpdatedRetainedConsumerGroupMetas()) {
+      final Map<Integer, TPushConsumerGroupMetaResp> responseMap =
+          filterOfflineDataNodeTransportFailures(
+              env,
+              env.pushSingleConsumerGroupOnDataNode(consumerGroupMeta.serialize()),
+              TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
+              TPushConsumerGroupMetaResp::getStatus,
+              response ->
+                  response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
       final List<TSStatus> consumerGroupStatuses =
-          env.pushSingleConsumerGroupOnDataNode(consumerGroupMeta.serialize()).values().stream()
-              .map(TPushConsumerGroupMetaResp::getStatus)
-              .toList();
+          responseMap.values().stream().map(TPushConsumerGroupMetaResp::getStatus).toList();
       if (RpcUtils.squashResponseStatusList(consumerGroupStatuses).getCode()
           != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         throw new SubscriptionException(consumerGroupStatuses.toString());
       }
     }
 
-    final List<TSStatus> statuses = env.pushSingleTopicOnDataNode(updatedTopicMeta.serialize());
+    final Map<Integer, TPushTopicMetaResp> topicResponseMap =
+        filterOfflineDataNodeTransportFailures(
+            env,
+            env.pushSingleTopicMetaToDataNodes(updatedTopicMeta.serialize()),
+            TSStatusCode.TOPIC_PUSH_META_ERROR.getStatusCode(),
+            TPushTopicMetaResp::getStatus,
+            response ->
+                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
+    final List<TSStatus> statuses =
+        topicResponseMap.values().stream().map(TPushTopicMetaResp::getStatus).toList();
     if (RpcUtils.squashResponseStatusList(statuses).getCode()
         != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // throw exception instead of logging warn, do not rely on metadata synchronization
@@ -355,17 +415,32 @@ public class AlterTopicProcedure extends AbstractOperateSubscriptionAndPipeProce
         updatedTopicMeta.getTopicName());
 
     for (final ConsumerGroupMeta consumerGroupMeta : retainedConsumerGroupMetas) {
+      final Map<Integer, TPushConsumerGroupMetaResp> responseMap =
+          filterOfflineDataNodeTransportFailures(
+              env,
+              env.pushSingleConsumerGroupOnDataNode(consumerGroupMeta.serialize()),
+              TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
+              TPushConsumerGroupMetaResp::getStatus,
+              response ->
+                  response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
       final List<TSStatus> consumerGroupStatuses =
-          env.pushSingleConsumerGroupOnDataNode(consumerGroupMeta.serialize()).values().stream()
-              .map(TPushConsumerGroupMetaResp::getStatus)
-              .toList();
+          responseMap.values().stream().map(TPushConsumerGroupMetaResp::getStatus).toList();
       if (RpcUtils.squashResponseStatusList(consumerGroupStatuses).getCode()
           != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         throw new SubscriptionException(consumerGroupStatuses.toString());
       }
     }
 
-    final List<TSStatus> statuses = env.pushSingleTopicOnDataNode(existedTopicMeta.serialize());
+    final Map<Integer, TPushTopicMetaResp> topicResponseMap =
+        filterOfflineDataNodeTransportFailures(
+            env,
+            env.pushSingleTopicMetaToDataNodes(existedTopicMeta.serialize()),
+            TSStatusCode.TOPIC_PUSH_META_ERROR.getStatusCode(),
+            TPushTopicMetaResp::getStatus,
+            response ->
+                response.isSetExceptionMessages() && !response.getExceptionMessages().isEmpty());
+    final List<TSStatus> statuses =
+        topicResponseMap.values().stream().map(TPushTopicMetaResp::getStatus).toList();
     if (RpcUtils.squashResponseStatusList(statuses).getCode()
         != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // throw exception instead of logging warn, do not rely on metadata synchronization
@@ -378,8 +453,8 @@ public class AlterTopicProcedure extends AbstractOperateSubscriptionAndPipeProce
     }
     if (!retainedPipeProcedures.isEmpty()) {
       final String exceptionMessage =
-          AbstractOperatePipeProcedureV2.parsePushPipeMetaExceptionForPipe(
-              null, AbstractOperatePipeProcedureV2.pushPipeMetaToDataNodes(env, pipeTaskInfo));
+          parsePushPipeMetaExceptionForPipeIgnoringOfflineDataNodeTransportFailures(
+              env, null, AbstractOperatePipeProcedureV2.pushPipeMetaToDataNodes(env, pipeTaskInfo));
       if (!exceptionMessage.isEmpty()) {
         throw new SubscriptionException(exceptionMessage);
       }

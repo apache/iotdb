@@ -36,8 +36,10 @@ import org.apache.iotdb.confignode.consensus.request.write.table.view.CommitDele
 import org.apache.iotdb.confignode.consensus.request.write.table.view.PreDeleteViewPlan;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.manager.lease.ClusterCachePropagator;
+import org.apache.iotdb.confignode.procedure.ProcedureWithPendingCleanup;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
+import org.apache.iotdb.confignode.procedure.impl.schema.ModFileDeletionProgress;
 import org.apache.iotdb.confignode.procedure.impl.schema.SchemaUtils;
 import org.apache.iotdb.confignode.procedure.impl.schema.table.view.DropViewProcedure;
 import org.apache.iotdb.confignode.procedure.state.schema.DropTableState;
@@ -56,12 +58,13 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Map;
 
-public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTableState> {
+public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTableState>
+    implements ProcedureWithPendingCleanup {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(DropTableProcedure.class);
 
-  private final TableDeletionModProgress modProgress =
-      new TableDeletionModProgress(
+  private final ModFileDeletionProgress modProgress =
+      new ModFileDeletionProgress(
           this::getProcId, () -> !isFinished() && getCurrentState() == DropTableState.DELETE_DATA);
 
   public DropTableProcedure(final boolean isGeneratedByPipe) {
@@ -90,6 +93,16 @@ public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTa
 
   public void updateModFileProgress() {
     modProgress.update();
+  }
+
+  @Override
+  public boolean hasPendingCleanup() {
+    return modProgress.hasPendingCleanup();
+  }
+
+  @Override
+  public void retryPendingCleanup() {
+    updateModFileProgress();
   }
 
   @Override
@@ -125,6 +138,15 @@ public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTa
               database,
               tableName);
           deleteSchema(env);
+          break;
+        case DOUBLE_CLEAN_DATANODE_SCHEMA_CACHE:
+          LOGGER.info(ProcedureMessages.INVALIDATE_CACHE_OF_TABLE_SECOND_TIME, database, tableName);
+          if (invalidateTableCache(
+              env,
+              ProcedureMessages.FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_TABLE_SECOND_TIME,
+              false)) {
+            setNextState(DropTableState.DROP_TABLE);
+          }
           break;
         case DROP_TABLE:
           LOGGER.info(ProcedureMessages.DROPPING_TABLE_ON_CONFIGNODE, database, tableName);
@@ -171,21 +193,34 @@ public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTa
   }
 
   private void preDelete(final ConfigNodeProcedureEnv env) {
-    TInvalidateTableCacheReq req = new TInvalidateTableCacheReq(database, tableName);
+    LOGGER.info(ProcedureMessages.INVALIDATE_CACHE_OF_TABLE_FIRST_TIME, database, tableName);
+    if (!invalidateTableCache(
+        env, ProcedureMessages.FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_TABLE_FIRST_TIME, true)) {
+      return;
+    }
+    setNextState(
+        this instanceof DropViewProcedure ? DropTableState.DROP_TABLE : DropTableState.DELETE_DATA);
+  }
+
+  private boolean invalidateTableCache(
+      final ConfigNodeProcedureEnv env,
+      final String failureMessage,
+      final boolean cleanDataNodeTableCache) {
+    TInvalidateTableCacheReq req =
+        new TInvalidateTableCacheReq(database, tableName)
+            .setCleanDataNodeTableCache(cleanDataNodeTableCache);
     final boolean proceeded =
         new ClusterCachePropagator(SchemaUtils.filterFencedDataNode(env.getConfigManager()))
             .propagate(targets -> broadCastInvalidateCache(req, targets));
 
     if (!proceeded) {
-      LOGGER.warn(
-          ProcedureMessages.FAILED_TO_INVALIDATE_SCHEMAENGINE_CACHE_OF_TABLE, database, tableName);
+      LOGGER.warn(failureMessage, database, tableName);
       setFailure(
           new ProcedureException(
               new MetadataException(ProcedureMessages.INVALIDATE_SCHEMAENGINE_CACHE_FAILED)));
-      return;
+      return false;
     }
-    setNextState(
-        this instanceof DropViewProcedure ? DropTableState.DROP_TABLE : DropTableState.DELETE_DATA);
+    return true;
   }
 
   private Map<Integer, TSStatus> broadCastInvalidateCache(
@@ -206,6 +241,7 @@ public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTa
 
     if (!relatedDataRegionGroup.isEmpty()) {
       modProgress.setRegionCount(relatedDataRegionGroup.size());
+      modProgress.trackRegionReplicas(relatedDataRegionGroup);
       new TableRegionTaskExecutor<>(
               ProcedureMessages.MESSAGE_DELETE_DATA_FOR_DROP_TABLE_A678391E,
               env,
@@ -215,7 +251,8 @@ public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTa
                 modProgress.trackRegions(dataNodeLocation, consensusGroupIdList);
                 return new TDeleteDataOrDevicesForDropTableReq(
                         new ArrayList<>(consensusGroupIdList), tableName)
-                    .setProcedureId(getProcId());
+                    .setProcedureId(getProcId())
+                    .setTrackModFileProgress(true);
               }))
           .execute();
       modProgress.finish(() -> setNextState(DropTableState.DELETE_DEVICES));
@@ -241,7 +278,7 @@ public class DropTableProcedure extends AbstractAlterOrDropTableProcedure<DropTa
           .execute();
     }
 
-    setNextState(DropTableState.DROP_TABLE);
+    setNextState(DropTableState.DOUBLE_CLEAN_DATANODE_SCHEMA_CACHE);
   }
 
   private void dropTable(final ConfigNodeProcedureEnv env) {

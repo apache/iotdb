@@ -106,7 +106,10 @@ public class IoTDBJDBCResultSet implements ResultSet {
       ZoneId zoneId,
       Charset charset,
       boolean tableModel,
-      List<Integer> columnIndex2TsBlockColumnIndexList)
+      List<Integer> columnIndex2TsBlockColumnIndexList,
+      boolean offsetSet,
+      int offset,
+      int totalLength)
       throws SQLException {
     this.queryId = queryId;
     this.ioTDBRpcDataSet =
@@ -128,7 +131,10 @@ public class IoTDBJDBCResultSet implements ResultSet {
             timeFormat,
             statement.getTimeFactor(),
             tableModel,
-            columnIndex2TsBlockColumnIndexList);
+            columnIndex2TsBlockColumnIndexList,
+            offsetSet,
+            offset,
+            totalLength);
     this.statement = statement;
     this.columnTypeList = columnTypeList;
     if (tracingInfo != null) {
@@ -136,6 +142,49 @@ public class IoTDBJDBCResultSet implements ResultSet {
       ioTDBRpcTracingInfo.setTsTracingInfo(tracingInfo);
     }
     this.charset = charset;
+  }
+
+  @SuppressWarnings("squid:S107") // ignore Methods should not have too many parameters
+  public IoTDBJDBCResultSet(
+      IoTDBStatement statement,
+      List<String> columnNameList,
+      List<String> columnTypeList,
+      Map<String, Integer> columnNameIndex,
+      boolean ignoreTimeStamp,
+      IClientRPCService.Iface client,
+      String sql,
+      long queryId,
+      long sessionId,
+      List<ByteBuffer> dataSet,
+      TSTracingInfo tracingInfo,
+      long timeout,
+      boolean moreData,
+      ZoneId zoneId,
+      Charset charset,
+      boolean tableModel,
+      List<Integer> columnIndex2TsBlockColumnIndexList)
+      throws SQLException {
+    this(
+        statement,
+        columnNameList,
+        columnTypeList,
+        columnNameIndex,
+        ignoreTimeStamp,
+        client,
+        sql,
+        queryId,
+        sessionId,
+        dataSet,
+        tracingInfo,
+        timeout,
+        moreData,
+        zoneId,
+        charset,
+        tableModel,
+        columnIndex2TsBlockColumnIndexList,
+        false,
+        0,
+        0);
   }
 
   @SuppressWarnings("squid:S107") // ignore Methods should not have too many parameters
@@ -153,7 +202,10 @@ public class IoTDBJDBCResultSet implements ResultSet {
       TSTracingInfo tracingInfo,
       long timeout,
       boolean moreData,
-      ZoneId zoneId)
+      ZoneId zoneId,
+      boolean offsetSet,
+      int offset,
+      int totalLength)
       throws SQLException {
     this.queryId = queryId;
     this.ioTDBRpcDataSet =
@@ -175,13 +227,53 @@ public class IoTDBJDBCResultSet implements ResultSet {
             timeFormat,
             ((IoTDBStatement) statement).getTimeFactor(),
             false,
-            IntStream.range(0, columnNameList.size()).boxed().collect(Collectors.toList()));
+            IntStream.range(0, columnNameList.size()).boxed().collect(Collectors.toList()),
+            offsetSet,
+            offset,
+            totalLength);
     this.statement = (IoTDBStatement) statement;
     this.columnTypeList = columnTypeList;
     if (tracingInfo != null) {
       ioTDBRpcTracingInfo = new IoTDBTracingInfo();
       ioTDBRpcTracingInfo.setTsTracingInfo(tracingInfo);
     }
+  }
+
+  @SuppressWarnings("squid:S107") // ignore Methods should not have too many parameters
+  public IoTDBJDBCResultSet(
+      Statement statement,
+      List<String> columnNameList,
+      List<String> columnTypeList,
+      Map<String, Integer> columnNameIndex,
+      boolean ignoreTimeStamp,
+      IClientRPCService.Iface client,
+      String sql,
+      long queryId,
+      long sessionId,
+      List<ByteBuffer> dataSet,
+      TSTracingInfo tracingInfo,
+      long timeout,
+      boolean moreData,
+      ZoneId zoneId)
+      throws SQLException {
+    this(
+        statement,
+        columnNameList,
+        columnTypeList,
+        columnNameIndex,
+        ignoreTimeStamp,
+        client,
+        sql,
+        queryId,
+        sessionId,
+        dataSet,
+        tracingInfo,
+        timeout,
+        moreData,
+        zoneId,
+        false,
+        0,
+        0);
   }
 
   private static IClientRPCService.Iface getResultSetClient(
@@ -286,18 +378,15 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   @Override
   public BigDecimal getBigDecimal(int columnIndex) throws SQLException {
-    checkOpen();
-    try {
-      return getBigDecimal(ioTDBRpcDataSet.findColumnNameByIndex(columnIndex));
-    } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
-      throw new SQLException(e.getMessage());
-    }
+    return parseBigDecimal(getString(columnIndex));
   }
 
   @Override
   public BigDecimal getBigDecimal(String columnName) throws SQLException {
-    checkOpen();
-    String value = getValueByName(columnName);
+    return parseBigDecimal(getString(columnName));
+  }
+
+  private static BigDecimal parseBigDecimal(String value) throws SQLException {
     if (value == null) {
       return null;
     }
@@ -516,7 +605,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
       if (TSDataType.FLOAT == ioTDBRpcDataSet.getDataType(columnIndex)) {
         return ioTDBRpcDataSet.getFloat(columnIndex);
       }
-      return getDouble(ioTDBRpcDataSet.findColumnNameByIndex(columnIndex));
+      return ioTDBRpcDataSet.getDouble(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
     }
@@ -687,7 +776,8 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public Object getObject(int columnIndex) throws SQLException {
     checkOpen();
     try {
-      return getObject(ioTDBRpcDataSet.findColumnNameByIndex(columnIndex));
+      ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
+      return ioTDBRpcDataSet.getObject(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
     }
@@ -832,6 +922,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public String getString(int columnIndex) throws SQLException {
     checkOpen();
     try {
+      ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
       return ioTDBRpcDataSet.getString(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
@@ -1491,6 +1582,14 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public boolean isIgnoreTimeStamp() throws SQLException {
     checkOpen();
     return ioTDBRpcDataSet.isIgnoreTimeStamp();
+  }
+
+  /**
+   * The time zone that should be used to render timestamp columns of this result: the TZ() of the
+   * query if it has one, otherwise the session time zone.
+   */
+  public ZoneId getTimeZone() {
+    return ioTDBRpcDataSet.getZoneId();
   }
 
   public String getOperationType() throws SQLException {

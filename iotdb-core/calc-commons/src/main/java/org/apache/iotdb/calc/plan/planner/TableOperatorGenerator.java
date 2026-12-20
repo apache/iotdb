@@ -40,6 +40,7 @@ import org.apache.iotdb.calc.execution.operator.process.TableNextFillWithGroupOp
 import org.apache.iotdb.calc.execution.operator.process.TableSortOperator;
 import org.apache.iotdb.calc.execution.operator.process.TableStreamSortOperator;
 import org.apache.iotdb.calc.execution.operator.process.TableTopKOperator;
+import org.apache.iotdb.calc.execution.operator.process.UnpivotOperator;
 import org.apache.iotdb.calc.execution.operator.process.ValuesOperator;
 import org.apache.iotdb.calc.execution.operator.process.fill.IFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.ILinearFill;
@@ -140,6 +141,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFu
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRankingNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValueFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValuesNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
@@ -161,10 +163,10 @@ import org.apache.iotdb.udf.api.IoTDBLocal;
 import org.apache.iotdb.udf.api.relational.TableFunction;
 import org.apache.iotdb.udf.api.relational.table.TableFunctionProcessorProvider;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.ListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
@@ -187,10 +189,6 @@ import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import static com.google.common.base.Preconditions.checkArgument;
-import static com.google.common.base.Preconditions.checkNotNull;
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.Iterables.getOnlyElement;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.calc.execution.operator.process.join.merge.MergeSortComparator.getComparatorForTable;
 import static org.apache.iotdb.calc.execution.operator.process.rowpattern.PhysicalValuePointer.CLASSIFIER;
@@ -216,6 +214,10 @@ import static org.apache.iotdb.commons.queryengine.plan.relational.planner.node.
 import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BooleanLiteral.TRUE_LITERAL;
 import static org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager.getTSDataType;
 import static org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinAggregationFunction.getAggregationTypeByFuncName;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkNotNull;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.getOnlyElement;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
@@ -457,7 +459,10 @@ public abstract class TableOperatorGenerator<
             node.getStartTime(),
             node.getEndTime(),
             inputDataTypes,
-            node.getNonMonthDuration());
+            node.getNonMonthDuration(),
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       } else { // with month interval
         CommonOperatorContext operatorContext =
             addOperatorContext(
@@ -470,7 +475,9 @@ public abstract class TableOperatorGenerator<
             node.getEndTime(),
             inputDataTypes,
             node.getMonthDuration(),
-            context.getZoneId());
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       }
 
     } else { // with group keys
@@ -491,7 +498,10 @@ public abstract class TableOperatorGenerator<
             groupKeyComparator,
             inputDataTypes,
             groupingKeysIndexSet,
-            node.getNonMonthDuration());
+            node.getNonMonthDuration(),
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       } else { // with month interval
         CommonOperatorContext operatorContext =
             addOperatorContext(
@@ -506,7 +516,9 @@ public abstract class TableOperatorGenerator<
             inputDataTypes,
             groupingKeysIndexSet,
             node.getMonthDuration(),
-            context.getZoneId());
+            node.getTimeZone().orElseGet(context::getZoneId),
+            node.getTimeZone().isPresent(),
+            node.getOrigin());
       }
     }
   }
@@ -697,6 +709,27 @@ public abstract class TableOperatorGenerator<
         addOperatorContext(context, node.getPlanNodeId(), LimitOperator.class.getSimpleName());
 
     return new LimitOperator(operatorContext, node.getCount(), child);
+  }
+
+  @Override
+  public Operator visitUnpivot(UnpivotNode node, C context) {
+    Operator child = node.getChild().accept(this, context);
+    CommonOperatorContext operatorContext =
+        addOperatorContext(context, node.getPlanNodeId(), UnpivotOperator.class.getSimpleName());
+    List<Symbol> input = node.getChild().getOutputSymbols();
+    int[] retained = node.getRetained().stream().mapToInt(input::indexOf).toArray();
+    int[][] sources =
+        node.getSources().stream()
+            .map(group -> group.stream().mapToInt(input::indexOf).toArray())
+            .toArray(int[][]::new);
+    return new UnpivotOperator(
+        operatorContext,
+        child,
+        retained,
+        sources,
+        node.getNames(),
+        node.isIncludeNulls(),
+        getOutputColumnTypes(node, context.getTableTypeProvider()));
   }
 
   @Override

@@ -27,12 +27,14 @@ import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.service.metrics.CompactionMetrics;
 import org.apache.iotdb.db.service.metrics.DataNodeExceptionMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.ICompactionFileOperationAdaptor;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionFileCountExceededException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionLastTimeCheckFailedException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionMemoryNotEnoughException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionValidationFailedException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.FileCannotTransitToCompactingException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.ICompactionRecoverTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionTaskStage;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.TsFileIdentifier;
@@ -63,18 +65,14 @@ import java.util.stream.Collectors;
  * currentTaskNum in CompactionScheduler when the {@link AbstractCompactionTask#doCompaction()} is
  * finished. The future returns the {@link CompactionTaskSummary} of this task execution.
  */
-public abstract class AbstractCompactionTask {
+public abstract class AbstractCompactionTask implements ICompactionRecoverTask {
   protected static final Logger LOGGER =
       LoggerFactory.getLogger(IoTDBConstant.COMPACTION_LOGGER_NAME);
 
-  protected String dataRegionId;
-  protected String storageGroupName;
-  protected long timePartition;
-  protected final TsFileManager tsFileManager;
-  protected ICompactionPerformer performer;
+  protected final CompactionTaskContext taskContext;
+  protected final ICompactionFileOperationAdaptor fileOperationAdaptor =
+      ICompactionFileOperationAdaptor.getInstance();
   protected int hashCode = -1;
-  protected CompactionTaskSummary summary;
-  protected long serialId;
   protected CompactionTaskStage taskStage;
   protected long roughMemoryCost = -1L;
   protected long memoryCost = 0L;
@@ -85,19 +83,78 @@ public abstract class AbstractCompactionTask {
 
   private boolean memoryAcquired = false;
   private boolean fileHandleAcquired = false;
-  protected long compactionConfigVersion = Long.MAX_VALUE;
+
+  /** Common runtime context for a compaction task. */
+  public static class CompactionTaskContext {
+    private final AbstractCompactionTask task;
+    public final String databaseName;
+    public final String dataRegionId;
+    public final long timePartition;
+    public final CompactionTaskSerialID serialId;
+    public final TsFileManager tsFileManager;
+    public long compactionConfigVersion = Long.MAX_VALUE;
+    public ICompactionPerformer performer;
+    public CompactionTaskSummary summary;
+
+    public CompactionTaskContext(
+        String databaseName,
+        String dataRegionId,
+        long timePartition,
+        CompactionTaskSerialID serialId,
+        TsFileManager tsFileManager,
+        AbstractCompactionTask task) {
+      this.task = task;
+      this.databaseName = databaseName;
+      this.dataRegionId = dataRegionId;
+      this.timePartition = timePartition;
+      this.serialId = serialId;
+      this.tsFileManager = tsFileManager;
+    }
+
+    public String getDatabaseName() {
+      return databaseName;
+    }
+
+    public String getDataRegionId() {
+      return dataRegionId;
+    }
+
+    public long getTimePartition() {
+      return timePartition;
+    }
+
+    public CompactionTaskSerialID getSerialId() {
+      return serialId;
+    }
+
+    public TsFileManager getTsFileManager() {
+      return tsFileManager;
+    }
+
+    /** Returns all source files of the owning compaction task. */
+    public List<TsFileResource> getAllSourceTsFiles() {
+      return task.getAllSourceTsFiles();
+    }
+
+    public String getDataRegionSysDir() {
+      return tsFileManager.getDataRegionSysDir();
+    }
+
+    /** Returns the compaction task type of the owning task. */
+    public CompactionTaskType getCompactionTaskType() {
+      return task.getCompactionTaskType();
+    }
+  }
 
   protected AbstractCompactionTask(
-      String storageGroupName,
+      String databaseName,
       String dataRegionId,
       long timePartition,
       TsFileManager tsFileManager,
-      long serialId) {
-    this.storageGroupName = storageGroupName;
-    this.dataRegionId = dataRegionId;
-    this.timePartition = timePartition;
-    this.tsFileManager = tsFileManager;
-    this.serialId = serialId;
+      CompactionTaskSerialID serialId) {
+    this.taskContext =
+        new CompactionTaskContext(
+            databaseName, dataRegionId, timePartition, serialId, tsFileManager, this);
   }
 
   public abstract List<TsFileResource> getAllSourceTsFiles();
@@ -109,7 +166,7 @@ public abstract class AbstractCompactionTask {
 
   public void setCompactionConfigVersion(long compactionConfigVersion) {
     // This parameter should not take effect by default unless it is overridden by a subclass
-    this.compactionConfigVersion = Long.MAX_VALUE;
+    this.taskContext.compactionConfigVersion = Long.MAX_VALUE;
   }
 
   /**
@@ -122,9 +179,8 @@ public abstract class AbstractCompactionTask {
     List<TsFileResource> files = getAllSourceTsFiles();
     for (int i = 0; i < files.size(); i++) {
       if (!files.get(i).transformStatus(TsFileResourceStatus.COMPACTION_CANDIDATE)) {
-        // rollback status to NORMAL
         for (int j = 0; j < i; j++) {
-          files.get(j).setStatus(TsFileResourceStatus.NORMAL);
+          files.get(j).toNormalStatus();
         }
         return false;
       }
@@ -134,7 +190,8 @@ public abstract class AbstractCompactionTask {
 
   protected abstract boolean doCompaction();
 
-  protected abstract void recover();
+  @Override
+  public abstract void recover();
 
   public void handleTaskCleanup() {}
 
@@ -143,8 +200,8 @@ public abstract class AbstractCompactionTask {
         || e instanceof CompactionValidationFailedException) {
       logger.error(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_TASK_MEETS_ERROR_1002C659,
-          storageGroupName,
-          dataRegionId,
+          getDatabaseName(),
+          getDataRegionId(),
           getCompactionTaskType(),
           e.getMessage());
       List<TsFileResource> unsortedTsFileResources = new ArrayList<>();
@@ -167,12 +224,12 @@ public abstract class AbstractCompactionTask {
     } else if (e instanceof InterruptedException
         || Thread.interrupted()
         || e instanceof StopReadTsFileByInterruptException
-        || !tsFileManager.isAllowCompaction()
+        || !getTsFileManager().isAllowCompaction()
         || CompactionTaskManager.getInstance().isStopAllCompactionWorker()) {
       logger.warn(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_TASK_INTERRUPTED_E31121C0,
-          storageGroupName,
-          dataRegionId,
+          getDatabaseName(),
+          getDataRegionId(),
           getCompactionTaskType());
       Thread.currentThread().interrupt();
     } else if (e instanceof ChunkTypeInconsistentException) {
@@ -189,8 +246,8 @@ public abstract class AbstractCompactionTask {
       DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
       logger.error(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_TASK_MEETS_ERROR_1002C659,
-          storageGroupName,
-          dataRegionId,
+          getDatabaseName(),
+          getDataRegionId(),
           getCompactionTaskType(),
           e);
     }
@@ -234,31 +291,40 @@ public abstract class AbstractCompactionTask {
 
   public boolean start() {
     boolean isSuccess = false;
-    summary.start();
+    taskContext.summary.start();
     try {
-      isSuccess = doCompaction();
+      taskContext.tsFileManager.lockForCompaction();
+      try {
+        isSuccess = doCompaction();
+      } finally {
+        taskContext.tsFileManager.unlockForCompaction();
+      }
     } finally {
       resetCompactionCandidateStatusForAllSourceFiles();
       handleTaskCleanup();
       releaseOccupiedResources();
-      summary.finish(isSuccess);
+      taskContext.summary.finish(isSuccess);
       CompactionTaskManager.getInstance().removeRunningTaskFuture(this);
       CompactionMetrics.getInstance()
-          .recordTaskFinishOrAbort(getCompactionTaskType(), summary.getTimeCost());
+          .recordTaskFinishOrAbort(getCompactionTaskType(), taskContext.summary.getTimeCost());
     }
     return isSuccess;
   }
 
-  public String getStorageGroupName() {
-    return this.storageGroupName;
+  public String getDatabaseName() {
+    return taskContext.databaseName;
   }
 
   public String getDataRegionId() {
-    return this.dataRegionId;
+    return taskContext.dataRegionId;
   }
 
   public long getTimePartition() {
-    return timePartition;
+    return taskContext.timePartition;
+  }
+
+  public TsFileManager getTsFileManager() {
+    return taskContext.tsFileManager;
   }
 
   public abstract boolean equalsOtherTask(AbstractCompactionTask otherTask);
@@ -285,7 +351,7 @@ public abstract class AbstractCompactionTask {
   public abstract int getProcessedFileNum();
 
   public boolean isCompactionAllowed() {
-    return tsFileManager.isAllowCompaction();
+    return taskContext.tsFileManager.isAllowCompaction();
   }
 
   @Override
@@ -303,12 +369,12 @@ public abstract class AbstractCompactionTask {
 
   public void resetCompactionCandidateStatusForAllSourceFiles() {
     List<TsFileResource> resources = getAllSourceTsFiles();
-    // only reset status of the resources whose status is COMPACTING and COMPACTING_CANDIDATE
-    resources.forEach(x -> x.setStatus(TsFileResourceStatus.NORMAL));
+    // Only reset statuses that may have been changed by compaction scheduling.
+    resources.forEach(TsFileResource::toNormalStatus);
   }
 
   public long getTimeCost() {
-    return summary.getTimeCost();
+    return taskContext.summary.getTimeCost();
   }
 
   protected void checkInterrupted() throws InterruptedException {
@@ -316,25 +382,27 @@ public abstract class AbstractCompactionTask {
       throw new InterruptedException(
           String.format(
               StorageEngineMessages.STORAGE_EXCEPTION_S_S_COMPACTION_ABORT_7D0CB1E5,
-              storageGroupName,
-              dataRegionId));
+              getDatabaseName(),
+              getDataRegionId()));
     }
   }
 
   protected void replaceTsFileInMemory(
       List<TsFileResource> removedTsFiles, List<TsFileResource> addedTsFiles) throws IOException {
-    tsFileManager.writeLock("compactionRollBack");
+    getTsFileManager().writeLock("compactionRollBack");
     try {
       removeTsFileInMemory(removedTsFiles);
       insertFilesToTsFileManager(addedTsFiles);
     } finally {
-      tsFileManager.writeUnlock();
+      getTsFileManager().writeUnlock();
     }
   }
 
   protected boolean checkAllSourceFileExists(List<TsFileResource> tsFileResources) {
     for (TsFileResource tsFileResource : tsFileResources) {
-      if (!tsFileResource.tsFileExists() || !tsFileResource.resourceFileExists()) {
+      if (tsFileResource.isDeleted()
+          || !fileOperationAdaptor.resourceFileExists(tsFileResource)
+          || !fileOperationAdaptor.tsFileExists(tsFileResource)) {
         return false;
       }
     }
@@ -344,13 +412,13 @@ public abstract class AbstractCompactionTask {
   protected void handleRecoverException(Exception e) {
     // all files in this data region may be deleted directly without acquire lock or transfer
     // TsFileResourceStatus
-    if (!tsFileManager.isAllowCompaction()) {
+    if (!getTsFileManager().isAllowCompaction()) {
       return;
     }
     LOGGER.error(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_RECOVER_FAILED_TO_RECOVER_COMPACTION_TASKINFO_24424402,
-        dataRegionId,
+        getDataRegionId(),
         this,
         e);
     // Do not set allow compaction to false here. To keep the error environment, mark all source
@@ -363,7 +431,7 @@ public abstract class AbstractCompactionTask {
   protected void insertFilesToTsFileManager(List<TsFileResource> tsFiles) throws IOException {
     for (TsFileResource tsFileResource : tsFiles) {
       if (!tsFileResource.isFileInList()) {
-        tsFileManager.keepOrderInsert(tsFileResource, tsFileResource.isSeq());
+        getTsFileManager().keepOrderInsert(tsFileResource, tsFileResource.isSeq());
       }
     }
   }
@@ -374,7 +442,7 @@ public abstract class AbstractCompactionTask {
         // target file has been deleted due to empty after compaction
         continue;
       }
-      tsFileManager.remove(targetTsFile, targetTsFile.isSeq());
+      getTsFileManager().remove(targetTsFile, targetTsFile.isSeq());
     }
   }
 
@@ -420,7 +488,7 @@ public abstract class AbstractCompactionTask {
   protected boolean deleteTsFileOnDisk(TsFileResource tsFileResource) {
     tsFileResource.writeLock();
     try {
-      return tsFileResource.remove();
+      return fileOperationAdaptor.remove(tsFileResource);
     } finally {
       tsFileResource.writeUnlock();
     }
@@ -431,33 +499,33 @@ public abstract class AbstractCompactionTask {
   }
 
   public boolean isTaskRan() {
-    return summary.isRan();
+    return taskContext.summary.isRan();
   }
 
   public void cancel() {
-    summary.cancel();
+    taskContext.summary.cancel();
   }
 
   public boolean isSuccess() {
-    return summary.isSuccess();
+    return taskContext.summary.isSuccess();
   }
 
   public CompactionTaskSummary getSummary() {
-    return summary;
+    return taskContext.summary;
   }
 
   public boolean isTaskFinished() {
-    return summary.isFinished();
+    return taskContext.summary.isFinished();
   }
 
-  public long getSerialId() {
-    return serialId;
+  public CompactionTaskSerialID getSerialId() {
+    return taskContext.serialId;
   }
 
   protected abstract void createSummary();
 
   public long getTemporalFileSize() {
-    return summary.getTemporalFileSize();
+    return taskContext.summary.getTemporalFileSize();
   }
 
   public boolean isDiskSpaceCheckPassed() {
@@ -503,7 +571,8 @@ public abstract class AbstractCompactionTask {
       List<TsFileResource> targetFiles,
       List<TsFileResource> validTargetFiles) {
     List<TsFileResource> timePartitionSeqFiles =
-        new ArrayList<>(tsFileManager.getOrCreateSequenceListByTimePartition(timePartition));
+        new ArrayList<>(
+            getTsFileManager().getOrCreateSequenceListByTimePartition(getTimePartition()));
     timePartitionSeqFiles.removeAll(sourceSeqFiles);
     timePartitionSeqFiles.addAll(validTargetFiles);
     timePartitionSeqFiles.sort(
@@ -580,6 +649,10 @@ public abstract class AbstractCompactionTask {
       }
     }
     return result;
+  }
+
+  public CompactionTaskContext getCompactionTaskContext() {
+    return taskContext;
   }
 
   public abstract CompactionTaskType getCompactionTaskType();

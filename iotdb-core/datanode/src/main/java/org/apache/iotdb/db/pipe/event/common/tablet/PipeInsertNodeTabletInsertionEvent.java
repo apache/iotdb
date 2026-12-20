@@ -270,21 +270,24 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
     if (Objects.isNull(node)) {
       throw new PipeException(DataNodePipeMessages.INSERTNODE_HAS_BEEN_RELEASED);
     }
-    return new PipeInsertNodeTabletInsertionEvent(
-        getRawIsTableModelEvent(),
-        getSourceDatabaseNameFromDataRegion(),
-        node,
-        pipeName,
-        creationTime,
-        pipeTaskMeta,
-        treePattern,
-        tablePattern,
-        userId,
-        userName,
-        cliHostname,
-        skipIfNoPrivileges,
-        startTime,
-        endTime);
+    final PipeInsertNodeTabletInsertionEvent copy =
+        new PipeInsertNodeTabletInsertionEvent(
+            getRawIsTableModelEvent(),
+            getSourceDatabaseNameFromDataRegion(),
+            node,
+            pipeName,
+            creationTime,
+            pipeTaskMeta,
+            treePattern,
+            tablePattern,
+            userId,
+            userName,
+            cliHostname,
+            skipIfNoPrivileges,
+            startTime,
+            endTime);
+    copy.inheritProgressReportPolicy(this);
+    return copy;
   }
 
   @Override

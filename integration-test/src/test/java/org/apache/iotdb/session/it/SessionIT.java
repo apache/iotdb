@@ -18,6 +18,7 @@
  */
 package org.apache.iotdb.session.it;
 
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.isession.ISession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
@@ -29,6 +30,7 @@ import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.session.Session;
 import org.apache.iotdb.session.Session.Builder;
+import org.apache.iotdb.session.SessionConnection;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
@@ -49,11 +51,13 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
@@ -96,6 +100,52 @@ public class SessionIT {
       }
       if (exists) {
         session.deleteDatabase(databasePath);
+      }
+    }
+  }
+
+  @Test
+  public void testSetTimeZoneOnCachedDataNodeConnections() throws Exception {
+    List<String> nodeUrls =
+        EnvFactory.getEnv().getDataNodeWrapperList().stream()
+            .map(DataNodeWrapper::getIpAndPortString)
+            .toList();
+    List<TEndPoint> openedEndpoints = new ArrayList<>();
+    // A static node list makes each round of queries visit every DataNode exactly once.
+    Builder builder =
+        new Builder().nodeUrls(nodeUrls).enableAutoFetch(false).zoneId(ZoneId.of("UTC"));
+    try (Session session =
+        new Session(builder) {
+          @Override
+          public SessionConnection constructSessionConnection(
+              Session owner, TEndPoint endpoint, ZoneId zoneId) throws IoTDBConnectionException {
+            SessionConnection connection =
+                super.constructSessionConnection(owner, endpoint, zoneId);
+            openedEndpoints.add(connection.getEndPoint());
+            return connection;
+          }
+        }) {
+      session.open();
+      String device = database + ".d1";
+      session.executeNonQueryStatement(
+          "INSERT INTO " + device + "(time,s1) VALUES (0,1),(28800000,2)");
+      String sql = "SELECT s1 FROM " + device + " WHERE time = 1970-01-01T08:00:00";
+      assertTimestampOnEachDataNode(session, sql, nodeUrls.size(), TimeUnit.HOURS.toMillis(8));
+      assertEquals(nodeUrls.size(), new HashSet<>(openedEndpoints).size());
+
+      session.setTimeZone("Asia/Shanghai");
+      assertTimestampOnEachDataNode(session, sql, nodeUrls.size(), 0L);
+      assertEquals(nodeUrls.size(), openedEndpoints.size());
+    }
+  }
+
+  private void assertTimestampOnEachDataNode(
+      Session session, String sql, int nodeCount, long expectedTimestamp) throws Exception {
+    for (int i = 0; i < nodeCount; i++) {
+      try (SessionDataSet result = session.executeQueryStatement(sql)) {
+        Assert.assertTrue(result.hasNext());
+        assertEquals(expectedTimestamp, result.next().getTimestamp());
+        Assert.assertFalse(result.hasNext());
       }
     }
   }

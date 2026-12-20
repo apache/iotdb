@@ -162,7 +162,7 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
   protected void switchChunkWriterEncryptionParameter(
       EncryptParameter encryptParameter, int subTaskId) {
     Function<EncryptParameter, IChunkWriter> chunkWriterFactory = chunkWriterFactories[subTaskId];
-    if (chunkWriterFactory == null) {
+    if (chunkWriterFactory == null || isUnencrypted(encryptParameter)) {
       return;
     }
     IChunkWriter chunkWriter = chunkWriterFactory.apply(encryptParameter);
@@ -172,6 +172,17 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
 
   protected void clearChunkWriterFactory(int subTaskId) {
     chunkWriterFactories[subTaskId] = null;
+  }
+
+  private static boolean isUnencrypted(EncryptParameter encryptParameter) {
+    if (encryptParameter == null) {
+      return true;
+    }
+    if (encryptParameter.isTdePageAead()) {
+      return false;
+    }
+    String type = encryptParameter.getType();
+    return "UNENCRYPTED".equals(type) || "org.apache.tsfile.encrypt.UNENCRYPTED".equals(type);
   }
 
   private boolean containsVariableLengthType(IChunkWriter chunkWriter) {
@@ -363,8 +374,8 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
       throws PageException {
     // seal current page
     chunkWriter.sealCurrentPage();
-    // flush new page to chunk writer directly
-    chunkWriter.writePageHeaderAndDataIntoBuff(compressedPageData, pageHeader);
+    // flush the plaintext page through the target writer so page-AEAD encryption can be applied
+    chunkWriter.writePlaintextPageHeaderAndDataIntoBuff(compressedPageData, pageHeader);
 
     chunkPointNumArray[subTaskId] += pageHeader.getStatistics().getCount();
     if (hasVariableLengthTypeArray[subTaskId]) {
@@ -383,27 +394,29 @@ public abstract class AbstractCompactionWriter implements AutoCloseable {
 
   protected void flushAlignedPageToChunkWriter(
       AlignedChunkWriterImpl alignedChunkWriter,
-      ByteBuffer compressedTimePageData,
-      PageHeader timePageHeader,
-      List<ByteBuffer> compressedValuePageDatas,
-      List<PageHeader> valuePageHeaders,
+      AlignedPageElement alignedPageElement,
       int subTaskId)
       throws IOException, PageException {
+    PageHeader timePageHeader = alignedPageElement.getTimePageHeader();
+    List<PageHeader> valuePageHeaders = alignedPageElement.getValuePageHeaders();
+    List<ByteBuffer> compressedValuePageDatas = alignedPageElement.getValuePageDataList();
     // seal current page
     alignedChunkWriter.sealCurrentPage();
-    // flush new time page to chunk writer directly
-    alignedChunkWriter.writePageHeaderAndDataIntoTimeBuff(compressedTimePageData, timePageHeader);
+    // flush the plaintext time page through the target writer for page-AEAD encryption
+    alignedChunkWriter.writePlaintextPageHeaderAndDataIntoTimeBuff(
+        alignedPageElement.getTimePageData(), timePageHeader);
 
     long writtenValuePageSize = 0;
     // flush new value pages to chunk writer directly
     for (int i = 0; i < valuePageHeaders.size(); i++) {
       PageHeader valuePageHeader = valuePageHeaders.get(i);
       if (valuePageHeader == null) {
-        // sub sensor does not exist in current file or value page has been deleted completely
+        // sub sensor does not exist in current file or value page has been deleted completely;
+        // write an empty page, which is excluded from the size accounting below
         alignedChunkWriter.getValueChunkWriterByIndex(i).writeEmptyPageToPageBuffer();
         continue;
       }
-      alignedChunkWriter.writePageHeaderAndDataIntoValueBuff(
+      alignedChunkWriter.writePlaintextPageHeaderAndDataIntoValueBuff(
           compressedValuePageDatas.get(i), valuePageHeader, i);
       if (hasVariableLengthTypeArray[subTaskId]) {
         writtenValuePageSize += valuePageHeader.getSerializedPageSize();

@@ -21,6 +21,7 @@ package org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.runtime.CommitProgressHandleMetaChangePlan;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
@@ -66,8 +67,29 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
           / 2;
   private static final AtomicLong LAST_EXECUTION_TIME = new AtomicLong(0);
 
+  private transient boolean syncCompleted = false;
+  private transient long versionBeforeSync = -1L;
+  private transient long versionAfterSync = -1L;
+
   public CommitProgressSyncProcedure() {
     super();
+  }
+
+  public boolean isSyncCompleted() {
+    return syncCompleted;
+  }
+
+  public long getVersionBeforeSync() {
+    return versionBeforeSync;
+  }
+
+  public long getVersionAfterSync() {
+    return versionAfterSync;
+  }
+
+  @TestOnly
+  public static void setLastExecutionTimeForTest(final long lastExecutionTime) {
+    LAST_EXECUTION_TIME.set(lastExecutionTime);
   }
 
   @Override
@@ -101,6 +123,9 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
   @Override
   public boolean executeFromValidate(ConfigNodeProcedureEnv env) {
     LOGGER.info(ProcedureMessages.LOG_COMMITPROGRESSSYNCPROCEDURE_EXECUTEFROMVALIDATE_CF220E1F);
+    if (versionBeforeSync < 0) {
+      versionBeforeSync = subscriptionInfo.get().getLatestVersion();
+    }
     LAST_EXECUTION_TIME.set(System.currentTimeMillis());
     return true;
   }
@@ -129,7 +154,8 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
       throws SubscriptionException {
     if (requireAllDataNodes) {
       for (final Map.Entry<Integer, TPullCommitProgressResp> entry : respMap.entrySet()) {
-        if (!isSuccessfulResponse(entry.getValue())) {
+        if (!isSuccessfulResponse(entry.getValue())
+            && !isOfflineTransportFailure(env, entry.getKey(), entry.getValue())) {
           throw new SubscriptionException(
               String.format(
                   ProcedureMessages
@@ -148,7 +174,8 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
       final TPullCommitProgressResp resp = entry.getValue();
       if (!isSuccessfulResponse(resp)) {
         // DataNodes with subscription disabled are expected to reject best-effort pulls.
-        if (!isUnsupportedOperationResponse(resp)) {
+        if (!isUnsupportedOperationResponse(resp)
+            && !isOfflineTransportFailure(env, entry.getKey(), resp)) {
           LOGGER.warn(
               ProcedureMessages.LOG_FAILED_PULL_COMMIT_PROGRESS_DATANODE_ARG_STATUS_ARG_33037B29,
               entry.getKey(),
@@ -201,12 +228,28 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
         && response.getStatus().getCode() == TSStatusCode.UNSUPPORTED_OPERATION.getStatusCode();
   }
 
+  private static boolean isOfflineTransportFailure(
+      final ConfigNodeProcedureEnv env,
+      final int dataNodeId,
+      final TPullCommitProgressResp response) {
+    return Objects.nonNull(response)
+        && response.isSetStatus()
+        && isOfflineDataNodeTransportFailure(
+            env,
+            dataNodeId,
+            response.getStatus(),
+            TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(),
+            false);
+  }
+
   @Override
   public void executeFromOperateOnDataNodes(ConfigNodeProcedureEnv env) {
     LOGGER.info(
         ProcedureMessages
             .LOG_COMMITPROGRESSSYNCPROCEDURE_EXECUTEFROMOPERATEONDATANODES_NO_OP_34420360);
     // No need to push back to DataNodes
+    versionAfterSync = subscriptionInfo.get().getLatestVersion();
+    syncCompleted = true;
   }
 
   @Override

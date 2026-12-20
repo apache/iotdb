@@ -176,6 +176,32 @@ public class QueryExecutionLifecycleTest {
     }
   }
 
+  @Test
+  public void startWithPreDispatchRunsCallbackBeforeSchedulerCreation() throws Exception {
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    java.util.List<String> events = new java.util.ArrayList<>();
+    IScheduler scheduler = mock(IScheduler.class);
+    IPlanner planner = planner();
+    when(planner.createScheduler(any(), any(), any(), any()))
+        .thenAnswer(
+            ignored -> {
+              events.add("createScheduler");
+              return scheduler;
+            });
+    QueryExecution execution = new QueryExecution(planner, context(), executor);
+    try {
+      execution.startWithPreDispatch(() -> events.add("beforeDispatch"));
+
+      org.junit.Assert.assertEquals(
+          java.util.Arrays.asList("beforeDispatch", "createScheduler"), events);
+      verify(scheduler).start();
+    } finally {
+      execution.stopAndCleanup(null);
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
+  }
+
   private static IPlanner planner() {
     IPlanner planner = mock(IPlanner.class);
     when(planner.analyze(any())).thenReturn(mock(IAnalysis.class));

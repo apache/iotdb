@@ -293,6 +293,9 @@ public class IoTDBConstant {
   public static final String MQTT_PAYLOAD_FORMATTER_NAME = "mqtt_payload_formatter";
   public static final String MQTT_DATA_PATH = "mqtt_data_path";
   public static final String MQTT_MAX_MESSAGE_SIZE = "mqtt_max_message_size";
+  public static final String MQTT_TSFILE_TOPIC_PREFIX = "mqtt_tsfile_topic_prefix";
+  public static final String MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES =
+      "mqtt_tsfile_tablet_conversion_threshold_bytes";
 
   // thrift
   public static final int DEFAULT_FETCH_SIZE = 5000;
@@ -370,11 +373,9 @@ public class IoTDBConstant {
   public static final Pattern LEVELED_PATH_TEMPLATE_PATTERN = Pattern.compile("\\$\\{\\w+}");
   public static final String DOUBLE_COLONS = "::";
 
-  public static final int MAX_DATABASE_NAME_LENGTH = 64;
-
   public static final String TIER_SEPARATOR = ";";
 
-  public static final String OBJECT_STORAGE_DIR = "object_storage";
+  public static final String OBJECT_STORAGE_DIR = "OBJECT_STORAGE";
 
   public static final String TTL_INFINITE = "INF";
 

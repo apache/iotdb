@@ -53,6 +53,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFu
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRankingNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValueFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValuesNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
@@ -74,12 +75,12 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.InformationS
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.IntoNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.TreeDeviceViewScanNode;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.ImmutableMap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.ListMultimap;
-import com.google.common.collect.Sets;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.Sets;
 
 import java.util.AbstractMap.SimpleEntry;
 import java.util.Collection;
@@ -93,12 +94,12 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import static com.google.common.collect.ImmutableList.toImmutableList;
-import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode.JoinType.INNER;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.SymbolMapper.symbolMapper;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.SymbolMapper.symbolReallocator;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap.toImmutableMap;
 
 /**
  * Re-maps symbol references that are just aliases of each other (e.g., due to projections like
@@ -343,8 +344,10 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
               node.getEndTime(),
               node.getMonthDuration(),
               node.getNonMonthDuration(),
+              node.getOrigin(),
               mapper.map(node.getGapFillColumn()),
-              groupingKeys),
+              groupingKeys,
+              node.getTimeZone()),
           mapping);
     }
 
@@ -437,6 +440,25 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
       return new PlanAndMappings(
           node.replaceChildren(ImmutableList.of(rewrittenSource.getRoot())),
           rewrittenSource.getMappings());
+    }
+
+    @Override
+    public PlanAndMappings visitUnpivot(UnpivotNode node, UnaliasContext context) {
+      PlanAndMappings rewritten = node.getChild().accept(this, context);
+      Map<Symbol, Symbol> mapping = new HashMap<>(rewritten.getMappings());
+      SymbolMapper mapper = symbolMapper(mapping);
+      List<List<Symbol>> sources =
+          node.getSources().stream().map(mapper::map).collect(ImmutableList.toImmutableList());
+      return new PlanAndMappings(
+          new UnpivotNode(
+              node.getPlanNodeId(),
+              rewritten.getRoot(),
+              mapper.mapAndDistinct(node.getRetained()),
+              sources,
+              node.getNames(),
+              mapper.mapAndDistinct(node.getOutputSymbols()),
+              node.isIncludeNulls()),
+          mapping);
     }
 
     @Override

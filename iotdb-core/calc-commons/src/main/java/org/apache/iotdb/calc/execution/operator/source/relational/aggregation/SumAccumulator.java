@@ -29,15 +29,15 @@ import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
-import static com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
 public class SumAccumulator implements TableAccumulator, TypeServices.SumState {
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(SumAccumulator.class);
   private final TSDataType argumentDataType;
   private final TypeServices.SumInputStrategy sumInputStrategy;
-  private double sumValue = 0;
-  private boolean initResult = false;
+  private double sumValue;
+  private long countValue;
 
   public SumAccumulator(TSDataType argumentDataType) {
     this.argumentDataType = argumentDataType;
@@ -85,23 +85,20 @@ public class SumAccumulator implements TableAccumulator, TypeServices.SumState {
         continue;
       }
 
-      initResult = true;
+      // A partial SUM carries only its value, so each non-null partial contributes once.
+      countValue++;
       sumValue += argument.getDouble(i);
     }
   }
 
   @Override
   public void evaluateIntermediate(ColumnBuilder columnBuilder) {
-    if (!initResult) {
-      columnBuilder.appendNull();
-    } else {
-      columnBuilder.writeDouble(sumValue);
-    }
+    evaluateFinal(columnBuilder);
   }
 
   @Override
   public void evaluateFinal(ColumnBuilder columnBuilder) {
-    if (!initResult) {
+    if (countValue == 0) {
       columnBuilder.appendNull();
     } else {
       columnBuilder.writeDouble(sumValue);
@@ -119,7 +116,7 @@ public class SumAccumulator implements TableAccumulator, TypeServices.SumState {
       return;
     }
 
-    initResult = true;
+    countValue += statistics[0].getCount();
     if (statistics[0] instanceof IntegerStatistics) {
       sumValue += statistics[0].getSumLongValue();
     } else {
@@ -129,7 +126,7 @@ public class SumAccumulator implements TableAccumulator, TypeServices.SumState {
 
   @Override
   public void reset() {
-    this.initResult = false;
+    this.countValue = 0;
     this.sumValue = 0.0;
   }
 
@@ -144,8 +141,13 @@ public class SumAccumulator implements TableAccumulator, TypeServices.SumState {
   }
 
   @Override
-  public void updateSum(double sum, boolean initialized) {
-    sumValue = sum;
-    initResult |= initialized;
+  public long getCountValue() {
+    return countValue;
+  }
+
+  @Override
+  public void updateSum(double sum, long count) {
+    sumValue = count == 0 ? 0.0 : sum;
+    countValue = count;
   }
 }

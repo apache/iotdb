@@ -147,6 +147,8 @@ public class ThriftConnection {
     openReq.setPassword(password);
     openReq.setZoneId(zoneId.toString());
     openReq.putToConfiguration("version", version);
+    // this client can assemble fragmented query results, see TSFetchResultsReq#offset
+    openReq.putToConfiguration("enable_result_chunking", Boolean.TRUE.toString());
 
     try {
       TSOpenSessionResp openResp = client.openSession(openReq);
@@ -193,6 +195,9 @@ public class ThriftConnection {
     }
 
     RpcUtils.verifySuccess(execResp.getStatus());
+    // TZ() of the query overrides the session time zone when rendering timestamp columns
+    ZoneId resultTimeZone =
+        execResp.isSetTimeZoneInSql() ? ZoneId.of(execResp.getTimeZoneInSql()) : zoneId;
     return new SessionDataSet(
         sql,
         execResp.getColumns(),
@@ -207,10 +212,13 @@ public class ThriftConnection {
         timeout,
         execResp.moreData,
         fetchSize,
-        zoneId,
+        resultTimeZone,
         timeFactor,
         execResp.isSetTableModel() && execResp.isTableModel(),
-        execResp.getColumnIndex2TsBlockColumnIndexList());
+        execResp.getColumnIndex2TsBlockColumnIndexList(),
+        execResp.isSetOffset(),
+        execResp.offset,
+        execResp.totalLength);
   }
 
   /** Create outside the publication lock: TLS setup itself can perform network I/O. */

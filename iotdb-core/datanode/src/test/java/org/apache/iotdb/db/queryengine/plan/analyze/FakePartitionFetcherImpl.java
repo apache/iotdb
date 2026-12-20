@@ -130,7 +130,7 @@ public class FakePartitionFetcherImpl implements IPartitionFetcher {
 
   @Override
   public DataPartition getDataPartition(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     String device1 = "root.sg.d1";
     String device2 = "root.sg.d22";
     String device3 = "root.sg.d333";
@@ -141,8 +141,8 @@ public class FakePartitionFetcherImpl implements IPartitionFetcher {
             IoTDBDescriptor.getInstance().getConfig().getSeriesPartitionSlotNum());
     Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>>
         dataPartitionMap = new HashMap<>();
-    Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>> sgPartitionMap =
-        new HashMap<>();
+    Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>
+        databasePartitionMap = new HashMap<>();
 
     List<TRegionReplicaSet> d1DataRegions = new ArrayList<>();
     d1DataRegions.add(
@@ -206,11 +206,11 @@ public class FakePartitionFetcherImpl implements IPartitionFetcher {
     Map<TTimePartitionSlot, List<TRegionReplicaSet>> d3DataRegionMap = new HashMap<>();
     d3DataRegionMap.put(new TTimePartitionSlot(), d3DataRegions);
 
-    sgPartitionMap.put(new TSeriesPartitionSlot(device1.length()), d1DataRegionMap);
-    sgPartitionMap.put(new TSeriesPartitionSlot(device2.length()), d2DataRegionMap);
-    sgPartitionMap.put(new TSeriesPartitionSlot(device3.length()), d3DataRegionMap);
+    databasePartitionMap.put(new TSeriesPartitionSlot(device1.length()), d1DataRegionMap);
+    databasePartitionMap.put(new TSeriesPartitionSlot(device2.length()), d2DataRegionMap);
+    databasePartitionMap.put(new TSeriesPartitionSlot(device3.length()), d3DataRegionMap);
 
-    dataPartitionMap.put("root.sg", sgPartitionMap);
+    dataPartitionMap.put("root.sg", databasePartitionMap);
 
     dataPartition.setDataPartitionMap(dataPartitionMap);
 
@@ -225,8 +225,8 @@ public class FakePartitionFetcherImpl implements IPartitionFetcher {
 
   @Override
   public DataPartition getDataPartitionWithUnclosedTimeRange(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
-    return getDataPartition(sgNameToQueryParamsMap);
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
+    return getDataPartition(databaseNameToQueryParamsMap);
   }
 
   @Override
@@ -241,7 +241,7 @@ public class FakePartitionFetcherImpl implements IPartitionFetcher {
 
   @Override
   public DataPartition getOrCreateDataPartition(
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
     return null;
   }
 
@@ -257,9 +257,9 @@ public class FakePartitionFetcherImpl implements IPartitionFetcher {
 
     Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>>
         dataPartitionMap = new HashMap<>();
-    Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>> sgPartitionMap =
-        new HashMap<>();
-    dataPartitionMap.put("root.sg", sgPartitionMap);
+    Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>
+        databasePartitionMap = new HashMap<>();
+    dataPartitionMap.put("root.sg", databasePartitionMap);
     dataPartition.setDataPartitionMap(dataPartitionMap);
 
     List<TRegionReplicaSet> d1DataRegions = new ArrayList<>();
@@ -302,7 +302,7 @@ public class FakePartitionFetcherImpl implements IPartitionFetcher {
       TSeriesPartitionSlot seriesPartitionSlot =
           partitionExecutor.getSeriesPartitionSlot(dataPartitionQueryParam.getDeviceID());
       Map<TTimePartitionSlot, List<TRegionReplicaSet>> timePartitionSlotListMap =
-          sgPartitionMap.computeIfAbsent(seriesPartitionSlot, k -> new HashMap<>());
+          databasePartitionMap.computeIfAbsent(seriesPartitionSlot, k -> new HashMap<>());
       for (TTimePartitionSlot timePartitionSlot :
           dataPartitionQueryParam.getTimePartitionSlotList()) {
         if (timePartitionSlot.startTime == 0) {

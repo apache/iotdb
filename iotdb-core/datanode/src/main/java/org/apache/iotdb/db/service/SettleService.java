@@ -73,18 +73,19 @@ public class SettleService implements IService {
 
     /* Classify the file paths by the SG, and then call the methods of StorageGroupProcessor of each
     SG in turn to get the TsFileResources.*/
-    Map<PartialPath, List<String>> tmpSgResourcesMap = new HashMap<>(); // sgPath -> tsFilePaths
+    Map<PartialPath, List<String>> tmpSgResourcesMap =
+        new HashMap<>(); // databasePath -> tsFilePaths
     try {
       for (String filePath : TsFileAndModSettleTool.getInstance().recoverSettleFileMap.keySet()) {
-        PartialPath sgPath = getSGByFilePath(filePath);
-        if (tmpSgResourcesMap.containsKey(sgPath)) {
-          List<String> filePaths = tmpSgResourcesMap.get(sgPath);
+        PartialPath databasePath = getDatabaseByFilePath(filePath);
+        if (tmpSgResourcesMap.containsKey(databasePath)) {
+          List<String> filePaths = tmpSgResourcesMap.get(databasePath);
           filePaths.add(filePath);
-          tmpSgResourcesMap.put(sgPath, filePaths);
+          tmpSgResourcesMap.put(databasePath, filePaths);
         } else {
           List<String> tsFilePaths = new ArrayList<>();
           tsFilePaths.add(filePath);
-          tmpSgResourcesMap.put(sgPath, tsFilePaths);
+          tmpSgResourcesMap.put(databasePath, tsFilePaths);
         }
       }
 
@@ -145,10 +146,10 @@ public class SettleService implements IService {
     return filesToBeSettledCount;
   }
 
-  public PartialPath getSGByFilePath(String tsFilePath) throws WriteProcessException {
-    PartialPath sgPath = null;
+  public PartialPath getDatabaseByFilePath(String tsFilePath) throws WriteProcessException {
+    PartialPath databasePath = null;
     try {
-      sgPath =
+      databasePath =
           new PartialPath(
               new File(tsFilePath).getParentFile().getParentFile().getParentFile().getName());
     } catch (IllegalPathException e) {
@@ -157,7 +158,7 @@ public class SettleService implements IService {
               .MISC_EXCEPTION_FAIL_TO_GET_SG_OF_THIS_TSFILE_WHILE_PARSING_THE_FILE_PATH_9EADADE1,
           e);
     }
-    return sgPath;
+    return databasePath;
   }
 
   private void submitSettleTask(SettleTask settleTask) throws WriteProcessException {

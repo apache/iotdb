@@ -33,6 +33,24 @@ public final class MqttMessages {
       "onPublish 执行异常，消息为 [{}]，错误：";
   public static final String PROCESS_RESULT = "处理结果：{}";
 
+  // --- TsFileTopicHandler ---
+  public static final String TSFILE_MESSAGE_DROPPED = "来自客户端 {} 的主题 {} 上的 TsFile 消息已丢弃：{}";
+  public static final String TSFILE_MESSAGE_HANDED_OVER = "来自客户端 {} 的主题 {} 上的 TsFile 消息已作为 {} 交给主动加载";
+  public static final String TSFILE_REASON_LOAD_DISABLED = "主动加载未启用";
+  public static final String TSFILE_REASON_READ_ONLY = "节点处于只读状态";
+  public static final String TSFILE_REASON_NO_USER = "客户端没有用户名";
+  public static final String TSFILE_TOPIC_PREFIX = "主题前缀 {} 上的 MQTT 消息是完整的 TsFile，将交给主动加载";
+  public static final String TSFILE_TOPIC_PREFIX_INVALID = "无效的 mqtt_tsfile_topic_prefix '%s'：%s";
+  public static final String TSFILE_TOPIC_PREFIX_WILDCARD = "不能包含 '+' 或 '#'";
+  public static final String TSFILE_TOPIC_PREFIX_EMPTY_LEVEL = "不能包含空的主题层级";
+  public static final String TSFILE_REASON_RESERVED_TOPIC = "前缀下以 '$' 开头的主题层级保留给未来版本";
+  public static final String TSFILE_REASON_RESERVED_PAYLOAD =
+      "%d 字节的负载不以 TsFile 魔数开头；此类负载保留给未来版本";
+  public static final String TSFILE_REASON_INCOMPLETE = "%d 字节的负载以 TsFile 魔数开头，但不是完整的 TsFile";
+  public static final String TSFILE_REASON_NO_STAGING_DIR = "没有可用的主动加载目录来暂存 %d 字节的负载";
+  public static final String TSFILE_REASON_LOAD_REFUSED = "没有可用的主动加载目录";
+  public static final String TSFILE_REASON_HAND_OVER_FAILED = "暂存 %d 字节的负载或将其交给主动加载失败";
+
   // --- MQTTService ---
   public static final String SERVER_START_EXCEPTION = "启动服务器时发生异常";
   public static final String STOPPING_MQTT_SERVICE = "正在停止 IoTDB MQTT 服务...";

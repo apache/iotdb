@@ -23,6 +23,7 @@ import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 import org.apache.iotdb.rpc.StatementExecutionException;
+import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
 
 import org.apache.tsfile.write.record.Tablet;
 
@@ -35,8 +36,20 @@ public class TableSession implements ITableSession {
   }
 
   @Override
+  public void testInsert(Tablet tablet, TestInsertStage stage)
+      throws StatementExecutionException, IoTDBConnectionException {
+    session.testInsertRelationalTablet(tablet, stage);
+  }
+
+  @Override
   public void insert(Tablet tablet) throws StatementExecutionException, IoTDBConnectionException {
     session.insertRelationalTablet(tablet);
+  }
+
+  @Override
+  public void insert(Tablet tablet, String database)
+      throws StatementExecutionException, IoTDBConnectionException {
+    session.insertRelationalTablet(tablet, database);
   }
 
   @Override

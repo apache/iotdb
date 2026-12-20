@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.spill;
 
+import org.apache.iotdb.commons.concurrent.HashLock;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
@@ -37,12 +38,13 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class DeviceEntrySpillManager {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(DeviceEntrySpillManager.class);
 
+  // Owner and query cleanup walk overlapping trees. Keep the directory stable during segment I/O.
+  private final HashLock directoryLocks = new HashLock(1024);
   private final ConcurrentHashMap<String, Set<Path>> queryDirectories = new ConcurrentHashMap<>();
 
   private DeviceEntrySpillManager() {}
@@ -52,39 +54,53 @@ public final class DeviceEntrySpillManager {
   }
 
   public Path register(String queryId, PlanNodeId planNodeId) throws IOException {
-    Path ownerDirectory = resolveOwnerDirectory(queryId, planNodeId.getId());
-    Files.createDirectories(ownerDirectory);
-    queryDirectories
-        .computeIfAbsent(queryId, ignored -> ConcurrentHashMap.newKeySet())
-        .add(ownerDirectory);
-    return ownerDirectory;
+    directoryLocks.writeLock(queryId);
+    try {
+      Path ownerDirectory = resolveOwnerDirectory(queryId, planNodeId.getId());
+      Files.createDirectories(ownerDirectory);
+      queryDirectories
+          .computeIfAbsent(queryId, ignored -> ConcurrentHashMap.newKeySet())
+          .add(ownerDirectory);
+      return ownerDirectory;
+    } finally {
+      directoryLocks.writeUnlock(queryId);
+    }
   }
 
   public void deregisterOwner(String queryId, Path ownerDirectory) throws IOException {
-    deleteDirectoryIfExists(ownerDirectory);
-    AtomicBoolean removedLastOwner = new AtomicBoolean(false);
-    queryDirectories.computeIfPresent(
-        queryId,
-        (ignored, owners) -> {
-          owners.remove(ownerDirectory);
-          if (owners.isEmpty()) {
-            removedLastOwner.set(true);
-            return null;
-          }
-          return owners;
-        });
-    if (removedLastOwner.get()) {
-      deleteDirectoryIfExists(resolveQueryDirectory(queryId));
+    directoryLocks.writeLock(queryId);
+    try {
+      deleteDirectoryIfExists(ownerDirectory);
+      Set<Path> owners = queryDirectories.get(queryId);
+      if (owners != null) {
+        owners.remove(ownerDirectory);
+        if (owners.isEmpty()) {
+          deleteDirectoryIfExists(resolveQueryDirectory(queryId));
+          queryDirectories.remove(queryId);
+        }
+      }
+    } finally {
+      directoryLocks.writeUnlock(queryId);
     }
   }
 
   public void deregisterQuery(String queryId) throws IOException {
-    queryDirectories.remove(queryId);
-    deleteDirectoryIfExists(resolveQueryDirectory(queryId));
+    directoryLocks.writeLock(queryId);
+    try {
+      queryDirectories.remove(queryId);
+      deleteDirectoryIfExists(resolveQueryDirectory(queryId));
+    } finally {
+      directoryLocks.writeUnlock(queryId);
+    }
   }
 
   public byte[] readSegment(String queryId, String planNodeId, int segmentId) throws IOException {
-    return Files.readAllBytes(resolveSegment(queryId, planNodeId, segmentId));
+    directoryLocks.readLock(queryId);
+    try {
+      return Files.readAllBytes(resolveSegment(queryId, planNodeId, segmentId));
+    } finally {
+      directoryLocks.readUnlock(queryId);
+    }
   }
 
   public Path resolveSegment(String queryId, String planNodeId, int segmentId) throws IOException {
@@ -97,6 +113,7 @@ public final class DeviceEntrySpillManager {
 
   public void deleteSegment(String queryId, String dataSetId, int segmentId) throws IOException {
     Path file = null;
+    directoryLocks.readLock(queryId);
     try {
       file = getRegisteredSegmentPath(queryId, dataSetId, segmentId);
       Files.deleteIfExists(file);
@@ -107,6 +124,8 @@ public final class DeviceEntrySpillManager {
               DataNodeQueryMessages
                   .LOG_FAILED_TO_CLEAN_DEVICEENTRY_SPILL_DIRECTORY_FOR_QUERY_ARG_53D9C1FC,
               file));
+    } finally {
+      directoryLocks.readUnlock(queryId);
     }
   }
 

@@ -181,7 +181,6 @@ import java.util.TreeMap;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
-import static com.google.common.base.Preconditions.checkState;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.COUNT_TIME_HEADER;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.TREE_MODEL_DATABASE_PREFIX;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.ALLOWED_SCHEMA_PROPS;
@@ -213,6 +212,7 @@ import static org.apache.iotdb.db.queryengine.plan.optimization.LimitOffsetPushD
 import static org.apache.iotdb.db.queryengine.plan.parser.ASTVisitor.parseNodeString;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.DataNodeLocationSupplierFactory.getReadableDataNodeLocations;
 import static org.apache.iotdb.db.schemaengine.schemaregion.view.visitor.GetSourcePathsVisitor.getSourcePaths;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
 
 /** This visitor is used to analyze each type of Statement and returns the {@link Analysis}. */
 public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> {
@@ -2246,19 +2246,19 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
             CONFIG.getSeriesPartitionExecutorClass(),
             CONFIG.getSeriesPartitionSlotNum());
       }
-      Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap = new HashMap<>();
+      Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap = new HashMap<>();
       for (IDeviceID deviceID : deviceSet) {
         DataPartitionQueryParam queryParam =
             new DataPartitionQueryParam(deviceID, res.left, res.right.left, res.right.right);
-        sgNameToQueryParamsMap
+        databaseNameToQueryParamsMap
             .computeIfAbsent(schemaTree.getBelongedDatabase(deviceID), key -> new ArrayList<>())
             .add(queryParam);
       }
 
       if (res.right.left || res.right.right) {
-        return partitionFetcher.getDataPartitionWithUnclosedTimeRange(sgNameToQueryParamsMap);
+        return partitionFetcher.getDataPartitionWithUnclosedTimeRange(databaseNameToQueryParamsMap);
       } else {
-        return partitionFetcher.getDataPartition(sgNameToQueryParamsMap);
+        return partitionFetcher.getDataPartition(databaseNameToQueryParamsMap);
       }
     } finally {
       long partitionFetchCost = System.nanoTime() - startTime;
@@ -2911,7 +2911,9 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
         context,
         insertTabletStatement,
         () -> SchemaValidator.validate(schemaFetcher, insertTabletStatement, context),
-        partitionFetcher::getOrCreateDataPartition,
+        context.isTestInsert()
+            ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+            : partitionFetcher::getOrCreateDataPartition,
         AnalyzeUtils::computeTreeDataPartitionParams,
         analysis,
         true);
@@ -2946,13 +2948,17 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
           analysis,
           Collections.singletonList(dataPartitionQueryParam),
           context.getSession().getUserName(),
-          partitionFetcher::getOrCreateDataPartition);
+          context.isTestInsert()
+              ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+              : partitionFetcher::getOrCreateDataPartition);
     } else {
       AnalyzeUtils.analyzeDataPartition(
           analysis,
           AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context),
           context.getSession().getUserName(),
-          partitionFetcher::getOrCreateDataPartition);
+          context.isTestInsert()
+              ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+              : partitionFetcher::getOrCreateDataPartition);
     }
     return analysis;
   }
@@ -2978,7 +2984,9 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
         analysis,
         AnalyzeUtils.computeTreeDataPartitionParams(realInsertRowsStatement, context),
         context.getSession().getUserName(),
-        partitionFetcher::getOrCreateDataPartition);
+        context.isTestInsert()
+            ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+            : partitionFetcher::getOrCreateDataPartition);
     return analysis;
   }
 
@@ -3004,7 +3012,9 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
         analysis,
         AnalyzeUtils.computeTreeDataPartitionParams(realStatement, context),
         context.getSession().getUserName(),
-        partitionFetcher::getOrCreateDataPartition);
+        context.isTestInsert()
+            ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+            : partitionFetcher::getOrCreateDataPartition);
     return analysis;
   }
 
@@ -3036,13 +3046,17 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
           analysis,
           Collections.singletonList(dataPartitionQueryParam),
           context.getSession().getUserName(),
-          partitionFetcher::getOrCreateDataPartition);
+          context.isTestInsert()
+              ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+              : partitionFetcher::getOrCreateDataPartition);
     } else {
       AnalyzeUtils.analyzeDataPartition(
           analysis,
           AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context),
           context.getSession().getUserName(),
-          partitionFetcher::getOrCreateDataPartition);
+          context.isTestInsert()
+              ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
+              : partitionFetcher::getOrCreateDataPartition);
     }
     return analysis;
   }
@@ -3488,7 +3502,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
       CountDatabaseStatement countDatabaseStatement, MPPQueryContext context) {
     Analysis analysis = new Analysis();
     analysis.setRealStatement(countDatabaseStatement);
-    analysis.setRespDatasetHeader(DatasetHeaderFactory.getCountStorageGroupHeader());
+    analysis.setRespDatasetHeader(DatasetHeaderFactory.getCountDatabaseHeader());
     return analysis;
   }
 
@@ -3774,18 +3788,18 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     analysis.setSchemaTree(schemaTree);
     context.setReleaseSchemaTreeAfterAnalyzing(false);
 
-    Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap = new HashMap<>();
+    Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap = new HashMap<>();
 
     deduplicatedDeviceIDs.forEach(
         deviceID -> {
           DataPartitionQueryParam queryParam = new DataPartitionQueryParam();
           queryParam.setDeviceID(deviceID);
-          sgNameToQueryParamsMap
+          databaseNameToQueryParamsMap
               .computeIfAbsent(schemaTree.getBelongedDatabase(deviceID), key -> new ArrayList<>())
               .add(queryParam);
         });
 
-    DataPartition dataPartition = partitionFetcher.getDataPartition(sgNameToQueryParamsMap);
+    DataPartition dataPartition = partitionFetcher.getDataPartition(databaseNameToQueryParamsMap);
     analysis.setDataPartitionInfo(dataPartition);
     analysis.setFinishQueryAfterAnalyze(dataPartition.isEmpty());
 

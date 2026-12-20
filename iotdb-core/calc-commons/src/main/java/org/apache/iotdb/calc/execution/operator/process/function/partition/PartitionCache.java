@@ -28,9 +28,13 @@ import java.util.List;
 /** Used to manage the slices of the partition. It is all in memory now. */
 public class PartitionCache {
 
+  private static final int COMPACT_THRESHOLD = 64;
+
   private final List<Slice> slices = new ArrayList<>();
   private final List<Long> startOffsets = new ArrayList<>();
 
+  private int headIndex = 0;
+  private long nextOffset = 0;
   private long estimatedSize = 0;
 
   public List<Column[]> getPassThroughResult(Column passThroughIndexes) {
@@ -61,14 +65,38 @@ public class PartitionCache {
 
   public void addSlice(Slice slice) {
     slices.add(slice);
-    if (startOffsets.isEmpty()) {
-      startOffsets.add(0L);
-    } else {
-      startOffsets.add(
-          startOffsets.get(startOffsets.size() - 1)
-              + slices.get(startOffsets.size() - 1).getSize());
-    }
+    startOffsets.add(nextOffset);
+    nextOffset += slice.getSize();
     this.estimatedSize += slice.getEstimatedSize();
+  }
+
+  /**
+   * Evicts leading cached slices whose rows all have partition-relative indices strictly less than
+   * {@code minRetainedIndex}, freeing their retained memory while preserving offset continuity for
+   * subsequent slices in the same partition.
+   */
+  public void evictBefore(long minRetainedIndex) {
+    while (headIndex < slices.size()) {
+      Slice head = slices.get(headIndex);
+      long sliceEndOffset = startOffsets.get(headIndex) + head.getSize();
+      if (sliceEndOffset <= minRetainedIndex) {
+        estimatedSize -= head.getEstimatedSize();
+        slices.set(headIndex, null);
+        headIndex++;
+      } else {
+        break;
+      }
+    }
+    if (headIndex == slices.size()) {
+      slices.clear();
+      startOffsets.clear();
+      headIndex = 0;
+      estimatedSize = 0;
+    } else if (headIndex >= COMPACT_THRESHOLD && headIndex * 2 >= slices.size()) {
+      slices.subList(0, headIndex).clear();
+      startOffsets.subList(0, headIndex).clear();
+      headIndex = 0;
+    }
   }
 
   private long getSliceOffset(int slideIndex) {
@@ -77,7 +105,7 @@ public class PartitionCache {
 
   private int findSliceIndex(long passThroughIndex) {
     // find the last index that is less than or equal to passThroughIndex
-    int left = 0;
+    int left = headIndex;
     int right = startOffsets.size() - 1;
     int result = -1;
 
@@ -94,16 +122,17 @@ public class PartitionCache {
   }
 
   private boolean inSlice(long passThroughIndex, int sliceIndex) {
-    return passThroughIndex >= getSliceOffset(sliceIndex)
+    return sliceIndex >= headIndex
+        && passThroughIndex >= getSliceOffset(sliceIndex)
         && passThroughIndex < getSliceOffset(sliceIndex) + slices.get(sliceIndex).getSize();
   }
 
   public List<Slice> getSlices() {
-    return Collections.unmodifiableList(slices);
+    return Collections.unmodifiableList(slices.subList(headIndex, slices.size()));
   }
 
   public boolean isEmpty() {
-    return slices.isEmpty();
+    return headIndex >= slices.size();
   }
 
   public long getEstimatedSize() {
@@ -113,6 +142,8 @@ public class PartitionCache {
   public void clear() {
     slices.clear();
     startOffsets.clear();
+    headIndex = 0;
+    nextOffset = 0;
     estimatedSize = 0;
   }
 

@@ -24,10 +24,13 @@ import org.apache.iotdb.calc.execution.operator.Operator;
 
 import org.apache.tsfile.enums.TSDataType;
 
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.List;
 
-import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.DateBinFunctionColumnTransformer.nextDateBin;
+import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.DateBinFunctionColumnTransformer.gapFillStartCursor;
+import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.DateBinFunctionColumnTransformer.nextWallClockDateBin;
+import static org.apache.iotdb.calc.transformation.dag.column.unary.scalar.DateBinFunctionColumnTransformer.toTimestamp;
 
 public class GapFillWoGroupWMoOperator extends AbstractGapFillWoGroupOperator {
 
@@ -35,6 +38,9 @@ public class GapFillWoGroupWMoOperator extends AbstractGapFillWoGroupOperator {
   // only containing time interval unit larger than month
   private final int monthDuration;
   private final ZoneId zoneId;
+  // the unadjusted cursor keeps a boundary that falls into a DST gap from shifting the cycles
+  private final LocalDateTime initialDateTime;
+  private LocalDateTime currentDateTime;
 
   public GapFillWoGroupWMoOperator(
       CommonOperatorContext operatorContext,
@@ -44,14 +50,25 @@ public class GapFillWoGroupWMoOperator extends AbstractGapFillWoGroupOperator {
       long endTime,
       List<TSDataType> dataTypes,
       int monthDuration,
-      ZoneId zoneId) {
+      ZoneId zoneId,
+      boolean timeZoneAware,
+      long origin) {
     super(operatorContext, child, timeColumnIndex, startTime, endTime, dataTypes);
     this.monthDuration = monthDuration;
     this.zoneId = zoneId;
+    this.initialDateTime =
+        gapFillStartCursor(origin, startTime, monthDuration, 0, zoneId, timeZoneAware);
+    this.currentDateTime = initialDateTime;
   }
 
   @Override
   void nextTime() {
-    this.currentTime = nextDateBin(monthDuration, zoneId, this.currentTime);
+    this.currentDateTime = nextWallClockDateBin(monthDuration, this.currentDateTime);
+    this.currentTime = toTimestamp(this.currentDateTime, zoneId);
+  }
+
+  @Override
+  void resetTimeState() {
+    this.currentDateTime = initialDateTime;
   }
 }

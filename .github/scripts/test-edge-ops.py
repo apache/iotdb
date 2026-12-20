@@ -406,6 +406,7 @@ class EdgeOpsTest(unittest.TestCase):
     @unittest.skipUnless(WINDOWS, "Native Windows stop script")
     def test_windows_force_stop_returns_without_pausing(self):
         self.copy("sbin/windows/stop-edge.bat")
+        self.copy("conf/windows/iotdb-common.bat")
         result = self.run_script(self.stop, ("-f",))
         self.assert_success(result)
         self.assertNotIn("Press any key", result.stdout)

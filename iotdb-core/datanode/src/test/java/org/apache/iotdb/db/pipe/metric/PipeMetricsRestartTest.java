@@ -19,9 +19,11 @@
 
 package org.apache.iotdb.db.pipe.metric;
 
+import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
+import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.pipe.agent.task.subtask.processor.PipeProcessorSubtask;
 import org.apache.iotdb.db.pipe.agent.task.subtask.sink.PipeSinkSubtask;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
@@ -38,6 +40,7 @@ import org.apache.iotdb.db.pipe.sink.protocol.thrift.sync.IoTDBDataRegionSyncSin
 import org.apache.iotdb.db.pipe.source.dataregion.IoTDBDataRegionSource;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeDataRegionAssigner;
 import org.apache.iotdb.db.pipe.source.schemaregion.IoTDBSchemaRegionSource;
+import org.apache.iotdb.db.subscription.task.subtask.SubscriptionSinkSubtask;
 import org.apache.iotdb.metrics.config.MetricConfig;
 import org.apache.iotdb.metrics.config.MetricConfigDescriptor;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
@@ -46,6 +49,7 @@ import org.apache.iotdb.metrics.type.Rate;
 import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricInfo;
 import org.apache.iotdb.metrics.utils.MetricLevel;
+import org.apache.iotdb.pipe.api.PipeConnector;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.junit.After;
@@ -66,7 +70,9 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -234,6 +240,119 @@ public class PipeMetricsRestartTest {
       metrics.deregister(TASK_ID);
     }
     assertEquals(0, count(Metric.PIPE_CONNECTOR_SCHEMA_TRANSFER));
+  }
+
+  @Test
+  public void testSinkBatchHistogramsKeepStableTagsAcrossSinkPaths() {
+    final PipeDataRegionSinkMetrics dataMetrics = PipeDataRegionSinkMetrics.getInstance();
+    final PipeSchemaRegionSinkMetrics schemaMetrics = PipeSchemaRegionSinkMetrics.getInstance();
+    bind(dataMetrics);
+    bind(schemaMetrics);
+
+    final String pipeName = "sink-model-isolation-" + System.nanoTime();
+    final long creationTime = System.nanoTime();
+    final String sharedDataTaskId = "data-shared-sink-" + creationTime;
+    final String regionDataTaskId = "data-region-sink-" + creationTime;
+    final String schemaTaskId = "schema-sink-" + creationTime;
+    final String subscriptionTaskId = "subscription-sink-" + creationTime;
+    final PipeSinkSubtask sharedDataSubtask = mockSinkSubtask();
+    final PipeSinkSubtask regionDataSubtask = mockSinkSubtask();
+    final PipeSinkSubtask schemaSubtask = mockSinkSubtask();
+    when(sharedDataSubtask.getTaskID()).thenReturn(sharedDataTaskId);
+    when(regionDataSubtask.getTaskID()).thenReturn(regionDataTaskId);
+    when(schemaSubtask.getTaskID()).thenReturn(schemaTaskId);
+    when(sharedDataSubtask.getPipeName()).thenReturn(pipeName);
+    when(regionDataSubtask.getPipeName()).thenReturn(pipeName);
+    when(schemaSubtask.getPipeName()).thenReturn(pipeName);
+    when(sharedDataSubtask.getCreationTime()).thenReturn(creationTime);
+    when(regionDataSubtask.getCreationTime()).thenReturn(creationTime);
+    when(schemaSubtask.getCreationTime()).thenReturn(creationTime);
+    when(sharedDataSubtask.getMetricRegionId()).thenReturn(null);
+    when(regionDataSubtask.getMetricRegionId()).thenReturn(10);
+    when(schemaSubtask.getMetricRegionId()).thenReturn(null);
+
+    boolean sharedDataRegistered = false;
+    boolean regionDataRegistered = false;
+    boolean schemaRegistered = false;
+    boolean subscriptionRegistered = false;
+    SubscriptionSinkSubtask subscriptionSubtask = null;
+    try {
+      dataMetrics.register(sharedDataSubtask);
+      sharedDataRegistered = true;
+      dataMetrics.register(regionDataSubtask);
+      regionDataRegistered = true;
+      schemaMetrics.register(schemaSubtask);
+      schemaRegistered = true;
+      subscriptionSubtask =
+          new SubscriptionSinkSubtask(
+              subscriptionTaskId,
+              creationTime,
+              "__subscription_password=synthetic-secret",
+              0,
+              Mockito.mock(UnboundedBlockingPendingQueue.class),
+              Mockito.mock(PipeConnector.class),
+              "topic",
+              "consumer-group");
+      subscriptionRegistered = true;
+
+      final Map<String, IMetric> histograms = getSinkBatchHistograms(creationTime);
+      final String sharedDataKey = "sink/data_region_sink/" + pipeName + "/shared";
+      final String regionDataKey = "sink/data_region_sink/" + pipeName + "/10";
+      final String schemaKey = "sink/schema_region_sink/" + pipeName + "/shared";
+      final String subscriptionKey =
+          subscriptionSubtask.getMetricName() + "/data_region_sink/none/shared";
+      assertEquals(4, histograms.size());
+      assertNotNull(histograms.get(sharedDataKey));
+      assertNotNull(histograms.get(regionDataKey));
+      assertNotNull(histograms.get(schemaKey));
+      assertNotNull(histograms.get(subscriptionKey));
+      assertNotSame(histograms.get(sharedDataKey), histograms.get(regionDataKey));
+      assertNotSame(histograms.get(sharedDataKey), histograms.get(schemaKey));
+      assertNotSame(histograms.get(sharedDataKey), histograms.get(subscriptionKey));
+      assertEquals(
+          3,
+          service.getAllMetrics().keySet().stream()
+              .filter(
+                  info ->
+                      Metric.PIPE_CONNECTOR_TABLET_TRANSFER.toString().equals(info.getName())
+                          && String.valueOf(creationTime)
+                              .equals(info.getTags().get(Tag.CREATION_TIME.toString())))
+              .count());
+
+      dataMetrics.deregister(sharedDataTaskId);
+      sharedDataRegistered = false;
+      final Map<String, IMetric> afterSharedDataDeregister = getSinkBatchHistograms(creationTime);
+      assertNull(afterSharedDataDeregister.get(sharedDataKey));
+      assertNotNull(afterSharedDataDeregister.get(regionDataKey));
+      assertNotNull(afterSharedDataDeregister.get(schemaKey));
+      assertNotNull(afterSharedDataDeregister.get(subscriptionKey));
+
+      schemaMetrics.deregister(schemaTaskId);
+      schemaRegistered = false;
+      dataMetrics.deregister(subscriptionTaskId);
+      subscriptionRegistered = false;
+      final Map<String, IMetric> afterOtherSinkDeregistration =
+          getSinkBatchHistograms(creationTime);
+      assertEquals(1, afterOtherSinkDeregistration.size());
+      assertNotNull(afterOtherSinkDeregistration.get(regionDataKey));
+
+      dataMetrics.deregister(regionDataTaskId);
+      regionDataRegistered = false;
+      assertTrue(getSinkBatchHistograms(creationTime).isEmpty());
+    } finally {
+      if (sharedDataRegistered) {
+        dataMetrics.deregister(sharedDataTaskId);
+      }
+      if (regionDataRegistered) {
+        dataMetrics.deregister(regionDataTaskId);
+      }
+      if (schemaRegistered) {
+        schemaMetrics.deregister(schemaTaskId);
+      }
+      if (subscriptionRegistered) {
+        dataMetrics.deregister(subscriptionTaskId);
+      }
+    }
   }
 
   @Test
@@ -408,7 +527,9 @@ public class PipeMetricsRestartTest {
     final PipeSinkSubtask subtask = Mockito.mock(PipeSinkSubtask.class);
     when(subtask.getTaskID()).thenReturn(TASK_ID);
     when(subtask.getPipeName()).thenReturn(PIPE);
-    when(subtask.getAttributeSortedString()).thenReturn("sink");
+    when(subtask.getAttributeDisplayString()).thenReturn("untrusted-display-value");
+    when(subtask.getMetricName()).thenReturn(PipeSinkSubtask.SINK_METRIC_NAME);
+    when(subtask.getMetricRegionId()).thenReturn(null);
     when(subtask.getCreationTime()).thenReturn(CREATION_TIME);
     return subtask;
   }
@@ -432,6 +553,25 @@ public class PipeMetricsRestartTest {
       }
     }
     throw new AssertionError(metric + " is not registered");
+  }
+
+  private Map<String, IMetric> getSinkBatchHistograms(final long creationTime) {
+    return service.getAllMetrics().entrySet().stream()
+        .filter(
+            entry ->
+                Metric.PIPE_CONNECTOR_BATCH_SIZE.toString().equals(entry.getKey().getName())
+                    && String.valueOf(creationTime)
+                        .equals(entry.getKey().getTags().get(Tag.CREATION_TIME.toString())))
+        .collect(
+            Collectors.toMap(
+                entry ->
+                    String.join(
+                        "/",
+                        entry.getKey().getTags().get(Tag.NAME.toString()),
+                        entry.getKey().getTags().get(Tag.TYPE.toString()),
+                        entry.getKey().getTags().get(Tag.PIPE.toString()),
+                        entry.getKey().getTags().get(Tag.REGION.toString())),
+                Map.Entry::getValue));
   }
 
   private static void setField(final IoTDBSink sink, final String name, final Object value)

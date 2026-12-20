@@ -107,12 +107,12 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
   @Override
   public void execute()
       throws PageException, IllegalPathException, IOException, WriteProcessException {
+    IMeasurementSchema timeSchema = measurementSchemas.remove(0);
     compactionWriter.startMeasurement(
         TsFileConstant.TIME_COLUMN_ID,
-        new AlignedChunkWriterImpl(
-            measurementSchemas.remove(0),
-            measurementSchemas,
-            EncryptUtils.getEncryptParameter(compactionWriter.getEncryptParameter())),
+        encryptParameter ->
+            new AlignedChunkWriterImpl(
+                timeSchema, measurementSchemas, EncryptUtils.getEncryptParameter(encryptParameter)),
         subTaskId);
     compactFiles();
     compactionWriter.endMeasurement(subTaskId);
@@ -334,19 +334,34 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
       valuePagesList.add(valuesPages);
     }
 
+    List<IChunkMetadata> valueChunkMetadataList =
+        ((AbstractAlignedChunkMetadata) chunkMetadataElement.chunkMetadata)
+            .getValueChunkMetadataList();
+
     // add aligned pages into page queue
     for (int i = 0; i < timePages.size(); i++) {
+      PageHeader timePageHeader = timePages.get(i).left;
       List<PageHeader> alignedPageHeaders = new ArrayList<>();
       List<ByteBuffer> alignedPageDatas = new ArrayList<>();
       for (int j = 0; j < valuePagesList.size(); j++) {
         if (valuePagesList.get(j) == null) {
+          // value chunk has been deleted completely
           alignedPageHeaders.add(null);
           alignedPageDatas.add(null);
           continue;
         }
         Pair<PageHeader, ByteBuffer> valuePage = valuePagesList.get(j).get(i);
-        alignedPageHeaders.add(valuePage == null ? null : valuePage.left);
-        alignedPageDatas.add(valuePage == null ? null : valuePage.right);
+        if (valuePage == null
+            || isValuePageFullyDeleted(valueChunkMetadataList.get(j), timePageHeader)) {
+          // A fully deleted value page is kept as an empty page (null header and data), so that
+          // it is written as an empty page when flushed directly and reads all null values when
+          // it is deserialized. Otherwise the deleted data would be revived in the target file.
+          alignedPageHeaders.add(null);
+          alignedPageDatas.add(null);
+          continue;
+        }
+        alignedPageHeaders.add(valuePage.left);
+        alignedPageDatas.add(valuePage.right);
       }
 
       AlignedPageElement alignedPageElement =
@@ -364,14 +379,25 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
     chunkMetadataElement.clearChunks();
   }
 
+  private static boolean isValuePageFullyDeleted(
+      IChunkMetadata valueChunkMetadata, PageHeader timePageHeader) {
+    return valueChunkMetadata != null
+        && AlignedSeriesBatchCompactionUtils.checkIsModified(
+                timePageHeader.getStartTime(),
+                timePageHeader.getEndTime(),
+                valueChunkMetadata.getDeleteIntervalList())
+            == ModifiedStatus.ALL_DELETED;
+  }
+
   @Override
   void readChunk(ChunkMetadataElement chunkMetadataElement) throws IOException {
     updateSummary(chunkMetadataElement, ChunkStatus.READ_IN);
     AbstractAlignedChunkMetadata alignedChunkMetadata =
         (AbstractAlignedChunkMetadata) chunkMetadataElement.chunkMetadata;
     TsFileSequenceReader reader = readerCacheMap.get(chunkMetadataElement.fileElement.resource);
-    chunkMetadataElement.chunk =
+    Chunk timeChunk =
         readChunk(reader, (ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
+    chunkMetadataElement.chunk = timeChunk;
     List<Chunk> valueChunks = new ArrayList<>();
     for (IChunkMetadata valueChunkMetadata : alignedChunkMetadata.getValueChunkMetadataList()) {
       if (valueChunkMetadata == null || valueChunkMetadata.getStatistics().getCount() == 0) {
@@ -379,11 +405,9 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
         valueChunks.add(null);
         continue;
       }
+      Chunk sourceChunk = readChunk(reader, (ChunkMetadata) valueChunkMetadata);
       if (valueChunkMetadata.getNewType() != null) {
-        Chunk chunk =
-            readChunk(reader, (ChunkMetadata) valueChunkMetadata)
-                .rewrite(
-                    ((ChunkMetadata) valueChunkMetadata).getNewType(), chunkMetadataElement.chunk);
+        Chunk chunk = sourceChunk.rewrite(valueChunkMetadata.getNewType(), timeChunk);
         valueChunks.add(chunk);
 
         ChunkMetadata chunkMetadata = (ChunkMetadata) valueChunkMetadata;
@@ -392,7 +416,7 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
         statistics.mergeStatistics(chunk.getChunkStatistic());
         chunkMetadata.setStatistics(statistics);
       } else {
-        valueChunks.add(readChunk(reader, (ChunkMetadata) valueChunkMetadata));
+        valueChunks.add(sourceChunk);
       }
     }
     chunkMetadataElement.valueChunks = valueChunks;
@@ -401,7 +425,7 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
 
   protected Chunk readChunk(TsFileSequenceReader reader, ChunkMetadata chunkMetadata)
       throws IOException {
-    return reader.readMemChunk(chunkMetadata);
+    return reader.readMemChunk(chunkMetadata).decryptToPlaintext();
   }
 
   @Override
@@ -448,8 +472,9 @@ public class FastAlignedSeriesCompactionExecutor extends SeriesCompactionExecuto
    * PARTIAL_DELETED means that there is data on this page been deleted. <br>
    * ALL_DELETED means that all data on this page has been deleted.
    *
-   * <p>Notice: If is aligned page, return ALL_DELETED if and only if all value pages are deleted.
-   * Return NONE_DELETED if and only if no data exists on all value pages is deleted
+   * <p>Notice: a fully deleted value page is assembled as an empty page in {@link
+   * #deserializeChunkIntoPageQueue}, so it is written as an empty page when flushed directly and
+   * reads all null values otherwise.
    */
   protected ModifiedStatus isPageModified(PageElement pageElement) {
     long startTime = pageElement.getStartTime();

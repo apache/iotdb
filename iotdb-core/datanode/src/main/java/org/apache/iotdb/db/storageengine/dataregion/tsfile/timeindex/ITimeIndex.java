@@ -24,7 +24,7 @@ import org.apache.iotdb.db.exception.load.PartitionViolationException;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
-import com.google.common.util.concurrent.RateLimiter;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -194,16 +194,6 @@ public interface ITimeIndex {
   long getMaxEndTime();
 
   /**
-   * compare the priority of two ITimeIndex
-   *
-   * @param timeIndex another timeIndex
-   * @return value is less than 0 if the priority of this timeIndex is higher than the argument,
-   *     value is equal to 0 if the priority of this timeIndex is equal to the argument, value is
-   *     larger than 0 if the priority of this timeIndex is less than the argument
-   */
-  int compareDegradePriority(ITimeIndex timeIndex);
-
-  /**
    * Whether this TsFile definitely not contains this device, if ture, it must not contain this
    * device, if false, it may or may not contain this device Notice: using method be CAREFULLY and
    * you really understand the meaning!!!!!
@@ -230,12 +220,23 @@ public interface ITimeIndex {
 
   static ITimeIndex createTimeIndex(InputStream inputStream, IDeviceID.Deserializer deserializer)
       throws IOException {
+    return createTimeIndex(inputStream, deserializer, true);
+  }
+
+  static ITimeIndex createTemporaryTimeIndex(
+      InputStream inputStream, IDeviceID.Deserializer deserializer) throws IOException {
+    return createTimeIndex(inputStream, deserializer, false);
+  }
+
+  static ITimeIndex createTimeIndex(
+      InputStream inputStream, IDeviceID.Deserializer deserializer, boolean canonicalize)
+      throws IOException {
     byte timeIndexType = ReadWriteIOUtils.readByte(inputStream);
     if (timeIndexType == -1) {
       throw new IOException(StorageEngineMessages.END_OF_STREAM_REACHED);
     }
     return TimeIndexLevel.valueOf(timeIndexType)
-        .getTimeIndex()
+        .getTimeIndex(canonicalize)
         .deserialize(inputStream, deserializer);
   }
 }

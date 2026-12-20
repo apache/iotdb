@@ -437,9 +437,9 @@ public class PartitionManager {
       Map<String, Set<TSeriesPartitionSlot>> unassignedDataSeriesPartitionSlotsMap =
           new HashMap<>();
       unassignedDataPartitionSlotsMap.forEach(
-          (storageGroup, unassignedDataPartitionSlots) ->
+          (database, unassignedDataPartitionSlots) ->
               unassignedDataSeriesPartitionSlotsMap.put(
-                  storageGroup,
+                  database,
                   unassignedDataPartitionSlots.entrySet().stream()
                       .filter(entry -> !entry.getValue().getTimePartitionSlots().isEmpty())
                       .map(Map.Entry::getKey)
@@ -1515,7 +1515,7 @@ public class PartitionManager {
                                 schemaRegionCreateTask.getRegionId().getId(),
                                 new TCreateSchemaRegionReq(
                                     schemaRegionCreateTask.getRegionReplicaSet(),
-                                    schemaRegionCreateTask.getStorageGroup()));
+                                    schemaRegionCreateTask.getDatabase()));
                             createSchemaRegionHandler.putNodeLocation(
                                 schemaRegionCreateTask.getRegionId().getId(),
                                 schemaRegionCreateTask.getTargetDataNode());
@@ -1551,7 +1551,7 @@ public class PartitionManager {
                                 dataRegionCreateTask.getRegionId().getId(),
                                 new TCreateDataRegionReq(
                                     dataRegionCreateTask.getRegionReplicaSet(),
-                                    dataRegionCreateTask.getStorageGroup()));
+                                    dataRegionCreateTask.getDatabase()));
                             createDataRegionHandler.putNodeLocation(
                                 dataRegionCreateTask.getRegionId().getId(),
                                 dataRegionCreateTask.getTargetDataNode());

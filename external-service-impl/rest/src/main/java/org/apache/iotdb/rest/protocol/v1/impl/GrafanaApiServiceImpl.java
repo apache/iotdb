@@ -38,6 +38,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowStatement;
 import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.rest.protocol.handler.AuthorizationHandler;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
+import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.v1.GrafanaApiService;
 import org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler;
 import org.apache.iotdb.rest.protocol.v1.handler.QueryDataSetHandler;
@@ -47,7 +48,7 @@ import org.apache.iotdb.rest.protocol.v1.model.ExpressionRequest;
 import org.apache.iotdb.rest.protocol.v1.model.SQL;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.base.Joiner;
+import org.apache.ratis.thirdparty.com.google.common.base.Joiner;
 import org.apache.tsfile.external.commons.lang3.StringUtils;
 
 import jakarta.ws.rs.core.Response;
@@ -95,6 +96,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response variables(SQL sql, SecurityContext securityContext) {
     Long queryId = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateSQL(sql);
 
@@ -142,12 +144,17 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
             queryExecution, statement, defaultQueryRowLimit);
       }
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  sql == null ? null : sql.getSql(),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }
@@ -155,6 +162,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response expression(ExpressionRequest expressionRequest, SecurityContext securityContext) {
     Long queryId = null;
+    String sql = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateExpressionRequest(expressionRequest);
 
@@ -163,7 +172,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
       final long startTime =
           (long) (expressionRequest.getStartTime().doubleValue() * timePrecision);
       final long endTime = (long) (expressionRequest.getEndTime().doubleValue() * timePrecision);
-      String sql =
+      sql =
           "select "
               + expression
               + " from "
@@ -221,12 +230,15 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
         }
       }
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql, RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }
@@ -244,11 +256,13 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response node(List<String> requestBody, SecurityContext securityContext) {
     Long queryId = null;
+    String sql = null;
+    Throwable t = null;
     try {
       if (requestBody != null && !requestBody.isEmpty()) {
         // TODO: necessary to create a partial path?
         PartialPath path = new PartialPath(Joiner.on(".").join(requestBody));
-        String sql = "show child paths " + path;
+        sql = "show child paths " + path;
         IClientSession session = SESSION_MANAGER.getCurrSession();
         ZoneId zoneId = (session != null) ? session.getZoneId() : ZoneId.systemDefault();
         Statement statement = StatementGenerator.createStatement(sql, zoneId);
@@ -288,12 +302,15 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
         return QueryDataSetHandler.fillGrafanaNodesResult(null, defaultQueryRowLimit);
       }
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql, RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }

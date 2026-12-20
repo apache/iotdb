@@ -354,11 +354,23 @@ public interface CommonQueryAstVisitor<R, C> extends IAstVisitor<R, C> {
     return visitNode(node, context);
   }
 
+  default R visitTz(Tz node, C context) {
+    return visitNode(node, context);
+  }
+
   default R visitSelect(Select node, C context) {
     return visitNode(node, context);
   }
 
   default R visitTable(Table node, C context) {
+    return visitQueryBody(node, context);
+  }
+
+  default R visitPivotRelation(PivotRelation node, C context) {
+    return visitQueryBody(node, context);
+  }
+
+  default R visitUnpivotRelation(UnpivotRelation node, C context) {
     return visitQueryBody(node, context);
   }
 
