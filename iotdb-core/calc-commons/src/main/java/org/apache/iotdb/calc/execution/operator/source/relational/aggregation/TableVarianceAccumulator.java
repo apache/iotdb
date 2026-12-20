@@ -36,7 +36,7 @@ import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 
-import static com.google.common.base.Preconditions.checkArgument;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
 public class TableVarianceAccumulator implements TableAccumulator {
 
@@ -225,6 +225,11 @@ public class TableVarianceAccumulator implements TableAccumulator {
   }
 
   private void updateStateByRemove(double value) {
+    if (count == 1) {
+      reset();
+      return;
+    }
+
     long newCount = count - 1;
     double newMean = (count * mean - value) / newCount;
     double delta = value - mean;

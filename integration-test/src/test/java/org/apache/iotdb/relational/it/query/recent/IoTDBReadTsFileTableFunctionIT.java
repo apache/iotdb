@@ -26,10 +26,13 @@ import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.exception.write.WriteProcessException;
 import org.apache.tsfile.file.metadata.TableSchema;
+import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.record.Tablet;
 import org.junit.After;
@@ -44,46 +47,82 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.drainResultSet;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
+// Keep TsFile read and corruption cases in one class-scoped cluster lifecycle.
 public class IoTDBReadTsFileTableFunctionIT {
   private static final String DATABASE_NAME = "test_read_tsfile";
+  private static final String CORRUPTED_DATABASE_NAME = "test_corrupted_read_tsfile";
+  private static final String READ_TSFILE_USER = "read_tsfile_user";
+  private static final String SYSTEM_USER = "read_tsfile_system_user";
+  private static final String SECURITY_USER = "read_tsfile_security_user";
+  private static final String READ_TSFILE_PASSWORD = "ReadTsFile!2026";
+  private static final String PATH_REJECTED_MESSAGE =
+      "does not exist or is not in an allowed directory";
 
+  private static File allowedRoot;
   private static File tmpDir;
+  private static File corruptedTmpDir;
 
   @BeforeClass
   public static void setUp() throws Exception {
     EnvFactory.getEnv().initClusterEnvironment();
+    allowedRoot = Files.createTempDirectory("read-tsfile-allowed").toFile();
     try (Connection connection = EnvFactory.getEnv().getTableConnection();
         Statement statement = connection.createStatement()) {
       statement.execute("CREATE DATABASE " + DATABASE_NAME);
+      statement.execute("CREATE DATABASE " + CORRUPTED_DATABASE_NAME);
+      statement.execute("CREATE USER " + READ_TSFILE_USER + " '" + READ_TSFILE_PASSWORD + "'");
+      statement.execute("CREATE USER " + SYSTEM_USER + " '" + READ_TSFILE_PASSWORD + "'");
+      statement.execute("GRANT SYSTEM TO USER " + SYSTEM_USER);
+      statement.execute("CREATE USER " + SECURITY_USER + " '" + READ_TSFILE_PASSWORD + "'");
+      statement.execute("GRANT SECURITY TO USER " + SECURITY_USER);
+      setReadTsFileAllowedDirs(statement, toSqlPath(allowedRoot));
     }
   }
 
   @Before
   public void setUpBeforeTest() throws IOException {
-    tmpDir = new File(Files.createTempDirectory("read-tsfile").toUri());
+    tmpDir = Files.createTempDirectory(allowedRoot.toPath(), "read-tsfile").toFile();
+    corruptedTmpDir = Files.createTempDirectory(allowedRoot.toPath(), "corrupt-tsfile").toFile();
   }
 
   @After
   public void tearDownAfterTest() {
-    deleteTmpDir();
+    deleteTmpDir(tmpDir);
+    deleteTmpDir(corruptedTmpDir);
   }
 
   @AfterClass
   public static void tearDown() {
-    EnvFactory.getEnv().cleanClusterEnvironment();
+    try {
+      try (Connection connection = EnvFactory.getEnv().getTableConnection();
+          Statement statement = connection.createStatement()) {
+        statement.execute("DROP USER " + READ_TSFILE_USER);
+        statement.execute("DROP USER " + SYSTEM_USER);
+        statement.execute("DROP USER " + SECURITY_USER);
+      } catch (SQLException ignored) {
+        // The environment is discarded below; do not leak a cleanup failure into test teardown.
+      }
+    } finally {
+      deleteTmpDir(allowedRoot);
+      EnvFactory.getEnv().cleanClusterEnvironment();
+    }
   }
 
   @Test
@@ -165,6 +204,16 @@ public class IoTDBReadTsFileTableFunctionIT {
             + "', TABLE_NAME => 'table1') WHERE tag2 = 'tag1_1'",
         new String[] {"time", "s1"},
         new String[] {},
+        DATABASE_NAME);
+
+    // External files use scalar schema filters even when the tuple covers every TAG.
+    tableResultSetEqualTest(
+        "SELECT s1 FROM read_tsfile(PATHS => '"
+            + toSqlPath(tsFile)
+            + "', TABLE_NAME => 'table1') WHERE (tag2,tag1) IN "
+            + "(('tag2_1','tag1_1'),('tag2_2','tag1_1'),('tag2_1','tag1_2')) ORDER BY time",
+        new String[] {"s1"},
+        new String[] {"1,", "2,"},
         DATABASE_NAME);
 
     // Verify: select tag2 as well to confirm correct matching
@@ -512,7 +561,7 @@ public class IoTDBReadTsFileTableFunctionIT {
     File missingFile = new File(tmpDir, "missing.tsfile");
     tableAssertTestFail(
         "SELECT * FROM read_tsfile(PATHS => '" + toSqlPath(missingFile) + "')",
-        "TsFile path does not exist",
+        PATH_REJECTED_MESSAGE,
         DATABASE_NAME);
 
     DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
@@ -529,9 +578,262 @@ public class IoTDBReadTsFileTableFunctionIT {
       statement.execute("SELECT * FROM read_tsfile(PATHS => '" + toSqlPath(dataDir) + "')");
       fail("Expected read_tsfile to reject paths under the current DataNode data directory");
     } catch (SQLException e) {
+      assertTrue(e.getMessage(), e.getMessage().contains(PATH_REJECTED_MESSAGE));
+    }
+  }
+
+  @Test
+  public void testZeroPrivilegeUserCanReadAllowedTsFile() throws Exception {
+    File tsFile = new File(tmpDir, "zero-privilege.tsfile");
+    try (TsFileWriter writer = new TsFileWriter(tsFile)) {
+      generateTable(
+          writer, "table1", Arrays.asList("tag1", "tag2"), Arrays.asList("s1", "s2"), 1, 2);
+    }
+
+    tableResultSetEqualTest(
+        readTableQuery(tsFile),
+        new String[] {"time", "tag1", "tag2", "s1", "s2"},
+        new String[] {
+          "1970-01-01T00:00:00.001Z,tag1_1,tag2_1,1,1,",
+          "1970-01-01T00:00:00.002Z,tag1_1,tag2_1,2,2,",
+          "1970-01-01T00:00:00.001Z,tag1_2,tag2_2,1,1,",
+          "1970-01-01T00:00:00.002Z,tag1_2,tag2_2,2,2,",
+        },
+        READ_TSFILE_USER,
+        READ_TSFILE_PASSWORD);
+  }
+
+  @Test
+  public void testReadTsFileRejectsPathsOutsideAllowedDirs() throws Exception {
+    File outsideDir = Files.createTempDirectory("read-tsfile-outside").toFile();
+    try {
+      File outsideFile = new File(outsideDir, "outside.tsfile");
+      try (TsFileWriter writer = new TsFileWriter(outsideFile)) {
+        generateTable(writer, "table1", Arrays.asList("tag1"), Arrays.asList("s1"), 1, 1);
+      }
+      File insideFile = new File(tmpDir, "inside.tsfile");
+      try (TsFileWriter writer = new TsFileWriter(insideFile)) {
+        generateTable(writer, "table1", Arrays.asList("tag1"), Arrays.asList("s1"), 1, 1);
+      }
+
+      tableAssertTestFail(readAllColumnsQuery(outsideFile), PATH_REJECTED_MESSAGE, DATABASE_NAME);
+      tableAssertTestFail(
+          readAllColumnsQuery(new File(outsideDir, "missing.tsfile")),
+          PATH_REJECTED_MESSAGE,
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT * FROM read_tsfile(PATHS => '"
+              + toSqlPath(insideFile)
+              + ","
+              + toSqlPath(outsideFile)
+              + "')",
+          PATH_REJECTED_MESSAGE,
+          DATABASE_NAME);
+    } finally {
+      deleteTmpDir(outsideDir);
+    }
+  }
+
+  @Test
+  public void testReadTsFileAllowedDirsHotReload() throws Exception {
+    File tsFile = new File(tmpDir, "hot-reload.tsfile");
+    try (TsFileWriter writer = new TsFileWriter(tsFile)) {
+      generateTable(
+          writer, "table1", Arrays.asList("tag1", "tag2"), Arrays.asList("s1", "s2"), 1, 2);
+    }
+    String sql = readTableQuery(tsFile);
+    String[] expectedHeader = new String[] {"time", "tag1", "tag2", "s1", "s2"};
+    String[] expectedRows =
+        new String[] {
+          "1970-01-01T00:00:00.001Z,tag1_1,tag2_1,1,1,",
+          "1970-01-01T00:00:00.002Z,tag1_1,tag2_1,2,2,",
+          "1970-01-01T00:00:00.001Z,tag1_2,tag2_2,1,1,",
+          "1970-01-01T00:00:00.002Z,tag1_2,tag2_2,2,2,",
+        };
+
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      setReadTsFileAllowedDirs(statement, "");
+      tableAssertTestFail(sql, PATH_REJECTED_MESSAGE, DATABASE_NAME);
+
+      setReadTsFileAllowedDirs(statement, toSqlPath(tmpDir));
+      tableResultSetEqualTest(sql, expectedHeader, expectedRows, DATABASE_NAME);
+
+      // Narrowing the allowlist to a sibling directory removes access without a restart.
+      setReadTsFileAllowedDirs(statement, toSqlPath(corruptedTmpDir));
+      tableAssertTestFail(sql, PATH_REJECTED_MESSAGE, DATABASE_NAME);
+    } finally {
+      try (Connection connection = EnvFactory.getEnv().getTableConnection();
+          Statement statement = connection.createStatement()) {
+        setReadTsFileAllowedDirs(statement, toSqlPath(allowedRoot));
+      }
+    }
+  }
+
+  @Test
+  public void testSetReadTsFileAllowedDirsRequiresSecurityPrivilege() throws Exception {
+    SQLException denied =
+        setReadTsFileAllowedDirsAs(SYSTEM_USER, READ_TSFILE_PASSWORD, toSqlPath(corruptedTmpDir));
+    if (denied == null) {
+      fail("A user with only the SYSTEM privilege must not change read_tsfile_allowed_dirs");
+    }
+    assertTrue(denied.getMessage(), denied.getMessage().contains("SECURITY"));
+
+    try {
+      assertNull(
+          "A user with the SECURITY privilege must be able to change read_tsfile_allowed_dirs",
+          setReadTsFileAllowedDirsAs(
+              SECURITY_USER, READ_TSFILE_PASSWORD, toSqlPath(corruptedTmpDir)));
+      // Confirm the change was applied to the DataNode configuration.
+      File notAllowedFile = new File(tmpDir, "not-allowed-after-reload.tsfile");
+      Files.write(notAllowedFile.toPath(), new byte[0]);
+      tableAssertTestFail(
+          readAllColumnsQuery(notAllowedFile), PATH_REJECTED_MESSAGE, DATABASE_NAME);
+    } finally {
+      try (Connection connection = EnvFactory.getEnv().getTableConnection();
+          Statement statement = connection.createStatement()) {
+        setReadTsFileAllowedDirs(statement, toSqlPath(allowedRoot));
+      }
+    }
+  }
+
+  // A malformed metadata-index node must cause read_tsfile to report the corrupt source file.
+  @Test
+  public void testReadTsFileWithCorruptedMetadataIndexNode() throws Exception {
+    File tsFile = new File(corruptedTmpDir, "corrupt-meta.tsfile");
+    try (TsFileWriter writer = new TsFileWriter(tsFile)) {
+      generateTable(
+          writer,
+          "table1",
+          Arrays.asList("tag1"),
+          Arrays.asList("s1"),
+          TSDataType.INT64,
+          1,
+          1,
+          TSFileDescriptor.getInstance().getConfig().getMaxDegreeOfIndexNode() + 1);
+    }
+
+    // TsFile layout: [Header] [Data] [MetadataIndex Tree] [TsFileMetadata] [Magic][Size]
+    //                                    ↑                         ↑ fileMetadataPos
+    //
+    // More devices than the maximum index-node degree force the root device node into
+    // TsFileMetadata and its child device index nodes onto disk immediately before it.
+    // MetadataIndexNode serialization:
+    //   [entryCount (varInt)] [entry1]...[entryN] [endOffset (long, 8B)] [nodeType (1B)]
+    //   nodeType valid values: 0=INTERNAL_DEVICE, 1=LEAF_DEVICE, 2=INTERNAL_MEASUREMENT,
+    // 3=LEAF_MEASUREMENT
+    //   Therefore fileMetadataPos - 1 is the nodeType of the last child device index node.
+    long fileMetadataPos;
+    try (TsFileSequenceReader reader = new TsFileSequenceReader(tsFile.getAbsolutePath())) {
+      fileMetadataPos = reader.getFileMetadataPos();
+    }
+
+    byte[] fileBytes = Files.readAllBytes(tsFile.toPath());
+    // Corrupt the nodeType byte to 0xFF (all valid types are 0-3).
+    fileBytes[(int) fileMetadataPos - 1] = (byte) 0xFF;
+    Files.write(tsFile.toPath(), fileBytes);
+
+    tableAssertTestFail(
+        "SELECT * FROM read_tsfile(PATHS => '" + toSqlPath(tsFile) + "')",
+        "Failed to read metadata index node from TsFile: " + tsFile,
+        CORRUPTED_DATABASE_NAME);
+  }
+
+  // Corrupt chunk bytes must fail while read_tsfile opens and scans the source file.
+  @Test
+  public void testReadTsFileWithCorruptedChunkDataOrPageReader() throws Exception {
+    File tsFile = new File(corruptedTmpDir, "corrupt-chunk-or-page-reader.tsfile");
+    try (TsFileWriter writer = new TsFileWriter(tsFile)) {
+      generateTable(
+          writer,
+          "table1",
+          Arrays.asList("tag1"),
+          Arrays.asList("s1"),
+          TSDataType.INT64,
+          1,
+          100,
+          2);
+    }
+
+    corruptDataSection(tsFile);
+
+    tableAssertTestFail(
+        "SELECT * FROM read_tsfile(PATHS => '" + toSqlPath(tsFile) + "')",
+        "Failed to read chunk data or load page reader from TsFile: " + tsFile,
+        CORRUPTED_DATABASE_NAME);
+  }
+
+  // A table scan must report corruption encountered after its first result batch.
+  @Test
+  public void testNormalQueryWithCorruptedChunkDataOrPageReader() throws Exception {
+    String tableName = "corrupt_table";
+    // 1. Create table and insert data via session — generates TsFiles in the data directory
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + CORRUPTED_DATABASE_NAME);
+      statement.execute(
+          "CREATE TABLE " + tableName + "(device_id STRING TAG, s1 INT64 FIELD, s2 INT64 FIELD)");
+      for (int i = 1; i <= 200; i++) {
+        statement.execute(
+            "INSERT INTO "
+                + tableName
+                + "(time, device_id, s1, s2) VALUES("
+                + i
+                + ", 'd"
+                + (i % 10)
+                + "', "
+                + i
+                + ", "
+                + (i * 10)
+                + ")");
+      }
+      statement.execute("FLUSH");
+    }
+
+    // 2. Find a generated TsFile in this database's data directory on any DataNode
+    List<File> databaseSequenceDirs = new ArrayList<>();
+    File tsFile = null;
+    for (DataNodeWrapper dataNodeWrapper : EnvFactory.getEnv().getDataNodeWrapperList()) {
+      File databaseSequenceDir =
+          new File(
+              dataNodeWrapper.getDataNodeDir(),
+              "data" + File.separator + "sequence" + File.separator + CORRUPTED_DATABASE_NAME);
+      databaseSequenceDirs.add(databaseSequenceDir);
+      tsFile = findTsFileRecursively(databaseSequenceDir);
+      if (tsFile != null) {
+        break;
+      }
+    }
+    if (tsFile == null) {
+      fail("Could not find TsFile in any DataNode data directory: " + databaseSequenceDirs);
+    }
+
+    // 3. Corrupt the data section of the TsFile
+    corruptDataSection(tsFile);
+
+    // 4. Query — should fail with a corruption message that does NOT include the file path
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + CORRUPTED_DATABASE_NAME);
+      statement.setFetchSize(1);
+      SQLException exception =
+          assertThrows(
+              SQLException.class,
+              () -> {
+                try (ResultSet resultSet =
+                    statement.executeQuery("SELECT * FROM " + tableName + " ORDER BY time")) {
+                  assertTrue(
+                      "Expected an initial row before the corrupted batch", resultSet.next());
+                  drainResultSet(resultSet);
+                }
+              });
       assertTrue(
-          e.getMessage(),
-          e.getMessage().contains("is not allowed because it may access IoTDB data directory"));
+          exception.getMessage(),
+          exception
+              .getMessage()
+              .contains(
+                  "Failed to read chunk data or load page reader. The TsFile may be corrupted,"
+                      + " please check the logs for the corrupted file path."));
     }
   }
 
@@ -626,19 +928,151 @@ public class IoTDBReadTsFileTableFunctionIT {
     tablet.addValue(row, column, time);
   }
 
+  /**
+   * Corrupts a block of bytes in the data section of a TsFile (between the header and the
+   * MetadataIndex tree) to exercise the combined chunk-data/page-reader loading stage. Uses {@link
+   * TsFileSequenceReader} to read {@code metaOffset} from TsFileMetadata so metadata is not
+   * corrupted.
+   *
+   * <p>TsFile layout: [Header] [Data chunks] [MetadataIndex Tree] [TsFileMetadata] [Magic][Size] ↑
+   * metaOffset
+   */
+  private static void corruptDataSection(File tsFile) throws IOException {
+    long metaOffset;
+    try (TsFileSequenceReader reader = new TsFileSequenceReader(tsFile.getAbsolutePath())) {
+      metaOffset = reader.readFileMetadata().getMetaOffset();
+    }
+
+    byte[] fileBytes = Files.readAllBytes(tsFile.toPath());
+    int magicLen = TSFileConfig.MAGIC_STRING.getBytes().length;
+    int dataStart = magicLen + Byte.BYTES;
+    int dataEnd = (int) metaOffset;
+    // Corrupt bytes in the middle of the data section to make chunk/page-reader loading fail.
+    int middle = dataStart + (dataEnd - dataStart) / 2;
+    int corruptLen = Math.min(512, dataEnd - middle);
+    for (int i = 0; i < corruptLen; i++) {
+      fileBytes[middle + i] ^= 0xFF;
+    }
+    Files.write(tsFile.toPath(), fileBytes);
+  }
+
+  private static File findTsFileRecursively(File dir) {
+    if (dir == null || !dir.exists()) {
+      return null;
+    }
+    File[] files = dir.listFiles();
+    if (files == null) {
+      return null;
+    }
+    for (File file : files) {
+      if (file.isDirectory()) {
+        File found = findTsFileRecursively(file);
+        if (found != null) {
+          return found;
+        }
+      } else if (file.getName().endsWith(".tsfile") && file.length() > 0) {
+        return file;
+      }
+    }
+    return null;
+  }
+
+  private static void generateTable(
+      TsFileWriter writer,
+      String tableName,
+      List<String> tagColumns,
+      List<String> fieldColumns,
+      TSDataType fieldType,
+      long startTime,
+      long endTime,
+      int deviceCount)
+      throws IOException, WriteProcessException {
+    List<String> columnNames = new ArrayList<>(tagColumns.size() + fieldColumns.size());
+    List<TSDataType> columnTypes = new ArrayList<>(tagColumns.size() + fieldColumns.size());
+    List<ColumnCategory> columnCategories =
+        new ArrayList<>(tagColumns.size() + fieldColumns.size());
+    for (String tagColumn : tagColumns) {
+      columnNames.add(tagColumn);
+      columnTypes.add(TSDataType.STRING);
+      columnCategories.add(ColumnCategory.TAG);
+    }
+    for (String fieldColumn : fieldColumns) {
+      columnNames.add(fieldColumn);
+      columnTypes.add(fieldType);
+      columnCategories.add(ColumnCategory.FIELD);
+    }
+
+    writer.registerTableSchema(
+        new TableSchema(tableName, columnNames, columnTypes, columnCategories));
+    Tablet tablet = new Tablet(tableName, columnNames, columnTypes, columnCategories);
+    for (int deviceIndex = 1; deviceIndex <= deviceCount; deviceIndex++) {
+      for (long time = startTime; time <= endTime; time++) {
+        int row = tablet.getRowSize();
+        tablet.addTimestamp(row, time);
+        for (int i = 0; i < tagColumns.size(); i++) {
+          tablet.addValue(row, i, tagColumns.get(i) + "_" + deviceIndex);
+        }
+        for (int i = 0; i < fieldColumns.size(); i++) {
+          tablet.addValue(row, tagColumns.size() + i, time);
+        }
+        if (tablet.getRowSize() == tablet.getMaxRowNumber()) {
+          writer.writeTable(tablet);
+          tablet.reset();
+        }
+      }
+    }
+    if (tablet.getRowSize() != 0) {
+      writer.writeTable(tablet);
+    }
+  }
+
   private static String toSqlPath(File file) {
     return file.getAbsolutePath().replace("\\", "\\\\").replace("'", "''");
   }
 
-  private static void clearTmpDir() {
-    if (tmpDir == null || !tmpDir.exists()) {
+  private static String readTableQuery(File file) {
+    return "SELECT time, tag1, tag2, s1, s2 FROM read_tsfile(PATHS => '"
+        + toSqlPath(file)
+        + "', TABLE_NAME => 'table1') ORDER BY tag1, tag2, time";
+  }
+
+  private static String readAllColumnsQuery(File file) {
+    return "SELECT * FROM read_tsfile(PATHS => '" + toSqlPath(file) + "')";
+  }
+
+  private static void setReadTsFileAllowedDirs(Statement statement, String dirs)
+      throws SQLException {
+    statement.execute("set configuration \"read_tsfile_allowed_dirs\"='" + dirs + "'");
+  }
+
+  private static SQLException setReadTsFileAllowedDirsAs(String user, String password, String dirs)
+      throws SQLException {
+    try (Connection connection =
+            EnvFactory.getEnv().getConnection(user, password, BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      try {
+        setReadTsFileAllowedDirs(statement, dirs);
+        return null;
+      } catch (SQLException e) {
+        return e;
+      }
+    }
+  }
+
+  private static void deleteTmpDir(File directory) {
+    if (directory == null || !directory.exists()) {
       return;
     }
-    File[] files = tmpDir.listFiles();
+    File[] files = directory.listFiles();
     if (files != null) {
       for (File file : files) {
         deleteRecursively(file);
       }
+    }
+    try {
+      Files.delete(directory.toPath());
+    } catch (IOException ignored) {
+      // ignore
     }
   }
 
@@ -653,18 +1087,6 @@ public class IoTDBReadTsFileTableFunctionIT {
     }
     try {
       Files.delete(file.toPath());
-    } catch (IOException ignored) {
-      // ignore
-    }
-  }
-
-  private static void deleteTmpDir() {
-    clearTmpDir();
-    if (tmpDir == null || !tmpDir.exists()) {
-      return;
-    }
-    try {
-      Files.delete(tmpDir.toPath());
     } catch (IOException ignored) {
       // ignore
     }

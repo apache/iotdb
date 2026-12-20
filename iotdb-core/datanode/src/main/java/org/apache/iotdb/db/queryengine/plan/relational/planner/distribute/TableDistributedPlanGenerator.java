@@ -69,6 +69,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFu
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRankingNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValueFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ValuesNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
@@ -133,10 +134,10 @@ import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTreeViewSchemaUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableListMultimap;
-import com.google.common.collect.ImmutableSet;
-import com.google.common.collect.ListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableListMultimap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableSet;
+import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.type.LongType;
@@ -165,10 +166,10 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
-import static com.google.common.collect.ImmutableList.toImmutableList;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.COUNT;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.DELTA;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.INCREASE;
+import static org.apache.iotdb.calc.utils.constant.SqlConstant.INTEGRAL;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.IRATE;
 import static org.apache.iotdb.calc.utils.constant.SqlConstant.RATE;
 import static org.apache.iotdb.commons.partition.DataPartition.NOT_ASSIGNED;
@@ -179,6 +180,7 @@ import static org.apache.iotdb.commons.queryengine.plan.relational.planner.node.
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.PushPredicateIntoTableScan.containsDiffFunction;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.TransformSortToStreamSort.isOrderByAllIdsAndTime;
 import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations.Util.split;
+import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
 import static org.apache.tsfile.utils.Preconditions.checkArgument;
 
 /** This class is used to generate distributed plan for table model. */
@@ -517,6 +519,32 @@ public class TableDistributedPlanGenerator
   @Override
   public List<PlanNode> visitOffset(OffsetNode node, PlanContext context) {
     return dealWithPlainSingleChildNode(node, context);
+  }
+
+  @Override
+  public List<PlanNode> visitUnpivot(UnpivotNode node, PlanContext context) {
+    List<PlanNode> childrenNodes = node.getChild().accept(this, context);
+    if (childrenNodes.size() == 1) {
+      node.setChild(childrenNodes.get(0));
+      return Collections.singletonList(node);
+    }
+
+    // Unpivot expands rows locally, so keep one copy per input fragment and let the parent collect
+    // the per-region results. Adding several children to the original single-child node would keep
+    // only the last child and silently drop the other regions.
+    List<PlanNode> resultNodeList = new ArrayList<>(childrenNodes.size());
+    for (PlanNode child : childrenNodes) {
+      resultNodeList.add(
+          new UnpivotNode(
+              queryId.genPlanNodeId(),
+              child,
+              node.getRetained(),
+              node.getSources(),
+              node.getNames(),
+              node.getOutputSymbols(),
+              node.isIncludeNulls()));
+    }
+    return resultNodeList;
   }
 
   @Override
@@ -2440,6 +2468,9 @@ public class TableDistributedPlanGenerator
         || DELTA.equalsIgnoreCase(functionName)) {
       return 1;
     }
+    if (INTEGRAL.equalsIgnoreCase(functionName)) {
+      return 2;
+    }
     return -1;
   }
 
@@ -3396,17 +3427,24 @@ public class TableDistributedPlanGenerator
     return result;
   }
 
-  private boolean canSplitTableFunctionProcessor(TableFunctionProcessorNode node) {
+  static boolean canSplitTableFunctionProcessor(TableFunctionProcessorNode node) {
     if (node.isRowSemantic()) {
       return true;
     }
     if (!isPartitionedGroup(node.getChild())) {
       return false;
     }
-    return !TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(node.getName());
+    // A partitioned GroupNode only guarantees that its children are partitioned, not that one
+    // logical partition lives in one child. SAMPLE has to draw N rows for the whole partition and
+    // DERIVATIVE needs the adjacent pairs crossing fragment boundaries, so neither may run once
+    // per child.
+    String functionName = node.getName();
+    return !TableBuiltinTableFunction.FFT.getFunctionName().equalsIgnoreCase(functionName)
+        && !TableBuiltinTableFunction.SAMPLE.getFunctionName().equalsIgnoreCase(functionName)
+        && !TableBuiltinTableFunction.DERIVATIVE.getFunctionName().equalsIgnoreCase(functionName);
   }
 
-  private boolean isPartitionedGroup(PlanNode node) {
+  private static boolean isPartitionedGroup(PlanNode node) {
     return node instanceof GroupNode && ((GroupNode) node).getPartitionKeyCount() > 0;
   }
 

@@ -20,6 +20,9 @@
 package org.apache.iotdb.confignode.conf;
 
 import org.apache.iotdb.commons.exception.ConfigurationException;
+import org.apache.iotdb.confignode.manager.load.balancer.RegionBalancer.RegionGroupAllocatePolicy;
+import org.apache.iotdb.confignode.manager.load.balancer.router.leader.AbstractLeaderBalancer;
+import org.apache.iotdb.confignode.manager.load.balancer.router.priority.IPriorityBalancer;
 import org.apache.iotdb.consensus.ConsensusFactory;
 
 import org.junit.After;
@@ -40,6 +43,42 @@ public class ConfigNodeStartupCheckTest {
   @After
   public void tearDown() {
     conf.setDataRegionConsensusProtocolClass(originalDataRegionConsensusProtocolClass);
+  }
+
+  @Test
+  public void testFixedOrderPolicies() throws ConfigurationException {
+    ConfigNodeConfig policies = new ConfigNodeConfig();
+    policies.setRoutePriorityPolicy(IPriorityBalancer.GREEDY_POLICY);
+    ConfigNodeStartupCheck.checkFixedOrderPolicies(policies);
+
+    policies.setRoutePriorityPolicy(IPriorityBalancer.LEADER_POLICY);
+    policies.setDataRegionConsensusProtocolClass(ConsensusFactory.IOT_CONSENSUS);
+    policies.setRegionAllocateStrategy(RegionGroupAllocatePolicy.DB_FIXED_ORDER);
+    Assert.assertThrows(
+        ConfigurationException.class,
+        () -> ConfigNodeStartupCheck.checkFixedOrderPolicies(policies));
+
+    policies.setRegionAllocateStrategy(RegionGroupAllocatePolicy.PGP);
+    policies.setLeaderDistributionPolicy(AbstractLeaderBalancer.DB_FIXED_ORDER_POLICY);
+    Assert.assertThrows(
+        ConfigurationException.class,
+        () -> ConfigNodeStartupCheck.checkFixedOrderPolicies(policies));
+
+    policies.setRegionAllocateStrategy(RegionGroupAllocatePolicy.DB_FIXED_ORDER);
+    for (String protocol :
+        new String[] {
+          ConsensusFactory.IOT_CONSENSUS,
+          ConsensusFactory.LEGACY_IOT_CONSENSUS_V2,
+          ConsensusFactory.SIMPLE_CONSENSUS,
+          ConsensusFactory.RATIS_CONSENSUS
+        }) {
+      policies.setDataRegionConsensusProtocolClass(protocol);
+      ConfigNodeStartupCheck.checkFixedOrderPolicies(policies);
+    }
+    policies.setRoutePriorityPolicy(IPriorityBalancer.GREEDY_POLICY);
+    Assert.assertThrows(
+        ConfigurationException.class,
+        () -> ConfigNodeStartupCheck.checkFixedOrderPolicies(policies));
   }
 
   @Test

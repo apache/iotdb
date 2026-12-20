@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.db.exception.MergeException;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InsertionCrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionLogger;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.SimpleCompactionLogger;
@@ -129,7 +130,8 @@ public class InsertionCrossSpaceCompactionRecoverTest extends AbstractCompaction
     Assert.assertEquals(unseqResource1, taskResource.firstUnSeqFileInParitition);
 
     InsertionCrossSpaceCompactionTask task =
-        new InsertionCrossSpaceCompactionTask(new Phaser(), 0, tsFileManager, taskResource, 0);
+        new InsertionCrossSpaceCompactionTask(
+            new Phaser(), 0, tsFileManager, taskResource, CompactionTaskSerialID.ZERO);
     TsFileResource targetFile = new TsFileResource(task.generateTargetFile());
     File logFile =
         new File(
@@ -217,7 +219,8 @@ public class InsertionCrossSpaceCompactionRecoverTest extends AbstractCompaction
     Assert.assertEquals(unseqResource1, taskResource.firstUnSeqFileInParitition);
 
     InsertionCrossSpaceCompactionTask task =
-        new InsertionCrossSpaceCompactionTask(new Phaser(), 0, tsFileManager, taskResource, 0);
+        new InsertionCrossSpaceCompactionTask(
+            new Phaser(), 0, tsFileManager, taskResource, CompactionTaskSerialID.ZERO);
     TsFileResource targetFile = new TsFileResource(task.generateTargetFile());
     File logFile =
         new File(
@@ -309,7 +312,8 @@ public class InsertionCrossSpaceCompactionRecoverTest extends AbstractCompaction
     Assert.assertEquals(unseqResource1, taskResource.firstUnSeqFileInParitition);
 
     InsertionCrossSpaceCompactionTask task =
-        new InsertionCrossSpaceCompactionTask(new Phaser(), 0, tsFileManager, taskResource, 0);
+        new InsertionCrossSpaceCompactionTask(
+            new Phaser(), 0, tsFileManager, taskResource, CompactionTaskSerialID.ZERO);
     TsFileResource targetFile = new TsFileResource(task.generateTargetFile());
     File logFile =
         new File(
@@ -403,7 +407,8 @@ public class InsertionCrossSpaceCompactionRecoverTest extends AbstractCompaction
     Assert.assertEquals(unseqResource1, taskResource.firstUnSeqFileInParitition);
 
     InsertionCrossSpaceCompactionTask task =
-        new InsertionCrossSpaceCompactionTask(new Phaser(), 0, tsFileManager, taskResource, 0);
+        new InsertionCrossSpaceCompactionTask(
+            new Phaser(), 0, tsFileManager, taskResource, CompactionTaskSerialID.ZERO);
     TsFileResource targetFile = new TsFileResource(task.generateTargetFile());
     File logFile =
         new File(

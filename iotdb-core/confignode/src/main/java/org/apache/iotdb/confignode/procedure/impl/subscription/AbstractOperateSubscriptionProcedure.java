@@ -24,12 +24,12 @@ import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionCoordinator;
+import org.apache.iotdb.confignode.manager.subscription.SubscriptionManager;
 import org.apache.iotdb.confignode.persistence.subscription.SubscriptionInfo;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
 import org.apache.iotdb.confignode.procedure.impl.node.AbstractNodeProcedure;
-import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.runtime.ConsumerGroupMetaSyncProcedure;
-import org.apache.iotdb.confignode.procedure.impl.subscription.topic.runtime.TopicMetaSyncProcedure;
 import org.apache.iotdb.confignode.procedure.state.ProcedureLockState;
 import org.apache.iotdb.confignode.procedure.state.subscription.OperateSubscriptionState;
 import org.apache.iotdb.mpp.rpc.thrift.TPushConsumerGroupMetaResp;
@@ -44,10 +44,13 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import java.util.function.Predicate;
 
 public abstract class AbstractOperateSubscriptionProcedure
     extends AbstractNodeProcedure<OperateSubscriptionState> {
@@ -158,16 +161,6 @@ public abstract class AbstractOperateSubscriptionProcedure
       LOGGER.info(
           ProcedureMessages.PROCEDUREID_RELEASE_LOCK_SUBSCRIPTION_LOCK_WILL_BE_RELEASED,
           getProcId());
-      if (this instanceof TopicMetaSyncProcedure
-          || this instanceof ConsumerGroupMetaSyncProcedure) {
-        LOGGER.info(
-            ProcedureMessages.SUBSCRIPTION_META_SYNC_PROCEDURE_FINISHED_UPDATING_LAST_SYNC_VERSION);
-        configNodeProcedureEnv
-            .getConfigManager()
-            .getSubscriptionManager()
-            .getSubscriptionCoordinator()
-            .updateLastSyncedVersion();
-      }
       configNodeProcedureEnv
           .getConfigManager()
           .getSubscriptionManager()
@@ -345,6 +338,42 @@ public abstract class AbstractOperateSubscriptionProcedure
         && DataNodeTransportFailureUtils.isTransportFailure(status)
         && !hasExceptionMessages
         && env.getConfigManager().getLoadManager().getNodeStatus(dataNodeId).isOffline();
+  }
+
+  protected static SubscriptionCoordinator getSubscriptionCoordinatorOrNull(
+      final ConfigNodeProcedureEnv env) {
+    if (env == null || env.getConfigManager() == null) {
+      return null;
+    }
+    final SubscriptionManager subscriptionManager = env.getConfigManager().getSubscriptionManager();
+    return subscriptionManager == null ? null : subscriptionManager.getSubscriptionCoordinator();
+  }
+
+  protected static <T> Map<Integer, T> filterOfflineDataNodeTransportFailures(
+      final ConfigNodeProcedureEnv env,
+      final Map<Integer, T> responseMap,
+      final int metadataPushErrorCode,
+      final Function<T, TSStatus> statusExtractor,
+      final Predicate<T> hasExceptionMessages) {
+    final SubscriptionCoordinator coordinator = getSubscriptionCoordinatorOrNull(env);
+    final Map<Integer, T> filteredResponseMap = new HashMap<>(responseMap);
+    filteredResponseMap
+        .entrySet()
+        .removeIf(
+            entry -> {
+              final boolean filtered =
+                  isOfflineDataNodeTransportFailure(
+                      env,
+                      entry.getKey(),
+                      statusExtractor.apply(entry.getValue()),
+                      metadataPushErrorCode,
+                      hasExceptionMessages.test(entry.getValue()));
+              if (filtered && coordinator != null) {
+                coordinator.recordMissedMetadataPush(entry.getKey());
+              }
+              return filtered;
+            });
+    return filteredResponseMap;
   }
 
   /**

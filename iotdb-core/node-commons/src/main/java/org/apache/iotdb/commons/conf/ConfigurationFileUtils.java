@@ -330,9 +330,28 @@ public class ConfigurationFileUtils {
     return ignoredConfigItems;
   }
 
+  public static final List<String> PIVOT_LIMIT_KEYS =
+      List.of("pivot_limit", "pivot_input_max_rows", "pivot_input_buffer_size_in_bytes");
+
+  public static long parsePivotLimit(String key, String value) {
+    return "pivot_input_buffer_size_in_bytes".equals(key)
+        ? Long.parseLong(value.trim())
+        : Integer.parseInt(value.trim());
+  }
+
   public static void updateConfiguration(
       File file, Properties newConfigItems, LoadHotModifiedPropsFunc loadHotModifiedPropertiesFunc)
       throws IOException, InterruptedException {
+    // Both ConfigNode and local DataNode updates must preserve the last positive value on disk.
+    for (String key : PIVOT_LIMIT_KEYS) {
+      String value = newConfigItems.getProperty(key);
+      if (value != null && parsePivotLimit(key, value) <= 0) {
+        newConfigItems.remove(key);
+      }
+    }
+    if (newConfigItems.isEmpty()) {
+      return;
+    }
     File lockFile = new File(file.getPath() + lockFileSuffix);
     acquireTargetFileLock(lockFile);
     try {

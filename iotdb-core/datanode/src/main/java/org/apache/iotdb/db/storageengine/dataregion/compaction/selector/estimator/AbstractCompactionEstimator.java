@@ -80,9 +80,9 @@ public abstract class AbstractCompactionEstimator {
         compactionMemorySize * maxRatioToAllocateFileInfoCache > fixedMemoryCost;
     if (globalFileInfoCacheEnabled) {
       globalRoughInfoCacheForCompaction =
-          Collections.synchronizedMap(new LRUMap<>(globalCompactionFileInfoCacheSize));
-      globalFileInfoCacheForFailedCompaction =
           Collections.synchronizedMap(new LRUMap<>(globalCompactionRoughFileInfoCacheSize));
+      globalFileInfoCacheForFailedCompaction =
+          Collections.synchronizedMap(new LRUMap<>(globalCompactionFileInfoCacheSize));
     } else {
       globalRoughInfoCacheForCompaction = Collections.emptyMap();
       globalFileInfoCacheForFailedCompaction = Collections.emptyMap();
@@ -270,9 +270,9 @@ public abstract class AbstractCompactionEstimator {
       int globalCompactionFileInfoCacheSize, int globalCompactionRoughFileInfoCacheSize) {
     globalFileInfoCacheEnabled = true;
     globalRoughInfoCacheForCompaction =
-        Collections.synchronizedMap(new LRUMap<>(globalCompactionFileInfoCacheSize));
-    globalFileInfoCacheForFailedCompaction =
         Collections.synchronizedMap(new LRUMap<>(globalCompactionRoughFileInfoCacheSize));
+    globalFileInfoCacheForFailedCompaction =
+        Collections.synchronizedMap(new LRUMap<>(globalCompactionFileInfoCacheSize));
   }
 
   @TestOnly

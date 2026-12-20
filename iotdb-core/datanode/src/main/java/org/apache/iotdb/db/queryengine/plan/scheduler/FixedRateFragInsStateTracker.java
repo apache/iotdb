@@ -24,7 +24,6 @@ import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.concurrent.threadpool.ScheduledExecutorUtil;
-import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.execution.QueryStateMachine;
@@ -32,7 +31,6 @@ import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceInfo;
 import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceState;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.FragmentInstance;
 import org.apache.iotdb.db.utils.SetThreadName;
-import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.thrift.TException;
 import org.slf4j.Logger;
@@ -173,35 +171,7 @@ public class FixedRateFragInsStateTracker extends AbstractFragInsStateTracker {
   }
 
   private void updateQueryState(FragmentInstanceId instanceId, FragmentInstanceInfo instanceInfo) {
-    // no such instance may be caused by DN restarting
-    if (instanceInfo.getState() == NO_SUCH_INSTANCE) {
-      stateMachine.transitionToFailed(
-          new IoTDBException(
-              String.format(
-                  DataNodeQueryMessages
-                      .QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_MAY_BE_CAUSED_BY_DN_RESTARTING_45D7D52A,
-                  instanceId,
-                  instanceInfo.getMessage()),
-              TSStatusCode.CANNOT_FETCH_FI_STATE.getStatusCode(),
-              true));
-    } else if (instanceInfo.getState().isFailed()) {
-      if (instanceInfo.getErrorCode().isPresent()) {
-        stateMachine.transitionToFailed(
-            new IoTDBException(
-                instanceInfo.getErrorCode().get().getMessage(),
-                instanceInfo.getErrorCode().get().getCode()));
-      } else if (instanceInfo.getFailureInfoList() == null
-          || instanceInfo.getFailureInfoList().isEmpty()) {
-        stateMachine.transitionToFailed(
-            new RuntimeException(
-                String.format(
-                    DataNodeQueryMessages.QUERY_EXCEPTION_FRAGMENTINSTANCE_S_IS_FAILED_S_566B0005,
-                    instanceId,
-                    instanceInfo.getMessage())));
-      } else {
-        stateMachine.transitionToFailed(instanceInfo.getFailureInfoList().get(0).toException());
-      }
-    } else {
+    if (!transitionToFailedIfNeeded(instanceId, instanceInfo)) {
       boolean queryFinished = false;
       List<InstanceStateMetrics> rootInstanceStateMetricsList =
           instanceStateMap.values().stream()

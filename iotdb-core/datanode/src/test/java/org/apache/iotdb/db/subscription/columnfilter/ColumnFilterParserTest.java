@@ -97,16 +97,14 @@ public class ColumnFilterParserTest {
     final LogicalExpression logical = (LogicalExpression) parsed;
     Assert.assertEquals(LogicalExpression.Operator.OR, logical.getOperator());
     Assert.assertEquals(termCount, logical.getTerms().size());
-    Assert.assertEquals(
-        "s0",
-        ((StringLiteral) ((ComparisonExpression) logical.getTerms().get(0)).getRight()).getValue());
-    Assert.assertEquals(
-        "s" + (termCount - 1),
-        ((StringLiteral) ((ComparisonExpression) logical.getTerms().get(termCount - 1)).getRight())
-            .getValue());
+    for (int i = 0; i < termCount; i++) {
+      final ComparisonExpression term = (ComparisonExpression) logical.getTerms().get(i);
+      Assert.assertEquals("s" + i, ((StringLiteral) term.getRight()).getValue());
+    }
     Assert.assertTrue(
         ColumnFilterEvaluator.evaluate(
-            parsed, new ColumnMetadata("db1", "weather", "s499", "DOUBLE", "FIELD")));
+            parsed,
+            new ColumnMetadata("db1", "weather", "s" + (termCount - 1), "DOUBLE", "FIELD")));
     Assert.assertFalse(ColumnFilterEvaluator.evaluate(parsed, TEMPERATURE));
   }
 

@@ -32,8 +32,8 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowDB;
 import org.apache.iotdb.db.schemaengine.table.InformationSchemaUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.SettableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.SettableFuture;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
@@ -100,11 +100,11 @@ public class ShowDBTask implements IConfigTask {
         InformationSchemaUtils.buildDatabaseTsBlock(builder, false, true);
         continue;
       }
-      final TDatabaseInfo storageGroupInfo = entry.getValue();
+      final TDatabaseInfo databaseInfo = entry.getValue();
       builder.getTimeColumnBuilder().writeLong(0L);
       builder.getColumnBuilder(0).writeBinary(new Binary(dbName, TSFileConfig.STRING_CHARSET));
 
-      if (Long.MAX_VALUE == storageGroupInfo.getTTL()) {
+      if (Long.MAX_VALUE == databaseInfo.getTTL()) {
         builder
             .getColumnBuilder(1)
             .writeBinary(new Binary(IoTDBConstant.TTL_INFINITE, TSFileConfig.STRING_CHARSET));
@@ -112,11 +112,11 @@ public class ShowDBTask implements IConfigTask {
         builder
             .getColumnBuilder(1)
             .writeBinary(
-                new Binary(String.valueOf(storageGroupInfo.getTTL()), TSFileConfig.STRING_CHARSET));
+                new Binary(String.valueOf(databaseInfo.getTTL()), TSFileConfig.STRING_CHARSET));
       }
-      builder.getColumnBuilder(2).writeInt(storageGroupInfo.getSchemaReplicationFactor());
-      builder.getColumnBuilder(3).writeInt(storageGroupInfo.getDataReplicationFactor());
-      builder.getColumnBuilder(4).writeLong(storageGroupInfo.getTimePartitionInterval());
+      builder.getColumnBuilder(2).writeInt(databaseInfo.getSchemaReplicationFactor());
+      builder.getColumnBuilder(3).writeInt(databaseInfo.getDataReplicationFactor());
+      builder.getColumnBuilder(4).writeLong(databaseInfo.getTimePartitionInterval());
       builder.declarePosition();
     }
 
@@ -148,11 +148,11 @@ public class ShowDBTask implements IConfigTask {
         InformationSchemaUtils.buildDatabaseTsBlock(builder, true, true);
         continue;
       }
-      final TDatabaseInfo storageGroupInfo = entry.getValue();
+      final TDatabaseInfo databaseInfo = entry.getValue();
       builder.getTimeColumnBuilder().writeLong(0L);
       builder.getColumnBuilder(0).writeBinary(new Binary(dbName, TSFileConfig.STRING_CHARSET));
 
-      if (Long.MAX_VALUE == storageGroupInfo.getTTL()) {
+      if (Long.MAX_VALUE == databaseInfo.getTTL()) {
         builder
             .getColumnBuilder(1)
             .writeBinary(new Binary(IoTDBConstant.TTL_INFINITE, TSFileConfig.STRING_CHARSET));
@@ -160,16 +160,16 @@ public class ShowDBTask implements IConfigTask {
         builder
             .getColumnBuilder(1)
             .writeBinary(
-                new Binary(String.valueOf(storageGroupInfo.getTTL()), TSFileConfig.STRING_CHARSET));
+                new Binary(String.valueOf(databaseInfo.getTTL()), TSFileConfig.STRING_CHARSET));
       }
-      builder.getColumnBuilder(2).writeInt(storageGroupInfo.getSchemaReplicationFactor());
-      builder.getColumnBuilder(3).writeInt(storageGroupInfo.getDataReplicationFactor());
-      builder.getColumnBuilder(4).writeLong(storageGroupInfo.getTimePartitionInterval());
-      builder.getColumnBuilder(5).writeInt(storageGroupInfo.getSchemaRegionNum());
-      builder.getColumnBuilder(6).writeInt(storageGroupInfo.getMaxSchemaRegionNum());
-      builder.getColumnBuilder(7).writeInt(storageGroupInfo.getDataRegionNum());
-      builder.getColumnBuilder(8).writeInt(storageGroupInfo.getMaxDataRegionNum());
-      builder.getColumnBuilder(9).writeBoolean(storageGroupInfo.isNeedLastCache());
+      builder.getColumnBuilder(2).writeInt(databaseInfo.getSchemaReplicationFactor());
+      builder.getColumnBuilder(3).writeInt(databaseInfo.getDataReplicationFactor());
+      builder.getColumnBuilder(4).writeLong(databaseInfo.getTimePartitionInterval());
+      builder.getColumnBuilder(5).writeInt(databaseInfo.getSchemaRegionNum());
+      builder.getColumnBuilder(6).writeInt(databaseInfo.getMaxSchemaRegionNum());
+      builder.getColumnBuilder(7).writeInt(databaseInfo.getDataRegionNum());
+      builder.getColumnBuilder(8).writeInt(databaseInfo.getMaxDataRegionNum());
+      builder.getColumnBuilder(9).writeBoolean(databaseInfo.isNeedLastCache());
       builder.declarePosition();
     }
 

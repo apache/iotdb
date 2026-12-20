@@ -121,14 +121,13 @@ public final class LoadTsFileSnapshot {
       }
 
       LOGGER.info(
-          String.format(
-              StorageEngineMessages.LOG_LOAD_CONSENSUS_SNAPSHOT_TAKEN_194E4132,
-              taskDirs.size(),
-              countFiles(loadSnapshotDir),
-              dataRegion.getDatabaseName()
-                  + IoTDBConstant.FILE_NAME_SEPARATOR
-                  + dataRegion.getDataRegionIdString(),
-              snapshotDir.getAbsolutePath()));
+          StorageEngineMessages.LOG_LOAD_CONSENSUS_SNAPSHOT_TAKEN_194E4132,
+          taskDirs.size(),
+          countFiles(loadSnapshotDir),
+          dataRegion.getDatabaseName()
+              + IoTDBConstant.FILE_NAME_SEPARATOR
+              + dataRegion.getDataRegionIdString(),
+          snapshotDir.getAbsolutePath());
       return true;
     } catch (final IOException e) {
       LOGGER.warn(StorageEngineMessages.CATCH_IO_EXCEPTION_CREATING_SNAPSHOT, e);
@@ -314,11 +313,10 @@ public final class LoadTsFileSnapshot {
 
     if (taskCount > 0) {
       LOGGER.info(
-          String.format(
-              StorageEngineMessages.LOG_LOAD_CONSENSUS_SNAPSHOT_RESTORED_DA59CF0F,
-              taskCount,
-              fileCount,
-              snapshotDir.getAbsolutePath()));
+          StorageEngineMessages.LOG_LOAD_CONSENSUS_SNAPSHOT_RESTORED_DA59CF0F,
+          taskCount,
+          fileCount,
+          snapshotDir.getAbsolutePath());
     }
   }
 

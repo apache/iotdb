@@ -24,7 +24,7 @@ import org.apache.iotdb.calc.execution.operator.process.ProcessOperator;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.db.queryengine.execution.operator.OperatorContext;
 
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
@@ -36,9 +36,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.TreeMap;
 
-import static com.google.common.util.concurrent.Futures.successfulAsList;
 import static org.apache.iotdb.db.queryengine.execution.operator.process.last.LastQueryUtil.appendLastValue;
 import static org.apache.iotdb.db.queryengine.execution.operator.process.last.LastQueryUtil.getTimeSeries;
+import static org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures.successfulAsList;
 
 // merge all last query result from different data regions, it will select max time for the same
 // time-series
@@ -111,15 +111,11 @@ public class LastQueryMergeOperator implements ProcessOperator {
 
   @Override
   public TsBlock next() throws Exception {
-
     // end time series for returned TsBlock this time, it's the min/max end time series among all
-    // the children
-    // TsBlocks order by asc/desc
+    // the children TsBlocks order by asc/desc
     Binary currentEndTimeSeries = null;
-    boolean init = false;
     // get TsBlock for each input, put their time series into TimeSeriesSelector and then use the
-    // min/max TimeSeries
-    // among all the input TsBlock as the current output TsBlock's endTimeSeries.
+    // min/max TimeSeries among all the input TsBlock as the current output TsBlock's endTimeSeries.
     for (int i = 0; i < inputOperatorsCount; i++) {
       Operator currentChild = children.get(i);
       if (needCallNext(i, currentChild) && prepareNext(i, currentChild)) {
@@ -127,17 +123,7 @@ public class LastQueryMergeOperator implements ProcessOperator {
       }
       // update the currentEndTimeSeries if the TsBlock is not empty
       if (!empty(i)) {
-        Binary endTimeSeries =
-            getTimeSeries(inputTsBlocks[i], inputTsBlocks[i].getPositionCount() - 1);
-        if (init) {
-          currentEndTimeSeries =
-              comparator.compare(currentEndTimeSeries, endTimeSeries) < 0
-                  ? currentEndTimeSeries
-                  : endTimeSeries;
-        } else {
-          currentEndTimeSeries = endTimeSeries;
-          init = true;
-        }
+        currentEndTimeSeries = updateEndTimeSeries(currentEndTimeSeries, i);
       }
     }
 
@@ -149,11 +135,28 @@ public class LastQueryMergeOperator implements ProcessOperator {
 
     calcCurrentBatch(currentEndTimeSeries);
 
-    clearTsBlockCache(currentEndTimeSeries);
+    // the result is bounded by max_tsblock_size_in_bytes, so there may be remaining time series
+    // which are not larger than currentEndTimeSeries, we can only clear the cached TsBlocks after
+    // all of them are output, otherwise they will be output in the next call
+    if (timeSeriesSelector.isEmpty()
+        || comparator.compare(timeSeriesSelector.firstKey(), currentEndTimeSeries) > 0) {
+      clearTsBlockCache(currentEndTimeSeries);
+    }
 
     TsBlock res = tsBlockBuilder.build();
     tsBlockBuilder.reset();
     return res;
+  }
+
+  private Binary updateEndTimeSeries(Binary currentEndTimeSeries, int index) {
+    Binary endTimeSeries =
+        getTimeSeries(inputTsBlocks[index], inputTsBlocks[index].getPositionCount() - 1);
+    if (currentEndTimeSeries == null) {
+      return endTimeSeries;
+    }
+    return comparator.compare(currentEndTimeSeries, endTimeSeries) < 0
+        ? currentEndTimeSeries
+        : endTimeSeries;
   }
 
   private boolean needCallNext(int i, Operator currentChild) {
@@ -208,7 +211,8 @@ public class LastQueryMergeOperator implements ProcessOperator {
 
   private void calcCurrentBatch(Binary currentEndTimeSeries) {
     while (!timeSeriesSelector.isEmpty()
-        && (comparator.compare(timeSeriesSelector.firstKey(), currentEndTimeSeries) <= 0)) {
+        && (comparator.compare(timeSeriesSelector.firstKey(), currentEndTimeSeries) <= 0)
+        && !tsBlockBuilder.isFull()) {
       Location location = timeSeriesSelector.pollFirstEntry().getValue();
       appendLastValue(tsBlockBuilder, inputTsBlocks[location.tsBlockIndex], location.rowIndex);
     }

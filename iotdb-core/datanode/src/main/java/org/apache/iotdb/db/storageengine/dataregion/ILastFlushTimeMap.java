@@ -47,6 +47,8 @@ public interface ILastFlushTimeMap {
   // region read
   long getFlushedTime(long timePartitionId, IDeviceID deviceId);
 
+  boolean isPartitionLastFlushTime(long timePartitionId);
+
   // endregion
 
   // region clear
@@ -54,7 +56,13 @@ public interface ILastFlushTimeMap {
 
   // endregion
 
-  void degradeLastFlushTime(long partitionId);
+  /**
+   * Degrade the partition's flush time from device-level to partition-level.
+   *
+   * @return {@code true} if a device-level flush time map was actually degraded to partition-level,
+   *     {@code false} if the partition was absent or already partition-level.
+   */
+  boolean degradeLastFlushTime(long partitionId);
 
   long getMemSize(long partitionId);
 }

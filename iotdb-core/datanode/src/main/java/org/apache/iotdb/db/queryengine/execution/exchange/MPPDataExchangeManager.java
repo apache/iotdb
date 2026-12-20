@@ -22,6 +22,7 @@ package org.apache.iotdb.db.queryengine.execution.exchange;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.IClientManager;
+import org.apache.iotdb.commons.client.sync.MPPDataExchangeClientManager;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeMPPDataExchangeServiceClient;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
@@ -80,7 +81,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static org.apache.iotdb.db.queryengine.common.DataNodeEndPoints.isSameNode;
 import static org.apache.iotdb.db.queryengine.common.FragmentInstanceId.createFullId;
 import static org.apache.iotdb.db.queryengine.metric.DataExchangeCostMetricSet.GET_DATA_BLOCK_TASK_SERVER;
@@ -89,6 +89,7 @@ import static org.apache.iotdb.db.queryengine.metric.DataExchangeCostMetricSet.S
 import static org.apache.iotdb.db.queryengine.metric.DataExchangeCountMetricSet.GET_DATA_BLOCK_NUM_SERVER;
 import static org.apache.iotdb.db.queryengine.metric.DataExchangeCountMetricSet.ON_ACKNOWLEDGE_DATA_BLOCK_NUM_SERVER;
 import static org.apache.iotdb.db.queryengine.metric.DataExchangeCountMetricSet.SEND_NEW_DATA_BLOCK_NUM_SERVER;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
 public class MPPDataExchangeManager implements IMPPDataExchangeManager {
 
@@ -420,6 +421,10 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
   public interface SinkListener {
     void onFinish(ISink sink);
 
+    /**
+     * Remote channels may publish the end under their monitor before an outstanding ACK. This
+     * callback must be non-blocking and must not acquire the owning shuffle handle's lock.
+     */
     void onEndOfBlocks(ISink sink);
 
     Optional<Throwable> onAborted(ISink sink);
@@ -622,17 +627,7 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
 
     private void decrementCnt() {
       if (hasDecremented.compareAndSet(false, true) && (cnt.decrementAndGet() == 0)) {
-        releaseShuffleSinkHandle();
-      }
-    }
-
-    private void releaseShuffleSinkHandle() {
-      ISinkHandle sinkHandle = shuffleSinkHandles.remove(shuffleSinkHandleId);
-      if (sinkHandle != null && !hasChannelFailedOrAborted.get()) {
-        if (LOGGER.isDebugEnabled()) {
-          LOGGER.debug(DataNodeQueryMessages.CLOSE_SHUFFLE_SINK_HANDLE, shuffleSinkHandleId);
-        }
-        sinkHandle.close();
+        releaseShuffleSinkHandle(shuffleSinkHandleId, hasChannelFailedOrAborted);
       }
     }
   }
@@ -692,8 +687,7 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
   private final LocalMemoryManager localMemoryManager;
   private final Supplier<TsBlockSerde> tsBlockSerdeFactory;
   private final ExecutorService executorService;
-  private final IClientManager<TEndPoint, SyncDataNodeMPPDataExchangeServiceClient>
-      mppDataExchangeServiceClientManager;
+  private final MPPDataExchangeClientManager mppDataExchangeServiceClientManager;
   private final Map<TFragmentInstanceId, Map<String, ISourceHandle>> sourceHandles;
 
   /** Each FI has only one ShuffleSinkHandle. */
@@ -705,8 +699,7 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
       LocalMemoryManager localMemoryManager,
       Supplier<TsBlockSerde> tsBlockSerdeFactory,
       ExecutorService executorService,
-      IClientManager<TEndPoint, SyncDataNodeMPPDataExchangeServiceClient>
-          mppDataExchangeServiceClientManager) {
+      MPPDataExchangeClientManager mppDataExchangeServiceClientManager) {
     this.localMemoryManager =
         Validate.notNull(
             localMemoryManager,
@@ -800,6 +793,7 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
               instanceContext.isHighestPriority());
     }
 
+    onBeforeAttachLocalSinkChannel(localFragmentInstanceId, queue);
     return new LocalSinkChannel(
         localFragmentInstanceId,
         queue,
@@ -809,6 +803,13 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
             instanceContext::failed,
             cnt,
             hasChannelFailedOrAborted));
+  }
+
+  @TestOnly
+  protected void onBeforeAttachLocalSinkChannel(
+      TFragmentInstanceId localFragmentInstanceId, SharedTsBlockQueue queue) {
+    // Hook for deterministic concurrency testing when LocalSourceHandle closes after queue
+    // selection and before LocalSinkChannel attaches to the queue.
   }
 
   /**
@@ -855,23 +856,29 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
           localFragmentInstanceId);
     }
 
-    return new SinkChannel(
-        remoteEndpoint,
-        remoteFragmentInstanceId,
-        remotePlanNodeId,
-        localPlanNodeId,
-        localFragmentInstanceId,
-        localMemoryManager,
-        executorService,
-        tsBlockSerdeFactory.get(),
-        new ISinkChannelListenerImpl(
+    SinkChannel channel =
+        new SinkChannel(
+            remoteEndpoint,
+            remoteFragmentInstanceId,
+            remotePlanNodeId,
+            localPlanNodeId,
             localFragmentInstanceId,
-            instanceContext,
-            instanceContext::failed,
-            cnt,
-            hasChannelFailedOrAborted),
-        instanceContext.isHighestPriority(),
-        mppDataExchangeServiceClientManager);
+            localMemoryManager,
+            executorService,
+            tsBlockSerdeFactory.get(),
+            new ISinkChannelListenerImpl(
+                localFragmentInstanceId,
+                instanceContext,
+                instanceContext::failed,
+                cnt,
+                hasChannelFailedOrAborted),
+            instanceContext.isHighestPriority(),
+            instanceContext.getExchangeDeadlineMs(),
+            mppDataExchangeServiceClientManager);
+    instanceContext
+        .getStateMachine()
+        .addFinalStateChangeListener(state -> channel.stopNotifications(state.isFailed()));
+    return channel;
   }
 
   @Override
@@ -892,7 +899,12 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
     }
 
     int channelNum = downStreamChannelLocationList.size();
-    AtomicInteger cnt = new AtomicInteger(channelNum);
+    // Hold one extra registration permit until shuffleSinkHandles.put(...) completes: a downstream
+    // LocalSourceHandle.close() can finish the last channel right after createLocalSinkChannel()
+    // attaches it to SharedTsBlockQueue and before the parent ShuffleSinkHandle is published.
+    // Releasing this permit after put(...) guarantees that whichever thread drops cnt to 0 observes
+    // the published handle and closes it exactly once.
+    AtomicInteger cnt = new AtomicInteger(channelNum + 1);
     AtomicBoolean hasChannelFailedOrAborted = new AtomicBoolean(false);
     List<ISinkChannel> downStreamChannelList =
         downStreamChannelLocationList.stream()
@@ -914,8 +926,35 @@ public class MPPDataExchangeManager implements IMPPDataExchangeManager {
             downStreamChannelIndex,
             shuffleStrategyEnum,
             new ShuffleSinkListenerImpl(instanceContext, instanceContext::failed));
-    shuffleSinkHandles.put(localFragmentInstanceId, shuffleSinkHandle);
+    onBeforePublishShuffleSinkHandle(localFragmentInstanceId);
+    ISinkHandle previous =
+        shuffleSinkHandles.putIfAbsent(localFragmentInstanceId, shuffleSinkHandle);
+    if (previous != null) {
+      throw new IllegalStateException(
+          DataNodeQueryMessages.SHUFFLESINKHANDLE_ALREADY_IN_MAP
+              + localFragmentInstanceId
+              + DataNodeQueryMessages.IS_IN_THE_MAP);
+    }
+    if (cnt.decrementAndGet() == 0) {
+      releaseShuffleSinkHandle(localFragmentInstanceId, hasChannelFailedOrAborted);
+    }
     return shuffleSinkHandle;
+  }
+
+  private void releaseShuffleSinkHandle(
+      TFragmentInstanceId shuffleSinkHandleId, AtomicBoolean hasChannelFailedOrAborted) {
+    ISinkHandle sinkHandle = shuffleSinkHandles.remove(shuffleSinkHandleId);
+    if (sinkHandle != null && !hasChannelFailedOrAborted.get()) {
+      if (LOGGER.isDebugEnabled()) {
+        LOGGER.debug(DataNodeQueryMessages.CLOSE_SHUFFLE_SINK_HANDLE, shuffleSinkHandleId);
+      }
+      sinkHandle.close();
+    }
+  }
+
+  @TestOnly
+  protected void onBeforePublishShuffleSinkHandle(TFragmentInstanceId localFragmentInstanceId) {
+    // Hook for deterministic concurrency testing when channels close before handle publication.
   }
 
   private ISinkChannel createChannelForShuffleSink(

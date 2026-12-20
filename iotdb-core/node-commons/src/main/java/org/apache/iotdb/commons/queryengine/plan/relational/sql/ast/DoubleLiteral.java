@@ -118,6 +118,11 @@ public class DoubleLiteral extends Literal {
   }
 
   @Override
+  public String getLiteralTypeName() {
+    return "DOUBLE";
+  }
+
+  @Override
   public long ramBytesUsed() {
     return INSTANCE_SIZE
         + AstMemoryEstimationHelper.getEstimatedSizeOfNodeLocation(getLocationInternal());

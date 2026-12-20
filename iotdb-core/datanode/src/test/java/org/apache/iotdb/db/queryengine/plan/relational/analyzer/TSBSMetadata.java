@@ -55,7 +55,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.mpp.rpc.thrift.TRegionRouteReq;
 import org.apache.iotdb.udf.api.relational.TableFunction;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.StringArrayDeviceID;
@@ -401,7 +401,7 @@ public class TSBSMetadata implements Metadata {
 
   @Override
   public DataPartition getDataPartition(
-      String database, List<DataPartitionQueryParam> sgNameToQueryParamsMap) {
+      String database, List<DataPartitionQueryParam> databaseNameToQueryParamsMap) {
     return DATA_PARTITION;
   }
 
@@ -413,7 +413,7 @@ public class TSBSMetadata implements Metadata {
 
   @Override
   public DataPartition getDataPartitionWithUnclosedTimeRange(
-      String database, List<DataPartitionQueryParam> sgNameToQueryParamsMap) {
+      String database, List<DataPartitionQueryParam> databaseNameToQueryParamsMap) {
     return DATA_PARTITION;
   }
 
@@ -460,7 +460,7 @@ public class TSBSMetadata implements Metadata {
 
       @Override
       public DataPartition getDataPartition(
-          Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+          Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
         return DATA_PARTITION;
       }
 
@@ -474,7 +474,7 @@ public class TSBSMetadata implements Metadata {
 
       @Override
       public DataPartition getDataPartitionWithUnclosedTimeRange(
-          Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+          Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
         return DATA_PARTITION;
       }
 
@@ -490,7 +490,7 @@ public class TSBSMetadata implements Metadata {
 
       @Override
       public DataPartition getOrCreateDataPartition(
-          Map<String, List<DataPartitionQueryParam>> sgNameToQueryParamsMap) {
+          Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
         return DATA_PARTITION;
       }
 

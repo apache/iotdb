@@ -26,26 +26,25 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.source.SourceNode;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 
 import java.util.Collections;
 import java.util.List;
 
 public abstract class SchemaFetchScanNode extends SourceNode {
-  protected final PartialPath storageGroup;
+  protected final PartialPath database;
   protected final PathPatternTree patternTree;
   protected TRegionReplicaSet schemaRegionReplicaSet;
 
-  protected SchemaFetchScanNode(
-      PlanNodeId id, PartialPath storageGroup, PathPatternTree patternTree) {
+  protected SchemaFetchScanNode(PlanNodeId id, PartialPath database, PathPatternTree patternTree) {
     super(id);
-    this.storageGroup = storageGroup;
+    this.database = database;
     this.patternTree = patternTree;
     this.patternTree.constructTree();
   }
 
-  public PartialPath getStorageGroup() {
-    return storageGroup;
+  public PartialPath getDatabase() {
+    return database;
   }
 
   public PathPatternTree getPatternTree() {

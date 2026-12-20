@@ -20,6 +20,8 @@
 package org.apache.iotdb.db.utils;
 
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.PendingResultFragment;
@@ -31,6 +33,7 @@ import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.Pair;
@@ -49,6 +52,11 @@ import java.util.Optional;
 public class QueryDataSetUtils {
 
   private static final int FLAG = 0x01;
+
+  private static final long ARRAY_HEADER_SIZE = 16;
+  private static final long ARRAY_REFERENCE_SIZE = 8;
+  private static final long BINARY_INSTANCE_SIZE_ESTIMATE = 32;
+  private static final long BITMAP_INSTANCE_SIZE_ESTIMATE = 32;
 
   private static final TSFileConfig TSFLE_CONFIG = TSFileDescriptor.getInstance().getConfig();
 
@@ -272,7 +280,15 @@ public class QueryDataSetUtils {
    * Fetches query results with a bounded payload size. A serialized TsBlock larger than {@code
    * maxPayloadSize} is cut into fragments: the response only carries the bytes that fit into the
    * payload, and the remaining bytes are kept in {@link PendingResultFragment} on the query
-   * execution, to be sent by the following request carrying the returned offset.
+   * execution, to be sent by the following request carrying the returned offset. The response that
+   * completes a pending fragment keeps packing subsequent TsBlocks that are already available while
+   * the payload and the fetch size still have room, so a fragmented block does not cost an extra
+   * round trip; a block that does not fit into the remaining space is left whole for the next
+   * response instead of being fragmented.
+   *
+   * <p>{@code fetchSize} is a soft bound, like {@link #convertQueryResultByFetchSize(
+   * IQueryExecution, int)}: it is checked before pulling each block, so one response can exceed it
+   * by up to the rows of the last block it carries.
    */
   public static ResultChunk convertQueryResultByFetchSize(
       IQueryExecution queryExecution, int fetchSize, int requestOffset, int maxPayloadSize)
@@ -298,8 +314,14 @@ public class QueryDataSetUtils {
       return ResultChunk.complete(pair.left, pair.right);
     }
     ByteBuffer pendingBlock = pendingFragment.getBlock();
+    // whether this response continues a pending fragment; such a response is not delayed by
+    // blocks that are still being produced, and it keeps a whole block that does not fit into the
+    // remaining payload for the next response instead of fragmenting it
+    boolean continuation = false;
     if (pendingBlock != null) {
+      continuation = true;
       int nextOffset = pendingFragment.getNextOffset();
+      int pendingRowCount = pendingFragment.getRowCount();
       if (requestOffset != nextOffset) {
         throw new IllegalArgumentException(
             String.format(
@@ -310,15 +332,22 @@ public class QueryDataSetUtils {
       }
       int fragmentSize = Math.min(remainingPayloadSize, pendingBlock.limit() - nextOffset);
       res.add(slice(pendingBlock, nextOffset, fragmentSize));
-      if (nextOffset + fragmentSize == pendingBlock.limit()) {
-        pendingFragment.clear();
-        // Do not fetch new blocks in the same response, otherwise the response would carry the
-        // tail of the big block plus up to fetchSize new rows, whose row count is not accounted
-        // for. One response either continues a fragmented block or delivers new blocks.
-        return ResultChunk.complete(res, !queryExecution.hasNextResult());
+      if (nextOffset + fragmentSize < pendingBlock.limit()) {
+        pendingFragment.reset(pendingBlock, nextOffset + fragmentSize, pendingRowCount);
+        // A block held whole starts its fragment in this response, and the client has no
+        // reassembly buffer for it yet, so it needs the total length; when a fragment is
+        // continued, the client already holds the total length of the response that started it.
+        return ResultChunk.fragment(
+            res, nextOffset + fragmentSize, nextOffset == 0 ? pendingBlock.limit() : -1, false);
       }
-      pendingFragment.reset(pendingBlock, nextOffset + fragmentSize);
-      return ResultChunk.fragment(res, nextOffset + fragmentSize, -1, false);
+      // The tail completes the fragmented block, but it usually leaves room in this response.
+      // The rows of the completed block count against fetchSize, then the response continues with
+      // new blocks instead of ending here, so an ordinary block that got fragmented does not cost
+      // an extra round trip.
+      rowCount = pendingRowCount;
+      pendingFragment.clear();
+      remainingPayloadSize -= fragmentSize;
+      memorySize += fragmentSize;
     } else if (requestOffset != 0) {
       throw new IllegalArgumentException(
           String.format(
@@ -328,6 +357,12 @@ public class QueryDataSetUtils {
     }
 
     while (rowCount < fetchSize && memorySize < MAX_RETURN_SIZE && remainingPayloadSize > 0) {
+      // A continuation already carries the tail the client waits for; blocking here on a block
+      // that is still being produced would delay that response, so end it and let the following
+      // request wait for the block instead.
+      if (continuation && !queryExecution.isResultAvailable()) {
+        break;
+      }
       Optional<ByteBuffer> optionalByteBuffer = queryExecution.getByteBufferBatchResult();
       if (!optionalByteBuffer.isPresent()) {
         break;
@@ -346,9 +381,16 @@ public class QueryDataSetUtils {
         remainingPayloadSize -= blockSize;
         memorySize += blockSize;
         pendingFragment.clear();
+      } else if (continuation) {
+        // The block does not fit into what is left of this response. Keep it whole for the next
+        // response instead of fragmenting it: fragmenting it here would leave the next response
+        // the same leftover space, and so fragment every following block again. A block larger
+        // than a whole payload is fragmented by the next response as usual.
+        pendingFragment.reset(byteBuffer, 0, positionCount);
+        return ResultChunk.complete(res, false);
       } else {
         res.add(slice(byteBuffer, 0, remainingPayloadSize));
-        pendingFragment.reset(byteBuffer, remainingPayloadSize);
+        pendingFragment.reset(byteBuffer, remainingPayloadSize, positionCount);
         return ResultChunk.fragment(res, remainingPayloadSize, blockSize, false);
       }
     }
@@ -425,6 +467,15 @@ public class QueryDataSetUtils {
   }
 
   public static long[] readTimesFromBuffer(ByteBuffer buffer, int size) {
+    return readTimesFromBuffer(buffer, size, null);
+  }
+
+  public static long[] readTimesFromBuffer(
+      ByteBuffer buffer, int size, DecodedSizeBudget decodedSizeBudget) {
+    validateBufferSize((long) size * Long.BYTES, buffer.remaining());
+    if (decodedSizeBudget != null) {
+      decodedSizeBudget.consumeDecodedAllocation(getArrayAllocationSize(size, Long.BYTES));
+    }
     long[] times = new long[size];
     for (int i = 0; i < size; i++) {
       times[i] = buffer.getLong();
@@ -441,14 +492,37 @@ public class QueryDataSetUtils {
   }
 
   public static Optional<BitMap[]> readBitMapsFromBuffer(ByteBuffer buffer, int columns, int size) {
+    return readBitMapsFromBuffer(buffer, columns, size, null);
+  }
+
+  public static Optional<BitMap[]> readBitMapsFromBuffer(
+      ByteBuffer buffer, int columns, int size, DecodedSizeBudget decodedSizeBudget) {
+    validateRowCount(columns, Integer.MAX_VALUE);
+    validateRowCount(size, Integer.MAX_VALUE);
     if (!buffer.hasRemaining()) {
       return Optional.empty();
+    }
+    validateBufferSize(columns, buffer.remaining());
+    ByteBuffer validationBuffer = buffer.duplicate();
+    long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+    for (int i = 0; i < columns; i++) {
+      boolean hasBitMap = BytesUtils.byteToBool(validationBuffer.get());
+      if (hasBitMap) {
+        int bitmapSize = getBitmapSizeInBytes(size);
+        validateBufferSize(bitmapSize, validationBuffer.remaining());
+        validationBuffer.position(validationBuffer.position() + bitmapSize);
+        allocationSize +=
+            BITMAP_INSTANCE_SIZE_ESTIMATE + getArrayAllocationSize(bitmapSize, Byte.BYTES);
+      }
+    }
+    if (decodedSizeBudget != null) {
+      decodedSizeBudget.consumeDecodedAllocation(allocationSize);
     }
     BitMap[] bitMaps = new BitMap[columns];
     for (int i = 0; i < columns; i++) {
       boolean hasBitMap = BytesUtils.byteToBool(buffer.get());
       if (hasBitMap) {
-        byte[] bytes = new byte[BitMap.getSizeOfBytes(size)];
+        byte[] bytes = new byte[getBitmapSizeInBytes(size)];
         buffer.get(bytes);
         bitMaps[i] = new BitMap(size, bytes);
       }
@@ -465,7 +539,7 @@ public class QueryDataSetUtils {
     for (int i = 0; i < columns; i++) {
       boolean hasBitMap = BytesUtils.byteToBool(stream.readByte());
       if (hasBitMap) {
-        byte[] bytes = new byte[BitMap.getSizeOfBytes(size)];
+        byte[] bytes = new byte[getBitmapSizeInBytes(size)];
         stream.readFully(bytes);
         bitMaps[i] = new BitMap(size, bytes);
       }
@@ -494,6 +568,58 @@ public class QueryDataSetUtils {
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
   public static Object[] readTabletValuesFromBuffer(
       ByteBuffer buffer, TSDataType[] types, int columns, int size) {
+    return readTabletValuesFromBuffer(buffer, types, columns, size, Long.MAX_VALUE);
+  }
+
+  public static Object[] readTabletValuesFromBuffer(
+      ByteBuffer buffer, TSDataType[] types, int columns, int size, long maximumDecodedSize) {
+    validateTabletRowCount(size, types, maximumDecodedSize);
+    return readTabletValuesFromBuffer(
+        buffer, types, columns, size, new DecodedSizeBudget(maximumDecodedSize));
+  }
+
+  public static Object[] readTabletValuesFromBuffer(
+      ByteBuffer buffer,
+      TSDataType[] types,
+      int columns,
+      int size,
+      DecodedSizeBudget decodedSizeBudget) {
+    if (columns != types.length) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages.EXCEPTION_INVALID_TABLET_COLUMN_COUNT_ARG_EXPECTED_ARG_31028900,
+              columns,
+              types.length));
+    }
+    validateRowCount(size, Integer.MAX_VALUE);
+
+    if (decodedSizeBudget.maximumSize != Long.MAX_VALUE) {
+      // RPC requests have a finite budget, so validate and account for each column before its
+      // values are allocated. The unlimited overload validates the whole buffer before decoding.
+      return readTabletValuesFromBufferWithIncrementalValidation(
+          buffer, types, columns, size, decodedSizeBudget);
+    }
+
+    long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+    ByteBuffer validationBuffer = buffer.duplicate().order(buffer.order());
+    for (TSDataType type : types) {
+      allocationSize += getTabletColumnAllocationSize(type, size);
+      if (type.isBinary()) {
+        for (int index = 0; index < size; index++) {
+          validateBufferSize(Integer.BYTES, validationBuffer.remaining());
+          int binarySize = validationBuffer.getInt();
+          validateBufferSize(binarySize, validationBuffer.remaining());
+          allocationSize += binarySize;
+          validationBuffer.position(validationBuffer.position() + binarySize);
+        }
+      } else {
+        long columnSize = (long) size * getMinimumBytesPerValue(type);
+        validateBufferSize(columnSize, validationBuffer.remaining());
+        validationBuffer.position(validationBuffer.position() + (int) columnSize);
+      }
+    }
+    decodedSizeBudget.consumeDecodedAllocation(allocationSize);
+
     Object[] values = new Object[columns];
     for (int i = 0; i < columns; i++) {
       values[i] =
@@ -502,6 +628,177 @@ public class QueryDataSetUtils {
               .apply(buffer, size);
     }
     return values;
+  }
+
+  private static Object[] readTabletValuesFromBufferWithIncrementalValidation(
+      ByteBuffer buffer,
+      TSDataType[] types,
+      int columns,
+      int size,
+      DecodedSizeBudget decodedSizeBudget) {
+    decodedSizeBudget.consumeDecodedAllocation(
+        getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE));
+    Object[] values = new Object[columns];
+    for (int columnIndex = 0; columnIndex < columns; columnIndex++) {
+      TSDataType type = types[columnIndex];
+      if (type.isBinary()) {
+        values[columnIndex] = readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget);
+      } else {
+        long allocationSize = getTabletColumnArrayAllocationSize(type, size);
+        validateBufferSize((long) size * getMinimumBytesPerValue(type), buffer.remaining());
+        decodedSizeBudget.consumeDecodedAllocation(allocationSize);
+        values[columnIndex] =
+            TypeServices.StorageEngine.RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE
+                .call(Type.fromTsDataType(type))
+                .apply(buffer, size);
+      }
+    }
+    return values;
+  }
+
+  static Binary[] readBinaryValuesFromBuffer(
+      ByteBuffer buffer, TSDataType type, int size, DecodedSizeBudget decodedSizeBudget) {
+    // Charge each copied value before allocating it to avoid scanning binary payloads twice.
+    long allocationSize =
+        getTabletColumnArrayAllocationSize(type, size)
+            + (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
+    decodedSizeBudget.consumeDecodedAllocation(allocationSize);
+    Binary[] values = new Binary[size];
+    for (int rowIndex = 0; rowIndex < size; rowIndex++) {
+      validateBufferSize(Integer.BYTES, buffer.remaining());
+      int binarySize = buffer.getInt();
+      validateBufferSize(binarySize, buffer.remaining());
+      decodedSizeBudget.consumeDecodedAllocation(binarySize);
+      byte[] binaryValue = new byte[binarySize];
+      buffer.get(binaryValue);
+      values[rowIndex] = new Binary(binaryValue);
+    }
+    return values;
+  }
+
+  public static void validateTabletRowCount(int size, TSDataType[] types, long maximumDecodedSize) {
+    validateRowCount(size, maximumDecodedSize / getMinimumMemoryBytesPerRow(types));
+  }
+
+  public static long getMaximumRpcTabletDecodedSize() {
+    // Limit decoded data per RPC request. This does not bound aggregate memory from concurrent
+    // requests.
+    return IoTDBDescriptor.getInstance().getConfig().getThriftMaxFrameSize();
+  }
+
+  private static long getMinimumMemoryBytesPerRow(TSDataType[] types) {
+    long bytesPerRow = Long.BYTES;
+    for (TSDataType type : types) {
+      bytesPerRow += getMinimumMemoryBytesPerValue(type);
+    }
+    return bytesPerRow;
+  }
+
+  private static int getMinimumBytesPerValue(TSDataType type) {
+    return TypeServices.StorageEngine.TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE.call(
+        Type.fromTsDataType(type));
+  }
+
+  private static long getMinimumMemoryBytesPerValue(TSDataType type) {
+    if (type.isBinary()) {
+      // Account for each value's reference, Binary wrapper, and empty byte array.
+      return ARRAY_REFERENCE_SIZE + BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE;
+    }
+    return getMinimumBytesPerValue(type);
+  }
+
+  public static void validateRowCount(long size, long maximum) {
+    if (size < 0 || size > maximum) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages.EXCEPTION_INVALID_TABLET_ROW_COUNT_ARG_MAXIMUM_ARG_607C841E,
+              size,
+              maximum));
+    }
+  }
+
+  public static void validateBufferSize(long size, long available) {
+    if (size < 0 || size > available) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages.EXCEPTION_INVALID_TABLET_BUFFER_SIZE_ARG_AVAILABLE_ARG_198A42BC,
+              size,
+              available));
+    }
+  }
+
+  private static int getBitmapSizeInBytes(int size) {
+    validateRowCount(size, Integer.MAX_VALUE);
+    return BitMap.getSizeOfBytes(size);
+  }
+
+  private static long getTabletColumnAllocationSize(TSDataType type, int size) {
+    long allocationSize = getTabletColumnArrayAllocationSize(type, size);
+    if (type.isBinary()) {
+      allocationSize += (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
+    }
+    return allocationSize;
+  }
+
+  static long getTabletValuesArrayAllocationSize(int columns) {
+    return getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+  }
+
+  static long getTabletColumnArrayAllocationSize(TSDataType type, int size) {
+    return getArrayAllocationSize(
+        size, type.isBinary() ? ARRAY_REFERENCE_SIZE : getMinimumBytesPerValue(type));
+  }
+
+  private static long getArrayAllocationSize(int length, long elementSize) {
+    return ARRAY_HEADER_SIZE + (long) length * elementSize;
+  }
+
+  public static final class DecodedSizeBudget {
+    private final long maximumSize;
+    // Compressed input buffers are temporary decode copies, while decoded arrays accumulate.
+    // Counting them together would charge twice for the same tablet payload.
+    private long uncompressedBufferSize;
+    private long decodedAllocationSize;
+
+    public DecodedSizeBudget(long maximumSize) {
+      this.maximumSize = maximumSize;
+    }
+
+    public long getRemainingSize() {
+      return maximumSize - Math.max(uncompressedBufferSize, decodedAllocationSize);
+    }
+
+    public void consumeUncompressedBuffer(long size) {
+      if (size < 0 || size > maximumSize) {
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodeMiscMessages
+                    .EXCEPTION_INVALID_TABLET_UNCOMPRESSED_LENGTH_ARG_MAXIMUM_ALLOWED_ARG_59F6680B,
+                size,
+                maximumSize));
+      }
+      uncompressedBufferSize = Math.max(uncompressedBufferSize, size);
+    }
+
+    public void consumeDecodedAllocation(long size) {
+      decodedAllocationSize = addToBudget(decodedAllocationSize, size);
+    }
+
+    private long addToBudget(long currentSize, long size) {
+      if (size < 0 || size > maximumSize - currentSize) {
+        throwAllocationBudgetException(size);
+      }
+      return currentSize + size;
+    }
+
+    private void throwAllocationBudgetException(long size) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages
+                  .EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295,
+              size,
+              maximumSize - Math.max(uncompressedBufferSize, decodedAllocationSize)));
+    }
   }
 
   public static Object[] readTabletValuesFromStream(

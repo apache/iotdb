@@ -37,6 +37,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.service.metrics.CompactionMetrics;
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.ICompactionFileOperationAdaptor;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -80,6 +81,8 @@ import java.util.stream.Collectors;
 public class CompactionUtils {
   private static final Logger logger =
       LoggerFactory.getLogger(IoTDBConstant.COMPACTION_LOGGER_NAME);
+  private static final ICompactionFileOperationAdaptor FILE_OPERATION_ADAPTOR =
+      ICompactionFileOperationAdaptor.getInstance();
   private static final String SYSTEM = "system";
 
   private static ISchemaFetcher schemaFetcherForTest = null;
@@ -98,12 +101,12 @@ public class CompactionUtils {
    * @throws IOException if io errors occurred
    */
   public static void moveTargetFile(
-      List<TsFileResource> targetResources, CompactionTaskType type, String fullStorageGroupName)
+      List<TsFileResource> targetResources, CompactionTaskType type, String fullDatabaseName)
       throws IOException {
     String fileSuffix = getTmpFileSuffix(type);
     for (TsFileResource targetResource : targetResources) {
       if (targetResource != null) {
-        moveOneTargetFile(targetResource, fileSuffix, fullStorageGroupName);
+        moveOneTargetFile(targetResource, fileSuffix, fullDatabaseName);
       }
     }
   }
@@ -125,14 +128,14 @@ public class CompactionUtils {
   }
 
   private static void moveOneTargetFile(
-      TsFileResource targetResource, String tmpFileSuffix, String fullStorageGroupName)
+      TsFileResource targetResource, String tmpFileSuffix, String fullDatabaseName)
       throws IOException {
     // move to target file and delete old tmp target file
     if (!targetResource.getTsFile().exists()) {
       logger.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_TMP_TARGET_TSFILE_MAY_BE_DELETED_AFTER_COMPACTION_0BFFA73F,
-          fullStorageGroupName,
+          fullDatabaseName,
           targetResource.getTsFilePath());
       return;
     }
@@ -295,8 +298,8 @@ public class CompactionUtils {
   }
 
   public static boolean deleteTsFilesInDisk(
-      Collection<TsFileResource> mergeTsFiles, String storageGroupName) {
-    logger.info(StorageEngineMessages.COMPACTION_START_DELETE_REAL_FILE, storageGroupName);
+      Collection<TsFileResource> mergeTsFiles, String databaseName) {
+    logger.info(StorageEngineMessages.COMPACTION_START_DELETE_REAL_FILE, databaseName);
     boolean result = true;
     for (TsFileResource mergeTsFile : mergeTsFiles) {
       if (!mergeTsFile.remove()) {
@@ -304,7 +307,7 @@ public class CompactionUtils {
       }
       logger.info(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_DELETE_TSFILE_A97320DB,
-          storageGroupName,
+          databaseName,
           mergeTsFile.getTsFilePath());
     }
     return result;
@@ -317,8 +320,8 @@ public class CompactionUtils {
    */
   @TestOnly
   public static void deleteModificationForSourceFile(
-      Collection<TsFileResource> sourceFiles, String storageGroupName) throws IOException {
-    logger.info(StorageEngineMessages.COMPACTION_START_DELETE_SOURCE_MODS, storageGroupName);
+      Collection<TsFileResource> sourceFiles, String databaseName) throws IOException {
+    logger.info(StorageEngineMessages.COMPACTION_START_DELETE_SOURCE_MODS, databaseName);
     for (TsFileResource tsFileResource : sourceFiles) {
       tsFileResource.removeModFile();
     }
@@ -402,7 +405,7 @@ public class CompactionUtils {
   }
 
   public static void deleteTsFileResourceWithoutLock(TsFileResource resource) {
-    if (!resource.remove()) {
+    if (!FILE_OPERATION_ADAPTOR.remove(resource)) {
       logger.warn(
           StorageEngineMessages.STORAGE_LOG_COMPACTION_DELETE_FILE_FAILED_FILE_PATH_IS_6E1D2670,
           resource.getTsFile().getAbsolutePath());

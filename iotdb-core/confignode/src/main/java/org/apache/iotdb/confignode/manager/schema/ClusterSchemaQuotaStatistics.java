@@ -18,7 +18,7 @@
  */
 package org.apache.iotdb.confignode.manager.schema;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.util.Map;
 import java.util.Set;
@@ -38,11 +38,11 @@ public class ClusterSchemaQuotaStatistics {
     this.deviceThreshold = deviceThreshold;
   }
 
-  public void updateTimeSeriesUsage(@NotNull Map<Integer, Long> seriesUsage) {
+  public void updateTimeSeriesUsage(@Nonnull Map<Integer, Long> seriesUsage) {
     seriesCountMap.putAll(seriesUsage);
   }
 
-  public void updateDeviceUsage(@NotNull Map<Integer, Long> deviceUsage) {
+  public void updateDeviceUsage(@Nonnull Map<Integer, Long> deviceUsage) {
     deviceCountMap.putAll(deviceUsage);
   }
 

@@ -64,9 +64,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetColumnProperti
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetProperties;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.SetTableComment;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -85,7 +89,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.StopPipe;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Update;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.UpdateAssignment;
 
-import com.google.common.base.Joiner;
+import org.apache.ratis.thirdparty.com.google.common.base.Joiner;
 
 import java.util.List;
 import java.util.Objects;
@@ -176,6 +180,28 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
   @Override
   public Void visitShowFunctions(ShowFunctions node, Integer indent) {
     builder.append("SHOW FUNCTIONS");
+    return null;
+  }
+
+  @Override
+  public Void visitShowCreateFunction(ShowCreateFunction node, Integer indent) {
+    builder
+        .append("SHOW CREATE FUNCTION ")
+        .append(ShowCreateTableTask.getIdentifier(node.getFunctionName()));
+    return null;
+  }
+
+  @Override
+  public Void visitShowCreateTrigger(ShowCreateTrigger node, Integer indent) {
+    builder
+        .append("SHOW CREATE TRIGGER ")
+        .append(ShowCreateTableTask.getIdentifier(node.getTriggerName()));
+    return null;
+  }
+
+  @Override
+  public Void visitShowCreateContinuousQuery(ShowCreateContinuousQuery node, Integer indent) {
+    builder.append("SHOW CREATE CQ ").append(ShowCreateTableTask.getIdentifier(node.getCqId()));
     return null;
   }
 
@@ -751,6 +777,14 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
   }
 
   @Override
+  public Void visitShowCreatePipePlugin(ShowCreatePipePlugin node, Integer context) {
+    builder
+        .append("SHOW CREATE PIPEPLUGIN ")
+        .append(ShowCreateTableTask.getIdentifier(node.getPluginName()));
+    return null;
+  }
+
+  @Override
   public Void visitCreatePipePlugin(CreatePipePlugin node, Integer context) {
     builder.append("CREATE PIPEPLUGIN ");
     if (node.hasIfNotExistsCondition()) {
@@ -763,9 +797,11 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
     builder.append(node.getClassName());
     builder.append("\"\n");
 
-    builder.append("USING URI \"");
-    builder.append(node.getUriString());
-    builder.append("\"");
+    if (node.getUriString() != null) {
+      builder.append("USING URI \"");
+      builder.append(node.getUriString());
+      builder.append("\"");
+    }
 
     return null;
   }

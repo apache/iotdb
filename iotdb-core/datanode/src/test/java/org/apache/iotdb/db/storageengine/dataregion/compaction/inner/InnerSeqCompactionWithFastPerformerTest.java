@@ -34,6 +34,7 @@ import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -70,18 +71,18 @@ import java.util.Set;
 import java.util.concurrent.ExecutionException;
 
 public class InnerSeqCompactionWithFastPerformerTest {
-  static final String COMPACTION_TEST_SG = "root.compactionTest";
+  static final String COMPACTION_TEST_DB = "root.compactionTest";
   static final String[] fullPaths =
       new String[] {
-        COMPACTION_TEST_SG + ".device0.sensor0",
-        COMPACTION_TEST_SG + ".device1.sensor0",
-        COMPACTION_TEST_SG + ".device2.sensor0",
-        COMPACTION_TEST_SG + ".device3.sensor0",
-        COMPACTION_TEST_SG + ".device4.sensor0",
-        COMPACTION_TEST_SG + ".device5.sensor0",
-        COMPACTION_TEST_SG + ".device6.sensor0",
-        COMPACTION_TEST_SG + ".device7.sensor0",
-        COMPACTION_TEST_SG + ".device8.sensor0",
+        COMPACTION_TEST_DB + ".device0.sensor0",
+        COMPACTION_TEST_DB + ".device1.sensor0",
+        COMPACTION_TEST_DB + ".device2.sensor0",
+        COMPACTION_TEST_DB + ".device3.sensor0",
+        COMPACTION_TEST_DB + ".device4.sensor0",
+        COMPACTION_TEST_DB + ".device5.sensor0",
+        COMPACTION_TEST_DB + ".device6.sensor0",
+        COMPACTION_TEST_DB + ".device7.sensor0",
+        COMPACTION_TEST_DB + ".device8.sensor0",
       };
   static final int[] toMergeFileNums = new int[] {2, 3};
   static final CompactionTimeseriesType[] compactionTimeseriesTypes =
@@ -176,7 +177,7 @@ public class InnerSeqCompactionWithFastPerformerTest {
                 chunkPagePointsNum.add(pagePointsNum);
                 TsFileResource tsFileResource =
                     CompactionFileGeneratorUtils.generateTsFileResource(
-                        true, i + 1, COMPACTION_TEST_SG);
+                        true, i + 1, COMPACTION_TEST_DB);
                 CompactionFileGeneratorUtils.writeTsFile(
                     fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                 sourceResources.add(tsFileResource);
@@ -238,7 +239,7 @@ public class InnerSeqCompactionWithFastPerformerTest {
               CompactionUtils.moveTargetFile(
                   Collections.singletonList(targetTsFileResource),
                   CompactionTaskType.INNER_SEQ,
-                  COMPACTION_TEST_SG);
+                  COMPACTION_TEST_DB);
               CompactionUtils.combineModsInInnerCompaction(sourceResources, targetTsFileResource);
               List<TsFileResource> targetTsFileResources = new ArrayList<>();
               targetTsFileResources.add(targetTsFileResource);
@@ -474,7 +475,7 @@ public class InnerSeqCompactionWithFastPerformerTest {
               chunkPagePointsNum.add(pagePointsNum);
               TsFileResource tsFileResource =
                   CompactionFileGeneratorUtils.generateTsFileResource(
-                      true, i + 1, COMPACTION_TEST_SG);
+                      true, i + 1, COMPACTION_TEST_DB);
               CompactionFileGeneratorUtils.writeTsFile(
                   fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
               toMergeResources.add(tsFileResource);
@@ -534,7 +535,7 @@ public class InnerSeqCompactionWithFastPerformerTest {
             CompactionUtils.moveTargetFile(
                 Collections.singletonList(targetTsFileResource),
                 CompactionTaskType.INNER_SEQ,
-                COMPACTION_TEST_SG);
+                COMPACTION_TEST_DB);
             CompactionUtils.combineModsInInnerCompaction(toMergeResources, targetTsFileResource);
             List<TsFileResource> targetTsFileResources = new ArrayList<>();
             targetTsFileResources.add(targetTsFileResource);
@@ -802,7 +803,7 @@ public class InnerSeqCompactionWithFastPerformerTest {
                 chunkPagePointsNum.add(pagePointsNum);
                 TsFileResource tsFileResource =
                     CompactionFileGeneratorUtils.generateTsFileResource(
-                        true, i + 1, COMPACTION_TEST_SG);
+                        true, i + 1, COMPACTION_TEST_DB);
                 CompactionFileGeneratorUtils.writeTsFile(
                     fullPath, chunkPagePointsNum, i * 600L, tsFileResource);
                 toMergeResources.add(tsFileResource);
@@ -863,7 +864,7 @@ public class InnerSeqCompactionWithFastPerformerTest {
               CompactionUtils.moveTargetFile(
                   Collections.singletonList(targetTsFileResource),
                   CompactionTaskType.INNER_SEQ,
-                  COMPACTION_TEST_SG);
+                  COMPACTION_TEST_DB);
               CompactionUtils.combineModsInInnerCompaction(toMergeResources, targetTsFileResource);
               List<TsFileResource> targetTsFileResources = new ArrayList<>();
               targetTsFileResources.add(targetTsFileResource);
@@ -1139,7 +1140,7 @@ public class InnerSeqCompactionWithFastPerformerTest {
             TestConstant.BASE_OUTPUT_PATH,
             "0",
             new TsFileFlushPolicy.DirectFlushPolicy(),
-            COMPACTION_TEST_SG);
+            COMPACTION_TEST_DB);
     vsgp.getTsFileResourceManager().addAll(sourceResources, true);
     // delete data before compaction
     MeasurementPath path = new MeasurementPath(fullPaths[0]);
@@ -1151,7 +1152,12 @@ public class InnerSeqCompactionWithFastPerformerTest {
     ICompactionPerformer performer = new FastCompactionPerformer(false);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, vsgp.getTsFileResourceManager(), sourceResources, true, performer, 0);
+            0,
+            vsgp.getTsFileResourceManager(),
+            sourceResources,
+            true,
+            performer,
+            CompactionTaskSerialID.ZERO);
 
     task.setSourceFilesToCompactionCandidate();
     // set the source files to COMPACTING manually to simulate the concurrent scenario

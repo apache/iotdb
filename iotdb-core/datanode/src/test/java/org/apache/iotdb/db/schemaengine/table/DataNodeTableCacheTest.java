@@ -73,6 +73,29 @@ public class DataNodeTableCacheTest {
   }
 
   @Test
+  public void preDeleteInvalidatesTableSchemaVersionOnlyOnce() {
+    final ITableCache cache = DataNodeTableCache.getInstance();
+    cache.invalid(TABLE_CACHE_TEST_DATABASE);
+    try {
+      cache.preUpdateTable(TABLE_CACHE_TEST_DATABASE, createTable(TABLE_NAME), null);
+      cache.commitUpdateTable(TABLE_CACHE_TEST_DATABASE, TABLE_NAME, null, null);
+      final long versionBeforePreDelete = cache.getInstanceVersion();
+
+      cache.preUpdateTable(TABLE_CACHE_TEST_DATABASE, new PreDeleteTsTable(TABLE_NAME), null);
+      final long versionAfterPreDelete = cache.getInstanceVersion();
+
+      Assert.assertTrue(versionAfterPreDelete > versionBeforePreDelete);
+      Assert.assertNull(cache.getTableInCache(TABLE_CACHE_TEST_DATABASE, TABLE_NAME));
+
+      cache.preUpdateTable(TABLE_CACHE_TEST_DATABASE, new PreDeleteTsTable(TABLE_NAME), null);
+
+      Assert.assertEquals(versionAfterPreDelete, cache.getInstanceVersion());
+    } finally {
+      cache.invalid(TABLE_CACHE_TEST_DATABASE);
+    }
+  }
+
+  @Test
   public void interruptedFetchDoesNotLeakSemaphorePermit() throws Exception {
     final ITableCache cache = DataNodeTableCache.getInstance();
     cache.invalid(DATABASE);
@@ -198,6 +221,89 @@ public class DataNodeTableCacheTest {
     }
   }
 
+  @Test
+  public void fetchingMissingPreDeleteEntryReportsDedicatedStatusCode() throws Exception {
+    final ITableCache cache = DataNodeTableCache.getInstance();
+    cache.invalid(DATABASE);
+    try {
+      cache.preUpdateTable(DATABASE, createTable(TABLE_NAME), null);
+      cache.commitUpdateTable(DATABASE, TABLE_NAME, null, null);
+      cache.preUpdateTable(DATABASE, new PreDeleteTsTable(TABLE_NAME), null);
+
+      final InvocationTargetException thrown =
+          Assert.assertThrows(
+              InvocationTargetException.class,
+              () -> updateDeleteTable(cache, Collections.emptyMap(), TABLE_NAME));
+
+      final SemanticException cause = (SemanticException) thrown.getCause();
+      Assert.assertEquals(TSStatusCode.TABLE_IN_PRE_DELETE.getStatusCode(), cause.getErrorCode());
+      Assert.assertNull(cache.getTableInCache(DATABASE, TABLE_NAME));
+      Assert.assertTrue(
+          getSpecialStatusTable(cache, DATABASE, TABLE_NAME) instanceof PreDeleteTsTable);
+    } finally {
+      cache.invalid(DATABASE);
+    }
+  }
+
+  @Test
+  public void stalePreDeleteFetchDoesNotClearUpdatedPreDeleteMarker() throws Exception {
+    final ITableCache cache = DataNodeTableCache.getInstance();
+    cache.invalid(DATABASE);
+    try {
+      cache.preUpdateTable(DATABASE, createTable(TABLE_NAME), null);
+      cache.commitUpdateTable(DATABASE, TABLE_NAME, null, null);
+      cache.preUpdateTable(DATABASE, new PreDeleteTsTable(TABLE_NAME), null);
+      final Map<String, Map<String, Long>> previousVersions =
+          getSpecialStatusVersions(cache, DATABASE, TABLE_NAME);
+
+      cache.preUpdateTable(DATABASE, new PreDeleteTsTable(TABLE_NAME), null);
+
+      final Map<String, Map<String, TsTable>> fetchedTables = new HashMap<>();
+      fetchedTables.put(DATABASE, Collections.singletonMap(TABLE_NAME, createTable(TABLE_NAME)));
+      final InvocationTargetException thrown =
+          Assert.assertThrows(
+              InvocationTargetException.class,
+              () -> updateDeleteTable(cache, fetchedTables, TABLE_NAME, previousVersions));
+
+      final SemanticException cause = (SemanticException) thrown.getCause();
+      Assert.assertEquals(TSStatusCode.TABLE_IN_PRE_DELETE.getStatusCode(), cause.getErrorCode());
+      Assert.assertNull(cache.getTableInCache(DATABASE, TABLE_NAME));
+      Assert.assertTrue(
+          getSpecialStatusTable(cache, DATABASE, TABLE_NAME) instanceof PreDeleteTsTable);
+    } finally {
+      cache.invalid(DATABASE);
+    }
+  }
+
+  @Test
+  public void stalePreDeleteFetchDoesNotClearMarkerAfterCacheReset() throws Exception {
+    final ITableCache cache = DataNodeTableCache.getInstance();
+    cache.invalid(DATABASE);
+    try {
+      cache.preUpdateTable(DATABASE, new PreDeleteTsTable(TABLE_NAME), null);
+      final Map<String, Map<String, Long>> previousVersions =
+          getSpecialStatusVersions(cache, DATABASE, TABLE_NAME);
+
+      cache.invalid(DATABASE);
+      cache.preUpdateTable(DATABASE, new PreDeleteTsTable(TABLE_NAME), null);
+
+      final Map<String, Map<String, TsTable>> fetchedTables = new HashMap<>();
+      fetchedTables.put(DATABASE, Collections.singletonMap(TABLE_NAME, createTable(TABLE_NAME)));
+      final InvocationTargetException thrown =
+          Assert.assertThrows(
+              InvocationTargetException.class,
+              () -> updateDeleteTable(cache, fetchedTables, TABLE_NAME, previousVersions));
+
+      final SemanticException cause = (SemanticException) thrown.getCause();
+      Assert.assertEquals(TSStatusCode.TABLE_IN_PRE_DELETE.getStatusCode(), cause.getErrorCode());
+      Assert.assertNull(cache.getTableInCache(DATABASE, TABLE_NAME));
+      Assert.assertTrue(
+          getSpecialStatusTable(cache, DATABASE, TABLE_NAME) instanceof PreDeleteTsTable);
+    } finally {
+      cache.invalid(DATABASE);
+    }
+  }
+
   /**
    * The pre-delete branch lives in the private {@code updateDeleteTable}, which is only reachable
    * through a ConfigNode fetch, so invoke it directly.
@@ -207,16 +313,32 @@ public class DataNodeTableCacheTest {
       final Map<String, Map<String, TsTable>> fetchedTables,
       final String tableName)
       throws Exception {
+    updateDeleteTable(
+        cache, fetchedTables, tableName, getSpecialStatusVersions(cache, DATABASE, tableName));
+  }
+
+  private static void updateDeleteTable(
+      final ITableCache cache,
+      final Map<String, Map<String, TsTable>> fetchedTables,
+      final String tableName,
+      final Map<String, Map<String, Long>> previousVersions)
+      throws Exception {
     final Method method =
         DataNodeTableCache.class.getDeclaredMethod(
             "updateDeleteTable",
+            Map.class,
             Map.class,
             String.class,
             String.class,
             LeaseFencedRetryPolicy.class);
     method.setAccessible(true);
     method.invoke(
-        cache, fetchedTables, DATABASE, tableName, LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
+        cache,
+        fetchedTables,
+        previousVersions,
+        DATABASE,
+        tableName,
+        LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
   }
 
   /** The old name must be gone, and the new name left as a placeholder to be re-fetched. */
@@ -243,6 +365,19 @@ public class DataNodeTableCacheTest {
     }
     final Pair<TsTable, Long> tablePair = tableMap.get(tableName);
     return Objects.isNull(tablePair) ? null : tablePair.getLeft();
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Map<String, Long>> getSpecialStatusVersions(
+      final ITableCache cache, final String database, final String tableName) throws Exception {
+    final Field field = DataNodeTableCache.class.getDeclaredField("specialStatusMap");
+    field.setAccessible(true);
+    final Map<String, Map<String, Pair<TsTable, Long>>> specialStatusMap =
+        (Map<String, Map<String, Pair<TsTable, Long>>>) field.get(cache);
+    final String unqualifiedDatabase = PathUtils.unQualifyDatabaseName(database);
+    final Pair<TsTable, Long> tablePair = specialStatusMap.get(unqualifiedDatabase).get(tableName);
+    return Collections.singletonMap(
+        unqualifiedDatabase, Collections.singletonMap(tableName, tablePair.getRight()));
   }
 
   private Semaphore getFetchTableSemaphore(final ITableCache cache) throws Exception {
