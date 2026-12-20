@@ -149,7 +149,13 @@ public class LastQueryMergeOperator implements ProcessOperator {
 
     calcCurrentBatch(currentEndTimeSeries);
 
-    clearTsBlockCache(currentEndTimeSeries);
+    // the result is bounded by max_tsblock_size_in_bytes, so there may be remaining time series
+    // which are not larger than currentEndTimeSeries, we can only clear the cached TsBlocks after
+    // all of them are output, otherwise they will be output in the next call
+    if (timeSeriesSelector.isEmpty()
+        || comparator.compare(timeSeriesSelector.firstKey(), currentEndTimeSeries) > 0) {
+      clearTsBlockCache(currentEndTimeSeries);
+    }
 
     TsBlock res = tsBlockBuilder.build();
     tsBlockBuilder.reset();
@@ -208,7 +214,8 @@ public class LastQueryMergeOperator implements ProcessOperator {
 
   private void calcCurrentBatch(Binary currentEndTimeSeries) {
     while (!timeSeriesSelector.isEmpty()
-        && (comparator.compare(timeSeriesSelector.firstKey(), currentEndTimeSeries) <= 0)) {
+        && (comparator.compare(timeSeriesSelector.firstKey(), currentEndTimeSeries) <= 0)
+        && !tsBlockBuilder.isFull()) {
       Location location = timeSeriesSelector.pollFirstEntry().getValue();
       appendLastValue(tsBlockBuilder, inputTsBlocks[location.tsBlockIndex], location.rowIndex);
     }

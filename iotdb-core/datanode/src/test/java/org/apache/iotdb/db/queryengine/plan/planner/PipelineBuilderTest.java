@@ -1417,6 +1417,80 @@ public class PipelineBuilderTest {
     assertEquals(2, context.getExchangeSumNum());
   }
 
+  /**
+   * TimeJoin - [LocalExchange0, RemoteExchange0, SeriesScan0, SeriesScan1, SeriesScan2] with dop =
+   * 2.
+   *
+   * <p>dop <= localChildrenSize, the ExchangeNodes at head stay in the parent pipeline, the first
+   * group [SeriesScan0] stays in the parent pipeline and the second group [SeriesScan1,
+   * SeriesScan2] is put into a new pipeline. Only the remote exchange at head and the exchange of
+   * the new pipeline should be counted.
+   */
+  @Test
+  public void testConsumeAllChildrenPipelineBuilderCountExchangeAtHeadWithSmallDop()
+      throws IllegalPathException {
+    TypeProvider typeProvider = new TypeProvider();
+    FullOuterTimeJoinNode fullOuterTimeJoinNode =
+        new FullOuterTimeJoinNode(new PlanNodeId("TimeJoinNode"), Ordering.ASC);
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange0", true));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("RemoteExchange0", false));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 0));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 1));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 2));
+    LocalExecutionPlanContext context =
+        createLocalExecutionPlanContextWithQueryId(
+            typeProvider, new QueryId("test_count_exchange_at_head_with_small_dop"));
+    context.setDegreeOfParallelism(2);
+
+    List<Operator> childrenOperator =
+        operatorTreeGenerator.dealWithConsumeAllChildrenPipelineBreaker(
+            fullOuterTimeJoinNode, context);
+    assertEquals(1, context.getPipelineNumber());
+    assertEquals(4, childrenOperator.size());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(0).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(1).getClass());
+    assertEquals(SeriesScanOperator.class, childrenOperator.get(2).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(3).getClass());
+    // RemoteExchange0 + the exchange of the new pipeline
+    assertEquals(2, context.getExchangeSumNum());
+  }
+
+  /**
+   * TimeJoin - [SeriesScan0, SeriesScan1, LocalExchange0, RemoteExchange0, SeriesScan2] with dop =
+   * 2.
+   *
+   * <p>The first group [SeriesScan0] stays in the parent pipeline and the second group
+   * [SeriesScan1, LocalExchange0, RemoteExchange0, SeriesScan2] is put into a new pipeline. The
+   * remote exchange inside the new pipeline and the exchange of the new pipeline should be counted,
+   * the local one should not be counted.
+   */
+  @Test
+  public void testConsumeAllChildrenPipelineBuilderCountExchangeInChildPipeline()
+      throws IllegalPathException {
+    TypeProvider typeProvider = new TypeProvider();
+    FullOuterTimeJoinNode fullOuterTimeJoinNode =
+        new FullOuterTimeJoinNode(new PlanNodeId("TimeJoinNode"), Ordering.ASC);
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 0));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 1));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange0", true));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("RemoteExchange0", false));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 2));
+    LocalExecutionPlanContext context =
+        createLocalExecutionPlanContextWithQueryId(
+            typeProvider, new QueryId("test_count_exchange_in_child_pipeline"));
+    context.setDegreeOfParallelism(2);
+
+    List<Operator> childrenOperator =
+        operatorTreeGenerator.dealWithConsumeAllChildrenPipelineBreaker(
+            fullOuterTimeJoinNode, context);
+    assertEquals(1, context.getPipelineNumber());
+    assertEquals(2, childrenOperator.size());
+    assertEquals(SeriesScanOperator.class, childrenOperator.get(0).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(1).getClass());
+    // RemoteExchange0 + the exchange of the new pipeline
+    assertEquals(2, context.getExchangeSumNum());
+  }
+
   private ExchangeNode createExchangeNode(String planNodeId, boolean isSameNode) {
     ExchangeNode exchangeNode = new ExchangeNode(new PlanNodeId(planNodeId));
     exchangeNode.setUpstream(

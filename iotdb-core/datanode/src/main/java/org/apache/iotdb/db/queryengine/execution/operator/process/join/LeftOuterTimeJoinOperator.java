@@ -252,53 +252,25 @@ public class LeftOuterTimeJoinOperator implements ProcessOperator {
 
   private void appendAllLeftTableAndFillNullForRightTable() {
     int rowSize = leftTsBlock.getPositionCount();
-    // append time column
     TimeColumnBuilder timeColumnBuilder = resultBuilder.getTimeColumnBuilder();
     Column leftTimeColumn = leftTsBlock.getTimeColumn();
-    for (int i = leftIndex; i < rowSize; i++) {
-      timeColumnBuilder.writeLong(leftTimeColumn.getLong(i));
-    }
-
-    resultBuilder.declarePositions(rowSize - leftIndex);
-
-    // append value column of left table
-    appendValueColumnForLeftTable(rowSize);
-
-    // append null for each column of right table
-    appendNullForRightTable(rowSize);
-
-    // clean leftTsBlock
-    leftTsBlock = null;
-    leftIndex = 0;
-  }
-
-  private void appendValueColumnForLeftTable(int rowSize) {
-    for (int i = 0; i < leftColumnCount; i++) {
-      ColumnBuilder columnBuilder = resultBuilder.getColumnBuilder(getOutputColumnIndex(i, true));
-      Column valueColumn = leftTsBlock.getColumn(i);
-
-      if (valueColumn.mayHaveNull()) {
-        for (int rowIndex = leftIndex; rowIndex < rowSize; rowIndex++) {
-          if (valueColumn.isNull(rowIndex)) {
-            columnBuilder.appendNull();
-          } else {
-            columnBuilder.write(valueColumn, rowIndex);
-          }
-        }
-      } else {
-        // no null in current column, no need to do isNull judgement for each row in for-loop
-        for (int rowIndex = leftIndex; rowIndex < rowSize; rowIndex++) {
-          columnBuilder.write(valueColumn, rowIndex);
-        }
+    // append row by row, so that the result is bounded by max_tsblock_size_in_bytes, remaining rows
+    // of leftTsBlock will be output in the next call
+    while (leftIndex < rowSize && !resultBuilder.isFull()) {
+      timeColumnBuilder.writeLong(leftTimeColumn.getLong(leftIndex));
+      resultBuilder.declarePosition();
+      // append null for each column of right table
+      for (int i = leftColumnCount; i < outputColumnCount; i++) {
+        resultBuilder.getColumnBuilder(getOutputColumnIndex(i, false)).appendNull();
       }
+      // append value columns of left table, leftIndex will be increased by one
+      appendLeftTableRow();
     }
-  }
 
-  private void appendNullForRightTable(int rowSize) {
-    int nullCount = rowSize - leftIndex;
-    for (int i = leftColumnCount; i < outputColumnCount; i++) {
-      ColumnBuilder columnBuilder = resultBuilder.getColumnBuilder(getOutputColumnIndex(i, false));
-      columnBuilder.appendNull(nullCount);
+    if (leftIndex == rowSize) {
+      // clean leftTsBlock
+      leftTsBlock = null;
+      leftIndex = 0;
     }
   }
 

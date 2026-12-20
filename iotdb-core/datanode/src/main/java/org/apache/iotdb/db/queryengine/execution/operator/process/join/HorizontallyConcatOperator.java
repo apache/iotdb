@@ -69,60 +69,63 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
 
   @Override
   public TsBlock next() throws Exception {
-    // return the remaining part of the previously built TsBlock which exceeds
-    // max_tsblock_size_in_bytes first
-    if (retainedTsBlock != null) {
-      return getResultFromRetainedTsBlock();
-    }
     if (!prepareInput()) {
       return null;
     }
-    tsBlockBuilder.reset();
     // Indicates how many rows can be built in this calculate
     int maxRowCanBuild = Integer.MAX_VALUE;
+    Column[][] valueColumns = new Column[inputOperatorsCount][];
     for (int i = 0; i < inputOperatorsCount; i++) {
       maxRowCanBuild =
           Math.min(maxRowCanBuild, inputTsBlocks[i].getPositionCount() - inputIndex[i]);
+      valueColumns[i] = inputTsBlocks[i].getValueColumns();
     }
 
     Column firstTimeColumn = inputTsBlocks[0].getTimeColumn();
     TimeColumnBuilder timeColumnBuilder = tsBlockBuilder.getTimeColumnBuilder();
     ColumnBuilder[] valueColumnBuilders = tsBlockBuilder.getValueColumnBuilders();
 
-    // Build TimeColumn according to the first inputTsBlock
-    int currTsBlockIndex = inputIndex[0];
-    for (int row = 0; row < maxRowCanBuild; row++) {
-      timeColumnBuilder.writeLong(firstTimeColumn.getLong(currTsBlockIndex + row));
-      tsBlockBuilder.declarePosition();
-    }
-
-    // Build ValueColumns according to inputTsBlocks
-    int valueBuilderIndex = 0; // Indicate which valueColumnBuilder should use
-    for (int i = 0; i < inputOperatorsCount; i++) {
-      currTsBlockIndex = inputIndex[i];
-      for (Column column : inputTsBlocks[i].getValueColumns()) {
-        for (int row = 0; row < maxRowCanBuild; row++) {
-          if (column.isNull(currTsBlockIndex + row)) {
+    // Build the result row by row, so that the real size of the result is checked against
+    // max_tsblock_size_in_bytes after each row (at least one row is always built). Rows which are
+    // not consumed stay in inputTsBlocks and will be output in the next call.
+    int row = 0;
+    while (row < maxRowCanBuild && !tsBlockBuilder.isFull()) {
+      // Build TimeColumn according to the first inputTsBlock
+      timeColumnBuilder.writeLong(firstTimeColumn.getLong(inputIndex[0] + row));
+      // Build ValueColumns according to inputTsBlocks
+      int valueBuilderIndex = 0; // Indicate which valueColumnBuilder should use
+      for (int i = 0; i < inputOperatorsCount; i++) {
+        int position = inputIndex[i] + row;
+        for (Column column : valueColumns[i]) {
+          if (column.isNull(position)) {
             valueColumnBuilders[valueBuilderIndex].appendNull();
           } else {
-            valueColumnBuilders[valueBuilderIndex].write(column, currTsBlockIndex + row);
+            valueColumnBuilders[valueBuilderIndex].write(column, position);
           }
+          valueBuilderIndex++;
         }
-        valueBuilderIndex++;
       }
-      inputIndex[i] += maxRowCanBuild;
+      tsBlockBuilder.declarePosition();
+      row++;
     }
-    resultTsBlock = tsBlockBuilder.build();
-    return checkTsBlockSizeAndGetResult();
+
+    for (int i = 0; i < inputOperatorsCount; i++) {
+      inputIndex[i] += row;
+      if (inputIndex[i] == inputTsBlocks[i].getPositionCount()) {
+        // release the consumed TsBlock as early as possible
+        inputTsBlocks[i] = null;
+        inputIndex[i] = 0;
+      }
+    }
+    TsBlock result = tsBlockBuilder.build();
+    tsBlockBuilder.reset();
+    return result;
   }
 
   @Override
   public boolean hasNext() throws Exception {
     if (finished) {
       return false;
-    }
-    if (retainedTsBlock != null) {
-      return true;
     }
     return !isEmpty(readyChildIndex)
         || (children.get(readyChildIndex) != null
@@ -133,9 +136,6 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
   public boolean isFinished() throws Exception {
     if (finished) {
       return true;
-    }
-    if (retainedTsBlock != null) {
-      return false;
     }
     finished =
         isEmpty(readyChildIndex)
@@ -162,7 +162,8 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
 
   @Override
   public long calculateMaxReturnSize() {
-    return children.stream().mapToLong(Operator::calculateMaxReturnSize).sum();
+    // the size of each output TsBlock is bounded by max_tsblock_size_in_bytes
+    return maxReturnSize;
   }
 
   @Override

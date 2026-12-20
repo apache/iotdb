@@ -237,6 +237,7 @@ public class LastQueryOperator implements ProcessOperator {
             : children.stream()
                 .mapToLong(MemoryEstimationHelper::getEstimatedSizeOfAccountableObject)
                 .sum())
-        + (tsBlockBuilder == null ? 0 : tsBlockBuilder.getRetainedSizeInBytes());
+        + (tsBlockBuilder == null ? 0 : tsBlockBuilder.getRetainedSizeInBytes())
+        + (pendingTsBlock == null ? 0 : pendingTsBlock.getRetainedSizeInBytes());
   }
 }

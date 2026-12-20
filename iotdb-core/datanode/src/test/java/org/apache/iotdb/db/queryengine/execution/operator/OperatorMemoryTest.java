@@ -408,6 +408,20 @@ public class OperatorMemoryTest {
     assertEquals(
         16 * 1024L + 1024L + 4 * 512L,
         lastQuerySortOperator.calculateRetainedSizeAfterCallingNext());
+
+    // all the series hit the last cache, there is no child
+    LastQuerySortOperator allCachedLastQuerySortOperator =
+        new LastQuerySortOperator(
+            Mockito.mock(OperatorContext.class),
+            tsBlock,
+            new ArrayList<>(),
+            Comparator.naturalOrder());
+    assertEquals(
+        DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES + tsBlock.getRetainedSizeInBytes(),
+        allCachedLastQuerySortOperator.calculateMaxPeekMemory());
+    assertEquals(
+        tsBlock.getRetainedSizeInBytes(),
+        allCachedLastQuerySortOperator.calculateRetainedSizeAfterCallingNext());
   }
 
   @Test
@@ -478,7 +492,8 @@ public class OperatorMemoryTest {
 
   @Test
   public void horizontallyConcatOperatorTest() {
-    long expectedMaxReturnSize = 0;
+    // output TsBlocks are bounded by max_tsblock_size_in_bytes
+    long expectedMaxReturnSize = DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES;
     long expectedMaxPeekMemory = 0;
     long childrenMaxPeekMemory = 0;
 
@@ -490,7 +505,6 @@ public class OperatorMemoryTest {
       Mockito.when(child.calculateRetainedSizeAfterCallingNext()).thenReturn(0L);
       children.add(child);
 
-      expectedMaxReturnSize += child.calculateMaxReturnSize();
       childrenMaxPeekMemory =
           Math.max(childrenMaxPeekMemory, expectedMaxPeekMemory + child.calculateMaxPeekMemory());
       expectedMaxPeekMemory += child.calculateMaxReturnSize();

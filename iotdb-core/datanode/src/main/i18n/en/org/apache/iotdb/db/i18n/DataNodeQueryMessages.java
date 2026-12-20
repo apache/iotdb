@@ -360,8 +360,6 @@ public final class DataNodeQueryMessages {
       "Some specified tag columns are not exist in query dataset.";
   public static final String NUMBER_OF_FIELD_COLUMNS_SHOULD_BE_LARGER_THAN =
       "Number of field columns should be larger than 0.";
-  public static final String ALL_CHILD_SHOULD_HAVE_SAME_TIME_COLUMN_RESULT =
-      "All child should have same time column result!";
   public static final String LAST_READ_RESULT_SHOULD_ONLY_HAVE_ONE_RECORD =
       "last read result should only have one record";
 
@@ -3140,8 +3138,6 @@ public final class DataNodeQueryMessages {
       "Data type %s is not supported.";
   public static final String QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC =
       "data type %s is not supported when convert data at client";
-  public static final String QUERY_EXCEPTION_CHILD_SIZE_OF_INNERTIMEJOINOPERATOR_SHOULD_BE_LARGER_THAN_4E7CF105 =
-      "Child size of InnerTimeJoinOperator should be larger than 1.";
   public static final String QUERY_EXCEPTION_THE_OPERATOR_CANNOT_CONTINUE_UNTIL_THE_FORECAST_EXECUTION_AF8A3145 =
       "The operator cannot continue until the forecast execution is done.";
   public static final String QUERY_EXCEPTION_RESULT_TYPE_MISMATCH_FOR_ATTRIBUTE_S_EXPECTED_S_ACTUAL_S_E5637B91 =

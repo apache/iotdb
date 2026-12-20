@@ -55,6 +55,8 @@ public class LastQuerySortOperator implements ProcessOperator {
 
   private final int cachedTsBlockSize;
 
+  private final long cachedTsBlockRetainedSize;
+
   // read index for cachedTsBlock
   private int cachedTsBlockRowIndex;
 
@@ -86,6 +88,7 @@ public class LastQuerySortOperator implements ProcessOperator {
       Comparator<Binary> timeSeriesComparator) {
     this.cachedTsBlock = cachedTsBlock;
     this.cachedTsBlockSize = cachedTsBlock.getPositionCount();
+    this.cachedTsBlockRetainedSize = cachedTsBlock.getRetainedSizeInBytes();
     this.operatorContext = operatorContext;
     this.children = children;
     this.inputOperatorsCount = children.size();
@@ -133,7 +136,12 @@ public class LastQuerySortOperator implements ProcessOperator {
           }
         }
       }
-      if (previousTsBlock == null || previousTsBlockIndex >= previousTsBlock.getPositionCount()) {
+      if (previousTsBlock != null && previousTsBlockIndex >= previousTsBlock.getPositionCount()) {
+        // release the consumed TsBlock as early as possible, it may be large
+        previousTsBlock = null;
+        previousTsBlockIndex = 0;
+      }
+      if (previousTsBlock == null) {
         cachedTsBlockRowIndex =
             LastQueryUtil.appendLastValueUntilFull(
                 tsBlockBuilder, cachedTsBlock, cachedTsBlockRowIndex);
@@ -212,6 +220,7 @@ public class LastQuerySortOperator implements ProcessOperator {
       }
     }
     cachedTsBlock = null;
+    previousTsBlock = null;
   }
 
   @Override
@@ -221,8 +230,8 @@ public class LastQuerySortOperator implements ProcessOperator {
 
   @Override
   public long calculateMaxPeekMemory() {
-    long maxPeekMemory = DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES + cachedTsBlock.getRetainedSizeInBytes();
-    long res = 0;
+    long maxPeekMemory = DEFAULT_MAX_TSBLOCK_SIZE_IN_BYTES + cachedTsBlockRetainedSize;
+    long res = maxPeekMemory;
     for (Operator child : children) {
       res = Math.max(res, maxPeekMemory + child.calculateMaxPeekMemory());
     }
@@ -242,7 +251,7 @@ public class LastQuerySortOperator implements ProcessOperator {
       childrenMaxReturnSize = Math.max(childrenMaxReturnSize, child.calculateMaxReturnSize());
       childrenSumRetainedSize += child.calculateRetainedSizeAfterCallingNext();
     }
-    return cachedTsBlock.getRetainedSizeInBytes() + childrenMaxReturnSize + childrenSumRetainedSize;
+    return cachedTsBlockRetainedSize + childrenMaxReturnSize + childrenSumRetainedSize;
   }
 
   @Override
@@ -254,7 +263,9 @@ public class LastQuerySortOperator implements ProcessOperator {
             : children.stream()
                 .mapToLong(MemoryEstimationHelper::getEstimatedSizeOfAccountableObject)
                 .sum())
-        + tsBlockBuilder.getRetainedSizeInBytes();
+        + tsBlockBuilder.getRetainedSizeInBytes()
+        + (cachedTsBlock == null ? 0 : cachedTsBlock.getRetainedSizeInBytes())
+        + (previousTsBlock == null ? 0 : previousTsBlock.getRetainedSizeInBytes());
   }
 
   private int getEndIndex() {
