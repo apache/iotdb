@@ -3183,12 +3183,12 @@ public final class DataNodePipeMessages {
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
   public static final String
-      LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_AN_ASYNCHRONOUS_CLIENT_BEFORE_THE_POOL_TIMEOUT_ARG_THE_POOL_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ALL_CLIENTS_ALLOWED_FOR_THIS_RECEIVER_WERE_BORROWED_IN_FLIGHT_PIPE_RPC_COUNTS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARE_ARG_A_CLIENT_CAN_STAY_BORROWED_BETWEEN_RPCS_WHILE_PROCESSING_A_TSFILE_AND_A_LARGE_HISTORICAL_TSFILE_CAN_KEEP_IT_OCCUPIED_LONGER_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_C10BC937 =
-          "TsFileInsertionEvent {} could not borrow an asynchronous client before the pool timeout "
-              + "({}). The pool had no idle client, usually because all clients allowed for this "
-              + "receiver were borrowed. In-flight Pipe RPC counts by type across the shared pool "
-              + "are {}. "
-              + "A client can stay borrowed between RPCs while processing a TsFile, and a large "
-              + "historical TsFile can keep it occupied longer. This temporary shortage does not "
-              + "indicate synchronization failure. The event will be retried.";
+      LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_A_CLIENT_WITHIN_ARG_THE_TARGET_ENDPOINT_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ITS_CLIENT_LIMIT_WAS_REACHED_AND_ALL_CLIENTS_WERE_BORROWED_IN_FLIGHT_PIPE_RPC_COUNTS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARE_ARG_CLIENTS_MAY_STAY_BORROWED_BETWEEN_REQUESTS_WHILE_A_TSFILE_IS_PROCESSED_SO_ACTIVE_COUNTS_CAN_BE_LOWER_THAN_BORROWED_CLIENT_COUNTS_LARGE_HISTORICAL_TSFILES_CAN_PROLONG_CLIENT_USE_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_3D68A9B0 =
+          "TsFileInsertionEvent {} could not borrow a client within {}. The target endpoint had no "
+              + "idle client, usually because its client limit was reached and all clients were "
+              + "borrowed. In-flight Pipe RPC counts by type across the shared pool are {}. "
+              + "Clients may stay borrowed between requests while a TsFile is processed, so active "
+              + "counts can be lower than borrowed client counts. Large historical TsFiles can "
+              + "prolong client use. This temporary shortage does not indicate synchronization "
+              + "failure. The event will be retried.";
 }
