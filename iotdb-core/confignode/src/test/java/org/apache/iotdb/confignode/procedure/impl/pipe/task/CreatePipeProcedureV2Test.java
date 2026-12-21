@@ -105,6 +105,45 @@ public class CreatePipeProcedureV2Test {
   }
 
   @Test
+  public void testValidateNormalizesProcessorAndConnectorAttributesBeforePluginExistence()
+      throws Exception {
+    final Map<String, String> processorAttributes = new HashMap<>();
+    processorAttributes.put(" PROCESSOR ", " DO-NOTHING-PROCESSOR ");
+    final Map<String, String> connectorAttributes = new HashMap<>();
+    connectorAttributes.put(" CONNECTOR ", " IOTDB-THRIFT-CONNECTOR ");
+    final TCreatePipeReq request =
+        new TCreatePipeReq("normalizedPipe", new HashMap<>())
+            .setExtractorAttributes(new HashMap<>())
+            .setProcessorAttributes(processorAttributes)
+            .setConnectorAttributes(connectorAttributes);
+
+    final PipeTaskInfo taskInfo = Mockito.mock(PipeTaskInfo.class);
+    Mockito.when(taskInfo.checkBeforeCreatePipe(request)).thenReturn(true);
+    final CreatePipeProcedureV2 procedure =
+        new CreatePipeProcedureV2(request, new AtomicReference<>(taskInfo));
+
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final PipeManager pipeManager = Mockito.mock(PipeManager.class);
+    final PipePluginCoordinator pipePluginCoordinator = Mockito.mock(PipePluginCoordinator.class);
+    final PipePluginInfo pipePluginInfo = Mockito.mock(PipePluginInfo.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getPipeManager()).thenReturn(pipeManager);
+    Mockito.when(pipeManager.getPipePluginCoordinator()).thenReturn(pipePluginCoordinator);
+    Mockito.when(pipePluginCoordinator.getPipePluginInfo()).thenReturn(pipePluginInfo);
+
+    assertTrue(procedure.executeFromValidateTask(env));
+
+    assertEquals("do-nothing-processor", request.getProcessorAttributes().get("processor"));
+    assertEquals("iotdb-thrift-connector", request.getConnectorAttributes().get("connector"));
+    Mockito.verify(pipePluginInfo)
+        .checkPipePluginExistence(
+            Mockito.eq(request.getExtractorAttributes()),
+            Mockito.eq(request.getProcessorAttributes()),
+            Mockito.eq(request.getConnectorAttributes()));
+  }
+
+  @Test
   public void testDataNodeConstructionFailureIsRecorded() throws Exception {
     final String pipeName = "failedHistoryPipe";
     final TCreatePipeReq request = createPipeRequest(pipeName);
