@@ -697,8 +697,7 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
     mayLimitRateAndRecordIO(requiredBytes, () -> true);
   }
 
-  private boolean mayLimitRateAndRecordIO(
-      final long requiredBytes, final BooleanSupplier canContinue) {
+  boolean mayLimitRateAndRecordIO(final long requiredBytes, final BooleanSupplier canContinue) {
     PipeResourceMetrics.getInstance().recordDiskIO(requiredBytes);
     if (enableSendTsFileLimit) {
       return TsFileSendRateLimiter.getInstance().acquire(requiredBytes, canContinue);

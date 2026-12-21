@@ -58,6 +58,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.zip.CRC32;
 
 public class IoTDBDataRegionAirGapSinkTest {
@@ -710,6 +711,12 @@ public class IoTDBDataRegionAirGapSinkTest {
     @Override
     protected void mayLimitRateAndRecordIO(final long requiredBytes) {
       rateLimitedBytes.addAndGet(requiredBytes);
+    }
+
+    @Override
+    boolean mayLimitRateAndRecordIO(final long requiredBytes, final BooleanSupplier canContinue) {
+      rateLimitedBytes.addAndGet(requiredBytes);
+      return canContinue.getAsBoolean();
     }
 
     private static class TestingAirGapSocket extends AirGapSocket {
