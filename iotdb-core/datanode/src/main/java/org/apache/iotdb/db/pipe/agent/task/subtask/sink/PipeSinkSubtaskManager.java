@@ -153,7 +153,7 @@ public class PipeSinkSubtaskManager {
         try {
           if (pipeSink instanceof IoTDBDataRegionAsyncSink) {
             ((IoTDBDataRegionAsyncSink) pipeSink).setTransferTsFileCounter(counter);
-            if (pendingQueue instanceof PipeRealtimePriorityBlockingQueue) {
+            if (enableCompaction && pendingQueue instanceof PipeRealtimePriorityBlockingQueue) {
               final PipeRealtimePriorityBlockingQueue realtimeQueue =
                   (PipeRealtimePriorityBlockingQueue) pendingQueue;
               realtimeQueue.enableTsFileStartupReservation();

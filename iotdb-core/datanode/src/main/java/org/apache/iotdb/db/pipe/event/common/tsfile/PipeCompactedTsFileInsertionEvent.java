@@ -39,6 +39,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -259,6 +260,7 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
         Collections.newSetFromMap(new IdentityHashMap<>());
     private int remainingTargetCount;
     private PipeCompactedTsFileInsertionEvent commitEvent;
+    private final BiConsumer<PipeCompactedTsFileInsertionEvent, List<Long>> commitAction;
     private boolean commitInProgress;
     private boolean committed;
     private boolean cancelled;
@@ -268,9 +270,24 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
         final int targetCount,
         final PipeCompactedTsFileInsertionEvent commitEvent,
         final Collection<CommitBarrier> dependencies) {
+      this(
+          commitIds,
+          targetCount,
+          commitEvent,
+          dependencies,
+          PipeCompactedTsFileInsertionEvent::commitBarrierIds);
+    }
+
+    CommitBarrier(
+        final List<Long> commitIds,
+        final int targetCount,
+        final PipeCompactedTsFileInsertionEvent commitEvent,
+        final Collection<CommitBarrier> dependencies,
+        final BiConsumer<PipeCompactedTsFileInsertionEvent, List<Long>> commitAction) {
       this.commitIds = Collections.unmodifiableList(new ArrayList<>(commitIds));
       this.remainingTargetCount = targetCount;
       this.commitEvent = commitEvent;
+      this.commitAction = commitAction;
       for (final CommitBarrier dependency : dependencies) {
         if (unresolvedDependencies.add(dependency)) {
           dependency.addDependent(this);
@@ -353,16 +370,24 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
         event = commitEvent;
       }
 
-      event.commitBarrierIds(commitIds);
-
-      final List<CommitBarrier> completedDependents;
-      synchronized (this) {
-        commitInProgress = false;
-        committed = true;
-        completedDependents = new ArrayList<>(dependents);
-        dependents.clear();
+      boolean commitSucceeded = false;
+      List<CommitBarrier> completedDependents = Collections.emptyList();
+      try {
+        commitAction.accept(event, commitIds);
+        commitSucceeded = true;
+      } finally {
+        synchronized (this) {
+          commitInProgress = false;
+          if (commitSucceeded) {
+            committed = true;
+            completedDependents = new ArrayList<>(dependents);
+            dependents.clear();
+          }
+        }
       }
-      completedDependents.forEach(dependent -> dependent.dependencyCompleted(this, false));
+      if (commitSucceeded) {
+        completedDependents.forEach(dependent -> dependent.dependencyCompleted(this, false));
+      }
     }
 
     private void cancel() {

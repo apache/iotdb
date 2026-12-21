@@ -145,7 +145,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
         PIPE_CONFIG.getPipeRealTimeQueueMaxWaitingTsFileSize();
 
     if (pollTsFileCounter.get() >= PIPE_CONFIG.getPipeRealTimeQueuePollTsFileThreshold()
-        && offerTsFileCounter.get() < realTimeQueueMaxWaitingTsFileSize) {
+        && hasTsFileStartupCapacity(realTimeQueueMaxWaitingTsFileSize)) {
       event =
           pollTsFileEventIfCapacityAvailable(
               pollHistoricalTsFileThreshold, realTimeQueueMaxWaitingTsFileSize);
@@ -155,7 +155,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
     if (Objects.isNull(event)) {
       // Sequentially poll the first offered non-TsFileInsertionEvent
       event = super.directPoll();
-      if (Objects.isNull(event) && offerTsFileCounter.get() < realTimeQueueMaxWaitingTsFileSize) {
+      if (Objects.isNull(event) && hasTsFileStartupCapacity(realTimeQueueMaxWaitingTsFileSize)) {
         event =
             pollTsFileEventIfCapacityAvailable(
                 pollHistoricalTsFileThreshold, realTimeQueueMaxWaitingTsFileSize);
@@ -188,7 +188,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
         PIPE_CONFIG.getPipeRealTimeQueueMaxWaitingTsFileSize();
 
     if (pollTsFileCounter.get() >= PIPE_CONFIG.getPipeRealTimeQueuePollTsFileThreshold()
-        && offerTsFileCounter.get() < realTimeQueueMaxWaitingTsFileSize) {
+        && hasTsFileStartupCapacity(realTimeQueueMaxWaitingTsFileSize)) {
       event =
           pollTsFileEventIfCapacityAvailable(
               pollHistoricalTsFileThreshold, realTimeQueueMaxWaitingTsFileSize);
@@ -197,7 +197,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
     if (event == null) {
       // Sequentially poll the first offered non-TsFileInsertionEvent
       event = super.directPoll();
-      if (event == null && offerTsFileCounter.get() < realTimeQueueMaxWaitingTsFileSize) {
+      if (event == null && hasTsFileStartupCapacity(realTimeQueueMaxWaitingTsFileSize)) {
         // Keep excess TsFiles in this queue so compaction can still replace them.
         event =
             pollTsFileEventIfCapacityAvailable(
@@ -211,7 +211,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
     // If no event is available, block until an event is available
     if (Objects.isNull(event)) {
       event = waitedPollNonTsFileEvent(realTimeQueueMaxWaitingTsFileSize);
-      if (Objects.isNull(event) && offerTsFileCounter.get() < realTimeQueueMaxWaitingTsFileSize) {
+      if (Objects.isNull(event) && hasTsFileStartupCapacity(realTimeQueueMaxWaitingTsFileSize)) {
         event =
             pollTsFileEventIfCapacityAvailable(
                 pollHistoricalTsFileThreshold, realTimeQueueMaxWaitingTsFileSize);
@@ -225,7 +225,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
   }
 
   private Event waitedPollNonTsFileEvent(final int maxWaitingTsFiles) {
-    if (offerTsFileCounter.get() < maxWaitingTsFiles) {
+    if (hasTsFileStartupCapacity(maxWaitingTsFiles)) {
       // Capacity may have become available since the initial poll. Do not delay queued files.
       return tsfileInsertEventDeque.isEmpty() ? super.waitedPoll() : super.directPoll();
     }
@@ -241,7 +241,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
       try {
         Event event;
         while ((event = super.directPoll()) == null
-            && offerTsFileCounter.get() >= maxWaitingTsFiles) {
+            && !hasTsFileStartupCapacity(maxWaitingTsFiles)) {
           final long remainingNanos = timeoutNanos - (System.nanoTime() - startTime);
           if (remainingNanos <= 0) {
             return null;
@@ -270,15 +270,6 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
 
   public void replace(
       String dataRegionId, Set<TsFileResource> sourceFiles, List<TsFileResource> targetFiles) {
-    synchronized (tsfileInsertEventDequeLock) {
-      replaceTsFileInsertionEvents(dataRegionId, sourceFiles, targetFiles);
-    }
-  }
-
-  private void replaceTsFileInsertionEvents(
-      final String dataRegionId,
-      final Set<TsFileResource> sourceFiles,
-      final List<TsFileResource> targetFiles) {
     if (!enableCompaction) {
       return;
     }
@@ -287,43 +278,45 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
     }
 
     final int regionId = Integer.parseInt(dataRegionId);
-    final List<TsFileInsertionEvent> queueSnapshot = new ArrayList<>(tsfileInsertEventDeque);
     final Set<Path> sourceFilePaths =
         sourceFiles.stream()
             .map(TsFileResource::getTsFile)
             .map(PipeRealtimePriorityBlockingQueue::normalizePath)
             .collect(Collectors.toSet());
-    final List<PipeTsFileInsertionEvent> regionEventsInQueue =
-        queueSnapshot.stream()
-            .filter(
-                event ->
-                    event instanceof PipeTsFileInsertionEvent
-                        && ((PipeTsFileInsertionEvent) event).getRegionId() == regionId)
-            .map(event -> (PipeTsFileInsertionEvent) event)
-            .collect(Collectors.toList());
-
-    final Map<CommitterKey, Set<PipeTsFileInsertionEvent>> eventsToBeRemovedGroupByCommitterKey =
-        regionEventsInQueue.stream()
-            .filter(event -> sourceFilePaths.contains(normalizePath(event.getSourceTsFile())))
-            .collect(
-                Collectors.groupingBy(
-                    PipeTsFileInsertionEvent::getCommitterKey, Collectors.toSet()))
-            .entrySet()
-            .stream()
-            // Replace only when every source file is present exactly once for this pipe.
-            .filter(entry -> entry.getValue().size() == sourceFilePaths.size())
-            .filter(
-                entry ->
-                    entry.getValue().stream()
-                        .map(PipeTsFileInsertionEvent::getSourceTsFile)
-                        .map(PipeRealtimePriorityBlockingQueue::normalizePath)
-                        .collect(Collectors.toSet())
-                        .equals(sourceFilePaths))
-            .filter(
-                entry ->
-                    areSourceEventsAtQueueHead(
-                        regionEventsInQueue, entry.getKey(), entry.getValue()))
-            .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    final Map<CommitterKey, Set<PipeTsFileInsertionEvent>> eventsToBeRemovedGroupByCommitterKey;
+    synchronized (tsfileInsertEventDequeLock) {
+      final List<TsFileInsertionEvent> queueSnapshot = new ArrayList<>(tsfileInsertEventDeque);
+      final List<PipeTsFileInsertionEvent> regionEventsInQueue =
+          queueSnapshot.stream()
+              .filter(
+                  event ->
+                      event instanceof PipeTsFileInsertionEvent
+                          && ((PipeTsFileInsertionEvent) event).getRegionId() == regionId)
+              .map(event -> (PipeTsFileInsertionEvent) event)
+              .collect(Collectors.toList());
+      eventsToBeRemovedGroupByCommitterKey =
+          regionEventsInQueue.stream()
+              .filter(event -> sourceFilePaths.contains(normalizePath(event.getSourceTsFile())))
+              .collect(
+                  Collectors.groupingBy(
+                      PipeTsFileInsertionEvent::getCommitterKey, Collectors.toSet()))
+              .entrySet()
+              .stream()
+              // Replace only when every source file is present exactly once for this pipe.
+              .filter(entry -> entry.getValue().size() == sourceFilePaths.size())
+              .filter(
+                  entry ->
+                      entry.getValue().stream()
+                          .map(PipeTsFileInsertionEvent::getSourceTsFile)
+                          .map(PipeRealtimePriorityBlockingQueue::normalizePath)
+                          .collect(Collectors.toSet())
+                          .equals(sourceFilePaths))
+              .filter(
+                  entry ->
+                      areSourceEventsAtQueueHead(
+                          regionEventsInQueue, entry.getKey(), entry.getValue()))
+              .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+    }
     if (eventsToBeRemovedGroupByCommitterKey.isEmpty()) {
       LOGGER.info(
           DataNodePipeMessages.REGION_NO_TSFILEINSERTIONEVENTS_TO_REPLACE_FOR_SOURCE,
@@ -334,33 +327,12 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
       return;
     }
 
-    final Set<PipeTsFileInsertionEvent> eventsToRemove = new HashSet<>();
-    for (final Set<PipeTsFileInsertionEvent> events :
-        eventsToBeRemovedGroupByCommitterKey.values()) {
-      eventsToRemove.addAll(events);
-    }
-
-    // Serialize with TsFile polling so a selected source event cannot be committed while its
-    // replacement is being constructed.
-    final Set<PipeTsFileInsertionEvent> removedEvents =
-        eventsToRemove.stream().filter(tsfileInsertEventDeque::remove).collect(Collectors.toSet());
-    if (removedEvents.size() != eventsToRemove.size()) {
-      restoreTsFileInsertionEventQueue(queueSnapshot);
-      return;
-    }
-
-    final Map<CommitterKey, Set<PipeTsFileInsertionEvent>> removedEventsGroupByCommitterKey =
-        removedEvents.stream()
-            .collect(
-                Collectors.groupingBy(
-                    PipeTsFileInsertionEvent::getCommitterKey, Collectors.toSet()));
-
     final Map<CommitterKey, List<PipeTsFileInsertionEvent>> eventsToBeAddedGroupByCommitterKey =
         new HashMap<>();
     final List<PipeTsFileInsertionEvent> createdReplacementEvents = new ArrayList<>();
     try {
       for (final Map.Entry<CommitterKey, Set<PipeTsFileInsertionEvent>> entry :
-          removedEventsGroupByCommitterKey.entrySet()) {
+          eventsToBeRemovedGroupByCommitterKey.entrySet()) {
         final CommitterKey committerKey = entry.getKey();
         final PipeTsFileInsertionEvent anyEvent =
             entry.getValue().stream().findFirst().orElse(null);
@@ -380,115 +352,116 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
       }
     } catch (final RuntimeException e) {
       closeUnreferencedReplacementEvents(createdReplacementEvents, Collections.emptySet());
-      restoreTsFileInsertionEventQueue(queueSnapshot);
       throw e;
     }
 
-    final List<PipeTsFileInsertionEvent> successfullyReferenceIncreasedEvents = new ArrayList<>();
-    final Set<PipeTsFileInsertionEvent> successfullyReferenceIncreasedEventSet =
-        Collections.newSetFromMap(new IdentityHashMap<>());
-    boolean allSuccess = true;
-    outerLoop:
-    for (final List<PipeTsFileInsertionEvent> events :
-        eventsToBeAddedGroupByCommitterKey.values()) {
-      for (final PipeTsFileInsertionEvent event : events) {
-        try {
-          if (!event.increaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName())) {
-            allSuccess = false;
-            break outerLoop;
-          }
-          successfullyReferenceIncreasedEvents.add(event);
-          successfullyReferenceIncreasedEventSet.add(event);
-        } catch (final Exception e) {
-          allSuccess = false;
-          break outerLoop;
+    if (!increaseReplacementEventReferences(createdReplacementEvents)) {
+      return;
+    }
+
+    boolean replacementInstalled = false;
+    try {
+      synchronized (tsfileInsertEventDequeLock) {
+        final List<TsFileInsertionEvent> queueSnapshot = new ArrayList<>(tsfileInsertEventDeque);
+        final List<PipeTsFileInsertionEvent> regionEventsInQueue =
+            queueSnapshot.stream()
+                .filter(
+                    event ->
+                        event instanceof PipeTsFileInsertionEvent
+                            && ((PipeTsFileInsertionEvent) event).getRegionId() == regionId)
+                .map(event -> (PipeTsFileInsertionEvent) event)
+                .collect(Collectors.toList());
+        if (!areReplacementSourcesStillQueued(
+            queueSnapshot, regionEventsInQueue, eventsToBeRemovedGroupByCommitterKey)) {
+          return;
         }
+
+        final Set<PipeTsFileInsertionEvent> eventsToRemove = new HashSet<>();
+        eventsToBeRemovedGroupByCommitterKey.values().forEach(eventsToRemove::addAll);
+        eventsToRemove.forEach(tsfileInsertEventDeque::remove);
+
+        for (final Map.Entry<CommitterKey, Set<PipeTsFileInsertionEvent>> entry :
+            eventsToBeRemovedGroupByCommitterKey.entrySet()) {
+          final List<PipeTsFileInsertionEvent> replacementEvents =
+              eventsToBeAddedGroupByCommitterKey.get(entry.getKey());
+          final PipeCompactedTsFileInsertionEvent commitEvent =
+              (PipeCompactedTsFileInsertionEvent)
+                  replacementEvents.get(replacementEvents.size() - 1);
+          final Set<PipeCompactedTsFileInsertionEvent.CommitBarrier> inheritedCommitBarriers =
+              Collections.newSetFromMap(new IdentityHashMap<>());
+          for (final PipeTsFileInsertionEvent sourceEvent : entry.getValue()) {
+            if (sourceEvent instanceof PipeCompactedTsFileInsertionEvent) {
+              inheritedCommitBarriers.addAll(
+                  ((PipeCompactedTsFileInsertionEvent) sourceEvent).getCommitBarriers());
+            }
+          }
+
+          final PipeCompactedTsFileInsertionEvent.CommitBarrier commitBarrier =
+              new PipeCompactedTsFileInsertionEvent.CommitBarrier(
+                  replacementEvents.get(0).getCommitIds(),
+                  replacementEvents.size(),
+                  commitEvent,
+                  inheritedCommitBarriers);
+          entry
+              .getValue()
+              .forEach(sourceEvent -> sourceEvent.deferCommitForCompactionReplacement(commitEvent));
+          for (final PipeTsFileInsertionEvent replacementEvent : replacementEvents) {
+            final PipeCompactedTsFileInsertionEvent compactedEvent =
+                (PipeCompactedTsFileInsertionEvent) replacementEvent;
+            inheritedCommitBarriers.forEach(compactedEvent::addCommitBarrier);
+            compactedEvent.addCommitBarrier(commitBarrier);
+          }
+
+          for (final PipeCompactedTsFileInsertionEvent.CommitBarrier inheritedCommitBarrier :
+              inheritedCommitBarriers) {
+            final int replacedTargetCount =
+                (int)
+                    entry.getValue().stream()
+                        .filter(PipeCompactedTsFileInsertionEvent.class::isInstance)
+                        .map(PipeCompactedTsFileInsertionEvent.class::cast)
+                        .filter(
+                            sourceEvent ->
+                                sourceEvent.getCommitBarriers().contains(inheritedCommitBarrier))
+                        .count();
+            inheritedCommitBarrier.replaceTargets(
+                replacedTargetCount, replacementEvents.size(), commitEvent);
+          }
+        }
+
+        for (final List<PipeTsFileInsertionEvent> events :
+            eventsToBeAddedGroupByCommitterKey.values()) {
+          // Insert outputs at the oldest source position while preserving their file order.
+          for (int i = events.size() - 1; i >= 0; i--) {
+            final PipeTsFileInsertionEvent event = events.get(i);
+            tsfileInsertEventDeque.addFirst(event);
+            eventCounter.increaseEventCount(event);
+          }
+        }
+
+        eventsToRemove.forEach(eventCounter::decreaseEventCount);
+        replacementInstalled = true;
+      }
+    } finally {
+      if (!replacementInstalled) {
+        releaseReplacementEventReferences(createdReplacementEvents);
       }
     }
-    if (!allSuccess) {
-      for (final PipeTsFileInsertionEvent event : successfullyReferenceIncreasedEvents) {
+
+    for (final Set<PipeTsFileInsertionEvent> events :
+        eventsToBeRemovedGroupByCommitterKey.values()) {
+      for (final PipeTsFileInsertionEvent event : events) {
         try {
-          event.clearReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName());
+          event.decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
         } catch (final Exception e) {
           LOGGER.warn(DataNodePipeMessages.FAILED_TO_DECREASE_REFERENCE_COUNT_FOR_EVENT, event, e);
         }
       }
-      closeUnreferencedReplacementEvents(
-          createdReplacementEvents, successfullyReferenceIncreasedEventSet);
-      restoreTsFileInsertionEventQueue(queueSnapshot);
-      return;
-    }
-
-    for (final Map.Entry<CommitterKey, Set<PipeTsFileInsertionEvent>> entry :
-        removedEventsGroupByCommitterKey.entrySet()) {
-      final List<PipeTsFileInsertionEvent> replacementEvents =
-          eventsToBeAddedGroupByCommitterKey.get(entry.getKey());
-      final PipeCompactedTsFileInsertionEvent commitEvent =
-          (PipeCompactedTsFileInsertionEvent) replacementEvents.get(replacementEvents.size() - 1);
-      final Set<PipeCompactedTsFileInsertionEvent.CommitBarrier> inheritedCommitBarriers =
-          Collections.newSetFromMap(new IdentityHashMap<>());
-      for (final PipeTsFileInsertionEvent sourceEvent : entry.getValue()) {
-        if (sourceEvent instanceof PipeCompactedTsFileInsertionEvent) {
-          inheritedCommitBarriers.addAll(
-              ((PipeCompactedTsFileInsertionEvent) sourceEvent).getCommitBarriers());
-        }
-      }
-
-      final PipeCompactedTsFileInsertionEvent.CommitBarrier commitBarrier =
-          new PipeCompactedTsFileInsertionEvent.CommitBarrier(
-              replacementEvents.get(0).getCommitIds(),
-              replacementEvents.size(),
-              commitEvent,
-              inheritedCommitBarriers);
-      entry
-          .getValue()
-          .forEach(sourceEvent -> sourceEvent.deferCommitForCompactionReplacement(commitEvent));
-      for (final PipeTsFileInsertionEvent replacementEvent : replacementEvents) {
-        final PipeCompactedTsFileInsertionEvent compactedEvent =
-            (PipeCompactedTsFileInsertionEvent) replacementEvent;
-        inheritedCommitBarriers.forEach(compactedEvent::addCommitBarrier);
-        compactedEvent.addCommitBarrier(commitBarrier);
-      }
-
-      for (final PipeCompactedTsFileInsertionEvent.CommitBarrier inheritedCommitBarrier :
-          inheritedCommitBarriers) {
-        final int replacedTargetCount =
-            (int)
-                entry.getValue().stream()
-                    .filter(PipeCompactedTsFileInsertionEvent.class::isInstance)
-                    .map(PipeCompactedTsFileInsertionEvent.class::cast)
-                    .filter(
-                        sourceEvent ->
-                            sourceEvent.getCommitBarriers().contains(inheritedCommitBarrier))
-                    .count();
-        inheritedCommitBarrier.replaceTargets(
-            replacedTargetCount, replacementEvents.size(), commitEvent);
-      }
-    }
-
-    for (final List<PipeTsFileInsertionEvent> events :
-        eventsToBeAddedGroupByCommitterKey.values()) {
-      // Insert outputs at the oldest source position while preserving their file order.
-      for (int i = events.size() - 1; i >= 0; i--) {
-        final PipeTsFileInsertionEvent event = events.get(i);
-        tsfileInsertEventDeque.addFirst(event);
-        eventCounter.increaseEventCount(event);
-      }
-    }
-
-    for (final PipeTsFileInsertionEvent event : removedEvents) {
-      try {
-        event.decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
-      } catch (final Exception e) {
-        LOGGER.warn(DataNodePipeMessages.FAILED_TO_DECREASE_REFERENCE_COUNT_FOR_EVENT, event, e);
-      }
-      eventCounter.decreaseEventCount(event);
     }
 
     LOGGER.info(
         DataNodePipeMessages.REGION_REPLACED_TSFILEINSERTIONEVENTS_WITH,
         regionId,
-        removedEventsGroupByCommitterKey.values().stream()
+        eventsToBeRemovedGroupByCommitterKey.values().stream()
             .flatMap(Set::stream)
             .map(PipeTsFileInsertionEvent::coreReportMessage)
             .collect(Collectors.joining(", ")),
@@ -496,6 +469,56 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
             .flatMap(List::stream)
             .map(PipeTsFileInsertionEvent::coreReportMessage)
             .collect(Collectors.joining(", ")));
+  }
+
+  boolean increaseReplacementEventReferences(
+      final List<PipeTsFileInsertionEvent> replacementEvents) {
+    final List<PipeTsFileInsertionEvent> successfullyReferenceIncreasedEvents = new ArrayList<>();
+    final Set<PipeTsFileInsertionEvent> successfullyReferenceIncreasedEventSet =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    for (final PipeTsFileInsertionEvent event : replacementEvents) {
+      try {
+        if (!event.increaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName())) {
+          releaseReplacementEventReferences(successfullyReferenceIncreasedEvents);
+          closeUnreferencedReplacementEvents(
+              replacementEvents, successfullyReferenceIncreasedEventSet);
+          return false;
+        }
+        successfullyReferenceIncreasedEvents.add(event);
+        successfullyReferenceIncreasedEventSet.add(event);
+      } catch (final Exception e) {
+        releaseReplacementEventReferences(successfullyReferenceIncreasedEvents);
+        closeUnreferencedReplacementEvents(
+            replacementEvents, successfullyReferenceIncreasedEventSet);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void releaseReplacementEventReferences(
+      final List<PipeTsFileInsertionEvent> replacementEvents) {
+    for (final PipeTsFileInsertionEvent event : replacementEvents) {
+      try {
+        event.clearReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName());
+      } catch (final Exception e) {
+        LOGGER.warn(DataNodePipeMessages.FAILED_TO_DECREASE_REFERENCE_COUNT_FOR_EVENT, event, e);
+      }
+    }
+  }
+
+  private static boolean areReplacementSourcesStillQueued(
+      final List<TsFileInsertionEvent> queueSnapshot,
+      final List<PipeTsFileInsertionEvent> regionEventsInQueue,
+      final Map<CommitterKey, Set<PipeTsFileInsertionEvent>> sourceEventsByCommitter) {
+    for (final Map.Entry<CommitterKey, Set<PipeTsFileInsertionEvent>> entry :
+        sourceEventsByCommitter.entrySet()) {
+      if (!queueSnapshot.containsAll(entry.getValue())
+          || !areSourceEventsAtQueueHead(regionEventsInQueue, entry.getKey(), entry.getValue())) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static void closeUnreferencedReplacementEvents(
@@ -506,11 +529,6 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
         event.close();
       }
     }
-  }
-
-  private void restoreTsFileInsertionEventQueue(final List<TsFileInsertionEvent> queueSnapshot) {
-    tsfileInsertEventDeque.clear();
-    tsfileInsertEventDeque.addAll(queueSnapshot);
   }
 
   private static boolean areSourceEventsAtQueueHead(
@@ -603,13 +621,13 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
       final int pollHistoricalTsFileThreshold, final int maxWaitingTsFiles) {
     synchronized (tsfileInsertEventDequeLock) {
       synchronized (offerTsFileCounter) {
-        if (offerTsFileCounter.get() >= maxWaitingTsFiles) {
+        if (!hasTsFileStartupCapacity(maxWaitingTsFiles)) {
           return null;
         }
 
         final TsFileInsertionEvent event =
             pollTsFileEventWithoutLock(pollHistoricalTsFileThreshold);
-        if (event != null && reserveTsFileStartupOnPoll) {
+        if (event != null && enableCompaction && reserveTsFileStartupOnPoll) {
           offerTsFileCounter.incrementAndGet();
           reservedTsFileStartupEvents.add(event);
         }
@@ -624,6 +642,10 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
         : tsfileInsertEventDeque.pollLast();
   }
 
+  private boolean hasTsFileStartupCapacity(final int maxWaitingTsFiles) {
+    return !enableCompaction || offerTsFileCounter.get() < maxWaitingTsFiles;
+  }
+
   private static Path normalizePath(final File file) {
     return file.toPath().toAbsolutePath().normalize();
   }
@@ -633,7 +655,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
   }
 
   public void enableTsFileStartupReservation() {
-    reserveTsFileStartupOnPoll = true;
+    reserveTsFileStartupOnPoll = enableCompaction;
   }
 
   public boolean consumeTsFileStartupReservation(final TsFileInsertionEvent event) {

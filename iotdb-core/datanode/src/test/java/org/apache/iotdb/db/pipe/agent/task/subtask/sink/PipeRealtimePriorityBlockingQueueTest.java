@@ -49,13 +49,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -615,12 +613,15 @@ public class PipeRealtimePriorityBlockingQueueTest {
     final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
     final File sourceFile = newTsFile("source.tsfile");
+    final File targetFile = newTsFile("target.tsfile");
     final PipeTsFileInsertionEvent unrelatedEvent =
         createEvent(newTsFile("unrelated.tsfile"), committerKey, 1L);
 
     queue.offer(unrelatedEvent);
     queue.replace(
-        "1", Collections.singleton(new TsFileResource(sourceFile)), Collections.emptyList());
+        "1",
+        Collections.singleton(new TsFileResource(sourceFile)),
+        Collections.singletonList(new TsFileResource(targetFile)));
 
     Assert.assertSame(unrelatedEvent, queue.directPoll());
     verify(unrelatedEvent, never()).decreaseReferenceCount(anyString(), anyBoolean());
@@ -787,30 +788,33 @@ public class PipeRealtimePriorityBlockingQueueTest {
   }
 
   @Test
-  public void testPollWaitsForReplacementToCommitItsSourceEventsAtomically() throws Exception {
-    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
+  public void testPollIsNotBlockedWhileReplacementEventsArePinned() throws Exception {
     final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
     final File sourceFile = newTsFile("source.tsfile");
     final PipeTsFileInsertionEvent event = createEvent(sourceFile, committerKey, 1L);
-    final AtomicInteger sourcePathReads = new AtomicInteger(0);
-    final CountDownLatch sourceRemovedFromQueue = new CountDownLatch(1);
-    final CountDownLatch allowReplacementToContinue = new CountDownLatch(1);
+    final CountDownLatch replacementReferencesStarting = new CountDownLatch(1);
+    final CountDownLatch allowReplacementReferences = new CountDownLatch(1);
     final CountDownLatch pollAttempting = new CountDownLatch(1);
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     final File targetFile = newTsFile("target.tsfile");
-    PipeCompactedTsFileInsertionEvent replacement = null;
+    final PipeRealtimePriorityBlockingQueue queue =
+        new PipeRealtimePriorityBlockingQueue(true) {
+          @Override
+          boolean increaseReplacementEventReferences(
+              final List<PipeTsFileInsertionEvent> replacementEvents) {
+            replacementReferencesStarting.countDown();
+            try {
+              Assert.assertTrue(allowReplacementReferences.await(5, TimeUnit.SECONDS));
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new IllegalStateException(e);
+            }
+            return super.increaseReplacementEventReferences(replacementEvents);
+          }
+        };
+    Event polledEvent = null;
 
     try {
-      doAnswer(
-              invocation -> {
-                if (sourcePathReads.incrementAndGet() == 3) {
-                  sourceRemovedFromQueue.countDown();
-                  Assert.assertTrue(allowReplacementToContinue.await(5, TimeUnit.SECONDS));
-                }
-                return sourceFile;
-              })
-          .when(event)
-          .getSourceTsFile();
       queue.offer(event);
 
       final Future<?> replacementFuture =
@@ -820,7 +824,7 @@ public class PipeRealtimePriorityBlockingQueueTest {
                       "1",
                       Collections.singleton(new TsFileResource(sourceFile)),
                       Collections.singletonList(new TsFileResource(targetFile))));
-      Assert.assertTrue(sourceRemovedFromQueue.await(5, TimeUnit.SECONDS));
+      Assert.assertTrue(replacementReferencesStarting.await(5, TimeUnit.SECONDS));
       final Future<Event> pollFuture =
           executor.submit(
               () -> {
@@ -828,27 +832,23 @@ public class PipeRealtimePriorityBlockingQueueTest {
                 return queue.directPoll();
               });
       Assert.assertTrue(pollAttempting.await(5, TimeUnit.SECONDS));
-      Assert.assertThrows(TimeoutException.class, () -> pollFuture.get(100, TimeUnit.MILLISECONDS));
+      polledEvent = pollFuture.get(5, TimeUnit.SECONDS);
+      Assert.assertSame(event, polledEvent);
 
-      allowReplacementToContinue.countDown();
+      allowReplacementReferences.countDown();
       replacementFuture.get(5, TimeUnit.SECONDS);
-      final Event queuedEvent = pollFuture.get(5, TimeUnit.SECONDS);
-      Assert.assertTrue(queuedEvent instanceof PipeCompactedTsFileInsertionEvent);
-      replacement = (PipeCompactedTsFileInsertionEvent) queuedEvent;
-      verify(event)
-          .decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
-      Assert.assertEquals(
-          targetFile.getAbsoluteFile(), replacement.getSourceTsFile().getAbsoluteFile());
-      Assert.assertEquals(Collections.singletonList(1L), replacement.getCommitIds());
-      Assert.assertEquals(1L, replacement.getCommitId());
       Assert.assertNull(queue.directPoll());
+      verify(event, never())
+          .decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
+      Assert.assertFalse(
+          PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(targetFile, "pipe_1")
+              .exists());
     } finally {
-      allowReplacementToContinue.countDown();
+      allowReplacementReferences.countDown();
       executor.shutdownNow();
       executor.awaitTermination(5, TimeUnit.SECONDS);
-      if (replacement != null) {
-        replacement.decreaseReferenceCount(
-            PipeRealtimePriorityBlockingQueue.class.getName(), false);
+      if (polledEvent != null) {
+        event.decreaseReferenceCount("test", false);
       }
       queue.discardAllEvents();
     }
@@ -859,16 +859,35 @@ public class PipeRealtimePriorityBlockingQueueTest {
     final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue();
     final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
     final File sourceFile = newTsFile("source.tsfile");
+    final File targetFile = newTsFile("target.tsfile");
     final PipeTsFileInsertionEvent sourceEvent = createEvent(sourceFile, committerKey, 1L);
 
     queue.offer(sourceEvent);
     queue.replace(
-        "1", Collections.singleton(new TsFileResource(sourceFile)), Collections.emptyList());
+        "1",
+        Collections.singleton(new TsFileResource(sourceFile)),
+        Collections.singletonList(new TsFileResource(targetFile)));
 
     Assert.assertSame(sourceEvent, queue.directPoll());
     Assert.assertNull(queue.directPoll());
     verify(sourceEvent, never())
         .decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
+  }
+
+  @Test
+  public void testCompactionDisabledDoesNotGateTsFilePolling() throws Exception {
+    final int maxWaitingTsFiles =
+        PipeConfig.getInstance().getPipeRealTimeQueueMaxWaitingTsFileSize();
+    final AtomicInteger counter = new AtomicInteger(maxWaitingTsFiles);
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(false);
+    final PipeTsFileInsertionEvent event =
+        createEvent(newTsFile("source.tsfile"), new CommitterKey("pipe", 1L, 1, 0), 1L);
+    queue.setOfferTsFileCounter(counter);
+    queue.enableTsFileStartupReservation();
+
+    Assert.assertTrue(queue.offer(event));
+    Assert.assertSame(event, queue.directPoll());
+    Assert.assertEquals(maxWaitingTsFiles, counter.get());
   }
 
   private PipeCompactionManager createCompactionManager(

@@ -152,7 +152,7 @@ public class IoTDBDataRegionAsyncSinkTest {
   @Test
   public void testUnsupportedTsFileReleasesStartupReservation() throws Exception {
     final AtomicInteger counter = new AtomicInteger(0);
-    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue();
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     queue.setOfferTsFileCounter(counter);
     queue.enableTsFileStartupReservation();
 
@@ -201,8 +201,7 @@ public class IoTDBDataRegionAsyncSinkTest {
         new AtomicInteger(initialCounter + (startupCountReserved ? 1 : 0));
     final IoTDBDataRegionAsyncSink sink = new IoTDBDataRegionAsyncSink();
     sink.setTransferTsFileCounter(counter);
-    // Also cover the default realtime-first queue with compaction disabled.
-    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue();
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     queue.setOfferTsFileCounter(counter);
     final Event event = Mockito.mock(PipeTsFileInsertionEvent.class);
     Assert.assertTrue(queue.offer(event));
