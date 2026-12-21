@@ -120,6 +120,41 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testAlterBuiltInKeysReplaceEquivalentPipeAttributeKeys() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "root.old.**",
+                "source.path",
+                "root.backdoor.**",
+                TopicConstant.FORMAT_KEY,
+                "tablet",
+                "sink.format",
+                "tsfile"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of(TopicConstant.PATH_KEY, "root.new.**", TopicConstant.FORMAT_KEY, "tablet"));
+
+    Assert.assertEquals("root.new.**", updated.getConfig().getAttribute().get("path"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("source.path"));
+    Assert.assertEquals("tablet", updated.getConfig().getAttribute().get("format"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("sink.format"));
+
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(updated.generateExtractorAttributes("subscriber")));
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(updated.generateConnectorAttributes("group")));
+    Assert.assertEquals("root.new.**", sourceParameters.getString("source.path"));
+    Assert.assertEquals("tablet", sinkParameters.getString("sink.format"));
+  }
+
+  @Test
   public void testAlterPreservesDuplicatePipeAttributesForValidation() {
     final TopicMeta original = new TopicMeta("topic", 1L, Map.of("source.path", "root.old.**"));
 

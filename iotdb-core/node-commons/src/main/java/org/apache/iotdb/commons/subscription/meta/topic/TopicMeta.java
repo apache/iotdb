@@ -119,13 +119,18 @@ public class TopicMeta {
       for (final String updatedKey : updatedAttributes.keySet()) {
         final String updatedPipeAttributeIdentity =
             TopicProperty.getPipeAttributeIdentity(updatedKey);
-        if (updatedPipeAttributeIdentity != null) {
+        final boolean isBuiltInKey = TopicProperty.fromKey(updatedKey) != null;
+        if (updatedPipeAttributeIdentity != null || isBuiltInKey) {
+          final String reducedUpdatedKey = reducePipeAttributeKey(updatedKey);
           copiedAttributes
               .keySet()
               .removeIf(
                   key ->
-                      updatedPipeAttributeIdentity.equals(
-                          TopicProperty.getPipeAttributeIdentity(key)));
+                      (updatedPipeAttributeIdentity != null
+                              && updatedPipeAttributeIdentity.equals(
+                                  TopicProperty.getPipeAttributeIdentity(key)))
+                          || (isBuiltInKey
+                              && reducedUpdatedKey.equals(reducePipeAttributeKey(key))));
         }
       }
 
