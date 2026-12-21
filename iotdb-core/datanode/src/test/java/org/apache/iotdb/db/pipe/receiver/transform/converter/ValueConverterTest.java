@@ -82,6 +82,17 @@ public class ValueConverterTest {
         expectedDates, (Binary[]) ArrayConverter.convert(TSDataType.DATE, TSDataType.BLOB, dates));
   }
 
+  @Test
+  public void testInvalidDateToTextLikeTypesKeepsRawValue() {
+    for (final int invalidDate : new int[] {0, 20240230}) {
+      final Binary expectedValue = binary(Integer.toString(invalidDate));
+
+      Assert.assertEquals(expectedValue, ValueConverter.convertDateToText(invalidDate));
+      Assert.assertEquals(expectedValue, ValueConverter.convertDateToString(invalidDate));
+      Assert.assertEquals(expectedValue, ValueConverter.convertDateToBlob(invalidDate));
+    }
+  }
+
   private static Binary binary(final String value) {
     return new Binary(value, TSFileConfig.STRING_CHARSET);
   }
