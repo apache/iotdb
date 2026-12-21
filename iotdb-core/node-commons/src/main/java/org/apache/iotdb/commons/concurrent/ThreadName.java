@@ -24,501 +24,270 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.Comparator;
 import java.util.regex.Pattern;
 
 public enum ThreadName {
   // -------------------------- QueryThread --------------------------
-  QUERY_WORKER("Query-Worker-Thread"),
-  QUERY_SENTINEL("Query-Sentinel-Thread"),
-  TIMED_QUERY_SQL_COUNT("Timed-Query-SQL-Count"),
-  FRAGMENT_INSTANCE_MANAGEMENT("Fragment-Instance-Management"),
-  FRAGMENT_INSTANCE_NOTIFICATION("Fragment-Instance-Notification"),
-  FRAGMENT_INSTANCE_DISPATCH("Fragment-Instance-Dispatch"),
-  DRIVER_TASK_SCHEDULER_NOTIFICATION("Driver-Task-Scheduler-Notification"),
-  EXPIRED_QUERIES_INFO_CLEAR("Expired-Queries-Info-Clear"),
+  QUERY_WORKER("Query-Worker-Thread", ThreadModule.QUERY),
+  QUERY_SENTINEL("Query-Sentinel-Thread", ThreadModule.QUERY),
+  TIMED_QUERY_SQL_COUNT("Timed-Query-SQL-Count", ThreadModule.QUERY),
+  FRAGMENT_INSTANCE_MANAGEMENT("Fragment-Instance-Management", ThreadModule.QUERY),
+  FRAGMENT_INSTANCE_NOTIFICATION("Fragment-Instance-Notification", ThreadModule.QUERY),
+  FRAGMENT_INSTANCE_DISPATCH("Fragment-Instance-Dispatch", ThreadModule.QUERY),
+  DRIVER_TASK_SCHEDULER_NOTIFICATION("Driver-Task-Scheduler-Notification", ThreadModule.QUERY),
+  EXPIRED_QUERIES_INFO_CLEAR("Expired-Queries-Info-Clear", ThreadModule.QUERY),
   // -------------------------- MPP --------------------------
-  MPP_COORDINATOR_SCHEDULED_EXECUTOR("MPP-Coordinator-Scheduled-Executor"),
-  MPP_DATA_EXCHANGE_TASK_EXECUTOR("MPP-Data-Exchange-Task-Executors"),
-  ASYNC_DATANODE_CLIENT_POOL("AsyncDataNodeInternalServiceClientPool"),
-  MPP_DATA_EXCHANGE_RPC_SERVICE("MPPDataExchangeRPC-Service"),
-  MPP_DATA_EXCHANGE_RPC_PROCESSOR("MPPDataExchangeRPC-Processor"),
-  MPP_COORDINATOR_EXECUTOR_POOL("MPP-Coordinator-Executor"),
-  DATANODE_INTERNAL_RPC_SERVICE("DataNodeInternalRPC-Service"),
-  DATANODE_INTERNAL_RPC_PROCESSOR("DataNodeInternalRPC-Processor"),
-  ASYNC_DATANODE_MPP_DATA_EXCHANGE_CLIENT_POOL("AsyncDataNodeMPPDataExchangeServiceClientPool"),
+  MPP_COORDINATOR_SCHEDULED_EXECUTOR("MPP-Coordinator-Scheduled-Executor", ThreadModule.MPP),
+  MPP_DATA_EXCHANGE_TASK_EXECUTOR("MPP-Data-Exchange-Task-Executors", ThreadModule.MPP),
+  ASYNC_DATANODE_CLIENT_POOL("AsyncDataNodeInternalServiceClientPool", ThreadModule.MPP),
+  MPP_DATA_EXCHANGE_RPC_SERVICE("MPPDataExchangeRPC-Service", ThreadModule.MPP),
+  MPP_DATA_EXCHANGE_RPC_PROCESSOR("MPPDataExchangeRPC-Processor", ThreadModule.MPP),
+  MPP_COORDINATOR_EXECUTOR_POOL("MPP-Coordinator-Executor", ThreadModule.MPP),
+  DATANODE_INTERNAL_RPC_SERVICE("DataNodeInternalRPC-Service", ThreadModule.MPP),
+  DATANODE_INTERNAL_RPC_PROCESSOR("DataNodeInternalRPC-Processor", ThreadModule.MPP),
+  ASYNC_DATANODE_MPP_DATA_EXCHANGE_CLIENT_POOL(
+      "AsyncDataNodeMPPDataExchangeServiceClientPool", ThreadModule.MPP),
   // -------------------------- Compaction --------------------------
-  COMPACTION_WORKER("Compaction-Worker"),
-  COMPACTION_SUB_TASK("Compaction-Sub-Task"),
-  COMPACTION_SCHEDULE("Compaction-Schedule"),
+  COMPACTION_WORKER("Compaction-Worker", ThreadModule.COMPACTION),
+  COMPACTION_SUB_TASK("Compaction-Sub-Task", ThreadModule.COMPACTION),
+  COMPACTION_SCHEDULE("Compaction-Schedule", ThreadModule.COMPACTION),
   // -------------------------- Wal --------------------------
-  WAL_SERIALIZE("WAL-Serialize"),
-  WAL_SYNC("WAL-Sync"),
-  WAL_DELETE("WAL-Delete"),
-  WAL_RECOVER("WAL-Recover"),
-  TSFILE_RECOVER("TsFile-Recover"),
+  WAL_SERIALIZE("WAL-Serialize", ThreadModule.WAL),
+  WAL_SYNC("WAL-Sync", ThreadModule.WAL),
+  WAL_DELETE("WAL-Delete", ThreadModule.WAL),
+  WAL_RECOVER("WAL-Recover", ThreadModule.WAL),
+  TSFILE_RECOVER("TsFile-Recover", ThreadModule.WAL),
   // -------------------------- Flush --------------------------
-  FLUSH("Flush"),
-  FLUSH_SUB_TASK("Flush-SubTask"),
-  FLUSH_TASK_SUBMIT("FlushTask-Submit-Pool"),
-  TIMED_FLUSH_SEQ_MEMTABLE("Timed-Flush-Seq-Memtable"),
-  TIMED_FLUSH_UNSEQ_MEMTABLE("Timed-Flush-Unseq-Memtable"),
+  FLUSH("Flush", ThreadModule.FLUSH),
+  FLUSH_SUB_TASK("Flush-SubTask", ThreadModule.FLUSH),
+  FLUSH_TASK_SUBMIT("FlushTask-Submit-Pool", ThreadModule.FLUSH),
+  TIMED_FLUSH_SEQ_MEMTABLE("Timed-Flush-Seq-Memtable", ThreadModule.FLUSH),
+  TIMED_FLUSH_UNSEQ_MEMTABLE("Timed-Flush-Unseq-Memtable", ThreadModule.FLUSH),
   // -------------------------- SchemaEngine --------------------------
-  SCHEMA_REGION_RELEASE_PROCESSOR("SchemaRegion-Release-Task-Processor"),
-  SCHEMA_REGION_RECOVER_TASK("SchemaRegion-Recover-Task"),
-  SCHEMA_FORCE_MLOG("SchemaEngine-TimedForceMLog-Thread"),
-  PBTREE_RELEASE_MONITOR("PBTree-Release-Task-Monitor"),
-  PBTREE_FLUSH_MONITOR("PBTree-Flush-Monitor"),
-  PBTREE_WORKER_POOL("PBTree-Worker-Pool"),
-  GENERAL_REGION_ATTRIBUTE_SECURITY_SERVICE("General-Region-Attribute-Security-Service"),
-  SCHEMA_PARALLEL_POOL("Schema-Parallel-Pool"),
+  SCHEMA_REGION_RELEASE_PROCESSOR(
+      "SchemaRegion-Release-Task-Processor", ThreadModule.SCHEMA_ENGINE),
+  SCHEMA_REGION_RECOVER_TASK("SchemaRegion-Recover-Task", ThreadModule.SCHEMA_ENGINE),
+  SCHEMA_FORCE_MLOG("SchemaEngine-TimedForceMLog-Thread", ThreadModule.SCHEMA_ENGINE),
+  PBTREE_RELEASE_MONITOR("PBTree-Release-Task-Monitor", ThreadModule.SCHEMA_ENGINE),
+  PBTREE_FLUSH_MONITOR("PBTree-Flush-Monitor", ThreadModule.SCHEMA_ENGINE),
+  PBTREE_WORKER_POOL("PBTree-Worker-Pool", ThreadModule.SCHEMA_ENGINE),
+  GENERAL_REGION_ATTRIBUTE_SECURITY_SERVICE(
+      "General-Region-Attribute-Security-Service", ThreadModule.SCHEMA_ENGINE),
+  SCHEMA_PARALLEL_POOL("Schema-Parallel-Pool", ThreadModule.SCHEMA_ENGINE),
 
   // -------------------------- ClientService --------------------------
-  CLIENT_RPC_SERVICE("ClientRPC-Service"),
-  CLIENT_RPC_PROCESSOR("ClientRPC-Processor"),
+  CLIENT_RPC_SERVICE("ClientRPC-Service", ThreadModule.CLIENT_SERVICE),
+  CLIENT_RPC_PROCESSOR("ClientRPC-Processor", ThreadModule.CLIENT_SERVICE),
   // -------------------------- ConfigNode-RPC --------------------------
-  CONFIGNODE_RPC_SERVICE("ConfigNodeRPC-Service"),
-  CONFIGNODE_RPC_PROCESSOR("ConfigNodeRPC-Processor"),
-  ASYNC_CONFIGNODE_CLIENT_POOL("AsyncConfigNodeIServiceClientPool"),
+  CONFIGNODE_RPC_SERVICE("ConfigNodeRPC-Service", ThreadModule.RPC),
+  CONFIGNODE_RPC_PROCESSOR("ConfigNodeRPC-Processor", ThreadModule.RPC),
+  ASYNC_CONFIGNODE_CLIENT_POOL("AsyncConfigNodeIServiceClientPool", ThreadModule.RPC),
   // -------------------------- ConfigNode-Query --------------------------
-  CQ_SCHEDULER("CQ-Scheduler"),
+  CQ_SCHEDULER("CQ-Scheduler", ThreadModule.QUERY),
   // -------------------------- ConfigNode-Write --------------------------
-  CONFIG_NODE_SIMPLE_CONSENSUS_WAL_FLUSH("ConfigNode-Simple-Consensus-WAL-Flush-Thread"),
+  CONFIG_NODE_SIMPLE_CONSENSUS_WAL_FLUSH(
+      "ConfigNode-Simple-Consensus-WAL-Flush-Thread", ThreadModule.WRITE),
   // -------------------------- ConfigNode-Heartbeat --------------------------
-  CONFIG_NODE_HEART_BEAT_SERVICE("Cluster-Heartbeat-Service"),
-  CONFIG_NODE_TOPOLOGY_SERVICE("Topology-Service"),
-  ASYNC_CONFIGNODE_HEARTBEAT_CLIENT_POOL("AsyncConfigNodeHeartbeatServiceClientPool"),
-  ASYNC_DATANODE_HEARTBEAT_CLIENT_POOL("AsyncDataNodeHeartbeatServiceClientPool"),
+  CONFIG_NODE_HEART_BEAT_SERVICE("Cluster-Heartbeat-Service", ThreadModule.HEARTBEAT),
+  CONFIG_NODE_TOPOLOGY_SERVICE("Topology-Service", ThreadModule.HEARTBEAT),
+  ASYNC_CONFIGNODE_HEARTBEAT_CLIENT_POOL(
+      "AsyncConfigNodeHeartbeatServiceClientPool", ThreadModule.HEARTBEAT),
+  ASYNC_DATANODE_HEARTBEAT_CLIENT_POOL(
+      "AsyncDataNodeHeartbeatServiceClientPool", ThreadModule.HEARTBEAT),
   // -------------------------- ConfigNode-LoadBalance --------------------------
-  CONFIG_NODE_LOAD_STATISTIC("Cluster-LoadStatistics-Service"),
-  CONFIG_NODE_EVENT_SERVICE("Cluster-Event-Service"),
-  CONFIG_NODE_LOAD_PUBLISHER("Cluster-LoadStatistics-Publisher"),
+  CONFIG_NODE_LOAD_STATISTIC("Cluster-LoadStatistics-Service", ThreadModule.LOAD_BALANCE),
+  CONFIG_NODE_EVENT_SERVICE("Cluster-Event-Service", ThreadModule.LOAD_BALANCE),
+  CONFIG_NODE_LOAD_PUBLISHER("Cluster-LoadStatistics-Publisher", ThreadModule.LOAD_BALANCE),
   // -------------------------- ConfigNode-RegionManagement --------------------------
-  CONFIG_NODE_REGION_MAINTAINER("IoTDB-Region-Maintainer"),
+  CONFIG_NODE_REGION_MAINTAINER("IoTDB-Region-Maintainer", ThreadModule.REGION_MANAGEMENT),
   // -------------------------- ConfigNode-Recover --------------------------
-  CONFIG_NODE_RECOVER("ConfigNode-Manager-Recovery"),
-  CONFIG_NODE_LEADER_SERVICES_TRANSITION("ConfigNode-Leader-Services-Transition"),
+  CONFIG_NODE_RECOVER("ConfigNode-Manager-Recovery", ThreadModule.RECOVER),
+  CONFIG_NODE_LEADER_SERVICES_TRANSITION(
+      "ConfigNode-Leader-Services-Transition", ThreadModule.RECOVER),
   // -------------------------- ConfigNode-Procedure ------------------------
   // TODO: Use Thread Pool to manage the procedure thread @Potato
-  CONFIG_NODE_PROCEDURE_WORKER("ProcedureWorkerGroup"),
-  CONFIG_NODE_TIMEOUT_EXECUTOR("ProcedureTimeoutExecutor"),
-  CONFIG_NODE_WORKER_THREAD_MONITOR("ProcedureWorkerThreadMonitor"),
-  CONFIG_NODE_RETRY_FAILED_TASK("Cluster-RetryFailedTasks-Service"),
-  RELOAD_TABLE_METADATA_CACHE("Reload-Table-Metadata-Cache"),
-  CHECK_DN_LEASE_STATUS("Check-DN-Lease-Status"),
+  CONFIG_NODE_PROCEDURE_WORKER("ProcedureWorkerGroup", ThreadModule.PROCEDURE),
+  CONFIG_NODE_TIMEOUT_EXECUTOR("ProcedureTimeoutExecutor", ThreadModule.PROCEDURE),
+  CONFIG_NODE_WORKER_THREAD_MONITOR("ProcedureWorkerThreadMonitor", ThreadModule.PROCEDURE),
+  CONFIG_NODE_RETRY_FAILED_TASK("Cluster-RetryFailedTasks-Service", ThreadModule.PROCEDURE),
+  RELOAD_TABLE_METADATA_CACHE("Reload-Table-Metadata-Cache", ThreadModule.PROCEDURE),
+  CHECK_DN_LEASE_STATUS("Check-DN-Lease-Status", ThreadModule.PROCEDURE),
   // -------------------------- IoTConsensusV2 --------------------------
-  IOT_CONSENSUS_V2_RPC_SERVICE("IoTConsensusV2RPC-Service"),
-  IOT_CONSENSUS_V2_RPC_PROCESSOR("IoTConsensusV2RPC-Processor"),
-  ASYNC_DATANODE_IOT_CONSENSUS_V2_CLIENT_POOL("AsyncDataNodeIoTConsensusV2ServiceClientPool"),
-  IOT_CONSENSUS_V2_DELETION_SERIALIZE("DAL-Serialize"),
-  IOT_CONSENSUS_V2_TSFILE_WRITER_CHECKER("IoTConsensusV2-TsFileWriter-Checker"),
-  IOT_CONSENSUS_V2_BACKGROUND_TASK_EXECUTOR("IoTConsensusV2BackgroundTaskExecutor"),
+  IOT_CONSENSUS_V2_RPC_SERVICE("IoTConsensusV2RPC-Service", ThreadModule.IOT_CONSENSUS_V2),
+  IOT_CONSENSUS_V2_RPC_PROCESSOR("IoTConsensusV2RPC-Processor", ThreadModule.IOT_CONSENSUS_V2),
+  ASYNC_DATANODE_IOT_CONSENSUS_V2_CLIENT_POOL(
+      "AsyncDataNodeIoTConsensusV2ServiceClientPool", ThreadModule.IOT_CONSENSUS_V2),
+  IOT_CONSENSUS_V2_DELETION_SERIALIZE("DAL-Serialize", ThreadModule.IOT_CONSENSUS_V2),
+  IOT_CONSENSUS_V2_TSFILE_WRITER_CHECKER(
+      "IoTConsensusV2-TsFileWriter-Checker", ThreadModule.IOT_CONSENSUS_V2),
+  IOT_CONSENSUS_V2_BACKGROUND_TASK_EXECUTOR(
+      "IoTConsensusV2BackgroundTaskExecutor", ThreadModule.IOT_CONSENSUS_V2),
 
   // -------------------------- IoTConsensus --------------------------
-  IOT_CONSENSUS_RPC_SERVICE("IoTConsensusRPC-Service"),
-  IOT_CONSENSUS_RPC_PROCESSOR("IoTConsensusRPC-Processor"),
-  ASYNC_DATANODE_IOT_CONSENSUS_CLIENT_POOL("AsyncDataNodeIoTConsensusServiceClientPool"),
-  LOG_DISPATCHER("LogDispatcher"),
-  IOT_CONSENSUS_BACKGROUND_TASK_EXECUTOR("IoTConsensusBackgroundTaskExecutor"),
+  IOT_CONSENSUS_RPC_SERVICE("IoTConsensusRPC-Service", ThreadModule.IOT_CONSENSUS),
+  IOT_CONSENSUS_RPC_PROCESSOR("IoTConsensusRPC-Processor", ThreadModule.IOT_CONSENSUS),
+  ASYNC_DATANODE_IOT_CONSENSUS_CLIENT_POOL(
+      "AsyncDataNodeIoTConsensusServiceClientPool", ThreadModule.IOT_CONSENSUS),
+  LOG_DISPATCHER("LogDispatcher", ThreadModule.IOT_CONSENSUS),
+  IOT_CONSENSUS_BACKGROUND_TASK_EXECUTOR(
+      "IoTConsensusBackgroundTaskExecutor", ThreadModule.IOT_CONSENSUS),
   // -------------------------- Ratis --------------------------
   // NOTICE: The thread name of ratis cannot be edited here!
   // We list the thread name here just for distinguishing what module the thread belongs to.
-  RAFT_SERVER_PROXY_EXECUTOR("\\d+-impl-thread"),
-  RAFT_SERVER_EXECUTOR("\\d+-server-thread"),
-  RAFT_SERVER_CLIENT_EXECUTOR("\\d+-client-thread"),
-  SEGMENT_RAFT_WORKER("SegmentedRaftLogWorker"),
-  STATE_MACHINE_UPDATER("StateMachineUpdater"),
-  FOLLOWER_STATE("FollowerState"),
-  LEADER_STATE_IMPL_PROCESSOR("LeaderStateImpl"),
-  LEADER_ELECTION("LeaderElection"),
-  LOG_APPENDER("GrpcLogAppender"),
-  EVENT_PROCESSOR("EventProcessor"),
-  RATIS_BG_DISK_GUARDIAN("RatisBgDiskGuardian"),
-  GRPC_DEFAULT_BOSS_ELG("grpc-default-boss-ELG"),
-  GRPC_DEFAULT_EXECUTOR("grpc-default-executor"),
-  GPRC_DEFAULT_WORKER_ELG("grpc-default-worker-ELG"),
-  GROUP_MANAGEMENT("groupManagement"),
+  RAFT_SERVER_PROXY_EXECUTOR(Pattern.compile("\\d+-impl-thread"), ThreadModule.RATIS_CONSENSUS),
+  RAFT_SERVER_EXECUTOR(Pattern.compile("\\d+-server-thread"), ThreadModule.RATIS_CONSENSUS),
+  RAFT_SERVER_CLIENT_EXECUTOR(Pattern.compile("\\d+-client-thread"), ThreadModule.RATIS_CONSENSUS),
+  SEGMENT_RAFT_WORKER("SegmentedRaftLogWorker", ThreadModule.RATIS_CONSENSUS),
+  STATE_MACHINE_UPDATER("StateMachineUpdater", ThreadModule.RATIS_CONSENSUS),
+  FOLLOWER_STATE("FollowerState", ThreadModule.RATIS_CONSENSUS),
+  LEADER_STATE_IMPL_PROCESSOR("LeaderStateImpl", ThreadModule.RATIS_CONSENSUS),
+  LEADER_ELECTION("LeaderElection", ThreadModule.RATIS_CONSENSUS),
+  LOG_APPENDER("GrpcLogAppender", ThreadModule.RATIS_CONSENSUS),
+  EVENT_PROCESSOR("EventProcessor", ThreadModule.RATIS_CONSENSUS),
+  RATIS_BG_DISK_GUARDIAN("RatisBgDiskGuardian", ThreadModule.RATIS_CONSENSUS),
+  GRPC_DEFAULT_BOSS_ELG("grpc-default-boss-ELG", ThreadModule.RATIS_CONSENSUS),
+  GRPC_DEFAULT_EXECUTOR("grpc-default-executor", ThreadModule.RATIS_CONSENSUS),
+  GPRC_DEFAULT_WORKER_ELG("grpc-default-worker-ELG", ThreadModule.RATIS_CONSENSUS),
+  GROUP_MANAGEMENT("groupManagement", ThreadModule.RATIS_CONSENSUS),
   // -------------------------- Compute --------------------------
-  PIPE_SOURCE_DISRUPTOR("Pipe-Source-Disruptor"),
-  PIPE_PROCESSOR_EXECUTOR_POOL("Pipe-Processor-Executor-Pool"),
-  PIPE_SINK_EXECUTOR_POOL("Pipe-Sink-Executor-Pool"),
-  IOT_CONSENSUS_V2_EXECUTOR_POOL("Pipe-Consensus-Executor-Pool"),
-  PIPE_CONFIGNODE_EXECUTOR_POOL("Pipe-ConfigNode-Executor-Pool"),
-  PIPE_SUBTASK_CALLBACK_EXECUTOR_POOL("Pipe-SubTask-Callback-Executor-Pool"),
-  PIPE_TSFILE_ASYNC_SEND_POOL("Pipe-TsFile-Async-Send-Pool"),
-  PIPE_RUNTIME_META_SYNCER("Pipe-Runtime-Meta-Syncer"),
-  PIPE_RUNTIME_HEARTBEAT("Pipe-Runtime-Heartbeat"),
-  PIPE_RUNTIME_PROCEDURE_SUBMITTER("Pipe-Runtime-Procedure-Submitter"),
-  PIPE_RUNTIME_PERIODICAL_JOB_EXECUTOR("Pipe-Runtime-Periodical-Job-Executor"),
+  PIPE_SOURCE_DISRUPTOR("Pipe-Source-Disruptor", ThreadModule.COMPUTE),
+  PIPE_PROCESSOR_EXECUTOR_POOL("Pipe-Processor-Executor-Pool", ThreadModule.COMPUTE),
+  PIPE_SINK_EXECUTOR_POOL("Pipe-Sink-Executor-Pool", ThreadModule.COMPUTE),
+  IOT_CONSENSUS_V2_EXECUTOR_POOL("Pipe-Consensus-Executor-Pool", ThreadModule.IOT_CONSENSUS_V2),
+  PIPE_CONFIGNODE_EXECUTOR_POOL("Pipe-ConfigNode-Executor-Pool", ThreadModule.COMPUTE),
+  PIPE_SUBTASK_CALLBACK_EXECUTOR_POOL("Pipe-SubTask-Callback-Executor-Pool", ThreadModule.COMPUTE),
+  PIPE_TSFILE_ASYNC_SEND_POOL("Pipe-TsFile-Async-Send-Pool", ThreadModule.COMPUTE),
+  PIPE_RUNTIME_META_SYNCER("Pipe-Runtime-Meta-Syncer", ThreadModule.COMPUTE),
+  PIPE_RUNTIME_HEARTBEAT("Pipe-Runtime-Heartbeat", ThreadModule.COMPUTE),
+  PIPE_RUNTIME_PROCEDURE_SUBMITTER("Pipe-Runtime-Procedure-Submitter", ThreadModule.COMPUTE),
+  PIPE_RUNTIME_PERIODICAL_JOB_EXECUTOR(
+      "Pipe-Runtime-Periodical-Job-Executor", ThreadModule.COMPUTE),
   PIPE_RUNTIME_PERIODICAL_PHANTOM_REFERENCE_CLEANER(
-      "Pipe-Runtime-Periodical-Phantom-Reference-Cleaner"),
-  PIPE_ASYNC_SINK_CLIENT_POOL("Pipe-Async-Sink-Client-Pool"),
-  PIPE_RECEIVER_AIR_GAP_AGENT("Pipe-Receiver-Air-Gap-Agent"),
-  PIPE_AIR_GAP_RECEIVER("Pipe-Air-Gap-Receiver"),
-  PIPE_PARALLEL_EXECUTION_POOL("Pipe-Parallel-Execution-Pool"),
-  PIPE_TERMINATE_EXECUTION_POOL("Pipe-Terminate-Execution-Pool"),
-  LOAD_DATATYPE_CONVERT_POOL("Load-Datatype-Convert-Pool"),
-  SUBSCRIPTION_EXECUTOR_POOL("Subscription-Executor-Pool"),
-  SUBSCRIPTION_CONSENSUS_PREFETCH_EXECUTOR_POOL("Subscription-Consensus-Prefetch-Executor-Pool"),
-  SUBSCRIPTION_CONSENSUS_PREFETCH_SCHEDULER("Subscription-Consensus-Prefetch-Scheduler"),
-  SUBSCRIPTION_CONSENSUS_PROGRESS_QUERY_POOL("Subscription-Consensus-Progress-Query-Pool"),
-  SUBSCRIPTION_CONSENSUS_PROGRESS_BROADCASTER("Subscription-Consensus-Progress-Broadcaster"),
-  SUBSCRIPTION_RUNTIME_META_SYNCER("Subscription-Runtime-Meta-Syncer"),
-  WINDOW_EVALUATION_SERVICE("WindowEvaluationTaskPoolManager"),
-  STATEFUL_TRIGGER_INFORMATION_UPDATER("Stateful-Trigger-Information-Updater"),
-  MEMORY_PERIODICAL_JOB_EXECUTOR("Memory-Periodical-Job-Executor"),
+      "Pipe-Runtime-Periodical-Phantom-Reference-Cleaner", ThreadModule.COMPUTE),
+  PIPE_ASYNC_SINK_CLIENT_POOL("Pipe-Async-Sink-Client-Pool", ThreadModule.COMPUTE),
+  PIPE_RECEIVER_AIR_GAP_AGENT("Pipe-Receiver-Air-Gap-Agent", ThreadModule.COMPUTE),
+  PIPE_AIR_GAP_RECEIVER("Pipe-Air-Gap-Receiver", ThreadModule.COMPUTE),
+  PIPE_PARALLEL_EXECUTION_POOL("Pipe-Parallel-Execution-Pool", ThreadModule.COMPUTE),
+  PIPE_TERMINATE_EXECUTION_POOL("Pipe-Terminate-Execution-Pool", ThreadModule.COMPUTE),
+  LOAD_DATATYPE_CONVERT_POOL("Load-Datatype-Convert-Pool", ThreadModule.COMPUTE),
+  SUBSCRIPTION_EXECUTOR_POOL("Subscription-Executor-Pool", ThreadModule.COMPUTE),
+  SUBSCRIPTION_CONSENSUS_PREFETCH_EXECUTOR_POOL(
+      "Subscription-Consensus-Prefetch-Executor-Pool", ThreadModule.COMPUTE),
+  SUBSCRIPTION_CONSENSUS_PREFETCH_SCHEDULER(
+      "Subscription-Consensus-Prefetch-Scheduler", ThreadModule.COMPUTE),
+  SUBSCRIPTION_CONSENSUS_PROGRESS_QUERY_POOL(
+      "Subscription-Consensus-Progress-Query-Pool", ThreadModule.COMPUTE),
+  SUBSCRIPTION_CONSENSUS_PROGRESS_BROADCASTER(
+      "Subscription-Consensus-Progress-Broadcaster", ThreadModule.COMPUTE),
+  SUBSCRIPTION_RUNTIME_META_SYNCER("Subscription-Runtime-Meta-Syncer", ThreadModule.COMPUTE),
+  WINDOW_EVALUATION_SERVICE("WindowEvaluationTaskPoolManager", ThreadModule.COMPUTE),
+  STATEFUL_TRIGGER_INFORMATION_UPDATER(
+      "Stateful-Trigger-Information-Updater", ThreadModule.COMPUTE),
+  MEMORY_PERIODICAL_JOB_EXECUTOR("Memory-Periodical-Job-Executor", ThreadModule.COMPUTE),
   // -------------------------- JVM --------------------------
   // NOTICE: The thread name of jvm cannot be edited here!
   // We list the thread name here just for distinguishing what module the thread belongs to.
-  JVM_PAUSE_MONITOR("JvmPauseMonitor"),
-  JVM_GC_STATISTICS_MONITOR("JVM-GC-Statistics-Monitor"),
-  PARALLEL_GC("GC task thread"),
-  G1_GC("GC Thread"),
-  G1_MAIN_MARKER("G1 Main Marker"),
-  G1_CONC("G1 Conc"),
-  G1_REFINE("G1 Refine"),
-  G1_YOUNG_REMSET_SAMPLING("G1 Young RemSet Sampling"),
-  COMPILE("CompilerThread"),
-  VM_PERIODIC_TASK("VM Periodic Task Thread"),
-  VM_THREAD("VM Thread"),
-  REFERENCE_HANDLER("Reference Handler"),
-  FINALIZER("Finalizer"),
-  SIGNAL_DISPATCHER("Signal Dispatcher"),
-  DESTROY_JVM("DestroyJavaVM"),
-  COMMON_CLEANER("Common-Cleaner"),
+  JVM_PAUSE_MONITOR("JvmPauseMonitor", ThreadModule.JVM),
+  JVM_GC_STATISTICS_MONITOR("JVM-GC-Statistics-Monitor", ThreadModule.JVM),
+  PARALLEL_GC("GC task thread", ThreadModule.JVM),
+  G1_GC("GC Thread", ThreadModule.JVM),
+  G1_MAIN_MARKER("G1 Main Marker", ThreadModule.JVM),
+  G1_CONC("G1 Conc", ThreadModule.JVM),
+  G1_REFINE("G1 Refine", ThreadModule.JVM),
+  G1_YOUNG_REMSET_SAMPLING("G1 Young RemSet Sampling", ThreadModule.JVM),
+  COMPILE("CompilerThread", ThreadModule.JVM),
+  VM_PERIODIC_TASK("VM Periodic Task Thread", ThreadModule.JVM),
+  VM_THREAD("VM Thread", ThreadModule.JVM),
+  REFERENCE_HANDLER("Reference Handler", ThreadModule.JVM),
+  FINALIZER("Finalizer", ThreadModule.JVM),
+  SIGNAL_DISPATCHER("Signal Dispatcher", ThreadModule.JVM),
+  DESTROY_JVM("DestroyJavaVM", ThreadModule.JVM),
+  COMMON_CLEANER("Common-Cleaner", ThreadModule.JVM),
   // -------------------------- LogThread --------------------------
-  LOG_BACK("logback"),
+  LOG_BACK("logback", ThreadModule.LOG_BACK),
   // -------------------------- Metrics --------------------------
-  SYSTEM_SCHEDULE_METRICS("SystemScheduleMetrics"),
-  RESOURCE_CONTROL_DISK_STATISTIC("ResourceControl-DataRegionDiskStatistics"),
-  PROMETHEUS_REPORTER_SNAPSHOT_UPDATER("PrometheusReporter-Snapshot-Updater"),
-  PROMETHEUS_REACTOR_HTTP_EPOLL("reactor-http-epoll"),
-  PROMETHEUS_REACTOR_HTTP_NIO("reactor-http-nio"),
-  PROMETHEUS_BOUNDED_ELASTIC("boundedElastic-evictor"),
+  SYSTEM_SCHEDULE_METRICS("SystemScheduleMetrics", ThreadModule.METRICS),
+  RESOURCE_CONTROL_DISK_STATISTIC("ResourceControl-DataRegionDiskStatistics", ThreadModule.METRICS),
+  PROMETHEUS_REPORTER_SNAPSHOT_UPDATER("PrometheusReporter-Snapshot-Updater", ThreadModule.METRICS),
+  PROMETHEUS_REACTOR_HTTP_EPOLL("reactor-http-epoll", ThreadModule.METRICS),
+  PROMETHEUS_REACTOR_HTTP_NIO("reactor-http-nio", ThreadModule.METRICS),
+  PROMETHEUS_BOUNDED_ELASTIC("boundedElastic-evictor", ThreadModule.METRICS),
   // -------------------------- Other --------------------------
-  ACTIVE_LOAD_TSFILE_LOADER("Active-Load-TsFile-Loader"),
-  ACTIVE_LOAD_DIR_SCANNER("Active-Load-Dir-Scanner"),
-  ACTIVE_LOAD_METRICS_COLLECTOR("Active-Load-Metrics-Collector"),
-  SETTLE("Settle"),
-  INFLUXDB_RPC_SERVICE("InfluxdbRPC-Service"),
-  INFLUXDB_RPC_PROCESSOR("InfluxdbRPC-Processor"),
-  STORAGE_ENGINE_CACHED_POOL("StorageEngine"),
-  DATANODE_SHUTDOWN_HOOK("DataNode-Shutdown-Hook"),
-  DATANODE_TOPOLOGY_PROBING("DataNode-Topology-Probing"),
-  UPGRADE_TASK("UpgradeThread"),
-  REGION_MIGRATE("Region-Migrate-Pool"),
-  STORAGE_ENGINE_RECOVER_TRIGGER("StorageEngine-RecoverTrigger"),
-  FILE_TIME_INDEX_RECORD("FileTimeIndexRecord"),
-  TABLE_SIZE_INDEX_RECORD("TableSizeIndexRecord"),
-  FIND_EARLIEST_TIME_SLOT_PARALLEL_POOL("FindEarliestTimeSlot-Parallel-Pool"),
-  DATA_PARTITION_RECOVER_PARALLEL_POOL("DataPartitionRecover-Parallel-Pool"),
+  ACTIVE_LOAD_TSFILE_LOADER("Active-Load-TsFile-Loader", ThreadModule.OTHER),
+  ACTIVE_LOAD_DIR_SCANNER("Active-Load-Dir-Scanner", ThreadModule.OTHER),
+  ACTIVE_LOAD_METRICS_COLLECTOR("Active-Load-Metrics-Collector", ThreadModule.OTHER),
+  SETTLE("Settle", ThreadModule.OTHER),
+  INFLUXDB_RPC_SERVICE("InfluxdbRPC-Service", ThreadModule.OTHER),
+  INFLUXDB_RPC_PROCESSOR("InfluxdbRPC-Processor", ThreadModule.OTHER),
+  STORAGE_ENGINE_CACHED_POOL("StorageEngine", ThreadModule.OTHER),
+  DATANODE_SHUTDOWN_HOOK("DataNode-Shutdown-Hook", ThreadModule.OTHER),
+  DATANODE_TOPOLOGY_PROBING("DataNode-Topology-Probing", ThreadModule.OTHER),
+  UPGRADE_TASK("UpgradeThread", ThreadModule.OTHER),
+  REGION_MIGRATE("Region-Migrate-Pool", ThreadModule.OTHER),
+  STORAGE_ENGINE_RECOVER_TRIGGER("StorageEngine-RecoverTrigger", ThreadModule.OTHER),
+  FILE_TIME_INDEX_RECORD("FileTimeIndexRecord", ThreadModule.OTHER),
+  TABLE_SIZE_INDEX_RECORD("TableSizeIndexRecord", ThreadModule.OTHER),
+  FIND_EARLIEST_TIME_SLOT_PARALLEL_POOL("FindEarliestTimeSlot-Parallel-Pool", ThreadModule.OTHER),
+  DATA_PARTITION_RECOVER_PARALLEL_POOL("DataPartitionRecover-Parallel-Pool", ThreadModule.OTHER),
 
   // the unknown thread name is used for metrics
-  UNKNOWN("UNKNOWN");
+  UNKNOWN("UNKNOWN", ThreadModule.UNKNOWN);
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(ThreadName.class);
+
+  // Match longer names (e.g. PBTree-Flush-Monitor) before their substrings (Flush).
+  // Ratis patterns are fallbacks and UNKNOWN is only used when nothing matches.
+  private static final ThreadName[] MATCH_ORDER =
+      Arrays.stream(values())
+          .filter(pool -> pool != UNKNOWN)
+          .sorted(Comparator.comparingInt(ThreadName::literalLength).reversed())
+          .toArray(ThreadName[]::new);
 
   private final String name;
-  private static final Logger LOGGER = LoggerFactory.getLogger(ThreadName.class);
-  private static final Set<ThreadName> queryThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              QUERY_WORKER,
-              QUERY_SENTINEL,
-              TIMED_QUERY_SQL_COUNT,
-              FRAGMENT_INSTANCE_MANAGEMENT,
-              FRAGMENT_INSTANCE_NOTIFICATION,
-              DRIVER_TASK_SCHEDULER_NOTIFICATION));
-  private static final Set<ThreadName> mppThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              MPP_COORDINATOR_SCHEDULED_EXECUTOR,
-              MPP_DATA_EXCHANGE_TASK_EXECUTOR,
-              ASYNC_DATANODE_CLIENT_POOL,
-              MPP_DATA_EXCHANGE_RPC_SERVICE,
-              MPP_DATA_EXCHANGE_RPC_PROCESSOR,
-              MPP_COORDINATOR_EXECUTOR_POOL,
-              DATANODE_INTERNAL_RPC_SERVICE,
-              DATANODE_INTERNAL_RPC_PROCESSOR,
-              ASYNC_DATANODE_MPP_DATA_EXCHANGE_CLIENT_POOL));
-  private static final Set<ThreadName> compactionThreadNames =
-      new HashSet<>(Arrays.asList(COMPACTION_WORKER, COMPACTION_SUB_TASK, COMPACTION_SCHEDULE));
+  private final ThreadModule module;
+  private final Pattern pattern;
 
-  private static final Set<ThreadName> walThreadNames =
-      new HashSet<>(
-          Arrays.asList(WAL_SERIALIZE, WAL_SYNC, WAL_DELETE, WAL_RECOVER, TSFILE_RECOVER));
-
-  private static final Set<ThreadName> flushThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              FLUSH,
-              FLUSH_SUB_TASK,
-              FLUSH_TASK_SUBMIT,
-              TIMED_FLUSH_SEQ_MEMTABLE,
-              TIMED_FLUSH_UNSEQ_MEMTABLE));
-  private static final Set<ThreadName> schemaEngineThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              SCHEMA_REGION_RELEASE_PROCESSOR,
-              SCHEMA_REGION_RECOVER_TASK,
-              PBTREE_RELEASE_MONITOR,
-              SCHEMA_FORCE_MLOG,
-              PBTREE_FLUSH_MONITOR,
-              PBTREE_WORKER_POOL,
-              GENERAL_REGION_ATTRIBUTE_SECURITY_SERVICE,
-              SCHEMA_PARALLEL_POOL));
-
-  private static final Set<ThreadName> clientServiceThreadNames =
-      new HashSet<>(Arrays.asList(CLIENT_RPC_SERVICE, CLIENT_RPC_PROCESSOR));
-
-  private static final Set<ThreadName> iotConsensusThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              IOT_CONSENSUS_RPC_SERVICE,
-              IOT_CONSENSUS_RPC_PROCESSOR,
-              ASYNC_DATANODE_IOT_CONSENSUS_CLIENT_POOL,
-              LOG_DISPATCHER,
-              IOT_CONSENSUS_BACKGROUND_TASK_EXECUTOR));
-
-  private static final Set<ThreadName> iotConsensusV2ThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              IOT_CONSENSUS_V2_RPC_SERVICE,
-              IOT_CONSENSUS_V2_RPC_PROCESSOR,
-              ASYNC_DATANODE_IOT_CONSENSUS_V2_CLIENT_POOL,
-              IOT_CONSENSUS_V2_DELETION_SERIALIZE,
-              IOT_CONSENSUS_V2_TSFILE_WRITER_CHECKER,
-              IOT_CONSENSUS_V2_BACKGROUND_TASK_EXECUTOR,
-              IOT_CONSENSUS_V2_EXECUTOR_POOL));
-
-  private static final Set<ThreadName> ratisThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              RAFT_SERVER_PROXY_EXECUTOR,
-              RAFT_SERVER_EXECUTOR,
-              RAFT_SERVER_CLIENT_EXECUTOR,
-              SEGMENT_RAFT_WORKER,
-              STATE_MACHINE_UPDATER,
-              FOLLOWER_STATE,
-              LEADER_STATE_IMPL_PROCESSOR,
-              LEADER_ELECTION,
-              LOG_APPENDER,
-              EVENT_PROCESSOR,
-              RATIS_BG_DISK_GUARDIAN,
-              GRPC_DEFAULT_BOSS_ELG,
-              GPRC_DEFAULT_WORKER_ELG,
-              GRPC_DEFAULT_EXECUTOR,
-              GROUP_MANAGEMENT));
-  private static final Set<ThreadName> computeThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              PIPE_SOURCE_DISRUPTOR,
-              PIPE_PROCESSOR_EXECUTOR_POOL,
-              PIPE_SINK_EXECUTOR_POOL,
-              PIPE_CONFIGNODE_EXECUTOR_POOL,
-              PIPE_SUBTASK_CALLBACK_EXECUTOR_POOL,
-              PIPE_RUNTIME_META_SYNCER,
-              PIPE_RUNTIME_HEARTBEAT,
-              PIPE_RUNTIME_PROCEDURE_SUBMITTER,
-              PIPE_RUNTIME_PERIODICAL_JOB_EXECUTOR,
-              PIPE_RUNTIME_PERIODICAL_PHANTOM_REFERENCE_CLEANER,
-              PIPE_ASYNC_SINK_CLIENT_POOL,
-              PIPE_RECEIVER_AIR_GAP_AGENT,
-              PIPE_AIR_GAP_RECEIVER,
-              PIPE_PARALLEL_EXECUTION_POOL,
-              SUBSCRIPTION_EXECUTOR_POOL,
-              SUBSCRIPTION_CONSENSUS_PREFETCH_EXECUTOR_POOL,
-              SUBSCRIPTION_CONSENSUS_PREFETCH_SCHEDULER,
-              SUBSCRIPTION_CONSENSUS_PROGRESS_QUERY_POOL,
-              SUBSCRIPTION_CONSENSUS_PROGRESS_BROADCASTER,
-              SUBSCRIPTION_RUNTIME_META_SYNCER,
-              WINDOW_EVALUATION_SERVICE,
-              STATEFUL_TRIGGER_INFORMATION_UPDATER));
-
-  private static final Set<ThreadName> jvmThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              JVM_PAUSE_MONITOR,
-              JVM_GC_STATISTICS_MONITOR,
-              PARALLEL_GC,
-              G1_GC,
-              G1_MAIN_MARKER,
-              G1_REFINE,
-              G1_CONC,
-              G1_YOUNG_REMSET_SAMPLING,
-              COMPILE,
-              VM_PERIODIC_TASK,
-              VM_THREAD,
-              REFERENCE_HANDLER,
-              FINALIZER,
-              SIGNAL_DISPATCHER,
-              DESTROY_JVM,
-              COMMON_CLEANER));
-  private static final Set<ThreadName> configNodeRpcThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              CONFIGNODE_RPC_SERVICE, CONFIGNODE_RPC_PROCESSOR, ASYNC_CONFIGNODE_CLIENT_POOL));
-
-  private static final Set<ThreadName> configNodeQueryThreadNames =
-      new HashSet<>(Arrays.asList(CQ_SCHEDULER));
-
-  private static final Set<ThreadName> configNodeWriteThreadNames =
-      new HashSet<>(Arrays.asList(CONFIG_NODE_SIMPLE_CONSENSUS_WAL_FLUSH));
-
-  private static final Set<ThreadName> configNodeHeartbeatThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              CONFIG_NODE_HEART_BEAT_SERVICE,
-              CONFIG_NODE_TOPOLOGY_SERVICE,
-              ASYNC_CONFIGNODE_HEARTBEAT_CLIENT_POOL,
-              ASYNC_DATANODE_HEARTBEAT_CLIENT_POOL));
-
-  private static final Set<ThreadName> configNodeLoadBalanceThreadNames =
-      new HashSet<>(Arrays.asList(CONFIG_NODE_LOAD_STATISTIC, CONFIG_NODE_LOAD_PUBLISHER));
-
-  private static final Set<ThreadName> configNodeRegionManagementThreadNames =
-      new HashSet<>(Arrays.asList(CONFIG_NODE_REGION_MAINTAINER));
-
-  private static final Set<ThreadName> configNodeRecoverThreadNames =
-      new HashSet<>(Arrays.asList(CONFIG_NODE_RECOVER, CONFIG_NODE_LEADER_SERVICES_TRANSITION));
-
-  private static final Set<ThreadName> configNodeProcedureThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              CONFIG_NODE_PROCEDURE_WORKER,
-              CONFIG_NODE_WORKER_THREAD_MONITOR,
-              CONFIG_NODE_TIMEOUT_EXECUTOR,
-              CONFIG_NODE_RETRY_FAILED_TASK,
-              RELOAD_TABLE_METADATA_CACHE,
-              CHECK_DN_LEASE_STATUS));
-
-  private static final Set<ThreadName> metricsThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              SYSTEM_SCHEDULE_METRICS,
-              RESOURCE_CONTROL_DISK_STATISTIC,
-              PROMETHEUS_REPORTER_SNAPSHOT_UPDATER,
-              PROMETHEUS_REACTOR_HTTP_EPOLL,
-              PROMETHEUS_REACTOR_HTTP_NIO,
-              PROMETHEUS_REACTOR_HTTP_EPOLL,
-              PROMETHEUS_BOUNDED_ELASTIC));
-  private static final Set<ThreadName> otherThreadNames =
-      new HashSet<>(
-          Arrays.asList(
-              ACTIVE_LOAD_TSFILE_LOADER,
-              ACTIVE_LOAD_DIR_SCANNER,
-              ACTIVE_LOAD_METRICS_COLLECTOR,
-              SETTLE,
-              INFLUXDB_RPC_SERVICE,
-              INFLUXDB_RPC_PROCESSOR,
-              STORAGE_ENGINE_CACHED_POOL,
-              DATANODE_SHUTDOWN_HOOK,
-              UPGRADE_TASK,
-              REGION_MIGRATE,
-              STORAGE_ENGINE_RECOVER_TRIGGER));
-
-  private static final Set<ThreadName>[] threadNameSetList =
-      new Set[] {
-        queryThreadNames,
-        mppThreadNames,
-        compactionThreadNames,
-        walThreadNames,
-        flushThreadNames,
-        schemaEngineThreadNames,
-        clientServiceThreadNames,
-        iotConsensusThreadNames,
-        iotConsensusV2ThreadNames,
-        ratisThreadNames,
-        computeThreadNames,
-        jvmThreadNames,
-        metricsThreadNames,
-        configNodeRpcThreadNames,
-        configNodeQueryThreadNames,
-        configNodeWriteThreadNames,
-        configNodeHeartbeatThreadNames,
-        configNodeLoadBalanceThreadNames,
-        configNodeRegionManagementThreadNames,
-        configNodeRecoverThreadNames,
-        configNodeProcedureThreadNames,
-        otherThreadNames
-      };
-
-  private static final ThreadModule[] modules =
-      new ThreadModule[] {
-        ThreadModule.QUERY,
-        ThreadModule.MPP,
-        ThreadModule.COMPACTION,
-        ThreadModule.WAL,
-        ThreadModule.FLUSH,
-        ThreadModule.SCHEMA_ENGINE,
-        ThreadModule.CLIENT_SERVICE,
-        ThreadModule.IOT_CONSENSUS,
-        ThreadModule.IOT_CONSENSUS_V2,
-        ThreadModule.RATIS_CONSENSUS,
-        ThreadModule.COMPUTE,
-        ThreadModule.JVM,
-        ThreadModule.METRICS,
-        ThreadModule.RPC,
-        ThreadModule.QUERY,
-        ThreadModule.WRITE,
-        ThreadModule.HEARTBEAT,
-        ThreadModule.LOAD_BALANCE,
-        ThreadModule.REGION_MANAGEMENT,
-        ThreadModule.RECOVER,
-        ThreadModule.PROCEDURE,
-        ThreadModule.OTHER
-      };
-
-  ThreadName(String name) {
+  ThreadName(String name, ThreadModule module) {
     this.name = name;
+    this.module = module;
+    this.pattern = null;
+  }
+
+  ThreadName(Pattern pattern, ThreadModule module) {
+    this.name = pattern.pattern();
+    this.module = module;
+    this.pattern = pattern;
   }
 
   public String getName() {
     return name;
   }
 
-  public static ThreadModule getModuleTheThreadBelongs(String givenThreadName) {
-    for (int i = 0, length = modules.length; i < length; ++i) {
-      if (matchModuleWithThreadNames(threadNameSetList[i], modules[i], givenThreadName) != null) {
-        return modules[i];
-      }
-    }
-    if (givenThreadName.contains(LOG_BACK.getName())) {
-      return ThreadModule.LOG_BACK;
-    }
-
-    return ThreadModule.UNKNOWN;
+  private int literalLength() {
+    return pattern == null ? name.length() : 0;
   }
 
-  private static ThreadModule matchModuleWithThreadNames(
-      Set<ThreadName> threadNames, ThreadModule module, String givenThreadName) {
-    for (ThreadName threadName : threadNames) {
-      if (threadName.getName().contains("\\d")) {
-        if (Pattern.compile(threadName.getName()).matcher(givenThreadName).find()) {
-          return module;
-        }
-      } else if (givenThreadName.contains(threadName.getName())) {
-        return module;
-      }
-    }
-    return null;
+  public static ThreadModule getModuleTheThreadBelongs(String givenThreadName) {
+    return match(givenThreadName).module;
   }
 
   public static ThreadName getThreadPoolTheThreadBelongs(String givenThreadName) {
-    ThreadName[] threadNames = ThreadName.values();
-    for (ThreadName threadName : threadNames) {
-      String name = threadName.getName();
-      if (name.contains("\\d")) {
-        // regex pattern
-        if (Pattern.compile(name).matcher(givenThreadName).find()) {
-          return threadName;
-        }
-      } else {
-        if (givenThreadName.contains(name)) {
-          return threadName;
-        }
+    ThreadName pool = match(givenThreadName);
+    if (pool == UNKNOWN) {
+      LOGGER.debug(CommonMessages.UNKNOWN_THREAD_NAME, givenThreadName);
+    }
+    return pool;
+  }
+
+  private static ThreadName match(String givenThreadName) {
+    for (ThreadName pool : MATCH_ORDER) {
+      if (pool.pattern == null
+          ? givenThreadName.contains(pool.name)
+          : pool.pattern.matcher(givenThreadName).find()) {
+        return pool;
       }
     }
-    LOGGER.debug(CommonMessages.UNKNOWN_THREAD_NAME, givenThreadName);
-    return ThreadName.UNKNOWN;
+    return UNKNOWN;
   }
 }
