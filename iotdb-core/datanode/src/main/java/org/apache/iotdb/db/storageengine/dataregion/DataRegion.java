@@ -534,6 +534,13 @@ public class DataRegion implements IDataRegionForQuery {
         }
       }
       try {
+        FileMetrics.getInstance().deleteRegion(databaseName, dataRegionIdString);
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      try {
         CompactionScheduleTaskManager.getInstance().unregisterDataRegion(this);
       } catch (RuntimeException | Error cleanupException) {
         e.addSuppressed(cleanupException);

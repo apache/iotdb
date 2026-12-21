@@ -379,8 +379,8 @@ public class SchemaEngine {
         }
       }
       try {
-        schemaRegion.deleteSchemaRegion();
-      } catch (MetadataException | RuntimeException | Error cleanupException) {
+        schemaRegion.clearAndReleaseResources();
+      } catch (RuntimeException | Error cleanupException) {
         if (cleanupException != e) {
           e.addSuppressed(cleanupException);
         }

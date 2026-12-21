@@ -57,9 +57,11 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -67,6 +69,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
@@ -450,6 +453,68 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
     } finally {
       metricManagerField.set(schemaEngine, originalMetricManager);
       config.setSchemaRegionConsensusProtocolClass(originalConsensus);
+    }
+  }
+
+  @Test
+  public void failedRecoveredSchemaRegionMetricRegistrationPreservesRegionFiles() throws Exception {
+    final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
+    final String originalConsensus = config.getSchemaRegionConsensusProtocolClass();
+    final String originalSchemaDir = config.getSchemaDir();
+    final Path schemaRoot = Files.createTempDirectory("schema-region-recovery-metrics-test");
+    final SchemaRegionId schemaRegionId = new SchemaRegionId(9112);
+    final Path existingSchemaFile =
+        schemaRoot
+            .resolve(DATABASE)
+            .resolve(String.valueOf(schemaRegionId.getId()))
+            .resolve("existing-schema-file");
+    final byte[] existingSchemaContents = new byte[] {1, 2, 3};
+    Files.createDirectories(existingSchemaFile.getParent());
+    Files.write(existingSchemaFile, existingSchemaContents);
+
+    final SchemaEngine schemaEngine = SchemaEngine.getInstance();
+    final Field metricManagerField = SchemaEngine.class.getDeclaredField("schemaMetricManager");
+    metricManagerField.setAccessible(true);
+    final SchemaMetricManager originalMetricManager =
+        (SchemaMetricManager) metricManagerField.get(schemaEngine);
+    final SchemaMetricManager failingMetricManager = spy(originalMetricManager);
+    final IllegalStateException failure =
+        new IllegalStateException("injected recovered schema region metric failure");
+    config.setSchemaRegionConsensusProtocolClass(ConsensusFactory.SIMPLE_CONSENSUS);
+    config.setSchemaDir(schemaRoot.toString());
+    metricManagerField.set(schemaEngine, failingMetricManager);
+    doAnswer(
+            invocation -> {
+              invocation.callRealMethod();
+              throw failure;
+            })
+        .when(failingMetricManager)
+        .addSchemaRegionMetric(eq(schemaRegionId.getId()), any());
+    try {
+      final Method recoverSchemaRegionTaskMethod =
+          SchemaEngine.class.getDeclaredMethod(
+              "recoverSchemaRegionTask", String.class, SchemaRegionId.class);
+      recoverSchemaRegionTaskMethod.setAccessible(true);
+      final Callable<?> recoverSchemaRegionTask =
+          (Callable<?>)
+              recoverSchemaRegionTaskMethod.invoke(schemaEngine, DATABASE, schemaRegionId);
+      try {
+        recoverSchemaRegionTask.call();
+        fail("Expected recovered schema region metric registration to fail");
+      } catch (IllegalStateException expected) {
+        assertSame(failure, expected);
+      }
+
+      assertTrue(Files.exists(existingSchemaFile));
+      assertArrayEquals(existingSchemaContents, Files.readAllBytes(existingSchemaFile));
+      assertNull(schemaEngine.getSchemaRegion(schemaRegionId));
+      assertNull(schemaEngine.getSchemaRegionMetric(schemaRegionId.getId()));
+      verify(failingMetricManager).removeSchemaRegionMetric(schemaRegionId.getId());
+    } finally {
+      metricManagerField.set(schemaEngine, originalMetricManager);
+      config.setSchemaRegionConsensusProtocolClass(originalConsensus);
+      config.setSchemaDir(originalSchemaDir);
+      EnvironmentUtils.recursiveDeleteFolder(schemaRoot.toString());
     }
   }
 

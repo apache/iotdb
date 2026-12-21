@@ -505,6 +505,12 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
     }
   }
 
+  @Override
+  public synchronized void clearAndReleaseResources() {
+    clear();
+    releaseRatisLogAppenderBuffer();
+  }
+
   // endregion
 
   // region Interfaces for schema region Info query and operation
