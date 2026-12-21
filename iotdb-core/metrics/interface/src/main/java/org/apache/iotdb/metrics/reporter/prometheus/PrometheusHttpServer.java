@@ -66,6 +66,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
@@ -197,6 +199,21 @@ final class PrometheusHttpServer implements AutoCloseable {
     }
   }
 
+  private static boolean isMetricsPath(String target) {
+    if (target.startsWith("/")) {
+      return "/metrics".equals(new QueryStringDecoder(target).rawPath());
+    }
+    // Proxies can send an absolute URI in the request line.
+    try {
+      URI uri = new URI(target);
+      return uri.getRawAuthority() != null
+          && ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+          && "/metrics".equals(uri.getRawPath());
+    } catch (URISyntaxException e) {
+      return false;
+    }
+  }
+
   private final class MetricsHandler extends SimpleChannelInboundHandler<HttpObject> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, HttpObject message) {
@@ -218,8 +235,7 @@ final class PrometheusHttpServer implements AutoCloseable {
         reject(ctx, request, status);
         return;
       }
-      if (!HttpMethod.GET.equals(request.method())
-          || !"/metrics".equals(new QueryStringDecoder(request.uri()).rawPath())) {
+      if (!HttpMethod.GET.equals(request.method()) || !isMetricsPath(request.uri())) {
         reject(ctx, request, HttpResponseStatus.NOT_FOUND);
         return;
       }
@@ -227,14 +243,17 @@ final class PrometheusHttpServer implements AutoCloseable {
         reject(ctx, request, HttpResponseStatus.UNAUTHORIZED);
         return;
       }
-      if (inFlight.register() < 0) {
+      if (stopping || inFlight.register() < 0) {
+        reject(ctx, request, HttpResponseStatus.SERVICE_UNAVAILABLE);
         return;
       }
       ChannelFuture write = null;
       try {
-        if (!stopping) {
-          write = sendMetrics(ctx, request);
-        }
+        // Shutdown can start between the first check and registration.
+        write =
+            stopping
+                ? reject(ctx, request, HttpResponseStatus.SERVICE_UNAVAILABLE)
+                : sendMetrics(ctx, request);
       } finally {
         if (write == null) {
           inFlight.arriveAndDeregister();
@@ -276,6 +295,7 @@ final class PrometheusHttpServer implements AutoCloseable {
       HttpUtil.setKeepAlive(
           response,
           !HttpResponseStatus.INTERNAL_SERVER_ERROR.equals(status)
+              && !HttpResponseStatus.SERVICE_UNAVAILABLE.equals(status)
               && request.decoderResult().isSuccess()
               && HttpUtil.isKeepAlive(request));
       return ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
