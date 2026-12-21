@@ -573,7 +573,8 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       return new TPipeTransferResp(
           RpcUtils.getStatus(
               TSStatusCode.NO_PERMISSION,
-              "Pipe receiver connection identity does not match the logged-in session."));
+              DataNodePipeMessages
+                  .MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F));
     }
 
     final TSStatus loginStatus = loginIfNecessary();
@@ -1415,7 +1416,8 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         && !username.equals(clientSession.getUsername())) {
       return RpcUtils.getStatus(
           TSStatusCode.NO_PERMISSION,
-          "Pipe receiver connection identity does not match the logged-in session.");
+          DataNodePipeMessages
+              .MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F);
     }
 
     final String authenticatedUsername =

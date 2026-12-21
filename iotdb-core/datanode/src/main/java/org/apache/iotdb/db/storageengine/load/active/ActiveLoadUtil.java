@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.commons.utils.RetryUtils;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.DiskSpaceInsufficientException;
+import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.storageengine.load.disk.ILoadDiskSelector;
@@ -127,21 +128,27 @@ public class ActiveLoadUtil {
     String userName = attributes.get(ActiveLoadPathHelper.USER_KEY);
     if (userName == null || userName.isEmpty()) {
       if (sessionUsername == null || sessionUsername.isEmpty()) {
-        throw new IOException("The authenticated user for active LOAD could not be resolved.");
+        throw new IOException(
+            StorageEngineMessages
+                .EXCEPTION_THE_AUTHENTICATED_USER_FOR_ACTIVE_LOAD_COULD_NOT_BE_RESOLVED_B488E465);
       }
       userName = sessionUsername;
       attributes.put(ActiveLoadPathHelper.USER_KEY, userName);
     }
     if (sessionUsername != null) {
       if (!sessionUsername.equals(userName)) {
-        throw new IOException("The active LOAD user does not match the authenticated session.");
+        throw new IOException(
+            StorageEngineMessages
+                .EXCEPTION_THE_ACTIVE_LOAD_USER_DOES_NOT_MATCH_THE_AUTHENTICATED_SESSION_56C43C4E);
       }
       attributes.put(ActiveLoadPathHelper.AUTHENTICATED_USER_KEY, Boolean.TRUE.toString());
     }
     if (!Boolean.TRUE
         .toString()
         .equals(attributes.get(ActiveLoadPathHelper.AUTHENTICATED_USER_KEY))) {
-      throw new IOException("The authenticated user marker for active LOAD is missing.");
+      throw new IOException(
+          StorageEngineMessages
+              .EXCEPTION_THE_AUTHENTICATED_USER_MARKER_FOR_ACTIVE_LOAD_IS_MISSING_D2B46BA1);
     }
     return attributes;
   }

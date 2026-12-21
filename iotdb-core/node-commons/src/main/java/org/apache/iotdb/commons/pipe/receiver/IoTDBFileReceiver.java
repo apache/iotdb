@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
@@ -327,8 +328,10 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
           RpcUtils.getStatus(
               TSStatusCode.NO_PERMISSION,
               String.format(
-                  "This connection is already authenticated as %s and cannot transfer data as %s.",
-                  loggedInSessionUsername, usernameString)));
+                  UtilMessages
+                      .MESSAGE_THIS_CONNECTION_IS_ALREADY_AUTHENTICATED_AS_ARG_AND_CANNOT_TRANSFER_DATA_AS_ARG_4182D17E,
+                  loggedInSessionUsername,
+                  usernameString)));
     }
 
     username = usernameString;

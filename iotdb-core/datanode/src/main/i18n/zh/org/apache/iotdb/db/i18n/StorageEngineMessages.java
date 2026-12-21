@@ -65,4 +65,26 @@ public final class StorageEngineMessages {
   public static final String
       EXCEPTION_THE_WAL_ENTRY_SIZE_ARG_EXCEEDS_THE_LIMIT_ARG_WHICH_MAY_BE_A_RESULT_OF_FILE_CORRUPTION_OR_CONFIGURATION_CHANGE_PLEASE_INCREASE_WAL_BUFFER_SIZE_IN_BYTE_OR_QUARANTINE_THE_FILE_ARG_CE8B6A74 =
           "WAL条目大小 %d 超过阈值 %d, 可能是由于文件损坏或者系统配置变更.请提高 wal_buffer_size_in_byte 或者隔离该文件 %s";
+
+  public static final String
+      EXCEPTION_THE_AUTHENTICATED_USER_FOR_ACTIVE_LOAD_COULD_NOT_BE_RESOLVED_B488E465 =
+          "无法确定 Active LOAD 的已认证用户。";
+  public static final String
+      EXCEPTION_THE_ACTIVE_LOAD_USER_DOES_NOT_MATCH_THE_AUTHENTICATED_SESSION_56C43C4E =
+          "Active LOAD 用户与已认证 session 不匹配。";
+  public static final String
+      EXCEPTION_THE_AUTHENTICATED_USER_MARKER_FOR_ACTIVE_LOAD_IS_MISSING_D2B46BA1 =
+          "Active LOAD 缺少已认证用户标记。";
+  public static final String
+      MESSAGE_THE_PERSISTED_USER_IDENTITY_FOR_ACTIVE_LOAD_COULD_NOT_BE_RESOLVED_EC5F5564 =
+          "无法确定 Active LOAD 已保存的用户身份。";
+  public static final String
+      MESSAGE_THE_AUTHENTICATED_USER_FOR_PIPE_LOAD_COULD_NOT_BE_RESOLVED_33BBF615 =
+          "无法确定 Pipe LOAD 的已认证用户。";
+  public static final String
+      MESSAGE_THE_CURRENT_SESSION_FOR_PIPE_LOAD_IS_NOT_AUTHENTICATED_FE2CA5ED =
+          "Pipe LOAD 的当前 session 尚未通过身份认证。";
+  public static final String
+      MESSAGE_THE_AUTHENTICATED_USER_FOR_PIPE_LOAD_DOES_NOT_MATCH_THE_CURRENT_SESSION_398FDA94 =
+          "Pipe LOAD 的已认证用户与当前 session 不匹配。";
 }

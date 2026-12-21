@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metedata.write.ActivateTemplateNode;
@@ -258,7 +259,10 @@ public class PipePlanTreePrivilegeParseVisitor
       if (skipIfNoPrivileges) {
         return Optional.empty();
       }
-      throw new PipeException("Failed to check READ_DATA privilege for schema event.", e);
+      throw new PipeException(
+          DataNodePipeMessages
+              .EXCEPTION_FAILED_TO_CHECK_READ_DATA_PRIVILEGE_FOR_SCHEMA_EVENT_E98DE143,
+          e);
     }
   }
 
@@ -393,8 +397,11 @@ public class PipePlanTreePrivilegeParseVisitor
       final PlanNode node, final PrivilegeType privilegeType, final Context context) {
     return new PipeException(
         String.format(
-            "Source user %s lacks %s privilege for schema event %s.",
-            context.username == null ? "<unknown>" : context.username, privilegeType, node));
+            DataNodePipeMessages
+                .EXCEPTION_SOURCE_USER_ARG_LACKS_ARG_PRIVILEGE_FOR_SCHEMA_EVENT_ARG_DC69C5E7,
+            context.username == null ? "<unknown>" : context.username,
+            privilegeType,
+            node));
   }
 
   static class Context {

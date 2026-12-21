@@ -152,5 +152,19 @@ public final class ConfigNodeMessages {
       MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F =
           "ConfigNode leader service transition failed. See the ConfigNode logs for details.";
 
+  public static final String EXCEPTION_UNABLE_TO_PARSE_CONFIG_REGION_SNAPSHOT_F15F41F1 =
+      "Unable to parse config-region snapshot.";
+  public static final String
+      EXCEPTION_EXCEPTION_ENCOUNTERED_WHEN_TRIGGERING_SCHEMA_REGION_SNAPSHOT_CA44068C =
+          "Exception encountered when triggering schema region snapshot.";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C =
+      "Failed to check source password for pipe %s.";
+  public static final String
+      EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_PERMISSION_TO_TRANSFER_CONFIG_REGION_PLAN_ARG_B32A33DB =
+          "Source user %s does not have permission to transfer config-region plan %s.";
+  public static final String
+      MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F =
+          "Pipe receiver connection identity does not match the logged-in session.";
+
   private ConfigNodeMessages() {}
 }

@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBPipePatternOpera
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.source.IoTDBSource;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
@@ -472,7 +473,9 @@ public class IoTDBDataRegionSource extends IoTDBSource {
         && AuthorityChecker.checkUser(userName, password).getCode()
             != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(
-          String.format("Failed to check source password for pipe %s.", pipeName));
+          String.format(
+              DataNodePipeMessages.EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C,
+              pipeName));
     }
   }
 

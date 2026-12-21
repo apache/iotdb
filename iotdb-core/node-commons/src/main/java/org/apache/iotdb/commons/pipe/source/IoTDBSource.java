@@ -20,8 +20,10 @@
 package org.apache.iotdb.commons.pipe.source;
 
 import org.apache.iotdb.commons.audit.UserEntity;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.env.PipeTaskSourceRuntimeEnvironment;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.pipe.api.PipeExtractor;
@@ -130,21 +132,20 @@ public abstract class IoTDBSource implements PipeExtractor {
     skipIfNoPrivileges = getSkipIfNoPrivileges(parameters);
 
     final boolean authenticationInjected =
-        parameters.getBooleanOrDefault(
-            org.apache.iotdb.commons.pipe.config.constant.SystemConstant
-                .SOURCE_AUTHENTICATION_INJECTED_KEY,
-            false);
+        parameters.getBooleanOrDefault(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
     final String password =
         parameters.getStringByKeys(
             PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
             PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY);
     if (userName != null && !userName.isEmpty() && password == null && !authenticationInjected) {
       throw new PipeParameterNotValidException(
-          "Source password must be set when source username is specified.");
+          UtilMessages
+              .EXCEPTION_SOURCE_PASSWORD_MUST_BE_SET_WHEN_SOURCE_USERNAME_IS_SPECIFIED_2BA5FCFF);
     }
     if ((userName == null || userName.isEmpty()) && password != null) {
       throw new PipeParameterNotValidException(
-          "Source username must be set when source password is specified.");
+          UtilMessages
+              .EXCEPTION_SOURCE_USERNAME_MUST_BE_SET_WHEN_SOURCE_PASSWORD_IS_SPECIFIED_2F5EF32D);
     }
     userEntity =
         userName == null || userName.isEmpty() ? null : new UserEntity(-1, userName, cliHostname);
@@ -155,7 +156,10 @@ public abstract class IoTDBSource implements PipeExtractor {
         throw e;
       } catch (final Exception e) {
         throw new PipeException(
-            String.format("Failed to authenticate source user %s for pipe %s.", userName, pipeName),
+            String.format(
+                UtilMessages.EXCEPTION_FAILED_TO_AUTHENTICATE_SOURCE_USER_ARG_FOR_PIPE_ARG_FFD90D48,
+                userName,
+                pipeName),
             e);
       }
     }
@@ -163,7 +167,9 @@ public abstract class IoTDBSource implements PipeExtractor {
 
   protected void login(final String password) throws Exception {
     throw new PipeException(
-        String.format("Source authentication is not supported for pipe %s.", pipeName));
+        String.format(
+            UtilMessages.EXCEPTION_SOURCE_AUTHENTICATION_IS_NOT_SUPPORTED_FOR_PIPE_ARG_E1624F5E,
+            pipeName));
   }
 
   protected final void bindSourceAuthentication(final Object event) {
@@ -190,7 +196,8 @@ public abstract class IoTDBSource implements PipeExtractor {
     final boolean skip = options.remove(PipeSourceConstant.EXTRACTOR_IOTDB_SKIP_IF_NO_PRIVILEGES);
     if (!options.isEmpty()) {
       throw new PipeParameterNotValidException(
-          String.format("Unsupported source skipif options: %s", options));
+          String.format(
+              UtilMessages.EXCEPTION_UNSUPPORTED_SOURCE_SKIPIF_OPTIONS_ARG_860DA831, options));
     }
     return skip;
   }

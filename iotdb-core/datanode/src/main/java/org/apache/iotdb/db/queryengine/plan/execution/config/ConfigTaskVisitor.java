@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.db.exception.sql.SemanticException;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.CountDatabaseTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.CountTimeSlotListTask;
@@ -575,14 +576,18 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
     if (hasUsername && !hasPassword) {
       throw new SemanticException(
           String.format(
-              "Failed to %s pipe %s: source password must be set when source username is specified.",
-              isAlter ? "alter" : "create", pipeName));
+              DataNodePipeMessages
+                  .EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_PASSWORD_MUST_BE_SET_WHEN_SOURCE_USERNAME_IS_SPECIFIED_890ACF8B,
+              isAlter ? "alter" : "create",
+              pipeName));
     }
     if (!hasUsername && hasPassword) {
       throw new SemanticException(
           String.format(
-              "Failed to %s pipe %s: source username must be set when source password is specified.",
-              isAlter ? "alter" : "create", pipeName));
+              DataNodePipeMessages
+                  .EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_USERNAME_MUST_BE_SET_WHEN_SOURCE_PASSWORD_IS_SPECIFIED_B4E5EEFF,
+              isAlter ? "alter" : "create",
+              pipeName));
     }
 
     final String cliHostname = context.getClientHostName();
@@ -590,7 +595,8 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
     sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, cliHostname);
     if (!hasUsername) {
       if (context.getSession() == null || context.getSession().getUserName() == null) {
-        throw new SemanticException("Pipe source creator identity is unavailable.");
+        throw new SemanticException(
+            DataNodePipeMessages.EXCEPTION_PIPE_SOURCE_CREATOR_IDENTITY_IS_UNAVAILABLE_DE842934);
       }
       sourceAttributes.put(
           PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, context.getSession().getUserName());

@@ -372,7 +372,9 @@ public class ActiveLoadTsFileLoader {
                   || attributes.containsKey(ActiveLoadPathHelper.PIPE_AUTHENTICATED_USER_KEY))
               && !hasAcceptedPersistedUser)) {
         return new TSStatus(TSStatusCode.NOT_LOGIN.getStatusCode())
-            .setMessage("The persisted user identity for active LOAD could not be resolved.");
+            .setMessage(
+                StorageEngineMessages
+                    .MESSAGE_THE_PERSISTED_USER_IDENTITY_FOR_ACTIVE_LOAD_COULD_NOT_BE_RESOLVED_EC5F5564);
       }
       session.setUsername(
           persistedUserName == null || persistedUserName.isEmpty()

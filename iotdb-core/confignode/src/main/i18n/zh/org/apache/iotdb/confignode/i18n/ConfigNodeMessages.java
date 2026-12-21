@@ -151,5 +151,19 @@ public final class ConfigNodeMessages {
       MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F =
           "ConfigNode Leader 服务切换失败。请查看 ConfigNode 日志了解详情。";
 
+  public static final String EXCEPTION_UNABLE_TO_PARSE_CONFIG_REGION_SNAPSHOT_F15F41F1 =
+      "无法解析 config-region snapshot。";
+  public static final String
+      EXCEPTION_EXCEPTION_ENCOUNTERED_WHEN_TRIGGERING_SCHEMA_REGION_SNAPSHOT_CA44068C =
+          "触发 schema region snapshot 时发生异常。";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C =
+      "校验 Pipe %s 的 source password 失败。";
+  public static final String
+      EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_PERMISSION_TO_TRANSFER_CONFIG_REGION_PLAN_ARG_B32A33DB =
+          "Source 用户 %s 无权传输 config-region plan %s。";
+  public static final String
+      MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F =
+          "Pipe receiver 连接身份与已登录 session 不匹配。";
+
   private ConfigNodeMessages() {}
 }

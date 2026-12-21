@@ -42,4 +42,26 @@ public final class UtilMessages {
   public static final String
       MESSAGE_SYNC_LOG_REQUEST_WITH_SYNC_INDEX_ARG_WAS_INTERRUPTED_WHILE_WAITING_81B4ABB2 =
           "SyncLog request with SyncIndex %d was interrupted while waiting";
+
+  public static final String
+      MESSAGE_THIS_CONNECTION_IS_ALREADY_AUTHENTICATED_AS_ARG_AND_CANNOT_TRANSFER_DATA_AS_ARG_4182D17E =
+          "This connection is already authenticated as %s and cannot transfer data as %s.";
+
+  public static final String
+      EXCEPTION_SOURCE_PASSWORD_MUST_BE_SET_WHEN_SOURCE_USERNAME_IS_SPECIFIED_2BA5FCFF =
+          "Source password must be set when source username is specified.";
+  public static final String
+      EXCEPTION_SOURCE_USERNAME_MUST_BE_SET_WHEN_SOURCE_PASSWORD_IS_SPECIFIED_2F5EF32D =
+          "Source username must be set when source password is specified.";
+  public static final String EXCEPTION_FAILED_TO_AUTHENTICATE_SOURCE_USER_ARG_FOR_PIPE_ARG_FFD90D48 =
+      "Failed to authenticate source user %s for pipe %s.";
+  public static final String
+      EXCEPTION_SOURCE_AUTHENTICATION_IS_NOT_SUPPORTED_FOR_PIPE_ARG_E1624F5E =
+          "Source authentication is not supported for pipe %s.";
+  public static final String EXCEPTION_UNSUPPORTED_SOURCE_SKIPIF_OPTIONS_ARG_860DA831 =
+      "Unsupported source skipif options: %s";
+  public static final String EXCEPTION_AUTHENTICATED_USER_MARKER_MUST_BE_TRUE_5DD530A0 =
+      "Authenticated user marker must be true.";
+  public static final String EXCEPTION_PIPE_USER_IDENTITY_MARKER_MUST_BE_TRUE_71AB31EB =
+      "Pipe user identity marker must be true.";
 }

@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.storageengine.load.active;
 
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.sql.SemanticException;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
@@ -405,12 +406,14 @@ public final class ActiveLoadPathHelper {
         break;
       case AUTHENTICATED_USER_KEY:
         if (!Boolean.TRUE.toString().equals(value)) {
-          throw new SemanticException("Authenticated user marker must be true.");
+          throw new SemanticException(
+              UtilMessages.EXCEPTION_AUTHENTICATED_USER_MARKER_MUST_BE_TRUE_5DD530A0);
         }
         break;
       case PIPE_AUTHENTICATED_USER_KEY:
         if (!Boolean.TRUE.toString().equals(value)) {
-          throw new SemanticException("Pipe user identity marker must be true.");
+          throw new SemanticException(
+              UtilMessages.EXCEPTION_PIPE_USER_IDENTITY_MARKER_MUST_BE_TRUE_71AB31EB);
         }
         break;
       default:

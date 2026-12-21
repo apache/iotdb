@@ -92,4 +92,41 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLETINSERTIONEVENT_IGNORE_ARG_9D8780C0 =
           "This Connector only support PipeInsertNodeTabletInsertionEvent and PipeRawTabletInsertionEvent. Ignore {}.";
+
+  public static final String
+      MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F =
+          "Pipe receiver connection identity does not match the logged-in session.";
+  public static final String
+      EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_READ_DATA_PRIVILEGE_FOR_MEASUREMENTS_ARG_EDB6295A =
+          "Source user %s does not have READ_DATA privilege for measurements %s.";
+  public static final String
+      EXCEPTION_FAILED_TO_CONSTRUCT_A_SOURCE_MEASUREMENT_PATH_FOR_PRIVILEGE_CHECKING_D0954F1D =
+          "Failed to construct a source measurement path for privilege checking.";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SCHEMA_SNAPSHOT_PRIVILEGE_F9F1B4F7 =
+      "Failed to check schema snapshot privilege.";
+  public static final String
+      EXCEPTION_EXCEPTION_ENCOUNTERED_WHEN_TRIGGERING_SCHEMA_REGION_SNAPSHOT_CA44068C =
+          "Exception encountered when triggering schema region snapshot.";
+  public static final String EXCEPTION_UNABLE_TO_PARSE_SCHEMA_REGION_SNAPSHOT_104C168F =
+      "Unable to parse schema-region snapshot.";
+  public static final String EXCEPTION_FAILED_TO_PARSE_SCHEMA_REGION_SNAPSHOT_6E96A297 =
+      "Failed to parse schema-region snapshot.";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C =
+      "Failed to check source password for pipe %s.";
+  public static final String
+      EXCEPTION_SOURCE_USER_ARG_LACKS_ARG_PRIVILEGE_FOR_SCHEMA_EVENT_ARG_DC69C5E7 =
+          "Source user %s lacks %s privilege for schema event %s.";
+  public static final String
+      EXCEPTION_FAILED_TO_CHECK_READ_DATA_PRIVILEGE_FOR_SCHEMA_EVENT_E98DE143 =
+          "Failed to check READ_DATA privilege for schema event.";
+  public static final String EXCEPTION_UNSUPPORTED_STATEMENT_IN_TREE_SCHEMA_SNAPSHOT_ARG_C9185CB1 =
+      "Unsupported statement in tree schema snapshot: %s";
+  public static final String
+      EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_PASSWORD_MUST_BE_SET_WHEN_SOURCE_USERNAME_IS_SPECIFIED_890ACF8B =
+          "Failed to %s pipe %s: source password must be set when source username is specified.";
+  public static final String
+      EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_USERNAME_MUST_BE_SET_WHEN_SOURCE_PASSWORD_IS_SPECIFIED_B4E5EEFF =
+          "Failed to %s pipe %s: source username must be set when source password is specified.";
+  public static final String EXCEPTION_PIPE_SOURCE_CREATOR_IDENTITY_IS_UNAVAILABLE_DE842934 =
+      "Pipe source creator identity is unavailable.";
 }

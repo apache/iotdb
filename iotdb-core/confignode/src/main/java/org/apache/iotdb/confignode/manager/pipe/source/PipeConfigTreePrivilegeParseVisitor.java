@@ -38,7 +38,9 @@ import org.apache.iotdb.confignode.consensus.request.write.template.CommitSetSch
 import org.apache.iotdb.confignode.consensus.request.write.template.CreateSchemaTemplatePlan;
 import org.apache.iotdb.confignode.consensus.request.write.template.DropSchemaTemplatePlan;
 import org.apache.iotdb.confignode.consensus.request.write.template.ExtendSchemaTemplatePlan;
+import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.persistence.schema.CNSnapshotFileType;
+import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesResp;
 import org.apache.iotdb.confignode.service.ConfigNode;
 import org.apache.iotdb.db.schemaengine.template.Template;
 import org.apache.iotdb.pipe.api.exception.PipeException;
@@ -393,12 +395,21 @@ public class PipeConfigTreePrivilegeParseVisitor
       return true;
     }
     try {
-      return ConfigNode.getInstance()
-          .getConfigManager()
-          .getClusterSchemaManager()
-          .getPathsSetTemplate(templateName, SchemaConstant.ALL_MATCH_SCOPE)
-          .getPathList()
-          .stream()
+      final TGetPathsSetTemplatesResp response =
+          ConfigNode.getInstance()
+              .getConfigManager()
+              .getClusterSchemaManager()
+              .getPathsSetTemplate(templateName, SchemaConstant.ALL_MATCH_SCOPE);
+      if (response == null
+          || response.getStatus() == null
+          || response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          || response.getPathList() == null) {
+        return false;
+      }
+      if (response.getPathList().isEmpty()) {
+        return username != null && !username.isEmpty();
+      }
+      return response.getPathList().stream()
           .anyMatch(path -> hasReadPrivilege(username, path, true));
     } catch (final Exception e) {
       return false;
@@ -480,8 +491,10 @@ public class PipeConfigTreePrivilegeParseVisitor
   private PipeException noPrivilegeException(final ConfigPhysicalPlan plan, final String username) {
     return new PipeException(
         String.format(
-            "Source user %s does not have permission to transfer config-region plan %s.",
-            username == null ? "<unknown>" : username, plan));
+            ConfigNodeMessages
+                .EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_PERMISSION_TO_TRANSFER_CONFIG_REGION_PLAN_ARG_B32A33DB,
+            username == null ? "<unknown>" : username,
+            plan));
   }
 
   private boolean isAdmin(final String username) {

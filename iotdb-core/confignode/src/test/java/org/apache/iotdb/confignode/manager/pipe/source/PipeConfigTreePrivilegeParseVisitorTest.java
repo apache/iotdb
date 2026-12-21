@@ -18,13 +18,26 @@
 
 package org.apache.iotdb.confignode.manager.pipe.source;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.confignode.consensus.request.ConfigPhysicalPlan;
 import org.apache.iotdb.confignode.consensus.request.write.database.SetTTLPlan;
+import org.apache.iotdb.confignode.consensus.request.write.template.CreateSchemaTemplatePlan;
+import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.schema.ClusterSchemaManager;
 import org.apache.iotdb.confignode.persistence.schema.CNSnapshotFileType;
+import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesResp;
+import org.apache.iotdb.confignode.service.ConfigNode;
+import org.apache.iotdb.db.schemaengine.template.Template;
+import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.enums.CompressionType;
+import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -67,6 +80,36 @@ public class PipeConfigTreePrivilegeParseVisitorTest {
   }
 
   @Test
+  public void testAuthenticatedSourceCanTransferUnboundSchemaTemplate() throws Exception {
+    final ConfigNode oldConfigNode = ConfigNode.getInstance();
+    try {
+      final ConfigNode configNode = Mockito.mock(ConfigNode.class);
+      final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+      final ClusterSchemaManager clusterSchemaManager = Mockito.mock(ClusterSchemaManager.class);
+      final TGetPathsSetTemplatesResp response =
+          new TGetPathsSetTemplatesResp()
+              .setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+              .setPathList(Collections.emptyList());
+      Mockito.when(configNode.getConfigManager()).thenReturn(configManager);
+      Mockito.when(configManager.getClusterSchemaManager()).thenReturn(clusterSchemaManager);
+      Mockito.when(
+              clusterSchemaManager.getPathsSetTemplate(
+                  Mockito.eq("template_name"), Mockito.any(PathPatternTree.class)))
+          .thenReturn(response);
+      ConfigNode.setInstance(configNode);
+
+      final CreateSchemaTemplatePlan plan = createSchemaTemplatePlan();
+      final PipeConfigTreePrivilegeParseVisitor visitor =
+          new PipeConfigTreePrivilegeParseVisitor(true);
+      Assert.assertEquals(
+          plan, visitor.visitCreateSchemaTemplate(plan, "pipe_source_user").orElseThrow());
+      Assert.assertFalse(visitor.visitCreateSchemaTemplate(plan, null).isPresent());
+    } finally {
+      ConfigNode.setInstance(oldConfigNode);
+    }
+  }
+
+  @Test
   public void testFullyAuthorizedDatabaseTTLRemainsDatabasePlan() throws Exception {
     final SetTTLPlan originalPlan = new SetTTLPlan(100, "root", "db");
     originalPlan.setDataBase(true);
@@ -102,5 +145,17 @@ public class PipeConfigTreePrivilegeParseVisitorTest {
 
   private static String pathOf(final SetTTLPlan plan) {
     return String.join(".", plan.getPathPattern());
+  }
+
+  private static CreateSchemaTemplatePlan createSchemaTemplatePlan() throws Exception {
+    return new CreateSchemaTemplatePlan(
+        new Template(
+                "template_name",
+                Collections.singletonList("s1"),
+                Collections.singletonList(TSDataType.INT32),
+                Collections.singletonList(TSEncoding.RLE),
+                Collections.singletonList(CompressionType.SNAPPY))
+            .serialize()
+            .array());
   }
 }

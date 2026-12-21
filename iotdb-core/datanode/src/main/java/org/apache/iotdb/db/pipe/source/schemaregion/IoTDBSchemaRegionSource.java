@@ -33,6 +33,7 @@ import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionSnapshotEvent;
 import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
@@ -146,7 +147,8 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
               PrivilegeType.READ_SCHEMA.ordinal())
           .isEmpty();
     } catch (final IllegalPathException e) {
-      throw new PipeException("Failed to check schema snapshot privilege.", e);
+      throw new PipeException(
+          DataNodePipeMessages.EXCEPTION_FAILED_TO_CHECK_SCHEMA_SNAPSHOT_PRIVILEGE_F9F1B4F7, e);
     }
   }
 
@@ -164,7 +166,8 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
                 : null,
             new PartialPath(database));
     if (Objects.isNull(generator)) {
-      throw new IOException("Unable to parse schema-region snapshot.");
+      throw new IOException(
+          DataNodePipeMessages.EXCEPTION_UNABLE_TO_PARSE_SCHEMA_REGION_SNAPSHOT_104C168F);
     }
     batchVisitor.clear();
     remainBatches = null;
@@ -201,7 +204,8 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
       try {
         generator.checkException();
       } catch (final IOException e) {
-        throw new PipeException("Failed to parse schema-region snapshot.", e);
+        throw new PipeException(
+            DataNodePipeMessages.EXCEPTION_FAILED_TO_PARSE_SCHEMA_REGION_SNAPSHOT_6E96A297, e);
       }
     }
     if (Objects.isNull(remainBatches)) {
@@ -222,7 +226,9 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
         && AuthorityChecker.checkUser(userName, password).getCode()
             != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(
-          String.format("Failed to check source password for pipe %s.", pipeName));
+          String.format(
+              DataNodePipeMessages.EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C,
+              pipeName));
     }
   }
 
@@ -231,7 +237,10 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
     try {
       SchemaRegionConsensusImpl.getInstance().triggerSnapshot(schemaRegionId, true);
     } catch (final ConsensusException e) {
-      throw new PipeException("Exception encountered when triggering schema region snapshot.", e);
+      throw new PipeException(
+          DataNodePipeMessages
+              .EXCEPTION_EXCEPTION_ENCOUNTERED_WHEN_TRIGGERING_SCHEMA_REGION_SNAPSHOT_CA44068C,
+          e);
     }
   }
 

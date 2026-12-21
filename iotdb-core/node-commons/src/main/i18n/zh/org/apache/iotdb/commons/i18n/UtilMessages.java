@@ -41,4 +41,26 @@ public final class UtilMessages {
   public static final String
       MESSAGE_SYNC_LOG_REQUEST_WITH_SYNC_INDEX_ARG_WAS_INTERRUPTED_WHILE_WAITING_81B4ABB2 =
           "等待期间 SyncLog 请求（SyncIndex %d）被中断";
+
+  public static final String
+      MESSAGE_THIS_CONNECTION_IS_ALREADY_AUTHENTICATED_AS_ARG_AND_CANNOT_TRANSFER_DATA_AS_ARG_4182D17E =
+          "当前连接已通过 %s 身份认证，不能以 %s 身份传输数据。";
+
+  public static final String
+      EXCEPTION_SOURCE_PASSWORD_MUST_BE_SET_WHEN_SOURCE_USERNAME_IS_SPECIFIED_2BA5FCFF =
+          "指定 source username 时必须同时设置 source password。";
+  public static final String
+      EXCEPTION_SOURCE_USERNAME_MUST_BE_SET_WHEN_SOURCE_PASSWORD_IS_SPECIFIED_2F5EF32D =
+          "指定 source password 时必须同时设置 source username。";
+  public static final String EXCEPTION_FAILED_TO_AUTHENTICATE_SOURCE_USER_ARG_FOR_PIPE_ARG_FFD90D48 =
+      "Source 用户 %s 在 Pipe %s 上认证失败。";
+  public static final String
+      EXCEPTION_SOURCE_AUTHENTICATION_IS_NOT_SUPPORTED_FOR_PIPE_ARG_E1624F5E =
+          "Pipe %s 不支持 source 身份认证。";
+  public static final String EXCEPTION_UNSUPPORTED_SOURCE_SKIPIF_OPTIONS_ARG_860DA831 =
+      "不支持以下 source skipif 选项：%s";
+  public static final String EXCEPTION_AUTHENTICATED_USER_MARKER_MUST_BE_TRUE_5DD530A0 =
+      "已认证用户标记必须为 true。";
+  public static final String EXCEPTION_PIPE_USER_IDENTITY_MARKER_MUST_BE_TRUE_71AB31EB =
+      "Pipe 用户身份标记必须为 true。";
 }

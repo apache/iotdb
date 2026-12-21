@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.row.PipeRow;
 import org.apache.iotdb.db.pipe.event.common.row.PipeRowCollector;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
@@ -422,7 +423,8 @@ public class TabletInsertionDataContainer {
         && !((EnrichedEvent) sourceEvent).isSkipIfNoPrivileges()) {
       throw new PipeException(
           String.format(
-              "Source user %s does not have READ_DATA privilege for measurements %s.",
+              DataNodePipeMessages
+                  .EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_READ_DATA_PRIVILEGE_FOR_MEASUREMENTS_ARG_EDB6295A,
               ((EnrichedEvent) sourceEvent).getSourceUserEntity() == null
                   ? "<unknown>"
                   : ((EnrichedEvent) sourceEvent).getSourceUserEntity().getUsername(),
@@ -465,7 +467,9 @@ public class TabletInsertionDataContainer {
       }
     } catch (final IllegalPathException e) {
       throw new PipeException(
-          "Failed to construct a source measurement path for privilege checking.", e);
+          DataNodePipeMessages
+              .EXCEPTION_FAILED_TO_CONSTRUCT_A_SOURCE_MEASUREMENT_PATH_FOR_PRIVILEGE_CHECKING_D0954F1D,
+          e);
     }
     final List<Integer> deniedPathIndexes =
         AuthorityChecker.checkFullPathListPermission(

@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.pipe.source.IoTDBNonDataRegionSource;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.consensus.request.ConfigPhysicalPlan;
 import org.apache.iotdb.confignode.consensus.request.ConfigPhysicalPlanType;
+import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.manager.pipe.agent.PipeConfigNodeAgent;
 import org.apache.iotdb.confignode.manager.pipe.event.PipeConfigRegionSnapshotEvent;
 import org.apache.iotdb.confignode.manager.pipe.event.PipeConfigRegionWritePlanEvent;
@@ -111,7 +112,8 @@ public class IoTDBConfigRegionSource extends IoTDBNonDataRegionSource {
                 : null,
             snapshotEvent.getFileType());
     if (Objects.isNull(parser)) {
-      throw new IOException("Unable to parse config-region snapshot.");
+      throw new IOException(
+          ConfigNodeMessages.EXCEPTION_UNABLE_TO_PARSE_CONFIG_REGION_SNAPSHOT_F15F41F1);
     }
   }
 
@@ -147,7 +149,9 @@ public class IoTDBConfigRegionSource extends IoTDBNonDataRegionSource {
                 .getCode()
             != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(
-          String.format("Failed to check source password for pipe %s.", pipeName));
+          String.format(
+              ConfigNodeMessages.EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C,
+              pipeName));
     }
   }
 
@@ -162,7 +166,10 @@ public class IoTDBConfigRegionSource extends IoTDBNonDataRegionSource {
               new ConfigRegionId(ConfigNodeDescriptor.getInstance().getConf().getConfigRegionId()),
               true);
     } catch (final ConsensusException e) {
-      throw new PipeException("Exception encountered when triggering schema region snapshot.", e);
+      throw new PipeException(
+          ConfigNodeMessages
+              .EXCEPTION_EXCEPTION_ENCOUNTERED_WHEN_TRIGGERING_SCHEMA_REGION_SNAPSHOT_CA44068C,
+          e);
     }
   }
 

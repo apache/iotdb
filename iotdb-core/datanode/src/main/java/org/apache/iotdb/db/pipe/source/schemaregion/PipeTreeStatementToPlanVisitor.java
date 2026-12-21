@@ -20,6 +20,7 @@ package org.apache.iotdb.db.pipe.source.schemaregion;
 
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metedata.write.AlterTimeSeriesNode;
@@ -45,7 +46,10 @@ public class PipeTreeStatementToPlanVisitor extends StatementVisitor<PlanNode, V
   @Override
   public PlanNode visitNode(final StatementNode node, final Void context) {
     throw new UnsupportedOperationException(
-        String.format("Unsupported statement in tree schema snapshot: %s", node));
+        String.format(
+            DataNodePipeMessages
+                .EXCEPTION_UNSUPPORTED_STATEMENT_IN_TREE_SCHEMA_SNAPSHOT_ARG_C9185CB1,
+            node));
   }
 
   @Override
