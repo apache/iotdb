@@ -91,11 +91,6 @@ import org.apache.iotdb.db.utils.windowing.window.WindowImpl;
 import org.apache.iotdb.pipe.api.access.Row;
 import org.apache.iotdb.rpc.RpcUtils;
 
-import com.sun.jna.platform.win32.OaIdl;
-import com.sun.jna.platform.win32.OleAuto;
-import com.sun.jna.platform.win32.Variant;
-import com.sun.jna.platform.win32.WTypes;
-import com.sun.jna.platform.win32.WinDef;
 import org.apache.ratis.thirdparty.com.google.common.io.BaseEncoding;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
@@ -134,7 +129,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.sql.Date;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -1759,6 +1753,21 @@ public class TypeServices {
 
   public static final class StorageEngine {
 
+    public static final TypeService<Integer> TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN -> Byte.BYTES;
+              case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
+              case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
+              case ROW, UNKNOWN, VECTOR ->
+                  throw new UnSupportedDataTypeException(
+                          String.format(
+                              DataNodeQueryMessages
+                                  .QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_5D5C02E4,
+                              type.getTypeEnum()))
+                      .setChecked(true);
+            };
+
     public static final TypeService<ToIntFunction<Object>>
         INSERT_ROW_SERIALIZED_VALUE_SIZE_SERVICE =
             type ->
@@ -3221,6 +3230,7 @@ public class TypeServices {
             };
 
     static {
+      TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE.check();
       CHUNK_METADATA_STATISTICS_CONVERTER_SERVICE.check();
       INSERT_ROW_SERIALIZED_VALUE_SIZE_SERVICE.check();
       INSERT_TABLET_SERIALIZED_COLUMN_SIZE_SERVICE.check();
@@ -3590,81 +3600,6 @@ public class TypeServices {
       void deserialize(AbstractSameTypeNumericOperator operator, ByteBuffer buffer)
           throws IOException;
     }
-
-    public static final TypeService<Short> OPC_DA_VARIANT_TYPE_SERVICE =
-        type ->
-            switch (type.getTypeEnum()) {
-              case BOOLEAN -> Variant.VT_BOOL;
-              case INT32 -> Variant.VT_I4;
-              case INT64 -> Variant.VT_I8;
-              case DATE, TIMESTAMP -> Variant.VT_DATE;
-              case FLOAT -> Variant.VT_R4;
-              case DOUBLE -> Variant.VT_R8;
-              // Note that "Variant" does not support "VT_BLOB" data, and not all the DA servers
-              // support this, thus we use "VT_BSTR" to substitute.
-              case TEXT, STRING, BLOB, OBJECT -> Variant.VT_BSTR;
-              case ROW, UNKNOWN, VECTOR ->
-                  throw new UnSupportedDataTypeException(
-                          DataNodePipeMessages.UNSUPPORTED_DATATYPE + type.getTypeEnum())
-                      .setChecked(true);
-            };
-
-    public static final TypeService<OpcDaTabletValueSetter> OPC_DA_TABLET_VALUE_SETTER_SERVICE =
-        type ->
-            switch (type.getTypeEnum()) {
-              case BOOLEAN ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(
-                        Variant.VT_BOOL, new OaIdl.VARIANT_BOOL(((boolean[]) column)[rowIndex]));
-                    return null;
-                  };
-              case INT32 ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_I4, new WinDef.LONG(((int[]) column)[rowIndex]));
-                    return null;
-                  };
-              case DATE ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(
-                        Variant.VT_DATE,
-                        new OaIdl.DATE(Date.valueOf(((LocalDate[]) column)[rowIndex])));
-                    return null;
-                  };
-              case INT64 ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_I8, new WinDef.LONGLONG(((long[]) column)[rowIndex]));
-                    return null;
-                  };
-              case TIMESTAMP ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(
-                        Variant.VT_DATE,
-                        new OaIdl.DATE(new java.util.Date(((long[]) column)[rowIndex])));
-                    return null;
-                  };
-              case FLOAT ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_R4, ((float[]) column)[rowIndex]);
-                    return null;
-                  };
-              case DOUBLE ->
-                  (value, column, rowIndex) -> {
-                    value.setValue(Variant.VT_R8, ((double[]) column)[rowIndex]);
-                    return null;
-                  };
-              case TEXT, STRING, BLOB, OBJECT ->
-                  (value, column, rowIndex) -> {
-                    final WTypes.BSTR bstr =
-                        OleAuto.INSTANCE.SysAllocString(((Binary[]) column)[rowIndex].toString());
-                    value.setValue(Variant.VT_BSTR, bstr);
-                    return bstr;
-                  };
-              case ROW, UNKNOWN, VECTOR ->
-                  (value, column, rowIndex) -> {
-                    throw new UnSupportedDataTypeException(
-                        DataNodePipeMessages.UNSUPPORTED_DATATYPE + type.getTypeEnum());
-                  };
-            };
 
     public static final TypeService<ToIntFunction<Object>>
         CUSTOMIZED_INTERMEDIATE_RESULT_TO_INT_SERVICE =
@@ -4157,7 +4092,6 @@ public class TypeServices {
 
     static {
       SAME_TYPE_NUMERIC_OPERATOR_STRATEGY_SERVICE.check();
-      OPC_DA_TABLET_VALUE_SETTER_SERVICE.check();
       CUSTOMIZED_INTERMEDIATE_RESULT_TO_INT_SERVICE.check();
       CUSTOMIZED_INTERMEDIATE_RESULT_TO_LONG_SERVICE.check();
       CUSTOMIZED_INTERMEDIATE_RESULT_TO_FLOAT_SERVICE.check();
@@ -4561,10 +4495,5 @@ public class TypeServices {
   public interface ChunkMetadataStatisticsConverter {
     Statistics<?> convert(
         IChunkMetadata chunkMetadata, TSDataType targetDataType, Statistics<?> statistics);
-  }
-
-  @FunctionalInterface
-  public interface OpcDaTabletValueSetter {
-    WTypes.BSTR set(Variant.VARIANT value, Object column, int rowIndex);
   }
 }

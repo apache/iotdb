@@ -491,7 +491,8 @@ trust_store_path=
 # Datatype: String
 trust_store_pwd=
 
-# SSL protocol used by server-side SSL services.
+# SSL protocol used by server-side SSL services, Pipe, and subscription clients.
+# Pipe and internal subscription clients use the sender node's configured protocol.
 # The protocol is passed to the current JSSE provider, such as TLS, TLSv1.2,
 # TLSv1.3, or another provider-specific SSL protocol name.
 # effectiveMode: restart
@@ -1364,6 +1365,25 @@ cte_buffer_size_in_bytes=131072
 # Datatype: int
 # Privilege: SYSTEM
 max_rows_in_cte_buffer=1000
+
+# Maximum total output columns per PIVOT (including grouping columns). Non-positive values keep the effective default/current value.
+# effectiveMode: hot_reload
+# Datatype: int
+# Privilege: SYSTEM
+pivot_limit=100000
+
+# Maximum bytes buffered for each dynamic PIVOT input.
+# effectiveMode: hot_reload
+# Datatype: long
+# Privilege: SYSTEM
+# Unit: bytes
+pivot_input_buffer_size_in_bytes=67108864
+
+# Maximum rows buffered for each dynamic PIVOT input.
+# effectiveMode: hot_reload
+# Datatype: int
+# Privilege: SYSTEM
+pivot_input_max_rows=1000000
 
 # The maximum mod entries size that each FragmentInstance can cache.
 # if mods_cache_size_limit_per_fi_in_bytes <= 0, default value will be used, default value = min(32MB, memory for query operators / query_thread_count / 2)
@@ -2474,6 +2494,44 @@ mqtt_payload_formatter=json
 # Datatype: int
 mqtt_max_message_size=1048576
 
+# topic prefix whose mqtt messages are complete TsFiles: a message on this topic or below it
+# (<prefix>/...) is handed to active loading (load_active_listening_dirs) and loaded with the
+# permissions of the publishing mqtt user, who needs WRITE_DATA and WRITE_SCHEMA on the series;
+# the database must exist unless that user may create databases. Tree model only. Other topics
+# still go to mqtt_payload_formatter. Empty: off.
+# Each message is first written to mqtt-tsfile-staging next to an active loading directory;
+# leftover mqtt-*.tsfile files there are removed when the mqtt service starts.
+# The prefix is one or more topic levels separated by '/'; a trailing '/' is ignored, and '+',
+# '#' or an empty level stop the mqtt service at startup.
+# Topic levels below the prefix are ignored (device and series come from the file), except that a
+# first level below the prefix starting with '$' (<prefix>/$...) is reserved for future versions:
+# such messages are dropped with a warning.
+# Payload: a payload that starts with the TsFile magic ("TsFile") must be a complete TsFile;
+# incomplete files are dropped. A payload that does not start with the TsFile magic is reserved
+# for future versions and dropped.
+# Size: a TsFile must fit into one mqtt message, so it is limited by mqtt_max_message_size
+# (default 1 MiB), which applies to every mqtt client. When a message is larger, the broker
+# closes the connection (TooLongFrameException) without telling the client why; a client that
+# publishes it with QoS 1 on a persistent session resends it after every reconnect and never gets
+# past it. Raise mqtt_max_message_size above the largest TsFile a client sends.
+# Subscribers: like any mqtt message, a TsFile is also delivered to the mqtt subscribers whose
+# subscriptions match its topic, whether or not it is loaded. The broker does not check database
+# permissions for subscriptions: every authenticated mqtt user may subscribe to these topics, so
+# consider who may connect to the mqtt service together with the database permissions.
+# effectiveMode: restart
+# Datatype: String
+mqtt_tsfile_topic_prefix=
+
+# tablet conversion threshold in bytes for TsFiles from mqtt_tsfile_topic_prefix: it is passed
+# with every hand-over as the tablet-conversion-threshold load attribute, so a file of at most
+# this size is inserted as tablets through the normal write path instead of being loaded as a
+# TsFile of its own; useful for many small files. It overrides
+# load_tablet_conversion_threshold_bytes for these files only. Negative: off, the attribute is
+# not passed and load_tablet_conversion_threshold_bytes applies.
+# effectiveMode: restart
+# Datatype: long
+mqtt_tsfile_tablet_conversion_threshold_bytes=-1
+
 ####################
 ### IoTDB-AI Configuration
 ####################
@@ -2584,6 +2642,15 @@ load_active_listening_check_interval_seconds=5
 # Datatype: String
 # Privilege: SECURITY
 copy_to_allowed_export_dirs=
+
+# The directories from which read_tsfile may read TsFiles. Multiple directories should be
+# separated by a ','.
+# Empty (the default) rejects all read_tsfile paths. Paths overlapping the data directories are
+# always rejected. No additional restriction is applied to symbolic links.
+# effectiveMode: hot_reload
+# Datatype: String
+# Privilege: SECURITY
+read_tsfile_allowed_dirs=
 
 # The operation performed to LastCache when a TsFile is successfully loaded.
 # UPDATE: use the data in the TsFile to update LastCache;

@@ -143,7 +143,15 @@ public class CommonPlanNodeDeserializer implements IPlanNodeDeserializer {
         return ValuesNode.deserialize(buffer);
       case 1043:
         return NextFillNode.deserialize(buffer);
+      case 1046:
+        return org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnpivotNode
+            .deserialize(buffer);
       default:
+        IPlanNodeExtensionDeserializer extensionDeserializer =
+            PlanNodeType.getExtensionDeserializer(nodeType);
+        if (extensionDeserializer != null) {
+          return extensionDeserializer.deserialize(buffer);
+        }
         throw new IllegalArgumentException(QueryMessages.INVALID_NODE_TYPE + nodeType);
     }
   }

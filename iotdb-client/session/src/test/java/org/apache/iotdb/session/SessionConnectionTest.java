@@ -82,6 +82,7 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.MockitoAnnotations;
@@ -188,6 +189,7 @@ public class SessionConnectionTest {
     execResp.setMoreData(false);
     Mockito.when(client.executeQueryStatementV2(any())).thenReturn(execResp);
     Mockito.when(client.executeFastLastDataQueryForOneDeviceV2(any())).thenReturn(execResp);
+    Mockito.when(client.executeFastLastDataQueryForOnePrefixPath(any())).thenReturn(execResp);
     Mockito.when(client.executeLastDataQueryV2(any())).thenReturn(execResp);
     Mockito.when(client.deleteStorageGroups(anyLong(), any())).thenReturn(tsStatus);
     Mockito.when(client.createTimeseries(any())).thenReturn(tsStatus);
@@ -570,6 +572,59 @@ public class SessionConnectionTest {
   }
 
   @Test
+  public void testCachedConnectionSyncsTimeZoneBeforeSql() throws Exception {
+    sessionConnection.setTimeZoneOfSession("UTC");
+    session.zoneId = ZoneId.of("Asia/Shanghai");
+    session.setDefaultSessionConnection(sessionConnection);
+    Assert.assertEquals("Asia/Shanghai", session.getTimeZone());
+    sessionConnection.executeQueryStatement("show version", 500L).close();
+    sessionConnection.executeQueryStatement("show version", 500L).close();
+    Assert.assertEquals("Asia/Shanghai", sessionConnection.getTimeZone());
+    Mockito.verify(client).setTimeZone(any());
+
+    session.zoneId = ZoneId.of("UTC");
+    sessionConnection.executeNonQueryStatement("flush");
+    Assert.assertEquals("UTC", sessionConnection.getTimeZone());
+    Mockito.verify(client, Mockito.times(2)).setTimeZone(any());
+  }
+
+  @Test
+  public void testCachedConnectionSyncsTimeZoneBeforeDataQueries() throws Exception {
+    List<String> paths = Collections.singletonList("root.sg.d1.s1");
+    sessionConnection.setTimeZoneOfSession("UTC");
+    session.zoneId = ZoneId.of("Asia/Shanghai");
+    sessionConnection
+        .executeAggregationQuery(
+            paths, Collections.singletonList(TAggregationType.COUNT), 0, 100, 10)
+        .close();
+    session.zoneId = ZoneId.of("UTC");
+    sessionConnection.executeRawDataQuery(paths, 0, 100, 500L).close();
+    session.zoneId = ZoneId.of("Asia/Shanghai");
+    sessionConnection.executeLastDataQuery(paths, 0, 500L).close();
+    session.zoneId = ZoneId.of("UTC");
+    sessionConnection.executeLastDataQueryForOnePrefixPath(paths).close();
+    session.zoneId = ZoneId.of("Asia/Shanghai");
+    sessionConnection
+        .executeLastDataQueryForOneDevice(
+            "root.sg", "root.sg.d1", Collections.singletonList("s1"), true, 500L)
+        .left
+        .close();
+
+    InOrder order = Mockito.inOrder(client);
+    order.verify(client).setTimeZone(any());
+    order.verify(client).executeAggregationQueryV2(any());
+    order.verify(client).setTimeZone(any());
+    order.verify(client).executeRawDataQueryV2(any());
+    order.verify(client).setTimeZone(any());
+    order.verify(client).executeLastDataQueryV2(any());
+    order.verify(client).setTimeZone(any());
+    order.verify(client).executeFastLastDataQueryForOnePrefixPath(any());
+    order.verify(client).setTimeZone(any());
+    order.verify(client).executeFastLastDataQueryForOneDeviceV2(any());
+    Assert.assertEquals("Asia/Shanghai", sessionConnection.getTimeZone());
+  }
+
+  @Test
   public void testTimeZone() {
     String zoneId = ZoneId.systemDefault().getId();
     sessionConnection.setTimeZoneOfSession(ZoneId.systemDefault().getId());
@@ -704,6 +759,45 @@ public class SessionConnectionTest {
     sessionConnection.setEndPoint(new TEndPoint("localhost", 1234));
     Assert.assertEquals("localhost", sessionConnection.getEndPoint().getIp());
     sessionConnection.toString();
+  }
+
+  @Test
+  public void testCachedConnectionReconnectsWithSessionTimeZoneOnWrite() throws Exception {
+    try (ReconnectTestServer seed = new ReconnectTestServer(0);
+        ReconnectTestServer other = new ReconnectTestServer(1);
+        Session testSession =
+            new Session.Builder()
+                .host(seed.getEndpoint().getIp())
+                .port(seed.getEndpoint().getPort())
+                .zoneId(ZoneId.of("UTC"))
+                .enableRedirection(true)
+                .enableAutoFetch(false)
+                .retryIntervalInMs(1)
+                .build()) {
+      TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+      Mockito.when(seed.handler.setTimeZone(any())).thenReturn(success);
+      Mockito.doReturn(
+              new TSStatus(TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode())
+                  .setRedirectNode(other.getEndpoint()),
+              success)
+          .when(seed.handler)
+          .insertTablet(any());
+      testSession.open(false, 1000);
+      testSession.insertTablet(createSingleRowTablet());
+      SessionConnection cached = testSession.endPointToSessionConnection.get(other.getEndpoint());
+      Assert.assertNotNull(cached);
+      Assert.assertEquals("UTC", cached.getTimeZone());
+
+      testSession.setTimeZone("Asia/Shanghai");
+      testSession.insertTablet(createSingleRowTablet());
+
+      Assert.assertEquals(1, other.getInsertTabletCount());
+      Assert.assertSame(cached, testSession.getDefaultSessionConnection());
+      Assert.assertEquals("Asia/Shanghai", testSession.getTimeZone());
+      Assert.assertEquals("Asia/Shanghai", cached.getTimeZone());
+      Mockito.verify(seed.handler)
+          .openSession(Mockito.argThat(req -> "Asia/Shanghai".equals(req.getZoneId())));
+    }
   }
 
   @Test

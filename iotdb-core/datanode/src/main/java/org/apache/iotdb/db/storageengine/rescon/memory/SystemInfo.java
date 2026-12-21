@@ -34,6 +34,7 @@ import org.apache.iotdb.db.storageengine.dataregion.DataRegionInfo;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionFileCountExceededException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionMemoryNotEnoughException;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 
 import org.slf4j.Logger;
@@ -54,13 +55,13 @@ public class SystemInfo {
   private static final DataNodeMemoryConfig memoryConfig =
       IoTDBDescriptor.getInstance().getMemoryConfig();
 
-  private long totalStorageGroupMemCost = 0L;
+  private long totalDatabaseMemCost = 0L;
   private volatile boolean rejected = false;
 
   private long memorySizeForMemtable;
   // Flush reservations reduce the MemTable budget; they must not also enter DataRegion usage.
   private final WriteMemoryManager flushMemoryManager = new WriteMemoryManager("FlushTasks");
-  private final Map<DataRegionInfo, Long> reportedStorageGroupMemCostMap = new HashMap<>();
+  private final Map<DataRegionInfo, Long> reportedDatabaseMemCostMap = new HashMap<>();
 
   private long flushingMemTablesCost = 0L;
   private IMemoryBlock walBufferQueueMemoryBlock;
@@ -105,29 +106,29 @@ public class SystemInfo {
    * @param dataRegionInfo database
    * @throws WriteProcessRejectException
    */
-  public synchronized boolean reportStorageGroupStatus(
+  public synchronized boolean reportDatabaseStatus(
       DataRegionInfo dataRegionInfo, TsFileProcessor tsFileProcessor)
       throws WriteProcessRejectException {
     long currentDataRegionMemCost = dataRegionInfo.getMemCost();
     long delta =
-        currentDataRegionMemCost - reportedStorageGroupMemCostMap.getOrDefault(dataRegionInfo, 0L);
-    totalStorageGroupMemCost += delta;
+        currentDataRegionMemCost - reportedDatabaseMemCostMap.getOrDefault(dataRegionInfo, 0L);
+    totalDatabaseMemCost += delta;
     if (logger.isDebugEnabled()) {
       logger.debug(
           StorageEngineMessages
               .STORAGE_LOG_REPORT_DATABASE_STATUS_TO_THE_SYSTEM_AFTER_ADDING_CURRENT_8982BBD7,
           delta,
-          totalStorageGroupMemCost);
+          totalDatabaseMemCost);
     }
-    reportedStorageGroupMemCostMap.put(dataRegionInfo, currentDataRegionMemCost);
+    reportedDatabaseMemCostMap.put(dataRegionInfo, currentDataRegionMemCost);
     dataRegionInfo.setLastReportedSize(currentDataRegionMemCost);
-    if (totalStorageGroupMemCost < FLUSH_THRESHOLD) {
+    if (totalDatabaseMemCost < FLUSH_THRESHOLD) {
       return true;
-    } else if (totalStorageGroupMemCost < REJECT_THRESHOLD) {
+    } else if (totalDatabaseMemCost < REJECT_THRESHOLD) {
       logger.debug(
           StorageEngineMessages
               .STORAGE_LOG_THE_TOTAL_DATABASE_MEM_COSTS_ARE_TOO_LARGE_CALL_FOR_FLUSHING_26AD8CDF,
-          totalStorageGroupMemCost);
+          totalDatabaseMemCost);
       chooseMemTablesToMarkFlush(tsFileProcessor);
       return true;
     } else {
@@ -136,18 +137,18 @@ public class SystemInfo {
               .STORAGE_LOG_CHANGE_SYSTEM_TO_REJECT_STATUS_TRIGGERED_BY_LOGICAL_SG_MEM_6F9BCBD3,
           dataRegionInfo.getDataRegion().getDatabaseName(),
           delta,
-          totalStorageGroupMemCost,
+          totalDatabaseMemCost,
           REJECT_THRESHOLD);
       rejected = true;
       if (chooseMemTablesToMarkFlush(tsFileProcessor)) {
-        if (totalStorageGroupMemCost < memorySizeForMemtable) {
+        if (totalDatabaseMemCost < memorySizeForMemtable) {
           return true;
         } else {
           throw new WriteProcessRejectException(
               String.format(
                   StorageEngineMessages
                       .STORAGE_EXCEPTION_TOTAL_DATABASE_MEMCOST_S_IS_OVER_THAN_MEMORYSIZEFORWRITING_C63E4D72,
-                  totalStorageGroupMemCost,
+                  totalDatabaseMemCost,
                   memorySizeForMemtable));
         }
       } else {
@@ -162,44 +163,43 @@ public class SystemInfo {
    *
    * @param dataRegionInfo database
    */
-  public synchronized void resetStorageGroupStatus(DataRegionInfo dataRegionInfo) {
+  public synchronized void resetDatabaseStatus(DataRegionInfo dataRegionInfo) {
     long currentDataRegionMemCost = dataRegionInfo.getMemCost();
     long delta = 0;
-    if (reportedStorageGroupMemCostMap.containsKey(dataRegionInfo)) {
-      delta = reportedStorageGroupMemCostMap.get(dataRegionInfo) - currentDataRegionMemCost;
-      this.totalStorageGroupMemCost -= delta;
+    if (reportedDatabaseMemCostMap.containsKey(dataRegionInfo)) {
+      delta = reportedDatabaseMemCostMap.get(dataRegionInfo) - currentDataRegionMemCost;
+      this.totalDatabaseMemCost -= delta;
       dataRegionInfo.setLastReportedSize(currentDataRegionMemCost);
       // report after reset sg status, because slow write may not reach the report threshold
       dataRegionInfo.setNeedToReportToSystem(true);
-      reportedStorageGroupMemCostMap.put(dataRegionInfo, currentDataRegionMemCost);
+      reportedDatabaseMemCostMap.put(dataRegionInfo, currentDataRegionMemCost);
     }
 
-    if (totalStorageGroupMemCost >= FLUSH_THRESHOLD
-        && totalStorageGroupMemCost < REJECT_THRESHOLD) {
+    if (totalDatabaseMemCost >= FLUSH_THRESHOLD && totalDatabaseMemCost < REJECT_THRESHOLD) {
       logger.debug(
           StorageEngineMessages
               .STORAGE_LOG_SG_RELEASED_MEMORY_DELTA_BUT_STILL_EXCEEDING_FLUSH_PROPORTION_DB68D9D5,
           dataRegionInfo.getDataRegion().getDatabaseName(),
           delta,
-          totalStorageGroupMemCost);
+          totalDatabaseMemCost);
       if (rejected) {
         logger.info(
             StorageEngineMessages
                 .STORAGE_LOG_SG_RELEASED_MEMORY_DELTA_SET_SYSTEM_TO_NORMAL_STATUS_TOTALSGMEMCOST_0F714668,
             dataRegionInfo.getDataRegion().getDatabaseName(),
             delta,
-            totalStorageGroupMemCost);
+            totalDatabaseMemCost);
       }
-      logCurrentTotalSGMemory();
+      logCurrentTotalDatabaseMemory();
       rejected = false;
-    } else if (totalStorageGroupMemCost >= REJECT_THRESHOLD) {
+    } else if (totalDatabaseMemCost >= REJECT_THRESHOLD) {
       logger.warn(
           StorageEngineMessages
               .STORAGE_LOG_SG_RELEASED_MEMORY_DELTA_BUT_SYSTEM_IS_STILL_IN_REJECT_STATUS_AD5E475C,
           dataRegionInfo.getDataRegion().getDatabaseName(),
           delta,
-          totalStorageGroupMemCost);
-      logCurrentTotalSGMemory();
+          totalDatabaseMemCost);
+      logCurrentTotalDatabaseMemory();
       rejected = true;
     } else {
       logger.debug(
@@ -207,14 +207,16 @@ public class SystemInfo {
               .STORAGE_LOG_SG_RELEASED_MEMORY_DELTA_SYSTEM_IS_IN_NORMAL_STATUS_TOTALSGMEMCOST_600A4A8D,
           dataRegionInfo.getDataRegion().getDatabaseName(),
           delta,
-          totalStorageGroupMemCost);
-      logCurrentTotalSGMemory();
+          totalDatabaseMemCost);
+      logCurrentTotalDatabaseMemory();
       rejected = false;
     }
   }
 
-  public synchronized void addFlushingMemTableCost(long flushingMemTableCost) {
-    this.flushingMemTablesCost += flushingMemTableCost;
+  public synchronized void addFlushingMemTableCost(
+      TsFileProcessor tsFileProcessor, IMemTable memTable) {
+    this.flushingMemTablesCost += memTable.getTVListsRamCost();
+    tsFileProcessor.clearWorkMemTableIfMatches(memTable);
   }
 
   public synchronized void resetFlushingMemTableCost(long flushingMemTableCost) {
@@ -422,8 +424,8 @@ public class SystemInfo {
     return compactionFileNumCost;
   }
 
-  private void logCurrentTotalSGMemory() {
-    logger.debug(StorageEngineMessages.CURRENT_SG_COST, totalStorageGroupMemCost);
+  private void logCurrentTotalDatabaseMemory() {
+    logger.debug(StorageEngineMessages.CURRENT_SG_COST, totalDatabaseMemCost);
   }
 
   /**
@@ -433,33 +435,40 @@ public class SystemInfo {
    */
   private boolean chooseMemTablesToMarkFlush(TsFileProcessor currentTsFileProcessor) {
     // If invoke flush by replaying logs, do not flush now!
-    if (reportedStorageGroupMemCostMap.isEmpty()) {
+    if (reportedDatabaseMemCostMap.isEmpty()) {
       return false;
     }
     PriorityQueue<TsFileProcessor> allTsFileProcessors =
         new PriorityQueue<>(
             (o1, o2) -> Long.compare(o2.getWorkMemTableRamCost(), o1.getWorkMemTableRamCost()));
-    for (DataRegionInfo dataRegionInfo : reportedStorageGroupMemCostMap.keySet()) {
+    for (DataRegionInfo dataRegionInfo : reportedDatabaseMemCostMap.keySet()) {
       allTsFileProcessors.addAll(dataRegionInfo.getAllReportedTsp());
     }
     boolean isCurrentTsFileProcessorSelected = false;
     long memCost = 0;
-    long activeMemSize = totalStorageGroupMemCost - flushingMemTablesCost;
+    long activeMemSize = totalDatabaseMemCost - flushingMemTablesCost;
     while (activeMemSize - memCost > FLUSH_THRESHOLD) {
-      if (allTsFileProcessors.isEmpty()
-          || allTsFileProcessors.peek().getWorkMemTableRamCost() == 0) {
+      if (allTsFileProcessors.isEmpty()) {
         return false;
       }
       TsFileProcessor selectedTsFileProcessor = allTsFileProcessors.peek();
-      memCost += selectedTsFileProcessor.getWorkMemTableRamCost();
-      // A marked memtable already has a flush pending. Count its memory towards the target,
-      // but do not enqueue another task on every report while the region write lock is held.
-      if (!selectedTsFileProcessor.getWorkMemTable().shouldFlush()) {
-        selectedTsFileProcessor.setWorkMemTableShouldFlush();
-        flushTaskSubmitThreadPool.submit(selectedTsFileProcessor::submitAFlushTask);
-      }
-      if (selectedTsFileProcessor == currentTsFileProcessor) {
-        isCurrentTsFileProcessorSelected = true;
+      IMemTable workMemTable = selectedTsFileProcessor.getWorkMemTable();
+      // An asynchronous flush may clear a candidate after queue construction. Consume that stale
+      // entry and continue so it cannot prevent other processors from being selected.
+      if (workMemTable != null) {
+        TsFileProcessor.MemTableFlushSelection selection =
+            selectedTsFileProcessor.trySelectWorkMemTableForFlush(workMemTable);
+        if (selection != null) {
+          memCost += selection.memoryCost();
+          // A marked memtable already has a flush pending. Count its memory towards the target,
+          // but do not enqueue another task on every report while the region write lock is held.
+          if (selection.shouldSubmitFlushTask()) {
+            flushTaskSubmitThreadPool.submit(selectedTsFileProcessor::submitAFlushTask);
+          }
+          if (selectedTsFileProcessor == currentTsFileProcessor) {
+            isCurrentTsFileProcessorSelected = true;
+          }
+        }
       }
       allTsFileProcessors.poll();
     }
@@ -479,8 +488,8 @@ public class SystemInfo {
   }
 
   public void close() {
-    reportedStorageGroupMemCostMap.clear();
-    totalStorageGroupMemCost = 0;
+    reportedDatabaseMemCostMap.clear();
+    totalDatabaseMemCost = 0;
     rejected = false;
   }
 
@@ -531,7 +540,7 @@ public class SystemInfo {
   }
 
   public long getTotalMemTableSize() {
-    return totalStorageGroupMemCost;
+    return totalDatabaseMemCost;
   }
 
   public double getFlushThreshold() {

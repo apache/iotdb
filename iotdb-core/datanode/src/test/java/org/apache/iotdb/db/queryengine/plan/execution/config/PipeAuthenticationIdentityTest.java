@@ -20,10 +20,17 @@
 package org.apache.iotdb.db.queryengine.plan.execution.config;
 
 import org.apache.iotdb.commons.audit.UserEntity;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.AlterPipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
 import org.junit.Test;
@@ -37,6 +44,8 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.powermock.api.mockito.PowerMockito.mockStatic;
 
@@ -108,11 +117,113 @@ public class PipeAuthenticationIdentityTest {
   }
 
   @Test
+  public void testCreatePipeVisitorRecognizesTrimmedCaseVariantUsernameKeys() {
+    mockStatic(AuthorityChecker.class);
+    when(AuthorityChecker.getUserId("source-user")).thenReturn(Optional.of(10001L));
+    when(AuthorityChecker.getUserId("sink-user")).thenReturn(Optional.of(10002L));
+
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(" SOURCE ", BuiltinPipePlugin.IOTDB_SOURCE.getPipePluginName());
+    sourceAttributes.put(" SOURCE.USERNAME ", "source-user");
+    sourceAttributes.put(" SOURCE.PASSWORD ", "source-password");
+    final Map<String, String> sinkAttributes = new HashMap<>();
+    sinkAttributes.put(" SINK ", BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName());
+    sinkAttributes.put(" SINK.USERNAME ", "sink-user");
+    sinkAttributes.put(" SINK.PASSWORD ", "sink-password");
+
+    final CreatePipeStatement statement = new CreatePipeStatement(StatementType.CREATE_PIPE);
+    statement.setPipeName("pipe");
+    statement.setSourceAttributes(sourceAttributes);
+    statement.setProcessorAttributes(new HashMap<>());
+    statement.setSinkAttributes(sinkAttributes);
+
+    final MPPQueryContext context = mock(MPPQueryContext.class);
+    final SessionInfo sessionInfo = mock(SessionInfo.class);
+    when(context.getUserId()).thenReturn(0L);
+    when(context.getUsername()).thenReturn("session-user");
+    when(context.getCliHostname()).thenReturn("session-host");
+    when(context.getSession()).thenReturn(sessionInfo);
+    when(sessionInfo.getUserEntity())
+        .thenReturn(new UserEntity(0L, "session-user", "session-host"));
+
+    new TreeConfigTaskVisitor().visitCreatePipe(statement, context);
+
+    assertEquals("10001", sourceAttributes.get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
+    assertEquals("10002", sinkAttributes.get(PipeSinkConstant.SINK_IOTDB_USER_ID));
+    assertFalse(sourceAttributes.containsKey(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY));
+    assertFalse(sinkAttributes.containsKey(PipeSinkConstant.SINK_IOTDB_USERNAME_KEY));
+
+    final PipeParameters normalizedSource =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes));
+    final PipeParameters normalizedSink =
+        PipePluginAgent.normalizeSinkParameters(new PipeParameters(sinkAttributes));
+    assertEquals(
+        "source-user", normalizedSource.getString(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY));
+    assertEquals("sink-user", normalizedSink.getString(PipeSinkConstant.SINK_IOTDB_USERNAME_KEY));
+  }
+
+  @Test
+  public void testAlterPipeVisitorRecognizesTrimmedCaseVariantCredentialsInModifyMode() {
+    mockStatic(AuthorityChecker.class);
+    when(AuthorityChecker.getUserId("SourceUser")).thenReturn(Optional.of(10001L));
+    when(AuthorityChecker.getUserId("SinkUser")).thenReturn(Optional.of(10002L));
+
+    final Map<String, String> sourceChanges = new HashMap<>();
+    sourceChanges.put(" SOURCE.USERNAME ", "SourceUser");
+    sourceChanges.put(" SOURCE.PASSWORD ", "source-password");
+    final Map<String, String> sinkChanges = new HashMap<>();
+    sinkChanges.put(" SINK.USERNAME ", "SinkUser");
+    sinkChanges.put(" SINK.PASSWORD ", "sink-password");
+
+    final AlterPipeStatement statement = new AlterPipeStatement(StatementType.ALTER_PIPE);
+    statement.setPipeName("pipe");
+    statement.setSourceAttributes(sourceChanges);
+    statement.setProcessorAttributes(new HashMap<>());
+    statement.setSinkAttributes(sinkChanges);
+    statement.setReplaceAllSourceAttributes(false);
+    statement.setReplaceAllSinkAttributes(false);
+    final MPPQueryContext context = mock(MPPQueryContext.class);
+    final SessionInfo sessionInfo = mock(SessionInfo.class);
+    when(context.getSession()).thenReturn(sessionInfo);
+    when(sessionInfo.getUserName()).thenReturn("session-user");
+
+    new TreeConfigTaskVisitor().visitAlterPipe(statement, context);
+
+    assertEquals("10001", sourceChanges.get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
+    assertEquals("10002", sinkChanges.get(PipeSinkConstant.SINK_IOTDB_USER_ID));
+    assertEquals(
+        Boolean.FALSE.toString(),
+        sourceChanges.get(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY));
+    assertEquals(
+        Boolean.FALSE.toString(), sinkChanges.get(SystemConstant.SINK_AUTHENTICATION_INJECTED_KEY));
+  }
+
+  @Test
+  public void testModifyModeLeavesCaseSensitivePluginOptionsUntouched() {
+    final Map<String, String> options = Map.of("Option", "A", "option", "B");
+    final Map<String, String> sourceChanges = new HashMap<>(options);
+    final Map<String, String> sinkChanges = new HashMap<>(options);
+
+    TableConfigTaskVisitor.markSourceAuthenticationAsExplicitIfNecessary(sourceChanges);
+    TableConfigTaskVisitor.markSinkAuthenticationAsExplicitIfNecessary(sinkChanges);
+
+    assertEquals(options, sourceChanges);
+    assertEquals(options, sinkChanges);
+  }
+
+  @Test
   public void testPasswordOnlyModificationPreservesExistingUserId() {
+    assertPasswordOnlyModificationPreservesExistingUserId("password", "password");
+    assertPasswordOnlyModificationPreservesExistingUserId(
+        " EXTRACTOR.PASSWORD ", " CONNECTOR.PASSWORD ");
+  }
+
+  private static void assertPasswordOnlyModificationPreservesExistingUserId(
+      final String sourcePasswordKey, final String sinkPasswordKey) {
     final Map<String, String> sourceAttributes = new HashMap<>();
     sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_ID, "10001");
     final Map<String, String> sourceChanges = new HashMap<>();
-    sourceChanges.put("password", "new-password");
+    sourceChanges.put(sourcePasswordKey, "new-password");
     TableConfigTaskVisitor.markSourceAuthenticationAsExplicitIfNecessary(sourceChanges);
     new PipeParameters(sourceAttributes)
         .addOrReplaceEquivalentAttributes(new PipeParameters(sourceChanges));
@@ -120,12 +231,18 @@ public class PipeAuthenticationIdentityTest {
     final Map<String, String> sinkAttributes = new HashMap<>();
     sinkAttributes.put(PipeSinkConstant.SINK_IOTDB_USER_ID, "10001");
     final Map<String, String> sinkChanges = new HashMap<>();
-    sinkChanges.put("password", "new-password");
+    sinkChanges.put(sinkPasswordKey, "new-password");
     TableConfigTaskVisitor.markSinkAuthenticationAsExplicitIfNecessary(sinkChanges);
     new PipeParameters(sinkAttributes)
         .addOrReplaceEquivalentAttributes(new PipeParameters(sinkChanges));
 
     assertEquals("10001", sourceAttributes.get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
     assertEquals("10001", sinkAttributes.get(PipeSinkConstant.SINK_IOTDB_USER_ID));
+    assertEquals(
+        Boolean.FALSE.toString(),
+        sourceAttributes.get(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY));
+    assertEquals(
+        Boolean.FALSE.toString(),
+        sinkAttributes.get(SystemConstant.SINK_AUTHENTICATION_INJECTED_KEY));
   }
 }

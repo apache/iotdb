@@ -122,7 +122,7 @@ public class PipeRawTabletInsertionEvent extends PipeInsertionEvent
                 ? ((PipeRawTabletInsertionEvent) sourceEvent).getSourceTsFileInsertionEvent()
                 : null;
     this.needToReport = needToReport;
-    inheritSourceEventReportSkippingIfNecessary();
+    inheritProgressReportPolicy(sourceEvent);
 
     // Allocate empty memory block, will be resized later.
     final boolean hasSourceEventMemoryBlock =
@@ -469,18 +469,6 @@ public class PipeRawTabletInsertionEvent extends PipeInsertionEvent
           });
     }
     this.needToReport = true;
-    inheritSourceEventReportSkippingIfNecessary();
-  }
-
-  private void inheritSourceEventReportSkippingIfNecessary() {
-    if (needToReport && shouldSkipReportOnCommitBecauseOfSourceEvent()) {
-      skipReportOnCommit();
-    }
-  }
-
-  private boolean shouldSkipReportOnCommitBecauseOfSourceEvent() {
-    return sourceEvent instanceof PipeTsFileInsertionEvent
-        && !((PipeTsFileInsertionEvent) sourceEvent).shouldReportGeneratedEventsOnCommit();
   }
 
   // This getter is reserved for user-defined plugins

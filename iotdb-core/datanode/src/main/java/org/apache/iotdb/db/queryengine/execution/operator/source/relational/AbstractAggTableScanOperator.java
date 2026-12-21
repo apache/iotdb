@@ -396,14 +396,15 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
       case TIME:
         return inputRegion.getTimeColumn();
       case TAG:
-        String id = getNthIdColumnValue(getCurrentDeviceEntry(), aggColumnsIndexArray[columnIdx]);
-        return getIdOrAttrColumn(
+        String tagValue =
+            getNthTagColumnValue(getCurrentDeviceEntry(), aggColumnsIndexArray[columnIdx]);
+        return getTagOrAttributeColumn(
             inputRegion.getTimeColumn().getPositionCount(),
-            id == null ? null : new Binary(id, TSFileConfig.STRING_CHARSET));
+            tagValue == null ? null : new Binary(tagValue, TSFileConfig.STRING_CHARSET));
       case ATTRIBUTE:
         Binary attr =
             getCurrentDeviceEntry().getAttributeColumnValues()[aggColumnsIndexArray[columnIdx]];
-        return getIdOrAttrColumn(inputRegion.getTimeColumn().getPositionCount(), attr);
+        return getTagOrAttributeColumn(inputRegion.getTimeColumn().getPositionCount(), attr);
       case FIELD:
         return inputRegion.getColumn(aggColumnsIndexArray[columnIdx]);
       default:
@@ -412,7 +413,7 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
     }
   }
 
-  private Column getIdOrAttrColumn(int positionCount, Binary columnName) {
+  private Column getTagOrAttributeColumn(int positionCount, Binary columnName) {
     if (columnName == null) {
       return new RunLengthEncodedColumn(
           new BinaryColumn(1, Optional.of(new boolean[] {true}), new Binary[] {null}),
@@ -464,9 +465,11 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
       case TIME:
         return timeStatistics;
       case TAG:
-        String id = getNthIdColumnValue(getCurrentDeviceEntry(), aggColumnsIndexArray[columnIdx]);
+        String tagValue =
+            getNthTagColumnValue(getCurrentDeviceEntry(), aggColumnsIndexArray[columnIdx]);
         return getStatistics(
-            timeStatistics, id == null ? null : new Binary(id, TSFileConfig.STRING_CHARSET));
+            timeStatistics,
+            tagValue == null ? null : new Binary(tagValue, TSFileConfig.STRING_CHARSET));
       case ATTRIBUTE:
         Binary attr =
             getCurrentDeviceEntry().getAttributeColumnValues()[aggColumnsIndexArray[columnIdx]];
@@ -701,11 +704,11 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
     ColumnBuilder[] columnBuilders = resultTsBlockBuilder.getValueColumnBuilders();
     for (int i = 0; i < groupingKeySize; i++) {
       if (TsTableColumnCategory.TAG == groupingKeySchemas.get(i).getColumnCategory()) {
-        String id = getNthIdColumnValue(deviceEntries.get(deviceIndex), groupingKeyIndex[i]);
-        if (id == null) {
+        String tagValue = getNthTagColumnValue(deviceEntries.get(deviceIndex), groupingKeyIndex[i]);
+        if (tagValue == null) {
           columnBuilders[i].appendNull();
         } else {
-          columnBuilders[i].writeBinary(new Binary(id, TSFileConfig.STRING_CHARSET));
+          columnBuilders[i].writeBinary(new Binary(tagValue, TSFileConfig.STRING_CHARSET));
         }
       } else {
         Binary attribute =
@@ -891,7 +894,7 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
     tableAggregators.forEach(TableAggregator::close);
   }
 
-  abstract String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex);
+  abstract String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex);
 
   protected DeviceEntry getCurrentDeviceEntry() {
     return deviceEntries.isEmpty() || currentDeviceIndex >= deviceEntries.size()

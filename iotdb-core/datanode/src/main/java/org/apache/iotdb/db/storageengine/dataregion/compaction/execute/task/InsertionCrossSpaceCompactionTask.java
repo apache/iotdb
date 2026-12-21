@@ -57,9 +57,9 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       long timePartition,
       TsFileManager tsFileManager,
       InsertionCrossCompactionTaskResource taskResource,
-      long serialId) {
+      CompactionTaskSerialID serialId) {
     super(
-        tsFileManager.getStorageGroupName(),
+        tsFileManager.getDatabaseName(),
         tsFileManager.getDataRegionId(),
         timePartition,
         tsFileManager,
@@ -86,7 +86,7 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
 
   public InsertionCrossSpaceCompactionTask(
       String databaseName, String dataRegionId, TsFileManager tsFileManager, File logFile) {
-    super(databaseName, dataRegionId, 0L, tsFileManager, 0L);
+    super(databaseName, dataRegionId, 0L, tsFileManager, CompactionTaskSerialID.ZERO);
     this.logFile = logFile;
     this.needRecoverTaskInfoFromLogFile = true;
     this.selectedSeqFiles = Collections.emptyList();
@@ -124,14 +124,14 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_INSERTIONCROSSSPACECOMPACTION_TASK_STARTS_WITH_A315B8C6,
-        storageGroupName,
-        dataRegionId,
+        taskContext.databaseName,
+        taskContext.dataRegionId,
         unseqFileToInsert,
         selectedSeqFiles,
         timestamp,
         unseqFileToInsert.getTsFileSize() / 1024 / 1024);
     boolean isSuccess = true;
-    if (!tsFileManager.isAllowCompaction()
+    if (!taskContext.tsFileManager.isAllowCompaction()
         || !IoTDBDescriptor.getInstance().getConfig().isEnableCrossSpaceCompaction()) {
       return true;
     }
@@ -141,8 +141,8 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       LOGGER.error(
           StorageEngineMessages
               .STORAGE_LOG_INSERTIONCROSSSPACECOMPACTIONTASK_FAILED_TO_GENERATE_TARGET_B03E4C67,
-          storageGroupName,
-          dataRegionId,
+          taskContext.databaseName,
+          taskContext.dataRegionId,
           unseqFileToInsert);
       return false;
     }
@@ -169,14 +169,15 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       CompactionUtils.deleteTsFileResourceWithoutLock(unseqFileToInsert);
 
       TableDiskUsageIndex.getInstance()
-          .write(storageGroupName, unseqFileToInsert.getTsFileID(), targetFile.getTsFileID());
+          .write(
+              taskContext.databaseName, unseqFileToInsert.getTsFileID(), targetFile.getTsFileID());
 
       double costTime = (System.currentTimeMillis() - startTime) / 1000.0d;
       LOGGER.info(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_INSERTIONCROSSSPACECOMPACTION_TASK_FINISHES_SUCCESSFULLY_69360DD0,
-          storageGroupName,
-          dataRegionId,
+          taskContext.databaseName,
+          taskContext.dataRegionId,
           targetFile,
           String.format("%.2f", costTime));
     } catch (Exception e) {
@@ -193,7 +194,7 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
       if (targetFile != null && targetFile.tsFileExists()) {
         updateFileMetrics();
       }
-      targetFile.setStatus(TsFileResourceStatus.NORMAL);
+      targetFile.toNormalStatus();
     }
     return isSuccess;
   }
@@ -348,7 +349,7 @@ public class InsertionCrossSpaceCompactionTask extends AbstractCompactionTask {
 
   @Override
   protected void createSummary() {
-    this.summary = new CompactionTaskSummary();
+    taskContext.summary = new CompactionTaskSummary();
   }
 
   @Override

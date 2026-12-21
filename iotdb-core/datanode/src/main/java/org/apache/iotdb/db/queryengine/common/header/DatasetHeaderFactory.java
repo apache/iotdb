@@ -27,8 +27,8 @@ public class DatasetHeaderFactory {
     // forbidding instantiation
   }
 
-  public static DatasetHeader getCountStorageGroupHeader() {
-    return new DatasetHeader(ColumnHeaderConstant.countStorageGroupColumnHeaders, true);
+  public static DatasetHeader getCountDatabaseHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.countDatabaseColumnHeaders, true);
   }
 
   public static DatasetHeader getCountNodesHeader() {
@@ -143,6 +143,10 @@ public class DatasetHeaderFactory {
 
   public static DatasetHeader getShowSchemaTemplateHeader() {
     return new DatasetHeader(ColumnHeaderConstant.showSchemaTemplateHeaders, true);
+  }
+
+  public static DatasetHeader getShowCreateDeviceTemplateHeader() {
+    return new DatasetHeader(ColumnHeaderConstant.showCreateDeviceTemplateColumnHeaders, true);
   }
 
   public static DatasetHeader getShowNodesInSchemaTemplateHeader() {

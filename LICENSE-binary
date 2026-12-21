@@ -217,33 +217,33 @@ Apache License 2.0
 ------------------
 at.yawk.lz4:lz4-java:1.11.4
 cglib:cglib:3.3.0
-com.fasterxml.jackson.core:jackson-annotations:2.18.12
-com.fasterxml.jackson.core:jackson-core:2.18.12 (bundles FastDoubleParser, MIT License, with portions of fast_double_parser, Boost Software License 1.0, fast_float, MIT License, and bigint, BSD 2-Clause; and Schubfach, MIT License)
-com.fasterxml.jackson.core:jackson-databind:2.18.12
-com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.1
-com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.18.12
-com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.18.12
-com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.18.12
-com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.18.12
-com.github.moquette-io.moquette:moquette-broker:0.18.0
+com.fasterxml.jackson.core:jackson-annotations:2.21
+com.fasterxml.jackson.core:jackson-core:2.21.10 (bundles FastDoubleParser, MIT License, with portions of fast_double_parser, Boost Software License 1.0, fast_float, MIT License, and bigint, BSD 2-Clause; and Schubfach, MIT License)
+com.fasterxml.jackson.core:jackson-databind:2.21.10
+com.fasterxml.jackson.dataformat:jackson-dataformat-yaml:2.21.10
+com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.21.10
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.21.10
+com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.21.10
+com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.21.10
+com.github.moquette-io.moquette:moquette-broker:v0.18.1
 commons-cli:commons-cli:1.5.0
 io.airlift:units:1.7
 io.micrometer:micrometer-commons:1.17.3
 io.micrometer:micrometer-core:1.17.3
 io.micrometer:micrometer-observation:1.17.3
-io.netty:netty-buffer:4.1.137.Final
-io.netty:netty-codec:4.1.137.Final
-io.netty:netty-codec-http:4.1.137.Final
-io.netty:netty-codec-http2:4.1.137.Final
-io.netty:netty-codec-mqtt:4.1.137.Final
-io.netty:netty-common:4.1.137.Final
-io.netty:netty-handler:4.1.137.Final
-io.netty:netty-resolver:4.1.137.Final
-io.netty:netty-resolver-dns:4.1.137.Final
-io.netty:netty-transport:4.1.137.Final
-io.netty:netty-transport-classes-epoll:4.1.137.Final
-io.netty:netty-transport-native-epoll:4.1.137.Final
-io.netty:netty-transport-native-unix-common:4.1.137.Final
+io.netty:netty-buffer:4.1.142.Final
+io.netty:netty-codec:4.1.142.Final
+io.netty:netty-codec-http:4.1.142.Final
+io.netty:netty-codec-http2:4.1.142.Final
+io.netty:netty-codec-mqtt:4.1.142.Final
+io.netty:netty-common:4.1.142.Final
+io.netty:netty-handler:4.1.142.Final
+io.netty:netty-resolver:4.1.142.Final
+io.netty:netty-resolver-dns:4.1.142.Final
+io.netty:netty-transport:4.1.142.Final
+io.netty:netty-transport-classes-epoll:4.1.142.Final
+io.netty:netty-transport-native-epoll:4.1.142.Final
+io.netty:netty-transport-native-unix-common:4.1.142.Final
 io.projectreactor:reactor-core:3.7.19
 io.projectreactor.netty:reactor-netty-core:1.2.18
 io.projectreactor.netty:reactor-netty-http:1.2.18
@@ -276,7 +276,7 @@ org.eclipse.jetty:jetty-session:12.0.41
 org.eclipse.jetty:jetty-util:12.0.41
 org.eclipse.jetty.ee10:jetty-ee10-servlet:12.0.41
 org.javassist:javassist:3.30.2-GA
-org.xerial.snappy:snappy-java:1.1.10.9
+org.xerial.snappy:snappy-java:1.1.10.12
 org.yaml:snakeyaml:2.6
 
 
@@ -284,19 +284,18 @@ BSD 3-Clause
 ------------
 org.antlr:antlr4-runtime:4.13.2
 org.jline:jline:3.30.17
-org.ow2.asm:asm:9.3
+org.ow2.asm:asm:9.11.1
 
 
 BSD 2-Clause
 ------------
-com.github.luben:zstd-jni:1.5.6-3
+com.github.luben:zstd-jni:1.6.0-2
 
 
 MIT License
 ------------
-io.github.classgraph:classgraph:4.8.184
-org.java-websocket:Java-WebSocket:1.5.4
-org.slf4j:slf4j-api:2.0.9
+io.github.classgraph:classgraph:4.8.201
+org.slf4j:slf4j-api:2.0.20
 
 
 MIT No Attribution (MIT-0)
@@ -306,8 +305,8 @@ org.reactivestreams:reactive-streams:1.0.4
 
 EPL 2.0
 ------------
-ch.qos.logback:logback-classic:1.5.34
-ch.qos.logback:logback-core:1.5.34
+ch.qos.logback:logback-classic:1.6.8
+ch.qos.logback:logback-core:1.6.8
 jakarta.annotation:jakarta.annotation-api:3.0.0
 jakarta.servlet:jakarta.servlet-api:6.0.0
 jakarta.ws.rs:jakarta.ws.rs-api:3.1.0

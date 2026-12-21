@@ -60,7 +60,8 @@ class Tablet(object):
                      1,  id:1,  attr:1,   1.0
                      2,  id:1,  attr:1,   2.0
                      3,  id:2,  attr:2,   3.0
-        Notice: The tablet will be sorted at the initialization by timestamps
+        Rows are sorted by timestamp at initialization. Rows with the same timestamp
+        keep their input order.
         :param insert_target_name: Str, DeviceId if using tree model or TableName when using table model.
         :param column_names: Str List, names of columns
         :param data_types: TSDataType List, specify value types for columns
@@ -74,7 +75,7 @@ class Tablet(object):
             )
 
         if not Tablet.check_sorted(timestamps):
-            sorted_zipped = sorted(zip(timestamps, values))
+            sorted_zipped = sorted(zip(timestamps, values), key=lambda row: row[0])
             result = zip(*sorted_zipped)
             self.__timestamps, self.__values = [list(x) for x in result]
         else:

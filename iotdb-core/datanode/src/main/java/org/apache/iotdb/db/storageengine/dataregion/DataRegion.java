@@ -117,6 +117,7 @@ import org.apache.iotdb.db.storageengine.buffer.BloomFilterCache;
 import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.RepairUnsortedFileCompactionTask;
@@ -314,7 +315,7 @@ public class DataRegion implements IDataRegionForQuery {
       new ConcurrentHashMap<>();
 
   /** closeStorageGroupCondition is used to wait for all currently closing TsFiles to be done. */
-  private final Object closeStorageGroupCondition = new Object();
+  private final Object closeDatabaseCondition = new Object();
 
   /** time partition id in the database -> {@link TsFileProcessor} for this time partition. */
   private final TreeMap<Long, TsFileProcessor> workSequenceTsFileProcessors = new TreeMap<>();
@@ -1223,7 +1224,7 @@ public class DataRegion implements IDataRegionForQuery {
       if (fileTimeIndexMap.containsKey(tsFileResource.getTsFileID())
           && tsFileResource.resourceFileExists()) {
         tsFileResource.setTimeIndex(fileTimeIndexMap.get(tsFileResource.getTsFileID()));
-        tsFileResource.setStatus(TsFileResourceStatus.NORMAL);
+        tsFileResource.toNormalStatus();
         resourceListForAsyncRecover.add(tsFileResource);
       } else {
         resourceListForSyncRecover.add(tsFileResource);
@@ -2635,7 +2636,7 @@ public class DataRegion implements IDataRegionForQuery {
               logger.warn(StorageEngineMessages.CANNOT_REMOVE_MOD_FILE, x, e);
             }
           });
-      deleteAllSGFolders(TierManager.getInstance().getAllFilesFolders());
+      deleteAllDatabaseFolders(TierManager.getInstance().getAllFilesFolders());
       deleteAllObjectFiles(TierManager.getInstance().getAllObjectFileFolders());
       this.workSequenceTsFileProcessors.clear();
       this.workUnsequenceTsFileProcessors.clear();
@@ -2655,7 +2656,7 @@ public class DataRegion implements IDataRegionForQuery {
     }
   }
 
-  private void deleteAllSGFolders(List<String> folder) {
+  private void deleteAllDatabaseFolders(List<String> folder) {
     for (String tsfilePath : folder) {
       File dataRegionDataFolder =
           fsFactory.getFile(tsfilePath, databaseName + File.separator + dataRegionIdString);
@@ -2952,11 +2953,11 @@ public class DataRegion implements IDataRegionForQuery {
         closingUnSequenceTsFileProcessor);
     while (!closingSequenceTsFileProcessor.isEmpty()
         || !closingUnSequenceTsFileProcessor.isEmpty()) {
-      synchronized (closeStorageGroupCondition) {
+      synchronized (closeDatabaseCondition) {
         // double check to avoid unnecessary waiting
         if (!closingSequenceTsFileProcessor.isEmpty()
             || !closingUnSequenceTsFileProcessor.isEmpty()) {
-          closeStorageGroupCondition.wait(60_000);
+          closeDatabaseCondition.wait(60_000);
         }
       }
       if (System.currentTimeMillis() - startTime > 60_000) {
@@ -2975,9 +2976,9 @@ public class DataRegion implements IDataRegionForQuery {
   private void waitClosingTsFileProcessorFinished(final Set<TsFileProcessor> targets)
       throws InterruptedException {
     while (containsClosingTarget(targets)) {
-      synchronized (closeStorageGroupCondition) {
+      synchronized (closeDatabaseCondition) {
         if (containsClosingTarget(targets)) {
-          closeStorageGroupCondition.wait(60_000);
+          closeDatabaseCondition.wait(60_000);
         }
       }
     }
@@ -4493,13 +4494,13 @@ public class DataRegion implements IDataRegionForQuery {
 
     // closingSequenceTsFileProcessor is a thread safety class.
 
-    synchronized (closeStorageGroupCondition) {
+    synchronized (closeDatabaseCondition) {
       if (closingSequenceTsFileProcessor.contains(tsFileProcessor)) {
         closingSequenceTsFileProcessor.remove(tsFileProcessor);
       } else {
         closingUnSequenceTsFileProcessor.remove(tsFileProcessor);
       }
-      closeStorageGroupCondition.notifyAll();
+      closeDatabaseCondition.notifyAll();
     }
     if (!isValidateTsFileFailed) {
       TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
@@ -4512,8 +4513,8 @@ public class DataRegion implements IDataRegionForQuery {
       return 0;
     }
     CompactionScheduleContext context =
-        new CompactionScheduleContext(
-            EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+        CompactionComponentFactory.getInstance()
+            .createScheduleContext(EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
     try {
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from largest to smallest
@@ -4570,8 +4571,8 @@ public class DataRegion implements IDataRegionForQuery {
           databaseName,
           dataRegionIdString);
       CompactionScheduleContext context =
-          new CompactionScheduleContext(
-              EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+          CompactionComponentFactory.getInstance()
+              .createScheduleContext(EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from smallest to largest
       Collections.sort(timePartitions);
@@ -4659,12 +4660,15 @@ public class DataRegion implements IDataRegionForQuery {
         int currentSubmitCount = 0;
         for (int i = 0; i < timePartitions.size(); i++) {
           long timePartition = timePartitions.get(i);
-          int selectedTaskNum =
-              CompactionScheduler.scheduleInsertionCompaction(
-                  tsFileManager, timePartition, context);
-          currentSubmitCount += selectedTaskNum;
-          trySubmitCountOfTimePartitions[i] += selectedTaskNum;
-          context.clearTimePartitionDeviceInfoCache();
+          try {
+            int selectedTaskNum =
+                CompactionScheduler.scheduleInsertionCompaction(
+                    tsFileManager, timePartition, context);
+            currentSubmitCount += selectedTaskNum;
+            trySubmitCountOfTimePartitions[i] += selectedTaskNum;
+          } finally {
+            context.clearTimePartitionDeviceInfoCache();
+          }
         }
         if (currentSubmitCount <= 0) {
           break;
@@ -5353,7 +5357,7 @@ public class DataRegion implements IDataRegionForQuery {
    *
    * @return data region path, like root.sg1/0
    */
-  public String getStorageGroupPath() {
+  public String getDatabasePath() {
     return databaseName + File.separator + dataRegionIdString;
   }
 

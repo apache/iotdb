@@ -38,6 +38,7 @@ import org.apache.iotdb.tool.tsfile.ImportTsFileScanTool;
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.DefaultParser;
 import org.apache.commons.csv.CSVParser;
+import org.apache.commons.csv.CSVRecord;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.RowRecord;
@@ -1423,6 +1424,33 @@ public class DataToolRegressionTest extends AbstractDataTool {
     }
     verify(session, times(2)).insert(any(Tablet.class));
     assertFalse(Files.exists(directory.resolve("roundtrip.failed")));
+  }
+
+  @Test
+  public void testCsvTextQuoteBoundaries() {
+    for (TSDataType type : Arrays.asList(TSDataType.TEXT, TSDataType.STRING)) {
+      assertEquals("\"", typeTrans("\"", type));
+      assertEquals("", typeTrans("\"\"", type));
+      assertEquals("\"", typeTrans("\"\"\"", type));
+      assertEquals("apple", typeTrans("\"apple\"", type));
+      assertEquals("\"apple", typeTrans("\"apple", type));
+      assertEquals("apple\"", typeTrans("apple\"", type));
+    }
+  }
+
+  @Test
+  public void testReadCsvFilePreservesSingleDoubleQuote() throws IOException {
+    Path csv = directory.resolve("quotes.csv");
+    Files.writeString(csv, "Time,value\n2,\"\n3,`\"`\n");
+    try (CSVParser parser = readCsvFile(csv.toString())) {
+      List<CSVRecord> records = parser.getRecords();
+      assertEquals(2, records.size());
+      for (CSVRecord record : records) {
+        for (TSDataType type : Arrays.asList(TSDataType.TEXT, TSDataType.STRING)) {
+          assertEquals("\"", typeTrans(record.get("value"), type));
+        }
+      }
+    }
   }
 
   @Test

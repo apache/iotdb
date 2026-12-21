@@ -54,6 +54,7 @@ import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -94,6 +95,12 @@ public class MultiTsFileDeviceIterator implements AutoCloseable {
    * @throws IOException if io error occurred
    */
   public MultiTsFileDeviceIterator(List<TsFileResource> tsFileResources) throws IOException {
+    this(tsFileResources, Collections.emptyMap());
+  }
+
+  public MultiTsFileDeviceIterator(
+      List<TsFileResource> tsFileResources, Map<TsFileResource, File> sourceFileReaderOverrides)
+      throws IOException {
     this.databaseName = tsFileResources.get(0).getDatabaseName();
     this.isTableModel = PathUtils.isTableModelDatabase(databaseName);
     this.tsFileResourcesSortedByDesc = new ArrayList<>(tsFileResources);
@@ -107,7 +114,7 @@ public class MultiTsFileDeviceIterator implements AutoCloseable {
       for (TsFileResource tsFileResource : this.tsFileResourcesSortedByDesc) {
         CompactionTsFileReader reader =
             new CompactionTsFileReader(
-                tsFileResource.getTsFilePath(),
+                getReaderFilePath(tsFileResource, sourceFileReaderOverrides),
                 CompactionType.INNER_SEQ_COMPACTION,
                 EncryptDBUtils.getFirstEncryptParamFromTSFilePath(tsFileResource.getTsFilePath()));
         readerMap.put(tsFileResource, reader);
@@ -156,6 +163,15 @@ public class MultiTsFileDeviceIterator implements AutoCloseable {
       List<TsFileResource> unseqResources,
       Map<TsFileResource, TsFileSequenceReader> readerMap)
       throws IOException {
+    this(seqResources, unseqResources, readerMap, Collections.emptyMap());
+  }
+
+  public MultiTsFileDeviceIterator(
+      List<TsFileResource> seqResources,
+      List<TsFileResource> unseqResources,
+      Map<TsFileResource, TsFileSequenceReader> readerMap,
+      Map<TsFileResource, File> sourceFileReaderOverrides)
+      throws IOException {
     this.tsFileResourcesSortedByDesc = new ArrayList<>(seqResources);
     tsFileResourcesSortedByDesc.addAll(unseqResources);
     this.databaseName = tsFileResourcesSortedByDesc.get(0).getDatabaseName();
@@ -177,12 +193,20 @@ public class MultiTsFileDeviceIterator implements AutoCloseable {
     for (TsFileResource tsFileResource : tsFileResourcesSortedByDesc) {
       TsFileSequenceReader reader =
           new CompactionTsFileReader(
-              tsFileResource.getTsFilePath(),
+              getReaderFilePath(tsFileResource, sourceFileReaderOverrides),
               type,
               EncryptDBUtils.getFirstEncryptParamFromTSFilePath(tsFileResource.getTsFilePath()));
       readerMap.put(tsFileResource, reader);
       deviceIteratorMap.put(tsFileResource, reader.getAllDevicesIteratorWithIsAligned());
     }
+  }
+
+  private static String getReaderFilePath(
+      TsFileResource tsFileResource, Map<TsFileResource, File> sourceFileReaderOverrides) {
+    File sourceFileReaderOverride = sourceFileReaderOverrides.get(tsFileResource);
+    return sourceFileReaderOverride == null
+        ? tsFileResource.getTsFilePath()
+        : sourceFileReaderOverride.getPath();
   }
 
   public boolean hasNextDevice() throws IOException {
@@ -654,27 +678,37 @@ public class MultiTsFileDeviceIterator implements AutoCloseable {
         modificationCache.computeIfAbsent(
             tsFileResource, CompactionUtils::buildModEntryPatternTreeMap);
 
-    // construct the input params List<List<Modification>> for QueryUtils.modifyAlignedChunkMetaData
-    AbstractAlignedChunkMetadata alignedChunkMetadata = alignedChunkMetadataList.get(0);
-    List<IChunkMetadata> valueChunkMetadataList = alignedChunkMetadata.getValueChunkMetadataList();
-
     // match time column modifications
     List<ModEntry> modificationForTimeColumn =
         CompactionUtils.getMatchedModifications(
             modifications, device, AlignedPath.VECTOR_PLACEHOLDER, ttlDeletion, isTableModel);
 
     // match value column modifications
-    List<List<ModEntry>> modificationForValueColumns = new ArrayList<>();
-    for (IChunkMetadata valueChunkMetadata : valueChunkMetadataList) {
-      if (valueChunkMetadata == null) {
-        modificationForValueColumns.add(Collections.emptyList());
-        continue;
+    int valueColumnCount = alignedChunkMetadataList.get(0).getValueChunkMetadataList().size();
+    List<List<ModEntry>> modificationForValueColumns =
+        new ArrayList<>(Collections.nCopies(valueColumnCount, null));
+    for (AbstractAlignedChunkMetadata alignedChunkMetadata : alignedChunkMetadataList) {
+      List<IChunkMetadata> valueChunkMetadataList =
+          alignedChunkMetadata.getValueChunkMetadataList();
+      for (int i = 0; i < valueChunkMetadataList.size(); i++) {
+        if (modificationForValueColumns.get(i) != null) {
+          continue;
+        }
+        IChunkMetadata valueChunkMetadata = valueChunkMetadataList.get(i);
+        if (valueChunkMetadata == null) {
+          continue;
+        }
+        List<ModEntry> modificationList =
+            CompactionUtils.getMatchedModifications(
+                modifications, device, valueChunkMetadata.getMeasurementUid(), null, isTableModel);
+        modificationForValueColumns.set(
+            i, modificationList.isEmpty() ? Collections.emptyList() : modificationList);
       }
-      List<ModEntry> modificationList =
-          CompactionUtils.getMatchedModifications(
-              modifications, device, valueChunkMetadata.getMeasurementUid(), null, isTableModel);
-      modificationForValueColumns.add(
-          modificationList.isEmpty() ? Collections.emptyList() : modificationList);
+    }
+    for (int i = 0; i < modificationForValueColumns.size(); i++) {
+      if (modificationForValueColumns.get(i) == null) {
+        modificationForValueColumns.set(i, Collections.emptyList());
+      }
     }
 
     ModificationUtils.modifyAlignedChunkMetaData(
