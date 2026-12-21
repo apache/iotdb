@@ -107,9 +107,43 @@ final class TypeServices {
                 };
           };
 
+  static final TypeService<VariantValueAppender> TS_RECORD_VARIANT_VALUE_APPENDER_SERVICE =
+      type ->
+          switch (type.getTypeEnum()) {
+            case BOOLEAN ->
+                (record, measurement, value) -> record.addPoint(measurement, value.getBoolean());
+            case INT32 ->
+                (record, measurement, value) -> record.addPoint(measurement, value.getInt());
+            case DATE ->
+                (record, measurement, value) ->
+                    record.addPoint(measurement, DateUtils.parseIntToLocalDate(value.getInt()));
+            case INT64 ->
+                (record, measurement, value) -> record.addPoint(measurement, value.getLong());
+            case TIMESTAMP ->
+                (record, measurement, value) ->
+                    record.addTuple(new TimestampDataPoint(measurement, value.getLong()));
+            case FLOAT ->
+                (record, measurement, value) -> record.addPoint(measurement, value.getFloat());
+            case DOUBLE ->
+                (record, measurement, value) -> record.addPoint(measurement, value.getDouble());
+            case TEXT ->
+                (record, measurement, value) ->
+                    record.addPoint(measurement, value.getBinary().getValues());
+            case STRING, BLOB ->
+                (record, measurement, value) ->
+                    record.addTuple(
+                        new VariantBinaryDataPoint(
+                            measurement, value.getDataType(), value.getBinary()));
+            case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+                (record, measurement, value) -> {
+                  throw unsupportedDataType(value.getDataType());
+                };
+          };
+
   static {
     TS_RECORD_VALUE_APPENDER_SERVICE.check();
     FIELD_VALUE_READER_SERVICE.check();
+    TS_RECORD_VARIANT_VALUE_APPENDER_SERVICE.check();
   }
 
   private TypeServices() {}
@@ -122,20 +156,9 @@ final class TypeServices {
 
   private static void appendVariantValue(
       final TSRecord record, final String measurement, final TsPrimitiveType value) {
-    switch (value.getDataType()) {
-      case BOOLEAN -> record.addPoint(measurement, value.getBoolean());
-      case INT32 -> record.addPoint(measurement, value.getInt());
-      case DATE -> record.addPoint(measurement, DateUtils.parseIntToLocalDate(value.getInt()));
-      case INT64 -> record.addPoint(measurement, value.getLong());
-      case TIMESTAMP -> record.addTuple(new TimestampDataPoint(measurement, value.getLong()));
-      case FLOAT -> record.addPoint(measurement, value.getFloat());
-      case DOUBLE -> record.addPoint(measurement, value.getDouble());
-      case TEXT -> record.addPoint(measurement, value.getBinary().getValues());
-      case STRING, BLOB ->
-          record.addTuple(
-              new VariantBinaryDataPoint(measurement, value.getDataType(), value.getBinary()));
-      default -> throw unsupportedDataType(value.getDataType());
-    }
+    TS_RECORD_VARIANT_VALUE_APPENDER_SERVICE
+        .call(Type.fromTsDataType(value.getDataType()))
+        .append(record, measurement, value);
   }
 
   static TsPrimitiveType getVariantValue(final Object values, final int rowIndex) {
@@ -198,5 +221,11 @@ final class TypeServices {
   interface FieldValueReader {
 
     void read(Field field, Object values, int index);
+  }
+
+  @FunctionalInterface
+  interface VariantValueAppender {
+
+    void append(TSRecord record, String measurement, TsPrimitiveType value);
   }
 }

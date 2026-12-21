@@ -183,9 +183,17 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
       final Type sourceType = Type.fromTsDataType(sourceDataType);
       final Object singleSourceValue =
           sourceDataType == TSDataType.DATE ? new int[1] : sourceType.createArray(1);
-      sourceType.write(value, singleSourceValue, 0);
+      if (sourceDataType == TSDataType.DATE) {
+        ((int[]) singleSourceValue)[0] = value.getInt();
+      } else {
+        sourceType.write(value, singleSourceValue, 0);
+      }
       final Object convertedValue =
           ArrayConverter.convert(sourceDataType, targetDataType, singleSourceValue);
+      if (targetDataType == TSDataType.DATE) {
+        ((int[]) targetValues)[rowIndex] = ((int[]) convertedValue)[0];
+        continue;
+      }
       final TsPrimitiveType convertedPrimitive =
           Type.fromTsDataType(targetDataType).getValueAsTsPrimitiveType(convertedValue, 0);
       Type.fromTsDataType(targetDataType).write(convertedPrimitive, targetValues, rowIndex);
