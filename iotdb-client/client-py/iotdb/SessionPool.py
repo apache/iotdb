@@ -24,8 +24,8 @@ from threading import Lock
 
 from tzlocal import get_localzone_name
 
-from iotdb.Session import Session
-from iotdb.utils.exception import IoTDBConnectionException
+from iotdb.Session import Session, _same_database
+from iotdb.utils.exception import StatementExecutionException
 
 DEFAULT_MULTIPIE = 5
 DEFAULT_FETCH_SIZE = 5000
@@ -130,55 +130,37 @@ class SessionPool(object):
         session.open(self.__pool_config.enable_compression)
         return session
 
-    def __poll_session(self):
-        q = None
-        if not self.__queue.empty():
-            q = self.__queue.get(block=False)
-        return q
-
     def get_session(self) -> Session:
-
-        if self.__closed:
-            raise ConnectionError("SessionPool has already been closed.")
-
         start = time.time()
-
-        session = self.__poll_session()
-        while session is None:
+        while True:
             with self.__lock:
+                if self.__closed:
+                    raise ConnectionError("SessionPool has already been closed.")
+                if not self.__queue.empty():
+                    return self.__queue.get(block=False)
                 if self.__pool_size < self.__max_pool_size:
                     self.__pool_size += 1
                     break
-                else:
-                    if time.time() - start > self.__wait_timeout_in_ms:
-                        raise TimeoutError(
-                            "Wait to get session timeout in SessionPool, current pool size: {0}".format(
-                                self.__max_pool_size
-                            )
+                if time.time() - start > self.__wait_timeout_in_ms:
+                    raise TimeoutError(
+                        "Wait to get session timeout in SessionPool, current pool size: {0}".format(
+                            self.__max_pool_size
                         )
-                    time.sleep(1)
-            session = self.__poll_session()
+                    )
+            time.sleep(1)
 
         try:
-            if session is None:
-                return self.__construct_session()
-
-            # USE changes the server-side database for the lifetime of the connection.
-            if (
-                self.sql_dialect == "table"
-                and self.database is not None
-                and (session.database or "").lower() != self.database.lower()
-            ):
-                database = self.database.replace('"', '""')
-                session.execute_non_query_statement(f'USE "{database}"')
-            return session
+            return self.__construct_session()
         except Exception:
             with self.__lock:
                 self.__pool_size -= 1
-            if session is not None:
-                with suppress(IoTDBConnectionException):
-                    session.close()
             raise
+
+    def __discard_session(self, session):
+        with suppress(Exception):
+            session.close()
+        with self.__lock:
+            self.__pool_size -= 1
 
     def put_back(self, session: Session):
 
@@ -187,20 +169,48 @@ class SessionPool(object):
                 "SessionPool has already been closed, please close the session manually."
             )
 
-        if session.is_open():
-            self.__queue.put(session)
-        else:
-            with self.__lock:
-                self.__pool_size -= 1
+        if not session.is_open():
+            self.__discard_session(session)
+            return
+
+        try:
+            # Switching dialects clears the active database on the server.
+            if session.sql_dialect != self.sql_dialect:
+                session.execute_non_query_statement(
+                    f"SET SQL_DIALECT={self.sql_dialect}"
+                )
+            if (
+                self.sql_dialect == "table"
+                and self.database is not None
+                and not _same_database(session.database, self.database)
+            ):
+                database = self.database.replace('"', '""')
+                session.execute_non_query_statement(f'USE "{database}"')
+        except StatementExecutionException as e:
+            self.__discard_session(session)
+            logger.warning(
+                "Discarded session after failing to restore pool settings: %s", e
+            )
+            return
+        except Exception:
+            self.__discard_session(session)
+            raise
+
+        # The pool may have closed while the reset RPCs were in flight.
+        with self.__lock:
+            if not self.__closed:
+                self.__queue.put_nowait(session)
+                return
+        self.__discard_session(session)
 
     def close(self):
 
         with self.__lock:
+            self.__closed = True
             while not self.__queue.empty():
                 session = self.__queue.get(block=False)
                 session.close()
                 self.__pool_size -= 1
-        self.__closed = True
         logger.info("SessionPool has been closed successfully.")
 
 
