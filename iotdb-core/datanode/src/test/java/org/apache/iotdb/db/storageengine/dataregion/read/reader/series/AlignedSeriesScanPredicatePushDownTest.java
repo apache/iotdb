@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.read.reader.series;
 
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.AlignedFullPath;
+import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext;
 import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
@@ -40,6 +41,7 @@ import org.junit.Test;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Optional;
 
 public class AlignedSeriesScanPredicatePushDownTest extends AbstractAlignedSeriesScanTest {
 
@@ -57,14 +59,37 @@ public class AlignedSeriesScanPredicatePushDownTest extends AbstractAlignedSerie
     scanOptionsBuilder.withAllSensors(new HashSet<>(scanPath.getMeasurementList()));
     scanOptionsBuilder.withGlobalTimeFilter(globalTimeFilter);
     scanOptionsBuilder.withPushDownFilter(pushDownFilter);
+    FragmentInstanceContext context =
+        FragmentInstanceContext.createFragmentInstanceContextForCompaction(
+            EnvironmentUtils.TEST_QUERY_JOB_ID);
+    context.setTimeFilterForTableModel(globalTimeFilter);
     AlignedSeriesScanUtil seriesScanUtil =
-        new AlignedSeriesScanUtil(
-            scanPath,
-            Ordering.ASC,
-            scanOptionsBuilder.build(),
-            EnvironmentUtils.TEST_QUERY_FI_CONTEXT);
+        new AlignedSeriesScanUtil(scanPath, Ordering.ASC, scanOptionsBuilder.build(), context);
     seriesScanUtil.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));
     return seriesScanUtil;
+  }
+
+  @Test
+  public void testEmptyTimeRange() throws IllegalPathException, IOException {
+    AlignedSeriesScanUtil scan =
+        getAlignedSeriesScanUtil(
+            FilterFactory.and(TimeFilterApi.gt(1), TimeFilterApi.ltEq(1)), null);
+    Assert.assertEquals(Optional.of(false), scan.hasNextFile());
+    Assert.assertEquals(Optional.of(false), scan.hasNextChunk());
+    Assert.assertFalse(scan.hasNextPage());
+  }
+
+  @Test
+  public void testSingleTimestampRange() throws IllegalPathException, IOException {
+    AlignedSeriesScanUtil scan =
+        getAlignedSeriesScanUtil(
+            FilterFactory.and(TimeFilterApi.gtEq(1), TimeFilterApi.ltEq(1)), null);
+    SeriesReaderTestUtil.assertWithHasNext(scan::hasNextFile, true);
+    SeriesReaderTestUtil.assertWithHasNext(scan::hasNextChunk, true);
+    Assert.assertTrue(scan.hasNextPage());
+    TsBlock page = scan.nextPage();
+    Assert.assertEquals(1, page.getPositionCount());
+    Assert.assertEquals(1, page.getTimeByIndex(0));
   }
 
   @Test
