@@ -27,6 +27,7 @@ import org.apache.iotdb.db.storageengine.load.converter.LoadConvertedInsertTable
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
@@ -37,6 +38,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 
 public class PipeConvertedInsertTabletStatementTest {
 
@@ -165,6 +167,14 @@ public class PipeConvertedInsertTabletStatementTest {
   }
 
   @Test
+  public void testPipeVariantDateConversionUsesStatementDateArrays() throws Exception {
+    final PipeConvertedInsertTabletStatement converted =
+        new PipeConvertedInsertTabletStatement(createVariantDateStatement());
+
+    assertVariantDateConversion(converted);
+  }
+
+  @Test
   public void testLoadVariantValuesAreConvertedUsingEachValuesType() throws Exception {
     final LoadConvertedInsertTabletStatement converted =
         new LoadConvertedInsertTabletStatement(createVariantStatement(), true);
@@ -175,6 +185,14 @@ public class PipeConvertedInsertTabletStatementTest {
     Assert.assertArrayEquals(
         new double[] {7.0, 0.0, 2.5}, (double[]) converted.getColumns()[0], 0.0);
     Assert.assertTrue(converted.getBitMaps()[0].isMarked(1));
+  }
+
+  @Test
+  public void testLoadVariantDateConversionUsesStatementDateArrays() throws Exception {
+    final LoadConvertedInsertTabletStatement converted =
+        new LoadConvertedInsertTabletStatement(createVariantDateStatement(), true);
+
+    assertVariantDateConversion(converted);
   }
 
   @Test
@@ -245,6 +263,46 @@ public class PipeConvertedInsertTabletStatementTest {
     statement.setColumns(new Object[] {new int[] {7, 42}});
     statement.setRowCount(2);
     return statement;
+  }
+
+  private static InsertTabletStatement createVariantDateStatement() throws Exception {
+    final LocalDate date = LocalDate.of(2024, 6, 28);
+    final int dateValue = DateUtils.parseDateExpressionToInt(date);
+    final VariantArray dateValues = new VariantArray(1);
+    dateValues.setValue(0, new TsPrimitiveType.TsInt(dateValue, TSDataType.DATE));
+    final VariantArray intValues = new VariantArray(1);
+    intValues.setValue(0, new TsPrimitiveType.TsInt(dateValue, TSDataType.INT32));
+
+    final InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setDevicePath(new PartialPath("root.sg.d1"));
+    statement.setMeasurements(new String[] {"s_date_to_double", "s_int_to_date"});
+    statement.setDataTypes(new TSDataType[] {TSDataType.VARIANT, TSDataType.VARIANT});
+    statement.setMeasurementSchemas(
+        new MeasurementSchema[] {
+          new MeasurementSchema("s_date_to_double", TSDataType.DOUBLE),
+          new MeasurementSchema("s_int_to_date", TSDataType.DATE)
+        });
+    statement.setTimes(new long[] {1L});
+    statement.setColumns(new Object[] {dateValues, intValues});
+    statement.setRowCount(1);
+    return statement;
+  }
+
+  private static void assertVariantDateConversion(final InsertTabletStatement converted)
+      throws Exception {
+    final LocalDate date = LocalDate.of(2024, 6, 28);
+    final int dateValue = DateUtils.parseDateExpressionToInt(date);
+    converted.selfCheckDataTypes(0);
+    converted.selfCheckDataTypes(1);
+
+    Assert.assertEquals(TSDataType.DOUBLE, converted.getDataTypes()[0]);
+    Assert.assertArrayEquals(new double[] {dateValue}, (double[]) converted.getColumns()[0], 0.0);
+    Assert.assertEquals(TSDataType.DATE, converted.getDataTypes()[1]);
+    Assert.assertArrayEquals(new int[] {dateValue}, (int[]) converted.getColumns()[1]);
+
+    final Tablet tablet = converted.convertToTablet();
+    Assert.assertArrayEquals(new double[] {dateValue}, (double[]) tablet.getValues()[0], 0.0);
+    Assert.assertArrayEquals(new LocalDate[] {date}, (LocalDate[]) tablet.getValues()[1]);
   }
 
   private static InsertTabletStatement createPartiallyFailedStatementWithMissingColumn()

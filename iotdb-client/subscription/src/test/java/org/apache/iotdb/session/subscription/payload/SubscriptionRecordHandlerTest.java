@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.session.subscription.payload;
 
+import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.read.query.dataset.ResultSet;
@@ -206,7 +207,7 @@ public class SubscriptionRecordHandlerTest {
             "table1",
             Collections.singletonList("s1"),
             Collections.singletonList(TSDataType.VARIANT),
-            Collections.singletonList(org.apache.tsfile.enums.ColumnCategory.FIELD),
+            Collections.singletonList(ColumnCategory.FIELD),
             1);
     tablet.addTimestamp(0, 100L);
     tablet.addValue(
@@ -254,9 +255,7 @@ public class SubscriptionRecordHandlerTest {
             tableName,
             Arrays.asList("s1", "id"),
             Arrays.asList(TSDataType.INT64, TSDataType.STRING),
-            Arrays.asList(
-                org.apache.tsfile.enums.ColumnCategory.FIELD,
-                org.apache.tsfile.enums.ColumnCategory.TAG),
+            Arrays.asList(ColumnCategory.FIELD, ColumnCategory.TAG),
             1);
     tablet.addTimestamp(0, 1234L);
     tablet.addValue("s1", 0, 100L);
@@ -270,7 +269,7 @@ public class SubscriptionRecordHandlerTest {
             "table1",
             Collections.singletonList("s1"),
             Collections.singletonList(TSDataType.VARIANT),
-            Collections.singletonList(org.apache.tsfile.enums.ColumnCategory.FIELD),
+            Collections.singletonList(ColumnCategory.FIELD),
             5);
     tablet.addTimestamp(0, 100L);
     tablet.addValue("s1", 0, 7);

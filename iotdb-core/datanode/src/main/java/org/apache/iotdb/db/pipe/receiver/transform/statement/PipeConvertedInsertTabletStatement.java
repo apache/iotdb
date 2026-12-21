@@ -154,7 +154,10 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
     }
 
     final VariantArray sourceValues = (VariantArray) columns[columnIndex];
-    final Object targetValues = Type.fromTsDataType(targetDataType).createArray(rowCount);
+    final Object targetValues =
+        targetDataType == TSDataType.DATE
+            ? new int[rowCount]
+            : Type.fromTsDataType(targetDataType).createArray(rowCount);
     BitMap nullMarks =
         nullBitMaps != null && columnIndex < nullBitMaps.length ? nullBitMaps[columnIndex] : null;
     for (int rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
@@ -175,7 +178,8 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
           Type.fromTsDataType(TSDataType.VARIANT).getValueAsTsPrimitiveType(sourceValues, rowIndex);
       final TSDataType sourceDataType = value.getDataType();
       final Type sourceType = Type.fromTsDataType(sourceDataType);
-      final Object singleSourceValue = sourceType.createArray(1);
+      final Object singleSourceValue =
+          sourceDataType == TSDataType.DATE ? new int[1] : sourceType.createArray(1);
       sourceType.write(value, singleSourceValue, 0);
       final Object convertedValue =
           ArrayConverter.convert(sourceDataType, targetDataType, singleSourceValue);
