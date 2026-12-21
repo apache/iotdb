@@ -64,6 +64,24 @@ public class ValueConverterTest {
     Assert.assertArrayEquals(new int[] {expectedDate, defaultDate}, dates);
   }
 
+  @Test
+  public void testDateArrayToTextLikeTypes() {
+    final int[] dates =
+        new int[] {
+          DateUtils.parseDateExpressionToInt("1969-12-31"),
+          DateUtils.parseDateExpressionToInt("2024-08-11")
+        };
+    final Binary[] expectedDates = {binary("1969-12-31"), binary("2024-08-11")};
+
+    Assert.assertArrayEquals(
+        expectedDates, (Binary[]) ArrayConverter.convert(TSDataType.DATE, TSDataType.TEXT, dates));
+    Assert.assertArrayEquals(
+        expectedDates,
+        (Binary[]) ArrayConverter.convert(TSDataType.DATE, TSDataType.STRING, dates));
+    Assert.assertArrayEquals(
+        expectedDates, (Binary[]) ArrayConverter.convert(TSDataType.DATE, TSDataType.BLOB, dates));
+  }
+
   private static Binary binary(final String value) {
     return new Binary(value, TSFileConfig.STRING_CHARSET);
   }
