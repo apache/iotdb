@@ -108,6 +108,19 @@ public class TopicMeta {
   public TopicMeta deepCopyWithUpdatedAttributes(final Map<String, String> updatedAttributes) {
     final Map<String, String> copiedAttributes = canonicalizeTopicAttributes(config.getAttribute());
     if (Objects.nonNull(updatedAttributes)) {
+      for (final String updatedKey : updatedAttributes.keySet()) {
+        final String updatedPipeAttributeIdentity =
+            TopicProperty.getPipeAttributeIdentity(updatedKey);
+        if (updatedPipeAttributeIdentity != null) {
+          copiedAttributes
+              .keySet()
+              .removeIf(
+                  key ->
+                      updatedPipeAttributeIdentity.equals(
+                          TopicProperty.getPipeAttributeIdentity(key)));
+        }
+      }
+
       boolean ownerChanged = false;
       boolean leaseUpdated = false;
       for (final Map.Entry<String, String> entry : updatedAttributes.entrySet()) {

@@ -393,7 +393,8 @@ public class TopicConfig extends PipeParameters {
     final Map<String, String> attributesWithProcessorPrefix = new HashMap<>();
     attributes.forEach(
         (key, value) -> {
-          if (key.toLowerCase(Locale.ROOT).startsWith("source")
+          if (key != null
+              && key.trim().toLowerCase(Locale.ROOT).startsWith("source")
               && !TopicConstant.SOURCE_REALTIME_MODE_KEY.equalsIgnoreCase(key.trim())) {
             attributesWithProcessorPrefix.put(key, value);
           }

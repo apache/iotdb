@@ -149,6 +149,20 @@ public class TopicConfigTest {
   }
 
   @Test
+  public void testSourcePrefixAttributesTrimKeysAndIgnoreNullKeys() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(" source.path ", "root.backdoor.**");
+    attributes.put(" SOURCE.REALTIME.MODE ", "batch");
+    attributes.put(null, "ignored");
+
+    final TopicConfig topicConfig = new TopicConfig(attributes);
+
+    Assert.assertEquals(
+        Collections.singletonMap(" source.path ", "root.backdoor.**"),
+        topicConfig.getAttributesWithSourcePrefix());
+  }
+
+  @Test
   public void testRealtimeModeSurvivesSerialization() throws Exception {
     final TopicConfig original =
         new TopicConfig(

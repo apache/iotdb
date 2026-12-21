@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Assert;
@@ -75,7 +76,7 @@ public class TopicMetaTest {
             Map.of(
                 TopicConstant.PATH_KEY,
                 "root.generated.**",
-                "source.path",
+                " source.path ",
                 "root.backdoor.**",
                 TopicConstant.FORMAT_KEY,
                 "tablet",
@@ -93,6 +94,39 @@ public class TopicMetaTest {
     Assert.assertFalse(sourceParameters.getAttribute().containsKey(TopicConstant.PATH_KEY));
     Assert.assertEquals("tsfile", sinkParameters.getString("sink.format"));
     Assert.assertFalse(sinkParameters.getAttribute().containsKey("format"));
+  }
+
+  @Test
+  public void testAlterReplacesEquivalentPipeAttributeKey() {
+    for (final String[] keys :
+        new String[][] {
+          {"SOURCE.PATH", "source.path"},
+          {"extractor.path", "source.path"},
+          {"source.path", "extractor.path"}
+        }) {
+      final TopicMeta original = new TopicMeta("topic", 1L, Map.of(keys[0], "root.old.**"));
+
+      final TopicMeta updated =
+          original.deepCopyWithUpdatedAttributes(Map.of(keys[1], "root.new.**"));
+
+      Assert.assertEquals("root.new.**", updated.getConfig().getAttribute().get(keys[1]));
+      Assert.assertFalse(updated.getConfig().getAttribute().containsKey(keys[0]));
+      Assert.assertNull(
+          TopicProperty.getDuplicatePipeAttributeKey(updated.getConfig().getAttribute()));
+    }
+  }
+
+  @Test
+  public void testAlterPreservesDuplicatePipeAttributesForValidation() {
+    final TopicMeta original = new TopicMeta("topic", 1L, Map.of("source.path", "root.old.**"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of("source.path", "root.first.**", "extractor.path", "root.second.**"));
+
+    Assert.assertEquals(
+        "source.path",
+        TopicProperty.getDuplicatePipeAttributeKey(updated.getConfig().getAttribute()));
   }
 
   @Test

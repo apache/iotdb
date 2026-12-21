@@ -198,7 +198,7 @@ public enum TopicProperty {
     return normalizedAttributes;
   }
 
-  private static String getPipeAttributeIdentity(final String key) {
+  public static String getPipeAttributeIdentity(final String key) {
     if (key == null) {
       return null;
     }
