@@ -150,8 +150,12 @@ public class SubscriptionRecordHandlerTest {
   @Test
   public void testVariantFieldRetainsEachRowType() throws IOException {
     final Tablet tablet = variantTablet();
+    final SubscriptionMessage message =
+        new SubscriptionMessage(null, tabletsWithDatabase(tablet), false);
+    final List<ResultSet> resultSets = message.getResultSets();
+    assertEquals(1, resultSets.size());
     final SubscriptionRecordHandler.SubscriptionResultSet resultSet =
-        singleResultSet(new SubscriptionRecordHandler(tabletsWithDatabase(tablet), false));
+        (SubscriptionRecordHandler.SubscriptionResultSet) resultSets.get(0);
 
     assertEquals(Arrays.asList("VARIANT"), resultSet.getColumnTypes());
     assertTrue(resultSet.next());
@@ -188,6 +192,11 @@ public class SubscriptionRecordHandlerTest {
     assertEquals(TSDataType.BLOB, fifth.dataPointList.get(0).getType());
     assertEquals(new Binary(new byte[] {1, 2}), fifth.dataPointList.get(0).getValue());
     assertFalse(records.hasNext());
+
+    final Iterator<Tablet> tabletIterator = message.getRecordTabletIterator();
+    assertTrue(tabletIterator.hasNext());
+    assertEquals(TSDataType.VARIANT, tabletIterator.next().getSchemas().get(0).getType());
+    assertFalse(tabletIterator.hasNext());
   }
 
   @Test
