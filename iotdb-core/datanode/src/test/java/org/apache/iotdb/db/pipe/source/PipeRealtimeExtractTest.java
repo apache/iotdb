@@ -54,7 +54,7 @@ import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegio
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegionLogSource;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegionSource;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegionTsFileSource;
-import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexAndFlushManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.epoch.TsFileEpoch;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeInsertionDataNodeListener;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
@@ -616,8 +616,8 @@ public class PipeRealtimeExtractTest {
                   Long.MIN_VALUE,
                   Long.MAX_VALUE);
       tsFileEvent.bindTsFileDedupScopeID(dedupScopeId);
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
-          .registerProgressIndex(dataRegion1, dedupScopeId, resource);
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+          .registerResource(dataRegion1, dedupScopeId, resource);
 
       final AtomicBoolean transferred = new AtomicBoolean(false);
       tsFileEvent.addOnTransferredHook(() -> transferred.set(true));
@@ -640,17 +640,17 @@ public class PipeRealtimeExtractTest {
       commitSuppliedEvent(firstGeneratedTabletEvent, commitManager);
       Assert.assertFalse(transferred.get());
       Assert.assertTrue(
-          PipeTsFileEpochProgressIndexKeeper.getInstance()
+          PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
               .containsTsFile(dataRegion1, dedupScopeId, resource.getTsFilePath()));
 
       commitSuppliedEvent(secondGeneratedTabletEvent, commitManager);
       Assert.assertTrue(transferred.get());
       Assert.assertFalse(
-          PipeTsFileEpochProgressIndexKeeper.getInstance()
+          PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
               .containsTsFile(dataRegion1, dedupScopeId, resource.getTsFilePath()));
     } finally {
       commitManager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
           .clearProgressIndex(dataRegion1, dedupScopeId);
     }
   }
@@ -697,7 +697,7 @@ public class PipeRealtimeExtractTest {
       Assert.assertTrue(transferred.get());
     } finally {
       commitManager.deregister(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
           .clearProgressIndex(dataRegion1, dedupScopeId);
     }
   }
@@ -1477,8 +1477,8 @@ public class PipeRealtimeExtractTest {
       throws IOException {
     final TsFileResource pending = createTsFileResource(dataRegion1, "130-1-0-0.tsfile");
     pending.updateProgressIndex(new SimpleProgressIndex(1, 2));
-    PipeTsFileEpochProgressIndexKeeper.getInstance()
-        .registerProgressIndex(dataRegion1, source.getTsFileDedupScopeID(), pending);
+    PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+        .registerResource(dataRegion1, source.getTsFileDedupScopeID(), pending);
     return pending;
   }
 
@@ -1498,12 +1498,12 @@ public class PipeRealtimeExtractTest {
     manager.register(TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, "test");
     final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
     try (final PipeRealtimeDataRegionTsFileSource source = createTsFileSourceForTest(null, meta)) {
-      final PipeTsFileEpochProgressIndexKeeper keeper =
-          PipeTsFileEpochProgressIndexKeeper.getInstance();
+      final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+          PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
       final String scope = source.getTsFileDedupScopeID();
       final TsFileResource low = createTsFileResource(dataRegion1, "128-1-0-0.tsfile");
       low.updateProgressIndex(new SimpleProgressIndex(1, 2));
-      keeper.registerProgressIndex(dataRegion1, scope, low);
+      keeper.registerResource(dataRegion1, scope, low);
       final TsFileResource high = createTreeTsFileResource("128-2-0-0.tsfile");
       high.updateProgressIndex(new SimpleProgressIndex(1, 3));
       extractTsFileForTest(source, meta, high, false);

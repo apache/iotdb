@@ -57,7 +57,7 @@ import org.apache.iotdb.db.pipe.processor.iotconsensusv2.IoTConsensusV2Processor
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
 import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
-import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexAndFlushManager;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.read.reader.common.MergeReaderPriority;
@@ -1706,7 +1706,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
   private boolean shouldSkipHistoricalTsFileEvent(final TsFileResource resource) {
     return pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX)
         && DataRegionConsensusImpl.getInstance() instanceof IoTConsensusV2
-        && PipeTsFileEpochProgressIndexKeeper.getInstance()
+        && PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
             .containsTsFile(dataRegionId, tsFileDedupScopeID, resource.getTsFilePath());
   }
 

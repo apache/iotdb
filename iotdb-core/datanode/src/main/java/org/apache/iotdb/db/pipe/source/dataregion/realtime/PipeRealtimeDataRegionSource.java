@@ -47,7 +47,7 @@ import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.pipe.metric.source.PipeDataRegionEventCounter;
 import org.apache.iotdb.db.pipe.processor.iotconsensusv2.IoTConsensusV2Processor;
 import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
-import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexAndFlushManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.epoch.TsFileEpoch;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeInsertionDataNodeListener;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeTimePartitionListener;
@@ -362,7 +362,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     if (dataRegionId >= 0) {
       PipeInsertionDataNodeListener.getInstance().stopListenAndAssign(dataRegionId, this);
       PipeTimePartitionListener.getInstance().stopListen(dataRegionId, this);
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
           .clearProgressIndex(dataRegionId, tsFileDedupScopeID);
     }
 
@@ -732,7 +732,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     // A filtered delete can commit its original index just like a standalone report.
     // Neither has an epoch, so both must be checked against every pending TsFile.
     final TsFileEpoch epoch = event.getTsFileEpoch();
-    if (PipeTsFileEpochProgressIndexKeeper.getInstance()
+    if (PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
         .isProgressIndexAfterOrEquals(
             dataRegionId,
             tsFileDedupScopeID,

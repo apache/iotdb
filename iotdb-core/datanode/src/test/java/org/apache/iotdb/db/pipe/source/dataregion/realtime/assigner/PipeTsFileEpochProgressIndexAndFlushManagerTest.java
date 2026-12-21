@@ -37,14 +37,14 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.util.Map;
 
-public class PipeTsFileEpochProgressIndexKeeperTest {
+public class PipeTsFileEpochProgressIndexAndFlushManagerTest {
 
   private static final int DATA_REGION_ID = 1;
   private static final String TASK_SCOPE_A = "task-scope-a";
   private static final String TASK_SCOPE_B = "task-scope-b";
 
-  private final PipeTsFileEpochProgressIndexKeeper keeper =
-      PipeTsFileEpochProgressIndexKeeper.getInstance();
+  private final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
 
   private File tempDir;
 
@@ -64,7 +64,7 @@ public class PipeTsFileEpochProgressIndexKeeperTest {
   public void testDuplicateTsFileLookupIsScopedByTaskInstance() throws IOException {
     final TsFileResource resource = createTsFileResource("shared.tsfile", 1L);
 
-    keeper.registerProgressIndex(DATA_REGION_ID, TASK_SCOPE_A, resource);
+    keeper.registerResource(DATA_REGION_ID, TASK_SCOPE_A, resource);
 
     Assert.assertTrue(
         keeper.containsTsFile(DATA_REGION_ID, TASK_SCOPE_A, resource.getTsFilePath()));
@@ -74,11 +74,11 @@ public class PipeTsFileEpochProgressIndexKeeperTest {
 
   @Test
   public void testProgressIndexCheckDoesNotLeakAcrossTaskScopes() throws IOException {
-    keeper.registerProgressIndex(
+    keeper.registerResource(
         DATA_REGION_ID, TASK_SCOPE_A, createTsFileResource("1-1-0-0.tsfile", 1L));
 
     final TsFileResource comparedResource = createTsFileResource("1-2-0-0.tsfile", 2L);
-    keeper.registerProgressIndex(DATA_REGION_ID, TASK_SCOPE_A, comparedResource);
+    keeper.registerResource(DATA_REGION_ID, TASK_SCOPE_A, comparedResource);
 
     Assert.assertTrue(
         keeper.isProgressIndexAfterOrEquals(
@@ -100,7 +100,7 @@ public class PipeTsFileEpochProgressIndexKeeperTest {
         hybridProgressIndex(
             new IoTProgressIndex(Map.of(1, 90L)),
             new RecoverProgressIndex(-1, new SimpleProgressIndex(0, 10)));
-    keeper.registerProgressIndex(
+    keeper.registerResource(
         DATA_REGION_ID,
         TASK_SCOPE_A,
         createTsFileResource("registered-hybrid.tsfile", registeredProgressIndex));
@@ -124,8 +124,8 @@ public class PipeTsFileEpochProgressIndexKeeperTest {
     final TsFileResource scopeAResource = createTsFileResource("scope-a.tsfile", 1L);
     final TsFileResource scopeBResource = createTsFileResource("scope-b.tsfile", 1L);
 
-    keeper.registerProgressIndex(DATA_REGION_ID, TASK_SCOPE_A, scopeAResource);
-    keeper.registerProgressIndex(DATA_REGION_ID, TASK_SCOPE_B, scopeBResource);
+    keeper.registerResource(DATA_REGION_ID, TASK_SCOPE_A, scopeAResource);
+    keeper.registerResource(DATA_REGION_ID, TASK_SCOPE_B, scopeBResource);
 
     keeper.clearProgressIndex(DATA_REGION_ID, TASK_SCOPE_A);
 
