@@ -48,6 +48,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -349,6 +350,13 @@ public class PipeConfigTreePrivilegeParseVisitor
         partialPath
             .intersectWithPrefixPattern(authorizedPath)
             .forEach(intersectedTree::appendPathPattern);
+        // Keep concrete target paths fully covered by the grant. Wildcard targets must remain
+        // limited to the intersection above to avoid broadening a narrower grant.
+        if (!partialPath.hasWildcard()
+            && partialPath.matchFullPath(
+                Arrays.copyOf(authorizedPath.getNodes(), authorizedPath.getNodeLength() - 1))) {
+          intersectedTree.appendPathPattern(partialPath);
+        }
       } else if (partialPath.matchFullPath(authorizedPath)) {
         intersectedTree.appendPathPattern(authorizedPath);
       }

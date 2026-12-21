@@ -19,14 +19,17 @@
 package org.apache.iotdb.confignode.manager.pipe.source;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.confignode.consensus.request.ConfigPhysicalPlan;
 import org.apache.iotdb.confignode.consensus.request.write.database.SetTTLPlan;
+import org.apache.iotdb.confignode.consensus.request.write.pipe.payload.PipeDeactivateTemplatePlan;
 import org.apache.iotdb.confignode.consensus.request.write.template.CreateSchemaTemplatePlan;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.schema.ClusterSchemaManager;
 import org.apache.iotdb.confignode.persistence.schema.CNSnapshotFileType;
+import org.apache.iotdb.confignode.rpc.thrift.TAuthizedPatternTreeResp;
 import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesResp;
 import org.apache.iotdb.confignode.service.ConfigNode;
 import org.apache.iotdb.db.schemaengine.template.Template;
@@ -41,7 +44,9 @@ import org.mockito.Mockito;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class PipeConfigTreePrivilegeParseVisitorTest {
 
@@ -143,8 +148,91 @@ public class PipeConfigTreePrivilegeParseVisitorTest {
     Assert.assertFalse(((SetTTLPlan) plans.get(1)).isDataBase());
   }
 
+  @Test
+  public void testExactTTLPathCoveredByMultiLevelWildcardGrantIsTransferred() throws Exception {
+    final String username = "pipe_source_user";
+    final ConfigNode oldConfigNode = ConfigNode.getInstance();
+    try {
+      ConfigNode.setInstance(
+          mockConfigNodeWithAuthorizedPaths(username, new PartialPath("root.db.**")));
+
+      final SetTTLPlan plan = new SetTTLPlan(100, "root", "db");
+      final List<ConfigPhysicalPlan> plans =
+          new PipeConfigTreePrivilegeParseVisitor(true).processAll(plan, username);
+
+      Assert.assertEquals(1, plans.size());
+      Assert.assertEquals("root.db", pathOf((SetTTLPlan) plans.get(0)));
+    } finally {
+      ConfigNode.setInstance(oldConfigNode);
+    }
+  }
+
+  @Test
+  public void testPartialTTLAuthorizationIsNotBroadenedToWholeWildcardTarget() throws Exception {
+    final String username = "pipe_source_user";
+    final ConfigNode oldConfigNode = ConfigNode.getInstance();
+    try {
+      ConfigNode.setInstance(
+          mockConfigNodeWithAuthorizedPaths(username, new PartialPath("root.db.device1.**")));
+
+      final SetTTLPlan plan = new SetTTLPlan(100, "root", "db", "**");
+      final List<ConfigPhysicalPlan> plans =
+          new PipeConfigTreePrivilegeParseVisitor(true).processAll(plan, username);
+
+      Assert.assertEquals(1, plans.size());
+      Assert.assertEquals("root.db.device1.**", pathOf((SetTTLPlan) plans.get(0)));
+    } finally {
+      ConfigNode.setInstance(oldConfigNode);
+    }
+  }
+
+  @Test
+  public void testExactTemplatePathCoveredByMultiLevelWildcardGrantIsTransferred()
+      throws Exception {
+    final String username = "pipe_source_user";
+    final ConfigNode oldConfigNode = ConfigNode.getInstance();
+    try {
+      ConfigNode.setInstance(
+          mockConfigNodeWithAuthorizedPaths(username, new PartialPath("root.db.device1.**")));
+
+      final PartialPath devicePath = new PartialPath("root.db.device1");
+      final Map<PartialPath, List<Template>> templateSetInfo = new HashMap<>();
+      templateSetInfo.put(devicePath, Collections.emptyList());
+      final PipeDeactivateTemplatePlan plan = new PipeDeactivateTemplatePlan(templateSetInfo);
+      final List<ConfigPhysicalPlan> plans =
+          new PipeConfigTreePrivilegeParseVisitor(true).processAll(plan, username);
+
+      Assert.assertEquals(1, plans.size());
+      Assert.assertTrue(
+          ((PipeDeactivateTemplatePlan) plans.get(0)).getTemplateSetInfo().containsKey(devicePath));
+    } finally {
+      ConfigNode.setInstance(oldConfigNode);
+    }
+  }
+
   private static String pathOf(final SetTTLPlan plan) {
     return String.join(".", plan.getPathPattern());
+  }
+
+  private static ConfigNode mockConfigNodeWithAuthorizedPaths(
+      final String username, final PartialPath... authorizedPaths) throws Exception {
+    final ConfigNode configNode = Mockito.mock(ConfigNode.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final PathPatternTree authorizedTree = new PathPatternTree();
+    for (final PartialPath authorizedPath : authorizedPaths) {
+      authorizedTree.appendPathPattern(authorizedPath);
+    }
+    authorizedTree.constructTree();
+
+    final TAuthizedPatternTreeResp response =
+        new TAuthizedPatternTreeResp()
+            .setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+            .setPathPatternTree(authorizedTree.serialize());
+    Mockito.when(configNode.getConfigManager()).thenReturn(configManager);
+    Mockito.when(
+            configManager.fetchAuthizedPatternTree(username, PrivilegeType.READ_SCHEMA.ordinal()))
+        .thenReturn(response);
+    return configNode;
   }
 
   private static CreateSchemaTemplatePlan createSchemaTemplatePlan() throws Exception {
