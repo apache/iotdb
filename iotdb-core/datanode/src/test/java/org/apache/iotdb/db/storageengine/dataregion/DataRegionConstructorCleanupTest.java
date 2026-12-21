@@ -52,6 +52,7 @@ import static org.mockito.ArgumentMatchers.any;
   "javax.xml.*",
   "org.xml.*",
   "javax.management.*",
+  "com.sun.jndi.*",
   "org.apache.tsfile.*"
 })
 @RunWith(PowerMockRunner.class)
