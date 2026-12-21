@@ -105,12 +105,12 @@ public class CreatePipeProcedureV2Test {
   }
 
   @Test
-  public void testValidateNormalizesProcessorAndConnectorAttributesBeforePluginExistence()
+  public void testValidateNormalizesProcessorAndSinkAttributesBeforePluginExistence()
       throws Exception {
     final Map<String, String> processorAttributes = new HashMap<>();
     processorAttributes.put(" PROCESSOR ", " DO-NOTHING-PROCESSOR ");
     final Map<String, String> connectorAttributes = new HashMap<>();
-    connectorAttributes.put(" CONNECTOR ", " IOTDB-THRIFT-CONNECTOR ");
+    connectorAttributes.put(" SINK ", " IOTDB-THRIFT-CONNECTOR ");
     final TCreatePipeReq request =
         new TCreatePipeReq("normalizedPipe", new HashMap<>())
             .setExtractorAttributes(new HashMap<>())
@@ -135,7 +135,7 @@ public class CreatePipeProcedureV2Test {
     assertTrue(procedure.executeFromValidateTask(env));
 
     assertEquals("do-nothing-processor", request.getProcessorAttributes().get("processor"));
-    assertEquals("iotdb-thrift-connector", request.getConnectorAttributes().get("connector"));
+    assertEquals("iotdb-thrift-connector", request.getConnectorAttributes().get("sink"));
     Mockito.verify(pipePluginInfo)
         .checkPipePluginExistence(
             Mockito.eq(request.getExtractorAttributes()),
