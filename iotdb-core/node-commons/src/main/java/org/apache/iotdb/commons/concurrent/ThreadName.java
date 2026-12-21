@@ -450,7 +450,8 @@ public enum ThreadName {
         ThreadModule.FLUSH,
         ThreadModule.SCHEMA_ENGINE,
         ThreadModule.CLIENT_SERVICE,
-        ThreadModule.IOT_CONSENSUS,
+        ThreadModule.IOT_CONSENSUS, // iotConsensusThreadNames
+        ThreadModule.IOT_CONSENSUS, // iotConsensusV2ThreadNames
         ThreadModule.RATIS_CONSENSUS,
         ThreadModule.COMPUTE,
         ThreadModule.JVM,
