@@ -1039,12 +1039,12 @@ public final class ManagerMessages {
       "异步时间序列删除队列已满（%s 个等待任务），请稍后重试。";
   public static final String MESSAGE_THE_ASYNCHRONOUS_PIPE_OPERATION_QUEUE_IS_FULL_ARG_WAITING_PROCEDURES_RETRY_LATER_BAB7D2CD =
       "异步 Pipe 操作队列已满（有 %d 个 procedure 正在等待），请稍后重试。";
-  public static final String MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_PROGRESS_6AC02BBF =
-      "Pipe 操作 %s（Pipe %s）在提交前超时。请查询 information_schema.pipe_procedures 查看进度。";
-  public static final String MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_ITS_PROGRESS_22134E66 =
-      "Pipe 操作 %s 超时（procedureId=%d），正在 Pipe 操作队列中等待。请查询 information_schema.pipe_procedures 查看进度。";
-  public static final String MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_FOR_PROGRESS_PROCEDUREID_ARG_CE60F370 =
-      "Pipe 操作 %s（Pipe %s）已由 ConfigNode 持久化，DataNode 正在应用变更。请查询 information_schema.pipe_procedures 查看进度（procedureId=%d）。";
+  public static final String MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_AND_WAS_NOT_SUBMITTED_RETRY_THE_OPERATION_467B8559 =
+      "Pipe 操作 %s（Pipe %s）在提交前超时，操作未提交。请重试该操作。";
+  public static final String MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_SHOW_PIPE_PROCEDURES_TREE_MODEL_OR_INFORMATION_SCHEMA_PIPE_PROCEDURES_TABLE_MODEL_TO_CHECK_PROGRESS_F1CD852B =
+      "Pipe 操作 %s 超时（procedureId=%d），正在 Pipe 操作队列中等待。树模型请查询 SHOW PIPE PROCEDURES，表模型请查询 information_schema.pipe_procedures 查看进度。";
+  public static final String MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_SHOW_PIPE_PROCEDURES_TREE_MODEL_OR_INFORMATION_SCHEMA_PIPE_PROCEDURES_TABLE_MODEL_FOR_PROGRESS_PROCEDUREID_ARG_2BC116B9 =
+      "Pipe 操作 %s（Pipe %s）已由 ConfigNode 持久化，DataNode 正在应用变更。树模型请查询 SHOW PIPE PROCEDURES，表模型请查询 information_schema.pipe_procedures 查看进度（procedureId=%d）。";
   public static final String MESSAGE_SOME_OTHER_ASYNCHRONOUS_TASK_IS_DELETING_TARGET_TIMESERIES_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_AND_RETRY_LATER_A799B41E =
       "其他异步任务正在删除目标时间序列。请使用 SHOW DELETE TIMESERIES PROGRESS 查看进度，并稍后重试。";
 }

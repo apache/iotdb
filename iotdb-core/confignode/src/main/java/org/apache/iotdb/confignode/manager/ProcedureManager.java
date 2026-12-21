@@ -1984,7 +1984,7 @@ public class ProcedureManager {
     return submitPipeOperationAndWaitWithSubmissionResult(procedure, deadline).status();
   }
 
-  private PipeOperationSubmissionResult submitPipeOperationAndWaitWithSubmissionResult(
+  PipeOperationSubmissionResult submitPipeOperationAndWaitWithSubmissionResult(
       final AbstractOperatePipeProcedureV2 procedure, final long deadline)
       throws InterruptedException {
     boolean submitted = false;
@@ -1996,7 +1996,7 @@ public class ProcedureManager {
               TSStatusCode.INTERNAL_REQUEST_TIME_OUT,
               String.format(
                   ManagerMessages
-                      .MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_PROGRESS_6AC02BBF,
+                      .MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_AND_WAS_NOT_SUBMITTED_RETRY_THE_OPERATION_467B8559,
                   procedure.getOperationName(),
                   procedure.getPipeName()),
               ByteBuffer.wrap(new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED})),
@@ -2032,20 +2032,20 @@ public class ProcedureManager {
 
     long remaining;
     while (executor.isRunning()
-        && !procedure.isFailed()
-        && !procedure.isFinished()
+        && !executor.isCompleted(procedure.getProcId())
         && (remaining = deadline - System.nanoTime()) > 0) {
       TimeUnit.NANOSECONDS.sleep(
           Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(PROCEDURE_WAIT_RETRY_TIMEOUT)));
     }
 
-    if (procedure.isFailed()) {
+    final boolean completed = executor.isCompleted(procedure.getProcId());
+    if (completed && procedure.isFailed()) {
       return new PipeOperationSubmissionResult(
           new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode())
               .setMessage(procedure.getException().getMessage()),
           true);
     }
-    if (procedure.isSuccess()) {
+    if (completed && procedure.isSuccess()) {
       return new PipeOperationSubmissionResult(
           procedure.getResult() == null
               ? StatusUtils.OK
@@ -2054,13 +2054,13 @@ public class ProcedureManager {
                   new String(procedure.getResult(), StandardCharsets.UTF_8)),
           true);
     }
-    if (procedure.isPipeMetaPersisted()) {
+    if (!procedure.isFailed() && procedure.isPipeMetaPersisted()) {
       return new PipeOperationSubmissionResult(
           RpcUtils.getStatus(
               TSStatusCode.SUCCESS_STATUS,
               String.format(
                   ManagerMessages
-                      .MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_FOR_PROGRESS_PROCEDUREID_ARG_CE60F370,
+                      .MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_SHOW_PIPE_PROCEDURES_TREE_MODEL_OR_INFORMATION_SCHEMA_PIPE_PROCEDURES_TABLE_MODEL_FOR_PROGRESS_PROCEDUREID_ARG_2BC116B9,
                   procedure.getOperationName(),
                   procedure.getPipeName(),
                   procedure.getProcId())),
@@ -2073,7 +2073,7 @@ public class ProcedureManager {
             executor.getPipeOperationScheduler().isQueued(procedure.getProcId())
                 ? String.format(
                     ManagerMessages
-                        .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_INFORMATION_SCHEMA_PIPE_PROCEDURES_TO_CHECK_ITS_PROGRESS_22134E66,
+                        .MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_SHOW_PIPE_PROCEDURES_TREE_MODEL_OR_INFORMATION_SCHEMA_PIPE_PROCEDURES_TABLE_MODEL_TO_CHECK_PROGRESS_F1CD852B,
                     procedure.getOperationName(),
                     procedure.getProcId())
                 : procedure.getTimeoutDiagnosticMessage()),
