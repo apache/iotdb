@@ -19,11 +19,13 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
+import org.apache.iotdb.calc.transformation.dag.util.CommonTransformUtils;
 import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.filter.SchemaFilterVisitor;
 import org.apache.iotdb.commons.schema.filter.impl.StringValueFilterVisitor;
 import org.apache.iotdb.commons.schema.filter.impl.singlechild.AttributeFilter;
 import org.apache.iotdb.commons.schema.filter.impl.singlechild.TagFilter;
+import org.apache.iotdb.commons.schema.filter.impl.values.ComparisonFilter;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 
@@ -37,8 +39,11 @@ import java.util.Map;
 public class DeviceInCacheFilterVisitor extends SchemaFilterVisitor<AlignedDeviceEntry> {
 
   private final Map<String, Integer> attributeIndexMap = new HashMap<>();
+  private final Map<String, Binary> binaryLiterals;
 
-  DeviceInCacheFilterVisitor(final List<String> attributeColumns) {
+  DeviceInCacheFilterVisitor(
+      final List<String> attributeColumns, final boolean compareAttributesAsBinary) {
+    binaryLiterals = compareAttributesAsBinary ? new HashMap<>() : null;
     for (int i = 0; i < attributeColumns.size(); i++) {
       attributeIndexMap.put(attributeColumns.get(i), i);
     }
@@ -67,6 +72,24 @@ public class DeviceInCacheFilterVisitor extends SchemaFilterVisitor<AlignedDevic
       final AttributeFilter filter, final AlignedDeviceEntry deviceEntry) {
     final Binary attributeValue =
         deviceEntry.getAttributeColumnValues()[attributeIndexMap.get(filter.getKey())];
+    if (binaryLiterals != null && filter.getChild() instanceof ComparisonFilter comparison) {
+      if (attributeValue == null) {
+        return null;
+      }
+      // Match SQL's byte ordering, which can differ from String.compareTo for supplementary
+      // characters. Encode each bound once for all devices in this query.
+      final Binary bound =
+          binaryLiterals.computeIfAbsent(
+              comparison.getValue(), value -> new Binary(value, TSFileConfig.STRING_CHARSET));
+      final int result = CommonTransformUtils.compare(attributeValue, bound);
+      return switch (comparison.getOperator()) {
+        case LESS_THAN -> result < 0;
+        case LESS_THAN_OR_EQUAL -> result <= 0;
+        case GREATER_THAN -> result > 0;
+        case GREATER_THAN_OR_EQUAL -> result >= 0;
+        case NOT_EQUAL -> result != 0;
+      };
+    }
     return filter
         .getChild()
         .accept(

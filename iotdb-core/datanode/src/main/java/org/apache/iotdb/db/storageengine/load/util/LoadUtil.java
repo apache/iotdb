@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.commons.utils.RetryUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.exception.load.LoadFileException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.protocol.session.IClientSession;
@@ -223,9 +224,7 @@ public class LoadUtil {
     }
 
     final File targetFilePath;
-    final double minimumFreeRatio =
-        CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold()
-            + PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN;
+    final double minimumFreeRatio = getActiveLoadMinimumFreeRatio();
     try {
       final File file = new File(files.get(0));
       targetFilePath =
@@ -271,6 +270,27 @@ public class LoadUtil {
         isDeleteAfterLoad,
         attributes.get(ActiveLoadPathHelper.PIPE_CONVERSION_TASK_ID_KEY));
     return true;
+  }
+
+  /**
+   * Selects an active loading directory with the current load disk selector and the free-space
+   * margin of {@link #loadFilesToActiveDir}, without a source file. Callers that prepare a file for
+   * a hand-over use it to place that file next to an active loading directory, so they follow hot
+   * reloads of {@code load_active_listening_dirs} and the configured disk strategy instead of a
+   * directory captured at startup.
+   *
+   * @return the selected directory, or null when no active loading directory is set
+   * @throws DiskSpaceInsufficientException when no active loading directory has enough free space
+   */
+  public static File selectActiveLoadDirectory()
+      throws DiskSpaceInsufficientException, LoadFileException {
+    return loadDiskSelector.selectTargetDirectory(
+        null, null, false, 0, getActiveLoadMinimumFreeRatio());
+  }
+
+  private static double getActiveLoadMinimumFreeRatio() {
+    return CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold()
+        + PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN;
   }
 
   static void transferFilesToActiveDir(

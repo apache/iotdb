@@ -678,27 +678,37 @@ public class MultiTsFileDeviceIterator implements AutoCloseable {
         modificationCache.computeIfAbsent(
             tsFileResource, CompactionUtils::buildModEntryPatternTreeMap);
 
-    // construct the input params List<List<Modification>> for QueryUtils.modifyAlignedChunkMetaData
-    AbstractAlignedChunkMetadata alignedChunkMetadata = alignedChunkMetadataList.get(0);
-    List<IChunkMetadata> valueChunkMetadataList = alignedChunkMetadata.getValueChunkMetadataList();
-
     // match time column modifications
     List<ModEntry> modificationForTimeColumn =
         CompactionUtils.getMatchedModifications(
             modifications, device, AlignedPath.VECTOR_PLACEHOLDER, ttlDeletion, isTableModel);
 
     // match value column modifications
-    List<List<ModEntry>> modificationForValueColumns = new ArrayList<>();
-    for (IChunkMetadata valueChunkMetadata : valueChunkMetadataList) {
-      if (valueChunkMetadata == null) {
-        modificationForValueColumns.add(Collections.emptyList());
-        continue;
+    int valueColumnCount = alignedChunkMetadataList.get(0).getValueChunkMetadataList().size();
+    List<List<ModEntry>> modificationForValueColumns =
+        new ArrayList<>(Collections.nCopies(valueColumnCount, null));
+    for (AbstractAlignedChunkMetadata alignedChunkMetadata : alignedChunkMetadataList) {
+      List<IChunkMetadata> valueChunkMetadataList =
+          alignedChunkMetadata.getValueChunkMetadataList();
+      for (int i = 0; i < valueChunkMetadataList.size(); i++) {
+        if (modificationForValueColumns.get(i) != null) {
+          continue;
+        }
+        IChunkMetadata valueChunkMetadata = valueChunkMetadataList.get(i);
+        if (valueChunkMetadata == null) {
+          continue;
+        }
+        List<ModEntry> modificationList =
+            CompactionUtils.getMatchedModifications(
+                modifications, device, valueChunkMetadata.getMeasurementUid(), null, isTableModel);
+        modificationForValueColumns.set(
+            i, modificationList.isEmpty() ? Collections.emptyList() : modificationList);
       }
-      List<ModEntry> modificationList =
-          CompactionUtils.getMatchedModifications(
-              modifications, device, valueChunkMetadata.getMeasurementUid(), null, isTableModel);
-      modificationForValueColumns.add(
-          modificationList.isEmpty() ? Collections.emptyList() : modificationList);
+    }
+    for (int i = 0; i < modificationForValueColumns.size(); i++) {
+      if (modificationForValueColumns.get(i) == null) {
+        modificationForValueColumns.set(i, Collections.emptyList());
+      }
     }
 
     ModificationUtils.modifyAlignedChunkMetaData(

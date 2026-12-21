@@ -225,7 +225,7 @@ com.fasterxml.jackson.datatype:jackson-datatype-jsr310:2.21.10
 com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-base:2.21.10
 com.fasterxml.jackson.jakarta.rs:jackson-jakarta-rs-json-provider:2.21.10
 com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.21.10
-com.github.moquette-io.moquette:moquette-broker:0.18.0
+com.github.moquette-io.moquette:moquette-broker:v0.18.1
 commons-cli:commons-cli:1.5.0
 io.airlift:units:1.7
 io.micrometer:micrometer-commons:1.17.3
@@ -294,7 +294,7 @@ com.github.luben:zstd-jni:1.6.0-2
 
 MIT License
 ------------
-io.github.classgraph:classgraph:4.8.184
+io.github.classgraph:classgraph:4.8.201
 org.slf4j:slf4j-api:2.0.20
 
 

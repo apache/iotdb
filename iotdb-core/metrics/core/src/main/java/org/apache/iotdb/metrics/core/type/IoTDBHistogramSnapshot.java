@@ -61,6 +61,13 @@ public class IoTDBHistogramSnapshot implements HistogramSnapshot {
   }
 
   @Override
+  public boolean hasSamples() {
+    io.micrometer.core.instrument.distribution.CountAtBucket[] histogramCounts =
+        histogramSnapshot.histogramCounts();
+    return histogramCounts.length > 0 && histogramCounts[histogramCounts.length - 1].count() > 0;
+  }
+
+  @Override
   public double getMax() {
     return this.histogramSnapshot.max();
   }

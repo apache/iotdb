@@ -19,15 +19,22 @@
 
 package org.apache.iotdb.db.protocol.session;
 
+import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
+import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.protocol.thrift.impl.ClientRPCServiceImpl;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.TSCloseOperationReq;
 import org.apache.iotdb.service.rpc.thrift.TSFetchResultsReq;
 import org.apache.iotdb.service.rpc.thrift.TSFetchResultsResp;
+import org.apache.iotdb.service.rpc.thrift.TSInsertTabletReq;
 
+import org.apache.tsfile.enums.ColumnCategory;
+import org.apache.tsfile.enums.TSDataType;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -35,7 +42,10 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
+import java.net.InetAddress;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Optional;
 
@@ -102,6 +112,56 @@ public class QueryOwnershipTest {
       Assert.assertTrue(queryExecutionMap.containsKey(QUERY_ID));
     } finally {
       queryExecutionMap.remove(QUERY_ID);
+    }
+  }
+
+  // Invalid buffers prove a denied table-model tablet is rejected before its payload is decoded.
+  @Test
+  public void testInsertTabletChecksTablePermissionBeforeDecoding() throws Exception {
+    Socket socket = Mockito.mock(Socket.class);
+    Mockito.when(socket.getInetAddress()).thenReturn(InetAddress.getLoopbackAddress());
+    ClientSession session = new ClientSession(socket);
+    session.setUsername("user");
+    session.setLogin(true);
+    session.setDatabaseName("db1");
+
+    AccessControl previousAccessControl = AuthorityChecker.getAccessControl();
+    AccessControl accessControl = Mockito.mock(AccessControl.class);
+    Mockito.doThrow(new AccessDeniedException("denied"))
+        .when(accessControl)
+        .checkCanInsertIntoTable(
+            Mockito.eq("user"),
+            Mockito.eq(new QualifiedObjectName("db1", "table1")),
+            Mockito.any());
+    AuthorityChecker.setAccessControl(accessControl);
+    try {
+      withCurrentSession(
+          session,
+          () -> {
+            TSInsertTabletReq request =
+                new TSInsertTabletReq(
+                    session.getId(),
+                    "table1",
+                    Collections.singletonList("s1"),
+                    ByteBuffer.allocate(0),
+                    ByteBuffer.allocate(0),
+                    Collections.singletonList((int) TSDataType.INT64.serialize()),
+                    1);
+            request.setWriteToTable(true);
+            request.setColumnCategories(
+                Collections.singletonList((byte) ColumnCategory.FIELD.ordinal()));
+
+            Assert.assertEquals(
+                TSStatusCode.NO_PERMISSION.getStatusCode(),
+                new ClientRPCServiceImpl().insertTablet(request).getCode());
+          });
+      Mockito.verify(accessControl)
+          .checkCanInsertIntoTable(
+              Mockito.eq("user"),
+              Mockito.eq(new QualifiedObjectName("db1", "table1")),
+              Mockito.any());
+    } finally {
+      AuthorityChecker.setAccessControl(previousAccessControl);
     }
   }
 

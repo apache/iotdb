@@ -31,6 +31,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.inner.InnerCompac
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResourceStatus;
 import org.apache.iotdb.db.utils.constant.TestConstant;
 
 import org.apache.tsfile.external.commons.io.FileUtils;
@@ -110,6 +111,53 @@ public class CompactionTaskManagerTest extends InnerCompactionTest {
     Assert.assertEquals(0, manager.getTotalTaskCount());
     for (TsFileResource resource : seqResources) {
       Assert.assertFalse(resource.isCompactionCandidate());
+    }
+  }
+
+  @Test
+  public void testStaleConfigTaskDoesNotChangeSourceFileStatus() throws Exception {
+    TsFileManager tsFileManager =
+        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+    tsFileManager.addAll(seqResources, true);
+    CompactionTaskManager manager = CompactionTaskManager.getInstance();
+    InnerSpaceCompactionTask task =
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
+    task.setCompactionConfigVersion(manager.getCurrentCompactionConfigVersion());
+    manager.incrCompactionConfigVersion();
+
+    Assert.assertFalse(manager.addTaskToWaitingQueue(task));
+    Assert.assertEquals(0, manager.getTotalTaskCount());
+    for (TsFileResource resource : seqResources) {
+      Assert.assertEquals(TsFileResourceStatus.NORMAL, resource.getStatus());
+    }
+  }
+
+  @Test
+  public void testInterruptedEnqueueRollsBackSourceFileStatus() throws Exception {
+    TsFileManager tsFileManager =
+        new TsFileManager("root.compactionTest", "0", tempSGDir.getAbsolutePath());
+    tsFileManager.addAll(seqResources, true);
+    CompactionTaskManager manager = CompactionTaskManager.getInstance();
+    InnerSpaceCompactionTask task =
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
+    task.setCompactionConfigVersion(manager.getCurrentCompactionConfigVersion());
+
+    Thread.currentThread().interrupt();
+    boolean interrupted = false;
+    try {
+      manager.addTaskToWaitingQueue(task);
+    } catch (InterruptedException e) {
+      interrupted = true;
+    } finally {
+      Thread.interrupted();
+    }
+
+    Assert.assertTrue(interrupted);
+    Assert.assertEquals(0, manager.getTotalTaskCount());
+    for (TsFileResource resource : seqResources) {
+      Assert.assertEquals(TsFileResourceStatus.NORMAL, resource.getStatus());
     }
   }
 

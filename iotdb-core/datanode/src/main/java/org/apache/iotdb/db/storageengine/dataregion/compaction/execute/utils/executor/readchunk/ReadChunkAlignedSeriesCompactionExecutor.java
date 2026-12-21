@@ -441,12 +441,12 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
             pageListOfValueColumn.isEmpty() ? getEmptyPage() : pageListOfValueColumn.get(i));
       }
 
-      // used for tree model
-      if (ignoreAllNullRows && isAllValuePageEmpty(timePage, valuePages)) {
+      // A fully deleted time page has no live timestamps regardless of value pages.
+      if (timePage.isEmpty()) {
         continue;
       }
-      // used for table model deletion
-      if (!ignoreAllNullRows && timePage.isEmpty()) {
+      // used for tree model
+      if (ignoreAllNullRows && isAllValuePageEmpty(timePage, valuePages)) {
         continue;
       }
 
