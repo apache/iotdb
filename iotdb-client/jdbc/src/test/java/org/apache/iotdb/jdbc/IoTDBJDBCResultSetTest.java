@@ -582,6 +582,58 @@ public class IoTDBJDBCResultSetTest {
     Assert.assertTrue(resultSet.isClosed());
   }
 
+  @Test
+  public void testMaxRowsLimitsRowsWithinOneTsBlock() throws Exception {
+    mockVehicleQueryResponse();
+    statement.setMaxRows(1);
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+    try (ResultSet resultSet = statement.getResultSet()) {
+      statement.setMaxRows(0);
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(2L, resultSet.getLong(1));
+      Assert.assertFalse(resultSet.next());
+    }
+  }
+
+  @Test
+  public void testMaxRowsStopsBeforeFetchingAnotherPage() throws Exception {
+    mockTextQueryResponse();
+    execResp.moreData = true;
+    when(execResp.isSetQueryResult()).thenReturn(true);
+    when(execResp.getQueryResult()).thenReturn(execResp.queryResult);
+    when(client.executeQueryStatementV2(any(TSExecuteStatementReq.class))).thenReturn(execResp);
+    statement.setMaxRows(1);
+
+    try (ResultSet resultSet = statement.executeQuery("select s3 from root.vehicle.d0")) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertFalse(resultSet.next());
+      Assert.assertFalse(resultSet.next());
+      Assert.assertFalse(resultSet.isClosed());
+      verify(client, times(0)).fetchResultsV2(any(TSFetchResultsReq.class));
+      verify(client).closeOperation(any(TSCloseOperationReq.class));
+    }
+    verify(client).closeOperation(any(TSCloseOperationReq.class));
+  }
+
+  @Test
+  public void testMaxRowsCountsRowsAcrossPages() throws Exception {
+    mockTextQueryResponse();
+    execResp.moreData = true;
+    fetchResultsResp.hasResultSet = true;
+    fetchResultsResp.moreData = true;
+    when(fetchResultsResp.getQueryResult()).thenAnswer(invocation -> fakedTextFetchTsBlockResult());
+    statement.setFetchSize(1);
+    statement.setMaxRows(2);
+
+    Assert.assertTrue(statement.execute("select s3 from root.vehicle.d0"));
+    try (ResultSet resultSet = statement.getResultSet()) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertTrue(resultSet.next());
+      Assert.assertFalse(resultSet.next());
+      verify(client).fetchResultsV2(any(TSFetchResultsReq.class));
+    }
+  }
+
   @SuppressWarnings("resource")
   @Test
   public void testInvalidBigDecimalConversionThrowsSQLException() throws Exception {

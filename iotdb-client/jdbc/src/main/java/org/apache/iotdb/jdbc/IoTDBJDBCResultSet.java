@@ -86,6 +86,8 @@ public class IoTDBJDBCResultSet implements ResultSet {
   private Charset charset = TSFileConfig.STRING_CHARSET;
   private String timeFormat = RpcUtils.DEFAULT_TIME_FORMAT;
   private final long queryId;
+  private final int maxRows;
+  private int rowsReturned;
   private boolean explicitlyClosed = false;
 
   @SuppressWarnings("squid:S107") // ignore Methods should not have too many parameters
@@ -112,6 +114,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
       int totalLength)
       throws SQLException {
     this.queryId = queryId;
+    this.maxRows = statement.getMaxRowsInternal();
     this.ioTDBRpcDataSet =
         new IoTDBRpcDataSet(
             sql,
@@ -232,6 +235,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
             offset,
             totalLength);
     this.statement = (IoTDBStatement) statement;
+    this.maxRows = this.statement.getMaxRowsInternal();
     this.columnTypeList = columnTypeList;
     if (tracingInfo != null) {
       ioTDBRpcTracingInfo = new IoTDBTracingInfo();
@@ -325,14 +329,20 @@ public class IoTDBJDBCResultSet implements ResultSet {
       return;
     }
     try {
+      closeQueryOperation();
+    } finally {
+      explicitlyClosed = true;
+    }
+  }
+
+  private void closeQueryOperation() throws SQLException {
+    try {
       ioTDBRpcDataSet.close();
       statement.clearQueryId(queryId);
     } catch (StatementExecutionException e) {
       throw new SQLException(JdbcMessages.CLOSE_SERVER_SIDE_ERROR, e);
     } catch (TException e) {
       throw new SQLException(JdbcMessages.CLOSE_CONNECTING_ERROR, e);
-    } finally {
-      explicitlyClosed = true;
     }
   }
 
@@ -1077,8 +1087,17 @@ public class IoTDBJDBCResultSet implements ResultSet {
   @Override
   public boolean next() throws SQLException {
     checkOpen();
+    // A fetch can return a whole TsBlock, even when it exceeds the requested fetch size.
+    if (maxRows > 0 && rowsReturned >= maxRows) {
+      closeQueryOperation();
+      return false;
+    }
     try {
-      return ioTDBRpcDataSet.next();
+      boolean hasRow = ioTDBRpcDataSet.next();
+      if (hasRow && maxRows > 0) {
+        rowsReturned++;
+      }
+      return hasRow;
     } catch (StatementExecutionException | IoTDBConnectionException e) {
       throw new SQLException(e.getMessage());
     }
