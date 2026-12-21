@@ -22,6 +22,7 @@ package org.apache.iotdb.jdbc;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.IClientRPCService.Iface;
+import org.apache.iotdb.service.rpc.thrift.ServerProperties;
 import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementReq;
 import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementResp;
 
@@ -35,9 +36,12 @@ import java.io.ByteArrayInputStream;
 import java.sql.ParameterMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.sql.Types;
 import java.time.ZoneId;
+import java.util.Calendar;
+import java.util.TimeZone;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -395,6 +399,34 @@ public class IoTDBPreparedStatementTest {
     assertEquals(
         "SELECT status, temperature FROM root.ln.wf01.wt01 WHERE time > 2017-11-01T00:13:00",
         argument.getValue().getStatement());
+  }
+
+  @SuppressWarnings("resource")
+  @Test
+  public void oneTimeArgumentWithCalendarIgnoresServerTimePrecision() throws Exception {
+    for (String precision : new String[] {"ms", "us", "ns"}) {
+      Iface precisionClient = mock(Iface.class);
+      when(precisionClient.executeStatementV2(any(TSExecuteStatementReq.class)))
+          .thenReturn(execStatementResp);
+      ServerProperties properties = new ServerProperties();
+      properties.setTimestampPrecision(precision);
+      when(precisionClient.getProperties()).thenReturn(properties);
+      String sql = "SELECT status, temperature FROM root.ln.wf01.wt01 WHERE time > ?";
+      IoTDBPreparedStatement ps =
+          new IoTDBPreparedStatement(connection, precisionClient, sessionId, sql, zoneId);
+      ps.setTime(
+          1,
+          new Time(Timestamp.valueOf("2017-11-01 00:13:00").getTime()),
+          Calendar.getInstance(TimeZone.getTimeZone(zoneId)));
+      ps.execute();
+      ArgumentCaptor<TSExecuteStatementReq> argument =
+          ArgumentCaptor.forClass(TSExecuteStatementReq.class);
+      verify(precisionClient).executeStatementV2(argument.capture());
+      assertEquals(
+          precision,
+          "SELECT status, temperature FROM root.ln.wf01.wt01 WHERE time > 2017-11-01T00:13:00",
+          argument.getValue().getStatement());
+    }
   }
 
   @SuppressWarnings("resource")
