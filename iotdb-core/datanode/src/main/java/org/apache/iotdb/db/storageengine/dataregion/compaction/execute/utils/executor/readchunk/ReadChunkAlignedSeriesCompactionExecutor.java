@@ -653,7 +653,7 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
       boolean keepRow = policy == RowSelectionPolicy.PRESERVE_ROWS;
       for (int i = 0; i < readers.length; i++) {
         ValuePageReader reader = readers[i];
-        values[i] = reader == null ? null : reader.nextValue(timestamp, rowIndex);
+        values[i] = reader == null ? null : nextValueOrNull(reader, timestamp, rowIndex);
         keepRow |= values[i] != null;
       }
       if (keepRow && !timePageReader.isDeleted(timestamp)) {
@@ -679,11 +679,7 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
       ColumnBuilder columnBuilder =
           Type.fromTsDataType(schemaList.get(valueIndex).getType())
               .createColumnBuilder(keptPointCount);
-      if (keep == null) {
-        reader.writeColumnBuilderWithNextBatch(0, timestamps.length, columnBuilder);
-      } else {
-        reader.writeColumnBuilderWithNextBatch(timestamps.length, columnBuilder, keep);
-      }
+      writeColumnBuilderWithNextBatch(reader, timestamps.length, keep, columnBuilder);
       valueColumns[valueIndex] = columnBuilder.build();
     }
 
@@ -704,6 +700,32 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
       }
     }
     chunkWriter.writeBatches(timestamps, valueColumns, keptPointCount);
+  }
+
+  static TsPrimitiveType nextValueOrNull(ValuePageReader reader, long timestamp, int rowIndex)
+      throws IOException {
+    // ValuePageReader indexes its bitmap directly, so trailing time rows must bypass that lookup.
+    return rowIndex < reader.getSize() ? reader.nextValue(timestamp, rowIndex) : null;
+  }
+
+  static void writeColumnBuilderWithNextBatch(
+      ValuePageReader reader, int timeRowCount, boolean[] keep, ColumnBuilder columnBuilder)
+      throws IOException {
+    // ValuePageReader's column decoder also indexes the bitmap directly up to readEndIndex.
+    int readEndIndex = Math.min(timeRowCount, reader.getSize());
+    if (keep == null) {
+      reader.writeColumnBuilderWithNextBatch(0, readEndIndex, columnBuilder);
+      columnBuilder.appendNull(timeRowCount - readEndIndex);
+      return;
+    }
+
+    // Missing trailing rows are null, but only retained rows belong in the output column.
+    reader.writeColumnBuilderWithNextBatch(readEndIndex, columnBuilder, keep);
+    for (int rowIndex = readEndIndex; rowIndex < timeRowCount; rowIndex++) {
+      if (keep[rowIndex]) {
+        columnBuilder.appendNull();
+      }
+    }
   }
 
   protected void checkAndUpdatePreviousTimestamp(long currentWritingTimestamp) {

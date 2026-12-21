@@ -61,7 +61,9 @@ public final class AlignedPageRowSelection {
 
     // Value deletions are handled during row decoding, so a set bit always denotes a live value.
     void addValuePage(ByteBuffer bitmap) {
-      for (int byteIndex = 0; byteIndex < liveValueBitmap.length; byteIndex++) {
+      // A shorter value page has no bitmap bits for its trailing time rows, which remain null.
+      int bitmapByteCount = Math.min(liveValueBitmap.length, bitmap.remaining());
+      for (int byteIndex = 0; byteIndex < bitmapByteCount; byteIndex++) {
         liveValueBitmap[byteIndex] |= bitmap.get(byteIndex);
       }
     }
