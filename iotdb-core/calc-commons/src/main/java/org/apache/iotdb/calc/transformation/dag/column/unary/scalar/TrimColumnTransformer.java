@@ -87,14 +87,15 @@ public class TrimColumnTransformer extends UnaryColumnTransformer {
    * Returns the byte length of the trim character that {@code source[from, to)} starts with (or
    * ends with, if {@code trailing}), or 0 if there is none. Trim characters are compared as whole
    * UTF-8 sequences, so a multi-byte trim character never matches part of another character.
+   * Malformed bytes in the trim set are skipped and never match.
    */
   static int matchedLength(byte[] source, int from, int to, byte[] character, boolean trailing) {
     int i = 0;
     while (i < character.length) {
-      int length = utf8Length(character[i]);
-      if (i + length > character.length) {
-        // incomplete sequence at the end of the trim set
-        return 0;
+      int length = utf8Length(character, i);
+      if (length == 0) {
+        i++;
+        continue;
       }
       int offset = trailing ? to - length : from;
       if (length <= to - from
@@ -106,17 +107,33 @@ public class TrimColumnTransformer extends UnaryColumnTransformer {
     return 0;
   }
 
-  private static int utf8Length(byte leadingByte) {
-    if ((leadingByte & 0xE0) == 0xC0) {
-      return 2;
+  /**
+   * Returns the length of the UTF-8 sequence starting at {@code bytes[i]}, or 0 if it is not a
+   * leading byte (C2-F4) followed by enough continuation bytes. Only the structure is checked,
+   * which is enough to keep matches on character boundaries.
+   */
+  private static int utf8Length(byte[] bytes, int i) {
+    int b = bytes[i] & 0xFF;
+    int length;
+    if (b < 0x80) {
+      return 1;
+    } else if (b >= 0xC2 && b <= 0xDF) {
+      length = 2;
+    } else if (b >= 0xE0 && b <= 0xEF) {
+      length = 3;
+    } else if (b >= 0xF0 && b <= 0xF4) {
+      length = 4;
+    } else {
+      return 0;
     }
-    if ((leadingByte & 0xF0) == 0xE0) {
-      return 3;
+    if (i + length > bytes.length) {
+      return 0;
     }
-    if ((leadingByte & 0xF8) == 0xF0) {
-      return 4;
+    for (int j = i + 1; j < i + length; j++) {
+      if ((bytes[j] & 0xC0) != 0x80) {
+        return 0;
+      }
     }
-    // ASCII, or an invalid leading byte that is matched on its own
-    return 1;
+    return length;
   }
 }

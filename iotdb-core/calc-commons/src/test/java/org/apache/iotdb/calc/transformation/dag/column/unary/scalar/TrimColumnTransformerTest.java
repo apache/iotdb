@@ -101,5 +101,25 @@ public class TrimColumnTransformerTest {
     byte[] source = bytes("第一");
     byte[] incomplete = {(byte) 0xE3, (byte) 0x80};
     assertArrayEquals(source, TrimColumnTransformer.trim(source, incomplete));
+    // A valid trim character never matches part of a malformed source value.
+    byte[] malformedSource = {(byte) 0xC3, 0x41};
+    assertArrayEquals(malformedSource, TrimColumnTransformer.trim(malformedSource, bytes("é")));
+  }
+
+  @Test
+  public void malformedTrimSetBytesNeverMatch() {
+    byte[] source = bytes("第一");
+    // A stray continuation byte must not cut the trailing 0x80 of '一'.
+    byte[] continuation = {(byte) 0x80};
+    assertArrayEquals(source, TrimColumnTransformer.trim(source, continuation));
+    assertArrayEquals(source, RTrimColumnTransformer.rtrim(source, continuation));
+    // Invalid leads (C0, C1, F5-FF) and leads without continuation bytes are skipped on their own,
+    // so the ASCII bytes after them still count as trim characters.
+    byte[] trimSet = {(byte) 0xC0, 'A', (byte) 0xF5, 'B', (byte) 0xE3, 'C', (byte) 0xFF};
+    assertArrayEquals(bytes("x"), TrimColumnTransformer.trim(bytes("ABCxCBA"), trimSet));
+    assertArrayEquals(
+        bytes("x"),
+        TrimColumnTransformer.trim(
+            bytes("　x　"), new byte[] {(byte) 0x80, (byte) 0xE3, (byte) 0x80, (byte) 0x80}));
   }
 }
