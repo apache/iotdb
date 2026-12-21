@@ -913,53 +913,54 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
   public boolean persistAllProgressIndex(final long timeoutInMs) {
     final long normalizedTimeoutInMs = Math.max(1L, timeoutInMs);
-    final int pipeCount = getPipeCount();
-    final long collectStartTime = System.currentTimeMillis();
-    final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
-    try {
-      collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
-    } catch (final Exception e) {
-      LOGGER.warn(
-          DataNodePipeMessages
-              .LOG_EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_F9B6163D,
-          e);
-      return false;
-    }
-    final int pipeMetaCount = resp.getPipeMetaList().size();
-    final int pipeMetaSizeInBytes =
-        resp.getPipeMetaList().stream()
-            .filter(Objects::nonNull)
-            .mapToInt(ByteBuffer::remaining)
-            .sum();
-    LOGGER.info(
-        DataNodePipeMessages
-            .LOG_COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST_LOCAL_PIPE_COUNT_ARG_COLLECTED_PIPE_META_COUNT_ARG_TOTAL_SERIALIZED_SIZE_ARG_BYTES_COST_ARG_MS_F997BA62,
-        pipeCount,
-        pipeMetaCount,
-        pipeMetaSizeInBytes,
-        System.currentTimeMillis() - collectStartTime);
-
-    if (resp.getPipeMetaList().isEmpty()) {
-      if (pipeCount != 0) {
-        LOGGER.info(
-            DataNodePipeMessages
-                .LOG_COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN_WHILE_LOCAL_PIPE_COUNT_IS_ARG_C9FE57B4,
-            pipeCount);
-        return false;
-      }
-      return true;
-    }
-
-    LOGGER.info(
-        DataNodePipeMessages
-            .LOG_START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_PIPE_COUNT_ARG_TIMEOUT_ARG_MS_A3FBC611,
-        pipeCount,
-        normalizedTimeoutInMs);
     final FutureTask<Boolean> persistTask =
         new FutureTask<>(
-            () ->
-                persistAllProgressIndexInternal(
-                    resp, pipeCount, pipeMetaCount, pipeMetaSizeInBytes));
+            () -> {
+              final int pipeCount = getPipeCount();
+              final long collectStartTime = System.currentTimeMillis();
+              final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
+              try {
+                collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
+              } catch (final Exception e) {
+                LOGGER.warn(
+                    DataNodePipeMessages
+                        .LOG_EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_F9B6163D,
+                    e);
+                return false;
+              }
+              final int pipeMetaCount = resp.getPipeMetaList().size();
+              final int pipeMetaSizeInBytes =
+                  resp.getPipeMetaList().stream()
+                      .filter(Objects::nonNull)
+                      .mapToInt(ByteBuffer::remaining)
+                      .sum();
+              LOGGER.info(
+                  DataNodePipeMessages
+                      .LOG_COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST_LOCAL_PIPE_COUNT_ARG_COLLECTED_PIPE_META_COUNT_ARG_TOTAL_SERIALIZED_SIZE_ARG_BYTES_COST_ARG_MS_F997BA62,
+                  pipeCount,
+                  pipeMetaCount,
+                  pipeMetaSizeInBytes,
+                  System.currentTimeMillis() - collectStartTime);
+
+              if (resp.getPipeMetaList().isEmpty()) {
+                if (pipeCount != 0) {
+                  LOGGER.info(
+                      DataNodePipeMessages
+                          .LOG_COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN_WHILE_LOCAL_PIPE_COUNT_IS_ARG_C9FE57B4,
+                      pipeCount);
+                  return false;
+                }
+                return true;
+              }
+
+              LOGGER.info(
+                  DataNodePipeMessages
+                      .LOG_START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_PIPE_COUNT_ARG_TIMEOUT_ARG_MS_A3FBC611,
+                  pipeCount,
+                  normalizedTimeoutInMs);
+              return persistAllProgressIndexInternal(
+                  resp, pipeCount, pipeMetaCount, pipeMetaSizeInBytes);
+            });
     final Thread persistThread =
         new Thread(
             persistTask, ThreadName.PIPE_RUNTIME_META_SYNCER.getName() + "-Shutdown-Persist");
