@@ -30,6 +30,7 @@ import org.apache.iotdb.metrics.utils.MetricType;
 
 import org.apache.ratis.thirdparty.io.netty.buffer.ByteBuf;
 import org.apache.ratis.thirdparty.io.netty.buffer.UnpooledByteBufAllocator;
+import org.apache.ratis.thirdparty.io.netty.channel.epoll.Epoll;
 import org.junit.Test;
 
 import java.io.InputStream;
@@ -117,7 +118,8 @@ public class PrometheusReporterTest {
   public void testSharedWorkersAndStreamingRequests() throws Exception {
     HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
     HttpResponse.BodyHandler<String> body = HttpResponse.BodyHandlers.ofString();
-    try (PrometheusHttpServer second = new PrometheusHttpServer(h -> true, () -> "second")) {
+    try (PrometheusHttpServer second =
+        new PrometheusHttpServer(h -> true, () -> Thread.currentThread().getName())) {
       HttpRequest.Builder request;
       try (PrometheusHttpServer first = new PrometheusHttpServer(h -> true, () -> "first")) {
         first.bind(0, null);
@@ -132,9 +134,16 @@ public class PrometheusReporterTest {
                     .build(),
                 body);
         assertEquals(200, response.statusCode());
-        assertEquals("second", response.body());
+        boolean useEpoll =
+            Boolean.parseBoolean(System.getProperty("reactor.netty.native", "true"))
+                && Epoll.isAvailable();
+        assertTrue(
+            response.body(),
+            response
+                .body()
+                .startsWith(useEpoll ? "prometheus-http-epoll-" : "prometheus-http-nio-"));
       }
-      assertEquals("second", client.send(request.GET().build(), body).body());
+      assertEquals(200, client.send(request.GET().build(), body).statusCode());
       assertEquals(
           431,
           client

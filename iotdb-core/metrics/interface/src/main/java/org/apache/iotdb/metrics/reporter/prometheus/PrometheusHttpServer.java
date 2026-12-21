@@ -88,10 +88,14 @@ final class PrometheusHttpServer implements AutoCloseable {
           Integer.getInteger(
               "reactor.netty.ioWorkerCount",
               Math.max(Runtime.getRuntime().availableProcessors(), 4));
-      DefaultThreadFactory factory = new DefaultThreadFactory("prometheus-http", true);
-      sharedLoops =
+      boolean useEpoll =
           Boolean.parseBoolean(System.getProperty("reactor.netty.native", "true"))
-                  && Epoll.isAvailable()
+              && Epoll.isAvailable();
+      DefaultThreadFactory factory =
+          new DefaultThreadFactory(
+              useEpoll ? "prometheus-http-epoll" : "prometheus-http-nio", true);
+      sharedLoops =
+          useEpoll
               ? new EpollEventLoopGroup(workers, factory)
               : new NioEventLoopGroup(workers, factory);
     }
