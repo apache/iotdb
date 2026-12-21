@@ -42,7 +42,7 @@ final class TypeServices {
             case FLOAT -> value -> String.valueOf(BytesUtils.bytesToFloat(value));
             case DOUBLE -> value -> String.valueOf(BytesUtils.bytesToDouble(value));
             case TEXT, STRING -> value -> new String(value, StandardCharsets.UTF_8);
-            case OBJECT -> BytesUtils::parseObjectByteArrayToString;
+            case OBJECT, VARIANT -> BytesUtils::parseObjectByteArrayToString;
             case BLOB -> BytesUtils::parseBlobByteArrayToString;
             case DATE -> value -> DateUtils.formatDate(BytesUtils.bytesToInt(value));
             case ROW, UNKNOWN, VECTOR -> ignored -> null;
@@ -57,7 +57,7 @@ final class TypeServices {
             case FLOAT -> BytesUtils::bytesToFloat;
             case DOUBLE -> BytesUtils::bytesToDouble;
             case TEXT, STRING -> value -> new String(value, StandardCharsets.UTF_8);
-            case OBJECT, BLOB -> Binary::new;
+            case OBJECT, BLOB, VARIANT -> Binary::new;
             case TIMESTAMP -> value -> new Timestamp(BytesUtils.bytesToLong(value));
             case DATE -> value -> DateUtils.parseIntToDate(BytesUtils.bytesToInt(value));
             case ROW, UNKNOWN, VECTOR -> ignored -> null;
@@ -77,7 +77,7 @@ final class TypeServices {
                     actualType
                         .getBinary(column, position)
                         .getStringValue(TSFileConfig.STRING_CHARSET);
-            case OBJECT ->
+            case OBJECT, VARIANT ->
                 (actualType, column, position, timeFactor) ->
                     BytesUtils.parseObjectByteArrayToString(
                         actualType.getBinary(column, position).getValues());
@@ -118,7 +118,7 @@ final class TypeServices {
                     actualType
                         .getBinary(column, position)
                         .getStringValue(TSFileConfig.STRING_CHARSET);
-            case OBJECT ->
+            case OBJECT, VARIANT ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) ->
                     BytesUtils.parseObjectByteArrayToString(
                         actualType.getBinary(column, position).getValues());

@@ -312,7 +312,7 @@ public final class CoordinatorPivotInputPreparer implements PivotInputPreparer {
             case TEXT, STRING ->
                 (column, row) ->
                     stringValue(column.getBinary(row).getStringValue(TSFileConfig.STRING_CHARSET));
-            case BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
+            case BLOB, OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
                 (column, row) -> {
                   throw new SemanticException(
                       DataNodeQueryMessages

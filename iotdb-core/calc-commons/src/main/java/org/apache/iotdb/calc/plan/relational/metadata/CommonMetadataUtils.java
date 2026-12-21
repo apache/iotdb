@@ -28,6 +28,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.read.common.type.StringType;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 
 import java.util.List;
 
@@ -124,6 +125,10 @@ public class CommonMetadataUtils {
     return UNKNOWN.equals(type);
   }
 
+  public static boolean isVariantType(Type type) {
+    return type != null && type.getTypeEnum() == TypeEnum.VARIANT;
+  }
+
   public static boolean isIntegerNumber(Type type) {
     return INT32.equals(type) || INT64.equals(type);
   }
@@ -135,6 +140,9 @@ public class CommonMetadataUtils {
     Type left = argumentTypes.get(0);
     Type right = argumentTypes.get(1);
     if (left.equals(right)) {
+      return true;
+    }
+    if (isVariantType(left) || isVariantType(right)) {
       return true;
     }
 

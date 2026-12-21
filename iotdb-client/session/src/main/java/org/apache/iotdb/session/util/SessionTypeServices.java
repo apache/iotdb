@@ -52,7 +52,8 @@ final class SessionTypeServices {
             case INT64, TIMESTAMP -> value -> Long.BYTES;
             case FLOAT -> value -> Float.BYTES;
             case DOUBLE -> value -> Double.BYTES;
-            case TEXT, STRING, OBJECT -> value -> Integer.BYTES + getTextBytes(value).length;
+            case TEXT, STRING, OBJECT, VARIANT ->
+                value -> Integer.BYTES + getTextBytes(value).length;
             case BLOB -> value -> Integer.BYTES + ((Binary) value).getValues().length;
             case ROW, UNKNOWN, VECTOR ->
                 value -> {
@@ -86,7 +87,7 @@ final class SessionTypeServices {
                   buffer.put(bytes);
                 };
             // OBJECT was accepted by length calculation historically, but not by value writing.
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
                 (value, buffer) -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };
@@ -101,7 +102,7 @@ final class SessionTypeServices {
                     (values, columnIndex, rowSize) -> rowSize * Integer.BYTES;
                 case INT64, DOUBLE, TIMESTAMP ->
                     (values, columnIndex, rowSize) -> rowSize * Long.BYTES;
-                case TEXT, BLOB, STRING, OBJECT ->
+                case TEXT, BLOB, STRING, OBJECT, VARIANT ->
                     (values, columnIndex, rowSize) -> {
                       int occupation = rowSize * Integer.BYTES;
                       Binary[] binaries = (Binary[]) values[columnIndex];
@@ -162,7 +163,7 @@ final class SessionTypeServices {
                         BytesUtils.boolToByte(!tablet.isNull(index, columnIndex) && values[index]));
                   }
                 };
-            case TEXT, STRING, BLOB, OBJECT ->
+            case TEXT, STRING, BLOB, OBJECT, VARIANT ->
                 (tablet, columnIndex, valueBuffer) -> {
                   Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
                   for (int index = 0; index < tablet.getRowSize(); index++) {
@@ -271,7 +272,7 @@ final class SessionTypeServices {
                     encoder.encode(lastNonNullValue, outputStream);
                   }
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
                 (tablet, columnIndex, encoder, outputStream) -> {
                   throw unsupportedTabletDataType(type.getTypeEnum());
                 };
@@ -363,7 +364,7 @@ final class SessionTypeServices {
                   }
                   outputStream.write(bytes, 0, bytes.length);
                 };
-            case TEXT, STRING, BLOB, OBJECT ->
+            case TEXT, STRING, BLOB, OBJECT, VARIANT ->
                 (tablet, columnIndex, outputStream) -> {
                   Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
                   try {
@@ -393,7 +394,7 @@ final class SessionTypeServices {
             case BOOLEAN -> Byte.BYTES;
             case INT32, FLOAT, DATE -> Integer.BYTES;
             case INT64, DOUBLE, TIMESTAMP -> Long.BYTES;
-            case TEXT, STRING, BLOB, OBJECT -> Integer.BYTES;
+            case TEXT, STRING, BLOB, OBJECT, VARIANT -> Integer.BYTES;
             // the writer refuses these types
             case ROW, UNKNOWN, VECTOR -> 0;
           };
@@ -455,7 +456,7 @@ final class SessionTypeServices {
                   }
                   return sortedValues;
                 };
-            case TEXT, BLOB, STRING, OBJECT ->
+            case TEXT, BLOB, STRING, OBJECT, VARIANT ->
                 (valueList, index) -> {
                   Binary[] values = (Binary[]) valueList;
                   Binary[] sortedValues = new Binary[values.length];

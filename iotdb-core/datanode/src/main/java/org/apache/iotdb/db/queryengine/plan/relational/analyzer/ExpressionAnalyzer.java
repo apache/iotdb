@@ -177,6 +177,7 @@ import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.UnknownType.UNKNOWN;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class ExpressionAnalyzer {
 
@@ -2372,6 +2373,10 @@ public class ExpressionAnalyzer {
     private void coerceType(
         Expression expression, Type actualType, Type expectedType, String message) {
       if (!actualType.equals(expectedType)) {
+        // VARIANT in a boolean context is let through (zero validation); execution rejects it.
+        if (actualType == VARIANT && expectedType == BOOLEAN) {
+          return;
+        }
         //        if (!typeCoercion.canCoerce(actualType, expectedType)) {
         throw new SemanticException(
             String.format(

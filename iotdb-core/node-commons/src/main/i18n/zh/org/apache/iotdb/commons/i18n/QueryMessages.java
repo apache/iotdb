@@ -623,4 +623,7 @@ public final class QueryMessages {
           "输入数组长度必须至少为 FFT 长度的 2 倍。";
 
   public static final String EXCEPTION_LINE_ARG_ARG_ARG_B222E08B = "第 %s 行第 %s 列：%s";
+
+  public static final String EXCEPTION_UNEXPECTED_VARIANT_TYPE_HERE_D3510288 =
+      "此处出现未预期的 VARIANT 类型。";
 }
