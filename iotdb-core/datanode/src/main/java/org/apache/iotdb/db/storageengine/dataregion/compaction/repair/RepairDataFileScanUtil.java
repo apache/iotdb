@@ -254,7 +254,7 @@ public class RepairDataFileScanUtil {
               pageHeader,
               IUnCompressor.getUnCompressor(chunkHeader.getCompressionType()),
               pageData);
-      validateTimeData(device, uncompressedPageData, pageHeader);
+      validateTimeData(device, uncompressedPageData, pageHeader, chunkHeader.getEncodingType());
     }
     if (actualChunkStartTime > actualChunkEndTime) {
       return;
@@ -367,7 +367,11 @@ public class RepairDataFileScanUtil {
               IUnCompressor.getUnCompressor(chunkHeader.getCompressionType()),
               pageData);
       ByteBuffer timeBuffer = getTimeBufferFromNonAlignedPage(uncompressedPageData);
-      validateTimeData(deviceID, timeBuffer, pageHeader);
+      validateTimeData(
+          deviceID,
+          timeBuffer,
+          pageHeader,
+          TSEncoding.valueOf(TSFileDescriptor.getInstance().getConfig().getTimeEncoder()));
     }
     if (actualChunkStartTime > actualChunkEndTime) {
       return;
@@ -389,11 +393,12 @@ public class RepairDataFileScanUtil {
   }
 
   private void validateTimeData(
-      IDeviceID device, ByteBuffer uncompressedTimeData, PageHeader pageHeader) throws IOException {
-    Decoder decoder =
-        Decoder.getDecoderByType(
-            TSEncoding.valueOf(TSFileDescriptor.getInstance().getConfig().getTimeEncoder()),
-            TSDataType.INT64);
+      IDeviceID device,
+      ByteBuffer uncompressedTimeData,
+      PageHeader pageHeader,
+      TSEncoding timeEncoding)
+      throws IOException {
+    Decoder decoder = Decoder.getDecoderByType(timeEncoding, TSDataType.INT64);
     TimeRange pageHeaderTimeRange =
         new TimeRange(pageHeader.getStartTime(), pageHeader.getEndTime());
     long actualStartTime = Long.MAX_VALUE;

@@ -29,6 +29,7 @@ import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContex
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICrossCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.IUnseqCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.CompactionSubTaskGroup;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.ReadPointPerformerSubTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.MultiTsFileDeviceIterator;
@@ -161,7 +162,7 @@ public class ReadPointCompactionPerformer
       AbstractCompactionWriter compactionWriter,
       FragmentInstanceContext fragmentInstanceContext,
       QueryDataSource queryDataSource)
-      throws IOException, MetadataException {
+      throws IOException, MetadataException, InterruptedException {
     Map<String, MeasurementSchema> schemaMap = deviceIterator.getAllSchemasOfCurrentDevice();
     IMeasurementSchema timeSchema = schemaMap.remove(TsFileConstant.TIME_COLUMN_ID);
     List<IMeasurementSchema> measurementSchemas = new ArrayList<>(schemaMap.values());
@@ -222,22 +223,32 @@ public class ReadPointCompactionPerformer
       }
 
       compactionWriter.startChunkGroup(device, false);
+      CompactionSubTaskGroup subTaskGroup = new CompactionSubTaskGroup();
       List<Future<Void>> futures = new ArrayList<>();
-      for (int i = 0; i < subTaskNums; ++i) {
-        futures.add(
-            CompactionTaskManager.getInstance()
-                .submitSubTask(
-                    new ReadPointPerformerSubTask(
-                        device,
-                        measurementListArray[i],
-                        fragmentInstanceContext,
-                        new QueryDataSource(queryDataSource),
-                        compactionWriter,
-                        schemaMap,
-                        i)));
-      }
-      for (Future<Void> future : futures) {
-        future.get();
+      boolean success = false;
+      try {
+        for (int i = 0; i < subTaskNums; ++i) {
+          futures.add(
+              CompactionTaskManager.getInstance()
+                  .submitSubTask(
+                      subTaskGroup.wrap(
+                          new ReadPointPerformerSubTask(
+                              device,
+                              measurementListArray[i],
+                              fragmentInstanceContext,
+                              new QueryDataSource(queryDataSource),
+                              compactionWriter,
+                              schemaMap,
+                              i))));
+        }
+        for (Future<Void> future : futures) {
+          future.get();
+        }
+        success = true;
+      } finally {
+        if (!success) {
+          subTaskGroup.abortAndAwait(futures);
+        }
       }
       compactionWriter.endChunkGroup();
       // check whether to flush chunk metadata or not
@@ -280,8 +291,14 @@ public class ReadPointCompactionPerformer
       IDeviceID device,
       int subTaskId,
       boolean isAligned)
-      throws IOException {
-    while (reader.hasNextBatch()) {
+      throws IOException, InterruptedException {
+    while (true) {
+      if (Thread.interrupted()) {
+        throw new InterruptedException();
+      }
+      if (!reader.hasNextBatch()) {
+        break;
+      }
       TsBlock tsBlock = reader.nextBatch();
       if (isAligned) {
         writer.write(tsBlock, subTaskId);

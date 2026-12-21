@@ -77,11 +77,11 @@ public class CompactionRecoverManager {
             logicalDatabaseName,
             databaseDir.getAbsolutePath());
         if (!databaseDir.exists()) {
-          return;
+          continue;
         }
         File[] timePartitionDirs = databaseDir.listFiles();
         if (timePartitionDirs == null) {
-          return;
+          continue;
         }
         for (File timePartitionDir : timePartitionDirs) {
           if (!timePartitionDir.isDirectory()
