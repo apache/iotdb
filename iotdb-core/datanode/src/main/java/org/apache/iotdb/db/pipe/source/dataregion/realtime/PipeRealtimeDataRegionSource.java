@@ -120,7 +120,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
   protected boolean shouldExtractDeletion;
 
   protected TreePattern treePattern;
-  protected TablePattern tablePattern;
+  protected TablePattern dataTablePattern;
   private boolean isDbNameCoveredByPattern = false;
 
   protected long realtimeDataExtractionStartTime = Long.MIN_VALUE; // Event time
@@ -265,7 +265,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     tsFileDedupScopeID = taskID + "_" + Integer.toHexString(System.identityHashCode(environment));
 
     treePattern = TreePattern.parsePipePatternFromSourceParameters(parameters);
-    tablePattern = TablePattern.parsePipePatternFromSourceParameters(parameters);
+    dataTablePattern = TablePattern.parsePipePatternFromSourceParameters(parameters);
     tsFileParser =
         parameters.getStringByKeys(EXTRACTOR_TSFILE_PARSER_KEY, SOURCE_TSFILE_PARSER_KEY);
     tsFileParserPreAllocatedMemorySizeInBytes =
@@ -283,7 +283,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
       final String databaseName = dataRegion.getDatabaseName();
       if (databaseName != null) {
         if (PathUtils.isTableModelDatabase(databaseName)) {
-          isDbNameCoveredByPattern = tablePattern.coversDb(databaseName);
+          isDbNameCoveredByPattern = dataTablePattern.coversDb(databaseName);
         } else {
           isDbNameCoveredByPattern = treePattern.coversDb(databaseName);
         }
@@ -637,8 +637,8 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     return treePattern;
   }
 
-  public final TablePattern getTablePattern() {
-    return tablePattern;
+  public final TablePattern getDataTablePattern() {
+    return dataTablePattern;
   }
 
   public long getUserId() {
@@ -774,7 +774,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
         .add("shouldExtractInsertion", shouldExtractInsertion)
         .add("shouldExtractDeletion", shouldExtractDeletion)
         .add("treePattern", treePattern)
-        .add("tablePattern", tablePattern)
+        .add("tablePattern", dataTablePattern)
         .add("isDbNameCoveredByPattern", isDbNameCoveredByPattern)
         .add("realtimeDataExtractionStartTime", realtimeDataExtractionStartTime)
         .add("realtimeDataExtractionEndTime", realtimeDataExtractionEndTime)
