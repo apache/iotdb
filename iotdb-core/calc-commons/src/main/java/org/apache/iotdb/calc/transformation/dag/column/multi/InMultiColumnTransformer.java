@@ -24,10 +24,15 @@ import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.BooleanType;
+import org.apache.tsfile.read.common.type.Type;
 
 import java.util.List;
+import java.util.Optional;
 
 public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
+
+  private static final Optional<Boolean> MATCH = Optional.of(true);
+  private static final Optional<Boolean> NO_MATCH = Optional.of(false);
 
   protected InMultiColumnTransformer(List<ColumnTransformer> columnTransformerList) {
     super(BooleanType.BOOLEAN, columnTransformerList);
@@ -41,26 +46,49 @@ public abstract class InMultiColumnTransformer extends MultiColumnTransformer {
   @Override
   protected void doTransform(
       List<Column> childrenColumns, ColumnBuilder builder, int positionCount) {
-    for (int i = 0; i < positionCount; i++) {
-      if (!childrenColumns.get(0).isNull(i)) {
-        builder.writeBoolean(satisfy(childrenColumns, i));
-      } else {
-        builder.appendNull();
-      }
-    }
+    doTransform(childrenColumns, builder, positionCount, null);
   }
 
   @Override
   protected void doTransform(
       List<Column> childrenColumns, ColumnBuilder builder, int positionCount, boolean[] selection) {
+    Column input = childrenColumns.get(0);
     for (int i = 0; i < positionCount; i++) {
-      if (selection[i] && !childrenColumns.get(0).isNull(i)) {
-        builder.writeBoolean(satisfy(childrenColumns, i));
-      } else {
+      if ((selection != null && !selection[i]) || input.isNull(i)) {
         builder.appendNull();
+        continue;
+      }
+      Optional<Boolean> result = satisfy(childrenColumns, i);
+      if (result.isEmpty()) {
+        builder.appendNull();
+      } else {
+        builder.writeBoolean(result.get());
       }
     }
   }
 
-  protected abstract boolean satisfy(List<Column> childrenColumns, int index);
+  /** A match takes precedence over NULL. Without a match, any NULL candidate makes IN unknown. */
+  protected final Optional<Boolean> satisfy(List<Column> childrenColumns, int index) {
+    Column input = childrenColumns.get(0);
+    if (matchesConstant(input, index)) {
+      return MATCH;
+    }
+
+    boolean hasNull = false;
+    for (int i = 1, size = childrenColumns.size(); i < size; i++) {
+      Column candidate = childrenColumns.get(i);
+      if (candidate.isNull(index)) {
+        hasNull = true;
+      } else if (matchesCandidate(
+          input, columnTransformerList.get(i).getType(), candidate, index)) {
+        return MATCH;
+      }
+    }
+    return hasNull ? Optional.empty() : NO_MATCH;
+  }
+
+  protected abstract boolean matchesConstant(Column input, int index);
+
+  protected abstract boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index);
 }
