@@ -26,13 +26,29 @@ import static org.junit.Assert.assertEquals;
 public class ThreadModuleMappingTest {
 
   @Test
+  public void testIoTConsensusV2Threads() {
+    for (ThreadName thread :
+        new ThreadName[] {
+          ThreadName.IOT_CONSENSUS_V2_RPC_SERVICE,
+          ThreadName.IOT_CONSENSUS_V2_RPC_PROCESSOR,
+          ThreadName.ASYNC_DATANODE_IOT_CONSENSUS_V2_CLIENT_POOL,
+          ThreadName.IOT_CONSENSUS_V2_DELETION_SERIALIZE,
+          ThreadName.IOT_CONSENSUS_V2_TSFILE_WRITER_CHECKER,
+          ThreadName.IOT_CONSENSUS_V2_BACKGROUND_TASK_EXECUTOR,
+          ThreadName.IOT_CONSENSUS_V2_EXECUTOR_POOL
+        }) {
+      assertEquals(
+          thread.getName(),
+          ThreadModule.IOT_CONSENSUS_V2,
+          ThreadName.getModuleTheThreadBelongs(thread.getName() + "-1"));
+    }
+  }
+
+  @Test
   public void testModuleMappingsRemainAligned() {
     assertEquals(
         ThreadModule.IOT_CONSENSUS,
         ThreadName.getModuleTheThreadBelongs(ThreadName.IOT_CONSENSUS_RPC_SERVICE.getName()));
-    assertEquals(
-        ThreadModule.IOT_CONSENSUS,
-        ThreadName.getModuleTheThreadBelongs(ThreadName.IOT_CONSENSUS_V2_RPC_SERVICE.getName()));
     assertEquals(
         ThreadModule.RATIS_CONSENSUS, ThreadName.getModuleTheThreadBelongs("1-server-thread"));
     assertEquals(

@@ -286,7 +286,9 @@ public enum ThreadName {
               IOT_CONSENSUS_V2_RPC_PROCESSOR,
               ASYNC_DATANODE_IOT_CONSENSUS_V2_CLIENT_POOL,
               IOT_CONSENSUS_V2_DELETION_SERIALIZE,
-              IOT_CONSENSUS_V2_TSFILE_WRITER_CHECKER));
+              IOT_CONSENSUS_V2_TSFILE_WRITER_CHECKER,
+              IOT_CONSENSUS_V2_BACKGROUND_TASK_EXECUTOR,
+              IOT_CONSENSUS_V2_EXECUTOR_POOL));
 
   private static final Set<ThreadName> ratisThreadNames =
       new HashSet<>(
@@ -312,7 +314,6 @@ public enum ThreadName {
               PIPE_SOURCE_DISRUPTOR,
               PIPE_PROCESSOR_EXECUTOR_POOL,
               PIPE_SINK_EXECUTOR_POOL,
-              IOT_CONSENSUS_V2_EXECUTOR_POOL,
               PIPE_CONFIGNODE_EXECUTOR_POOL,
               PIPE_SUBTASK_CALLBACK_EXECUTOR_POOL,
               PIPE_RUNTIME_META_SYNCER,
@@ -450,8 +451,8 @@ public enum ThreadName {
         ThreadModule.FLUSH,
         ThreadModule.SCHEMA_ENGINE,
         ThreadModule.CLIENT_SERVICE,
-        ThreadModule.IOT_CONSENSUS, // iotConsensusThreadNames
-        ThreadModule.IOT_CONSENSUS, // iotConsensusV2ThreadNames
+        ThreadModule.IOT_CONSENSUS,
+        ThreadModule.IOT_CONSENSUS_V2,
         ThreadModule.RATIS_CONSENSUS,
         ThreadModule.COMPUTE,
         ThreadModule.JVM,
