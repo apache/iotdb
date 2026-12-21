@@ -414,28 +414,26 @@ public class PipeTestUtils {
 
   private static boolean getDatabaseIsTableModel(
       final SyncConfigNodeIServiceClient client, final String database) throws Exception {
-    final List<String> databasePath = Arrays.asList(PathUtils.splitPathToDetachedNodes(database));
-    for (final boolean tableModel : new boolean[] {false, true}) {
-      final TDatabaseSchemaResp response =
-          client.getMatchedDatabaseSchemas(
-              new TGetDatabaseReq(databasePath, ALL_MATCH_SCOPE_BINARY)
-                  .setIsTableModel(tableModel));
-      Assert.assertEquals(
-          response.toString(),
-          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-          response.getStatus().getCode());
-      if (response.isSetDatabaseSchemaMap()) {
-        final TDatabaseSchema schema = response.getDatabaseSchemaMap().get(database);
-        if (schema != null) {
-          Assert.assertEquals(
-              "Database model does not match its schema: " + database,
-              tableModel,
-              schema.isIsTableModel());
-          return schema.isIsTableModel();
-        }
-      }
-    }
-    throw new AssertionError("Missing database schema for DataRegion " + database);
+    final boolean tableModel = PathUtils.isTableModelDatabase(database);
+    final String databasePathPattern = PathUtils.qualifyDatabaseName(database);
+    final List<String> databasePath =
+        Arrays.asList(PathUtils.splitPathToDetachedNodes(databasePathPattern));
+    final TDatabaseSchemaResp response =
+        client.getMatchedDatabaseSchemas(
+            new TGetDatabaseReq(databasePath, ALL_MATCH_SCOPE_BINARY).setIsTableModel(tableModel));
+    Assert.assertEquals(
+        response.toString(),
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        response.getStatus().getCode());
+    Assert.assertTrue(
+        "Database schema is missing for DataRegion " + database, response.isSetDatabaseSchemaMap());
+    final TDatabaseSchema schema = response.getDatabaseSchemaMap().get(database);
+    Assert.assertNotNull("Missing database schema for DataRegion " + database, schema);
+    Assert.assertEquals(
+        "Database model does not match its schema: " + database,
+        tableModel,
+        schema.isIsTableModel());
+    return schema.isIsTableModel();
   }
 
   private static void assertCompletionMetric(
