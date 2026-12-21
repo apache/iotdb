@@ -288,6 +288,7 @@ public class TSBSMetadata implements Metadata {
       QualifiedObjectName tableName,
       List<Expression> expressionList,
       List<String> attributeColumns,
+      List<String> variantColumns,
       MPPQueryContext context,
       PlanNodeId planNodeId) {
     final Map<String, List<DeviceEntry>> deviceEntries =
