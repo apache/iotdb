@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.resource.ref.PipePhantomReferenceManager.PipeEventResource;
+import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.task.subtask.processor.PipeProcessorSubtaskExecutionGuard;
 import org.apache.iotdb.db.pipe.agent.task.subtask.processor.PipeProcessorSubtaskYieldException;
@@ -348,8 +349,7 @@ public class PipeTsFileInsertionEvent extends EnrichedEvent
   public void throwIfNoPrivilege() {
     if (isSourcePrivilegeCheckEnabled()
         && (getSourceUserEntity() == null
-            || !org.apache.iotdb.db.auth.AuthorityChecker.SUPER_USER.equals(
-                getSourceUserEntity().getUsername()))) {
+            || !AuthorityChecker.SUPER_USER.equals(getSourceUserEntity().getUsername()))) {
       shouldParse4Privilege = true;
     }
   }

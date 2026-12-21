@@ -53,6 +53,8 @@ import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import java.io.IOException;
+import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -150,26 +152,26 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
 
   @Override
   protected void initSnapshotGenerator(final PipeSnapshotEvent event)
-      throws java.io.IOException, IllegalPathException {
+      throws IOException, IllegalPathException {
     final PipeSchemaRegionSnapshotEvent snapshotEvent = (PipeSchemaRegionSnapshotEvent) event;
     final String database =
         SchemaEngine.getInstance().getSchemaRegion(schemaRegionId).getDatabaseFullPath();
     generator =
         SchemaRegionSnapshotParser.translate2Statements(
-            java.nio.file.Paths.get(snapshotEvent.getMTreeSnapshotFile().getPath()),
+            Paths.get(snapshotEvent.getMTreeSnapshotFile().getPath()),
             Objects.nonNull(snapshotEvent.getTagLogSnapshotFile())
-                ? java.nio.file.Paths.get(snapshotEvent.getTagLogSnapshotFile().getPath())
+                ? Paths.get(snapshotEvent.getTagLogSnapshotFile().getPath())
                 : null,
             new PartialPath(database));
     if (Objects.isNull(generator)) {
-      throw new java.io.IOException("Unable to parse schema-region snapshot.");
+      throw new IOException("Unable to parse schema-region snapshot.");
     }
     batchVisitor.clear();
     remainBatches = null;
   }
 
   @Override
-  protected boolean hasNextEventInCurrentSnapshot() throws java.io.IOException {
+  protected boolean hasNextEventInCurrentSnapshot() throws IOException {
     if (Objects.nonNull(generator) && generator.hasNext()) {
       return true;
     }
@@ -198,7 +200,7 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
     if (Objects.nonNull(generator)) {
       try {
         generator.checkException();
-      } catch (final java.io.IOException e) {
+      } catch (final IOException e) {
         throw new PipeException("Failed to parse schema-region snapshot.", e);
       }
     }

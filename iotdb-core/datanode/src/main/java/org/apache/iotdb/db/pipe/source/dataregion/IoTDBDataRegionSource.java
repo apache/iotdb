@@ -45,6 +45,7 @@ import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
@@ -467,10 +468,10 @@ public class IoTDBDataRegionSource extends IoTDBSource {
   @Override
   protected void login(final String password) {
     if (AuthorityChecker.checkUser(userName, password, true).getCode()
-            != org.apache.iotdb.rpc.TSStatusCode.SUCCESS_STATUS.getStatusCode()
+            != TSStatusCode.SUCCESS_STATUS.getStatusCode()
         && AuthorityChecker.checkUser(userName, password).getCode()
-            != org.apache.iotdb.rpc.TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      throw new org.apache.iotdb.pipe.api.exception.PipeException(
+            != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      throw new PipeException(
           String.format("Failed to check source password for pipe %s.", pipeName));
     }
   }

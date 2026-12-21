@@ -36,6 +36,7 @@ import org.apache.iotdb.pipe.api.access.Row;
 import org.apache.iotdb.pipe.api.collector.RowCollector;
 import org.apache.iotdb.pipe.api.collector.TabletCollector;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
@@ -419,7 +420,7 @@ public class TabletInsertionDataContainer {
     if (!unauthorizedIndexes.isEmpty()
         && sourceEvent instanceof EnrichedEvent
         && !((EnrichedEvent) sourceEvent).isSkipIfNoPrivileges()) {
-      throw new org.apache.iotdb.pipe.api.exception.PipeException(
+      throw new PipeException(
           String.format(
               "Source user %s does not have READ_DATA privilege for measurements %s.",
               ((EnrichedEvent) sourceEvent).getSourceUserEntity() == null
@@ -463,7 +464,7 @@ public class TabletInsertionDataContainer {
         paths.add(devicePath.concatAsMeasurementPath(originMeasurementList[index]));
       }
     } catch (final IllegalPathException e) {
-      throw new org.apache.iotdb.pipe.api.exception.PipeException(
+      throw new PipeException(
           "Failed to construct a source measurement path for privilege checking.", e);
     }
     final List<Integer> deniedPathIndexes =
