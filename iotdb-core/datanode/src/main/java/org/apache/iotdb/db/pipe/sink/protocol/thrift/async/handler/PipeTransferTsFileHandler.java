@@ -63,11 +63,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTransferTsFileHandler.class);
+  private static final int DROPPED_PIPE_READ_LENGTH = -2;
 
   // Used to rate limit the transfer
   private final Map<Pair<String, Long>, Double> pipeName2WeightMap;
@@ -244,6 +246,11 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
     final int readLength = readNextFilePiece(reader, readBuffer);
 
+    if (readLength == DROPPED_PIPE_READ_LENGTH) {
+      discardBeforeTransfer(client);
+      return;
+    }
+
     if (readLength == -1) {
       reader.close();
       reader = null;
@@ -333,8 +340,8 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
   protected int readNextFilePiece(final RandomAccessFile reader, final byte[] readBuffer)
       throws IOException {
     final int readLength = reader.read(readBuffer);
-    if (readLength != -1) {
-      mayLimitRateAndRecordIO(readLength);
+    if (readLength != -1 && !mayLimitRateAndRecordIO(readLength, this::arePipeGenerationsAlive)) {
+      return DROPPED_PIPE_READ_LENGTH;
     }
     return readLength;
   }
@@ -344,6 +351,19 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     if (sink.isEnableSendTsFileLimit()) {
       TsFileSendRateLimiter.getInstance().acquire(requiredBytes);
     }
+  }
+
+  private boolean mayLimitRateAndRecordIO(
+      final long requiredBytes, final BooleanSupplier canContinue) {
+    if (!canContinue.getAsBoolean()) {
+      return false;
+    }
+    if (sink.isEnableSendTsFileLimit()) {
+      PipeResourceMetrics.getInstance().recordDiskIO(requiredBytes);
+      return TsFileSendRateLimiter.getInstance().acquire(requiredBytes, canContinue);
+    }
+    mayLimitRateAndRecordIO(requiredBytes);
+    return canContinue.getAsBoolean();
   }
 
   @Override

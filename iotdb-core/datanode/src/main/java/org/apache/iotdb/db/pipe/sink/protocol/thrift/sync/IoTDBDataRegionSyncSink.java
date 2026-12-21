@@ -86,6 +86,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_ENABLE_SEND_TSFILE_LIMIT;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_ENABLE_SEND_TSFILE_LIMIT_DEFAULT_VALUE;
@@ -133,10 +134,16 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
 
   @Override
   protected void mayLimitRateAndRecordIO(final long requiredBytes) {
+    mayLimitRateAndRecordIO(requiredBytes, () -> true);
+  }
+
+  private boolean mayLimitRateAndRecordIO(
+      final long requiredBytes, final BooleanSupplier canContinue) {
     PipeResourceMetrics.getInstance().recordDiskIO(requiredBytes);
     if (enableSendTsFileLimit) {
-      TsFileSendRateLimiter.getInstance().acquire(requiredBytes);
+      return TsFileSendRateLimiter.getInstance().acquire(requiredBytes, canContinue);
     }
+    return canContinue.getAsBoolean();
   }
 
   @Override
@@ -756,8 +763,14 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
         final RandomAccessFile reader = new RandomAccessFile(file, "r")) {
       final byte[] readBuffer = new byte[readFileBufferSize];
       long position = 0;
-      int readLength;
-      while ((readLength = readNextFilePiece(reader, readBuffer)) != -1) {
+      while (true) {
+        final int readLength = reader.read(readBuffer);
+        if (readLength == -1) {
+          break;
+        }
+        if (!mayLimitRateAndRecordIO(readLength, () -> arePipeGenerationsAlive(pipe2WeightMap))) {
+          return false;
+        }
         if (!arePipeGenerationsAlive(pipe2WeightMap)) {
           return false;
         }
@@ -778,15 +791,6 @@ public class IoTDBDataRegionSyncSink extends IoTDBDataNodeSyncSink {
       }
     }
     return true;
-  }
-
-  private int readNextFilePiece(final RandomAccessFile reader, final byte[] readBuffer)
-      throws IOException {
-    final int readLength = reader.read(readBuffer);
-    if (readLength != -1) {
-      mayLimitRateAndRecordIO(readLength);
-    }
-    return readLength;
   }
 
   private long transferFilePiece(
