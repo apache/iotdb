@@ -25,10 +25,16 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
+import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
+import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
+import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
+import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchemaResp;
 import org.apache.iotdb.confignode.rpc.thrift.TGetAllPipeInfoResp;
+import org.apache.iotdb.confignode.rpc.thrift.TGetDatabaseReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionResp;
@@ -52,12 +58,14 @@ import javax.management.remote.JMXServiceURL;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import static org.apache.iotdb.commons.schema.SchemaConstant.ALL_MATCH_SCOPE_BINARY;
 import static org.awaitility.Awaitility.await;
 
 public class PipeTestUtils {
@@ -342,36 +350,35 @@ public class PipeTestUtils {
       // nodes from metadata rather than gauges, so a missing/failed source cannot count as
       // completed.
       final PipeStaticMeta staticMeta = pipe.getStaticMeta();
+      final Visibility pipeVisibility =
+          VisibilityUtils.calculateFromExtractorParameters(staticMeta.getSourceParameters());
       final Map<Integer, Integer> regionLeaders = new HashMap<>();
       final Map<Integer, DataNodeWrapper> taskOwners = new HashMap<>();
+      final Map<String, Boolean> databaseModelByName = new HashMap<>();
+      // ConfigNode selects regions by database path shape. A table database with a root prefix
+      // can appear in the tree-model list, so use its schema to determine the actual model.
       for (final SqlDialect model : SqlDialect.values()) {
-        if (startupDialect != null && startupDialect != model) {
-          continue;
-        }
-        final boolean tableModel = model == SqlDialect.TABLE;
         final TShowRegionResp regions =
             client.showRegion(
                 new TShowRegionReq()
                     .setConsensusGroupType(TConsensusGroupType.DataRegion)
-                    .setIsTableModel(tableModel));
+                    .setIsTableModel(model == SqlDialect.TABLE));
         Assert.assertEquals(
             regions.toString(),
             TSStatusCode.SUCCESS_STATUS.getStatusCode(),
             regions.getStatus().getCode());
         for (final TRegionInfo region : regions.getRegionInfoList()) {
-          // Startup must match the dialect of the restored task. For completion, preserve the
-          // DataNode builder's check for capture through either model.
-          if (!DataRegionListeningFilter.shouldDatabaseBeListened(
+          final String database = region.getDatabase();
+          if (!databaseModelByName.containsKey(database)) {
+            databaseModelByName.put(database, getDatabaseIsTableModel(client, database));
+          }
+          final boolean regionIsTableModel = databaseModelByName.get(database);
+          if (!VisibilityUtils.isCompatible(pipeVisibility, regionIsTableModel)
+              || !DataRegionListeningFilter.shouldDatabaseBeListened(
                   staticMeta.getSourceParameters(),
-                  tableModel,
-                  region.getDatabase(),
-                  staticMeta.getPipeType())
-              && (startupDialect != null
-                  || !DataRegionListeningFilter.shouldDatabaseBeListened(
-                      staticMeta.getSourceParameters(),
-                      !tableModel,
-                      region.getDatabase(),
-                      staticMeta.getPipeType()))) {
+                  regionIsTableModel,
+                  database,
+                  staticMeta.getPipeType())) {
             continue;
           }
           final int regionId = region.getConsensusGroupId().getId();
@@ -403,6 +410,32 @@ public class PipeTestUtils {
           taskOwners.keySet().containsAll(regionLeaders.values()));
       return new PipeTaskSnapshot(staticMeta, regionLeaders, taskOwners);
     }
+  }
+
+  private static boolean getDatabaseIsTableModel(
+      final SyncConfigNodeIServiceClient client, final String database) throws Exception {
+    final List<String> databasePath = Arrays.asList(PathUtils.splitPathToDetachedNodes(database));
+    for (final boolean tableModel : new boolean[] {false, true}) {
+      final TDatabaseSchemaResp response =
+          client.getMatchedDatabaseSchemas(
+              new TGetDatabaseReq(databasePath, ALL_MATCH_SCOPE_BINARY)
+                  .setIsTableModel(tableModel));
+      Assert.assertEquals(
+          response.toString(),
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          response.getStatus().getCode());
+      if (response.isSetDatabaseSchemaMap()) {
+        final TDatabaseSchema schema = response.getDatabaseSchemaMap().get(database);
+        if (schema != null) {
+          Assert.assertEquals(
+              "Database model does not match its schema: " + database,
+              tableModel,
+              schema.isIsTableModel());
+          return schema.isIsTableModel();
+        }
+      }
+    }
+    throw new AssertionError("Missing database schema for DataRegion " + database);
   }
 
   private static void assertCompletionMetric(
