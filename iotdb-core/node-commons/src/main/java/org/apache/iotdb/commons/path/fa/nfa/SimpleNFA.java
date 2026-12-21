@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.path.PathPatternUtil;
 import org.apache.iotdb.commons.path.fa.IFAState;
 import org.apache.iotdb.commons.path.fa.IFATransition;
 import org.apache.iotdb.commons.path.fa.IPatternFA;
+import org.apache.iotdb.commons.utils.RegexUtils;
 
 import java.util.Collections;
 import java.util.HashMap;
@@ -526,7 +527,7 @@ public class SimpleNFA implements IPatternFA {
       if (regexPattern == null) {
         regexPattern = Pattern.compile(pathPattern.getNodes()[patternIndex].replace("*", ".*"));
       }
-      return regexPattern.matcher(event).matches();
+      return RegexUtils.matches(regexPattern, event);
     }
 
     @Override

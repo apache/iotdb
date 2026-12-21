@@ -20,6 +20,7 @@
 package org.apache.iotdb.library.string;
 
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
+import org.apache.iotdb.library.util.RegexUtils;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.collector.PointCollector;
@@ -34,17 +35,18 @@ import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.utils.Binary;
 
 import java.io.IOException;
+import java.util.regex.Pattern;
 
 /** This function splits string from an input series according to given regex. */
 public class UDTFRegexSplit implements UDTF {
 
-  private String regex;
+  private Pattern pattern;
   private int index;
 
   @Override
   public void beforeStart(UDFParameters udfParameters, UDTFConfigurations udtfConfigurations)
       throws Exception {
-    regex = udfParameters.getString("regex");
+    pattern = Pattern.compile(udfParameters.getString("regex"));
     index = udfParameters.getIntOrDefault("index", -1);
     udtfConfigurations.setAccessStrategy(new MappableRowByRowAccessStrategy());
     if (index == -1) {
@@ -56,7 +58,7 @@ public class UDTFRegexSplit implements UDTF {
 
   @Override
   public void transform(Row row, PointCollector collector) throws Exception {
-    String[] splitResult = row.getString(0).split(regex);
+    String[] splitResult = RegexUtils.split(pattern, row.getString(0));
     if (index == -1) {
       collector.putInt(row.getTime(), splitResult.length);
     } else {
@@ -72,7 +74,7 @@ public class UDTFRegexSplit implements UDTF {
       return null;
     }
     String str = row.getString(0);
-    String[] splitResult = str.split(regex);
+    String[] splitResult = RegexUtils.split(pattern, str);
 
     if (index == -1) {
       return splitResult.length;
@@ -99,7 +101,7 @@ public class UDTFRegexSplit implements UDTF {
         } else {
           String str = inputs[i].toString();
 
-          String[] splitResult = str.split(regex);
+          String[] splitResult = RegexUtils.split(pattern, str);
           builder.writeInt(splitResult.length);
         }
       }
@@ -110,7 +112,7 @@ public class UDTFRegexSplit implements UDTF {
         } else {
           String str = inputs[i].toString();
 
-          String[] splitResult = str.split(regex);
+          String[] splitResult = RegexUtils.split(pattern, str);
           if (index < splitResult.length) {
             builder.writeBinary(new Binary(splitResult[index].getBytes()));
           } else {

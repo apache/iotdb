@@ -34,6 +34,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.subscription.columnfilter.ColumnMetadata;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 
 import java.util.Locale;
@@ -109,14 +110,14 @@ public class ColumnFilterEvaluator implements CommonQueryAstVisitor<Boolean, Col
     final String pattern = ((StringLiteral) node.getPattern()).getValue();
     final String escape =
         node.getEscape().map(expression -> ((StringLiteral) expression).getValue()).orElse(null);
-    return compileLikePattern(pattern, escape).matcher(left).matches();
+    return RegexUtils.matches(compileLikePattern(pattern, escape), left);
   }
 
   @Override
   public Boolean visitFunctionCall(final FunctionCall node, final ColumnMetadata context) {
     final String left = fieldValue((Identifier) node.getArguments().get(0), context);
     final String pattern = ((StringLiteral) node.getArguments().get(1)).getValue();
-    return Pattern.compile(pattern, Pattern.CASE_INSENSITIVE).matcher(left).matches();
+    return RegexUtils.matches(Pattern.compile(pattern, Pattern.CASE_INSENSITIVE), left);
   }
 
   @Override

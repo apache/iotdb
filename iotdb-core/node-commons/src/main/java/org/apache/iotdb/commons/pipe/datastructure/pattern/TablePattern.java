@@ -21,6 +21,7 @@ package org.apache.iotdb.commons.pipe.datastructure.pattern;
 
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
@@ -73,16 +74,16 @@ public class TablePattern {
   public boolean coversDb(final String database) {
     return !hasUserSpecifiedDatabasePatternOrTablePattern()
         || (databasePattern != null
-            && databasePattern.matcher(database).matches()
+            && RegexUtils.matches(databasePattern, database)
             && tablePattern == null);
   }
 
   public boolean matchesDatabase(final String database) {
-    return databasePattern == null || databasePattern.matcher(database).matches();
+    return databasePattern == null || RegexUtils.matches(databasePattern, database);
   }
 
   public boolean matchesTable(final String table) {
-    return tablePattern == null || tablePattern.matcher(table).matches();
+    return tablePattern == null || RegexUtils.matches(tablePattern, table);
   }
 
   public String getDatabasePattern() {

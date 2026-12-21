@@ -323,6 +323,77 @@ public class IoTDBUDTFBuiltinFunctionIT {
   }
 
   @Test
+  public void testBoundedRegexMatching() {
+    final String device = "root.sg.regex_bound_d1";
+    final String readerUser = "regex_reader";
+    final String readerPass = "IoTDB!Regex2026";
+    final String longMismatch = "a".repeat(3000) + "b";
+    try (Connection adminConn = EnvFactory.getEnv().getConnection();
+        Statement adminStmt = adminConn.createStatement()) {
+      adminStmt.execute(
+          "CREATE TIMESERIES " + device + ".s_text with datatype=TEXT,encoding=PLAIN");
+      adminStmt.execute(
+          "CREATE TIMESERIES " + device + ".s_int with datatype=INT32,encoding=PLAIN");
+      adminStmt.execute(
+          "INSERT INTO " + device + "(time, s_text, s_int) VALUES (1, '" + longMismatch + "', 1)");
+      adminStmt.execute("CREATE USER " + readerUser + " '" + readerPass + "'");
+      adminStmt.execute("GRANT READ_DATA ON " + device + ".** TO USER " + readerUser);
+
+      try (Connection readerConn = EnvFactory.getEnv().getConnection(readerUser, readerPass);
+          Statement readerStmt = readerConn.createStatement()) {
+        try (ResultSet rs =
+            readerStmt.executeQuery(
+                "SELECT STRING_MATCHES(s_text, 'regex'='a+b'), s_text REGEXP 'a+b' FROM "
+                    + device)) {
+          assertTrue(rs.next());
+          assertTrue(Boolean.parseBoolean(rs.getString(2)));
+          assertTrue(Boolean.parseBoolean(rs.getString(3)));
+        }
+
+        final String[] nestedQuantifierQueries = {
+          "SELECT STRING_MATCHES(s_text, 'regex'='(a+)+s') FROM " + device,
+          "SELECT STRING_MATCHES(s_text, 'regex'='(a+)+s') FROM " + device + " ALIGN BY DEVICE",
+          "SELECT s_text REGEXP '(a+)+s' FROM " + device,
+          "SELECT s_text FROM " + device + " WHERE s_text REGEXP '(a+)+s' OR s_int > 10",
+          "SELECT s_text FROM " + device + " WHERE s_text REGEXP '(a+)+s'"
+        };
+        for (final String sql : nestedQuantifierQueries) {
+          try {
+            try (ResultSet rs = readerStmt.executeQuery(sql)) {
+              while (rs.next()) {
+                // drain until pattern access threshold error is raised
+              }
+            }
+            fail("Expected pattern access threshold exception for query: " + sql);
+          } catch (SQLException e) {
+            assertTrue(
+                "Unexpected error message for query [" + sql + "]: " + e.getMessage(),
+                e.getMessage().contains("Pattern access threshold exceeded"));
+          }
+        }
+      }
+    } catch (SQLException throwable) {
+      fail(throwable.getMessage());
+    } finally {
+      try (Connection adminConn = EnvFactory.getEnv().getConnection();
+          Statement adminStmt = adminConn.createStatement()) {
+        try {
+          adminStmt.execute("DROP USER " + readerUser);
+        } catch (SQLException ignored) {
+          // best-effort cleanup
+        }
+        try {
+          adminStmt.execute("DELETE TIMESERIES " + device + ".**");
+        } catch (SQLException ignored) {
+          // best-effort cleanup
+        }
+      } catch (SQLException ignored) {
+        // best-effort cleanup
+      }
+    }
+  }
+
+  @Test
   public void testVariationTrendCalculationFunctions() {
     testVariationTrendCalculationFunction("TIME_DIFFERENCE", 2, 9999999992L);
     testVariationTrendCalculationFunction("DIFFERENCE", 1, 1);

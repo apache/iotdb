@@ -33,6 +33,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpre
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 
 import java.util.Collections;
@@ -166,7 +167,7 @@ public class TagFilterEvaluator
       throw new IllegalArgumentException(
           DataNodeMiscMessages.EXCEPTION_UNCOMPILED_LIKE_PREDICATE_01AEE439);
     }
-    return booleanValue(pattern.matcher(left).matches());
+    return booleanValue(RegexUtils.matches(pattern, left));
   }
 
   @Override
@@ -180,7 +181,7 @@ public class TagFilterEvaluator
       throw new IllegalArgumentException(
           DataNodeMiscMessages.EXCEPTION_UNCOMPILED_REGEXP_PREDICATE_2B0DD646);
     }
-    return booleanValue(pattern.matcher(left).matches());
+    return booleanValue(RegexUtils.matches(pattern, left));
   }
 
   @Override

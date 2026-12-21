@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.subscription.tagfilter;
 
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.db.pipe.sink.util.sorter.PipeTableModelTabletEventSorter;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
@@ -132,6 +133,20 @@ public class TabletTagFilterTest {
 
     Assert.assertSame(tablet, TabletTagFilter.filter(tablet, matcher(" TRUE ")));
     Assert.assertNull(TabletTagFilter.filter(tablet, TagFilterMatcher.matchNone()));
+  }
+
+  @Test
+  public void testNestedQuantifierRegexpFailsBoundedly() throws Exception {
+    final Tablet tablet = createTablet();
+    tablet.addValue(0, 0, "a".repeat(3000) + "b");
+    final TagFilterEvaluationException ex =
+        Assert.assertThrows(
+            TagFilterEvaluationException.class,
+            () -> TabletTagFilter.filter(tablet, matcher("region REGEXP \"(a+)+s\"")));
+    Assert.assertTrue(ex.getCause() instanceof IllegalStateException);
+    Assert.assertEquals(
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
+        ex.getCause().getMessage());
   }
 
   private static TagFilterMatcher matcher(final String filter) throws Exception {

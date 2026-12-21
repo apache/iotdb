@@ -20,6 +20,7 @@
 package org.apache.iotdb.library.string;
 
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
+import org.apache.iotdb.library.util.RegexUtils;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.collector.PointCollector;
@@ -41,7 +42,6 @@ import java.util.regex.Pattern;
 /** This function replaces substring according to regex parameter from an input series. */
 public class UDTFRegexReplace implements UDTF {
 
-  private String regex;
   private Pattern pattern;
   private String replace;
   private int limit;
@@ -72,8 +72,7 @@ public class UDTFRegexReplace implements UDTF {
   @Override
   public void beforeStart(UDFParameters udfParameters, UDTFConfigurations udtfConfigurations)
       throws Exception {
-    regex = udfParameters.getString("regex");
-    pattern = Pattern.compile(regex);
+    pattern = Pattern.compile(udfParameters.getString("regex"));
     replace = udfParameters.getString("replace");
     limit = udfParameters.getIntOrDefault("limit", -1);
     offset = udfParameters.getIntOrDefault("offset", 0);
@@ -86,7 +85,7 @@ public class UDTFRegexReplace implements UDTF {
   @Override
   public void transform(Row row, PointCollector collector) throws Exception {
     String origin = row.getString(0);
-    Matcher matcher = pattern.matcher(origin);
+    Matcher matcher = RegexUtils.matcher(pattern, origin);
     String result = getResult(origin, matcher);
     collector.putString(row.getTime(), result);
   }
@@ -97,7 +96,7 @@ public class UDTFRegexReplace implements UDTF {
       return null;
     }
     String origin = row.getString(0);
-    Matcher matcher = pattern.matcher(origin);
+    Matcher matcher = RegexUtils.matcher(pattern, origin);
 
     return getResult(origin, matcher);
   }
@@ -113,7 +112,7 @@ public class UDTFRegexReplace implements UDTF {
         builder.appendNull();
       } else {
         String origin = inputs[i].toString();
-        Matcher matcher = pattern.matcher(origin);
+        Matcher matcher = RegexUtils.matcher(pattern, origin);
         builder.writeBinary(new Binary(getResult(origin, matcher).getBytes()));
       }
     }
@@ -139,9 +138,10 @@ public class UDTFRegexReplace implements UDTF {
       result =
           prefix
               .concat(
-                  origin
-                      .substring(prefix.length(), origin.length() - suffix.length())
-                      .replaceAll(regex, replace))
+                  RegexUtils.matcher(
+                          pattern,
+                          origin.substring(prefix.length(), origin.length() - suffix.length()))
+                      .replaceAll(replace))
               .concat(suffix);
     } else {
       IntArrayList fromIndexList = new IntArrayList();
@@ -159,9 +159,10 @@ public class UDTFRegexReplace implements UDTF {
       result =
           prefix
               .concat(
-                  origin
-                      .substring(prefix.length(), origin.length() - suffix.length())
-                      .replaceAll(regex, replace))
+                  RegexUtils.matcher(
+                          pattern,
+                          origin.substring(prefix.length(), origin.length() - suffix.length()))
+                      .replaceAll(replace))
               .concat(suffix);
     }
 

@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.subscription.columnfilter;
 
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.subscription.columnfilter.ColumnMetadata;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -111,6 +112,27 @@ public class ColumnFilterParserTest {
     assertRejected("column_name REGEXP \"[\"", "illegal REGEXP pattern");
     assertRejected(
         "column_name LIKE \"temp!\" ESCAPE \"!\"", "LIKE pattern ends with escape character");
+  }
+
+  @Test
+  public void testRegexpAndLikeBacktrackingAreBounded() throws Exception {
+    final ColumnMetadata longColumn =
+        new ColumnMetadata("db1", "weather", "a".repeat(30) + "b", "DOUBLE", "FIELD");
+    final Expression regexpExpr = PARSER.parseAndValidate("column_name REGEXP \"((a*)*)*s\"");
+    final IllegalStateException regexpEx =
+        Assert.assertThrows(
+            IllegalStateException.class,
+            () -> ColumnFilterEvaluator.evaluate(regexpExpr, longColumn));
+    Assert.assertEquals(
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, regexpEx.getMessage());
+
+    final Expression likeExpr = PARSER.parseAndValidate("column_name LIKE \"%a%a%a%a%a%a%a%a%s\"");
+    final IllegalStateException likeEx =
+        Assert.assertThrows(
+            IllegalStateException.class,
+            () -> ColumnFilterEvaluator.evaluate(likeExpr, longColumn));
+    Assert.assertEquals(
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, likeEx.getMessage());
   }
 
   private static boolean evaluate(final String expression, final ColumnMetadata metadata)

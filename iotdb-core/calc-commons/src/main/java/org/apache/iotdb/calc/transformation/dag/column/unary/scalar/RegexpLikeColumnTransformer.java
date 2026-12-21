@@ -21,6 +21,7 @@ package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransformer;
+import org.apache.iotdb.commons.utils.RegexUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
@@ -43,7 +44,7 @@ public class RegexpLikeColumnTransformer extends UnaryColumnTransformer {
     for (int i = 0, n = column.getPositionCount(); i < n; i++) {
       if (!column.isNull(i)) {
         String currentValue = column.getBinary(i).getStringValue(TSFileConfig.STRING_CHARSET);
-        columnBuilder.writeBoolean(pattern.matcher(currentValue).matches());
+        columnBuilder.writeBoolean(RegexUtils.matches(pattern, currentValue));
       } else {
         columnBuilder.appendNull();
       }
@@ -55,7 +56,7 @@ public class RegexpLikeColumnTransformer extends UnaryColumnTransformer {
     for (int i = 0, n = column.getPositionCount(); i < n; i++) {
       if (selection[i] && !column.isNull(i)) {
         String currentValue = column.getBinary(i).getStringValue(TSFileConfig.STRING_CHARSET);
-        columnBuilder.writeBoolean(pattern.matcher(currentValue).matches());
+        columnBuilder.writeBoolean(RegexUtils.matches(pattern, currentValue));
       } else {
         columnBuilder.appendNull();
       }

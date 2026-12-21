@@ -1000,13 +1000,14 @@ public class IoTDBDescriptor {
         .setDfsClientFailoverProxyProvider(
             properties.getProperty(
                 "dfs_client_failover_proxy_provider", conf.getDfsClientFailoverProxyProvider()));
+    int patternMatchingThreshold =
+        Integer.parseInt(
+            properties.getProperty(
+                "pattern_matching_threshold", String.valueOf(conf.getPatternMatchingThreshold())));
+    conf.setPatternMatchingThreshold(patternMatchingThreshold);
     TSFileDescriptor.getInstance()
         .getConfig()
-        .setPatternMatchingThreshold(
-            Integer.parseInt(
-                properties.getProperty(
-                    "pattern_matching_threshold",
-                    String.valueOf(conf.getPatternMatchingThreshold()))));
+        .setPatternMatchingThreshold(patternMatchingThreshold);
     TSFileDescriptor.getInstance()
         .getConfig()
         .setUseKerberos(

@@ -136,6 +136,7 @@ import org.apache.iotdb.commons.udf.builtin.relational.tvf.FFTTableFunction;
 import org.apache.iotdb.commons.udf.builtin.relational.tvf.M4TableFunction;
 import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
 import org.apache.iotdb.commons.utils.FileUtils;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
@@ -2513,14 +2514,12 @@ public class StatementAnalyzer {
             throw new SemanticException(
                 String.format(DataNodeQueryMessages.INVALID_REGEX, node.getPattern()));
           }
-          Matcher matcher = pattern.matcher("");
-
           for (Field field : fields) {
             String columnName = field.getName().orElse(null);
             if (columnName == null) {
               throw new SemanticException(DataNodeQueryMessages.UNKNOWN_COLUMNNAME + field);
             }
-            matcher.reset(columnName);
+            Matcher matcher = RegexUtils.matcher(pattern, columnName);
             if (matcher.matches()) {
               matchedColumns.add(new Identifier(columnName));
 
