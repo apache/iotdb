@@ -36,6 +36,8 @@ import org.apache.tsfile.utils.Binary;
 import org.eclipse.collections.impl.list.mutable.primitive.IntArrayList;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -44,6 +46,7 @@ public class UDTFRegexReplace implements UDTF {
 
   private Pattern pattern;
   private String replace;
+  private boolean hasReplacementMeta;
   private int limit;
   private int offset;
   private boolean reverse;
@@ -74,6 +77,7 @@ public class UDTFRegexReplace implements UDTF {
       throws Exception {
     pattern = Pattern.compile(udfParameters.getString("regex"));
     replace = udfParameters.getString("replace");
+    hasReplacementMeta = replace.indexOf('$') >= 0 || replace.indexOf('\\') >= 0;
     limit = udfParameters.getIntOrDefault("limit", -1);
     offset = udfParameters.getIntOrDefault("offset", 0);
     reverse = udfParameters.getBooleanOrDefault("reverse", false);
@@ -119,53 +123,141 @@ public class UDTFRegexReplace implements UDTF {
   }
 
   private String getResult(String origin, Matcher matcher) {
-    String result;
-    if (reverse) {
-      IntArrayList endIndexList = new IntArrayList();
-      while (matcher.find()) {
-        endIndexList.add(matcher.end());
-      }
-      String suffix;
-      if (endIndexList.size() < offset + 1) {
-        suffix = origin;
-      } else {
-        suffix = origin.substring(endIndexList.get(endIndexList.size() - offset - 1));
-      }
-      String prefix = "";
-      if (limit != -1 && endIndexList.size() >= limit + offset + 1) {
-        prefix = origin.substring(0, endIndexList.get(endIndexList.size() - limit - offset - 1));
-      }
-      result =
-          prefix
-              .concat(
-                  RegexUtils.matcher(
-                          pattern,
-                          origin.substring(prefix.length(), origin.length() - suffix.length()))
-                      .replaceAll(replace))
-              .concat(suffix);
-    } else {
-      IntArrayList fromIndexList = new IntArrayList();
-      while (matcher.find() && fromIndexList.size() < limit + offset + 2) {
-        fromIndexList.add(matcher.start());
-      }
-      String prefix = origin;
-      if (fromIndexList.size() >= offset + 1) {
-        prefix = origin.substring(0, fromIndexList.get(offset));
-      }
-      String suffix = "";
-      if (limit != -1 && fromIndexList.size() >= limit + offset + 1) {
-        suffix = origin.substring(fromIndexList.get(limit + offset));
-      }
-      result =
-          prefix
-              .concat(
-                  RegexUtils.matcher(
-                          pattern,
-                          origin.substring(prefix.length(), origin.length() - suffix.length()))
-                      .replaceAll(replace))
-              .concat(suffix);
+    if (limit == 0) {
+      return origin;
     }
+    if (reverse) {
+      IntArrayList startIndexList = new IntArrayList();
+      IntArrayList endIndexList = new IntArrayList();
+      List<String> expandedReplacements = hasReplacementMeta ? new ArrayList<>() : null;
+      while (matcher.find()) {
+        startIndexList.add(matcher.start());
+        endIndexList.add(matcher.end());
+        if (hasReplacementMeta) {
+          StringBuilder expanded = new StringBuilder();
+          appendExpandedReplacement(expanded, matcher, origin, replace);
+          expandedReplacements.add(expanded.toString());
+        }
+      }
+      int totalMatches = startIndexList.size();
+      if (totalMatches <= offset) {
+        return origin;
+      }
+      int toMatch = totalMatches - offset;
+      int fromMatch = limit == -1 ? 0 : Math.max(0, toMatch - limit);
+      StringBuilder result = new StringBuilder(origin.length());
+      int cursor = 0;
+      for (int i = fromMatch; i < toMatch; i++) {
+        // Copy slices from the raw String so output construction does not charge
+        // BoundedCharSequence
+        result.append(origin, cursor, startIndexList.get(i));
+        result.append(hasReplacementMeta ? expandedReplacements.get(i) : replace);
+        cursor = endIndexList.get(i);
+      }
+      result.append(origin, cursor, origin.length());
+      return result.toString();
+    } else {
+      StringBuilder result = null;
+      int cursor = 0;
+      int matchIndex = 0;
+      int replacedCount = 0;
+      while (matcher.find()) {
+        if (matchIndex++ < offset) {
+          continue;
+        }
+        if (result == null) {
+          result = new StringBuilder(origin.length());
+        }
+        result.append(origin, cursor, matcher.start());
+        if (hasReplacementMeta) {
+          appendExpandedReplacement(result, matcher, origin, replace);
+        } else {
+          result.append(replace);
+        }
+        cursor = matcher.end();
+        replacedCount++;
+        if (limit != -1 && replacedCount >= limit) {
+          break;
+        }
+      }
+      if (result == null) {
+        return origin;
+      }
+      result.append(origin, cursor, origin.length());
+      return result.toString();
+    }
+  }
 
-    return result;
+  private static void appendExpandedReplacement(
+      StringBuilder result, Matcher matcher, String origin, String replacement) {
+    int cursor = 0;
+    while (cursor < replacement.length()) {
+      char nextChar = replacement.charAt(cursor);
+      if (nextChar == '\\') {
+        cursor++;
+        if (cursor == replacement.length()) {
+          throw new IllegalArgumentException(
+              LibraryUdfMessages.EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB);
+        }
+        result.append(replacement.charAt(cursor));
+        cursor++;
+      } else if (nextChar == '$') {
+        cursor++;
+        if (cursor == replacement.length()) {
+          throw new IllegalArgumentException(
+              LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
+        }
+        nextChar = replacement.charAt(cursor);
+        int groupStart;
+        int groupEnd;
+        if (nextChar == '{') {
+          cursor++;
+          StringBuilder groupName = new StringBuilder();
+          while (cursor < replacement.length()) {
+            char ch = replacement.charAt(cursor);
+            if (ch == '}') {
+              break;
+            }
+            groupName.append(ch);
+            cursor++;
+          }
+          if (cursor == replacement.length() || replacement.charAt(cursor) != '}') {
+            throw new IllegalArgumentException(
+                LibraryUdfMessages.EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA);
+          }
+          cursor++;
+          String name = groupName.toString();
+          groupStart = matcher.start(name);
+          groupEnd = matcher.end(name);
+        } else {
+          int refNum = nextChar - '0';
+          if (refNum < 0 || refNum > 9) {
+            throw new IllegalArgumentException(
+                LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
+          }
+          cursor++;
+          while (cursor < replacement.length()) {
+            int nextDigit = replacement.charAt(cursor) - '0';
+            if (nextDigit < 0 || nextDigit > 9) {
+              break;
+            }
+            int newRefNum = refNum * 10 + nextDigit;
+            if (matcher.groupCount() < newRefNum) {
+              break;
+            }
+            refNum = newRefNum;
+            cursor++;
+          }
+          groupStart = matcher.start(refNum);
+          groupEnd = matcher.end(refNum);
+        }
+        if (groupStart != -1 && groupEnd != -1) {
+          result.append(origin, groupStart, groupEnd);
+        }
+      } else {
+        result.append(nextChar);
+        cursor++;
+      }
+    }
   }
 }

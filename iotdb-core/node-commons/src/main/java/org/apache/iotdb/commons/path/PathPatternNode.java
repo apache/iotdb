@@ -19,8 +19,6 @@
 
 package org.apache.iotdb.commons.path;
 
-import org.apache.iotdb.commons.utils.RegexUtils;
-
 import org.apache.ratis.thirdparty.com.google.common.collect.Sets;
 import org.apache.tsfile.utils.Accountable;
 import org.apache.tsfile.utils.PublicBAOS;
@@ -101,7 +99,7 @@ public class PathPatternNode<V, S extends PathPatternNode.Serializer<V>> impleme
     }
     for (final Map.Entry<String, Pattern> entry :
         childrenPatternsWithNonTrivialWildcard.entrySet()) {
-      if (RegexUtils.matches(entry.getValue(), nodeName)) {
+      if (entry.getValue().matcher(nodeName).matches()) {
         res.add(children.get(entry.getKey()));
       }
     }

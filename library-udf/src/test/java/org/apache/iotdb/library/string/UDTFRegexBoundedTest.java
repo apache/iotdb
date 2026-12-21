@@ -27,6 +27,7 @@ import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.read.common.block.column.BinaryColumn;
 import org.apache.tsfile.read.common.block.column.BinaryColumnBuilder;
 import org.apache.tsfile.read.common.block.column.IntColumnBuilder;
@@ -79,15 +80,8 @@ public class UDTFRegexBoundedTest {
   @Test
   public void testUDTFRegexReplaceBoundsBacktracking() throws Exception {
     for (final boolean reverse : new boolean[] {false, true}) {
-      final UDTFRegexReplace udtf = new UDTFRegexReplace();
-      final Map<String, String> attrs = new HashMap<>();
-      attrs.put("regex", NESTED_QUANTIFIER_REGEX);
-      attrs.put("replace", "X");
-      attrs.put("reverse", String.valueOf(reverse));
-      udtf.beforeStart(
-          new UDFParameters(
-              Collections.singletonList("s1"), Collections.singletonList(Type.TEXT), attrs),
-          new UDTFConfigurations(ZoneId.of("UTC")));
+      final UDTFRegexReplace udtf =
+          createRegexReplace(NESTED_QUANTIFIER_REGEX, "X", -1, 0, reverse);
 
       Assert.assertEquals("xxXyy", udtf.transform(createStringRow(1L, "xxaaasyy")));
 
@@ -108,6 +102,61 @@ public class UDTFRegexBoundedTest {
       Assert.assertEquals(
           LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
           colEx.getMessage());
+    }
+  }
+
+  @Test
+  public void testUDTFRegexReplaceOffsetLimitBackreferencesAndLargeBenignInput() throws Exception {
+    // Forward & reverse offset/limit semantics
+    Assert.assertEquals(
+        "a1bXcXd4",
+        createRegexReplace("\\d", "X", 2, 1, false).transform(createStringRow(1L, "a1b2c3d4")));
+    Assert.assertEquals(
+        "a1bXcXd4",
+        createRegexReplace("\\d", "X", 2, 1, true).transform(createStringRow(1L, "a1b2c3d4")));
+    Assert.assertEquals(
+        "a1b2c3d4",
+        createRegexReplace("\\d", "X", 0, 0, false).transform(createStringRow(1L, "a1b2c3d4")));
+    Assert.assertEquals(
+        "a1b2c3d4",
+        createRegexReplace("\\d", "X", 2, 10, true).transform(createStringRow(1L, "a1b2c3d4")));
+
+    // Group backreferences ($1, named ${num}, escaped \$ and \\)
+    Assert.assertEquals(
+        "[cluster-24] [SUCCESS]",
+        createRegexReplace("192\\.168\\.0\\.(\\d+)", "cluster-$1", -1, 0, false)
+            .transform(createStringRow(1L, "[192.168.0.24] [SUCCESS]")));
+    Assert.assertEquals(
+        "[\\$24]",
+        createRegexReplace("192\\.168\\.0\\.(?<num>\\d+)", "\\\\\\$${num}", -1, 0, true)
+            .transform(createStringRow(1L, "[192.168.0.24]")));
+
+    // Benign >500KB TEXT input succeeds under default 1,000,000 threshold because single-pass
+    // replacement copies unmatched slices directly from the raw String.
+    final String largeBenign = "z".repeat(700_000) + "target";
+    final String expectedLarge = "z".repeat(700_000) + "OK";
+    for (final boolean reverse : new boolean[] {false, true}) {
+      Assert.assertEquals(
+          expectedLarge,
+          createRegexReplace("target", "OK", -1, 0, reverse)
+              .transform(createStringRow(1L, largeBenign)));
+    }
+
+    // Single-pass budget check: a 70-char linear scan succeeds under threshold=100 (whereas a
+    // 2-pass matcher would exceed 100 accesses).
+    final int original = TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold();
+    try {
+      TSFileDescriptor.getInstance().getConfig().setPatternMatchingThreshold(100);
+      final String mediumInput = "z".repeat(60) + "target";
+      final String expectedMedium = "z".repeat(60) + "OK";
+      for (final boolean reverse : new boolean[] {false, true}) {
+        Assert.assertEquals(
+            expectedMedium,
+            createRegexReplace("target", "OK", -1, 0, reverse)
+                .transform(createStringRow(1L, mediumInput)));
+      }
+    } finally {
+      TSFileDescriptor.getInstance().getConfig().setPatternMatchingThreshold(original);
     }
   }
 
@@ -139,6 +188,27 @@ public class UDTFRegexBoundedTest {
     Assert.assertEquals(
         LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
         colEx.getMessage());
+  }
+
+  private static UDTFRegexReplace createRegexReplace(
+      final String regex,
+      final String replace,
+      final int limit,
+      final int offset,
+      final boolean reverse)
+      throws Exception {
+    final UDTFRegexReplace udtf = new UDTFRegexReplace();
+    final Map<String, String> attrs = new HashMap<>();
+    attrs.put("regex", regex);
+    attrs.put("replace", replace);
+    attrs.put("limit", String.valueOf(limit));
+    attrs.put("offset", String.valueOf(offset));
+    attrs.put("reverse", String.valueOf(reverse));
+    udtf.beforeStart(
+        new UDFParameters(
+            Collections.singletonList("s1"), Collections.singletonList(Type.TEXT), attrs),
+        new UDTFConfigurations(ZoneId.of("UTC")));
+    return udtf;
   }
 
   private static Column createBinaryColumn(final String value) {

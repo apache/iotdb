@@ -1861,15 +1861,19 @@ public abstract class IoTDBScalarFunctionTableBase extends IoTDBCastFunctionTabl
           DATABASE_NAME);
       tableAssertTestFail(
           "SELECT regexp_like(s1, '(a+)+s') FROM " + table,
-          "Pattern access threshold exceeded",
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
           DATABASE_NAME);
       tableAssertTestFail(
           "SELECT regexp_like(s1, s2) FROM " + table,
-          "Pattern access threshold exceeded",
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT regexp_like('" + longMismatch + "', '(a+)+s') FROM " + table,
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
           DATABASE_NAME);
       tableAssertTestFail(
           "SELECT s1 FROM " + table + " WHERE regexp_like(s1, '(a+)+s')",
-          "Pattern access threshold exceeded",
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
           DATABASE_NAME);
     } finally {
       try (Connection connection = EnvFactory.getEnv().getTableConnection();

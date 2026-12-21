@@ -100,7 +100,7 @@ public abstract class IoTDBColumnsMatchTableIT extends IoTDBNullValueTableViewBa
     try {
       tableAssertTestFail(
           "SELECT COLUMNS('((a*)*)*s') FROM " + table,
-          "Pattern access threshold exceeded",
+          "701: Pattern access threshold exceeded",
           DATABASE_NAME);
     } finally {
       try (Connection connection = EnvFactory.getEnv().getTableConnection();

@@ -2520,7 +2520,13 @@ public class StatementAnalyzer {
               throw new SemanticException(DataNodeQueryMessages.UNKNOWN_COLUMNNAME + field);
             }
             Matcher matcher = RegexUtils.matcher(pattern, columnName);
-            if (matcher.matches()) {
+            boolean matched;
+            try {
+              matched = matcher.matches();
+            } catch (IllegalStateException e) {
+              throw new SemanticException(e.getMessage());
+            }
+            if (matched) {
               matchedColumns.add(new Identifier(columnName));
 
               // process alias

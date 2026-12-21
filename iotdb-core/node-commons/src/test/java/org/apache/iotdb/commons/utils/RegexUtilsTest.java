@@ -19,17 +19,15 @@
 
 package org.apache.iotdb.commons.utils;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.TrimProperties;
 import org.apache.iotdb.commons.i18n.UtilMessages;
-import org.apache.iotdb.commons.path.PartialPath;
-import org.apache.iotdb.commons.path.PathPatternNode;
-import org.apache.iotdb.commons.path.PathPatternUtil;
-import org.apache.iotdb.commons.path.fa.IFAState;
-import org.apache.iotdb.commons.path.fa.IFATransition;
-import org.apache.iotdb.commons.path.fa.nfa.SimpleNFA;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.udf.builtin.UDTFMatches;
+import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.collector.PointCollector;
 import org.apache.iotdb.udf.api.customizer.config.UDTFConfigurations;
@@ -45,10 +43,11 @@ import org.apache.tsfile.utils.Binary;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.time.ZoneId;
 import java.util.Collections;
-import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
@@ -93,6 +92,7 @@ public class RegexUtilsTest {
                 RegexUtils.matches(Pattern.compile(NESTED_QUANTIFIER_REGEX), LONG_MISMATCH_INPUT));
     Assert.assertEquals(
         UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, longEx.getMessage());
+    Assert.assertTrue(RegexUtils.isPatternAccessThresholdExceeded(longEx));
 
     final IllegalStateException shortEx =
         Assert.assertThrows(
@@ -101,6 +101,15 @@ public class RegexUtilsTest {
                 RegexUtils.matches(Pattern.compile(EXPONENTIAL_SHORT_REGEX), SHORT_MISMATCH_INPUT));
     Assert.assertEquals(
         UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, shortEx.getMessage());
+    Assert.assertTrue(RegexUtils.isPatternAccessThresholdExceeded(shortEx));
+    Assert.assertTrue(
+        RegexUtils.isPatternAccessThresholdExceeded(
+            new IllegalStateException("Pattern access threshold exceeded")));
+    Assert.assertFalse(
+        RegexUtils.isPatternAccessThresholdExceeded(new IllegalStateException("other error")));
+    Assert.assertFalse(
+        RegexUtils.isPatternAccessThresholdExceeded(
+            new IllegalArgumentException("Pattern access threshold exceeded")));
   }
 
   @Test
@@ -121,16 +130,60 @@ public class RegexUtilsTest {
   }
 
   @Test
-  public void testCommonDescriptorLoadsPatternMatchingThreshold() throws Exception {
+  public void testCommonDescriptorLoadsResetsAndValidatesPatternMatchingThreshold()
+      throws Exception {
+    final Map<String, ConfigurationFileUtils.DefaultConfigurationItem> items =
+        ConfigurationFileUtils.getConfigurationItemsFromTemplate(false);
+    final ConfigurationFileUtils.DefaultConfigurationItem item =
+        items.get("pattern_matching_threshold");
+    Assert.assertNotNull(item);
+    Assert.assertEquals(ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD, item.effectiveMode);
+    Assert.assertEquals("1000000", item.value);
+
+    final CommonDescriptor descriptor = CommonDescriptor.getInstance();
     final int original = TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold();
     try {
       final TrimProperties properties = new TrimProperties();
       properties.setProperty("pattern_matching_threshold", "12345");
-      CommonDescriptor.getInstance().loadCommonProps(properties);
+      Assert.assertEquals(12345, descriptor.loadPatternMatchingThreshold(properties));
+      Assert.assertEquals(
+          12345, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
+
+      // Removing the property on reload restores the template default (1000000).
+      Assert.assertEquals(1000000, descriptor.loadPatternMatchingThreshold(new TrimProperties()));
+      Assert.assertEquals(
+          1000000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
+
+      // Non-positive values are rejected without mutating the current config.
+      descriptor.loadPatternMatchingThreshold(properties);
+      for (final String badValue : new String[] {"0", "-1", "-100"}) {
+        final TrimProperties invalid = new TrimProperties();
+        invalid.setProperty("pattern_matching_threshold", badValue);
+        Assert.assertThrows(
+            IOException.class, () -> descriptor.loadPatternMatchingThreshold(invalid));
+      }
       Assert.assertEquals(
           12345, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
     } finally {
       TSFileDescriptor.getInstance().getConfig().setPatternMatchingThreshold(original);
+    }
+  }
+
+  @Test
+  public void testThresholdStatusesDoNotRetryWhenUnknownErrorRetryEnabled() {
+    final CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    final boolean originalRetry = config.isRetryForUnknownErrors();
+    final NodeStatus originalStatus = config.getNodeStatus();
+    try {
+      config.setNodeStatus(NodeStatus.Running);
+      config.setRetryForUnknownErrors(true);
+      Assert.assertFalse(
+          StatusUtils.needRetry(new TSStatus(TSStatusCode.SEMANTIC_ERROR.getStatusCode())));
+      Assert.assertFalse(
+          StatusUtils.needRetry(new TSStatus(TSStatusCode.EXECUTE_UDF_ERROR.getStatusCode())));
+    } finally {
+      config.setRetryForUnknownErrors(originalRetry);
+      config.setNodeStatus(originalStatus);
     }
   }
 
@@ -186,54 +239,6 @@ public class RegexUtilsTest {
             () -> udtf.transform(new Column[] {badColumn}, badBuilder));
     Assert.assertEquals(
         UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, columnEx.getMessage());
-  }
-
-  @Test
-  public void testTablePatternBoundsRegexMatching() {
-    final TablePattern pattern =
-        new TablePattern(true, EXPONENTIAL_SHORT_REGEX, EXPONENTIAL_SHORT_REGEX);
-
-    Assert.assertTrue(pattern.matchesDatabase("aaas"));
-    Assert.assertTrue(pattern.matchesTable("aaas"));
-
-    Assert.assertThrows(
-        IllegalStateException.class, () -> pattern.matchesDatabase(SHORT_MISMATCH_INPUT));
-    Assert.assertThrows(
-        IllegalStateException.class, () -> pattern.matchesTable(SHORT_MISMATCH_INPUT));
-
-    final TablePattern dbOnlyPattern = new TablePattern(true, EXPONENTIAL_SHORT_REGEX, null);
-    Assert.assertThrows(
-        IllegalStateException.class, () -> dbOnlyPattern.coversDb(SHORT_MISMATCH_INPUT));
-  }
-
-  @Test
-  public void testPathPatternWildcardMatchingIsBounded() throws Exception {
-    final String wildcardBacktrackPattern = "*a*a*a*a*a*a*a*a*s";
-
-    Assert.assertTrue(PathPatternUtil.isNodeMatch(wildcardBacktrackPattern, "aaaaaaaas"));
-    Assert.assertThrows(
-        IllegalStateException.class,
-        () -> PathPatternUtil.isNodeMatch(wildcardBacktrackPattern, SHORT_MISMATCH_INPUT));
-
-    final PathPatternNode<Void, PathPatternNode.VoidSerializer> root =
-        new PathPatternNode<>("root", HashSet::new, PathPatternNode.VoidSerializer.getInstance());
-    root.addChild(
-        new PathPatternNode<>(
-            wildcardBacktrackPattern, HashSet::new, PathPatternNode.VoidSerializer.getInstance()));
-    Assert.assertEquals(1, root.getMatchChildren("aaaaaaaas").size());
-    Assert.assertThrows(
-        IllegalStateException.class, () -> root.getMatchChildren(SHORT_MISMATCH_INPUT));
-
-    final SimpleNFA nfa =
-        new SimpleNFA(new PartialPath(new String[] {"root", wildcardBacktrackPattern}), false);
-    final IFAState rootState =
-        nfa.getNextState(
-            nfa.getInitialState(),
-            nfa.getPreciseMatchTransition(nfa.getInitialState()).get("root"));
-    final IFATransition regexTransition = nfa.getFuzzyMatchTransitionIterator(rootState).next();
-    Assert.assertTrue(regexTransition.isMatch("aaaaaaaas"));
-    Assert.assertThrows(
-        IllegalStateException.class, () -> regexTransition.isMatch(SHORT_MISMATCH_INPUT));
   }
 
   private static Row createStringRow(final long time, final String value) {

@@ -33,6 +33,10 @@ import java.util.regex.Pattern;
  */
 public final class RegexUtils {
 
+  // TsFile's built-in MatcherInput throws this English message regardless of IoTDB build locale.
+  private static final String TSFILE_PATTERN_ACCESS_THRESHOLD_EXCEEDED =
+      "Pattern access threshold exceeded";
+
   private RegexUtils() {}
 
   public static CharSequence boundedInput(final CharSequence input) {
@@ -45,13 +49,39 @@ public final class RegexUtils {
     return new BoundedCharSequence(input, new AccessCounter(accessThreshold));
   }
 
+  /**
+   * Creates a {@link Matcher} whose input is wrapped in a bounded {@link CharSequence} limited by
+   * {@code pattern_matching_threshold}.
+   *
+   * <p>Callers must <b>not</b> call {@link Matcher#reset(CharSequence)} with a raw {@link
+   * CharSequence} on the returned matcher, as {@code reset(CharSequence)} replaces the underlying
+   * text and would bypass the character-access limit. Create a new matcher via {@link
+   * #matcher(Pattern, CharSequence)} or pass {@link #boundedInput(CharSequence)} instead.
+   */
   public static Matcher matcher(final Pattern pattern, final CharSequence input) {
     return pattern.matcher(boundedInput(input));
   }
 
+  /**
+   * Creates a {@link Matcher} whose input is wrapped in a bounded {@link CharSequence} limited by
+   * {@code accessThreshold}.
+   *
+   * <p>Callers must <b>not</b> call {@link Matcher#reset(CharSequence)} with a raw {@link
+   * CharSequence} on the returned matcher; create a new matcher via {@link #matcher(Pattern,
+   * CharSequence, int)} or pass {@link #boundedInput(CharSequence, int)} instead.
+   */
   public static Matcher matcher(
       final Pattern pattern, final CharSequence input, final int accessThreshold) {
     return pattern.matcher(boundedInput(input, accessThreshold));
+  }
+
+  public static boolean isPatternAccessThresholdExceeded(final Throwable throwable) {
+    if (!(throwable instanceof IllegalStateException)) {
+      return false;
+    }
+    final String message = throwable.getMessage();
+    return UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728.equals(message)
+        || TSFILE_PATTERN_ACCESS_THRESHOLD_EXCEEDED.equals(message);
   }
 
   public static boolean matches(final Pattern pattern, final CharSequence input) {

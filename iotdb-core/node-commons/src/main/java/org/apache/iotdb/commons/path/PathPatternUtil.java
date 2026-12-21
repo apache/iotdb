@@ -19,8 +19,6 @@
 
 package org.apache.iotdb.commons.path;
 
-import org.apache.iotdb.commons.utils.RegexUtils;
-
 import java.util.regex.Pattern;
 
 import static org.apache.iotdb.commons.conf.IoTDBConstant.MULTI_LEVEL_PATH_WILDCARD;
@@ -55,7 +53,7 @@ public class PathPatternUtil {
         || patternNode.equals(MULTI_LEVEL_PATH_WILDCARD)) {
       return true;
     }
-    return RegexUtils.matches(compileNodePattern(patternNode), nodeName);
+    return compileNodePattern(patternNode).matcher(nodeName).matches();
   }
 
   static Pattern compileNodePattern(final String patternNode) {

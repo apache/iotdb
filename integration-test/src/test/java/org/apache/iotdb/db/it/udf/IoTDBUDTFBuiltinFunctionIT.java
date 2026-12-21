@@ -23,6 +23,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.AfterClass;
 import org.junit.Assert;
@@ -350,14 +351,11 @@ public class IoTDBUDTFBuiltinFunctionIT {
           assertTrue(Boolean.parseBoolean(rs.getString(3)));
         }
 
-        final String[] nestedQuantifierQueries = {
+        final String[] udfQueries = {
           "SELECT STRING_MATCHES(s_text, 'regex'='(a+)+s') FROM " + device,
-          "SELECT STRING_MATCHES(s_text, 'regex'='(a+)+s') FROM " + device + " ALIGN BY DEVICE",
-          "SELECT s_text REGEXP '(a+)+s' FROM " + device,
-          "SELECT s_text FROM " + device + " WHERE s_text REGEXP '(a+)+s' OR s_int > 10",
-          "SELECT s_text FROM " + device + " WHERE s_text REGEXP '(a+)+s'"
+          "SELECT STRING_MATCHES(s_text, 'regex'='(a+)+s') FROM " + device + " ALIGN BY DEVICE"
         };
-        for (final String sql : nestedQuantifierQueries) {
+        for (final String sql : udfQueries) {
           try {
             try (ResultSet rs = readerStmt.executeQuery(sql)) {
               while (rs.next()) {
@@ -366,6 +364,32 @@ public class IoTDBUDTFBuiltinFunctionIT {
             }
             fail("Expected pattern access threshold exception for query: " + sql);
           } catch (SQLException e) {
+            assertTrue(
+                "Unexpected status code for query [" + sql + "]: " + e.getMessage(),
+                e.getMessage().startsWith(TSStatusCode.EXECUTE_UDF_ERROR.getStatusCode() + ": "));
+            assertTrue(
+                "Unexpected error message for query [" + sql + "]: " + e.getMessage(),
+                e.getMessage().contains("Pattern access threshold exceeded"));
+          }
+        }
+
+        final String[] regexpQueries = {
+          "SELECT s_text REGEXP '(a+)+s' FROM " + device,
+          "SELECT s_text FROM " + device + " WHERE s_text REGEXP '(a+)+s' OR s_int > 10",
+          "SELECT s_text FROM " + device + " WHERE s_text REGEXP '(a+)+s'"
+        };
+        for (final String sql : regexpQueries) {
+          try {
+            try (ResultSet rs = readerStmt.executeQuery(sql)) {
+              while (rs.next()) {
+                // drain until pattern access threshold error is raised
+              }
+            }
+            fail("Expected pattern access threshold exception for query: " + sql);
+          } catch (SQLException e) {
+            assertTrue(
+                "Unexpected status code for query [" + sql + "]: " + e.getMessage(),
+                e.getMessage().startsWith(TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": "));
             assertTrue(
                 "Unexpected error message for query [" + sql + "]: " + e.getMessage(),
                 e.getMessage().contains("Pattern access threshold exceeded"));

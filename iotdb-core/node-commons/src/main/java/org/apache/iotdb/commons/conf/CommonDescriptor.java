@@ -27,6 +27,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TAuditConfig;
 import org.apache.iotdb.confignode.rpc.thrift.TGlobalConfig;
 import org.apache.iotdb.rpc.RpcSslUtils;
 
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -567,6 +568,7 @@ public class CommonDescriptor {
             properties.getProperty(
                 "subscription_consensus_idle_safe_time_barrier_interval_ms",
                 String.valueOf(config.getSubscriptionConsensusIdleSafeTimeBarrierIntervalMs()))));
+    loadPatternMatchingThreshold(properties);
   }
 
   static float parseSubscriptionCacheMemoryUsagePercentage(final String value) throws IOException {
@@ -595,17 +597,33 @@ public class CommonDescriptor {
                 "enable_retry_for_unknown_error",
                 ConfigurationFileUtils.getConfigurationDefaultValue(
                     "enable_retry_for_unknown_error"))));
+  }
 
+  /**
+   * Parse, validate and apply {@code pattern_matching_threshold} to {@link TSFileDescriptor}, then
+   * return the applied value. Shared by both startup and hot-reload paths across ConfigNode and
+   * DataNode so removing the property on {@code LOAD CONFIGURATION} restores the template default
+   * and non-positive values are rejected.
+   */
+  public int loadPatternMatchingThreshold(final TrimProperties properties) throws IOException {
+    String defaultValue =
+        ConfigurationFileUtils.getConfigurationDefaultValue("pattern_matching_threshold");
+    if (defaultValue == null) {
+      defaultValue = String.valueOf(new TSFileConfig().getPatternMatchingThreshold());
+    }
+    int patternMatchingThreshold =
+        Integer.parseInt(properties.getProperty("pattern_matching_threshold", defaultValue).trim());
+    if (patternMatchingThreshold <= 0) {
+      throw new IOException(
+          String.format(
+              CommonMessages
+                  .EXCEPTION_PATTERN_MATCHING_THRESHOLD_MUST_BE_GREATER_THAN_0_BUT_WAS_ARG_793E5A4D,
+              patternMatchingThreshold));
+    }
     TSFileDescriptor.getInstance()
         .getConfig()
-        .setPatternMatchingThreshold(
-            Integer.parseInt(
-                properties.getProperty(
-                    "pattern_matching_threshold",
-                    String.valueOf(
-                        TSFileDescriptor.getInstance()
-                            .getConfig()
-                            .getPatternMatchingThreshold()))));
+        .setPatternMatchingThreshold(patternMatchingThreshold);
+    return patternMatchingThreshold;
   }
 
   /**

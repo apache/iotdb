@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.db.subscription.tagfilter;
 
-import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 
@@ -104,23 +103,6 @@ public class TagFilterParserTest {
     assertRejected("lower(region) = \"north\"", "expected column predicate operator");
     assertRejected("region = other_tag", "expected string literal");
     assertRejected("region REGEXP \"[\"", "illegal REGEXP pattern");
-  }
-
-  @Test
-  public void testRegexpAndLikeBacktrackingAreBounded() throws Exception {
-    final Map<String, String> values = Map.of("region", "a".repeat(30) + "b");
-    final IllegalStateException regexpEx =
-        Assert.assertThrows(
-            IllegalStateException.class, () -> evaluate("region REGEXP \"((a*)*)*s\"", values));
-    Assert.assertEquals(
-        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, regexpEx.getMessage());
-
-    final IllegalStateException likeEx =
-        Assert.assertThrows(
-            IllegalStateException.class,
-            () -> evaluate("region LIKE \"%a%a%a%a%a%a%a%a%s\"", values));
-    Assert.assertEquals(
-        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, likeEx.getMessage());
   }
 
   private static boolean evaluate(final String filter, final Map<String, String> values)

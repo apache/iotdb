@@ -45,6 +45,15 @@ public final class RegexUtils {
     return new BoundedCharSequence(input, new AccessCounter(accessThreshold));
   }
 
+  /**
+   * Creates a {@link Matcher} whose input is wrapped in a bounded {@link CharSequence} limited by
+   * {@code pattern_matching_threshold}.
+   *
+   * <p>Callers must <b>not</b> call {@link Matcher#reset(CharSequence)} with a raw {@link
+   * CharSequence} on the returned matcher, as {@code reset(CharSequence)} replaces the underlying
+   * text and would bypass the character-access limit. Create a new matcher via {@link
+   * #matcher(Pattern, CharSequence)} or pass {@link #boundedInput(CharSequence)} instead.
+   */
   public static Matcher matcher(final Pattern pattern, final CharSequence input) {
     return pattern.matcher(boundedInput(input));
   }

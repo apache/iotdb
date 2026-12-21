@@ -335,4 +335,12 @@ public final class LibraryUdfMessages {
 
   public static final String EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728 =
       "正则表达式模式匹配访问次数超过阈值";
+
+  public static final String EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB =
+      "缺少待转义字符";
+
+  public static final String EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE = "非法的分组引用";
+
+  public static final String EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA =
+      "命名捕获组缺少右花括号 '}'";
 }
