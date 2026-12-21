@@ -20,20 +20,23 @@ package org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.ex
 
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.BatchCompactionCannotAlignedException;
+import org.apache.iotdb.db.utils.TypeServices;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.file.metadata.statistics.TimeStatistics;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
-import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.TimeChunkWriter;
 import org.apache.tsfile.write.chunk.ValueChunkWriter;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 
+import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 /** Aligned chunk writer for compaction pages. */
 public class CompactionAlignedChunkWriter extends AlignedChunkWriterImpl {
@@ -148,46 +151,18 @@ public class CompactionAlignedChunkWriter extends AlignedChunkWriterImpl {
     // TsFile exposes the backing array but not the offset of a region. A full-length array
     // starts at zero. Only a view or an overallocated column needs a compact copy.
     int count = column.getPositionCount();
-    return switch (writer.getDataType()) {
-      case BOOLEAN -> {
-        boolean[] array = column.getBooleans();
-        boolean[] values =
-            array.length == count ? array : column.getRegionCopy(0, count).getBooleans();
-        yield (batchSize, offset) -> writer.write(timestamps, values, isNull, batchSize, offset);
-      }
-      case INT32, DATE -> {
-        int[] array = column.getInts();
-        int[] values = array.length == count ? array : column.getRegionCopy(0, count).getInts();
-        yield (batchSize, offset) -> writer.write(timestamps, values, isNull, batchSize, offset);
-      }
-      case INT64, TIMESTAMP -> {
-        long[] array = column.getLongs();
-        long[] values = array.length == count ? array : column.getRegionCopy(0, count).getLongs();
-        yield (batchSize, offset) -> writer.write(timestamps, values, isNull, batchSize, offset);
-      }
-      case FLOAT -> {
-        float[] array = column.getFloats();
-        float[] values = array.length == count ? array : column.getRegionCopy(0, count).getFloats();
-        yield (batchSize, offset) -> writer.write(timestamps, values, isNull, batchSize, offset);
-      }
-      case DOUBLE -> {
-        double[] array = column.getDoubles();
-        double[] values =
-            array.length == count ? array : column.getRegionCopy(0, count).getDoubles();
-        yield (batchSize, offset) -> writer.write(timestamps, values, isNull, batchSize, offset);
-      }
-      case TEXT, STRING, BLOB, OBJECT -> {
-        Binary[] array = column.getBinaries();
-        Binary[] values =
-            array.length == count ? array : column.getRegionCopy(0, count).getBinaries();
-        yield (batchSize, offset) -> writer.write(timestamps, values, isNull, batchSize, offset);
-      }
-      case VECTOR, UNKNOWN ->
-          throw new UnsupportedOperationException(
-              String.format(
-                  StorageEngineMessages.STORAGE_EXCEPTION_UNSUPPORTED_DATA_TYPE_S_D16A1E9A,
-                  writer.getDataType()));
-    };
+    Type type = Type.fromTsDataType(writer.getDataType());
+    TypeServices.ValueChunkArrayBatchWriter batchWriter =
+        TypeServices.StorageEngine.VALUE_CHUNK_ARRAY_BATCH_WRITER_SERVICE.call(type);
+    Function<Column, Object> arrayGetter =
+        TypeServices.StorageEngine.COLUMN_ARRAY_GETTER_SERVICE.call(type);
+    Object values = arrayGetter.apply(column);
+    if (Array.getLength(values) != count) {
+      values = arrayGetter.apply(column.getRegionCopy(0, count));
+    }
+    Object columnValues = values;
+    return (batchSize, offset) ->
+        batchWriter.write(writer, timestamps, columnValues, isNull, offset, batchSize);
   }
 
   @FunctionalInterface
