@@ -248,6 +248,32 @@ public class SubscriptionInfoTopicValidationTest {
   }
 
   @Test
+  public void testAuditOnlyValidationUsesNormalizedSourceOverrides() {
+    final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+    for (final String key : new String[] {"Source.Path", " source.path "}) {
+      assertCreateRejected(
+          subscriptionInfo,
+          Map.of(TopicConstant.PATH_KEY, "root.user.**", key, "root.__audit.**"),
+          "only to the __audit database");
+      assertCreateAccepted(
+          subscriptionInfo,
+          "tree_topic",
+          Map.of(TopicConstant.PATH_KEY, "root.__audit.**", key, "root.user.**"));
+    }
+
+    for (final String key : new String[] {" Source.Database ", "SOURCE.DATABASE-NAME"}) {
+      final Map<String, String> attributes = newInitialTableTopicAttributes();
+      attributes.put(TopicConstant.DATABASE_KEY, "user_db");
+      attributes.put(key, "__audit");
+      assertCreateRejected(subscriptionInfo, attributes, "only to the __audit database");
+
+      attributes.put(TopicConstant.DATABASE_KEY, "__audit");
+      attributes.put(key, "user_db");
+      assertCreateAccepted(subscriptionInfo, "table_topic", attributes);
+    }
+  }
+
+  @Test
   public void testAuditOnlyValidationHandlesSourceInclusionAndExclusion() {
     final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
     final Map<String, String> attributes = new HashMap<>();
@@ -260,7 +286,7 @@ public class SubscriptionInfoTopicValidationTest {
 
     final Map<String, String> attributesWithFullyExcludedUserPath = new HashMap<>();
     attributesWithFullyExcludedUserPath.put(TopicConstant.PATH_KEY, "root.__audit.**,root.user.**");
-    attributesWithFullyExcludedUserPath.put("source.path.exclusion", "root.user.**");
+    attributesWithFullyExcludedUserPath.put(" Source.Path.Exclusion ", "root.user.**");
     assertCreateRejected(
         subscriptionInfo, attributesWithFullyExcludedUserPath, "only to the __audit database");
   }

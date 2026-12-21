@@ -1276,7 +1276,7 @@ public abstract class PipeTaskAgent {
     }
   }
 
-  private void rollbackPipeTask(
+  protected void rollbackPipeTask(
       final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
     try {
       dropPipeTask(consensusGroupId, pipeStaticMeta);

@@ -105,6 +105,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -151,6 +152,51 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   @Override
   protected boolean isPipeDataInsertionEnabled(final PipeStaticMeta pipeStaticMeta) {
     return PipeDataNodeAgent.isPipeDataInsertionEnabled(pipeStaticMeta.getSourceParameters());
+  }
+
+  @Override
+  protected void rollbackPipeTask(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
+    if (!Thread.currentThread().isInterrupted()) {
+      super.rollbackPipeTask(consensusGroupId, pipeStaticMeta, failure);
+      return;
+    }
+
+    final PipeTask pipeTask = pipeTaskManager.getPipeTask(pipeStaticMeta, consensusGroupId);
+    if (pipeTask == null) {
+      super.rollbackPipeTask(consensusGroupId, pipeStaticMeta, failure);
+      return;
+    }
+
+    CompletableFuture.runAsync(
+            () -> {
+              // Wait outside the Pipe metadata lock because start() and drop() may synchronize on
+              // the task instance.
+              synchronized (pipeTask) {
+                // The monitor acquisition waits for any in-progress synchronized lifecycle call.
+              }
+              acquireWriteLock();
+              try {
+                if (pipeTaskManager.getPipeTask(pipeStaticMeta, consensusGroupId) == pipeTask) {
+                  rollbackPipeTaskAfterWait(consensusGroupId, pipeStaticMeta, failure);
+                }
+              } finally {
+                releaseWriteLock();
+              }
+            })
+        .whenComplete(
+            (ignored, rollbackFailure) -> {
+              if (rollbackFailure != null) {
+                LOGGER.warn(
+                    DataNodePipeMessages.EXCEPTION_OCCURS_WHEN_EXECUTING_PIPE_TASK,
+                    rollbackFailure);
+              }
+            });
+  }
+
+  private void rollbackPipeTaskAfterWait(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
+    super.rollbackPipeTask(consensusGroupId, pipeStaticMeta, failure);
   }
 
   @Override

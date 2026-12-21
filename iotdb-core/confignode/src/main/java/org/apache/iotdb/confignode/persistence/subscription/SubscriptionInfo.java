@@ -625,20 +625,13 @@ public class SubscriptionInfo implements SnapshotProcessor {
 
   private static void mergeSourcePrefixAttributes(
       final Map<String, String> sourceAttributes, final Map<String, String> overrides) {
-    for (final String overrideKey : overrides.keySet()) {
-      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
-      sourceAttributes
-          .keySet()
-          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
-    }
-    sourceAttributes.putAll(overrides);
-  }
-
-  private static String reducePipeAttributeKey(final String key) {
-    if (key == null) {
-      return null;
-    }
-    return PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
+    overrides.forEach(
+        (key, value) -> {
+          // Generated pattern keys are bare. Keep the normalized source prefix for exclusions.
+          final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+          sourceAttributes.remove(PipeParameters.KeyReducer.reduce(normalizedKey));
+          sourceAttributes.put(normalizedKey, value);
+        });
   }
 
   private void validateIncrementalTopicAttributes(final TopicConfig topicConfig)

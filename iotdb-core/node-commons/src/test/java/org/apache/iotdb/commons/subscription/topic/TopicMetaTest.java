@@ -20,6 +20,9 @@
 package org.apache.iotdb.commons.subscription.topic;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
+import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
@@ -153,6 +156,24 @@ public class TopicMetaTest {
         topic.generateExtractorAttributes("subscriber", "subscriber-password");
     Assert.assertEquals("subscriber", attributesWithPassword.get("username"));
     Assert.assertEquals("subscriber-password", attributesWithPassword.get("password"));
+  }
+
+  @Test
+  public void testSourceBackdoorCannotOverrideSubscriptionSqlDialect() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(SystemConstant.SQL_DIALECT_KEY, "table", "source.__system.sql-dialect", "tree"));
+
+    final Map<String, String> attributes = topic.generateExtractorAttributes("subscriber", null);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(attributes));
+
+    Assert.assertEquals("table", attributes.get(SystemConstant.SQL_DIALECT_KEY));
+    Assert.assertFalse(attributes.containsKey("source.__system.sql-dialect"));
+    Assert.assertEquals(
+        Visibility.TABLE_ONLY, VisibilityUtils.calculateFromExtractorParameters(sourceParameters));
   }
 
   @Test

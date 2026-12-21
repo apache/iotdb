@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.subscription.meta.topic;
 
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
@@ -48,7 +49,14 @@ import java.util.function.BinaryOperator;
 public class TopicMeta {
 
   private static final Set<String> SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
-      Set.of("user", "username", "password", "user-id", "userid", "skipif");
+      Set.of(
+          "user",
+          "username",
+          "password",
+          "user-id",
+          "userid",
+          "skipif",
+          SystemConstant.SQL_DIALECT_KEY);
 
   private String topicName;
   private long creationTime; // unit in ms

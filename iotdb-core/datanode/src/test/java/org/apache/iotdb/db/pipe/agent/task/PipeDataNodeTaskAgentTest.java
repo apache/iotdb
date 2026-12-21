@@ -460,6 +460,116 @@ public class PipeDataNodeTaskAgentTest {
   }
 
   @Test
+  public void testInterruptedTaskRollbackDoesNotHoldWriteLockWhileWaitingForTaskMonitor()
+      throws Exception {
+    final CountDownLatch taskStarted = new CountDownLatch(1);
+    final CountDownLatch allowTaskToFinish = new CountDownLatch(1);
+    final CountDownLatch taskDropped = new CountDownLatch(1);
+    final PipeTask task =
+        new PipeTask() {
+          @Override
+          public void create() {}
+
+          @Override
+          public synchronized void start() {
+            taskStarted.countDown();
+            boolean completed = false;
+            while (!completed) {
+              try {
+                completed = allowTaskToFinish.await(10, TimeUnit.SECONDS);
+              } catch (final InterruptedException ignored) {
+                // Keep the task monitor until the test releases start(), as a stuck start may do.
+              }
+            }
+          }
+
+          @Override
+          public synchronized void drop() {
+            taskDropped.countDown();
+          }
+
+          @Override
+          public void stop() {}
+        };
+    class TestablePipeDataNodeTaskAgent extends PipeDataNodeTaskAgent {
+      @Override
+      protected boolean isShutdown() {
+        return false;
+      }
+
+      private void rollbackWithWriteLock(
+          final int regionId, final PipeStaticMeta staticMeta, final Throwable failure) {
+        acquireWriteLock();
+        try {
+          rollbackPipeTask(regionId, staticMeta, failure);
+        } finally {
+          releaseWriteLock();
+        }
+      }
+
+      private boolean canAcquireReadLock() {
+        if (!tryReadLockWithTimeOutInMs(100)) {
+          return false;
+        }
+        releaseReadLock();
+        return true;
+      }
+    }
+    final TestablePipeDataNodeTaskAgent agent = new TestablePipeDataNodeTaskAgent();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    final PipeTaskManager manager = getField(agent, "pipeTaskManager");
+    final PipeStaticMeta staticMeta =
+        new PipeStaticMeta(
+            "interruptedStart", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
+    final PipeTaskMeta taskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, LOCAL_NODE_ID);
+    final ConcurrentMap<Integer, PipeTaskMeta> taskMetaMap = new ConcurrentHashMap<>();
+    taskMetaMap.put(REGION_ID, taskMeta);
+    final PipeMeta pipeMeta = new PipeMeta(staticMeta, new PipeRuntimeMeta(taskMetaMap));
+    keeper.addPipeMeta(pipeMeta);
+    manager.addPipeTask(staticMeta, REGION_ID, task);
+
+    final Thread startThread = new Thread(task::start);
+    final AtomicReference<Throwable> rollbackFailure = new AtomicReference<>();
+    final Thread rollbackThread =
+        new Thread(
+            () -> {
+              Thread.currentThread().interrupt();
+              try {
+                agent.rollbackWithWriteLock(
+                    REGION_ID, staticMeta, new PipeException("interrupted"));
+              } catch (final Throwable e) {
+                rollbackFailure.set(e);
+              }
+            });
+    startThread.start();
+
+    try {
+      Assert.assertTrue(taskStarted.await(5, TimeUnit.SECONDS));
+      rollbackThread.start();
+      rollbackThread.join(TimeUnit.SECONDS.toMillis(5));
+
+      Assert.assertFalse(rollbackThread.isAlive());
+      Assert.assertNull(rollbackFailure.get());
+      Assert.assertTrue(agent.canAcquireReadLock());
+      Assert.assertEquals(task, manager.getPipeTask(staticMeta, REGION_ID));
+      Assert.assertEquals(1L, taskDropped.getCount());
+    } finally {
+      allowTaskToFinish.countDown();
+      startThread.join(TimeUnit.SECONDS.toMillis(5));
+      if (rollbackThread.isAlive()) {
+        rollbackThread.interrupt();
+        rollbackThread.join(TimeUnit.SECONDS.toMillis(5));
+      }
+    }
+
+    Assert.assertFalse(startThread.isAlive());
+    Assert.assertTrue(taskDropped.await(5, TimeUnit.SECONDS));
+    Assert.assertNull(manager.getPipeTask(staticMeta, REGION_ID));
+    Assert.assertFalse(
+        pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().containsKey(REGION_ID));
+  }
+
+  @Test
   public void testPartialAlterKeepsReplacementAndUnrelatedPipe() throws Exception {
     final PipeDataNodeTaskAgent agent = newActiveTaskAgent();
     final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
