@@ -440,6 +440,9 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
               replacementEvents.size(),
               commitEvent,
               inheritedCommitBarriers);
+      entry
+          .getValue()
+          .forEach(sourceEvent -> sourceEvent.deferCommitForCompactionReplacement(commitEvent));
       for (final PipeTsFileInsertionEvent replacementEvent : replacementEvents) {
         final PipeCompactedTsFileInsertionEvent compactedEvent =
             (PipeCompactedTsFileInsertionEvent) replacementEvent;
@@ -475,13 +478,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
 
     for (final PipeTsFileInsertionEvent event : removedEvents) {
       try {
-        if (event instanceof PipeCompactedTsFileInsertionEvent) {
-          ((PipeCompactedTsFileInsertionEvent) event)
-              .decreaseReferenceCountForCompactionReplacement(
-                  PipeRealtimePriorityBlockingQueue.class.getName());
-        } else {
-          event.decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
-        }
+        event.decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
       } catch (final Exception e) {
         LOGGER.warn(DataNodePipeMessages.FAILED_TO_DECREASE_REFERENCE_COUNT_FOR_EVENT, event, e);
       }

@@ -140,6 +140,7 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   private final AtomicBoolean generatedTabletInsertionEventsParsingCompleted =
       new AtomicBoolean(false);
   private final AtomicBoolean isTsFileEventCommitted = new AtomicBoolean(false);
+  protected volatile boolean shouldDeferCommitForCompactionReplacement;
   private final AtomicBoolean isTransferred = new AtomicBoolean(false);
   private final AtomicBoolean isDiscarded = new AtomicBoolean(false);
   private final List<Runnable> onTransferredHooks = new ArrayList<>();
@@ -628,6 +629,21 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
       markAsTransferredIfGeneratedTabletEventsCompleted();
     }
     return decreased;
+  }
+
+  @Override
+  public boolean needToCommit() {
+    return !shouldDeferCommitForCompactionReplacement;
+  }
+
+  /**
+   * Move this event's commit hooks to the replacement event and defer its commit until the
+   * replacement targets have all completed.
+   */
+  public void deferCommitForCompactionReplacement(final PipeTsFileInsertionEvent replacementEvent) {
+    replacementEvent.getOnCommittedHooks().addAll(getOnCommittedHooks());
+    getOnCommittedHooks().clear();
+    shouldDeferCommitForCompactionReplacement = true;
   }
 
   @Override

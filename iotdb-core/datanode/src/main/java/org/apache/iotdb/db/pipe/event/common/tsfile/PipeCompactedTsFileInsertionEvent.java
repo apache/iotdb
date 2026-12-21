@@ -220,7 +220,7 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
   public synchronized boolean decreaseReferenceCount(
       final String holderMessage, final boolean shouldReport) {
     final boolean decreased = super.decreaseReferenceCount(holderMessage, shouldReport);
-    if (decreased && isReleased()) {
+    if (decreased && isReleased() && !shouldDeferCommitForCompactionReplacement) {
       getCommitBarriers().forEach(CommitBarrier::targetCompleted);
     }
     return decreased;
@@ -230,14 +230,6 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
   public synchronized boolean clearReferenceCount(final String holderMessage) {
     getCommitBarriers().forEach(CommitBarrier::cancel);
     return super.clearReferenceCount(holderMessage);
-  }
-
-  /**
-   * Releases a queued source event that has been superseded by a new compaction result. Its
-   * completion barriers are updated by the queue to point at the new result.
-   */
-  public boolean decreaseReferenceCountForCompactionReplacement(final String holderMessage) {
-    return super.decreaseReferenceCount(holderMessage, true);
   }
 
   public synchronized Set<CommitBarrier> getCommitBarriers() {
