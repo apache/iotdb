@@ -90,6 +90,15 @@ public final class ConfigNodeMessages {
       "[ConfigRegion Update] Unexpected interruption during the close method of logWriter";
 
   public static final String
+      LOG_PIPEHANDLEMETACHANGEPROCEDURE_WAS_SUBMITTED_PROCEDUREID_ARG_686E011B =
+          "PipeHandleMetaChangeProcedure was submitted, procedureId: {}.";
+  public static final String
+      LOG_FAILED_TO_ACQUIRE_LOCK_WHEN_PARSEHEARTBEAT_FROM_NODE_ID_ARG_F15A0EE9 =
+          "Failed to acquire lock when parseHeartbeat from node (id={}).";
+  public static final String
+      LOG_FAILED_TO_PARSE_SHUTDOWN_PROGRESS_HEARTBEAT_FROM_DATANODE_ARG_3E30F09E =
+          "Failed to parse shutdown progress heartbeat from DataNode {}.";
+  public static final String
       MESSAGE_CURRENT_CONFIGNODE_NOT_LEADER_PLEASE_REDIRECT_NEW_CONFIGNODE_F9AF262D =
           "The current ConfigNode is not leader, please redirect to a new ConfigNode.";
   public static final String

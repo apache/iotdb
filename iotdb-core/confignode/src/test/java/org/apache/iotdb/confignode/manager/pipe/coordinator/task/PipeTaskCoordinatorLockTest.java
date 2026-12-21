@@ -29,6 +29,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class PipeTaskCoordinatorLockTest {
 
   @Test
+  public void testTryLockImmediatelyDoesNotTakeAnOccupiedPermit() {
+    final PipeTaskCoordinatorLock lock = new PipeTaskCoordinatorLock();
+    lock.lock();
+    try {
+      Assert.assertFalse(lock.tryLockImmediately());
+      Assert.assertTrue(lock.isLocked());
+    } finally {
+      lock.unlock();
+    }
+    Assert.assertTrue(lock.tryLockImmediately());
+    lock.unlock();
+    Assert.assertFalse(lock.isLocked());
+  }
+
+  @Test
   public void testInterruptedThreadDoesNotAcquireWithoutPermit() throws Exception {
     PipeTaskCoordinatorLock lock = new PipeTaskCoordinatorLock();
     lock.lock();

@@ -92,4 +92,31 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLETINSERTIONEVENT_IGNORE_ARG_9D8780C0 =
           "This Connector only support PipeInsertNodeTabletInsertionEvent and PipeRawTabletInsertionEvent. Ignore {}.";
+
+  public static final String
+      LOG_EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_F9B6163D =
+          "Exception occurred while persisting all pipe progress indexes during shutdown.";
+  public static final String
+      LOG_COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST_LOCAL_PIPE_COUNT_ARG_COLLECTED_PIPE_META_COUNT_ARG_TOTAL_SERIALIZED_SIZE_ARG_BYTES_COST_ARG_MS_F997BA62 =
+          "Collected pipe metas for shutdown progress persist, local pipe count: {}, collected pipe meta count: {}, total serialized size: {} bytes, cost: {} ms.";
+  public static final String
+      LOG_COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN_WHILE_LOCAL_PIPE_COUNT_IS_ARG_C9FE57B4 =
+          "Collected empty pipe metas during shutdown while local pipe count is {}.";
+  public static final String
+      LOG_START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_PIPE_COUNT_ARG_TIMEOUT_ARG_MS_A3FBC611 =
+          "Start to persist all pipe progress indexes during shutdown, pipe count: {}, timeout: {} ms.";
+  public static final String
+      LOG_FAILED_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_COST_ARG_MS_6AECE3E1 =
+          "Failed to persist all pipe progress indexes during shutdown, cost {} ms.";
+  public static final String
+      LOG_INTERRUPTED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_3C613C5A =
+          "Interrupted while persisting all pipe progress indexes during shutdown.";
+  public static final String
+      LOG_TIMED_OUT_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_COST_ARG_MS_B0AF4E98 =
+          "Timed out while persisting all pipe progress indexes during shutdown, cost {} ms.";
+  public static final String
+      LOG_PERSISTING_PIPE_PROGRESS_INDEXES_BEFORE_SHUTDOWN_WITH_TIMEOUT_ARG_MS_57E22B71 =
+          "Persisting pipe progress indexes before shutdown with timeout {} ms.";
+  public static final String LOG_PIPE_PROGRESS_INDEXES_WERE_NOT_CONFIRMED_DURING_SHUTDOWN_8BDF83A8 =
+      "Pipe progress indexes were not confirmed during shutdown.";
 }

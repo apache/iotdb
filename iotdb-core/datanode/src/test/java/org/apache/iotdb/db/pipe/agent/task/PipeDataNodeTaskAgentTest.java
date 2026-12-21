@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.agent.task;
 
+import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
@@ -39,9 +40,11 @@ import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
+import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.thrift.TException;
 import org.awaitility.Awaitility;
 import org.junit.Assert;
 import org.junit.Test;
@@ -54,6 +57,9 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -101,6 +107,36 @@ public class PipeDataNodeTaskAgentTest {
       IoTDBDescriptor.getInstance()
           .getConfig()
           .setDataRegionConsensusProtocolClass(originalConsensus);
+    }
+  }
+
+  @Test
+  public void testShutdownProgressPersistTimeoutCoversPipeMetaCollection() throws Exception {
+    final CountDownLatch collectionStarted = new CountDownLatch(1);
+    final CountDownLatch allowCollectionToFinish = new CountDownLatch(1);
+    final PipeDataNodeTaskAgent taskAgent =
+        new PipeDataNodeTaskAgent() {
+          @Override
+          protected void collectPipeMetaListInternal(
+              final TPipeHeartbeatReq req, final TPipeHeartbeatResp resp) throws TException {
+            collectionStarted.countDown();
+            try {
+              allowCollectionToFinish.await();
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new TException(e);
+            }
+          }
+        };
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<Boolean> persistFuture =
+          executor.submit(() -> taskAgent.persistAllProgressIndex(100));
+      Assert.assertTrue(collectionStarted.await(5, TimeUnit.SECONDS));
+      Assert.assertFalse(persistFuture.get(1, TimeUnit.SECONDS));
+    } finally {
+      allowCollectionToFinish.countDown();
+      executor.shutdownNow();
     }
   }
 

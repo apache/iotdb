@@ -90,4 +90,31 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLETINSERTIONEVENT_IGNORE_ARG_9D8780C0 =
           "此 Connector 仅支持 PipeInsertNodeTabletInsertionEvent 和 PipeRawTabletInsertionEvent。忽略 {}。";
+
+  public static final String
+      LOG_EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_F9B6163D =
+          "停机期间持久化所有 Pipe 进度索引时发生异常。";
+  public static final String
+      LOG_COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST_LOCAL_PIPE_COUNT_ARG_COLLECTED_PIPE_META_COUNT_ARG_TOTAL_SERIALIZED_SIZE_ARG_BYTES_COST_ARG_MS_F997BA62 =
+          "已收集用于停机进度持久化的 Pipe 元数据，本地 Pipe 数量为 {}，收集的元数据数量为 {}，序列化总大小为 {} 字节，耗时 {} 毫秒。";
+  public static final String
+      LOG_COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN_WHILE_LOCAL_PIPE_COUNT_IS_ARG_C9FE57B4 =
+          "停机期间收集到的 Pipe 元数据为空，本地 Pipe 数量为 {}。";
+  public static final String
+      LOG_START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_PIPE_COUNT_ARG_TIMEOUT_ARG_MS_A3FBC611 =
+          "开始在停机期间持久化所有 Pipe 进度索引，Pipe 数量为 {}，超时时间为 {} 毫秒。";
+  public static final String
+      LOG_FAILED_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_COST_ARG_MS_6AECE3E1 =
+          "停机期间持久化所有 Pipe 进度索引失败，耗时 {} 毫秒。";
+  public static final String
+      LOG_INTERRUPTED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_3C613C5A =
+          "停机期间持久化所有 Pipe 进度索引时被中断。";
+  public static final String
+      LOG_TIMED_OUT_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_COST_ARG_MS_B0AF4E98 =
+          "停机期间持久化所有 Pipe 进度索引超时，耗时 {} 毫秒。";
+  public static final String
+      LOG_PERSISTING_PIPE_PROGRESS_INDEXES_BEFORE_SHUTDOWN_WITH_TIMEOUT_ARG_MS_57E22B71 =
+          "正在停机前持久化 Pipe 进度索引，超时时间为 {} 毫秒。";
+  public static final String LOG_PIPE_PROGRESS_INDEXES_WERE_NOT_CONFIRMED_DURING_SHUTDOWN_8BDF83A8 =
+      "停机期间未能确认 Pipe 进度索引已持久化。";
 }
