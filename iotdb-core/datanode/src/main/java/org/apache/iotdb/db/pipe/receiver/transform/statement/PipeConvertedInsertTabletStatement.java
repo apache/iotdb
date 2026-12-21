@@ -177,6 +177,9 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
       final TsPrimitiveType value =
           Type.fromTsDataType(TSDataType.VARIANT).getValueAsTsPrimitiveType(sourceValues, rowIndex);
       final TSDataType sourceDataType = value.getDataType();
+      if (sourceDataType == TSDataType.OBJECT) {
+        return false;
+      }
       final Type sourceType = Type.fromTsDataType(sourceDataType);
       final Object singleSourceValue =
           sourceDataType == TSDataType.DATE ? new int[1] : sourceType.createArray(1);

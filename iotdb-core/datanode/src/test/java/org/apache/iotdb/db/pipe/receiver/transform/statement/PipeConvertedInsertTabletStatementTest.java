@@ -175,6 +175,19 @@ public class PipeConvertedInsertTabletStatementTest {
   }
 
   @Test
+  public void testPipeVariantObjectValuesAreRejectedBeforeConversion() throws Exception {
+    for (final TSDataType targetDataType :
+        new TSDataType[] {TSDataType.DOUBLE, TSDataType.STRING}) {
+      final InsertTabletStatement source = createVariantObjectStatement(targetDataType);
+      final VariantArray sourceValues = (VariantArray) source.getColumns()[0];
+      final PipeConvertedInsertTabletStatement converted =
+          new PipeConvertedInsertTabletStatement(source);
+
+      assertVariantObjectValuesAreRejected(converted, targetDataType, sourceValues);
+    }
+  }
+
+  @Test
   public void testLoadVariantValuesAreConvertedUsingEachValuesType() throws Exception {
     final LoadConvertedInsertTabletStatement converted =
         new LoadConvertedInsertTabletStatement(createVariantStatement(), true);
@@ -193,6 +206,19 @@ public class PipeConvertedInsertTabletStatementTest {
         new LoadConvertedInsertTabletStatement(createVariantDateStatement(), true);
 
     assertVariantDateConversion(converted);
+  }
+
+  @Test
+  public void testLoadVariantObjectValuesAreRejectedBeforeConversion() throws Exception {
+    for (final TSDataType targetDataType :
+        new TSDataType[] {TSDataType.DOUBLE, TSDataType.STRING}) {
+      final InsertTabletStatement source = createVariantObjectStatement(targetDataType);
+      final VariantArray sourceValues = (VariantArray) source.getColumns()[0];
+      final LoadConvertedInsertTabletStatement converted =
+          new LoadConvertedInsertTabletStatement(source, true);
+
+      assertVariantObjectValuesAreRejected(converted, targetDataType, sourceValues);
+    }
   }
 
   @Test
@@ -288,6 +314,26 @@ public class PipeConvertedInsertTabletStatementTest {
     return statement;
   }
 
+  private static InsertTabletStatement createVariantObjectStatement(final TSDataType targetDataType)
+      throws Exception {
+    final VariantArray values = new VariantArray(1);
+    values.setValue(
+        0,
+        new TsPrimitiveType.TsBinary(
+            new Binary("object".getBytes(StandardCharsets.UTF_8)), TSDataType.OBJECT));
+
+    final InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setDevicePath(new PartialPath("root.sg.d1"));
+    statement.setMeasurements(new String[] {"s1"});
+    statement.setDataTypes(new TSDataType[] {TSDataType.VARIANT});
+    statement.setMeasurementSchemas(
+        new MeasurementSchema[] {new MeasurementSchema("s1", targetDataType)});
+    statement.setTimes(new long[] {1L});
+    statement.setColumns(new Object[] {values});
+    statement.setRowCount(1);
+    return statement;
+  }
+
   private static void assertVariantDateConversion(final InsertTabletStatement converted)
       throws Exception {
     final LocalDate date = LocalDate.of(2024, 6, 28);
@@ -303,6 +349,15 @@ public class PipeConvertedInsertTabletStatementTest {
     final Tablet tablet = converted.convertToTablet();
     Assert.assertArrayEquals(new double[] {dateValue}, (double[]) tablet.getValues()[0], 0.0);
     Assert.assertArrayEquals(new LocalDate[] {date}, (LocalDate[]) tablet.getValues()[1]);
+  }
+
+  private static void assertVariantObjectValuesAreRejected(
+      final PipeConvertedInsertTabletStatement converted,
+      final TSDataType targetDataType,
+      final VariantArray sourceValues) {
+    Assert.assertFalse(converted.checkAndCastDataType(0, targetDataType));
+    Assert.assertEquals(TSDataType.VARIANT, converted.getDataTypes()[0]);
+    Assert.assertSame(sourceValues, converted.getColumns()[0]);
   }
 
   private static InsertTabletStatement createPartiallyFailedStatementWithMissingColumn()
