@@ -155,6 +155,47 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testAlterBuiltInKeysPreservesOtherPipeStages() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                " EXTRACTOR.PATH ", "root.old.**",
+                "processor.path", "transform",
+                "sink.path", "destination",
+                "source.mode", "live",
+                "processor.mode", "ON",
+                "connector.format", "tsfile",
+                "source.format", "input",
+                "processor.format", "custom",
+                "source.retention.ms", "100"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of(
+                " PATH ",
+                "root.new.**",
+                "mode",
+                "snapshot",
+                "format",
+                "tablet",
+                "retention.ms",
+                "200"));
+
+    Assert.assertEquals(
+        Map.of("processor.path", "transform", "processor.mode", "ON", "processor.format", "custom"),
+        updated.generateProcessorAttributes());
+    final Map<String, String> attributes = updated.getConfig().getAttribute();
+    Assert.assertEquals("destination", attributes.get("sink.path"));
+    Assert.assertEquals("input", attributes.get("source.format"));
+    Assert.assertEquals("100", attributes.get("source.retention.ms"));
+    Assert.assertFalse(attributes.containsKey(" EXTRACTOR.PATH "));
+    Assert.assertFalse(attributes.containsKey("source.mode"));
+    Assert.assertFalse(attributes.containsKey("connector.format"));
+  }
+
+  @Test
   public void testAlterPreservesDuplicatePipeAttributesForValidation() {
     final TopicMeta original = new TopicMeta("topic", 1L, Map.of("source.path", "root.old.**"));
 

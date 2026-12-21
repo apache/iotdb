@@ -117,20 +117,14 @@ public class TopicMeta {
     final Map<String, String> copiedAttributes = canonicalizeTopicAttributes(config.getAttribute());
     if (Objects.nonNull(updatedAttributes)) {
       for (final String updatedKey : updatedAttributes.keySet()) {
-        final String updatedPipeAttributeIdentity =
-            TopicProperty.getPipeAttributeIdentity(updatedKey);
-        final boolean isBuiltInKey = TopicProperty.fromKey(updatedKey) != null;
-        if (updatedPipeAttributeIdentity != null || isBuiltInKey) {
-          final String reducedUpdatedKey = reducePipeAttributeKey(updatedKey);
+        final String updatedPipeAttributeIdentity = getUpdatedPipeAttributeIdentity(updatedKey);
+        if (updatedPipeAttributeIdentity != null) {
           copiedAttributes
               .keySet()
               .removeIf(
                   key ->
-                      (updatedPipeAttributeIdentity != null
-                              && updatedPipeAttributeIdentity.equals(
-                                  TopicProperty.getPipeAttributeIdentity(key)))
-                          || (isBuiltInKey
-                              && reducedUpdatedKey.equals(reducePipeAttributeKey(key))));
+                      updatedPipeAttributeIdentity.equals(
+                          TopicProperty.getPipeAttributeIdentity(key)));
         }
       }
 
@@ -151,6 +145,32 @@ public class TopicMeta {
     final TopicMeta copied = new TopicMeta(topicName, creationTime, copiedAttributes);
     copied.subscribedConsumerGroupIds = new HashSet<>(subscribedConsumerGroupIds);
     return copied;
+  }
+
+  // A built-in Topic key can replace an override only in the Pipe stage it configures.
+  private static String getUpdatedPipeAttributeIdentity(final String key) {
+    final TopicProperty property = TopicProperty.fromKey(key);
+    if (property == null) {
+      return TopicProperty.getPipeAttributeIdentity(key);
+    }
+    return switch (property) {
+      case PATH,
+          PATTERN,
+          DATABASE,
+          TABLE,
+          COLUMN_FILTER,
+          TAG_FILTER,
+          START_TIME,
+          END_TIME,
+          LOOSE_RANGE,
+          STRICT,
+          SQL_DIALECT,
+          MODE,
+          REALTIME_MODE ->
+          "source." + property.getKey();
+      case FORMAT -> "sink." + property.getKey();
+      default -> TopicProperty.getPipeAttributeIdentity(key);
+    };
   }
 
   public String getTopicName() {
