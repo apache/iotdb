@@ -901,7 +901,9 @@ public abstract class TableOperatorGenerator<
                         sortItem));
               }
               sortItemIndexList.add(i);
-              sortItemDataTypeList.add(getTSDataType(typeProvider.getTableModelType(sortItem)));
+              Type sortItemType = typeProvider.getTableModelType(sortItem);
+              VariantOperatorValidator.validateKey(sortItemType, "ORDER BY");
+              sortItemDataTypeList.add(getTSDataType(sortItemType));
             });
   }
 
@@ -1036,9 +1038,11 @@ public abstract class TableOperatorGenerator<
 
       Type leftJoinKeyType =
           context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getLeft());
-      checkIfJoinKeyTypeMatches(
-          leftJoinKeyType,
-          context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getRight()));
+      Type rightJoinKeyType =
+          context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getRight());
+      VariantOperatorValidator.validateKey(leftJoinKeyType, "JOIN");
+      VariantOperatorValidator.validateKey(rightJoinKeyType, "JOIN");
+      checkIfJoinKeyTypeMatches(leftJoinKeyType, rightJoinKeyType);
       joinKeyTypes.add(leftJoinKeyType);
     }
 
@@ -1219,10 +1223,11 @@ public abstract class TableOperatorGenerator<
 
     Type sourceJoinKeyType =
         context.getTableTypeProvider().getTableModelType(node.getSourceJoinSymbol());
-
-    checkIfJoinKeyTypeMatches(
-        sourceJoinKeyType,
-        context.getTableTypeProvider().getTableModelType(node.getFilteringSourceJoinSymbol()));
+    Type filteringSourceJoinKeyType =
+        context.getTableTypeProvider().getTableModelType(node.getFilteringSourceJoinSymbol());
+    VariantOperatorValidator.validateKey(sourceJoinKeyType, "JOIN");
+    VariantOperatorValidator.validateKey(filteringSourceJoinKeyType, "JOIN");
+    checkIfJoinKeyTypeMatches(sourceJoinKeyType, filteringSourceJoinKeyType);
 
     CommonOperatorContext operatorContext =
         addOperatorContext(
@@ -1272,12 +1277,31 @@ public abstract class TableOperatorGenerator<
   public Operator visitAggregation(AggregationNode node, C context) {
 
     Operator child = node.getChild().accept(this, context);
+    validateVariantAggregation(node, context.getTableTypeProvider());
 
     if (node.getGroupingKeys().isEmpty()) {
       return planGlobalAggregation(node, child, context.getTableTypeProvider(), context);
     }
 
     return planGroupByAggregation(node, child, context.getTableTypeProvider(), context);
+  }
+
+  private void validateVariantAggregation(AggregationNode node, ITableTypeProvider typeProvider) {
+    for (AggregationNode.Aggregation aggregation : node.getAggregations().values()) {
+      List<Type> argumentTypes = new ArrayList<>(aggregation.getArguments().size());
+      for (Expression argument : aggregation.getArguments()) {
+        Symbol argumentSymbol = Symbol.from(argument);
+        argumentTypes.add(
+            typeProvider.isSymbolExist(argumentSymbol)
+                ? typeProvider.getTableModelType(argumentSymbol)
+                : null);
+      }
+      VariantOperatorValidator.validateAggregate(
+          aggregation.getResolvedFunction().getSignature().getName(), argumentTypes);
+    }
+    for (Symbol groupingKey : node.getGroupingKeys()) {
+      VariantOperatorValidator.validateKey(typeProvider.getTableModelType(groupingKey), "GROUP BY");
+    }
   }
 
   protected AggregationOperator planGlobalAggregation(
@@ -2134,6 +2158,10 @@ public abstract class TableOperatorGenerator<
     ITableTypeProvider typeProvider = context.getTableTypeProvider();
     Map<Symbol, Integer> childLayout =
         makeLayoutFromOutputSymbols(node.getChild().getOutputSymbols());
+    for (Symbol distinctSymbol : node.getDistinctSymbols()) {
+      VariantOperatorValidator.validateKey(
+          typeProvider.getTableModelType(distinctSymbol), "DISTINCT");
+    }
 
     return new MarkDistinctOperator(
         operatorContext,

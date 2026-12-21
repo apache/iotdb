@@ -646,4 +646,20 @@ public final class CalcMessages {
 
   public static final String EXCEPTION_SCALAR_SUB_QUERY_DOES_NOT_HAVE_OUTPUT_E64DBE29 =
       "Scalar sub-query does not have output.";
+
+  public static final String
+      EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_D0677F86 =
+          "Aggregate function %s requires a numeric argument, but the VARIANT column super type is %s.";
+
+  public static final String
+      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_AF849851 =
+          "Scalar function %s requires a numeric argument, but the VARIANT column super type is %s.";
+
+  public static final String
+      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_STRING_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_986CD18C =
+          "Scalar function %s requires a string argument, but the VARIANT column super type is %s.";
+
+  public static final String
+      EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_ITS_SUPER_TYPE_IS_UNRESOLVED_86F9347E =
+          "VARIANT column cannot be used as %s key because its super type is unresolved.";
 }
