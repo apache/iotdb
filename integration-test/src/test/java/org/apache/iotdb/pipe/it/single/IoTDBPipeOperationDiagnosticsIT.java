@@ -23,6 +23,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.common.rpc.thrift.TSetConfigurationReq;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
@@ -375,8 +376,8 @@ public class IoTDBPipeOperationDiagnosticsIT {
         final ResultSet resultSet = statement.executeQuery("SHOW PIPE PROCEDURES")) {
       Long procedureId = null;
       while (resultSet.next()) {
-        if (pipeName.equals(resultSet.getString("ID"))
-            && operation.equals(resultSet.getString("operation"))) {
+        if (pipeName.equals(resultSet.getString(ColumnHeaderConstant.PIPE_NAME))
+            && operation.equals(resultSet.getString(ColumnHeaderConstant.OPERATION))) {
           Assert.assertNull(pipeName + " " + operation, procedureId);
           procedureId = resultSet.getLong("ProcedureId");
           Assert.assertFalse(resultSet.wasNull());
