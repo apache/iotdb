@@ -115,7 +115,8 @@ public class PipeTransferTsFileHandlerRateLimitTest {
       Thread.sleep(50);
       pipeAlive.set(false);
 
-      Assert.assertEquals(-2, readFuture.get(1, TimeUnit.SECONDS));
+      final int readLength = readFuture.get(1, TimeUnit.SECONDS);
+      Assert.assertEquals(-2, readLength);
     } finally {
       pipeAlive.set(false);
       executor.shutdownNow();
