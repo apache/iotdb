@@ -282,6 +282,9 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
     if (!enableCompaction) {
       return;
     }
+    if (targetFiles.isEmpty()) {
+      return;
+    }
 
     final int regionId = Integer.parseInt(dataRegionId);
     final List<TsFileInsertionEvent> queueSnapshot = new ArrayList<>(tsfileInsertEventDeque);
@@ -405,7 +408,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
     if (!allSuccess) {
       for (final PipeTsFileInsertionEvent event : successfullyReferenceIncreasedEvents) {
         try {
-          event.decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
+          event.clearReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName());
         } catch (final Exception e) {
           LOGGER.warn(DataNodePipeMessages.FAILED_TO_DECREASE_REFERENCE_COUNT_FOR_EVENT, event, e);
         }
@@ -414,6 +417,50 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
           createdReplacementEvents, successfullyReferenceIncreasedEventSet);
       restoreTsFileInsertionEventQueue(queueSnapshot);
       return;
+    }
+
+    for (final Map.Entry<CommitterKey, Set<PipeTsFileInsertionEvent>> entry :
+        removedEventsGroupByCommitterKey.entrySet()) {
+      final List<PipeTsFileInsertionEvent> replacementEvents =
+          eventsToBeAddedGroupByCommitterKey.get(entry.getKey());
+      final PipeCompactedTsFileInsertionEvent commitEvent =
+          (PipeCompactedTsFileInsertionEvent) replacementEvents.get(replacementEvents.size() - 1);
+      final Set<PipeCompactedTsFileInsertionEvent.CommitBarrier> inheritedCommitBarriers =
+          Collections.newSetFromMap(new IdentityHashMap<>());
+      for (final PipeTsFileInsertionEvent sourceEvent : entry.getValue()) {
+        if (sourceEvent instanceof PipeCompactedTsFileInsertionEvent) {
+          inheritedCommitBarriers.addAll(
+              ((PipeCompactedTsFileInsertionEvent) sourceEvent).getCommitBarriers());
+        }
+      }
+
+      final PipeCompactedTsFileInsertionEvent.CommitBarrier commitBarrier =
+          new PipeCompactedTsFileInsertionEvent.CommitBarrier(
+              replacementEvents.get(0).getCommitIds(),
+              replacementEvents.size(),
+              commitEvent,
+              inheritedCommitBarriers);
+      for (final PipeTsFileInsertionEvent replacementEvent : replacementEvents) {
+        final PipeCompactedTsFileInsertionEvent compactedEvent =
+            (PipeCompactedTsFileInsertionEvent) replacementEvent;
+        inheritedCommitBarriers.forEach(compactedEvent::addCommitBarrier);
+        compactedEvent.addCommitBarrier(commitBarrier);
+      }
+
+      for (final PipeCompactedTsFileInsertionEvent.CommitBarrier inheritedCommitBarrier :
+          inheritedCommitBarriers) {
+        final int replacedTargetCount =
+            (int)
+                entry.getValue().stream()
+                    .filter(PipeCompactedTsFileInsertionEvent.class::isInstance)
+                    .map(PipeCompactedTsFileInsertionEvent.class::cast)
+                    .filter(
+                        sourceEvent ->
+                            sourceEvent.getCommitBarriers().contains(inheritedCommitBarrier))
+                    .count();
+        inheritedCommitBarrier.replaceTargets(
+            replacedTargetCount, replacementEvents.size(), commitEvent);
+      }
     }
 
     for (final List<PipeTsFileInsertionEvent> events :
@@ -428,7 +475,13 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
 
     for (final PipeTsFileInsertionEvent event : removedEvents) {
       try {
-        event.decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
+        if (event instanceof PipeCompactedTsFileInsertionEvent) {
+          ((PipeCompactedTsFileInsertionEvent) event)
+              .decreaseReferenceCountForCompactionReplacement(
+                  PipeRealtimePriorityBlockingQueue.class.getName());
+        } else {
+          event.decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
+        }
       } catch (final Exception e) {
         LOGGER.warn(DataNodePipeMessages.FAILED_TO_DECREASE_REFERENCE_COUNT_FOR_EVENT, event, e);
       }

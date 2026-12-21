@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
+import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
@@ -31,6 +32,10 @@ import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEp
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -42,6 +47,9 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
   private final int dataRegionId;
   private final Set<String> originFilePaths;
   private final List<Long> commitIds;
+  private final Set<CommitBarrier> commitBarriers =
+      Collections.newSetFromMap(new IdentityHashMap<>());
+  private volatile List<Long> commitIdsForBarrierCommit;
 
   public PipeCompactedTsFileInsertionEvent(
       final CommitterKey committerKey,
@@ -172,9 +180,15 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
   }
 
   @Override
+  public boolean needToCommit() {
+    // The source IDs are committed by a barrier after every target file has been transferred.
+    return commitIdsForBarrierCommit != null;
+  }
+
+  @Override
   public long getCommitId() {
     // max of commitIds is used as the commit id for this event
-    return commitIds.stream()
+    return getCommitIds().stream()
         .max(Long::compareTo)
         .orElseThrow(
             () ->
@@ -185,15 +199,196 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
   // return dummy events for each commit ID (except the max one)
   @Override
   public List<EnrichedEvent> getDummyEventsForCommitIds() {
-    return commitIds.stream()
-        .filter(commitId -> commitId != getCommitId())
+    final List<Long> commitIdsForCommit = getCommitIds();
+    if (commitIdsForCommit.isEmpty()) {
+      return Collections.emptyList();
+    }
+    final long maxCommitId = commitIdsForCommit.stream().max(Long::compareTo).orElseThrow();
+    return commitIdsForCommit.stream()
+        .filter(commitId -> commitId != maxCommitId)
         .map(PipeCompactedTsFileInsertionDummyEvent::new)
         .collect(Collectors.toList());
   }
 
   @Override
   public List<Long> getCommitIds() {
-    return commitIds;
+    final List<Long> barrierCommitIds = commitIdsForBarrierCommit;
+    return barrierCommitIds == null ? commitIds : barrierCommitIds;
+  }
+
+  @Override
+  public synchronized boolean decreaseReferenceCount(
+      final String holderMessage, final boolean shouldReport) {
+    final boolean decreased = super.decreaseReferenceCount(holderMessage, shouldReport);
+    if (decreased && isReleased()) {
+      getCommitBarriers().forEach(CommitBarrier::targetCompleted);
+    }
+    return decreased;
+  }
+
+  @Override
+  public synchronized boolean clearReferenceCount(final String holderMessage) {
+    getCommitBarriers().forEach(CommitBarrier::cancel);
+    return super.clearReferenceCount(holderMessage);
+  }
+
+  /**
+   * Releases a queued source event that has been superseded by a new compaction result. Its
+   * completion barriers are updated by the queue to point at the new result.
+   */
+  public boolean decreaseReferenceCountForCompactionReplacement(final String holderMessage) {
+    return super.decreaseReferenceCount(holderMessage, true);
+  }
+
+  public synchronized Set<CommitBarrier> getCommitBarriers() {
+    final Set<CommitBarrier> barriers = Collections.newSetFromMap(new IdentityHashMap<>());
+    barriers.addAll(commitBarriers);
+    return barriers;
+  }
+
+  public synchronized void addCommitBarrier(final CommitBarrier commitBarrier) {
+    commitBarriers.add(commitBarrier);
+  }
+
+  private synchronized void commitBarrierIds(final List<Long> barrierCommitIds) {
+    commitIdsForBarrierCommit = barrierCommitIds;
+    try {
+      PipeEventCommitManager.getInstance().commit(this, committerKey);
+    } finally {
+      commitIdsForBarrierCommit = null;
+    }
+  }
+
+  public static final class CommitBarrier {
+    private final List<Long> commitIds;
+    private final Set<CommitBarrier> unresolvedDependencies =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Set<CommitBarrier> dependents =
+        Collections.newSetFromMap(new IdentityHashMap<>());
+    private int remainingTargetCount;
+    private PipeCompactedTsFileInsertionEvent commitEvent;
+    private boolean commitInProgress;
+    private boolean committed;
+    private boolean cancelled;
+
+    public CommitBarrier(
+        final List<Long> commitIds,
+        final int targetCount,
+        final PipeCompactedTsFileInsertionEvent commitEvent,
+        final Collection<CommitBarrier> dependencies) {
+      this.commitIds = Collections.unmodifiableList(new ArrayList<>(commitIds));
+      this.remainingTargetCount = targetCount;
+      this.commitEvent = commitEvent;
+      for (final CommitBarrier dependency : dependencies) {
+        if (unresolvedDependencies.add(dependency)) {
+          dependency.addDependent(this);
+        }
+      }
+    }
+
+    private void addDependent(final CommitBarrier dependent) {
+      final boolean dependencyCompleted;
+      final boolean dependencyCancelled;
+      synchronized (this) {
+        dependencyCompleted = committed;
+        dependencyCancelled = cancelled;
+        if (!dependencyCompleted && !dependencyCancelled) {
+          dependents.add(dependent);
+        }
+      }
+      if (dependencyCompleted || dependencyCancelled) {
+        dependent.dependencyCompleted(this, dependencyCancelled);
+      }
+    }
+
+    private void dependencyCompleted(
+        final CommitBarrier dependency, final boolean dependencyCancelled) {
+      synchronized (this) {
+        if (!unresolvedDependencies.remove(dependency)) {
+          return;
+        }
+      }
+      if (dependencyCancelled) {
+        cancel();
+      } else {
+        tryCommit();
+      }
+    }
+
+    public void replaceTargets(
+        final int replacedTargetCount,
+        final int newTargetCount,
+        final PipeCompactedTsFileInsertionEvent newCommitEvent) {
+      synchronized (this) {
+        if (committed || cancelled) {
+          return;
+        }
+        final int newRemainingTargetCount =
+            remainingTargetCount + newTargetCount - replacedTargetCount;
+        if (newRemainingTargetCount < 0) {
+          return;
+        }
+        remainingTargetCount = newRemainingTargetCount;
+        commitEvent = newCommitEvent;
+      }
+      tryCommit();
+    }
+
+    private void targetCompleted() {
+      synchronized (this) {
+        if (committed || cancelled) {
+          return;
+        }
+        if (remainingTargetCount <= 0) {
+          return;
+        }
+        remainingTargetCount--;
+      }
+      tryCommit();
+    }
+
+    private void tryCommit() {
+      final PipeCompactedTsFileInsertionEvent event;
+      synchronized (this) {
+        if (committed
+            || cancelled
+            || commitInProgress
+            || remainingTargetCount != 0
+            || !unresolvedDependencies.isEmpty()) {
+          return;
+        }
+        commitInProgress = true;
+        event = commitEvent;
+      }
+
+      event.commitBarrierIds(commitIds);
+
+      final List<CommitBarrier> completedDependents;
+      synchronized (this) {
+        commitInProgress = false;
+        committed = true;
+        completedDependents = new ArrayList<>(dependents);
+        dependents.clear();
+      }
+      completedDependents.forEach(dependent -> dependent.dependencyCompleted(this, false));
+    }
+
+    private void cancel() {
+      final List<CommitBarrier> cancelledDependents;
+      synchronized (this) {
+        if (committed || cancelled) {
+          return;
+        }
+        cancelled = true;
+        cancelledDependents = new ArrayList<>(dependents);
+        dependents.clear();
+      }
+      cancelledDependents.forEach(dependent -> dependent.dependencyCompleted(this, true));
+    }
+
+    public synchronized boolean isCommitted() {
+      return committed;
+    }
   }
 
   @Override

@@ -442,6 +442,108 @@ public class PipeRealtimePriorityBlockingQueueTest {
   }
 
   @Test
+  public void testMultipleTargetCommitBarrierWaitsForEveryTarget() throws Exception {
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
+    final PipeCompactionManager compactionManager = createCompactionManager(queue);
+    final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
+    final File sourceFile = newTsFile("barrier-source.tsfile");
+    final File targetFile0 = newTsFile("barrier-target0.tsfile");
+    final File targetFile1 = newTsFile("barrier-target1.tsfile");
+    queue.offer(createEvent(sourceFile, committerKey, 1L));
+
+    compactionManager.emitResult(
+        "root.db",
+        "1",
+        0,
+        Collections.singletonList(new TsFileResource(sourceFile)),
+        Collections.emptyList(),
+        Arrays.asList(new TsFileResource(targetFile0), new TsFileResource(targetFile1)));
+
+    final PipeCompactedTsFileInsertionEvent firstTarget =
+        (PipeCompactedTsFileInsertionEvent) queue.directPoll();
+    final PipeCompactedTsFileInsertionEvent lastTarget =
+        (PipeCompactedTsFileInsertionEvent) queue.directPoll();
+    final PipeCompactedTsFileInsertionEvent.CommitBarrier commitBarrier =
+        firstTarget.getCommitBarriers().iterator().next();
+
+    try {
+      Assert.assertFalse(firstTarget.needToCommit());
+      Assert.assertFalse(lastTarget.needToCommit());
+      Assert.assertSame(commitBarrier, lastTarget.getCommitBarriers().iterator().next());
+      lastTarget.decreaseReferenceCount("test", true);
+      Assert.assertFalse(commitBarrier.isCommitted());
+
+      firstTarget.decreaseReferenceCount("test", true);
+      Assert.assertTrue(commitBarrier.isCommitted());
+    } finally {
+      if (!firstTarget.isReleased()) {
+        firstTarget.clearReferenceCount("test");
+      }
+      if (!lastTarget.isReleased()) {
+        lastTarget.clearReferenceCount("test");
+      }
+    }
+  }
+
+  @Test
+  public void testPartialCascadedReplacementKeepsCommitBarrier() throws Exception {
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
+    final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
+    final File sourceFile0 = newTsFile("barrier-source0.tsfile");
+    final File sourceFile1 = newTsFile("barrier-source1.tsfile");
+    final File firstTargetFile0 = newTsFile("barrier-first-target0.tsfile");
+    final File firstTargetFile1 = newTsFile("barrier-first-target1.tsfile");
+    final File secondTargetFile = newTsFile("barrier-second-target.tsfile");
+    queue.offer(createEvent(sourceFile0, committerKey, 1L));
+    queue.offer(createEvent(sourceFile1, committerKey, 2L));
+    queue.replace(
+        "1",
+        new HashSet<>(
+            Arrays.asList(new TsFileResource(sourceFile0), new TsFileResource(sourceFile1))),
+        Arrays.asList(new TsFileResource(firstTargetFile0), new TsFileResource(firstTargetFile1)));
+
+    final PipeCompactedTsFileInsertionEvent.CommitBarrier firstCommitBarrier =
+        ((PipeCompactedTsFileInsertionEvent) queue.peek()).getCommitBarriers().iterator().next();
+    queue.replace(
+        "1",
+        Collections.singleton(new TsFileResource(firstTargetFile0)),
+        Collections.singletonList(new TsFileResource(secondTargetFile)));
+
+    final List<PipeCompactedTsFileInsertionEvent> queuedEvents = new ArrayList<>();
+    queuedEvents.add((PipeCompactedTsFileInsertionEvent) queue.directPoll());
+    queuedEvents.add((PipeCompactedTsFileInsertionEvent) queue.directPoll());
+    final PipeCompactedTsFileInsertionEvent replacement =
+        queuedEvents.stream()
+            .filter(event -> event.getSourceTsFile().equals(secondTargetFile))
+            .findFirst()
+            .orElseThrow();
+    final PipeCompactedTsFileInsertionEvent remainingTarget =
+        queuedEvents.stream().filter(event -> event != replacement).findFirst().orElseThrow();
+    final PipeCompactedTsFileInsertionEvent.CommitBarrier secondCommitBarrier =
+        replacement.getCommitBarriers().stream()
+            .filter(barrier -> barrier != firstCommitBarrier)
+            .findFirst()
+            .orElseThrow();
+
+    try {
+      replacement.decreaseReferenceCount("test", true);
+      Assert.assertFalse(firstCommitBarrier.isCommitted());
+      Assert.assertFalse(secondCommitBarrier.isCommitted());
+
+      remainingTarget.decreaseReferenceCount("test", true);
+      Assert.assertTrue(firstCommitBarrier.isCommitted());
+      Assert.assertTrue(secondCommitBarrier.isCommitted());
+    } finally {
+      if (!replacement.isReleased()) {
+        replacement.clearReferenceCount("test");
+      }
+      if (!remainingTarget.isReleased()) {
+        remainingTarget.clearReferenceCount("test");
+      }
+    }
+  }
+
+  @Test
   public void testEmitCompactionResultKeepsSourcesWithoutSurvivingTargets() throws Exception {
     final File sourceFile = newTsFile("source.tsfile");
     final TsFileResource deletedTarget =
@@ -513,18 +615,21 @@ public class PipeRealtimePriorityBlockingQueueTest {
     final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     final CommitterKey committerKey = new CommitterKey("pipe", 1L, 1, 0);
     final File sourceFile = newTsFile("source.tsfile");
-    final File targetFile = newTsFile("missing-target.tsfile");
-    Assert.assertTrue(targetFile.delete());
+    final File targetFile0 = newTsFile("target0.tsfile");
+    final File targetFile1 = newTsFile("missing-target.tsfile");
+    Assert.assertTrue(targetFile1.delete());
     final PipeTsFileInsertionEvent sourceEvent = createEvent(sourceFile, committerKey, 1L);
     queue.offer(sourceEvent);
 
     queue.replace(
         "1",
         Collections.singleton(new TsFileResource(sourceFile)),
-        Collections.singletonList(new TsFileResource(targetFile)));
+        Arrays.asList(new TsFileResource(targetFile0), new TsFileResource(targetFile1)));
 
     Assert.assertSame(sourceEvent, queue.directPoll());
     Assert.assertNull(queue.directPoll());
+    Assert.assertFalse(
+        PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(targetFile0, "pipe_1").exists());
     verify(sourceEvent, never())
         .decreaseReferenceCount(PipeRealtimePriorityBlockingQueue.class.getName(), false);
   }
