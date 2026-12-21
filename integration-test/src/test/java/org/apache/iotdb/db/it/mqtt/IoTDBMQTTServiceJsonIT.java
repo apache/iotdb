@@ -852,6 +852,8 @@ public class IoTDBMQTTServiceJsonIT {
           .atMost(1, TimeUnit.MINUTES)
           .pollInterval(100, TimeUnit.MILLISECONDS)
           .until(() -> countMqttConnections(session, clientId) == 1);
+      TSConnectionInfo firstSession = findMqttConnection(session, clientId);
+      long firstLoginTime = firstSession.getLogInTime();
 
       firstConnection.kill();
       secondConnection = createMqtt(clientId, USER, PASSWORD).blockingConnection();
@@ -871,10 +873,14 @@ public class IoTDBMQTTServiceJsonIT {
           .atMost(10, TimeUnit.SECONDS)
           .pollInterval(100, TimeUnit.MILLISECONDS)
           .until(
-              () ->
-                  countMqttConnections(session, clientId) == 1
-                      && hasPoint(
-                          session, "select s1 from root.sg.same_user_reconnect where time = 1"));
+              () -> {
+                TSConnectionInfo info = findMqttConnection(session, clientId);
+                return countMqttConnections(session, clientId) == 1
+                    && info != null
+                    && info.getLogInTime() > firstLoginTime
+                    && hasPoint(
+                        session, "select s1 from root.sg.same_user_reconnect where time = 1");
+              });
     } finally {
       if (firstConnection.isConnected()) {
         firstConnection.disconnect();

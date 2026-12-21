@@ -59,7 +59,7 @@ public class MQTTService implements IExternalService {
     IoTDBConfig iotDBConfig = IoTDBDescriptor.getInstance().getConfig();
     IConfig config = createBrokerConfig(iotDBConfig);
     MqttSessionRegistry sessionRegistry =
-        new MqttSessionRegistry(iotDBConfig, this::isClientConnected);
+        new MqttSessionRegistry(iotDBConfig, this::connectedConnectionId);
     this.sessionRegistry = sessionRegistry;
     List<InterceptHandler> handlers = new ArrayList<>(1);
     handlers.add(new MPPPublishHandler(iotDBConfig, sessionRegistry));
@@ -115,12 +115,16 @@ public class MQTTService implements IExternalService {
     }
   }
 
-  /** Returns whether the broker currently has an active connection for the given client ID. */
-  private boolean isClientConnected(String clientId) {
+  /**
+   * Returns an identifier of the broker connection currently owning the given client ID, or null if
+   * the broker has no live connection for it. The remote address and port distinguish a replacement
+   * connection from an older one when CONNECT notifications are delayed.
+   */
+  private String connectedConnectionId(String clientId) {
     try {
       for (ClientDescriptor descriptor : server.listConnectedClients()) {
         if (clientId.equals(descriptor.getClientID())) {
-          return true;
+          return descriptor.getAddress() + ":" + descriptor.getPort();
         }
       }
     } catch (IllegalStateException e) {
@@ -129,6 +133,6 @@ public class MQTTService implements IExternalService {
           MqttMessages.LOG_MQTT_BROKER_IS_NOT_STARTED_TREATING_CLIENT_ARG_AS_DISCONNECTED_04566A4C,
           clientId);
     }
-    return false;
+    return null;
   }
 }

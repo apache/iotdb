@@ -62,7 +62,7 @@ public class BrokerAuthenticator implements IAuthenticator {
     }
 
     try {
-      return sessionRegistry.login(clientId, username, passwordStr);
+      return sessionRegistry.login(clientId, username, passwordStr, password);
     } catch (Exception e) {
       LOG.warn(
           MqttMessages.LOG_FAILED_TO_CREATE_MQTT_SESSION_FOR_CLIENT_ARG_USER_ARG_7A5C4C20,

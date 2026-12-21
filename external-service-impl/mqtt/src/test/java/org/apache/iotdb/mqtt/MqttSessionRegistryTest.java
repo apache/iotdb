@@ -32,6 +32,7 @@ import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 
 import static org.junit.Assert.assertEquals;
@@ -91,7 +92,7 @@ public class MqttSessionRegistryTest {
     return new MqttSessionRegistry(
         sessionManager,
         SqlDialect.TREE,
-        ignored -> clientConnected.get(),
+        ignored -> clientConnected.get() ? "connected" : null,
         queryId -> {},
         cleanupDelayMillis,
         connectTimeoutMillis);
@@ -298,6 +299,143 @@ public class MqttSessionRegistryTest {
     verify(sessionManager, times(1)).closeSession(eq(firstSession), any(LongConsumer.class));
     verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
     assertSame(secondSession, registry.getSession(CLIENT_ID));
+  }
+
+  @Test
+  public void cleanDisconnectAndConnectionLostCloseSessionOnce() {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 200L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession session = registry.getSession(CLIENT_ID);
+
+    // Moquette emits both notifications for the same channel on a clean disconnect.
+    registry.logout(CLIENT_ID, USER);
+    registry.connectionLost(CLIENT_ID, USER);
+
+    verify(sessionManager, timeout(2000)).closeSession(eq(session), any(LongConsumer.class));
+    verify(sessionManager, times(1)).removeCurrSessionForMqtt(session);
+    verify(sessionManager, times(1)).closeSession(eq(session), any(LongConsumer.class));
+    assertNull(registry.getSession(CLIENT_ID));
+  }
+
+  @Test
+  public void duplicateConnectionLostAfterReconnectKeepsReplacementSessionForPublish() {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 500L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession oldSession = registry.getSession(CLIENT_ID);
+
+    // Clean disconnect notification of the old channel is processed first.
+    registry.logout(CLIENT_ID, USER);
+
+    // The client reconnects with the same identity before its second notification arrives.
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession replacementSession = registry.getSession(CLIENT_ID);
+    assertNotSame(oldSession, replacementSession);
+
+    // Moquette also reports the old channel as connection lost; it must not retire the
+    // replacement generation.
+    registry.connectionLost(CLIENT_ID, USER);
+
+    verify(sessionManager, timeout(3000)).closeSession(eq(oldSession), any(LongConsumer.class));
+    verify(sessionManager, times(1)).removeCurrSessionForMqtt(oldSession);
+    verify(sessionManager, never()).removeCurrSessionForMqtt(replacementSession);
+    verify(sessionManager, never()).closeSession(eq(replacementSession), any(LongConsumer.class));
+
+    // A QoS 1 publish after the grace period still resolves the replacement session.
+    assertSame(replacementSession, registry.getSession(CLIENT_ID));
+    assertSame(replacementSession, registry.getSession(CLIENT_ID, USER));
+  }
+
+  @Test
+  public void connectionLostBeforeCleanDisconnectAfterReconnectKeepsReplacementSession()
+      throws Exception {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 500L);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession oldSession = registry.getSession(CLIENT_ID);
+
+    registry.connectionLost(CLIENT_ID, USER);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD));
+    registry.connectionEstablished(CLIENT_ID, USER);
+    MqttClientSession replacementSession = registry.getSession(CLIENT_ID);
+
+    // The paired clean disconnect callback of the old channel is still a no-op.
+    registry.logout(CLIENT_ID, USER);
+
+    verify(sessionManager, timeout(3000)).closeSession(eq(oldSession), any(LongConsumer.class));
+    verify(sessionManager, times(1)).closeSession(eq(oldSession), any(LongConsumer.class));
+    verify(sessionManager, never()).closeSession(eq(replacementSession), any(LongConsumer.class));
+    assertSame(replacementSession, registry.getSession(CLIENT_ID, USER));
+  }
+
+  @Test
+  public void delayedConnectNotificationsActivateTheirOriginatingGenerations() {
+    mockSuccessfulLogin();
+    registry = new MqttSessionRegistry(sessionManager, SqlDialect.TREE, queryId -> {}, 500L);
+    byte[] firstToken = new byte[] {1};
+    byte[] secondToken = new byte[] {2};
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD, firstToken));
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD, secondToken));
+    MqttClientSession secondSession = registry.getSession(CLIENT_ID);
+    assertNotSame(firstSession, secondSession);
+
+    // Both logins completed before the first CONNECT callback; callbacks arrive in FIFO order with
+    // the first connection's loss callback between them.
+    registry.connectionEstablished(CLIENT_ID, USER, firstToken);
+    registry.connectionLost(CLIENT_ID, USER);
+    registry.connectionEstablished(CLIENT_ID, USER, secondToken);
+
+    verify(sessionManager, timeout(3000)).closeSession(eq(firstSession), any(LongConsumer.class));
+    verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
+    assertSame(secondSession, registry.getSession(CLIENT_ID));
+    assertSame(secondSession, registry.getSession(CLIENT_ID, USER));
+  }
+
+  @Test
+  public void delayedSuccessfulReconnectSurvivesConnectCompletionTimeout() throws Exception {
+    mockSuccessfulLogin();
+    AtomicReference<String> connectedConnectionId = new AtomicReference<>("connection-1");
+    registry =
+        new MqttSessionRegistry(
+            sessionManager,
+            SqlDialect.TREE,
+            clientId -> connectedConnectionId.get(),
+            queryId -> {},
+            20L,
+            50L);
+    byte[] firstToken = new byte[] {1};
+    byte[] secondToken = new byte[] {2};
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD, firstToken));
+    MqttClientSession oldSession = registry.getSession(CLIENT_ID);
+    registry.connectionEstablished(CLIENT_ID, USER, firstToken);
+
+    // The old connection is gone and the replacement received CONNACK, but both its CONNECT
+    // callback and the old connection's loss callback are delayed past the completion timeout.
+    connectedConnectionId.set("connection-2");
+    assertTrue(registry.login(CLIENT_ID, USER, PASSWORD, secondToken));
+    MqttClientSession replacementSession = registry.getSession(CLIENT_ID);
+    assertNotSame(oldSession, replacementSession);
+
+    Thread.sleep(150L);
+    verify(sessionManager, never()).closeSession(eq(replacementSession), any(LongConsumer.class));
+    verify(sessionManager, never()).closeSession(eq(oldSession), any(LongConsumer.class));
+
+    // The delayed loss callback retires the old generation, and the delayed CONNECT callback of
+    // the replacement activates its own generation.
+    registry.connectionLost(CLIENT_ID, USER);
+    registry.connectionEstablished(CLIENT_ID, USER, secondToken);
+
+    verify(sessionManager, timeout(3000)).closeSession(eq(oldSession), any(LongConsumer.class));
+    Thread.sleep(100L);
+    verify(sessionManager, never()).closeSession(eq(replacementSession), any(LongConsumer.class));
+    assertSame(replacementSession, registry.getSession(CLIENT_ID));
+    assertSame(replacementSession, registry.getSession(CLIENT_ID, USER));
   }
 
   @Test

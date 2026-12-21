@@ -96,7 +96,7 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
 
   @Override
   public void onConnect(InterceptConnectMessage msg) {
-    sessionRegistry.connectionEstablished(msg.getClientID(), msg.getUsername());
+    sessionRegistry.connectionEstablished(msg.getClientID(), msg.getUsername(), msg.getPassword());
   }
 
   @Override
@@ -106,7 +106,7 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
 
   @Override
   public void onConnectionLost(InterceptConnectionLostMessage msg) {
-    sessionRegistry.logout(msg.getClientID(), msg.getUsername());
+    sessionRegistry.connectionLost(msg.getClientID(), msg.getUsername());
   }
 
   @Override
