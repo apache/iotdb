@@ -80,4 +80,12 @@ public final class DataNodeQueryMessages {
   public static final String
       LOG_UNEXPECTED_INTERRUPTION_WHILE_WAITING_TO_RETRY_CONFIGNODE_CONNECTION_D4F49D21 =
           "Unexpected interruption while waiting to retry a ConfigNode connection.";
+
+  // --- REST ExceptionHandler (v1 / v2) ---
+  public static final String LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC =
+      "Status code: %s, REST request: \"%s\" failed because %s";
+
+  public static final String
+      LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C =
+          "Status code: %s, queryId: %s, REST request: \"%s\" failed because %s";
 }

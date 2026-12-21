@@ -392,7 +392,17 @@ public class Coordinator {
   }
 
   public void cleanupQueryExecution(Long queryId) {
-    cleanupQueryExecution(queryId, null, null);
+    cleanupQueryExecution(queryId, (Throwable) null);
+  }
+
+  /**
+   * Cleans up a query execution that has no native API request, e.g. one submitted by the REST
+   * service.
+   *
+   * @param t the failure of the query, or null if the query succeeded
+   */
+  public void cleanupQueryExecution(Long queryId, Throwable t) {
+    cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, t);
   }
 
   public IClientManager<TEndPoint, SyncDataNodeInternalServiceClient>
