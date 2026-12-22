@@ -65,6 +65,8 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.EncryptUtils;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.TimeseriesMetadata;
@@ -81,6 +83,7 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -842,6 +845,9 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
       getOrCreateTableSchemaCache().setCurrentTimeIndex(tsFileResource.getTimeIndex());
 
       for (IDeviceID deviceId : device2TimeseriesMetadata.keySet()) {
+        getOrCreateTableSchemaCache()
+            .setCurrentDeviceColumnTypes(
+                deviceId, getDeviceColumnTypes(device2TimeseriesMetadata.get(deviceId)));
         getOrCreateTableSchemaCache().autoCreateAndVerify(deviceId);
       }
 
@@ -913,6 +919,24 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
         .filter(timeseriesMetadata -> !timeseriesMetadata.getMeasurementId().isEmpty())
         .mapToLong(t -> t.getStatistics().getCount())
         .sum();
+  }
+
+  private static Map<String, TSDataType> getDeviceColumnTypes(
+      final List<TimeseriesMetadata> timeseriesMetadataList) {
+    final Map<String, TSDataType> columnTypes = new HashMap<>();
+    for (final TimeseriesMetadata metadata : timeseriesMetadataList) {
+      TSDataType dataType = metadata.getTsDataType();
+      if (dataType == TSDataType.VARIANT) {
+        dataType =
+            metadata.getChunkMetadataList().stream()
+                .map(IChunkMetadata::getDataType)
+                .filter(type -> type != null && type != TSDataType.VARIANT)
+                .findFirst()
+                .orElse(TSDataType.UNKNOWN);
+      }
+      columnTypes.put(metadata.getMeasurementId(), dataType);
+    }
+    return columnTypes;
   }
 
   private void addWritePointCount(long writePointCount) {

@@ -87,6 +87,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -511,6 +512,20 @@ public class LoadTsFileAnalyzerTest {
   }
 
   @Test
+  public void testTableSchemaCacheDefersVariantColumnTypeValidation() throws Exception {
+    final LoadTsFileTableSchemaCache schemaCache = createTableSchemaCache(true);
+    try {
+      final Method verifyTableDataTypeMethod = getVerifyTableDataTypeMethod();
+      verifyTableDataTypeMethod.invoke(
+          schemaCache, createTableSchema(TSDataType.VARIANT), createTableSchema(TSDataType.INT32));
+      verifyTableDataTypeMethod.invoke(
+          schemaCache, createTableSchema(TSDataType.INT32), createTableSchema(TSDataType.VARIANT));
+    } finally {
+      schemaCache.close();
+    }
+  }
+
+  @Test
   public void testTableSchemaCacheShouldNotThrowMismatchWhenSkippingDataTypeVerification()
       throws Exception {
     final LoadTsFileTableSchemaCache schemaCache = createTableSchemaCache(false);
@@ -522,6 +537,151 @@ public class LoadTsFileAnalyzerTest {
               createTableSchema(TSDataType.BOOLEAN));
     } finally {
       schemaCache.close();
+    }
+  }
+
+  @Test
+  public void testLoadVariantSchemaFetchValidatesEachDeviceAndColumn() throws Exception {
+    final Metadata metadata = mock(Metadata.class);
+    final MPPQueryContext context = createTableQueryContext("variant_load_fetch", "db", true);
+    final LoadTsFileTableSchemaCache schemaCache =
+        new LoadTsFileTableSchemaCache(metadata, context, false, true);
+    final IDeviceID firstDevice = new StringArrayDeviceID(new String[] {"table1", "device1"});
+    final IDeviceID secondDevice = new StringArrayDeviceID(new String[] {"table1", "device2"});
+    try {
+      schemaCache.setDatabase("db");
+      configureVariantValidationBatch(
+          schemaCache,
+          firstDevice,
+          secondDevice,
+          Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
+      schemaCache.setCurrentDeviceColumnTypes(
+          secondDevice, Map.of("v1", TSDataType.INT64, "v2", TSDataType.TEXT));
+
+      when(metadata.fetchVariantColumnTypesForLoad(
+              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
+          .thenReturn(
+              Map.of(
+                  firstDevice,
+                  new TSDataType[] {TSDataType.INT64, TSDataType.TEXT},
+                  secondDevice,
+                  new TSDataType[] {TSDataType.INT64, TSDataType.TEXT}));
+
+      schemaCache.flush();
+
+      final ArgumentCaptor<List<IDeviceID>> deviceCaptor = ArgumentCaptor.forClass(List.class);
+      final ArgumentCaptor<List<String>> columnCaptor = ArgumentCaptor.forClass(List.class);
+      verify(metadata)
+          .fetchVariantColumnTypesForLoad(
+              org.mockito.ArgumentMatchers.eq("db"),
+              org.mockito.ArgumentMatchers.eq("table1"),
+              deviceCaptor.capture(),
+              columnCaptor.capture(),
+              org.mockito.ArgumentMatchers.eq(context));
+      Assert.assertEquals(2, deviceCaptor.getValue().size());
+      Assert.assertTrue(deviceCaptor.getValue().contains(firstDevice));
+      Assert.assertTrue(deviceCaptor.getValue().contains(secondDevice));
+      Assert.assertEquals(Arrays.asList("v1", "v2"), columnCaptor.getValue());
+    } finally {
+      schemaCache.close();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+    }
+  }
+
+  @Test
+  public void testLoadVariantSchemaFetchRejectsIncompatibleDeviceType() throws Exception {
+    final Metadata metadata = mock(Metadata.class);
+    final MPPQueryContext context = createTableQueryContext("variant_load_mismatch", "db", true);
+    final LoadTsFileTableSchemaCache schemaCache =
+        new LoadTsFileTableSchemaCache(metadata, context, false, true);
+    final IDeviceID device = new StringArrayDeviceID(new String[] {"table1", "device1"});
+    try {
+      schemaCache.setDatabase("db");
+      configureVariantValidationBatch(
+          schemaCache, device, null, Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
+      when(metadata.fetchVariantColumnTypesForLoad(
+              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
+          .thenReturn(Map.of(device, new TSDataType[] {TSDataType.BOOLEAN, TSDataType.TEXT}));
+
+      final LoadAnalyzeTypeMismatchException exception =
+          Assert.assertThrows(LoadAnalyzeTypeMismatchException.class, schemaCache::flush);
+      Assert.assertTrue(exception.getMessage().contains("device1"));
+      Assert.assertTrue(exception.getMessage().contains("v1"));
+      Assert.assertTrue(exception.getMessage().contains("INT32"));
+      Assert.assertTrue(exception.getMessage().contains("BOOLEAN"));
+    } finally {
+      schemaCache.close();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+    }
+  }
+
+  @Test
+  public void testLoadVariantSchemaFetchSkipsUnknownAndMissingBindings() throws Exception {
+    final Metadata metadata = mock(Metadata.class);
+    final MPPQueryContext context = createTableQueryContext("variant_load_unknown", "db", true);
+    final LoadTsFileTableSchemaCache schemaCache =
+        new LoadTsFileTableSchemaCache(metadata, context, false, true);
+    final IDeviceID unknownTargetDevice =
+        new StringArrayDeviceID(new String[] {"table1", "unknown-target"});
+    final IDeviceID missingTargetDevice =
+        new StringArrayDeviceID(new String[] {"table1", "missing-target"});
+    final IDeviceID unknownSourceDevice =
+        new StringArrayDeviceID(new String[] {"table1", "unknown-source"});
+    try {
+      schemaCache.setDatabase("db");
+      configureVariantValidationBatch(
+          schemaCache,
+          unknownTargetDevice,
+          missingTargetDevice,
+          Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
+      getCurrentBatchDevices(schemaCache).get("table1").add(unknownSourceDevice);
+      schemaCache.setCurrentDeviceColumnTypes(
+          missingTargetDevice, Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
+      schemaCache.setCurrentDeviceColumnTypes(
+          unknownSourceDevice, Map.of("v1", TSDataType.UNKNOWN, "v2", TSDataType.TEXT));
+
+      when(metadata.fetchVariantColumnTypesForLoad(
+              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
+          .thenReturn(
+              Map.of(
+                  unknownTargetDevice,
+                  new TSDataType[] {TSDataType.UNKNOWN, TSDataType.TEXT},
+                  unknownSourceDevice,
+                  new TSDataType[] {TSDataType.BOOLEAN, TSDataType.TEXT}));
+
+      schemaCache.flush();
+      verify(metadata)
+          .fetchVariantColumnTypesForLoad(
+              org.mockito.ArgumentMatchers.eq("db"),
+              org.mockito.ArgumentMatchers.eq("table1"),
+              anyList(),
+              org.mockito.ArgumentMatchers.eq(Arrays.asList("v1", "v2")),
+              org.mockito.ArgumentMatchers.eq(context));
+    } finally {
+      schemaCache.close();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+    }
+  }
+
+  @Test
+  public void testLoadVariantSchemaFetchDoesNotThrowWhenVerificationIsDisabled() throws Exception {
+    final Metadata metadata = mock(Metadata.class);
+    final MPPQueryContext context = createTableQueryContext("variant_load_skip", "db", true);
+    final LoadTsFileTableSchemaCache schemaCache =
+        new LoadTsFileTableSchemaCache(metadata, context, false, false);
+    final IDeviceID device = new StringArrayDeviceID(new String[] {"table1", "device1"});
+    try {
+      schemaCache.setDatabase("db");
+      configureVariantValidationBatch(
+          schemaCache, device, null, Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
+      when(metadata.fetchVariantColumnTypesForLoad(
+              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
+          .thenReturn(Map.of(device, new TSDataType[] {TSDataType.BOOLEAN, TSDataType.TEXT}));
+
+      schemaCache.flush();
+    } finally {
+      schemaCache.close();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
     }
   }
 
@@ -948,6 +1108,38 @@ public class LoadTsFileAnalyzerTest {
             dialect,
             enableAutoCreateSchema));
     return context;
+  }
+
+  private void configureVariantValidationBatch(
+      final LoadTsFileTableSchemaCache schemaCache,
+      final IDeviceID firstDevice,
+      final IDeviceID secondDevice,
+      final Map<String, TSDataType> firstDeviceColumnTypes)
+      throws Exception {
+    getCurrentBatchDevices(schemaCache)
+        .put("table1", new LinkedHashSet<>(Collections.singleton(firstDevice)));
+    if (secondDevice != null) {
+      getCurrentBatchDevices(schemaCache).get("table1").add(secondDevice);
+    }
+    getVariantColumns(schemaCache).put("table1", Arrays.asList("v1", "v2"));
+    schemaCache.setCurrentDeviceColumnTypes(firstDevice, firstDeviceColumnTypes);
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<String, Set<IDeviceID>> getCurrentBatchDevices(
+      final LoadTsFileTableSchemaCache schemaCache) throws Exception {
+    final Field field =
+        LoadTsFileTableSchemaCache.class.getDeclaredField("currentBatchTable2Devices");
+    field.setAccessible(true);
+    return (Map<String, Set<IDeviceID>>) field.get(schemaCache);
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<String, List<String>> getVariantColumns(final LoadTsFileTableSchemaCache schemaCache)
+      throws Exception {
+    final Field field = LoadTsFileTableSchemaCache.class.getDeclaredField("tableVariantColumns");
+    field.setAccessible(true);
+    return (Map<String, List<String>>) field.get(schemaCache);
   }
 
   private static class TrackingLoadTsFileTableSchemaCache extends LoadTsFileTableSchemaCache {

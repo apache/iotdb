@@ -3058,6 +3058,9 @@ public final class DataNodeQueryMessages {
   public static final String
       MESSAGE_DATA_TYPE_MISMATCH_FOR_COLUMN_ARG_IN_TABLE_ARG_TYPE_IN_TSFILE_ARG_TYPE_IN_IOTDB_ARG_ECAD0C63 =
           "Data type mismatch for column %s in table %s, type in TsFile: %s, type in IoTDB: %s";
+  public static final String
+      MESSAGE_VARIANT_DATA_TYPE_MISMATCH_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_SOURCE_TYPE_ARG_TARGET_TYPE_ARG_FA2F8E06 =
+          "VARIANT data type mismatch for device %s in table %s, column %s: source type %s, target type %s";
   public static final String MESSAGE_FAILED_TO_PROCESS_DATA_REGION_ARG_507E9689 =
       "Failed to process data region: %s";
   public static final String MESSAGE_FETCH_DEVICE_FOR_INSERT_E0AF591F = "Fetch Device for insert";

@@ -43,10 +43,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntr
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSetResult;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.type.Type;
 
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -134,6 +137,29 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
       final boolean isStrictTagColumn,
       final AtomicBoolean needDecode4DifferentTimeColumn)
       throws LoadAnalyzeTableColumnDisorderException;
+
+  /**
+   * Fetch the device-level types bound to the requested VARIANT columns for LOAD metadata
+   * validation.
+   *
+   * <p>The returned array follows the order of {@code variantColumns}. A missing map entry, a null
+   * array element, or {@link TSDataType#UNKNOWN} means that the target device has no concrete type
+   * binding for that column yet. This method must not create devices or mutate schema metadata.
+   * Implementations should propagate a temporary schema-region unavailability so Active LOAD can
+   * retry the same file.
+   *
+   * <p>The query-side {@link #indexScan} contract is intentionally not reused here. Query planning
+   * needs a range-level super type and a query plan context, while LOAD needs the exact binding for
+   * each device without depending on a plan node.
+   */
+  default Map<IDeviceID, TSDataType[]> fetchVariantColumnTypesForLoad(
+      final String database,
+      final String table,
+      final List<IDeviceID> deviceIds,
+      final List<String> variantColumns,
+      final MPPQueryContext context) {
+    return Collections.emptyMap();
+  }
 
   void validateInsertNodeMeasurements(
       final String database,

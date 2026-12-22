@@ -107,12 +107,17 @@ public class LoadTsFileTableSchemaCache {
   /** Tables whose schema has already been created and verified for the file being analyzed. */
   private final Set<String> verifiedTables = new HashSet<>();
 
+  /** Existing target VARIANT bindings are fetched per table and device batch. */
+  private final Map<String, List<String>> tableVariantColumns = new HashMap<>();
+
   private final Metadata metadata;
   private final MPPQueryContext context;
   private final boolean shouldVerifyDataType;
   private final boolean allowAutoCreateSchema;
 
   private Map<String, Set<IDeviceID>> currentBatchTable2Devices;
+  private final Map<IDeviceID, Map<String, TSDataType>> currentBatchDeviceColumnTypes =
+      new HashMap<>();
 
   // tableName -> Pair<device column count, device column mapping>
   private Map<String, Pair<Integer, Map<Integer, Integer>>> tableTagColumnMapper = new HashMap<>();
@@ -169,6 +174,16 @@ public class LoadTsFileTableSchemaCache {
       final Map<String, org.apache.tsfile.file.metadata.TableSchema> tableSchemaMap) {
     this.tableSchemaMap = tableSchemaMap;
     this.verifiedTables.clear();
+    this.tableVariantColumns.clear();
+  }
+
+  public void setCurrentDeviceColumnTypes(
+      final IDeviceID device, final Map<String, TSDataType> columnTypes) {
+    if (Objects.isNull(columnTypes) || columnTypes.isEmpty()) {
+      currentBatchDeviceColumnTypes.remove(device);
+    } else {
+      currentBatchDeviceColumnTypes.put(device, new HashMap<>(columnTypes));
+    }
   }
 
   public void autoCreateAndVerify(final IDeviceID device) throws LoadAnalyzeException {
@@ -231,12 +246,12 @@ public class LoadTsFileTableSchemaCache {
     return !block.hasEnoughMemory() || currentBatchDevicesCount >= BATCH_FLUSH_TABLE_DEVICE_NUMBER;
   }
 
-  public void flush() {
+  public void flush() throws LoadAnalyzeException {
     doAutoCreateAndVerify();
     clearDevices();
   }
 
-  private void doAutoCreateAndVerify() throws SemanticException {
+  private void doAutoCreateAndVerify() throws SemanticException, LoadAnalyzeException {
     if (currentBatchTable2Devices.isEmpty()) {
       return;
     }
@@ -244,6 +259,9 @@ public class LoadTsFileTableSchemaCache {
     try {
       getTableSchemaValidationIterator()
           .forEachRemaining(o -> metadata.validateDeviceSchema(o, context));
+      validateVariantColumnTypes();
+    } catch (LoadAnalyzeTypeMismatchException e) {
+      throw e;
     } catch (Exception e) {
       // Preserve region unavailability so Active LOAD can retry while schema regions recover.
       Throwable current = e;
@@ -274,6 +292,60 @@ public class LoadTsFileTableSchemaCache {
     return currentBatchTable2Devices.keySet().stream()
         .map(this::createTableSchemaValidation)
         .iterator();
+  }
+
+  private void validateVariantColumnTypes() throws LoadAnalyzeTypeMismatchException {
+    for (final Map.Entry<String, Set<IDeviceID>> tableDevices :
+        currentBatchTable2Devices.entrySet()) {
+      final List<String> variantColumns = tableVariantColumns.get(tableDevices.getKey());
+      if (Objects.isNull(variantColumns) || variantColumns.isEmpty()) {
+        continue;
+      }
+
+      final List<IDeviceID> devices = new ArrayList<>(tableDevices.getValue());
+      final Map<IDeviceID, TSDataType[]> targetColumnTypes =
+          Objects.requireNonNullElse(
+              metadata.fetchVariantColumnTypesForLoad(
+                  database, tableDevices.getKey(), devices, variantColumns, context),
+              Collections.emptyMap());
+      for (final IDeviceID device : devices) {
+        final TSDataType[] targetTypes = targetColumnTypes.get(device);
+        final Map<String, TSDataType> sourceTypes = currentBatchDeviceColumnTypes.get(device);
+        if (Objects.isNull(targetTypes) || Objects.isNull(sourceTypes)) {
+          continue;
+        }
+        for (int i = 0; i < variantColumns.size(); i++) {
+          final TSDataType sourceType = sourceTypes.get(variantColumns.get(i));
+          final TSDataType targetType = i < targetTypes.length ? targetTypes[i] : null;
+          if (isUnknownVariantType(sourceType) || isUnknownVariantType(targetType)) {
+            continue;
+          }
+          if (!targetType.isCompatible(sourceType)) {
+            final String message =
+                String.format(
+                    DataNodeQueryMessages
+                        .MESSAGE_VARIANT_DATA_TYPE_MISMATCH_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_SOURCE_TYPE_ARG_TARGET_TYPE_ARG_FA2F8E06,
+                    device,
+                    tableDevices.getKey(),
+                    variantColumns.get(i),
+                    sourceType,
+                    targetType);
+            if (shouldVerifyDataType) {
+              throw new LoadAnalyzeTypeMismatchException(message);
+            }
+            if (LOGGER.isDebugEnabled()) {
+              LOGGER.debug(message);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  private static boolean isUnknownVariantType(final TSDataType dataType) {
+    return Objects.isNull(dataType)
+        || dataType == TSDataType.UNKNOWN
+        || dataType == TSDataType.VARIANT;
   }
 
   private ITableDeviceSchemaValidation createTableSchemaValidation(String tableName) {
@@ -412,6 +484,14 @@ public class LoadTsFileTableSchemaCache {
               fileSchema.getTableName(),
               fileSchema));
     }
+    tableVariantColumns.put(
+        tableName,
+        realSchema.getColumns().stream()
+            .filter(
+                column ->
+                    TSDataType.valueOf(column.getType().getTypeEnum().name()) == TSDataType.VARIANT)
+            .map(ColumnSchema::getName)
+            .toList());
     verifyTableDataTypeAndGenerateTagColumnMapper(fileSchema, realSchema);
   }
 
@@ -509,7 +589,11 @@ public class LoadTsFileTableSchemaCache {
               TSDataType.valueOf(realColumn.getType().getTypeEnum().name());
           final TSDataType fileDataType =
               TSDataType.valueOf(fileColumn.getType().getTypeEnum().name());
-          if (!realDataType.isCompatible(fileDataType)) {
+          // VARIANT conversion is validated per value during tablet conversion. A column-level
+          // comparison cannot reject a compatible physical type before that conversion runs.
+          if (realDataType != TSDataType.VARIANT
+              && fileDataType != TSDataType.VARIANT
+              && !realDataType.isCompatible(fileDataType)) {
             final String message =
                 String.format(
                     DataNodeQueryMessages
@@ -604,6 +688,7 @@ public class LoadTsFileTableSchemaCache {
 
   private void clearDevices() {
     currentBatchTable2Devices.clear();
+    currentBatchDeviceColumnTypes.clear();
     block.reduceMemoryUsage(batchTable2DevicesMemoryUsageSizeInBytes);
     batchTable2DevicesMemoryUsageSizeInBytes = 0;
     currentBatchDevicesCount = 0;
