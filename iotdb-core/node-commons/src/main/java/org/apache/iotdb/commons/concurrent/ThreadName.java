@@ -22,7 +22,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -201,7 +204,6 @@ public enum ThreadName {
   // the unknown thread name is used for metrics
   UNKOWN("UNKNOWN");
 
-  private final String name;
   private static final Logger LOGGER = LoggerFactory.getLogger(ThreadName.class);
   private static final Set<ThreadName> queryThreadNames =
       new HashSet<>(
@@ -211,6 +213,7 @@ public enum ThreadName {
               TIMED_QUERY_SQL_COUNT,
               FRAGMENT_INSTANCE_MANAGEMENT,
               FRAGMENT_INSTANCE_NOTIFICATION,
+              FRAGMENT_INSTANCE_DISPATCH,
               DRIVER_TASK_SCHEDULER_NOTIFICATION));
   private static final Set<ThreadName> mppThreadNames =
       new HashSet<>(
@@ -267,7 +270,8 @@ public enum ThreadName {
           Arrays.asList(
               PIPE_CONSENSUS_RPC_SERVICE,
               PIPE_CONSENSUS_RPC_PROCESSOR,
-              ASYNC_DATANODE_PIPE_CONSENSUS_CLIENT_POOL));
+              ASYNC_DATANODE_PIPE_CONSENSUS_CLIENT_POOL,
+              PIPE_CONSENSUS_EXECUTOR_POOL));
 
   private static final Set<ThreadName> ratisThreadNames =
       new HashSet<>(
@@ -293,9 +297,9 @@ public enum ThreadName {
               PIPE_SOURCE_DISRUPTOR,
               PIPE_PROCESSOR_EXECUTOR_POOL,
               PIPE_SINK_EXECUTOR_POOL,
-              PIPE_CONSENSUS_EXECUTOR_POOL,
               PIPE_CONFIGNODE_EXECUTOR_POOL,
               PIPE_SUBTASK_CALLBACK_EXECUTOR_POOL,
+              PIPE_TSFILE_ASYNC_SEND_POOL,
               PIPE_RUNTIME_META_SYNCER,
               PIPE_RUNTIME_HEARTBEAT,
               PIPE_RUNTIME_PROCEDURE_SUBMITTER,
@@ -305,6 +309,8 @@ public enum ThreadName {
               PIPE_RECEIVER_AIR_GAP_AGENT,
               PIPE_AIR_GAP_RECEIVER,
               PIPE_PARALLEL_EXECUTION_POOL,
+              PIPE_TERMINATE_EXECUTION_POOL,
+              LOAD_DATATYPE_CONVERT_POOL,
               SUBSCRIPTION_EXECUTOR_POOL,
               SUBSCRIPTION_RUNTIME_META_SYNCER,
               WINDOW_EVALUATION_SERVICE,
@@ -348,7 +354,9 @@ public enum ThreadName {
               ASYNC_DATANODE_HEARTBEAT_CLIENT_POOL));
 
   private static final Set<ThreadName> configNodeLoadBalanceThreadNames =
-      new HashSet<>(Arrays.asList(CONFIG_NODE_LOAD_STATISTIC, CONFIG_NODE_LOAD_PUBLISHER));
+      new HashSet<>(
+          Arrays.asList(
+              CONFIG_NODE_LOAD_STATISTIC, CONFIG_NODE_EVENT_SERVICE, CONFIG_NODE_LOAD_PUBLISHER));
 
   private static final Set<ThreadName> configNodeRegionManagementThreadNames =
       new HashSet<>(Arrays.asList(CONFIG_NODE_REGION_MAINTAINER));
@@ -371,7 +379,6 @@ public enum ThreadName {
               RESOURCE_CONTROL_DISK_STATISTIC,
               PROMETHEUS_REACTOR_HTTP_EPOLL,
               PROMETHEUS_REACTOR_HTTP_NIO,
-              PROMETHEUS_REACTOR_HTTP_EPOLL,
               PROMETHEUS_BOUNDED_ELASTIC));
   private static final Set<ThreadName> otherThreadNames =
       new HashSet<>(
@@ -387,110 +394,90 @@ public enum ThreadName {
               DATANODE_SHUTDOWN_HOOK,
               UPGRADE_TASK,
               REGION_MIGRATE,
-              STORAGE_ENGINE_RECOVER_TRIGGER));
+              STORAGE_ENGINE_RECOVER_TRIGGER,
+              REPAIR_DATA,
+              FILE_TIME_INDEX_RECORD,
+              BINARY_ALLOCATOR_SAMPLE_EVICTOR,
+              FIND_EARLIEST_TIME_SLOT_PARALLEL_POOL,
+              DATA_PARTITION_RECOVER_PARALLEL_POOL));
 
-  private static final Set<ThreadName>[] threadNameSetList =
-      new Set[] {
-        queryThreadNames,
-        mppThreadNames,
-        compactionThreadNames,
-        walThreadNames,
-        flushThreadNames,
-        schemaEngineThreadNames,
-        clientServiceThreadNames,
-        iotConsensusThreadNames,
-        pipeConsensusThreadNames,
-        ratisThreadNames,
-        computeThreadNames,
-        jvmThreadNames,
-        metricsThreadNames,
-        configNodeRpcThreadNames,
-        configNodeQueryThreadNames,
-        configNodeWriteThreadNames,
-        configNodeHeartbeatThreadNames,
-        configNodeLoadBalanceThreadNames,
-        configNodeRegionManagementThreadNames,
-        configNodeRecoverThreadNames,
-        configNodeProcedureThreadNames,
-        otherThreadNames
-      };
+  private static final Map<ThreadName, ThreadModule> THREAD_MODULES =
+      new EnumMap<>(ThreadName.class);
 
-  private static final ThreadModule[] modules =
-      new ThreadModule[] {
-        ThreadModule.QUERY,
-        ThreadModule.MPP,
-        ThreadModule.COMPACTION,
-        ThreadModule.WAL,
-        ThreadModule.FLUSH,
-        ThreadModule.SCHEMA_ENGINE,
-        ThreadModule.CLIENT_SERVICE,
-        ThreadModule.IOT_CONSENSUS,
-        ThreadModule.RATIS_CONSENSUS,
-        ThreadModule.COMPUTE,
-        ThreadModule.JVM,
-        ThreadModule.METRICS,
-        ThreadModule.RPC,
-        ThreadModule.QUERY,
-        ThreadModule.WRITE,
-        ThreadModule.HEARTBEAT,
-        ThreadModule.LOAD_BALANCE,
-        ThreadModule.REGION_MANAGEMENT,
-        ThreadModule.RECOVER,
-        ThreadModule.PROCEDURE,
-        ThreadModule.OTHER
-      };
+  static {
+    registerModule(queryThreadNames, ThreadModule.QUERY);
+    registerModule(mppThreadNames, ThreadModule.MPP);
+    registerModule(compactionThreadNames, ThreadModule.COMPACTION);
+    registerModule(walThreadNames, ThreadModule.WAL);
+    registerModule(flushThreadNames, ThreadModule.FLUSH);
+    registerModule(schemaEngineThreadNames, ThreadModule.SCHEMA_ENGINE);
+    registerModule(clientServiceThreadNames, ThreadModule.CLIENT_SERVICE);
+    registerModule(iotConsensusThreadNames, ThreadModule.IOT_CONSENSUS);
+    registerModule(pipeConsensusThreadNames, ThreadModule.IOT_CONSENSUS_V2);
+    registerModule(ratisThreadNames, ThreadModule.RATIS_CONSENSUS);
+    registerModule(computeThreadNames, ThreadModule.COMPUTE);
+    registerModule(jvmThreadNames, ThreadModule.JVM);
+    registerModule(metricsThreadNames, ThreadModule.METRICS);
+    registerModule(configNodeRpcThreadNames, ThreadModule.RPC);
+    registerModule(configNodeQueryThreadNames, ThreadModule.QUERY);
+    registerModule(configNodeWriteThreadNames, ThreadModule.WRITE);
+    registerModule(configNodeHeartbeatThreadNames, ThreadModule.HEARTBEAT);
+    registerModule(configNodeLoadBalanceThreadNames, ThreadModule.LOAD_BALANCE);
+    registerModule(configNodeRegionManagementThreadNames, ThreadModule.REGION_MANAGEMENT);
+    registerModule(configNodeRecoverThreadNames, ThreadModule.RECOVER);
+    registerModule(configNodeProcedureThreadNames, ThreadModule.PROCEDURE);
+    registerModule(otherThreadNames, ThreadModule.OTHER);
+    THREAD_MODULES.put(LOG_BACK, ThreadModule.LOG_BACK);
+  }
+
+  private static void registerModule(Set<ThreadName> pools, ThreadModule module) {
+    pools.forEach(pool -> THREAD_MODULES.put(pool, module));
+  }
+
+  // Match longer names (e.g. PBTree-Flush-Monitor) before their substrings (Flush).
+  // Ratis patterns are fallbacks and the unknown pool is only used when nothing matches.
+  private static final ThreadName[] MATCH_ORDER =
+      Arrays.stream(values())
+          .filter(pool -> pool != UNKOWN)
+          .sorted(Comparator.comparingInt(ThreadName::literalLength).reversed())
+          .toArray(ThreadName[]::new);
+
+  private final String name;
+  private final Pattern pattern;
 
   ThreadName(String name) {
     this.name = name;
+    this.pattern = name.contains("\\d") ? Pattern.compile(name) : null;
   }
 
   public String getName() {
     return name;
   }
 
-  public static ThreadModule getModuleTheThreadBelongs(String givenThreadName) {
-    for (int i = 0, length = modules.length; i < length; ++i) {
-      if (matchModuleWithThreadNames(threadNameSetList[i], modules[i], givenThreadName) != null) {
-        return modules[i];
-      }
-    }
-    if (givenThreadName.contains(LOG_BACK.getName())) {
-      return ThreadModule.LOG_BACK;
-    }
-
-    return ThreadModule.UNKNOWN;
+  private int literalLength() {
+    return pattern == null ? name.length() : 0;
   }
 
-  private static ThreadModule matchModuleWithThreadNames(
-      Set<ThreadName> threadNames, ThreadModule module, String givenThreadName) {
-    for (ThreadName threadName : threadNames) {
-      if (threadName.getName().contains("\\d")) {
-        if (Pattern.compile(threadName.getName()).matcher(givenThreadName).find()) {
-          return module;
-        }
-      } else if (givenThreadName.contains(threadName.getName())) {
-        return module;
-      }
-    }
-    return null;
+  public static ThreadModule getModuleTheThreadBelongs(String givenThreadName) {
+    return THREAD_MODULES.getOrDefault(match(givenThreadName), ThreadModule.UNKNOWN);
   }
 
   public static ThreadName getThreadPoolTheThreadBelongs(String givenThreadName) {
-    ThreadName[] threadNames = ThreadName.values();
-    for (ThreadName threadName : threadNames) {
-      String name = threadName.getName();
-      if (name.contains("\\d")) {
-        // regex pattern
-        if (Pattern.compile(name).matcher(givenThreadName).find()) {
-          return threadName;
-        }
-      } else {
-        if (givenThreadName.contains(name)) {
-          return threadName;
-        }
+    ThreadName pool = match(givenThreadName);
+    if (pool == UNKOWN) {
+      LOGGER.debug("Unknown thread name: {}", givenThreadName);
+    }
+    return pool;
+  }
+
+  private static ThreadName match(String givenThreadName) {
+    for (ThreadName pool : MATCH_ORDER) {
+      if (pool.pattern == null
+          ? givenThreadName.contains(pool.name)
+          : pool.pattern.matcher(givenThreadName).find()) {
+        return pool;
       }
     }
-    LOGGER.debug("Unknown thread name: {}", givenThreadName);
-    return ThreadName.UNKOWN;
+    return UNKOWN;
   }
 }
