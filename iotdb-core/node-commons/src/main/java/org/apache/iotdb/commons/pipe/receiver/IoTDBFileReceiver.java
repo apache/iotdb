@@ -73,8 +73,6 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CON
 public abstract class IoTDBFileReceiver implements IoTDBReceiver {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(IoTDBFileReceiver.class);
-  private static final String LEGACY_MOD_FILE_SUFFIX = ".mods";
-  private static final String MOD_FILE_SUFFIX = ".mods2";
   protected final AtomicReference<File> receiverFileDirWithIdSuffix = new AtomicReference<>();
 
   // Used to generate transfer id, which is used to identify a receiver thread.
@@ -914,7 +912,8 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
           if (i == fileNames.size() - 1) {
             resp = checkFinalFileSeal(fileName, req.getFileLengths().get(i));
           } else {
-            if (isTsFileSealWithMod && !isExpectedModSidecarFileName(fileName, tsFileName)) {
+            if (isTsFileSealWithMod
+                && !PipeReceiverFilePathUtils.isExpectedModSidecarFileName(fileName, tsFileName)) {
               final TSStatus status =
                   RpcUtils.getStatus(
                       TSStatusCode.PIPE_TRANSFER_FILE_ERROR,
@@ -923,8 +922,8 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
                               .INVALID_MODIFICATION_FILE_NAME_ARG_FOR_TSFILE_ARG_EXPECTED_ARG_OR_ARG_B5CCC358,
                           fileName,
                           tsFileName,
-                          tsFileName + LEGACY_MOD_FILE_SUFFIX,
-                          tsFileName + MOD_FILE_SUFFIX));
+                          tsFileName + PipeReceiverFilePathUtils.LEGACY_MOD_FILE_SUFFIX,
+                          tsFileName + PipeReceiverFilePathUtils.MOD_FILE_SUFFIX));
               PipeLogger.log(LOGGER::warn, status.getMessage());
               return new TPipeTransferResp(status);
             }
@@ -1024,13 +1023,6 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
   protected boolean onFileStructureLoadFailure(
       final List<String> fileAbsolutePaths, final TSStatus status) {
     return true;
-  }
-
-  private static boolean isExpectedModSidecarFileName(
-      final String fileName, final String tsFileName) {
-    return tsFileName != null
-        && (fileName.equals(tsFileName + LEGACY_MOD_FILE_SUFFIX)
-            || fileName.equals(tsFileName + MOD_FILE_SUFFIX));
   }
 
   private TPipeTransferResp checkNonFinalFileSeal(

@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.tsfile.utils.Binary;
@@ -116,15 +117,15 @@ public class PipeTransferSliceReq extends TPipeTransferReq {
   public static PipeTransferSliceReq fromTPipeTransferReq(final TPipeTransferReq transferReq) {
     final PipeTransferSliceReq sliceReq = new PipeTransferSliceReq();
 
-    sliceReq.orderId = ReadWriteIOUtils.readInt(transferReq.body);
+    sliceReq.orderId = PipeTransferBodyReader.readInt(transferReq.body);
 
-    sliceReq.originReqType = ReadWriteIOUtils.readShort(transferReq.body);
-    sliceReq.originBodySize = ReadWriteIOUtils.readInt(transferReq.body);
+    sliceReq.originReqType = PipeTransferBodyReader.readShort(transferReq.body);
+    sliceReq.originBodySize = PipeTransferBodyReader.readInt(transferReq.body);
 
-    sliceReq.sliceBody = ReadWriteIOUtils.readBinary(transferReq.body).getValues();
+    sliceReq.sliceBody = PipeTransferBodyReader.readBinary(transferReq.body);
 
-    sliceReq.sliceIndex = ReadWriteIOUtils.readInt(transferReq.body);
-    sliceReq.sliceCount = ReadWriteIOUtils.readInt(transferReq.body);
+    sliceReq.sliceIndex = PipeTransferBodyReader.readInt(transferReq.body);
+    sliceReq.sliceCount = PipeTransferBodyReader.readInt(transferReq.body);
 
     sliceReq.version = transferReq.version;
     sliceReq.type = transferReq.type;

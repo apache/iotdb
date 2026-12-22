@@ -39,6 +39,16 @@ public final class PipeTransferBodyReader {
     // Utility class
   }
 
+  public static short readShort(final ByteBuffer buffer) {
+    ensureRemaining(buffer, Short.BYTES);
+    return ReadWriteIOUtils.readShort(buffer);
+  }
+
+  public static int readInt(final ByteBuffer buffer) {
+    ensureRemaining(buffer, Integer.BYTES);
+    return ReadWriteIOUtils.readInt(buffer);
+  }
+
   public static int readNonNegativeInt(final ByteBuffer buffer) {
     ensureRemaining(buffer, Integer.BYTES);
     final int value = ReadWriteIOUtils.readInt(buffer);

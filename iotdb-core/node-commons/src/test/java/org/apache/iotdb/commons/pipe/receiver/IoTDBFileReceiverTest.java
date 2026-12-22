@@ -164,6 +164,22 @@ public class IoTDBFileReceiverTest {
   }
 
   @Test
+  public void testExpectedModSidecarFileName() {
+    Assert.assertTrue(
+        PipeReceiverFilePathUtils.isExpectedModSidecarFileName(
+            "normal.tsfile.mods", "normal.tsfile"));
+    Assert.assertTrue(
+        PipeReceiverFilePathUtils.isExpectedModSidecarFileName(
+            "normal.tsfile.mods2", "normal.tsfile"));
+    Assert.assertFalse(
+        PipeReceiverFilePathUtils.isExpectedModSidecarFileName(
+            "normal.tsfile.extra", "normal.tsfile"));
+    Assert.assertFalse(
+        PipeReceiverFilePathUtils.isExpectedModSidecarFileName(
+            "other.tsfile.mods", "normal.tsfile"));
+  }
+
+  @Test
   public void testHandshakeResetsWritingFileState() throws Exception {
     final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
     final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
