@@ -64,7 +64,6 @@ public class IoTDBRecoverIT {
   private static final Logger logger = LoggerFactory.getLogger(IoTDBRecoverIT.class);
 
   private static final String TEMPERATURE_STR = "root.ln.wf01.wt01.temperature";
-  private static final int DATA_NODE_NUM = 3;
   private static final List<String> TEST_DATABASES =
       Arrays.asList("root.vehicle.d0", "root.vehicle.d1", "root.ln.wf01.wt01");
   private static final List<String> DATA_DIRECTORIES = Arrays.asList("sequence", "unsequence");
@@ -142,9 +141,7 @@ public class IoTDBRecoverIT {
         .ignoreExceptions()
         .until(
             () -> {
-              for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
-                final DataNodeWrapper dataNode =
-                    EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex);
+              for (final DataNodeWrapper dataNode : EnvFactory.getEnv().getDataNodeWrapperList()) {
                 for (final String order : DATA_DIRECTORIES) {
                   for (final String database : TEST_DATABASES) {
                     final java.nio.file.Path databaseDir =

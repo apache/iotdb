@@ -822,6 +822,7 @@ public class IoTDBLoadTsFileClusterIT {
     try (final Connection connection = EnvFactory.getEnv().getConnection();
         final Statement statement = connection.createStatement()) {
       createDatabaseAndSchema(statement);
+      statement.execute("insert into " + DEVICES.get(0) + "(time,s1,s2,s3,s4) values(0,0,0,0,0)");
     }
     awaitAllReplicasAllocated();
 
