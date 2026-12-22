@@ -166,7 +166,7 @@ public class SubscriptionTopicAgentTest {
   }
 
   @Test
-  public void testReadPermissionPathsUseEffectiveSourceBackdoor() {
+  public void testReadPermissionPathsUseEffectiveSourceBackdoor() throws Exception {
     final Map<String, String> attributes = new HashMap<>();
     attributes.put("path", "root.original.**");
     attributes.put("source.path", "root.effective.**");
