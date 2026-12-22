@@ -62,6 +62,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 public class ClusterAuthorityFetcher implements IAuthorityFetcher {
   private static final Logger LOGGER = LoggerFactory.getLogger(ClusterAuthorityFetcher.class);
@@ -485,12 +487,19 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
       permissionInfoResp.setStatus(
           RpcUtils.getStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR, CONNECTERROR));
     }
-    if (permissionInfoResp.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      if (acceptCache) {
-        iAuthorCache.putUserCache(username, cacheUser(permissionInfoResp));
-      }
+    if (permissionInfoResp == null
+        || permissionInfoResp.getStatus() == null
+        || permissionInfoResp.getStatus().getCode()
+            != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return IntStream.range(0, allPath.size()).boxed().collect(Collectors.toList());
     }
-    return permissionInfoResp.getFailPos();
+    if (acceptCache) {
+      iAuthorCache.putUserCache(username, cacheUser(permissionInfoResp));
+    }
+    final List<Integer> failPos = permissionInfoResp.getFailPos();
+    return failPos == null
+        ? IntStream.range(0, allPath.size()).boxed().collect(Collectors.toList())
+        : failPos;
   }
 
   private boolean checkRoleFromConfigNode(String username, String rolename) {

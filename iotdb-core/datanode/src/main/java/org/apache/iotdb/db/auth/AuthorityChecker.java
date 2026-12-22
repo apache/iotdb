@@ -53,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.apache.iotdb.db.queryengine.common.header.ColumnHeaderConstant.LIST_USER_PRIVILEGES_Column_HEADERS;
 
@@ -186,7 +187,11 @@ public class AuthorityChecker {
 
   public static List<Integer> checkFullPathListPermission(
       String userName, List<PartialPath> fullPaths, int permission) {
-    return authorityFetcher.get().checkUserPathPrivileges(userName, fullPaths, permission);
+    final List<Integer> deniedIndexes =
+        authorityFetcher.get().checkUserPathPrivileges(userName, fullPaths, permission);
+    return deniedIndexes == null
+        ? IntStream.range(0, fullPaths.size()).boxed().collect(Collectors.toList())
+        : deniedIndexes;
   }
 
   public static List<Integer> checkPatternPermission(

@@ -66,6 +66,8 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
   private final AtomicBoolean generatedEventOutcomeReported = new AtomicBoolean(false);
   private boolean needToReport;
   private volatile boolean shouldReportGeneratedEventsOnCommit = true;
+  private boolean tabletFilteringApplied;
+  private Tablet filteredTablet;
 
   private final PipeTabletMemoryBlock allocatedMemoryBlock;
 
@@ -254,6 +256,7 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
 
     // Actually release the occupied memory.
     tablet = null;
+    filteredTablet = null;
     dataContainer = null;
 
     // Update metrics of the source event
@@ -495,8 +498,9 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
 
   public Tablet convertToTablet() {
     if (!shouldConvertTablet()) {
-      PipeTabletUtils.compactBitMaps(tablet);
-      return tablet;
+      final Tablet result = filteredTablet == null ? tablet : filteredTablet;
+      PipeTabletUtils.compactBitMaps(result);
+      return result;
     }
 
     // if notNullPattern is not "root", we need to convert the tablet
@@ -504,15 +508,22 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
       dataContainer =
           new TabletInsertionDataContainer(pipeTaskMeta, this, tablet, isAligned, pipePattern);
     }
-    return dataContainer.convertToTablet();
+    filteredTablet = dataContainer.convertToTablet();
+    tabletFilteringApplied = true;
+    isPatternParsed = true;
+    isTimeParsed = true;
+    return filteredTablet;
   }
 
   public long count() {
-    final Tablet convertedTablet = shouldConvertTablet() ? convertToTablet() : tablet;
+    final Tablet convertedTablet = convertToTablet();
     return (long) convertedTablet.rowSize * convertedTablet.getSchemas().size();
   }
 
   private boolean shouldConvertTablet() {
+    if (tabletFilteringApplied) {
+      return false;
+    }
     if (shouldParseTimeOrPattern()) {
       return true;
     }
@@ -526,22 +537,29 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
   /////////////////////////// parsePatternOrTime ///////////////////////////
 
   public PipeRawTabletInsertionEvent parseEventWithPatternOrTime() {
-    return new PipeRawTabletInsertionEvent(
-        isTableModelEvent,
-        sourceDatabaseNameFromDataRegion,
-        tableModelDatabaseName,
-        treeModelDatabaseName,
-        convertToTablet(),
-        isAligned,
-        pipeName,
-        creationTime,
-        pipeTaskMeta,
-        this,
-        needToReport);
+    final PipeRawTabletInsertionEvent parsedEvent =
+        new PipeRawTabletInsertionEvent(
+            isTableModelEvent,
+            sourceDatabaseNameFromDataRegion,
+            tableModelDatabaseName,
+            treeModelDatabaseName,
+            convertToTablet(),
+            isAligned,
+            pipeName,
+            creationTime,
+            pipeTaskMeta,
+            this,
+            needToReport);
+    parsedEvent.markTabletFilteringApplied();
+    return parsedEvent;
   }
 
   public boolean hasNoNeedParsingAndIsEmpty() {
-    return !shouldConvertTablet() && isTabletEmpty(tablet);
+    return isTabletEmpty(convertToTablet());
+  }
+
+  void markTabletFilteringApplied() {
+    tabletFilteringApplied = true;
   }
 
   public static boolean isTabletEmpty(final Tablet tablet) {

@@ -417,15 +417,19 @@ public class PipeInsertNodeTabletInsertionEvent extends EnrichedEvent
     final List<PipeRawTabletInsertionEvent> events =
         initDataContainers().stream()
             .map(
-                container ->
-                    new PipeRawTabletInsertionEvent(
-                        container.convertToTablet(),
-                        container.isAligned(),
-                        pipeName,
-                        creationTime,
-                        pipeTaskMeta,
-                        this,
-                        false))
+                container -> {
+                  final PipeRawTabletInsertionEvent event =
+                      new PipeRawTabletInsertionEvent(
+                          container.convertToTablet(),
+                          container.isAligned(),
+                          pipeName,
+                          creationTime,
+                          pipeTaskMeta,
+                          this,
+                          false);
+                  event.markTabletFilteringApplied();
+                  return event;
+                })
             .filter(event -> !event.hasNoNeedParsingAndIsEmpty())
             .collect(Collectors.toList());
 

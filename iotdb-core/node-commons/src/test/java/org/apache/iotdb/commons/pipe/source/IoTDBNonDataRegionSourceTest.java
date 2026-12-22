@@ -19,13 +19,16 @@
 
 package org.apache.iotdb.commons.pipe.source;
 
+import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.HybridProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.MetaProgressIndex;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.StateProgressIndex;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.datastructure.queue.listening.AbstractPipeListeningQueue;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.event.PipeSnapshotEvent;
@@ -135,6 +138,22 @@ public class IoTDBNonDataRegionSourceTest {
     }
   }
 
+  @Test
+  public void testMissingSourceIdentityDoesNotEnablePrivilegeFiltering() {
+    final AbstractPipeListeningQueue listeningQueue =
+        Mockito.mock(AbstractPipeListeningQueue.class);
+    final TestNonDataRegionSource source =
+        new TestNonDataRegionSource(listeningQueue, new PipeTaskMeta(new MetaProgressIndex(0L), 0));
+    final TestEnrichedEvent event = new TestEnrichedEvent();
+
+    source.bindSourceAuthenticationForTest(event);
+    Assert.assertFalse(event.isSourcePrivilegeCheckEnabled());
+
+    source.userEntity = new UserEntity(-1, "source-user", "pipe-test-host");
+    source.bindSourceAuthenticationForTest(event);
+    Assert.assertTrue(event.isSourcePrivilegeCheckEnabled());
+  }
+
   private static final class TestPipeListeningQueue extends AbstractPipeListeningQueue {
 
     private void addEvent(final EnrichedEvent event) {
@@ -152,6 +171,54 @@ public class IoTDBNonDataRegionSourceTest {
     }
   }
 
+  private static final class TestEnrichedEvent extends EnrichedEvent {
+
+    private TestEnrichedEvent() {
+      super(null, 0, null, null, Long.MIN_VALUE, Long.MAX_VALUE);
+    }
+
+    @Override
+    public boolean internallyIncreaseResourceReferenceCount(final String holderMessage) {
+      return true;
+    }
+
+    @Override
+    public boolean internallyDecreaseResourceReferenceCount(final String holderMessage) {
+      return true;
+    }
+
+    @Override
+    public ProgressIndex getProgressIndex() {
+      return MinimumProgressIndex.INSTANCE;
+    }
+
+    @Override
+    public EnrichedEvent shallowCopySelfAndBindPipeTaskMetaForProgressReport(
+        final String pipeName,
+        final long creationTime,
+        final PipeTaskMeta pipeTaskMeta,
+        final PipePattern pattern,
+        final long startTime,
+        final long endTime) {
+      return this;
+    }
+
+    @Override
+    public boolean isGeneratedByPipe() {
+      return false;
+    }
+
+    @Override
+    public boolean mayEventTimeOverlappedWithTimeRange() {
+      return true;
+    }
+
+    @Override
+    public boolean mayEventPathsOverlappedWithPattern() {
+      return true;
+    }
+  }
+
   private static final class TestNonDataRegionSource extends IoTDBNonDataRegionSource {
 
     private final AbstractPipeListeningQueue listeningQueue;
@@ -161,6 +228,10 @@ public class IoTDBNonDataRegionSourceTest {
         final AbstractPipeListeningQueue listeningQueue, final PipeTaskMeta pipeTaskMeta) {
       this.listeningQueue = listeningQueue;
       this.pipeTaskMeta = pipeTaskMeta;
+    }
+
+    private void bindSourceAuthenticationForTest(final EnrichedEvent event) {
+      bindSourceAuthentication(event);
     }
 
     @Override

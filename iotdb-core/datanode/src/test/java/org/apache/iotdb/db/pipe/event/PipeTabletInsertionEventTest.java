@@ -630,4 +630,28 @@ public class PipeTabletInsertionEventTest {
       AuthorityChecker.invalidateCache(username, null);
     }
   }
+
+  @Test
+  public void filteredEmptyTabletIsDroppedAfterPrivilegeFiltering() throws Exception {
+    final String username = "pipeEmptyTabletDataUser";
+    AuthorityChecker.getAuthorityFetcher()
+        .getAuthorCache()
+        .putUserCache(username, new User(username, "password"));
+
+    try {
+      final MeasurementSchema schema = new MeasurementSchema("s1", TSDataType.INT32);
+      final Tablet tablet = new Tablet(deviceId, Arrays.asList(schema), 1);
+      tablet.addTimestamp(0, 1L);
+      tablet.addValue("s1", 0, 1);
+
+      final PipeRawTabletInsertionEvent sourceEvent =
+          new PipeRawTabletInsertionEvent(tablet, false);
+      sourceEvent.bindSourceAuthentication(new UserEntity(-1, username, "pipe-test-host"), true);
+
+      Assert.assertTrue(sourceEvent.hasNoNeedParsingAndIsEmpty());
+      Assert.assertTrue(sourceEvent.convertToTablet().getSchemas().isEmpty());
+    } finally {
+      AuthorityChecker.invalidateCache(username, null);
+    }
+  }
 }

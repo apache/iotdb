@@ -173,7 +173,7 @@ public abstract class IoTDBSource implements PipeExtractor {
   }
 
   protected final void bindSourceAuthentication(final Object event) {
-    if (event instanceof EnrichedEvent) {
+    if (event instanceof EnrichedEvent && userEntity != null) {
       ((EnrichedEvent) event).bindSourceAuthentication(userEntity, skipIfNoPrivileges);
     }
   }

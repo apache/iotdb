@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
 import org.apache.iotdb.commons.schema.view.viewExpression.leaf.TimeSeriesViewOperand;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.auth.IAuthorityFetcher;
 import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
 import org.apache.iotdb.db.pipe.source.schemaregion.PipePlanTreePrivilegeParseVisitor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNode;
@@ -38,11 +39,15 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNo
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.ratis.util.MemoizedSupplier;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
+import org.powermock.reflect.Whitebox;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -50,7 +55,27 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
 public class PipePlanTreePrivilegeParseVisitorTest {
+
+  private MemoizedSupplier<IAuthorityFetcher> authorityFetcherSupplier;
+  private IAuthorityFetcher originalAuthorityFetcher;
+
+  @Before
+  public void setUpAuthorityFetcher() {
+    authorityFetcherSupplier =
+        Whitebox.getInternalState(AuthorityChecker.class, "authorityFetcher");
+    originalAuthorityFetcher = authorityFetcherSupplier.get();
+  }
+
+  @After
+  public void tearDownAuthorityFetcher() {
+    Whitebox.setInternalState(authorityFetcherSupplier, "value", originalAuthorityFetcher);
+  }
 
   @Test
   public void testMissingSourceUserIsSkippedWhenConfigured() throws Exception {
@@ -65,6 +90,18 @@ public class PipePlanTreePrivilegeParseVisitorTest {
   @Test(expected = PipeException.class)
   public void testMissingSourceUserFailsWhenSkipIsDisabled() throws Exception {
     new PipePlanTreePrivilegeParseVisitor(false).process(createTimeSeriesPlan(), (String) null);
+  }
+
+  @Test
+  public void testPermissionLookupFailureIsDenied() throws Exception {
+    final IAuthorityFetcher authorityFetcher = mock(IAuthorityFetcher.class);
+    when(authorityFetcher.checkUserPathPrivileges(any(), any(), anyInt())).thenReturn(null);
+    Whitebox.setInternalState(authorityFetcherSupplier, "value", authorityFetcher);
+
+    Assert.assertFalse(
+        new PipePlanTreePrivilegeParseVisitor(true)
+            .process(createTimeSeriesPlan(), "unknown-user")
+            .isPresent());
   }
 
   @Test
