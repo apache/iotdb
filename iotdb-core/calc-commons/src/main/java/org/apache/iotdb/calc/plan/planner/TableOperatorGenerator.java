@@ -92,6 +92,7 @@ import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.gr
 import org.apache.iotdb.calc.execution.relational.ColumnTransformerBuilder;
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
+import org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils;
 import org.apache.iotdb.calc.plan.relational.metadata.ITypeMetadata;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.leaf.LeafColumnTransformer;
@@ -182,6 +183,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -226,6 +228,12 @@ import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 public abstract class TableOperatorGenerator<
         C extends ITableOperatorGeneratorContext, M extends ITypeMetadata & ITableFunctionFactory>
     implements ICoreQueryPlanVisitor<Operator, C> {
+
+  /**
+   * Aggregates that keep the raw VARIANT value instead of being built with the column superType.
+   */
+  private static final Set<String> VARIANT_RAW_AGGREGATES =
+      Set.of("first", "last", "mode", "first_by", "last_by", "max_by", "min_by");
 
   protected final M metadata;
 
@@ -1304,6 +1312,40 @@ public abstract class TableOperatorGenerator<
     }
   }
 
+  /**
+   * The aggregation signature carries the analyze-time VARIANT placeholder for VARIANT arguments;
+   * the FE VariantTypeRefiner replaced the refined symbol type with the column superType, so the
+   * accumulator must be built with the superType (e.g. MIN/MAX of a numeric VARIANT column read
+   * through the INT64 getters). first/last/mode keep the raw VARIANT value.
+   */
+  private List<TSDataType> resolveAggregationArgumentTypes(
+      AggregationNode.Aggregation aggregation, ITableTypeProvider typeProvider) {
+    String functionName = aggregation.getResolvedFunction().getSignature().getName();
+    boolean keepRawVariant =
+        VARIANT_RAW_AGGREGATES.contains(functionName.toLowerCase(Locale.ENGLISH));
+    List<Type> signatureTypes = aggregation.getResolvedFunction().getSignature().getArgumentTypes();
+    List<Expression> arguments = aggregation.getArguments();
+    List<TSDataType> argumentTypes = new ArrayList<>(signatureTypes.size());
+    for (int i = 0; i < signatureTypes.size(); i++) {
+      TSDataType signatureType = InternalTypeManager.getTSDataType(signatureTypes.get(i));
+      if (!keepRawVariant
+          && signatureType == TSDataType.VARIANT
+          && i < arguments.size()
+          && arguments.get(i) instanceof SymbolReference) {
+        Symbol argumentSymbol = Symbol.from(arguments.get(i));
+        if (typeProvider.isSymbolExist(argumentSymbol)) {
+          Type refinedType = typeProvider.getTableModelType(argumentSymbol);
+          if (refinedType != null && !CommonMetadataUtils.isVariantType(refinedType)) {
+            argumentTypes.add(InternalTypeManager.getTSDataType(refinedType));
+            continue;
+          }
+        }
+      }
+      argumentTypes.add(signatureType);
+    }
+    return argumentTypes;
+  }
+
   protected AggregationOperator planGlobalAggregation(
       AggregationNode node, Operator child, ITableTypeProvider typeProvider, C context) {
     CommonOperatorContext operatorContext =
@@ -1354,9 +1396,7 @@ public abstract class TableOperatorGenerator<
 
     String functionName = aggregation.getResolvedFunction().getSignature().getName();
     List<TSDataType> originalArgumentTypes =
-        aggregation.getResolvedFunction().getSignature().getArgumentTypes().stream()
-            .map(InternalTypeManager::getTSDataType)
-            .collect(Collectors.toList());
+        resolveAggregationArgumentTypes(aggregation, typeProvider);
     IoTDBLocal ioTDBLocal =
         getAggregationTypeByFuncName(functionName) == TAggregationType.UDAF
             ? createIoTDBLocal(context)
@@ -1642,9 +1682,7 @@ public abstract class TableOperatorGenerator<
 
     String functionName = aggregation.getResolvedFunction().getSignature().getName();
     List<TSDataType> originalArgumentTypes =
-        aggregation.getResolvedFunction().getSignature().getArgumentTypes().stream()
-            .map(InternalTypeManager::getTSDataType)
-            .collect(Collectors.toList());
+        resolveAggregationArgumentTypes(aggregation, typeProvider);
     IoTDBLocal ioTDBLocal =
         getAggregationTypeByFuncName(functionName) == TAggregationType.UDAF
             ? createIoTDBLocal(context)

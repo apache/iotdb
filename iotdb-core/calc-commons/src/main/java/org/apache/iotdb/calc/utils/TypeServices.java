@@ -154,6 +154,7 @@ import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 
+import java.nio.ByteBuffer;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.Comparator;
@@ -989,27 +990,50 @@ public class TypeServices {
             return columnBuilder.build();
           };
 
-  /** Copies a column value into a reusable primitive result without boxing. */
+  /**
+   * Copies a column value into a reusable primitive result without boxing. Returns the primitive
+   * holding the value: the same {@code target} for fixed types, or a new concrete primitive for
+   * VARIANT whose logical type may differ between rows, so callers must use the returned reference.
+   */
   public static final TypeService<PrimitiveColumnValueSetter>
       PRIMITIVE_COLUMN_VALUE_SETTER_SERVICE =
           type ->
               switch (type.getTypeEnum()) {
                 case INT32, DATE ->
-                    (target, column, position) -> target.setInt(type.getInt(column, position));
+                    (target, column, position) -> {
+                      target.setInt(type.getInt(column, position));
+                      return target;
+                    };
                 case INT64, TIMESTAMP ->
-                    (target, column, position) -> target.setLong(type.getLong(column, position));
+                    (target, column, position) -> {
+                      target.setLong(type.getLong(column, position));
+                      return target;
+                    };
                 case FLOAT ->
-                    (target, column, position) -> target.setFloat(type.getFloat(column, position));
+                    (target, column, position) -> {
+                      target.setFloat(type.getFloat(column, position));
+                      return target;
+                    };
                 case DOUBLE ->
-                    (target, column, position) ->
-                        target.setDouble(type.getDouble(column, position));
+                    (target, column, position) -> {
+                      target.setDouble(type.getDouble(column, position));
+                      return target;
+                    };
                 case BOOLEAN ->
-                    (target, column, position) ->
-                        target.setBoolean(type.getBoolean(column, position));
+                    (target, column, position) -> {
+                      target.setBoolean(type.getBoolean(column, position));
+                      return target;
+                    };
                 case TEXT, STRING, BLOB, OBJECT ->
-                    (target, column, position) ->
-                        target.setBinary(type.getBinary(column, position));
-                case VARIANT, ROW, UNKNOWN, VECTOR ->
+                    (target, column, position) -> {
+                      target.setBinary(type.getBinary(column, position));
+                      return target;
+                    };
+                case VARIANT ->
+                    // Each row keeps its own logical type, so replace the target with the row
+                    // value.
+                    (target, column, position) -> column.getTsPrimitiveType(position);
+                case ROW, UNKNOWN, VECTOR ->
                     (target, column, position) -> {
                       throw new UnSupportedDataTypeException(
                               CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
@@ -2630,7 +2654,19 @@ public class TypeServices {
                     TypeServices::deserializeModeBinary,
                     TypeServices::serializeModeBinary,
                     (columnBuilder, value) -> type.writeBinary(columnBuilder, (Binary) value));
-            case OBJECT, VARIANT, ROW, UNKNOWN, VECTOR -> unsupportedModeValueService(type);
+            case VARIANT ->
+                // Keys keep the row-level scalar with its own logical type (TsPrimitiveType).
+                modeValueService(
+                    type,
+                    Column::getTsPrimitiveType,
+                    (bytes, offset) ->
+                        type.deserialize(ByteBuffer.wrap(bytes, offset, bytes.length - offset)),
+                    (value, bytes, offset) -> {
+                      type.toBytes((TsPrimitiveType) value, bytes, offset);
+                      return type.calcTypeSize(value);
+                    },
+                    (columnBuilder, value) -> type.write(columnBuilder, (TsPrimitiveType) value));
+            case OBJECT, ROW, UNKNOWN, VECTOR -> unsupportedModeValueService(type);
           };
 
   // The caller supplies the exception so shared conversion keeps each aggregation API's contract.
@@ -5014,7 +5050,7 @@ public class TypeServices {
 
   @FunctionalInterface
   public interface PrimitiveColumnValueSetter {
-    void set(TsPrimitiveType target, Column column, int position);
+    TsPrimitiveType set(TsPrimitiveType target, Column column, int position);
   }
 
   @FunctionalInterface

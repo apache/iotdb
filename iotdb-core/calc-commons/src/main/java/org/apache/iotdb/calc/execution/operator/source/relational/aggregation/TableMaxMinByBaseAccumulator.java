@@ -48,7 +48,7 @@ public abstract class TableMaxMinByBaseAccumulator
 
   private final TsPrimitiveType yExtremeValue;
 
-  private final TsPrimitiveType xResult;
+  private TsPrimitiveType xResult;
   private final Type xType;
   private final TypeServices.PrimitiveColumnValueSetter xValueSetter;
 
@@ -204,7 +204,7 @@ public abstract class TableMaxMinByBaseAccumulator
       xNull = true;
     } else {
       xNull = false;
-      xValueSetter.set(xResult, xColumn, xIndex);
+      xResult = xValueSetter.set(xResult, xColumn, xIndex);
     }
   }
 

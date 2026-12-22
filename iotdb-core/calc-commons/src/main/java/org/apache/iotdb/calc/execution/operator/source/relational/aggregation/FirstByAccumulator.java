@@ -57,7 +57,7 @@ public class FirstByAccumulator implements TableAccumulator {
   private final Type xType;
   private final TypeServices.PrimitiveColumnValueSetter xValueSetter;
   private final TypeServices.StatisticsValueSetter xStatisticsValueSetter;
-  private final TsPrimitiveType xResult;
+  private TsPrimitiveType xResult;
   private boolean xIsNull = true;
 
   private boolean initResult = false;
@@ -133,10 +133,10 @@ public class FirstByAccumulator implements TableAccumulator {
               : xType.deserialize(ByteBuffer.wrap(bytes, offset, bytes.length - offset));
       if (!isOrderTimeNull) {
         if (checkAndUpdateFirstTime(isXValueNull, curTime) && !isXValueNull) {
-          xResult.copy(value);
+          xResult = value;
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xResult.copy(value);
+        xResult = value;
       }
     }
   }
@@ -275,13 +275,13 @@ public class FirstByAccumulator implements TableAccumulator {
       boolean isXValueNull = xColumn.isNull(position);
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateFirstTime(isXValueNull, timeColumn.getLong(position)) && !isXValueNull) {
-          xValueSetter.set(xResult, xColumn, position);
+          xResult = xValueSetter.set(xResult, xColumn, position);
         }
         if (canFinishAfterInit) {
           return;
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xValueSetter.set(xResult, xColumn, position);
+        xResult = xValueSetter.set(xResult, xColumn, position);
       }
     }
   }

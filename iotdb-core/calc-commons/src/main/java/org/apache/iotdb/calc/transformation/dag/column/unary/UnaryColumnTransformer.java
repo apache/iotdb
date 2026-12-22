@@ -20,24 +20,36 @@
 package org.apache.iotdb.calc.transformation.dag.column.unary;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
+import org.apache.iotdb.calc.transformation.dag.column.DeclaredTypeVariantColumn;
+import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
 public abstract class UnaryColumnTransformer extends ColumnTransformer {
   protected ColumnTransformer childColumnTransformer;
 
+  /**
+   * Declared data type of the child expression. A VariantColumn carrying a refined superType is
+   * adapted to a view reporting this type before {@code doTransform}, so subclasses keep
+   * dispatching on {@code column.getDataType()}.
+   */
+  private final TSDataType childDataType;
+
   protected UnaryColumnTransformer(Type returnType, ColumnTransformer childColumnTransformer) {
     super(returnType);
     this.childColumnTransformer = childColumnTransformer;
+    this.childDataType = InternalTypeManager.getTSDataType(childColumnTransformer.getType());
     checkType();
   }
 
   @Override
   public void evaluate() {
     childColumnTransformer.tryEvaluate();
-    Column column = childColumnTransformer.getColumn();
+    Column column =
+        DeclaredTypeVariantColumn.adapt(childColumnTransformer.getColumn(), childDataType);
     ColumnBuilder columnBuilder = returnType.createColumnBuilder(column.getPositionCount());
     doTransform(column, columnBuilder);
     initializeColumnCache(columnBuilder.build());
@@ -46,7 +58,8 @@ public abstract class UnaryColumnTransformer extends ColumnTransformer {
   @Override
   public void evaluateWithSelection(boolean[] selection) {
     childColumnTransformer.evaluateWithSelection(selection);
-    Column column = childColumnTransformer.getColumn();
+    Column column =
+        DeclaredTypeVariantColumn.adapt(childColumnTransformer.getColumn(), childDataType);
     ColumnBuilder columnBuilder = returnType.createColumnBuilder(column.getPositionCount());
     doTransform(column, columnBuilder, selection);
     initializeColumnCache(columnBuilder.build());

@@ -57,7 +57,7 @@ public class LastByAccumulator implements TableAccumulator {
   private final Type xType;
   private final TypeServices.PrimitiveColumnValueSetter xValueSetter;
   private final TypeServices.StatisticsValueSetter xStatisticsValueSetter;
-  private final TsPrimitiveType xResult;
+  private TsPrimitiveType xResult;
   private boolean xIsNull = true;
 
   protected boolean initResult = false;
@@ -140,10 +140,10 @@ public class LastByAccumulator implements TableAccumulator {
               : xType.deserialize(ByteBuffer.wrap(bytes, offset, bytes.length - offset));
       if (!isOrderTimeNull) {
         if (checkAndUpdateLastTime(isXValueNull, curTime) && !isXValueNull) {
-          xResult.copy(value);
+          xResult = value;
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xResult.copy(value);
+        xResult = value;
       }
     }
   }
@@ -251,10 +251,10 @@ public class LastByAccumulator implements TableAccumulator {
       boolean isXValueNull = xColumn.isNull(position);
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateLastTime(isXValueNull, timeColumn.getLong(position)) && !isXValueNull) {
-          xValueSetter.set(xResult, xColumn, position);
+          xResult = xValueSetter.set(xResult, xColumn, position);
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xValueSetter.set(xResult, xColumn, position);
+        xResult = xValueSetter.set(xResult, xColumn, position);
       }
       // Descending inputs may finish within this block after the first valid order time.
       if (hasFinalResult()) {

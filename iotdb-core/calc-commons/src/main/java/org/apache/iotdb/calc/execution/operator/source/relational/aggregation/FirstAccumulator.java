@@ -157,13 +157,13 @@ public class FirstAccumulator implements TableAccumulator {
 
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateFirstTime(timeColumn.getLong(position))) {
-          valueSetter.set(firstValue, valueColumn, position);
+          firstValue = valueSetter.set(firstValue, valueColumn, position);
         }
         if (canFinishAfterInit) {
           return;
         }
       } else if (checkAndUpdateNullTime()) {
-        valueSetter.set(firstValue, valueColumn, position);
+        firstValue = valueSetter.set(firstValue, valueColumn, position);
       }
     }
   }
@@ -219,13 +219,13 @@ public class FirstAccumulator implements TableAccumulator {
 
   private void updateFirstValue(TsPrimitiveType value, long curTime) {
     if (checkAndUpdateFirstTime(curTime)) {
-      firstValue.copy(value);
+      firstValue = value;
     }
   }
 
   private void updateNullTimeValue(TsPrimitiveType value) {
     if (checkAndUpdateNullTime()) {
-      firstValue.copy(value);
+      firstValue = value;
     }
   }
 
