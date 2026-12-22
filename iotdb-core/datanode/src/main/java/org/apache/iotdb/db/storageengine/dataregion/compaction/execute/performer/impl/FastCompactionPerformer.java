@@ -31,6 +31,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ISeqCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.IUnseqCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.CompactionSubTaskGroup;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionPerformerSubTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -189,7 +190,11 @@ public class FastCompactionPerformer
       IDeviceID deviceId,
       MultiTsFileDeviceIterator deviceIterator,
       AbstractCompactionWriter fastCrossCompactionWriter)
-      throws PageException, IOException, WriteProcessException, IllegalPathException {
+      throws PageException,
+          IOException,
+          WriteProcessException,
+          IllegalPathException,
+          InterruptedException {
     // measurement -> tsfile resource -> timeseries metadata <startOffset, endOffset>, including
     // empty value chunk metadata
     Map<String, Map<TsFileResource, Pair<Long, Long>>> timeseriesMetadataOffsetMap =
@@ -250,56 +255,49 @@ public class FastCompactionPerformer
       measurementsForEachSubTask[idx % subTaskNums].add(allMeasurements.get(idx));
     }
 
-    // construct sub tasks and start compacting measurements in parallel
+    CompactionSubTaskGroup subTaskGroup = new CompactionSubTaskGroup();
     List<Future<Void>> futures = new ArrayList<>();
     List<FastCompactionTaskSummary> taskSummaryList = new ArrayList<>();
-    for (int i = 0; i < subTaskNums; i++) {
-      FastCompactionTaskSummary taskSummary = new FastCompactionTaskSummary();
-      futures.add(
-          CompactionTaskManager.getInstance()
-              .submitSubTask(
-                  new FastCompactionPerformerSubTask(
-                      fastCrossCompactionWriter,
-                      timeseriesMetadataOffsetMap,
-                      readerCacheMap,
-                      modificationCache,
-                      sortedSourceFiles,
-                      measurementsForEachSubTask[i],
-                      deviceID,
-                      taskSummary,
-                      i)));
-      taskSummaryList.add(taskSummary);
-    }
+    boolean success = false;
+    try {
+      // construct sub tasks and start compacting measurements in parallel
+      for (int i = 0; i < subTaskNums; i++) {
+        FastCompactionTaskSummary taskSummary = new FastCompactionTaskSummary();
+        futures.add(
+            CompactionTaskManager.getInstance()
+                .submitSubTask(
+                    subTaskGroup.wrap(
+                        new FastCompactionPerformerSubTask(
+                            fastCrossCompactionWriter,
+                            timeseriesMetadataOffsetMap,
+                            readerCacheMap,
+                            modificationCache,
+                            sortedSourceFiles,
+                            measurementsForEachSubTask[i],
+                            deviceID,
+                            taskSummary,
+                            i))));
+        taskSummaryList.add(taskSummary);
+      }
 
-    // wait for all sub tasks to finish
-    for (int i = 0; i < subTaskNums; i++) {
-      try {
+      // wait for all sub tasks to finish
+      for (int i = 0; i < subTaskNums; i++) {
         futures.get(i).get();
         subTaskSummary.increase(taskSummaryList.get(i));
-      } catch (ExecutionException e) {
-        Throwable cause = e.getCause();
-        if (cause instanceof CompactionLastTimeCheckFailedException) {
-          throw (CompactionLastTimeCheckFailedException) cause;
-        }
-        if (cause instanceof StopReadTsFileByInterruptException) {
-          throw (StopReadTsFileByInterruptException) cause;
-        }
-        throw new IOException("[Compaction] SubCompactionTask meet errors ", e);
-      } catch (InterruptedException e) {
-        abortAllSubTasks(futures);
-        throw e;
       }
-    }
-  }
-
-  private void abortAllSubTasks(List<Future<Void>> futures) {
-    for (Future<Void> future : futures) {
-      future.cancel(true);
-    }
-    for (Future<Void> future : futures) {
-      try {
-        future.get();
-      } catch (Exception ignored) {
+      success = true;
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof CompactionLastTimeCheckFailedException) {
+        throw (CompactionLastTimeCheckFailedException) cause;
+      }
+      if (cause instanceof StopReadTsFileByInterruptException) {
+        throw (StopReadTsFileByInterruptException) cause;
+      }
+      throw new IOException("[Compaction] SubCompactionTask meet errors ", e);
+    } finally {
+      if (!success) {
+        subTaskGroup.abortAndAwait(futures);
       }
     }
   }
