@@ -361,6 +361,14 @@ public class IoTDBUDFManagementIT {
   }
 
   @Test
+  public void testDropFunctionIfExists() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("drop function if exists if_exists_udf");
+    }
+  }
+
+  @Test
   public void testDropBuiltInFunction() throws SQLException { // drop
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {

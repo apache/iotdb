@@ -619,6 +619,17 @@ public class IoTDBTriggerManagementIT {
   }
 
   @Test
+  public void testDropBeforeCreationIfExists() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute(
+          String.format(
+              "drop trigger if exists %s",
+              STATELESS_TRIGGER_BEFORE_INSERTION_PREFIX + "if_exists"));
+    }
+  }
+
+  @Test
   public void testShowCreateTrigger() {
     final String triggerName = "showCreateTriggerManagement";
     try (Connection connection =
