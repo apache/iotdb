@@ -2367,9 +2367,9 @@ public class ProcedureManager {
     }
   }
 
-  public TSStatus dropSubscription(TUnsubscribeReq req) {
+  public TSStatus dropSubscription(final TUnsubscribeReq req) {
     try {
-      DropSubscriptionProcedure procedure = new DropSubscriptionProcedure(req);
+      final DropSubscriptionProcedure procedure = new DropSubscriptionProcedure(req);
       executor.submitProcedure(procedure);
       TSStatus status = waitingProcedureFinished(procedure);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {

@@ -62,6 +62,7 @@ import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionNotExistsException;
 
 import org.apache.thrift.annotation.Nullable;
 import org.apache.tsfile.utils.Pair;
@@ -150,7 +151,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
           TopicConstant.OWNER_LEASE_DURATION_MS_KEY);
 
   private final TopicMetaKeeper topicMetaKeeper;
-  private final ConsumerGroupMetaKeeper consumerGroupMetaKeeper;
+  private ConsumerGroupMetaKeeper consumerGroupMetaKeeper;
   private final CommitProgressKeeper commitProgressKeeper;
 
   private final ReentrantReadWriteLock subscriptionInfoLock = new ReentrantReadWriteLock(true);
@@ -1268,7 +1269,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   public void validateBeforeDroppingConsumer(TCloseConsumerReq dropConsumerReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     acquireReadLock();
     try {
       checkBeforeDropConsumerInternal(dropConsumerReq);
@@ -1278,7 +1279,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   private void checkBeforeDropConsumerInternal(TCloseConsumerReq dropConsumerReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     if (isConsumerExisted(dropConsumerReq.getConsumerGroupId(), dropConsumerReq.getConsumerId())) {
       return;
     }
@@ -1292,7 +1293,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
             dropConsumerReq.getConsumerId(),
             dropConsumerReq.getConsumerGroupId());
     LOGGER.warn(exceptionMessage);
-    throw new SubscriptionException(exceptionMessage);
+    throw new SubscriptionNotExistsException(exceptionMessage);
   }
 
   public void validateBeforeAlterConsumerGroup(ConsumerGroupMeta consumerGroupMeta)
@@ -1551,7 +1552,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   public void validateBeforeUnsubscribe(TUnsubscribeReq unsubscribeReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     acquireReadLock();
     try {
       checkBeforeUnsubscribeInternal(unsubscribeReq);
@@ -1561,7 +1562,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   private void checkBeforeUnsubscribeInternal(TUnsubscribeReq unsubscribeReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     // 1. Check if the consumer exists
     // NOTE: consumer id may be null if drop subscription by session
     if (Objects.nonNull(unsubscribeReq.getConsumerId())) {
@@ -1575,7 +1576,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
                 unsubscribeReq.getConsumerId(),
                 unsubscribeReq.getConsumerGroupId());
         LOGGER.warn(exceptionMessage);
-        throw new SubscriptionException(exceptionMessage);
+        throw new SubscriptionNotExistsException(exceptionMessage);
       }
     }
 
@@ -1588,7 +1589,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
                     .EXCEPTION_FAILED_TO_UNSUBSCRIBE_BECAUSE_THE_TOPIC_ARG_DOES_NOT_EXIST_DA0E75DD,
                 topic);
         LOGGER.warn(exceptionMessage);
-        throw new SubscriptionException(exceptionMessage);
+        throw new SubscriptionNotExistsException(exceptionMessage);
       }
     }
   }

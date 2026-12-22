@@ -41,6 +41,7 @@ import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionNotExistsException;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.slf4j.Logger;
@@ -80,20 +81,31 @@ public class DropSubscriptionProcedure extends AbstractOperateSubscriptionAndPip
     this.unsubscribeReq = unsubscribeReq;
   }
 
+  private boolean isUnsubscribe() {
+    return unsubscribeReq.getConsumerId() != null;
+  }
+
   @Override
   protected SubscriptionOperation getOperation() {
     return SubscriptionOperation.DROP_SUBSCRIPTION;
   }
 
   @Override
-  protected boolean executeFromValidate(final ConfigNodeProcedureEnv env)
-      throws SubscriptionException {
+  protected boolean executeFromValidate(final ConfigNodeProcedureEnv env) {
     LOGGER.info(ProcedureMessages.DROPSUBSCRIPTIONPROCEDURE_EXECUTEFROMVALIDATE);
 
     alterConsumerGroupProcedure = null;
     dropPipeProcedures = new ArrayList<>();
 
-    subscriptionInfo.get().validateBeforeUnsubscribe(unsubscribeReq);
+    try {
+      subscriptionInfo.get().validateBeforeUnsubscribe(unsubscribeReq);
+    } catch (final SubscriptionNotExistsException e) {
+      if (isUnsubscribe()) {
+        return false;
+      } else {
+        throw e;
+      }
+    }
 
     // Construct AlterConsumerGroupProcedure
     final ConsumerGroupMeta updatedConsumerGroupMeta =

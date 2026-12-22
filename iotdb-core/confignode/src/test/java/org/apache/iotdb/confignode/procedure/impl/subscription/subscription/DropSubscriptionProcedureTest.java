@@ -62,7 +62,6 @@ import org.junit.Test;
 import org.mockito.Mockito;
 
 import java.io.DataOutputStream;
-import java.lang.reflect.Field;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
@@ -77,6 +76,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.apache.iotdb.confignode.procedure.impl.testonly.ProcedureTestUtils.setField;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
@@ -607,6 +607,18 @@ public class DropSubscriptionProcedureTest {
   }
 
   @Test
+  public void testIdempotentDropSubscriptionByUnsubscribe() throws Exception {
+    final DropSubscriptionProcedure proc =
+        new DropSubscriptionProcedure(
+            new TUnsubscribeReq(
+                "old_consumer", "test_consumer_group", Collections.singleton("test_topic")));
+    setField(proc, "subscriptionInfo", new AtomicReference<>(new SubscriptionInfo()));
+
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    Assert.assertFalse(proc.executeFromValidate(env));
+  }
+
+  @Test
   public void executeFromValidateShouldRetainInitialPipeWhenConfigured() throws Exception {
     for (final String mode :
         new String[] {TopicConstant.MODE_INITIAL_VALUE, TopicConstant.MODE_SNAPSHOT_VALUE}) {
@@ -674,21 +686,5 @@ public class DropSubscriptionProcedureTest {
   private static TSStatus transportFailureStatus(final int statusCode, final String message) {
     return DataNodeTransportFailureUtils.markTransportFailure(
         new TSStatus(statusCode).setMessage(message));
-  }
-
-  private static void setField(final Object target, final String fieldName, final Object value)
-      throws Exception {
-    Class<?> clazz = target.getClass();
-    while (clazz != null) {
-      try {
-        final Field field = clazz.getDeclaredField(fieldName);
-        field.setAccessible(true);
-        field.set(target, value);
-        return;
-      } catch (NoSuchFieldException e) {
-        clazz = clazz.getSuperclass();
-      }
-    }
-    throw new NoSuchFieldException(fieldName);
   }
 }
