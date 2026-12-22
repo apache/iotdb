@@ -40,6 +40,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -144,12 +145,12 @@ public class IoTDBRecoverIT {
               for (final DataNodeWrapper dataNode : EnvFactory.getEnv().getDataNodeWrapperList()) {
                 for (final String order : DATA_DIRECTORIES) {
                   for (final String database : TEST_DATABASES) {
-                    final java.nio.file.Path databaseDir =
+                    final Path databaseDir =
                         Paths.get(dataNode.getDataNodeDir(), "data", order, database);
                     if (!Files.isDirectory(databaseDir)) {
                       continue;
                     }
-                    try (Stream<java.nio.file.Path> regionDirs = Files.list(databaseDir)) {
+                    try (Stream<Path> regionDirs = Files.list(databaseDir)) {
                       if (regionDirs.anyMatch(Files::isDirectory)) {
                         return false;
                       }
