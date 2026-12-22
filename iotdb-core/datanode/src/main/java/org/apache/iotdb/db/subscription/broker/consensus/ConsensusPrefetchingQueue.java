@@ -272,6 +272,10 @@ public class ConsensusPrefetchingQueue {
    */
   private final Object transientCommitOwnerToken = new Object();
 
+  // A rejected mapping fences this prefetcher until initialization or a seek claims ownership.
+  // A wakeup alone must never retry the rejected request, even if the replacement has closed.
+  private volatile boolean prefetchSuperseded;
+
   private boolean closeInProgress;
 
   private volatile boolean isClosed = false;
@@ -861,7 +865,7 @@ public class ConsensusPrefetchingQueue {
   }
 
   private void requestPrefetch() {
-    if (closeRequested || isClosed) {
+    if (closeRequested || isClosed || prefetchSuperseded) {
       return;
     }
     final ConsensusPrefetchSubtask subtask = ensurePrefetchSubtaskBound();
@@ -906,7 +910,7 @@ public class ConsensusPrefetchingQueue {
   }
 
   private SubscriptionQueueRejectionReason getRealtimeAdmissionRejectionReason() {
-    if (!isActive || closeRequested || isClosed) {
+    if (!isActive || closeRequested || isClosed || prefetchSuperseded) {
       return SubscriptionQueueRejectionReason.INACTIVE_OR_CLOSED;
     }
     if (realtimeAdmissionBlocked.get()) {
@@ -1159,6 +1163,7 @@ public class ConsensusPrefetchingQueue {
     // queue or deactivation cycle before snapshotting committed progress and starting replay.
     commitManager.claimTransientInFlightState(
         consumerGroupId, topicName, consensusGroupId, transientCommitOwnerToken);
+    prefetchSuperseded = false;
     final RegionProgress committedRegionProgress = resolveCommittedRegionProgressForInit();
     final boolean useConsumerHint =
         !configNodeProgressAvailable
@@ -1916,13 +1921,25 @@ public class ConsensusPrefetchingQueue {
 
   private PrefetchRoundResult drivePrefetchOnceInternal() {
     if (applyPendingSeekRequestIfNecessary()) {
-      return closeRequested ? PrefetchRoundResult.dormant() : PrefetchRoundResult.rescheduleNow();
+      return closeRequested || prefetchSuperseded
+          ? PrefetchRoundResult.dormant()
+          : PrefetchRoundResult.rescheduleNow();
+    }
+    if (prefetchSuperseded) {
+      return PrefetchRoundResult.dormant();
     }
 
     acquireReadLock();
     PrefetchRoundResult result = null;
     try {
       result = drivePrefetchOnceUnderReadLock();
+      if (prefetchSuperseded) {
+        // A failed publication can otherwise request an immediate retry from pending or WAL.
+        // Leave the pending request for lifecycle cleanup without advancing its progress.
+        discardRealtimeEntries();
+        discardBatch(lingerBatch);
+        result = PrefetchRoundResult.dormant();
+      }
       return result;
     } finally {
       try {
@@ -2123,7 +2140,9 @@ public class ConsensusPrefetchingQueue {
               lingerBatch.tablets.size(),
               lingerElapsedMs,
               batchMaxDelayMs);
-          flushBatch(lingerBatch, observedSeekGeneration);
+          if (!flushBatch(lingerBatch, observedSeekGeneration) && prefetchSuperseded) {
+            return PrefetchRoundResult.dormant();
+          }
         }
       }
 
@@ -3529,6 +3548,9 @@ public class ConsensusPrefetchingQueue {
         writerId,
         writerProgress,
         transientCommitOwnerToken)) {
+      // buildWriterCommitContext always supplies both writer fields, so only a different
+      // transient owner can reject this mapping.
+      prefetchSuperseded = true;
       return false;
     }
     if (tablets.isEmpty()) {
@@ -5014,6 +5036,8 @@ public class ConsensusPrefetchingQueue {
       resetBatchWriterProgress();
       return false;
     }
+
+    prefetchSuperseded = false;
 
     // 4. Reset WAL read position. The target has been normalized by replay lookup: if the
     // requested progress points before the first retained replayable WAL entry, it is moved to that

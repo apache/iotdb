@@ -86,7 +86,9 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ConsensusPrefetchingQueueDeliveryTest {
@@ -689,6 +691,55 @@ public class ConsensusPrefetchingQueueDeliveryTest {
     assertTrue(queue.ack(CONSUMER, mergedEvent.getCommitContext()));
     assertEquals(
         new WriterProgress(1004, 4), committedProgress().getWriterPositions().get(writerId()));
+  }
+
+  @Test
+  public void testSupersededQueueStopsRetryingPendingEntry() throws Exception {
+    final ConsensusPrefetchingQueue oldQueue = newQueue();
+    assertNull(oldQueue.poll(CONSUMER));
+    assertTrue(pendingEntries(oldQueue).offer(request(1, 1, WRITER)));
+    final ConsensusPrefetchingQueue replacement = newQueue();
+
+    // Claim ownership between conversion and publication. A filtered entry needs a mapping
+    // immediately, while the original request is still at the head of the pending queue.
+    doAnswer(
+            invocation -> {
+              assertNull(replacement.poll(CONSUMER));
+              return Collections.emptyList();
+            })
+        .when(converter)
+        .convert(any());
+
+    for (int round = 0; round < 3; round++) {
+      assertEquals(PrefetchRoundResult.Type.DORMANT, oldQueue.drivePrefetchOnce().getType());
+    }
+    verify(converter).convert(any());
+    assertEquals(1, pendingEntries(oldQueue).size());
+    assertEquals(0L, oldQueue.getPendingPathAcceptedEntries());
+    assertFalse(pendingEntries(oldQueue).offer(request(2, 2, WRITER)));
+    assertTrue(committedProgress().getWriterPositions().isEmpty());
+  }
+
+  @Test
+  public void testRejectedBatchReleasesMemoryAndLeavesReplacementUsable() throws Exception {
+    final ConsensusPrefetchingQueue oldQueue = newQueue();
+    assertNull(oldQueue.poll(CONSUMER));
+    assertTrue(pendingEntries(oldQueue).offer(request(1, 1, WRITER)));
+    final ConsensusPrefetchingQueue replacement = newQueue();
+    assertNull(replacement.poll(CONSUMER));
+
+    // The non-empty tablet reaches the end-of-round flush after leaving pendingEntries.
+    assertEquals(PrefetchRoundResult.Type.DORMANT, oldQueue.drivePrefetchOnce().getType());
+    verify(converter).convert(any());
+    assertEquals(0L, oldQueue.getRetainedTabletBytes());
+    assertEquals(0L, oldQueue.getPrefetchedEventCount());
+    assertTrue(pendingEntries(replacement).offer(request(1, 1, WRITER)));
+    replacement.drivePrefetchOnce();
+    final SubscriptionEvent event = replacement.poll(CONSUMER);
+    assertNotNull(event);
+    assertTrue(replacement.ack(CONSUMER, event.getCommitContext()));
+    assertEquals(
+        new WriterProgress(1001, 1), committedProgress().getWriterPositions().get(writerId()));
   }
 
   @Test

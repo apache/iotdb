@@ -4009,7 +4009,8 @@ public class ConsensusPrefetchingQueueTest {
                 eq("topic"),
                 eq(regionId),
                 eq(event.getCommitContext().getWriterId()),
-                eq(event.getCommitContext().getWriterProgress()));
+                eq(event.getCommitContext().getWriterProgress()),
+                any(Object.class));
       }
 
       for (int retry = 1; retry <= 10; retry++) {
