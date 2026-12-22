@@ -333,9 +333,6 @@ public final class LibraryUdfMessages {
   public static final String EXCEPTION_PARAMETER_Q1_SHOULD_BE_SMALLER_THAN_Q3_74CEA186 =
       "参数 $q1$ 应小于 $q3$";
 
-  public static final String EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728 =
-      "正则表达式模式匹配访问次数超过阈值";
-
   public static final String EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB =
       "缺少待转义字符";
 

@@ -19,8 +19,8 @@
 
 package org.apache.iotdb.library.string;
 
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
-import org.apache.iotdb.library.util.RegexUtils;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.collector.PointCollector;
@@ -126,65 +126,68 @@ public class UDTFRegexReplace implements UDTF {
     if (limit == 0) {
       return origin;
     }
-    if (reverse) {
-      IntArrayList startIndexList = new IntArrayList();
-      IntArrayList endIndexList = new IntArrayList();
-      List<String> expandedReplacements = hasReplacementMeta ? new ArrayList<>() : null;
-      while (matcher.find()) {
-        startIndexList.add(matcher.start());
-        endIndexList.add(matcher.end());
-        if (hasReplacementMeta) {
-          StringBuilder expanded = new StringBuilder();
-          appendExpandedReplacement(expanded, matcher, origin, replace);
-          expandedReplacements.add(expanded.toString());
-        }
+    return reverse ? replaceReverse(origin, matcher) : replaceForward(origin, matcher);
+  }
+
+  private String replaceReverse(String origin, Matcher matcher) {
+    IntArrayList startIndexList = new IntArrayList();
+    IntArrayList endIndexList = new IntArrayList();
+    List<String> expandedReplacements = hasReplacementMeta ? new ArrayList<>() : null;
+    while (matcher.find()) {
+      startIndexList.add(matcher.start());
+      endIndexList.add(matcher.end());
+      if (hasReplacementMeta) {
+        StringBuilder expanded = new StringBuilder();
+        appendExpandedReplacement(expanded, matcher, origin, replace);
+        expandedReplacements.add(expanded.toString());
       }
-      int totalMatches = startIndexList.size();
-      if (totalMatches <= offset) {
-        return origin;
-      }
-      int toMatch = totalMatches - offset;
-      int fromMatch = limit == -1 ? 0 : Math.max(0, toMatch - limit);
-      StringBuilder result = new StringBuilder(origin.length());
-      int cursor = 0;
-      for (int i = fromMatch; i < toMatch; i++) {
-        // Copy slices from the raw String so output construction does not charge
-        // BoundedCharSequence
-        result.append(origin, cursor, startIndexList.get(i));
-        result.append(hasReplacementMeta ? expandedReplacements.get(i) : replace);
-        cursor = endIndexList.get(i);
-      }
-      result.append(origin, cursor, origin.length());
-      return result.toString();
-    } else {
-      StringBuilder result = null;
-      int cursor = 0;
-      int matchIndex = 0;
-      int replacedCount = 0;
-      while (matcher.find()) {
-        if (matchIndex++ < offset) {
-          continue;
-        }
+    }
+    int totalMatches = startIndexList.size();
+    if (totalMatches <= offset) {
+      return origin;
+    }
+    int toMatch = totalMatches - offset;
+    int fromMatch = limit == -1 ? 0 : Math.max(0, toMatch - limit);
+    StringBuilder result = new StringBuilder(origin.length());
+    int cursor = 0;
+    for (int i = fromMatch; i < toMatch; i++) {
+      // Copy slices from the raw String so output construction does not charge BoundedCharSequence
+      result.append(origin, cursor, startIndexList.get(i));
+      result.append(hasReplacementMeta ? expandedReplacements.get(i) : replace);
+      cursor = endIndexList.get(i);
+    }
+    result.append(origin, cursor, origin.length());
+    return result.toString();
+  }
+
+  private String replaceForward(String origin, Matcher matcher) {
+    StringBuilder result = null;
+    int cursor = 0;
+    int matchIndex = 0;
+    int replacedCount = 0;
+    while ((limit == -1 || replacedCount < limit) && matcher.find()) {
+      if (matchIndex++ >= offset) {
         if (result == null) {
           result = new StringBuilder(origin.length());
         }
         result.append(origin, cursor, matcher.start());
-        if (hasReplacementMeta) {
-          appendExpandedReplacement(result, matcher, origin, replace);
-        } else {
-          result.append(replace);
-        }
+        appendReplacement(result, matcher, origin);
         cursor = matcher.end();
         replacedCount++;
-        if (limit != -1 && replacedCount >= limit) {
-          break;
-        }
       }
-      if (result == null) {
-        return origin;
-      }
-      result.append(origin, cursor, origin.length());
-      return result.toString();
+    }
+    if (result == null) {
+      return origin;
+    }
+    result.append(origin, cursor, origin.length());
+    return result.toString();
+  }
+
+  private void appendReplacement(StringBuilder result, Matcher matcher, String origin) {
+    if (hasReplacementMeta) {
+      appendExpandedReplacement(result, matcher, origin, replace);
+    } else {
+      result.append(replace);
     }
   }
 
@@ -194,70 +197,81 @@ public class UDTFRegexReplace implements UDTF {
     while (cursor < replacement.length()) {
       char nextChar = replacement.charAt(cursor);
       if (nextChar == '\\') {
-        cursor++;
-        if (cursor == replacement.length()) {
-          throw new IllegalArgumentException(
-              LibraryUdfMessages.EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB);
-        }
-        result.append(replacement.charAt(cursor));
-        cursor++;
+        cursor = appendEscapedChar(result, replacement, cursor);
       } else if (nextChar == '$') {
-        cursor++;
-        if (cursor == replacement.length()) {
-          throw new IllegalArgumentException(
-              LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
-        }
-        nextChar = replacement.charAt(cursor);
-        int groupStart;
-        int groupEnd;
-        if (nextChar == '{') {
-          cursor++;
-          StringBuilder groupName = new StringBuilder();
-          while (cursor < replacement.length()) {
-            char ch = replacement.charAt(cursor);
-            if (ch == '}') {
-              break;
-            }
-            groupName.append(ch);
-            cursor++;
-          }
-          if (cursor == replacement.length() || replacement.charAt(cursor) != '}') {
-            throw new IllegalArgumentException(
-                LibraryUdfMessages.EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA);
-          }
-          cursor++;
-          String name = groupName.toString();
-          groupStart = matcher.start(name);
-          groupEnd = matcher.end(name);
-        } else {
-          int refNum = nextChar - '0';
-          if (refNum < 0 || refNum > 9) {
-            throw new IllegalArgumentException(
-                LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
-          }
-          cursor++;
-          while (cursor < replacement.length()) {
-            int nextDigit = replacement.charAt(cursor) - '0';
-            if (nextDigit < 0 || nextDigit > 9) {
-              break;
-            }
-            int newRefNum = refNum * 10 + nextDigit;
-            if (matcher.groupCount() < newRefNum) {
-              break;
-            }
-            refNum = newRefNum;
-            cursor++;
-          }
-          groupStart = matcher.start(refNum);
-          groupEnd = matcher.end(refNum);
-        }
-        if (groupStart != -1 && groupEnd != -1) {
-          result.append(origin, groupStart, groupEnd);
-        }
+        cursor = appendGroupReference(result, matcher, origin, replacement, cursor);
       } else {
         result.append(nextChar);
         cursor++;
       }
+    }
+  }
+
+  private static int appendEscapedChar(
+      StringBuilder result, String replacement, int backslashIndex) {
+    int nextIndex = backslashIndex + 1;
+    if (nextIndex == replacement.length()) {
+      throw new IllegalArgumentException(
+          LibraryUdfMessages.EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB);
+    }
+    result.append(replacement.charAt(nextIndex));
+    return nextIndex + 1;
+  }
+
+  private static int appendGroupReference(
+      StringBuilder result, Matcher matcher, String origin, String replacement, int dollarIndex) {
+    int nextIndex = dollarIndex + 1;
+    if (nextIndex == replacement.length()) {
+      throw new IllegalArgumentException(
+          LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
+    }
+    if (replacement.charAt(nextIndex) == '{') {
+      return appendNamedGroup(result, matcher, origin, replacement, nextIndex + 1);
+    }
+    return appendNumberedGroup(result, matcher, origin, replacement, nextIndex);
+  }
+
+  private static int appendNamedGroup(
+      StringBuilder result, Matcher matcher, String origin, String replacement, int nameStart) {
+    int closingBrace = replacement.indexOf('}', nameStart);
+    if (closingBrace < 0) {
+      throw new IllegalArgumentException(
+          LibraryUdfMessages.EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA);
+    }
+    String name = replacement.substring(nameStart, closingBrace);
+    appendGroupSpan(result, origin, matcher.start(name), matcher.end(name));
+    return closingBrace + 1;
+  }
+
+  private static int appendNumberedGroup(
+      StringBuilder result,
+      Matcher matcher,
+      String origin,
+      String replacement,
+      int firstDigitIndex) {
+    int refNum = replacement.charAt(firstDigitIndex) - '0';
+    if (refNum < 0 || refNum > 9) {
+      throw new IllegalArgumentException(
+          LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
+    }
+    int cursor = firstDigitIndex + 1;
+    int groupCount = matcher.groupCount();
+    while (cursor < replacement.length()) {
+      int nextDigit = replacement.charAt(cursor) - '0';
+      if (nextDigit < 0 || nextDigit > 9 || refNum * 10 + nextDigit > groupCount) {
+        break;
+      }
+      refNum = refNum * 10 + nextDigit;
+      cursor++;
+    }
+    appendGroupSpan(result, origin, matcher.start(refNum), matcher.end(refNum));
+    return cursor;
+  }
+
+  private static void appendGroupSpan(
+      StringBuilder result, String origin, int groupStart, int groupEnd) {
+    if (groupStart != -1 && groupEnd != -1) {
+      result.append(origin, groupStart, groupEnd);
     }
   }
 }

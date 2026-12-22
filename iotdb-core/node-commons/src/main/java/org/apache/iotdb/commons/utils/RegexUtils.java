@@ -37,7 +37,9 @@ public final class RegexUtils {
   private static final String TSFILE_PATTERN_ACCESS_THRESHOLD_EXCEEDED =
       "Pattern access threshold exceeded";
 
-  private RegexUtils() {}
+  private RegexUtils() {
+    // Utility class
+  }
 
   public static CharSequence boundedInput(final CharSequence input) {
     return boundedInput(

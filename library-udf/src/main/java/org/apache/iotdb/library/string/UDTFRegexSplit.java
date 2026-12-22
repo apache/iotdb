@@ -19,8 +19,8 @@
 
 package org.apache.iotdb.library.string;
 
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
-import org.apache.iotdb.library.util.RegexUtils;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.collector.PointCollector;

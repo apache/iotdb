@@ -358,9 +358,6 @@ public final class LibraryUdfMessages {
   public static final String EXCEPTION_PARAMETER_Q1_SHOULD_BE_SMALLER_THAN_Q3_74CEA186 =
       "parameter $q1$ should be smaller than $q3$";
 
-  public static final String EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728 =
-      "Pattern access threshold exceeded";
-
   public static final String EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB =
       "character to be escaped is missing";
 

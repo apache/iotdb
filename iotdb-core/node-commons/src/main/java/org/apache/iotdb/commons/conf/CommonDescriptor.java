@@ -604,6 +604,9 @@ public class CommonDescriptor {
    * return the applied value. Shared by both startup and hot-reload paths across ConfigNode and
    * DataNode so removing the property on {@code LOAD CONFIGURATION} restores the template default
    * and non-positive values are rejected.
+   *
+   * @throws IOException if the default configuration cannot be read or the threshold is not
+   *     positive
    */
   public int loadPatternMatchingThreshold(final TrimProperties properties) throws IOException {
     String defaultValue =
@@ -611,8 +614,9 @@ public class CommonDescriptor {
     if (defaultValue == null) {
       defaultValue = String.valueOf(new TSFileConfig().getPatternMatchingThreshold());
     }
+    String thresholdProperty = properties.getProperty("pattern_matching_threshold", defaultValue);
     int patternMatchingThreshold =
-        Integer.parseInt(properties.getProperty("pattern_matching_threshold", defaultValue).trim());
+        Integer.parseInt(thresholdProperty != null ? thresholdProperty : defaultValue);
     if (patternMatchingThreshold <= 0) {
       throw new IOException(
           String.format(

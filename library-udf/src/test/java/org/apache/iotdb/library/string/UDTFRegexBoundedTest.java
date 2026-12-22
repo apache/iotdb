@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.library.string;
 
-import org.apache.iotdb.library.i18n.LibraryUdfMessages;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.customizer.config.UDTFConfigurations;
 import org.apache.iotdb.udf.api.customizer.parameter.UDFParameters;
@@ -64,8 +64,7 @@ public class UDTFRegexBoundedTest {
             IllegalStateException.class,
             () -> udtf.transform(createStringRow(1L, LONG_MISMATCH_INPUT)));
     Assert.assertEquals(
-        LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
-        rowEx.getMessage());
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, rowEx.getMessage());
 
     final BinaryColumnBuilder builder = new BinaryColumnBuilder(null, 1);
     final IllegalStateException colEx =
@@ -73,8 +72,7 @@ public class UDTFRegexBoundedTest {
             IllegalStateException.class,
             () -> udtf.transform(new Column[] {createBinaryColumn(LONG_MISMATCH_INPUT)}, builder));
     Assert.assertEquals(
-        LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
-        colEx.getMessage());
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, colEx.getMessage());
   }
 
   @Test
@@ -90,8 +88,7 @@ public class UDTFRegexBoundedTest {
               IllegalStateException.class,
               () -> udtf.transform(createStringRow(1L, LONG_MISMATCH_INPUT)));
       Assert.assertEquals(
-          LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
-          rowEx.getMessage());
+          UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, rowEx.getMessage());
 
       final BinaryColumnBuilder builder = new BinaryColumnBuilder(null, 1);
       final IllegalStateException colEx =
@@ -100,8 +97,7 @@ public class UDTFRegexBoundedTest {
               () ->
                   udtf.transform(new Column[] {createBinaryColumn(LONG_MISMATCH_INPUT)}, builder));
       Assert.assertEquals(
-          LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
-          colEx.getMessage());
+          UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, colEx.getMessage());
     }
   }
 
@@ -130,6 +126,18 @@ public class UDTFRegexBoundedTest {
         "[\\$24]",
         createRegexReplace("192\\.168\\.0\\.(?<num>\\d+)", "\\\\\\$${num}", -1, 0, true)
             .transform(createStringRow(1L, "[192.168.0.24]")));
+    Assert.assertEquals(
+        "x249",
+        createRegexReplace("(\\d+)", "x$19", -1, 0, false).transform(createStringRow(1L, "24")));
+    Assert.assertEquals(
+        "x", createRegexReplace("a(b)?", "x$1", -1, 0, false).transform(createStringRow(1L, "a")));
+    for (final String badReplacement : new String[] {"\\", "$", "$x", "${unclosed"}) {
+      Assert.assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              createRegexReplace("(a)", badReplacement, -1, 0, false)
+                  .transform(createStringRow(1L, "a")));
+    }
 
     // Benign >500KB TEXT input succeeds under default 1,000,000 threshold because single-pass
     // replacement copies unmatched slices directly from the raw String.
@@ -177,8 +185,7 @@ public class UDTFRegexBoundedTest {
             IllegalStateException.class,
             () -> udtf.transform(createStringRow(1L, LONG_MISMATCH_INPUT)));
     Assert.assertEquals(
-        LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
-        rowEx.getMessage());
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, rowEx.getMessage());
 
     final IntColumnBuilder builder = new IntColumnBuilder(null, 1);
     final IllegalStateException colEx =
@@ -186,8 +193,7 @@ public class UDTFRegexBoundedTest {
             IllegalStateException.class,
             () -> udtf.transform(new Column[] {createBinaryColumn(LONG_MISMATCH_INPUT)}, builder));
     Assert.assertEquals(
-        LibraryUdfMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
-        colEx.getMessage());
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, colEx.getMessage());
   }
 
   private static UDTFRegexReplace createRegexReplace(
