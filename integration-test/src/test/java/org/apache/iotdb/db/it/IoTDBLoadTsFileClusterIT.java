@@ -781,6 +781,23 @@ public class IoTDBLoadTsFileClusterIT {
         .untilAsserted(() -> Assert.assertEquals(expectedPointCount, queryPointCount(statement)));
   }
 
+  /** Waits until every DataRegion has a replica on every DataNode before stopping two nodes. */
+  private static void awaitAllReplicasAllocated() {
+    Awaitility.await()
+        .atMost(2, TimeUnit.MINUTES)
+        .pollInterval(1, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              final Map<Integer, Set<Integer>> regionReplicas = dataRegionReplicas();
+              Assert.assertFalse(
+                  "the loaded database must have data regions", regionReplicas.isEmpty());
+              for (final Set<Integer> replicas : regionReplicas.values()) {
+                Assert.assertEquals(DATA_NODE_NUM, replicas.size());
+              }
+            });
+  }
+
   /** Waits until the points of every loaded file are queryable through the given DataNode. */
   private static void awaitPointCount(
       final DataNodeWrapper dataNode, final long expectedPointCount) {
@@ -806,6 +823,7 @@ public class IoTDBLoadTsFileClusterIT {
         final Statement statement = connection.createStatement()) {
       createDatabaseAndSchema(statement);
     }
+    awaitAllReplicasAllocated();
 
     EnvFactory.getEnv().getDataNodeWrapper(1).stop();
     EnvFactory.getEnv().getDataNodeWrapper(2).stop();
