@@ -21,6 +21,7 @@ package org.apache.iotdb.commons.pipe.sink.payload.iotconsensusv2.request;
 
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.consensus.iotconsensusv2.thrift.TCommitId;
 import org.apache.iotdb.consensus.iotconsensusv2.thrift.TIoTConsensusV2TransferReq;
 
@@ -94,9 +95,9 @@ public abstract class IoTConsensusV2TransferFileSealReq
   public IoTConsensusV2TransferFileSealReq translateFromTIoTConsensusV2TransferReq(
       TIoTConsensusV2TransferReq req) {
 
-    fileName = ReadWriteIOUtils.readString(req.body);
-    fileLength = ReadWriteIOUtils.readLong(req.body);
-    pointCount = ReadWriteIOUtils.readLong(req.body);
+    fileName = PipeTransferBodyReader.readString(req.body);
+    fileLength = PipeTransferBodyReader.readLong(req.body);
+    pointCount = PipeTransferBodyReader.readLong(req.body);
 
     version = req.version;
     type = req.type;

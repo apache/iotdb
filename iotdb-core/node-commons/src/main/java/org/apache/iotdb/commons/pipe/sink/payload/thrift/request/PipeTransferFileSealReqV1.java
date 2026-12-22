@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.tsfile.utils.PublicBAOS;
@@ -66,8 +67,8 @@ public abstract class PipeTransferFileSealReqV1 extends TPipeTransferReq {
 
   public PipeTransferFileSealReqV1 translateFromTPipeTransferReq(TPipeTransferReq req) {
 
-    fileName = ReadWriteIOUtils.readString(req.body);
-    fileLength = ReadWriteIOUtils.readLong(req.body);
+    fileName = PipeTransferBodyReader.readString(req.body);
+    fileLength = PipeTransferBodyReader.readLong(req.body);
 
     version = req.version;
     type = req.type;

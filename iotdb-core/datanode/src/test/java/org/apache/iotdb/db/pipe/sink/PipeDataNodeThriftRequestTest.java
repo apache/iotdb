@@ -1324,6 +1324,69 @@ public class PipeDataNodeThriftRequestTest {
   }
 
   @Test
+  public void testPipeTransferFilePieceReqRejectsOversizedFileName() {
+    final TPipeTransferReq req =
+        legacyTransferReq(
+            PipeRequestType.TRANSFER_TS_FILE_PIECE,
+            ByteBuffer.allocate(Integer.BYTES).putInt(1_000_000_000).flip());
+    Assert.assertThrows(
+        IllegalArgumentException.class, () -> PipeTransferTsFilePieceReq.fromTPipeTransferReq(req));
+  }
+
+  @Test
+  public void testPipeTransferFilePieceReqRejectsOversizedPiece() throws IOException {
+    final PublicBAOS body = new PublicBAOS();
+    try (final DataOutputStream out = new DataOutputStream(body)) {
+      ReadWriteIOUtils.write("1.tsfile", out);
+      ReadWriteIOUtils.write(0L, out);
+      ReadWriteIOUtils.write(1_000_000_000, out);
+    }
+    final TPipeTransferReq req =
+        legacyTransferReq(
+            PipeRequestType.TRANSFER_TS_FILE_PIECE, ByteBuffer.wrap(body.getBuf(), 0, body.size()));
+    Assert.assertThrows(
+        IllegalArgumentException.class, () -> PipeTransferTsFilePieceReq.fromTPipeTransferReq(req));
+  }
+
+  @Test
+  public void testPipeTransferTsFileSealWithModReqRejectsOversizedFileCount() {
+    final TPipeTransferReq req =
+        legacyTransferReq(
+            PipeRequestType.TRANSFER_TS_FILE_SEAL_WITH_MOD,
+            ByteBuffer.allocate(Integer.BYTES).putInt(1_000_000_000).flip());
+    Assert.assertThrows(
+        IllegalArgumentException.class,
+        () -> PipeTransferTsFileSealWithModReq.fromTPipeTransferReq(req));
+  }
+
+  @Test
+  public void testPipeTransferTsFileSealWithModReqRejectsOversizedFileName() throws IOException {
+    final PublicBAOS body = new PublicBAOS();
+    try (final DataOutputStream out = new DataOutputStream(body)) {
+      ReadWriteIOUtils.write(1, out);
+      ReadWriteIOUtils.write(1_000_000_000, out);
+    }
+    final TPipeTransferReq req =
+        legacyTransferReq(
+            PipeRequestType.TRANSFER_TS_FILE_SEAL_WITH_MOD,
+            ByteBuffer.wrap(body.getBuf(), 0, body.size()));
+    Assert.assertThrows(
+        IllegalArgumentException.class,
+        () -> PipeTransferTsFileSealWithModReq.fromTPipeTransferReq(req));
+  }
+
+  @Test
+  public void testPipeTransferDataNodeHandshakeV2ReqRejectsOversizedParameterCount() {
+    final TPipeTransferReq req =
+        legacyTransferReq(
+            PipeRequestType.HANDSHAKE_DATANODE_V2,
+            ByteBuffer.allocate(Integer.BYTES).putInt(1_000_000_000).flip());
+    Assert.assertThrows(
+        IllegalArgumentException.class,
+        () -> PipeTransferDataNodeHandshakeV2Req.fromTPipeTransferReq(req));
+  }
+
+  @Test
   public void testPipeTransferTsFileSealWithModReqWaitsForSchema() throws IOException {
     final PipeTransferTsFileSealWithModReq req =
         PipeTransferTsFileSealWithModReq.toTPipeTransferReq(

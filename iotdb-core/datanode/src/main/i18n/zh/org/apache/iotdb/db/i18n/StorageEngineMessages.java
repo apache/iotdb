@@ -472,6 +472,14 @@ public final class StorageEngineMessages {
   public static final String UNRECOGNIZED_PREDICATE_TYPE = "无法识别的谓词类型: ";
   public static final String UNSUPPORTED_MOD_TYPE = "不支持的修改类型: ";
   public static final String UNKNOWN_MOD_TYPE = "未知的 ModType: ";
+  public static final String UNEXPECTED_END_OF_MODIFICATION_ENTRY_48401408 = "修改条目意外结束。";
+  public static final String
+      INVALID_MODIFICATION_ENTRY_STRING_LENGTH_ARG_EXCEEDS_THE_AVAILABLE_ARG_BYTES_06BBF2EA =
+          "无效的修改条目：声明的字符串长度 %d 超过可用字节数 %d。";
+  public static final String INVALID_MODIFICATION_ENTRY_COUNT_ARG_IS_NEGATIVE_817142F9 =
+      "无效的修改条目：数量 %d 为负数。";
+  public static final String INVALID_MODIFICATION_ENTRY_VARINT_1C0920AD =
+      "修改条目中的变长整数无效。";
   public static final String CANNOT_CLOSE_MOD_FILE_INPUT_STREAM = "无法关闭 {} 的修改文件输入流";
   public static final String CANNOT_READ_MOD_FILE_INPUT_STREAM = "无法读取 {} 的修改文件输入流";
   public static final String COMPACT_MODS_FILE_EXCEPTION = "压缩 {} 的修改文件时发生异常";

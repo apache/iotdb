@@ -491,6 +491,15 @@ public final class StorageEngineMessages {
   public static final String UNRECOGNIZED_PREDICATE_TYPE = "Unrecognized predicate type: ";
   public static final String UNSUPPORTED_MOD_TYPE = "Unsupported mod type: ";
   public static final String UNKNOWN_MOD_TYPE = "Unknown ModType: ";
+  public static final String UNEXPECTED_END_OF_MODIFICATION_ENTRY_48401408 =
+      "Unexpected end of modification entry.";
+  public static final String
+      INVALID_MODIFICATION_ENTRY_STRING_LENGTH_ARG_EXCEEDS_THE_AVAILABLE_ARG_BYTES_06BBF2EA =
+          "Invalid modification entry: declared string length %d exceeds the available %d bytes.";
+  public static final String INVALID_MODIFICATION_ENTRY_COUNT_ARG_IS_NEGATIVE_817142F9 =
+      "Invalid modification entry: count %d is negative.";
+  public static final String INVALID_MODIFICATION_ENTRY_VARINT_1C0920AD =
+      "Invalid variable-length integer in modification entry.";
   public static final String CANNOT_CLOSE_MOD_FILE_INPUT_STREAM = "Cannot close mod file input stream of {}";
   public static final String CANNOT_READ_MOD_FILE_INPUT_STREAM = "Cannot read mod file input stream of {}";
   public static final String COMPACT_MODS_FILE_EXCEPTION = "compact mods file exception of {}";

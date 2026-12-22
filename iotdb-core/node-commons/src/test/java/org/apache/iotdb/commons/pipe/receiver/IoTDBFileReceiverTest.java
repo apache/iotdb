@@ -102,6 +102,53 @@ public class IoTDBFileReceiverTest {
   }
 
   @Test
+  public void testRejectUnexpectedModSidecarSuffix() throws Exception {
+    final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
+    final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
+    try {
+      receiver.createWritingFile("normal.tsfile.extra", false);
+      receiver.writeToCurrentWritingFile(new byte[] {1});
+      receiver.createWritingFile("normal.tsfile", false);
+      receiver.writeToCurrentWritingFile(new byte[] {1});
+
+      final TPipeTransferResp response =
+          receiver.sealTsFilesWithMod(
+              Arrays.asList("normal.tsfile.extra", "normal.tsfile"), Arrays.asList(1L, 1L));
+
+      Assert.assertEquals(
+          TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode(), response.getStatus().getCode());
+      Assert.assertTrue(
+          response.getStatus().getMessage().contains("Invalid modification file name"));
+    } finally {
+      receiver.handleExit();
+    }
+  }
+
+  @Test
+  public void testAcceptModSidecarSuffixes() throws Exception {
+    for (final String suffix : new String[] {".mods", ".mods2"}) {
+      final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
+      final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
+      try {
+        final String modFileName = "normal.tsfile" + suffix;
+        receiver.createWritingFile(modFileName, false);
+        receiver.writeToCurrentWritingFile(new byte[] {1});
+        receiver.createWritingFile("normal.tsfile", false);
+        receiver.writeToCurrentWritingFile(new byte[] {1});
+
+        final TPipeTransferResp response =
+            receiver.sealTsFilesWithMod(
+                Arrays.asList(modFileName, "normal.tsfile"), Arrays.asList(1L, 1L));
+
+        Assert.assertEquals(
+            TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+      } finally {
+        receiver.handleExit();
+      }
+    }
+  }
+
+  @Test
   public void testHandshakeResetsWritingFileState() throws Exception {
     final Path baseDir = Files.createTempDirectory("iotdb-file-receiver-test");
     final DummyFileReceiver receiver = new DummyFileReceiver(baseDir.toFile());
@@ -784,6 +831,18 @@ public class IoTDBFileReceiverTest {
           new DummyFileSealReqV2().translateFromTPipeTransferReq(wireReq));
     }
 
+    TPipeTransferResp sealTsFilesWithMod(final List<String> fileNames, final List<Long> fileLengths)
+        throws IOException {
+      final TPipeTransferReq wireReq =
+          DummyFileSealReqV2.toTPipeTransferReq(
+              fileNames,
+              fileLengths,
+              Collections.emptyMap(),
+              PipeRequestType.TRANSFER_TS_FILE_SEAL_WITH_MOD);
+      return handleTransferFileSealV2(
+          new DummyFileSealReqV2().translateFromTPipeTransferReq(wireReq));
+    }
+
     File getWritingFileInBaseDir(final String fileName) {
       return receiverFileDirWithIdSuffix.get().toPath().resolve(fileName).toFile();
     }
@@ -976,18 +1035,39 @@ public class IoTDBFileReceiverTest {
 
   private static class DummyFileSealReqV2 extends PipeTransferFileSealReqV2 {
 
+    private final PipeRequestType planType;
+
+    DummyFileSealReqV2() {
+      this(PipeRequestType.TRANSFER_SCHEMA_SNAPSHOT_SEAL);
+    }
+
+    DummyFileSealReqV2(final PipeRequestType planType) {
+      this.planType = planType;
+    }
+
     static DummyFileSealReqV2 toTPipeTransferReq(
         final List<String> fileNames,
         final List<Long> fileLengths,
         final java.util.Map<String, String> parameters)
         throws IOException {
+      return toTPipeTransferReq(
+          fileNames, fileLengths, parameters, PipeRequestType.TRANSFER_SCHEMA_SNAPSHOT_SEAL);
+    }
+
+    static DummyFileSealReqV2 toTPipeTransferReq(
+        final List<String> fileNames,
+        final List<Long> fileLengths,
+        final java.util.Map<String, String> parameters,
+        final PipeRequestType planType)
+        throws IOException {
       return (DummyFileSealReqV2)
-          new DummyFileSealReqV2().convertToTPipeTransferReq(fileNames, fileLengths, parameters);
+          new DummyFileSealReqV2(planType)
+              .convertToTPipeTransferReq(fileNames, fileLengths, parameters);
     }
 
     @Override
     protected PipeRequestType getPlanType() {
-      return PipeRequestType.TRANSFER_SCHEMA_SNAPSHOT_SEAL;
+      return planType;
     }
   }
 }

@@ -41,6 +41,8 @@ public class DeletionPredicate implements StreamSerializable, BufferSerializable
 
   public static final long SHALLOW_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(DeletionPredicate.class);
+  // Upper bound for the initial capacity; entries beyond it are still parsed.
+  private static final int MAX_MEASUREMENT_NAME_COUNT = 100;
   private String tableName;
   private TagPredicate tagPredicate = new NOP();
   // an empty list means affecting all columns
@@ -116,14 +118,14 @@ public class DeletionPredicate implements StreamSerializable, BufferSerializable
 
   @Override
   public void deserialize(InputStream stream) throws IOException {
-    tableName = ReadWriteIOUtils.readVarIntString(stream);
+    tableName = ModEntry.readString(stream);
     tagPredicate = TagPredicate.createFrom(stream);
 
     int measurementLength = ReadWriteForEncodingUtils.readVarInt(stream);
     if (measurementLength > 0) {
-      measurementNames = new ArrayList<>(measurementLength);
+      measurementNames = new ArrayList<>(Math.min(measurementLength, MAX_MEASUREMENT_NAME_COUNT));
       for (int i = 0; i < measurementLength; i++) {
-        measurementNames.add(ReadWriteIOUtils.readVarIntString(stream));
+        measurementNames.add(ModEntry.readString(stream));
       }
     } else {
       measurementNames = Collections.emptyList();
@@ -132,14 +134,14 @@ public class DeletionPredicate implements StreamSerializable, BufferSerializable
 
   @Override
   public void deserialize(ByteBuffer buffer) {
-    tableName = ReadWriteIOUtils.readVarIntString(buffer);
+    tableName = ModEntry.readString(buffer);
     tagPredicate = TagPredicate.createFrom(buffer);
 
     int measurementLength = ReadWriteForEncodingUtils.readVarInt(buffer);
     if (measurementLength > 0) {
-      measurementNames = new ArrayList<>(measurementLength);
+      measurementNames = new ArrayList<>(Math.min(measurementLength, MAX_MEASUREMENT_NAME_COUNT));
       for (int i = 0; i < measurementLength; i++) {
-        measurementNames.add(ReadWriteIOUtils.readVarIntString(buffer));
+        measurementNames.add(ModEntry.readString(buffer));
       }
     } else {
       measurementNames = Collections.emptyList();
