@@ -448,6 +448,15 @@ public class IoTDBDataNodeReceiverTest {
   }
 
   @Test
+  public void testLoggedInSessionPassesPeriodicLoginCheckWithoutPipeCredentials() {
+    authenticateSession(ADMISSION_USER);
+    final PeriodicLoginTestReceiver receiver = new PeriodicLoginTestReceiver();
+
+    Assert.assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(), receiver.runPeriodicLoginCheck().getCode());
+  }
+
+  @Test
   public void testCreateLogicalViewPlanRequiresReadSchemaForEveryNestedSource() throws Exception {
     final List<PartialPath> sourcePaths =
         Arrays.asList(
@@ -532,6 +541,23 @@ public class IoTDBDataNodeReceiverTest {
     protected TSStatus loginIfNecessary() {
       loginAttempts++;
       return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    }
+  }
+
+  private static class PeriodicLoginTestReceiver extends IoTDBDataNodeReceiver {
+
+    private PeriodicLoginTestReceiver() {
+      username = ADMISSION_USER;
+      password = "invalid-pipe-handshake-password";
+    }
+
+    private TSStatus runPeriodicLoginCheck() {
+      return loginIfNecessary();
+    }
+
+    @Override
+    protected boolean shouldLogin() {
+      return true;
     }
   }
 

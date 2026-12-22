@@ -241,6 +241,9 @@ public class PipePlanTreePrivilegeParseVisitor
       final PathPatternTree authorizedTree =
           AuthorityChecker.getAuthorizedPathTree(
               context.username, PrivilegeType.READ_DATA.ordinal());
+      if (authorizedTree.isEmpty()) {
+        return noPrivilege(node, PrivilegeType.READ_DATA, context);
+      }
       final PathPatternTree intersectedTree =
           originalTree.intersectWithFullPathPrefixTree(authorizedTree);
       if (!skipIfNoPrivileges && !originalTree.equals(intersectedTree)) {

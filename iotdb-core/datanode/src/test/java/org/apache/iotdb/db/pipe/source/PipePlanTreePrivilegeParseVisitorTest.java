@@ -18,6 +18,7 @@
 
 package org.apache.iotdb.db.pipe.source;
 
+import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.path.MeasurementPath;
@@ -25,6 +26,7 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
 import org.apache.iotdb.commons.schema.view.viewExpression.leaf.TimeSeriesViewOperand;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
 import org.apache.iotdb.db.pipe.source.schemaregion.PipePlanTreePrivilegeParseVisitor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNodeId;
@@ -32,6 +34,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metedata.write.Cre
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metedata.write.CreateTimeSeriesNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metedata.write.view.AlterLogicalViewNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metedata.write.view.CreateLogicalViewNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -41,6 +44,7 @@ import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -152,6 +156,91 @@ public class PipePlanTreePrivilegeParseVisitorTest {
       } catch (final PipeException expected) {
         Assert.assertNotNull(expected.getMessage());
       }
+    } finally {
+      AuthorityChecker.invalidateCache(username, null);
+    }
+  }
+
+  @Test
+  public void testRealtimeDeleteEventIsTrimmedToReadDataPrivileges() throws Exception {
+    final String username = "pipeDeleteDataSourceUser";
+    final User user = new User(username, "password");
+    final PartialPath authorizedPath = new PartialPath("root.sg.d.authorized");
+    final PartialPath deniedPath = new PartialPath("root.sg.d.denied");
+    user.addPathPrivilege(authorizedPath, PrivilegeType.READ_DATA.ordinal(), false);
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().putUserCache(username, user);
+
+    try {
+      final PipeSchemaRegionWritePlanEvent event =
+          new PipeSchemaRegionWritePlanEvent(
+              new DeleteDataNode(
+                  new PlanNodeId("delete"),
+                  Arrays.asList(authorizedPath, deniedPath),
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE),
+              false);
+      event.bindSourceAuthentication(new UserEntity(-1, username, "pipe-test-host"), true);
+
+      event.throwIfNoPrivilege();
+
+      Assert.assertEquals(
+          Collections.singletonList(authorizedPath),
+          ((DeleteDataNode) event.getPlanNode()).getPathList());
+    } finally {
+      AuthorityChecker.invalidateCache(username, null);
+    }
+  }
+
+  @Test
+  public void testRealtimeDeleteEventWithNoReadDataPrivilegeBecomesEmpty() throws Exception {
+    final String username = "pipeDeleteDataNoPrivilegeUser";
+    AuthorityChecker.getAuthorityFetcher()
+        .getAuthorCache()
+        .putUserCache(username, new User(username, "password"));
+
+    try {
+      Assert.assertTrue(
+          AuthorityChecker.getAuthorizedPathTree(username, PrivilegeType.READ_DATA.ordinal())
+              .isEmpty());
+
+      final PipeSchemaRegionWritePlanEvent event =
+          new PipeSchemaRegionWritePlanEvent(
+              new DeleteDataNode(
+                  new PlanNodeId("delete"),
+                  Collections.singletonList(new PartialPath("root.sg.d.s")),
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE),
+              false);
+      event.bindSourceAuthentication(new UserEntity(-1, username, "pipe-test-host"), true);
+
+      event.throwIfNoPrivilege();
+
+      Assert.assertTrue(((DeleteDataNode) event.getPlanNode()).getPathList().isEmpty());
+    } finally {
+      AuthorityChecker.invalidateCache(username, null);
+    }
+  }
+
+  @Test(expected = PipeException.class)
+  public void testRealtimeDeleteEventWithoutReadDataPrivilegeFailsWhenSkipIsDisabled()
+      throws Exception {
+    final String username = "pipeDeleteDataStrictUser";
+    AuthorityChecker.getAuthorityFetcher()
+        .getAuthorCache()
+        .putUserCache(username, new User(username, "password"));
+
+    try {
+      final PipeSchemaRegionWritePlanEvent event =
+          new PipeSchemaRegionWritePlanEvent(
+              new DeleteDataNode(
+                  new PlanNodeId("delete"),
+                  Collections.singletonList(new PartialPath("root.sg.d.s")),
+                  Long.MIN_VALUE,
+                  Long.MAX_VALUE),
+              false);
+      event.bindSourceAuthentication(new UserEntity(-1, username, "pipe-test-host"), false);
+
+      event.throwIfNoPrivilege();
     } finally {
       AuthorityChecker.invalidateCache(username, null);
     }
