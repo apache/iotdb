@@ -45,6 +45,7 @@ import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -571,9 +572,15 @@ public class SubscriptionTopicAgent {
   }
 
   static List<PartialPath> getTopicReadPermissionPaths(final TopicMeta topicMeta) {
+    final PipeParameters rawSourceParameters =
+        topicMeta.getConfig().isIncrementalMode()
+            ? new PipeParameters(
+                    new HashMap<>(topicMeta.getConfig().getAttributesWithSourcePathOrPattern()))
+                .addOrReplaceEquivalentAttributes(
+                    new PipeParameters(topicMeta.getConfig().getAttributesWithSourcePrefix()))
+            : new PipeParameters(topicMeta.generateExtractorAttributes(null));
     final PipeParameters sourceParameters =
-        PipePluginAgent.normalizeSourceParameters(
-            new PipeParameters(topicMeta.generateExtractorAttributes(null)));
+        PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
     return TreePattern.parsePipePatternFromSourceParameters(sourceParameters)
         .getBaseInclusionPaths();
   }

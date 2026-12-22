@@ -176,6 +176,19 @@ public class SubscriptionTopicAgentTest {
         SubscriptionTopicAgent.getTopicReadPermissionPaths(new TopicMeta("topic", 1L, attributes)));
   }
 
+  @Test
+  public void testIncrementalTreeTopicReadPermissionPathsUseEffectiveSourceBackdoor()
+      throws Exception {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
+    attributes.put(TopicConstant.PATH_KEY, "root.original.**");
+    attributes.put("source.path", "root.effective.**");
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.effective.**")),
+        SubscriptionTopicAgent.getTopicReadPermissionPaths(new TopicMeta("topic", 1L, attributes)));
+  }
+
   private static TopicMeta createOwnedTopicMeta(
       final long creationTime, final String ownerId, final long ownerEpoch) {
     final TopicMeta topicMeta = new TopicMeta("owned_topic", creationTime, Map.of());

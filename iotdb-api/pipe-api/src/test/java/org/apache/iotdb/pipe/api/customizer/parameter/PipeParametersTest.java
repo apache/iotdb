@@ -70,4 +70,32 @@ public class PipeParametersTest {
     Assert.assertEquals(
         Map.of("processor", "custom-processor", "mode", "Updated"), updated.getAttribute());
   }
+
+  @Test
+  public void equivalentAttributeMergesNormalizePaddedSourceAliases() {
+    final PipeParameters updated =
+        new PipeParameters(new HashMap<>(Map.of(" SOURCE.USER-ID ", "old")))
+            .addOrReplaceEquivalentAttributes(new PipeParameters(Map.of("source.user-id", "new")));
+    Assert.assertEquals(Map.of("source.user-id", "new"), updated.getAttribute());
+
+    final PipeParameters cloned =
+        new PipeParameters(new HashMap<>(Map.of(" EXTRACTOR.USER-ID ", "old")))
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(Map.of("source.user-id", "new")));
+    Assert.assertEquals(Map.of("user-id", "new"), cloned.getAttribute());
+  }
+
+  @Test
+  public void equivalentAttributeMergesNormalizePaddedSinkAliases() {
+    final PipeParameters updated =
+        new PipeParameters(new HashMap<>(Map.of(" CONNECTOR.USER-ID ", "old")))
+            .addOrReplaceEquivalentAttributes(new PipeParameters(Map.of("sink.user-id", "new")));
+    Assert.assertEquals(Map.of("sink.user-id", "new"), updated.getAttribute());
+
+    final PipeParameters cloned =
+        new PipeParameters(new HashMap<>(Map.of(" SINK.USER-ID ", "old")))
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(Map.of("sink.user-id", "new")));
+    Assert.assertEquals(Map.of("user-id", "new"), cloned.getAttribute());
+  }
 }
