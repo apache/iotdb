@@ -67,11 +67,13 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -464,7 +466,7 @@ public class PipeDataNodeTaskAgentTest {
       throws Exception {
     final CountDownLatch taskStarted = new CountDownLatch(1);
     final CountDownLatch allowTaskToFinish = new CountDownLatch(1);
-    final CountDownLatch taskDropped = new CountDownLatch(1);
+    final CompletableFuture<Thread> taskDropped = new CompletableFuture<>();
     final PipeTask task =
         new PipeTask() {
           @Override
@@ -485,7 +487,7 @@ public class PipeDataNodeTaskAgentTest {
 
           @Override
           public synchronized void drop() {
-            taskDropped.countDown();
+            taskDropped.complete(Thread.currentThread());
           }
 
           @Override
@@ -552,7 +554,7 @@ public class PipeDataNodeTaskAgentTest {
       Assert.assertNull(rollbackFailure.get());
       Assert.assertTrue(agent.canAcquireReadLock());
       Assert.assertEquals(task, manager.getPipeTask(staticMeta, REGION_ID));
-      Assert.assertEquals(1L, taskDropped.getCount());
+      Assert.assertFalse(taskDropped.isDone());
     } finally {
       allowTaskToFinish.countDown();
       startThread.join(TimeUnit.SECONDS.toMillis(5));
@@ -563,7 +565,9 @@ public class PipeDataNodeTaskAgentTest {
     }
 
     Assert.assertFalse(startThread.isAlive());
-    Assert.assertTrue(taskDropped.await(5, TimeUnit.SECONDS));
+    final Thread dropThread = taskDropped.get(5, TimeUnit.SECONDS);
+    Assert.assertFalse(dropThread instanceof ForkJoinWorkerThread);
+    Assert.assertTrue(dropThread.isDaemon());
     Assert.assertNull(manager.getPipeTask(staticMeta, REGION_ID));
     Assert.assertFalse(
         pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().containsKey(REGION_ID));

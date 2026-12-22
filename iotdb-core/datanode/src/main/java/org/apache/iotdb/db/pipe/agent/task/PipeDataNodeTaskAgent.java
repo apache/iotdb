@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.agent.task;
 import org.apache.iotdb.common.rpc.thrift.TPipeCompletedDataRegion;
 import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.concurrent.IoTDBDaemonThreadFactory;
 import org.apache.iotdb.commons.concurrent.IoTThreadFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.concurrent.threadpool.WrappedThreadPoolExecutor;
@@ -110,6 +111,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -130,6 +132,10 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
   protected static final IoTDBConfig CONFIG = IoTDBDescriptor.getInstance().getConfig();
 
+  // Waiting on a task monitor must neither occupy the common pool nor run on the caller
+  // holding the metadata write lock via pipeExecutor's CallerRunsPolicy.
+  private static final ExecutorService ROLLBACK_EXECUTOR = createRollbackExecutor();
+
   private final ExecutorService pipeExecutor =
       new WrappedThreadPoolExecutor(
           0,
@@ -141,6 +147,22 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
           new IoTThreadFactory(ThreadName.PIPE_PARALLEL_EXECUTION_POOL.getName()),
           ThreadName.PIPE_PARALLEL_EXECUTION_POOL.getName(),
           new ThreadPoolExecutor.CallerRunsPolicy());
+
+  private static ExecutorService createRollbackExecutor() {
+    final String poolName = ThreadName.PIPE_PARALLEL_EXECUTION_POOL.getName() + "-Rollback";
+    final int threadCount = CONFIG.getPipeTaskThreadCount();
+    final WrappedThreadPoolExecutor executor =
+        new WrappedThreadPoolExecutor(
+            threadCount,
+            threadCount,
+            60L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(),
+            new IoTDBDaemonThreadFactory(poolName),
+            poolName);
+    executor.allowCoreThreadTimeOut(true);
+    return executor;
+  }
 
   ////////////////////////// Pipe Task Management Entry //////////////////////////
 
@@ -183,7 +205,8 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
               } finally {
                 releaseWriteLock();
               }
-            })
+            },
+            ROLLBACK_EXECUTOR)
         .whenComplete(
             (ignored, rollbackFailure) -> {
               if (rollbackFailure != null) {
