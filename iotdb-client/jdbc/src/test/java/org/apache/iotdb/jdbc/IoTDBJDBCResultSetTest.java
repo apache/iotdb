@@ -669,6 +669,29 @@ public class IoTDBJDBCResultSetTest {
 
   @SuppressWarnings("resource")
   @Test
+  public void testGetFloatFromDoubleByIndexAndLabel() throws Exception {
+    try (ResultSet resultSet =
+        executeTableModelQuery(
+            Arrays.asList("d", "missing", "f"),
+            Arrays.asList(TSDataType.DOUBLE, TSDataType.DOUBLE, TSDataType.FLOAT),
+            1_000,
+            new Object[] {0.1D, null, 1.5F})) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(0.1F, resultSet.getFloat(1), 0.0F);
+      Assert.assertFalse(resultSet.wasNull());
+      Assert.assertEquals(0.0F, resultSet.getFloat("missing"), 0.0F);
+      Assert.assertTrue(resultSet.wasNull());
+      Assert.assertEquals(0.1F, resultSet.getFloat("d"), 0.0F);
+      Assert.assertFalse(resultSet.wasNull());
+      Assert.assertEquals(0.0F, resultSet.getFloat(2), 0.0F);
+      Assert.assertTrue(resultSet.wasNull());
+      Assert.assertEquals(1.5F, resultSet.getFloat(3), 0.0F);
+      Assert.assertEquals(1.5F, resultSet.getFloat("f"), 0.0F);
+    }
+  }
+
+  @SuppressWarnings("resource")
+  @Test
   public void testGettersByIndexWithDuplicateColumnLabels() throws Exception {
     List<String> columns = Arrays.asList("reading", "reading", "voltage", "voltage", "reading");
     List<TSDataType> types =
