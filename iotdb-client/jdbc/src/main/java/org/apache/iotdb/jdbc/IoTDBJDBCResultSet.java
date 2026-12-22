@@ -329,20 +329,14 @@ public class IoTDBJDBCResultSet implements ResultSet {
       return;
     }
     try {
-      closeQueryOperation();
-    } finally {
-      explicitlyClosed = true;
-    }
-  }
-
-  private void closeQueryOperation() throws SQLException {
-    try {
       ioTDBRpcDataSet.close();
       statement.clearQueryId(queryId);
     } catch (StatementExecutionException e) {
       throw new SQLException(JdbcMessages.CLOSE_SERVER_SIDE_ERROR, e);
     } catch (TException e) {
       throw new SQLException(JdbcMessages.CLOSE_CONNECTING_ERROR, e);
+    } finally {
+      explicitlyClosed = true;
     }
   }
 
@@ -1087,19 +1081,18 @@ public class IoTDBJDBCResultSet implements ResultSet {
   @Override
   public boolean next() throws SQLException {
     checkOpen();
-    // A fetch can return a whole TsBlock, even when it exceeds the requested fetch size.
-    if (maxRows > 0 && rowsReturned >= maxRows) {
-      closeQueryOperation();
-      return false;
-    }
     try {
-      boolean hasRow = ioTDBRpcDataSet.next();
-      if (hasRow && maxRows > 0) {
-        rowsReturned++;
+      if (maxRows == 0) {
+        return ioTDBRpcDataSet.next();
       }
-      return hasRow;
+      if (ioTDBRpcDataSet.next(maxRows - rowsReturned)) {
+        rowsReturned++;
+        return true;
+      }
+      statement.clearQueryId(queryId);
+      return false;
     } catch (StatementExecutionException | IoTDBConnectionException e) {
-      throw new SQLException(e.getMessage());
+      throw new SQLException(e.getMessage(), e);
     }
   }
 

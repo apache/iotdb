@@ -42,6 +42,7 @@ import org.apache.tsfile.utils.Binary;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -592,6 +593,13 @@ public class IoTDBJDBCResultSetTest {
       Assert.assertTrue(resultSet.next());
       Assert.assertEquals(2L, resultSet.getLong(1));
       Assert.assertFalse(resultSet.next());
+      Assert.assertFalse(resultSet.isClosed());
+      Assert.assertEquals(
+          RpcMessages.NO_RECORD_REMAINS,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getInt(4)).getMessage());
+      Assert.assertEquals(
+          RpcMessages.NO_RECORD_REMAINS,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getString("Time")).getMessage());
     }
   }
 
@@ -622,15 +630,21 @@ public class IoTDBJDBCResultSetTest {
     fetchResultsResp.hasResultSet = true;
     fetchResultsResp.moreData = true;
     when(fetchResultsResp.getQueryResult()).thenAnswer(invocation -> fakedTextFetchTsBlockResult());
-    statement.setFetchSize(1);
-    statement.setMaxRows(2);
+    statement.setFetchSize(2);
+    statement.setMaxRows(4);
 
     Assert.assertTrue(statement.execute("select s3 from root.vehicle.d0"));
     try (ResultSet resultSet = statement.getResultSet()) {
-      Assert.assertTrue(resultSet.next());
-      Assert.assertTrue(resultSet.next());
+      for (int row = 0; row < 4; row++) {
+        Assert.assertTrue(resultSet.next());
+      }
+      Assert.assertEquals(2, resultSet.getFetchSize());
       Assert.assertFalse(resultSet.next());
-      verify(client).fetchResultsV2(any(TSFetchResultsReq.class));
+      ArgumentCaptor<TSFetchResultsReq> requests = ArgumentCaptor.forClass(TSFetchResultsReq.class);
+      verify(client, times(3)).fetchResultsV2(requests.capture());
+      Assert.assertEquals(2, requests.getAllValues().get(0).getFetchSize());
+      Assert.assertEquals(2, requests.getAllValues().get(1).getFetchSize());
+      Assert.assertEquals(1, requests.getAllValues().get(2).getFetchSize());
     }
   }
 
