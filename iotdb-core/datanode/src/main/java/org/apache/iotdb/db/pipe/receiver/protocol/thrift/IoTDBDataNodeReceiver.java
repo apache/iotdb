@@ -296,14 +296,34 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       final short rawRequestType = req.getType();
       if (PipeRequestType.isValidatedRequestType(rawRequestType)) {
         final PipeRequestType requestType = PipeRequestType.valueOf(rawRequestType);
+        final boolean isAirGapRequest = req instanceof AirGapPseudoTPipeTransferRequest;
         if (requestType != PipeRequestType.TRANSFER_SLICE
             && !(isStrictUnidirectionalRequest(req)
                 && requestType == PipeRequestType.TRANSFER_COMPRESSED)) {
           clearSliceReqHandler();
         }
-        final TPipeTransferResp authResp = checkPipeTransferAuthenticated(requestType);
+        final TPipeTransferResp authResp =
+            checkPipeTransferAuthenticated(requestType, isAirGapRequest);
         if (Objects.nonNull(authResp)) {
           return authResp;
+        }
+        if (requestType == PipeRequestType.TRANSFER_COMPRESSED
+            && isAirGapRequest
+            && !hasPipeHandshakeCredential
+            && !isLoggedInSession(SESSION_MANAGER.getCurrSession())) {
+          final int maxDecompressedLengthInBytes =
+              PipeConfig.getInstance()
+                  .getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
+          if (PipeTransferCompressedReq.getMaxDecompressedLengthInBytes(req)
+              > maxDecompressedLengthInBytes) {
+            return new TPipeTransferResp(
+                RpcUtils.getStatus(
+                    TSStatusCode.PIPE_TYPE_ERROR,
+                    String.format(
+                        DataNodePipeMessages
+                            .MESSAGE_UNAUTHENTICATED_COMPRESSED_PIPE_TRANSFER_REQUEST_EXCEEDS_THE_CONFIGURED_LIMIT_OF_ARG_BYTES_B79A943F,
+                        maxDecompressedLengthInBytes)));
+          }
         }
         if (PipeDataNodeAgent.isRatisConsensus() && isDataInsertionRequest(requestType)) {
           return pipeDataInsertionDisabledResponse();
@@ -550,9 +570,16 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
                     PipeTransferCompressedReq.getMaxAdditionalDecompressedLengthInBytes(req);
                 try (final PipeMemoryBlock ignored =
                     tryAllocateReceiverMemory(requestedMemorySizeInBytes)) {
-                  return receiveNestedRequest(
-                      PipeTransferCompressedReq.fromTPipeTransferReq(req),
-                      isStrictUnidirectionalRequest(req));
+                  final TPipeTransferReq decompressedReq =
+                      PipeTransferCompressedReq.fromTPipeTransferReq(req);
+                  if (decompressedReq.getType() == PipeRequestType.TRANSFER_COMPRESSED.getType()) {
+                    return new TPipeTransferResp(
+                        RpcUtils.getStatus(
+                            TSStatusCode.PIPE_TYPE_ERROR,
+                            DataNodePipeMessages
+                                .MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889));
+                  }
+                  return receiveNestedRequest(decompressedReq, isStrictUnidirectionalRequest(req));
                 }
               } catch (final PipeRuntimeOutOfMemoryCriticalException e) {
                 return new TPipeTransferResp(
@@ -696,8 +723,10 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     return IoTDBDescriptor.getInstance().getConfig().getClusterId();
   }
 
-  private TPipeTransferResp checkPipeTransferAuthenticated(final PipeRequestType requestType) {
-    if (!requiresAuthentication(requestType)) {
+  private TPipeTransferResp checkPipeTransferAuthenticated(
+      final PipeRequestType requestType, final boolean isAirGapRequest) {
+    if (!requiresAuthentication(requestType)
+        || (isAirGapRequest && requestType == PipeRequestType.TRANSFER_COMPRESSED)) {
       return null;
     }
 
@@ -761,6 +790,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       case TRANSFER_PLAN_NODE:
       case TRANSFER_SCHEMA_SNAPSHOT_PIECE:
       case TRANSFER_SCHEMA_SNAPSHOT_SEAL:
+      case TRANSFER_COMPRESSED:
         return true;
       default:
         return false;

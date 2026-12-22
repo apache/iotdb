@@ -2191,6 +2191,13 @@ pipe_sink_max_client_number=0
 # Datatype: Boolean
 pipe_air_gap_receiver_enabled=false
 
+# Maximum decompressed size of a compressed AirGap request received before a successful handshake.
+# This bounds the compressed handshake payload before the receiver can authenticate it.
+# Set to 0 to reject compressed requests until the handshake has completed.
+# effectiveMode: restart
+# Datatype: int, Unit: bytes
+pipe_air_gap_receiver_pre_auth_compressed_max_decompressed_length_in_bytes=65536
+
 # The port for the server to receive pipe data through air gap.
 # Datatype: int
 # effectiveMode: restart

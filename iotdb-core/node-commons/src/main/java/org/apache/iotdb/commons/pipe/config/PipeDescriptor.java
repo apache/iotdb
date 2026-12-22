@@ -507,6 +507,13 @@ public class PipeDescriptor {
             properties.getProperty(
                 "pipe_air_gap_receiver_max_payload_size_in_bytes",
                 String.valueOf(defaultConfig.getPipeAirGapReceiverMaxPayloadSizeInBytes()))));
+    config.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+        Integer.parseInt(
+            properties.getProperty(
+                "pipe_air_gap_receiver_pre_auth_compressed_max_decompressed_length_in_bytes",
+                String.valueOf(
+                    defaultConfig
+                        .getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes()))));
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         Integer.parseInt(
             properties.getProperty(

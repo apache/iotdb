@@ -26,11 +26,15 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
+import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapOneByteResponse;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferHandshakeConstant;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferCompressedReq;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferPipeReceiverRuntimeInfoCleanupReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
 import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.commons.utils.StatusUtils;
 import org.apache.iotdb.confignode.rpc.thrift.TShowVariablesResp;
+import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferDataNodeHandshakeV1Req;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferDataNodeHandshakeV2Req;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTsFilePieceReq;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTsFileSealWithModReq;
@@ -62,6 +66,8 @@ import org.junit.runner.RunWith;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
@@ -73,6 +79,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.zip.CRC32;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.createUser;
 import static org.apache.iotdb.db.it.utils.TestUtils.grantUserSeriesPrivilege;
@@ -125,6 +132,7 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
         .getConfig()
         .getCommonConfig()
         .setAutoCreateSchemaEnabled(true)
+        .setPipeAirGapReceiverEnabled(true)
         .setDatanodeMemoryProportion("3:3:1:1:1:0")
         .setPipeMemoryManagementEnabled(false)
         .setIsPipeEnableMemoryCheck(false)
@@ -143,6 +151,84 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
     FileUtils.deleteDirectory(tmpDir);
+  }
+
+  @Test
+  public void testUnauthenticatedNestedCompressedAirGapTransferIsRejected() throws Exception {
+    TPipeTransferReq nestedRequest =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    for (int i = 0; i < 32; i++) {
+      nestedRequest =
+          PipeTransferCompressedReq.toTPipeTransferReq(nestedRequest, Collections.emptyList());
+    }
+
+    final DataNodeWrapper dataNode = EnvFactory.getEnv().getDataNodeWrapper(0);
+    final byte[] requestBytes = serializePipeTransferRequest(nestedRequest);
+    final CRC32 crc32 = new CRC32();
+    crc32.update(requestBytes);
+    final int payloadLength = Long.BYTES + requestBytes.length;
+    final ByteBuffer airGapFrame =
+        ByteBuffer.allocate(2 * Integer.BYTES + payloadLength)
+            .putInt(payloadLength)
+            .putInt(payloadLength)
+            .putLong(crc32.getValue())
+            .put(requestBytes);
+
+    try (final Socket socket = new Socket(dataNode.getIp(), dataNode.getPipeAirGapReceiverPort())) {
+      socket.setSoTimeout(5_000);
+      socket.getOutputStream().write(airGapFrame.array());
+      Assert.assertEquals(
+          Byte.toUnsignedInt(AirGapOneByteResponse.FAIL[0]), socket.getInputStream().read());
+    }
+  }
+
+  private static byte[] serializePipeTransferRequest(final TPipeTransferReq request) {
+    final ByteBuffer body = request.bufferForBody();
+    return ByteBuffer.allocate(Byte.BYTES + Short.BYTES + body.remaining())
+        .put(request.getVersion())
+        .putShort(request.getType())
+        .put(body.duplicate())
+        .array();
+  }
+
+  @Test
+  public void testAuthenticatedCompressedPipeTransferStillWorks() throws Exception {
+    final DataNodeWrapper dataNode = EnvFactory.getEnv().getDataNodeWrapper(0);
+    try (final IoTDBSyncClient client =
+        new IoTDBSyncClient(
+            new ThriftClientProperty.Builder().build(),
+            dataNode.getIp(),
+            dataNode.getPort(),
+            false,
+            null,
+            null)) {
+      final TSOpenSessionResp openSessionResp =
+          client.openSession(
+              buildOpenSessionReq(SessionConfig.DEFAULT_USER, SessionConfig.DEFAULT_PASSWORD));
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), openSessionResp.getStatus().getCode());
+      try {
+        final TPipeTransferResp handshakeResponse =
+            client.pipeTransfer(
+                buildHandshakeReq(
+                    SessionConfig.DEFAULT_USER, SessionConfig.DEFAULT_PASSWORD, false));
+        Assert.assertEquals(
+            TSStatusCode.SUCCESS_STATUS.getStatusCode(), handshakeResponse.getStatus().getCode());
+
+        final TPipeTransferReq cleanupRequest =
+            PipeTransferPipeReceiverRuntimeInfoCleanupReq.toTPipeTransferReq(
+                "compressed-auth-" + UUID.randomUUID(), 1L);
+        final TPipeTransferResp response =
+            client.pipeTransfer(
+                PipeTransferCompressedReq.toTPipeTransferReq(
+                    cleanupRequest, Collections.emptyList()));
+        Assert.assertEquals(
+            TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+      } finally {
+        client.closeSession(new TSCloseSessionReq(openSessionResp.getSessionId()));
+      }
+    }
   }
 
   @Test

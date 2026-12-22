@@ -204,6 +204,9 @@ public final class PipeMessages {
       "PipeReceiverReqDecompressedMaxLengthInBytes: {}";
   public static final String CONFIG_PIPE_AIR_GAP_RECEIVER_MAX_PAYLOAD_SIZE_IN_BYTES =
       "PipeAirGapReceiverMaxPayloadSizeInBytes: {}";
+  public static final String
+      CONFIG_PIPE_AIR_GAP_RECEIVER_PRE_AUTH_COMPRESSED_MAX_DECOMPRESSED_LENGTH_IN_BYTES =
+          "PipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes: {}";
   public static final String CONFIG_PIPE_RECEIVER_LOAD_CONVERSION_ENABLED =
       "PipeReceiverLoadConversionEnabled: {}";
   public static final String CONFIG_PIPE_PERIODICAL_LOG_MIN_INTERVAL_SECONDS =

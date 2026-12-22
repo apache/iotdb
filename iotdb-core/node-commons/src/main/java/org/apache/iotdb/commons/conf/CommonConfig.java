@@ -352,6 +352,7 @@ public class CommonConfig {
   private double pipeReceiverActualToEstimatedMemoryRatio = 3;
 
   private int pipeReceiverReqDecompressedMaxLengthInBytes = 1073741824; // 1GB
+  private int pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes = 64 * 1024;
   // Align with default thrift frame size calculation.
   private int pipeAirGapReceiverMaxPayloadSizeInBytes =
       Math.min(
@@ -2005,6 +2006,20 @@ public class CommonConfig {
         pipeAirGapReceiverMaxPayloadSizeInBytes);
   }
 
+  public void setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+      int pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes) {
+    final int normalizedValue =
+        Math.max(0, pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes);
+    if (this.pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes == normalizedValue) {
+      return;
+    }
+    this.pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes = normalizedValue;
+    logger.info(
+        ConfigMessages
+            .LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_IS_SET_TO_ARG_3B1763E7,
+        normalizedValue);
+  }
+
   public boolean isPipeReceiverLoadConversionEnabled() {
     return pipeReceiverLoadConversionEnabled;
   }
@@ -2070,6 +2085,10 @@ public class CommonConfig {
 
   public int getPipeAirGapReceiverMaxPayloadSizeInBytes() {
     return pipeAirGapReceiverMaxPayloadSizeInBytes;
+  }
+
+  public int getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes() {
+    return pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes;
   }
 
   public int getPipeAirGapReceiverUdpSocketBufferSizeInBytes() {

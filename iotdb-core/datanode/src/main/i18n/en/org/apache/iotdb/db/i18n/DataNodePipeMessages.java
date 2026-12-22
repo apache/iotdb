@@ -3170,6 +3170,12 @@ public final class DataNodePipeMessages {
       "Deletion persist-{}: timed out waiting for {} deletions to flush before shutdown.";
   public static final String MESSAGE_PIPE_TRANSFER_CRC_MISMATCH_CRC_MISMATCH_EXPECTED_ARG_BUT_RECEIVED_ARG_AD3D3CBD =
       "[PIPE_TRANSFER_CRC_MISMATCH] CRC mismatch: expected %d but received %d";
+  public static final String
+      MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889 =
+          "Nested compressed pipe transfer requests are not supported.";
+  public static final String
+      MESSAGE_UNAUTHENTICATED_COMPRESSED_PIPE_TRANSFER_REQUEST_EXCEEDS_THE_CONFIGURED_LIMIT_OF_ARG_BYTES_B79A943F =
+          "Unauthenticated compressed pipe transfer request exceeds the configured limit of %d bytes.";
   public static final String LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB =
       "Receiver reported structural corruption in TsFile {}; sender SHA-256: {}; receiver status: {}";
   public static final String LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD =
