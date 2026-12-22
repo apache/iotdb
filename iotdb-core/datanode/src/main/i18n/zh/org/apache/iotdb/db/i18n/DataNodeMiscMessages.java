@@ -36,6 +36,10 @@ public final class DataNodeMiscMessages {
   public static final String MESSAGE_MISSING_LOAD_TSFILE_SLICE_METADATA_ARG_DE4333DA =
       "缺少 Load TsFile 分片元数据：%s";
 
+  public static final String
+      EXCEPTION_NEGATIVE_ACCOUNTED_RAM_IN_BYTES_ARRAY_ARG_STRUCTURE_ARG_6F6C5A6B =
+          "已记账的内存不能为负数（数组 %d 字节，结构 %d 字节）";
+
     public static final String INVALID_PIPE_NAME =
       "无效的 pipeName";
   public static final String READ_OBJECT_CONTENT_FROM_REMOTE_FILE =

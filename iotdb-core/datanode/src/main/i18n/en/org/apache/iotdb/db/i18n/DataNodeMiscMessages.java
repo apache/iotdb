@@ -36,6 +36,10 @@ public final class DataNodeMiscMessages {
   public static final String MESSAGE_MISSING_LOAD_TSFILE_SLICE_METADATA_ARG_DE4333DA =
       "Missing Load TsFile slice metadata: %s";
 
+  public static final String
+      EXCEPTION_NEGATIVE_ACCOUNTED_RAM_IN_BYTES_ARRAY_ARG_STRUCTURE_ARG_6F6C5A6B =
+          "Negative accounted RAM in bytes (array=%d, structure=%d)";
+
     public static final String INVALID_PIPE_NAME =
       "Invalid pipeName";
   public static final String READ_OBJECT_CONTENT_FROM_REMOTE_FILE =
