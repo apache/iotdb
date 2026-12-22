@@ -306,25 +306,42 @@ public class SchemaEngine {
     return new ArrayList<>(schemaRegionMap.keySet());
   }
 
-  public synchronized void createSchemaRegion(PartialPath database, SchemaRegionId schemaRegionId)
+  public void createSchemaRegion(PartialPath database, SchemaRegionId schemaRegionId)
       throws MetadataException {
+    createSchemaRegionAndReportNew(database, schemaRegionId);
+  }
+
+  public void createSchemaRegion(String database, SchemaRegionId schemaRegionId)
+      throws MetadataException {
+    createSchemaRegionAndReportNew(new PartialPath(database), schemaRegionId);
+  }
+
+  public synchronized boolean createSchemaRegionAndReportNew(
+      PartialPath database, SchemaRegionId schemaRegionId) throws MetadataException {
     if (this.schemaRegionMap == null) {
       throw new MetadataException("Peer is shutting down now.");
     }
     final ISchemaRegion schemaRegion = this.schemaRegionMap.get(schemaRegionId);
     if (schemaRegion != null) {
       if (schemaRegion.getDatabaseFullPath().equals(database.getFullPath())) {
-        return;
+        return false;
       } else {
         throw new MetadataException(
             String.format(
-                "SchemaRegion [%s] is duplicated between [%s] and [%s], "
-                    + "and the former one has been recovered.",
-                schemaRegionId, schemaRegion.getDatabaseFullPath(), database.getFullPath()));
+                DataNodeSchemaMessages.SCHEMA_REGION_DUPLICATED,
+                schemaRegionId,
+                schemaRegion.getDatabaseFullPath(),
+                database.getFullPath()));
       }
     }
     this.schemaRegionMap.put(
         schemaRegionId, createSchemaRegionWithoutExistenceCheck(database, schemaRegionId));
+    return true;
+  }
+
+  public synchronized boolean createSchemaRegionAndReportNew(
+      String database, SchemaRegionId schemaRegionId) throws MetadataException {
+    return createSchemaRegionAndReportNew(new PartialPath(database), schemaRegionId);
   }
 
   private Callable<ISchemaRegion> recoverSchemaRegionTask(
@@ -357,8 +374,26 @@ public class SchemaEngine {
     ISchemaRegionParams schemaRegionParams =
         new SchemaRegionParams(database, schemaRegionId, schemaEngineStatistics);
     ISchemaRegion schemaRegion = schemaRegionLoader.createSchemaRegion(schemaRegionParams);
-    schemaMetricManager.addSchemaRegionMetric(
-        schemaRegionId.getId(), schemaRegion.getSchemaRegionMetric());
+    try {
+      schemaMetricManager.addSchemaRegionMetric(
+          schemaRegionId.getId(), schemaRegion.getSchemaRegionMetric());
+    } catch (RuntimeException | Error e) {
+      try {
+        schemaMetricManager.removeSchemaRegionMetric(schemaRegionId.getId());
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      try {
+        schemaRegion.clearAndReleaseResources();
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      throw e;
+    }
     return schemaRegion;
   }
 

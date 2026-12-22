@@ -20,6 +20,7 @@ package org.apache.iotdb.db.storageengine;
 
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
+import org.apache.iotdb.db.service.metrics.WritingMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 
 import com.google.common.collect.Lists;
@@ -28,16 +29,24 @@ import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.Mockito;
 import org.powermock.api.mockito.PowerMockito;
 import org.powermock.core.classloader.annotations.PowerMockIgnore;
 import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
+import org.powermock.reflect.Whitebox;
 
 import java.util.List;
 
-@PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
+@PowerMockIgnore({
+  "com.sun.org.apache.xerces.*",
+  "javax.xml.*",
+  "org.xml.*",
+  "javax.management.*",
+  "java.util.concurrent.locks.*"
+})
 @RunWith(PowerMockRunner.class)
-@PrepareForTest(DataRegion.class)
+@PrepareForTest(StorageEngine.class)
 public class StorageEngineTest {
 
   private StorageEngine storageEngine;
@@ -83,5 +92,43 @@ public class StorageEngineTest {
     Assert.assertEquals(0, TimePartitionUtils.getTimePartitionId(timePartitionInterval / 2));
     Assert.assertEquals(1, TimePartitionUtils.getTimePartitionId(timePartitionInterval * 2 - 1));
     Assert.assertEquals(2, TimePartitionUtils.getTimePartitionId(timePartitionInterval * 2 + 1));
+  }
+
+  @Test
+  public void testFailedDataRegionBuildCleansUpConstructedRegion() throws Exception {
+    final DataRegionId regionId = new DataRegionId(Integer.MAX_VALUE - 100);
+    final String databaseName = "root.failed_region_build";
+    final DataRegion dataRegion = PowerMockito.mock(DataRegion.class);
+    PowerMockito.when(dataRegion.getDatabaseName()).thenReturn(databaseName);
+    PowerMockito.when(dataRegion.getDataRegionIdString())
+        .thenReturn(String.valueOf(regionId.getId()));
+    PowerMockito.whenNew(DataRegion.class).withAnyArguments().thenReturn(dataRegion);
+
+    final WritingMetrics originalWritingMetrics =
+        Whitebox.getInternalState(StorageEngine.class, "WRITING_METRICS");
+    final WritingMetrics failingWritingMetrics = PowerMockito.mock(WritingMetrics.class);
+    Whitebox.setInternalState(StorageEngine.class, "WRITING_METRICS", failingWritingMetrics);
+    final IllegalStateException failure = new IllegalStateException("injected metric failure");
+    try {
+      Mockito.doThrow(failure)
+          .when(failingWritingMetrics)
+          .createFlushingMemTableStatusMetrics(regionId);
+      try {
+        storageEngine.createDataRegionAndReportNew(regionId, databaseName);
+        Assert.fail("Expected metric registration to fail");
+      } catch (IllegalStateException expected) {
+        Assert.assertSame(failure, expected);
+      }
+
+      Assert.assertNull(storageEngine.getDataRegion(regionId));
+      Mockito.verify(dataRegion).markDeleted();
+      Mockito.verify(dataRegion).abortCompaction();
+      Mockito.verify(dataRegion).closeAllResources();
+      Mockito.verify(failingWritingMetrics).removeDataRegionMemoryCostMetrics(regionId);
+      Mockito.verify(failingWritingMetrics).removeFlushingMemTableStatusMetrics(regionId);
+      Mockito.verify(failingWritingMetrics).removeActiveMemtableCounterMetrics(regionId);
+    } finally {
+      Whitebox.setInternalState(StorageEngine.class, "WRITING_METRICS", originalWritingMetrics);
+    }
   }
 }
