@@ -240,6 +240,12 @@ public class PipeConvertedInsertTabletStatementTest {
   }
 
   @Test
+  public void testPipeDateValuesAreWrappedWithTheirTypeWhenTargetIsVariant() throws Exception {
+    assertDateValuesAreWrappedWithTheirTypeWhenTargetIsVariant(
+        new PipeConvertedInsertTabletStatement(createTypedDateStatementWithVariantTarget()));
+  }
+
+  @Test
   public void testLoadValuesAreWrappedWithTheirTypeWhenTargetIsVariant() throws Exception {
     final LoadConvertedInsertTabletStatement converted =
         new LoadConvertedInsertTabletStatement(createTypedStatementWithVariantTarget(), true);
@@ -255,6 +261,12 @@ public class PipeConvertedInsertTabletStatementTest {
     Assert.assertEquals(
         TSDataType.INT32, variantType.getValueAsTsPrimitiveType(values, 1).getDataType());
     Assert.assertEquals(42, variantType.getValueAsTsPrimitiveType(values, 1).getInt());
+  }
+
+  @Test
+  public void testLoadDateValuesAreWrappedWithTheirTypeWhenTargetIsVariant() throws Exception {
+    assertDateValuesAreWrappedWithTheirTypeWhenTargetIsVariant(
+        new LoadConvertedInsertTabletStatement(createTypedDateStatementWithVariantTarget(), true));
   }
 
   private static InsertTabletStatement createVariantStatement() throws Exception {
@@ -289,6 +301,34 @@ public class PipeConvertedInsertTabletStatementTest {
     statement.setColumns(new Object[] {new int[] {7, 42}});
     statement.setRowCount(2);
     return statement;
+  }
+
+  private static InsertTabletStatement createTypedDateStatementWithVariantTarget()
+      throws Exception {
+    final LocalDate date = LocalDate.of(2024, 6, 28);
+    final InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setDevicePath(new PartialPath("root.sg.d1"));
+    statement.setMeasurements(new String[] {"s1"});
+    statement.setDataTypes(new TSDataType[] {TSDataType.DATE});
+    statement.setMeasurementSchemas(
+        new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.VARIANT)});
+    statement.setTimes(new long[] {1L});
+    statement.setColumns(new Object[] {new int[] {DateUtils.parseDateExpressionToInt(date)}});
+    statement.setRowCount(1);
+    return statement;
+  }
+
+  private static void assertDateValuesAreWrappedWithTheirTypeWhenTargetIsVariant(
+      final InsertTabletStatement converted) throws Exception {
+    final int dateValue = DateUtils.parseDateExpressionToInt(LocalDate.of(2024, 6, 28));
+    converted.selfCheckDataTypes(0);
+
+    Assert.assertEquals(TSDataType.VARIANT, converted.getDataTypes()[0]);
+    final VariantArray values = (VariantArray) converted.getColumns()[0];
+    final TsPrimitiveType value =
+        Type.fromTsDataType(TSDataType.VARIANT).getValueAsTsPrimitiveType(values, 0);
+    Assert.assertEquals(TSDataType.DATE, value.getDataType());
+    Assert.assertEquals(dateValue, value.getInt());
   }
 
   private static InsertTabletStatement createVariantDateStatement() throws Exception {

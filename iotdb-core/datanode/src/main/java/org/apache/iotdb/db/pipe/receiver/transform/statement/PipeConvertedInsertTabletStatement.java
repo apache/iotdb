@@ -137,6 +137,9 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
     for (int rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
       if (nullMarks != null && nullMarks.isMarked(rowIndex)) {
         targetValues.clear(rowIndex);
+      } else if (dataTypes[columnIndex] == TSDataType.DATE) {
+        targetValues.setValue(
+            rowIndex, new TsPrimitiveType.TsInt(((int[]) sourceValues)[rowIndex], TSDataType.DATE));
       } else {
         targetValues.setValue(
             rowIndex, sourceType.getValueAsTsPrimitiveType(sourceValues, rowIndex));
