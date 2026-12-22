@@ -24,6 +24,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
 import org.apache.iotdb.db.protocol.rest.handler.AuthorizationHandler;
 import org.apache.iotdb.db.protocol.rest.handler.QueryRowLimitUtils;
+import org.apache.iotdb.db.protocol.rest.handler.RestRequestLogUtils;
 import org.apache.iotdb.db.protocol.rest.v1.GrafanaApiService;
 import org.apache.iotdb.db.protocol.rest.v1.handler.ExceptionHandler;
 import org.apache.iotdb.db.protocol.rest.v1.handler.QueryDataSetHandler;
@@ -94,6 +95,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response variables(SQL sql, SecurityContext securityContext) {
     Long queryId = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateSQL(sql);
 
@@ -140,10 +142,17 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
             queryExecution, statement, defaultQueryRowLimit);
       }
     } catch (Exception e) {
-      return Response.ok().entity(ExceptionHandler.tryCatchException(e)).build();
+      t = e;
+      return Response.ok()
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  sql == null ? null : sql.getSql(),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
+          .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }
@@ -151,6 +160,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response expression(ExpressionRequest expressionRequest, SecurityContext securityContext) {
     Long queryId = null;
+    String sql = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateExpressionRequest(expressionRequest);
 
@@ -159,7 +170,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
       final long startTime =
           (long) (expressionRequest.getStartTime().doubleValue() * timePrecision);
       final long endTime = (long) (expressionRequest.getEndTime().doubleValue() * timePrecision);
-      String sql =
+      sql =
           "select "
               + expression
               + " from "
@@ -215,10 +226,15 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
         }
       }
     } catch (Exception e) {
-      return Response.ok().entity(ExceptionHandler.tryCatchException(e)).build();
+      t = e;
+      return Response.ok()
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql, RestRequestLogUtils.getQueryIdForLog(queryId)))
+          .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }
@@ -236,10 +252,12 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response node(List<String> requestBody, SecurityContext securityContext) {
     Long queryId = null;
+    String sql = null;
+    Throwable t = null;
     try {
       if (requestBody != null && !requestBody.isEmpty()) {
         PartialPath path = new PartialPath(Joiner.on(".").join(requestBody));
-        String sql = "show child paths " + path;
+        sql = "show child paths " + path;
         Statement statement = StatementGenerator.createStatement(sql, ZoneId.systemDefault());
 
         Response response = authorizationHandler.checkAuthority(securityContext, statement);
@@ -277,10 +295,15 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
         return QueryDataSetHandler.fillGrafanaNodesResult(null, defaultQueryRowLimit);
       }
     } catch (Exception e) {
-      return Response.ok().entity(ExceptionHandler.tryCatchException(e)).build();
+      t = e;
+      return Response.ok()
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql, RestRequestLogUtils.getQueryIdForLog(queryId)))
+          .build();
     } finally {
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }

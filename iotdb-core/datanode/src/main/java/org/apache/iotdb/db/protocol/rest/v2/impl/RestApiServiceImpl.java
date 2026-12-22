@@ -24,6 +24,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
 import org.apache.iotdb.db.protocol.rest.handler.AuthorizationHandler;
 import org.apache.iotdb.db.protocol.rest.handler.QueryRowLimitUtils;
+import org.apache.iotdb.db.protocol.rest.handler.RestRequestLogUtils;
 import org.apache.iotdb.db.protocol.rest.model.ExecutionStatus;
 import org.apache.iotdb.db.protocol.rest.utils.InsertTabletSortDataUtils;
 import org.apache.iotdb.db.protocol.rest.v2.NotFoundException;
@@ -104,6 +105,7 @@ public class RestApiServiceImpl extends RestApiService {
     QueryStatement statement = null;
     boolean finish = false;
     long startTime = System.nanoTime();
+    Throwable t = null;
 
     try {
       RequestValidationHandler.validatePrefixPaths(prefixPathList);
@@ -171,7 +173,16 @@ public class RestApiServiceImpl extends RestApiService {
 
     } catch (Exception e) {
       finish = true;
-      return Response.ok().entity(ExceptionHandler.tryCatchException(e)).build();
+      t = e;
+      return Response.ok()
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  prefixPathList == null || prefixPathList.getPrefixPaths() == null
+                      ? null
+                      : restFastLastQueryReq(prefixPathList),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
+          .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
       Optional.ofNullable(statement)
@@ -186,9 +197,13 @@ public class RestApiServiceImpl extends RestApiService {
               statement != null ? statement.getType() : null,
               executionTime > 0 ? executionTime : costTime);
         }
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
+  }
+
+  public static String restFastLastQueryReq(PrefixPathList prefixPath) {
+    return "rest/v2/fastLastQuery " + String.join(".", prefixPath.getPrefixPaths());
   }
 
   @Override
@@ -197,6 +212,7 @@ public class RestApiServiceImpl extends RestApiService {
     Statement statement = null;
     long startTime = System.nanoTime();
     boolean finish = false;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateSQL(sql);
       statement = StatementGenerator.createStatement(sql.getSql(), ZoneId.systemDefault());
@@ -236,7 +252,14 @@ public class RestApiServiceImpl extends RestApiService {
       return responseGenerateHelper(result);
     } catch (Exception e) {
       finish = true;
-      return Response.ok().entity(ExceptionHandler.tryCatchException(e)).build();
+      t = e;
+      return Response.ok()
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  sql == null ? null : sql.getSql(),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
+          .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
       if (statement != null)
@@ -248,7 +271,7 @@ public class RestApiServiceImpl extends RestApiService {
           CommonUtils.addQueryLatency(
               statement.getType(), executionTime > 0 ? executionTime : costTime);
         }
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }
@@ -259,6 +282,7 @@ public class RestApiServiceImpl extends RestApiService {
     Statement statement = null;
     long startTime = System.nanoTime();
     boolean finish = false;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateSQL(sql);
       statement = StatementGenerator.createStatement(sql.getSql(), ZoneId.systemDefault());
@@ -317,7 +341,14 @@ public class RestApiServiceImpl extends RestApiService {
       }
     } catch (Exception e) {
       finish = true;
-      return Response.ok().entity(ExceptionHandler.tryCatchException(e)).build();
+      t = e;
+      return Response.ok()
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  sql == null ? null : sql.getSql(),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
+          .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
       Optional.ofNullable(statement)
@@ -331,7 +362,7 @@ public class RestApiServiceImpl extends RestApiService {
           CommonUtils.addQueryLatency(
               statement.getType(), executionTime > 0 ? executionTime : costTime);
         }
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }
@@ -343,6 +374,7 @@ public class RestApiServiceImpl extends RestApiService {
     Long queryId = null;
     long startTime = System.nanoTime();
     InsertRowsStatement insertRowsStatement = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateInsertRecordsRequest(insertRecordsRequest);
 
@@ -357,7 +389,7 @@ public class RestApiServiceImpl extends RestApiService {
       ExecutionResult result =
           COORDINATOR.executeForTreeModel(
               insertRowsStatement,
-              SESSION_MANAGER.requestQueryId(),
+              queryId,
               SESSION_MANAGER.getSessionInfo(SESSION_MANAGER.getCurrSession()),
               "",
               partitionFetcher,
@@ -367,8 +399,16 @@ public class RestApiServiceImpl extends RestApiService {
       return responseGenerateHelper(result);
 
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  insertRecordsRequest == null
+                      ? null
+                      : RestRequestLogUtils.describeInsertRecords(
+                          insertRecordsRequest.getDevices(), insertRecordsRequest.getTimestamps()),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
@@ -378,7 +418,7 @@ public class RestApiServiceImpl extends RestApiService {
                   CommonUtils.addStatementExecutionLatency(
                       OperationType.INSERT_RECORDS, s.getType().name(), costTime));
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }
@@ -389,6 +429,7 @@ public class RestApiServiceImpl extends RestApiService {
     Long queryId = null;
     long startTime = System.nanoTime();
     InsertTabletStatement insertTabletStatement = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateInsertTabletRequest(insertTabletRequest);
 
@@ -414,7 +455,7 @@ public class RestApiServiceImpl extends RestApiService {
       ExecutionResult result =
           COORDINATOR.executeForTreeModel(
               insertTabletStatement,
-              SESSION_MANAGER.requestQueryId(),
+              queryId,
               SESSION_MANAGER.getSessionInfo(SESSION_MANAGER.getCurrSession()),
               "",
               partitionFetcher,
@@ -423,8 +464,18 @@ public class RestApiServiceImpl extends RestApiService {
               false);
       return responseGenerateHelper(result);
     } catch (Exception e) {
+      t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  insertTabletRequest == null
+                      ? null
+                      : RestRequestLogUtils.describeInsertTablet(
+                          insertTabletRequest.getDevice(),
+                          insertTabletRequest.getMeasurements(),
+                          insertTabletRequest.getTimestamps()),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
@@ -434,7 +485,7 @@ public class RestApiServiceImpl extends RestApiService {
                   CommonUtils.addStatementExecutionLatency(
                       OperationType.INSERT_TABLET, s.getType().name(), costTime));
       if (queryId != null) {
-        COORDINATOR.cleanupQueryExecution(queryId);
+        COORDINATOR.cleanupQueryExecution(queryId, t);
       }
     }
   }

@@ -29,6 +29,7 @@ import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.consensus.DataRegionConsensusImpl;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeRemainingEventAndTimeOperator;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
@@ -50,6 +51,8 @@ import java.util.Map;
 public class DataNodeShutdownHook extends Thread {
 
   private static final Logger logger = LoggerFactory.getLogger(DataNodeShutdownHook.class);
+
+  private static final long SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS = 5_000;
 
   private final TDataNodeLocation nodeLocation;
   private Thread watcherThread;
@@ -151,13 +154,15 @@ public class DataNodeShutdownHook extends Thread {
       }
     }
     // Persist progress index before shutdown to accurate recovery after restart
-    final long shutdownProgressPersistTimeoutInMs =
-        PipeDataNodeAgent.task().getShutdownProgressPersistTimeoutInMs();
     logger.info(
-        "Persisting pipe progress indexes before shutdown with timeout {} ms.",
-        shutdownProgressPersistTimeoutInMs);
-    if (!PipeDataNodeAgent.task().persistAllProgressIndex(shutdownProgressPersistTimeoutInMs)) {
-      logger.warn("Pipe progress indexes were not confirmed during shutdown.");
+        DataNodePipeMessages
+            .LOG_PERSISTING_PIPE_PROGRESS_INDEXES_BEFORE_SHUTDOWN_WITH_TIMEOUT_ARG_MS_57E22B71,
+        SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS);
+    if (!PipeDataNodeAgent.task()
+        .persistAllProgressIndex(SHUTDOWN_PROGRESS_PERSIST_WAIT_TIMEOUT_IN_MS)) {
+      logger.warn(
+          DataNodePipeMessages
+              .LOG_PIPE_PROGRESS_INDEXES_WERE_NOT_CONFIRMED_DURING_SHUTDOWN_8BDF83A8);
     }
 
     // Actually stop all services started by the DataNode.

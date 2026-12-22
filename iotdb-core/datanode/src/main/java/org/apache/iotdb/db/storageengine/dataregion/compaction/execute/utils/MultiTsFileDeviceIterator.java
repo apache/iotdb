@@ -440,20 +440,32 @@ public class MultiTsFileDeviceIterator implements AutoCloseable {
         modificationCache.computeIfAbsent(
             tsFileResource, CompactionUtils::buildModEntryPatternTreeMap);
 
-    // construct the input params List<List<Modification>> for QueryUtils.modifyAlignedChunkMetaData
-    AlignedChunkMetadata alignedChunkMetadata = alignedChunkMetadataList.get(0);
-    List<IChunkMetadata> valueChunkMetadataList = alignedChunkMetadata.getValueChunkMetadataList();
-    List<List<Modification>> modificationForCurDevice = new ArrayList<>();
-    for (IChunkMetadata valueChunkMetadata : valueChunkMetadataList) {
-      if (valueChunkMetadata == null) {
-        modificationForCurDevice.add(Collections.emptyList());
-        continue;
+    // match value column modifications
+    int valueColumnCount = alignedChunkMetadataList.get(0).getValueChunkMetadataList().size();
+    List<List<Modification>> modificationForCurDevice =
+        new ArrayList<>(Collections.nCopies(valueColumnCount, null));
+    for (AlignedChunkMetadata alignedChunkMetadata : alignedChunkMetadataList) {
+      List<IChunkMetadata> valueChunkMetadataList =
+          alignedChunkMetadata.getValueChunkMetadataList();
+      for (int i = 0; i < valueChunkMetadataList.size(); i++) {
+        if (modificationForCurDevice.get(i) != null) {
+          continue;
+        }
+        IChunkMetadata valueChunkMetadata = valueChunkMetadataList.get(i);
+        if (valueChunkMetadata == null) {
+          continue;
+        }
+        List<Modification> modificationList =
+            CompactionUtils.getMatchedModifications(
+                modifications, device, valueChunkMetadata.getMeasurementUid(), ttlDeletion);
+        modificationForCurDevice.set(
+            i, modificationList.isEmpty() ? Collections.emptyList() : modificationList);
       }
-      List<Modification> modificationList =
-          CompactionUtils.getMatchedModifications(
-              modifications, device, valueChunkMetadata.getMeasurementUid(), ttlDeletion);
-      modificationForCurDevice.add(
-          modificationList.isEmpty() ? Collections.emptyList() : modificationList);
+    }
+    for (int i = 0; i < modificationForCurDevice.size(); i++) {
+      if (modificationForCurDevice.get(i) == null) {
+        modificationForCurDevice.set(i, Collections.emptyList());
+      }
     }
 
     ModificationUtils.modifyAlignedChunkMetaData(

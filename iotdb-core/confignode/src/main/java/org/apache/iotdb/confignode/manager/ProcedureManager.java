@@ -48,6 +48,7 @@ import org.apache.iotdb.confignode.consensus.request.write.database.SetTTLPlan;
 import org.apache.iotdb.confignode.consensus.request.write.datanode.RemoveDataNodePlan;
 import org.apache.iotdb.confignode.consensus.request.write.procedure.UpdateProcedurePlan;
 import org.apache.iotdb.confignode.consensus.request.write.region.CreateRegionGroupsPlan;
+import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.manager.partition.PartitionManager;
 import org.apache.iotdb.confignode.persistence.ProcedureInfo;
 import org.apache.iotdb.confignode.procedure.PartitionTableAutoCleaner;
@@ -152,6 +153,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -1481,11 +1483,7 @@ public class ProcedureManager {
   public boolean pipeHandleMetaChange(
       boolean needWriteConsensusOnConfigNodes, boolean needPushPipeMetaToDataNodes) {
     try {
-      final long procedureId =
-          executor.submitProcedure(
-              new PipeHandleMetaChangeProcedure(
-                  needWriteConsensusOnConfigNodes, needPushPipeMetaToDataNodes));
-      LOGGER.info("PipeHandleMetaChangeProcedure was submitted, procedureId: {}.", procedureId);
+      submitPipeHandleMetaChange(needWriteConsensusOnConfigNodes, needPushPipeMetaToDataNodes);
       return true;
     } catch (Exception e) {
       LOGGER.warn("PipeHandleMetaChangeProcedure was failed to submit.", e);
@@ -1493,13 +1491,23 @@ public class ProcedureManager {
     }
   }
 
+  public PipeHandleMetaChangeProcedure submitPipeHandleMetaChange(
+      final boolean needWriteConsensusOnConfigNodes, final boolean needPushPipeMetaToDataNodes) {
+    final PipeHandleMetaChangeProcedure procedure =
+        new PipeHandleMetaChangeProcedure(
+            needWriteConsensusOnConfigNodes, needPushPipeMetaToDataNodes);
+    final long procedureId = executor.submitProcedure(procedure);
+    LOGGER.info(
+        ConfigNodeMessages.LOG_PIPEHANDLEMETACHANGEPROCEDURE_WAS_SUBMITTED_PROCEDUREID_ARG_686E011B,
+        procedureId);
+    return procedure;
+  }
+
   public TSStatus pipeHandleMetaChangeWithBlock(
       boolean needWriteConsensusOnConfigNodes, boolean needPushPipeMetaToDataNodes) {
     try {
-      PipeHandleMetaChangeProcedure procedure =
-          new PipeHandleMetaChangeProcedure(
-              needWriteConsensusOnConfigNodes, needPushPipeMetaToDataNodes);
-      executor.submitProcedure(procedure);
+      final PipeHandleMetaChangeProcedure procedure =
+          submitPipeHandleMetaChange(needWriteConsensusOnConfigNodes, needPushPipeMetaToDataNodes);
       TSStatus status = waitingProcedureFinished(procedure);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
@@ -1510,6 +1518,22 @@ public class ProcedureManager {
     } catch (Exception e) {
       return new TSStatus(TSStatusCode.PIPE_ERROR.getStatusCode()).setMessage(e.getMessage());
     }
+  }
+
+  public TSStatus waitForPipeHandleMetaChange(
+      final PipeHandleMetaChangeProcedure procedure, final long deadlineNanos)
+      throws InterruptedException {
+    long remainingNanos = deadlineNanos - System.nanoTime();
+    while (remainingNanos > 0
+        && executor.isRunning()
+        && !executor.isFinished(procedure.getProcId())) {
+      TimeUnit.NANOSECONDS.sleep(
+          Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(PROCEDURE_WAIT_RETRY_TIMEOUT)));
+      remainingNanos = deadlineNanos - System.nanoTime();
+    }
+    return deadlineNanos - System.nanoTime() <= 0
+        ? RpcUtils.getStatus(TSStatusCode.INTERNAL_REQUEST_TIME_OUT, PROCEDURE_TIMEOUT_MESSAGE)
+        : getProcedureStatus(procedure);
   }
 
   public TSStatus pipeMetaSync() {
@@ -1701,13 +1725,17 @@ public class ProcedureManager {
       LOGGER.error("Unexpected null procedure parameters for waitingProcedureFinished");
       return RpcUtils.getStatus(TSStatusCode.INTERNAL_SERVER_ERROR);
     }
-    TSStatus status;
     final long startTimeForCurrentProcedure = System.currentTimeMillis();
     while (executor.isRunning()
         && !executor.isFinished(procedure.getProcId())
         && System.currentTimeMillis() - startTimeForCurrentProcedure < PROCEDURE_WAIT_TIME_OUT) {
       sleepWithoutInterrupt(PROCEDURE_WAIT_RETRY_TIMEOUT);
     }
+    return getProcedureStatus(procedure);
+  }
+
+  private TSStatus getProcedureStatus(final Procedure<?> procedure) {
+    TSStatus status;
     // Conflict checks can fail before a procedure is assigned a persistent id. In that case the
     // procedure remains at NO_PROC_ID but already carries the user-facing failure.
     if (!procedure.isFinished()
@@ -1737,7 +1765,8 @@ public class ProcedureManager {
           }
         } else {
           status =
-              StatusUtils.EXECUTE_STATEMENT_ERROR.setMessage(procedure.getException().getMessage());
+              RpcUtils.getStatus(
+                  TSStatusCode.EXECUTE_STATEMENT_ERROR, procedure.getException().getMessage());
         }
       }
     }

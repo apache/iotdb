@@ -293,6 +293,43 @@ public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends Abstra
   }
 
   @Test
+  public void testDeleteColumnWithNullFirstChunk() throws Exception {
+    TsFileResource seqResource = createEmptyFileAndResource(true);
+    try (CompactionTestFileWriter writer = new CompactionTestFileWriter(seqResource)) {
+      writer.startChunkGroup("d0");
+      writer.generateSimpleAlignedSeriesToCurrentDeviceWithNullValue(
+          Arrays.asList("s1", "s2"),
+          new TimeRange[] {new TimeRange(1000, 2000)},
+          TSEncoding.PLAIN,
+          CompressionType.LZ4,
+          Arrays.asList(false, true));
+      writer.generateSimpleAlignedSeriesToCurrentDeviceWithNullValue(
+          Arrays.asList("s1", "s2"),
+          new TimeRange[] {new TimeRange(3000, 4000)},
+          TSEncoding.PLAIN,
+          CompressionType.LZ4,
+          Arrays.asList(false, false));
+      writer.endChunkGroup();
+      writer.endFile();
+    }
+    seqResource
+        .getModFile()
+        .write(new Deletion(new PartialPath("root.testsg.d0", "s2"), Long.MAX_VALUE, 3500, 3500));
+    seqResource.getModFile().close();
+    seqResources.add(seqResource);
+
+    CompactionTaskSummary summary = new CompactionTaskSummary();
+    TsFileResource targetResource = performCompaction(summary);
+
+    TsFileResourceUtils.validateTsFileDataCorrectness(targetResource);
+    Assert.assertTrue(
+        CompactionCheckerUtils.compareSourceDataAndTargetData(
+            CompactionCheckerUtils.getAllDataByQuery(seqResources, unseqResources),
+            CompactionCheckerUtils.getAllDataByQuery(
+                Collections.singletonList(targetResource), Collections.emptyList())));
+  }
+
+  @Test
   public void testSimpleCompactionWithPartialDeletedColumnByFlushChunk() throws Exception {
     TsFileResource seqResource1 =
         generateSingleAlignedSeriesFile(

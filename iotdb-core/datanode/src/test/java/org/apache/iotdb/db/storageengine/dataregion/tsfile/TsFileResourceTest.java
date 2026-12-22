@@ -132,6 +132,25 @@ public class TsFileResourceTest {
   }
 
   @Test
+  public void testSerializeDegradedTimeIndexWithoutResourceFile() throws IOException {
+    tsFileResource.serialize();
+    tsFileResource.degradeTimeIndex();
+    File resourceFile = new File(file.getPath() + TsFileResource.RESOURCE_SUFFIX);
+    File tempResourceFile =
+        new File(file.getPath() + TsFileResource.RESOURCE_SUFFIX + TsFileResource.TEMP_SUFFIX);
+    Assert.assertTrue(resourceFile.delete());
+
+    try {
+      tsFileResource.serialize();
+      Assert.fail("Expected IOException when serializing FileTimeIndex without resource file");
+    } catch (IOException ignored) {
+      // Expected: FileTimeIndex cannot be serialized without the existing resource file.
+    }
+    Assert.assertFalse(resourceFile.exists());
+    Assert.assertFalse(tempResourceFile.exists());
+  }
+
+  @Test
   public void testDegradeAndFileTimeIndex() throws IOException {
     tsFileResource.serialize();
     Assert.assertEquals(ITimeIndex.DEVICE_TIME_INDEX_TYPE, tsFileResource.getTimeIndexType());

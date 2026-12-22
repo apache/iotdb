@@ -233,19 +233,25 @@ public class TsFileResource implements Cloneable {
   }
 
   public synchronized void serialize() throws IOException {
-    FileOutputStream fileOutputStream = new FileOutputStream(file + RESOURCE_SUFFIX + TEMP_SUFFIX);
-    BufferedOutputStream outputStream = new BufferedOutputStream(fileOutputStream);
+    File tempFile = fsFactory.getFile(file + RESOURCE_SUFFIX + TEMP_SUFFIX);
     try {
-      serializeTo(outputStream);
-    } finally {
-      outputStream.flush();
-      fileOutputStream.getFD().sync();
-      outputStream.close();
+      try (FileOutputStream fileOutputStream = new FileOutputStream(tempFile);
+          BufferedOutputStream outputStream = new BufferedOutputStream(fileOutputStream)) {
+        serializeTo(outputStream);
+        outputStream.flush();
+        fileOutputStream.getFD().sync();
+      }
+      File dest = fsFactory.getFile(file + RESOURCE_SUFFIX);
+      fsFactory.deleteIfExists(dest);
+      fsFactory.moveFile(tempFile, dest);
+    } catch (IOException | RuntimeException | Error e) {
+      try {
+        fsFactory.deleteIfExists(tempFile);
+      } catch (IOException cleanupException) {
+        e.addSuppressed(cleanupException);
+      }
+      throw e;
     }
-    File src = fsFactory.getFile(file + RESOURCE_SUFFIX + TEMP_SUFFIX);
-    File dest = fsFactory.getFile(file + RESOURCE_SUFFIX);
-    fsFactory.deleteIfExists(dest);
-    fsFactory.moveFile(src, dest);
   }
 
   private void serializeTo(BufferedOutputStream outputStream) throws IOException {
@@ -279,7 +285,7 @@ public class TsFileResource implements Cloneable {
   }
 
   private ITimeIndex getTimeIndexForSerialization() throws IOException {
-    if (!(timeIndex instanceof FileTimeIndex) || !resourceFileExists()) {
+    if (!(timeIndex instanceof FileTimeIndex)) {
       return timeIndex;
     }
 
@@ -531,6 +537,9 @@ public class TsFileResource implements Cloneable {
   }
 
   private ITimeIndex deserializeTimeIndexFromResourceFile() throws IOException {
+    if (!resourceFileExists()) {
+      throw new FileNotFoundException(file + RESOURCE_SUFFIX);
+    }
     try (InputStream inputStream =
         FSFactoryProducer.getFSFactory().getBufferedInputStream(file.getPath() + RESOURCE_SUFFIX)) {
       ReadWriteIOUtils.readByte(inputStream);

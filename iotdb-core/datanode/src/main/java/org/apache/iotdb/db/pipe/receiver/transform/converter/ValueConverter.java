@@ -624,7 +624,7 @@ public class ValueConverter {
   }
 
   public static Binary convertDateToText(final int value) {
-    return parseText(Integer.toString(value));
+    return parseText(convertDateToTextLikeString(value));
   }
 
   public static long convertDateToTimestamp(final int value) {
@@ -639,11 +639,19 @@ public class ValueConverter {
   }
 
   public static Binary convertDateToBlob(final int value) {
-    return parseBlob(Integer.toString(value));
+    return parseBlob(convertDateToTextLikeString(value));
   }
 
   public static Binary convertDateToString(final int value) {
-    return parseString(Integer.toString(value));
+    return parseString(convertDateToTextLikeString(value));
+  }
+
+  private static String convertDateToTextLikeString(final int value) {
+    try {
+      return DateUtils.parseIntToLocalDate(value).toString();
+    } catch (Exception e) {
+      return Integer.toString(value);
+    }
   }
 
   ///////////// BLOB //////////////

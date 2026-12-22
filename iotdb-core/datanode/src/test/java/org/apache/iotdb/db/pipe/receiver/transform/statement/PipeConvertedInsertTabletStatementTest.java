@@ -27,6 +27,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement
 import org.apache.iotdb.db.storageengine.load.converter.LoadConvertedInsertTabletStatement;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.After;
@@ -99,6 +101,33 @@ public class PipeConvertedInsertTabletStatementTest {
     Assert.assertArrayEquals(new double[] {1.0, 2.0}, (double[]) tablet.values[0], 0.0);
     Assert.assertNull(converted.getMeasurements()[1]);
     Assert.assertNull(converted.getDataTypes()[1]);
+  }
+
+  @Test
+  public void testDateTypeConversionKeepsNullRows() throws Exception {
+    final InsertTabletStatement source = new InsertTabletStatement();
+    source.setDevicePath(new PartialPath("root.sg.d1"));
+    source.setMeasurements(new String[] {"s1"});
+    source.setDataTypes(new TSDataType[] {TSDataType.DATE});
+    source.setMeasurementSchemas(
+        new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.TEXT)});
+    source.setTimes(new long[] {1L, 2L});
+    source.setColumns(
+        new Object[] {new int[] {0, DateUtils.parseDateExpressionToInt("2024-08-11")}});
+    final BitMap bitMap = new BitMap(2);
+    bitMap.mark(0);
+    source.setBitMaps(new BitMap[] {bitMap});
+    source.setRowCount(2);
+
+    final PipeConvertedInsertTabletStatement converted =
+        new PipeConvertedInsertTabletStatement(source);
+    validateMeasurementSchema(converted, 0);
+
+    converted.convertToTablet();
+    Assert.assertTrue(converted.getBitMaps()[0].isMarked(0));
+    final Object[] convertedValues = (Object[]) converted.getColumns()[0];
+    Assert.assertEquals("0", convertedValues[0].toString());
+    Assert.assertEquals("2024-08-11", convertedValues[1].toString());
   }
 
   @Test
