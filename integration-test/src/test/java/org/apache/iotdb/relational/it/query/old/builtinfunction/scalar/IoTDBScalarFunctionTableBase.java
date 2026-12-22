@@ -1842,6 +1842,58 @@ public abstract class IoTDBScalarFunctionTableBase extends IoTDBCastFunctionTabl
   }
 
   @Test
+  public void regexpLikeNestedQuantifierBoundedTest() {
+    final String table = "regexpLikeBoundedTable";
+    final String longMismatch = "a".repeat(3000) + "b";
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute(
+          "CREATE TABLE " + table + "(device_id STRING TAG, s1 TEXT FIELD, s2 STRING FIELD)");
+      statement.execute(
+          "INSERT INTO "
+              + table
+              + "(time, device_id, s1, s2) VALUES (1, 'd1', '"
+              + longMismatch
+              + "', '(a+)+s')");
+    } catch (SQLException e) {
+      fail(e.getMessage());
+    }
+
+    try {
+      tableResultSetEqualTest(
+          "SELECT regexp_like(s1, 'a+b') FROM " + table,
+          new String[] {"_col0"},
+          new String[] {"true,"},
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT regexp_like(s1, '(a+)+s') FROM " + table,
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT regexp_like(s1, s2) FROM " + table,
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT regexp_like('" + longMismatch + "', '(a+)+s') FROM " + table,
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT s1 FROM " + table + " WHERE regexp_like(s1, '(a+)+s')",
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+    } finally {
+      try (Connection connection = EnvFactory.getEnv().getTableConnection();
+          Statement statement = connection.createStatement()) {
+        statement.execute("USE " + DATABASE_NAME);
+        statement.execute("DROP TABLE IF EXISTS " + table);
+      } catch (SQLException ignored) {
+        // best-effort cleanup
+      }
+    }
+  }
+
+  @Test
   public void signTestNormal() {
     // case 1: support INT32, INT64, FLOAT, DOUBLE, TIMESTAMP
     String[] expectedHeader =
