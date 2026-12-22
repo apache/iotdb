@@ -891,6 +891,85 @@ public class IoTDBMQTTServiceJsonIT {
     }
   }
 
+  /**
+   * Take over an online client with the same client ID and username. The broker closes the old
+   * connection; its disconnect/loss callbacks must retire only the old generation and the
+   * replacement session must survive cleanup and keep publishing.
+   */
+  @Test
+  public void testSameUserOnlineTakeoverKeepsReplacementSession() throws Exception {
+    String clientId = newClientId();
+    // The Fuse MQTT client reconnects automatically on transport loss. Two clients sharing the
+    // same ID would continually kick each other off and reconnect; disable reconnect attempts so
+    // the old connection stays closed after the broker's online takeover.
+    MQTT firstClient = createMqtt(clientId, USER, PASSWORD);
+    firstClient.setReconnectAttemptsMax(0);
+    BlockingConnection firstConnection = firstClient.blockingConnection();
+    BlockingConnection secondConnection = null;
+    try (final ISession session = openSessionOnMqttNode()) {
+      firstConnection.connect();
+      Awaitility.await("first MQTT session " + clientId)
+          .atMost(1, TimeUnit.MINUTES)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session, clientId) == 1);
+      TSConnectionInfo firstSession = findMqttConnection(session, clientId);
+      long firstLoginTime = firstSession.getLogInTime();
+
+      MQTT secondClient = createMqtt(clientId, USER, PASSWORD);
+      secondClient.setReconnectAttemptsMax(0);
+      secondConnection = secondClient.blockingConnection();
+      secondConnection.connect();
+      Awaitility.await("replacement session after online takeover")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () -> {
+                TSConnectionInfo info = findMqttConnection(session, clientId);
+                return countMqttConnections(session, clientId) == 1
+                    && info != null
+                    && info.getLogInTime() > firstLoginTime;
+              });
+
+      // Wait past the disconnect cleanup grace period and make sure the old connection's
+      // callbacks did not retire the replacement session.
+      Awaitility.await("replacement session survives old connection cleanup")
+          .during(2, TimeUnit.SECONDS)
+          .atMost(3, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () -> {
+                TSConnectionInfo info = findMqttConnection(session, clientId);
+                return countMqttConnections(session, clientId) == 1
+                    && info != null
+                    && info.getLogInTime() > firstLoginTime;
+              });
+
+      String device = "root.sg.online_takeover";
+      String payload =
+          "{"
+              + "\"device\":\""
+              + device
+              + "\","
+              + "\"timestamp\":1,"
+              + "\"measurements\":[\"s1\"],"
+              + "\"values\":[11.0]"
+              + "}";
+      secondConnection.publish(
+          device, payload.getBytes(StandardCharsets.UTF_8), QoS.AT_LEAST_ONCE, false);
+      Awaitility.await("the replacement MQTT connection still publishes successfully")
+          .atMost(1, TimeUnit.MINUTES)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> hasPoint(session, "select s1 from " + device + " where time = 1"));
+    } finally {
+      if (firstConnection.isConnected()) {
+        firstConnection.disconnect();
+      }
+      if (secondConnection != null && secondConnection.isConnected()) {
+        secondConnection.disconnect();
+      }
+    }
+  }
+
   /** A connection rejected after authentication must release its pre-CONNACK IoTDB session. */
   @Test
   public void testSessionReleasedWhenConnectIsRejectedAfterAuthentication() throws Exception {

@@ -84,6 +84,7 @@ public final class MqttMessages {
   public static final String LOG_FAILED_TO_LOG_IN_MQTT_CLIENT_ARG_USER_ARG_LOGIN_RETURNED_CODE_ARG_WITH_MESSAGE_ARG_6D3734AF = "MQTT 客户端 {} 用户 {} 登录失败：登录返回码 {}，消息 {}。";
   public static final String LOG_FAILED_TO_CREATE_MQTT_SESSION_FOR_CLIENT_ARG_USER_ARG_7A5C4C20 = "为 MQTT 客户端 {} 用户 {} 创建会话失败。";
   public static final String LOG_FAILED_TO_CLOSE_MQTT_SESSION_FOR_CLIENT_ARG_9FCDD14E = "关闭 MQTT 客户端 {} 的会话失败。";
-  public static final String LOG_MQTT_BROKER_IS_NOT_STARTED_TREATING_CLIENT_ARG_AS_DISCONNECTED_04566A4C = "MQTT broker 尚未启动，将客户端 {} 视为已断开连接。";
+  public static final String EXCEPTION_FAILED_TO_BIND_MOQUETTE_INTERNAL_SESSION_LOOKUP_FOR_MQTT_CONNECTION_CLEANUP_79E207C8 = "绑定用于 MQTT 连接清理的 Moquette 内部会话查询失败。";
+  public static final String EXCEPTION_FAILED_TO_QUERY_MOQUETTE_SESSION_STATE_FOR_MQTT_CLIENT_ARG_F40A9ADD = "查询 MQTT 客户端 {} 的 Moquette 会话状态失败。";
 
 }

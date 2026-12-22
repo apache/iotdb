@@ -25,7 +25,6 @@ import org.apache.iotdb.externalservice.api.IExternalService;
 import org.apache.iotdb.mqtt.i18n.MqttMessages;
 
 import io.moquette.BrokerConstants;
-import io.moquette.broker.ClientDescriptor;
 import io.moquette.broker.Server;
 import io.moquette.broker.config.IConfig;
 import io.moquette.broker.config.MemoryConfig;
@@ -44,6 +43,7 @@ public class MQTTService implements IExternalService {
   private static final Logger LOG = LoggerFactory.getLogger(MQTTService.class);
   private final Server server = new Server();
   private MqttSessionRegistry sessionRegistry;
+  private MoquetteConnectionLookup connectionLookup;
 
   @Override
   public void start() {
@@ -58,6 +58,14 @@ public class MQTTService implements IExternalService {
   public void startup() {
     IoTDBConfig iotDBConfig = IoTDBDescriptor.getInstance().getConfig();
     IConfig config = createBrokerConfig(iotDBConfig);
+    try {
+      connectionLookup = MoquetteConnectionLookup.create();
+    } catch (ReflectiveOperationException e) {
+      throw new RuntimeException(
+          MqttMessages
+              .EXCEPTION_FAILED_TO_BIND_MOQUETTE_INTERNAL_SESSION_LOOKUP_FOR_MQTT_CONNECTION_CLEANUP_79E207C8,
+          e);
+    }
     MqttSessionRegistry sessionRegistry =
         new MqttSessionRegistry(iotDBConfig, this::connectedConnectionId);
     this.sessionRegistry = sessionRegistry;
@@ -117,22 +125,11 @@ public class MQTTService implements IExternalService {
 
   /**
    * Returns an identifier of the broker connection currently owning the given client ID, or null if
-   * the broker has no live connection for it. The remote address and port distinguish a replacement
-   * connection from an older one when CONNECT notifications are delayed.
+   * the broker has no live connection for it. The lookup reads the broker session map directly, so
+   * it is O(1) and is only performed during authentication snapshots and for unconfirmed
+   * generations reaching the CONNECT completion timeout.
    */
   private String connectedConnectionId(String clientId) {
-    try {
-      for (ClientDescriptor descriptor : server.listConnectedClients()) {
-        if (clientId.equals(descriptor.getClientID())) {
-          return descriptor.getAddress() + ":" + descriptor.getPort();
-        }
-      }
-    } catch (IllegalStateException e) {
-      // The broker is starting up or has been stopped; no client is reported as connected.
-      LOG.debug(
-          MqttMessages.LOG_MQTT_BROKER_IS_NOT_STARTED_TREATING_CLIENT_ARG_AS_DISCONNECTED_04566A4C,
-          clientId);
-    }
-    return null;
+    return connectionLookup.connectedConnectionId(server, clientId);
   }
 }

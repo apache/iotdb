@@ -32,7 +32,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Moquette calls {@link #checkValid(String, String, byte[])} synchronously before sending
  * CONNACK, so the IoTDB session is created or replaced here to make sure it exists before the
- * client can publish its first message and always reflects the current login.
+ * client can publish its first message and always reflects the current login. The {@code username}
+ * reference decoded for this CONNECT is retained by the registry as the connection token used to
+ * match Moquette's later interceptor callbacks.
  */
 public class BrokerAuthenticator implements IAuthenticator {
   private static final Logger LOG = LoggerFactory.getLogger(BrokerAuthenticator.class);
@@ -62,7 +64,7 @@ public class BrokerAuthenticator implements IAuthenticator {
     }
 
     try {
-      return sessionRegistry.login(clientId, username, passwordStr, password);
+      return sessionRegistry.login(clientId, username, passwordStr);
     } catch (Exception e) {
       LOG.warn(
           MqttMessages.LOG_FAILED_TO_CREATE_MQTT_SESSION_FOR_CLIENT_ARG_USER_ARG_7A5C4C20,
