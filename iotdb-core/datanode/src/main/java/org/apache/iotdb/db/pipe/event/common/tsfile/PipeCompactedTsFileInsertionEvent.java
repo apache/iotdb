@@ -338,6 +338,12 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
           return;
         }
         remainingTargetCount = newRemainingTargetCount;
+        if (Objects.nonNull(commitEvent)
+            && Objects.nonNull(newCommitEvent)
+            && commitEvent != newCommitEvent) {
+          newCommitEvent.getOnCommittedHooks().addAll(commitEvent.getOnCommittedHooks());
+          commitEvent.getOnCommittedHooks().clear();
+        }
         commitEvent = newCommitEvent;
       }
       tryCommit();

@@ -498,7 +498,10 @@ public class PipeRealtimePriorityBlockingQueueTest {
     final File firstTargetFile0 = newTsFile("barrier-first-target0.tsfile");
     final File firstTargetFile1 = newTsFile("barrier-first-target1.tsfile");
     final File secondTargetFile = newTsFile("barrier-second-target.tsfile");
-    queue.offer(createEvent(sourceFile0, committerKey, 1L));
+    final PipeTsFileInsertionEvent sourceEvent = createEvent(sourceFile0, committerKey, 1L);
+    final Runnable sourceCommitHook = () -> {};
+    sourceEvent.addOnCommittedHook(sourceCommitHook);
+    queue.offer(sourceEvent);
     queue.offer(createEvent(sourceFile1, committerKey, 2L));
     queue.replace(
         "1",
@@ -523,6 +526,8 @@ public class PipeRealtimePriorityBlockingQueueTest {
             .orElseThrow();
     final PipeCompactedTsFileInsertionEvent remainingTarget =
         queuedEvents.stream().filter(event -> event != replacement).findFirst().orElseThrow();
+    Assert.assertTrue(replacement.getOnCommittedHooks().contains(sourceCommitHook));
+    Assert.assertFalse(remainingTarget.getOnCommittedHooks().contains(sourceCommitHook));
     final PipeCompactedTsFileInsertionEvent.CommitBarrier secondCommitBarrier =
         replacement.getCommitBarriers().stream()
             .filter(barrier -> barrier != firstCommitBarrier)

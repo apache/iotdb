@@ -304,7 +304,7 @@ public class PipeSinkSubtaskTest {
 
   private static PipeRealtimePriorityBlockingQueue newStartupReservationQueue(
       final AtomicInteger counter) {
-    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue();
+    final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     queue.setOfferTsFileCounter(counter);
     queue.enableTsFileStartupReservation();
     return queue;
