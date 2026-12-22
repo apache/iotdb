@@ -50,7 +50,7 @@ public class LeadFunction extends ValueWindowFunction {
     int offset = offsetChannel >= 0 ? partition.getInt(offsetChannel, index) : 1;
 
     int pos;
-    if (ignoreNull) {
+    if (ignoreNull && offset != 0) {
       int nonNullCount = 0;
       pos = index + 1;
       while (pos < length) {

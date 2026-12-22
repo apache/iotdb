@@ -447,6 +447,20 @@ public class IoTDBWindowFunctionIT {
   }
 
   @Test
+  public void testLagLeadIgnoreNullsWithZeroOffset() {
+    tableResultSetEqualTest(
+        "SELECT f2,"
+            + " lag(f2, 0) IGNORE NULLS OVER (ORDER BY time) AS lg,"
+            + " lead(f2, 0) IGNORE NULLS OVER (ORDER BY time) AS ld,"
+            + " lag(f2, 0, 99) IGNORE NULLS OVER (ORDER BY time) AS lg_default,"
+            + " lead(f2, 0, 99) IGNORE NULLS OVER (ORDER BY time) AS ld_default"
+            + " FROM demo3 WHERE device = 'd1' ORDER BY time",
+        new String[] {"f2", "lg", "ld", "lg_default", "ld_default"},
+        new String[] {"2,2,2,2,2,", "null,null,null,null,null,", "4,4,4,4,4,"},
+        DATABASE_NAME);
+  }
+
+  @Test
   public void testRank() {
     String[] expectedHeader = new String[] {"time", "device", "value", "rk"};
     String[] retArray =
