@@ -22,9 +22,8 @@ package org.apache.iotdb.db.subscription.agent;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
@@ -35,6 +34,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionSetupHandler;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaRespExceptionMessage;
 import org.apache.iotdb.mpp.rpc.thrift.TTopicOwnerLeaseEntry;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConfig;
@@ -561,20 +561,21 @@ public class SubscriptionTopicAgent {
   }
 
   private TSStatus checkTreeTopicReadPermission(final String username, final TopicMeta topicMeta) {
-    final TopicConfig topicConfig = topicMeta.getConfig();
-    final TreePattern treePattern =
-        topicConfig.getAttribute().containsKey(TopicConstant.PATTERN_KEY)
-            ? new PrefixTreePattern(topicConfig.getAttribute().get(TopicConstant.PATTERN_KEY))
-            : new IoTDBTreePattern(
-                topicConfig.getStringOrDefault(
-                    TopicConstant.PATH_KEY, TopicConstant.PATH_DEFAULT_VALUE));
-    for (final PartialPath path : treePattern.getBaseInclusionPaths()) {
+    for (final PartialPath path : getTopicReadPermissionPaths(topicMeta)) {
       if (!AuthorityChecker.checkFullPathOrPatternPermission(
           username, path, PrivilegeType.READ_DATA)) {
         return AuthorityChecker.getTSStatus(false, path, PrivilegeType.READ_DATA);
       }
     }
     return RpcUtils.SUCCESS_STATUS;
+  }
+
+  static List<PartialPath> getTopicReadPermissionPaths(final TopicMeta topicMeta) {
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(topicMeta.generateExtractorAttributes(null)));
+    return TreePattern.parsePipePatternFromSourceParameters(sourceParameters)
+        .getBaseInclusionPaths();
   }
 
   private TSStatus checkTableTopicReadPermission(final String username, final TopicMeta topicMeta) {
