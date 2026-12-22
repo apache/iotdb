@@ -2837,6 +2837,21 @@ public class TypeServices {
                           .setChecked(true);
                 };
 
+    public static final TypeService<Function<Column, Object>> COLUMN_ARRAY_GETTER_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN -> Column::getBooleans;
+              case INT32, DATE -> Column::getInts;
+              case INT64, TIMESTAMP -> Column::getLongs;
+              case FLOAT -> Column::getFloats;
+              case DOUBLE -> Column::getDoubles;
+              case TEXT, STRING, BLOB, OBJECT -> Column::getBinaries;
+              case ROW, UNKNOWN, VECTOR ->
+                  throw new UnSupportedDataTypeException(
+                          DataNodeMiscMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
+                      .setChecked(true);
+            };
+
     // Preserve the bitmap path so nulls do not require a temporary boolean array or value encoding.
     public static final TypeService<ValueChunkArrayBitmapWriter>
         VALUE_CHUNK_ARRAY_BITMAP_WRITER_SERVICE =
@@ -3246,6 +3261,7 @@ public class TypeServices {
       ALIGNED_TV_LIST_CHUNK_WRITER_SERVICE.check();
       VALUE_CHUNK_ARRAY_WRITER_SERVICE.check();
       VALUE_CHUNK_ARRAY_BATCH_WRITER_SERVICE.check();
+      COLUMN_ARRAY_GETTER_SERVICE.check();
       VALUE_CHUNK_ARRAY_BITMAP_WRITER_SERVICE.check();
       PRIMITIVE_ARRAY_ALLOCATOR_SERVICE.check();
       SOURCE_COLUMN_TO_TABLET_VALUE_WRITER_SERVICE.check();
