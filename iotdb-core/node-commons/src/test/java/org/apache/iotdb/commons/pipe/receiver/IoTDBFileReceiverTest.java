@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
+import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferHandshakeConstant;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
@@ -64,7 +65,9 @@ public class IoTDBFileReceiverTest {
       final IOException exception =
           Assert.assertThrows(
               IOException.class, () -> receiver.createWritingFile("../outside.tsfile", true));
-      Assert.assertTrue(exception.getMessage().contains("Illegal fileName"));
+      Assert.assertEquals(
+          String.format(PipeMessages.ILLEGAL_FILENAME_PATH_TRAVERSAL, "../outside.tsfile"),
+          exception.getMessage());
     } finally {
       receiver.handleExit();
     }
@@ -95,7 +98,12 @@ public class IoTDBFileReceiverTest {
 
       Assert.assertEquals(
           TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode(), response.getStatus().getCode());
-      Assert.assertTrue(response.getStatus().getMessage().contains("Illegal fileName"));
+      Assert.assertTrue(
+          response
+              .getStatus()
+              .getMessage()
+              .contains(
+                  String.format(PipeMessages.ILLEGAL_FILENAME_PATH_TRAVERSAL, "../outside.mod")));
     } finally {
       receiver.handleExit();
     }
@@ -117,8 +125,15 @@ public class IoTDBFileReceiverTest {
 
       Assert.assertEquals(
           TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode(), response.getStatus().getCode());
-      Assert.assertTrue(
-          response.getStatus().getMessage().contains("Invalid modification file name"));
+      Assert.assertEquals(
+          String.format(
+              PipeMessages
+                  .INVALID_MODIFICATION_FILE_NAME_ARG_FOR_TSFILE_ARG_EXPECTED_ARG_OR_ARG_B5CCC358,
+              "normal.tsfile.extra",
+              "normal.tsfile",
+              "normal.tsfile.mods",
+              "normal.tsfile.mods2"),
+          response.getStatus().getMessage());
     } finally {
       receiver.handleExit();
     }
@@ -1048,7 +1063,7 @@ public class IoTDBFileReceiverTest {
     static DummyFileSealReqV2 toTPipeTransferReq(
         final List<String> fileNames,
         final List<Long> fileLengths,
-        final java.util.Map<String, String> parameters)
+        final Map<String, String> parameters)
         throws IOException {
       return toTPipeTransferReq(
           fileNames, fileLengths, parameters, PipeRequestType.TRANSFER_SCHEMA_SNAPSHOT_SEAL);
@@ -1057,7 +1072,7 @@ public class IoTDBFileReceiverTest {
     static DummyFileSealReqV2 toTPipeTransferReq(
         final List<String> fileNames,
         final List<Long> fileLengths,
-        final java.util.Map<String, String> parameters,
+        final Map<String, String> parameters,
         final PipeRequestType planType)
         throws IOException {
       return (DummyFileSealReqV2)
