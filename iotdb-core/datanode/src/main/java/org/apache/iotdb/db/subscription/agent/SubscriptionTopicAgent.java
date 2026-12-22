@@ -22,13 +22,13 @@ package org.apache.iotdb.db.subscription.agent;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBPipePattern;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixPipePattern;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMetaKeeper;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaRespExceptionMessage;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
@@ -229,17 +229,18 @@ public class SubscriptionTopicAgent {
   }
 
   private TSStatus checkTopicReadPermission(final String username, final TopicMeta topicMeta) {
-    final TopicConfig topicConfig = topicMeta.getConfig();
-    final PipePattern pipePattern =
-        topicConfig.getAttribute().containsKey(TopicConstant.PATTERN_KEY)
-            ? new PrefixPipePattern(topicConfig.getAttribute().get(TopicConstant.PATTERN_KEY))
-            : new IoTDBPipePattern(
-                topicConfig.getStringOrDefault(
-                    TopicConstant.PATH_KEY, TopicConstant.PATH_DEFAULT_VALUE));
-    final List<PartialPath> paths = pipePattern.getBaseInclusionPaths();
+    final List<PartialPath> paths = getTopicReadPermissionPaths(topicMeta);
     return AuthorityChecker.getTSStatus(
         AuthorityChecker.checkPatternPermission(username, paths, PrivilegeType.READ_DATA.ordinal()),
         paths,
         PrivilegeType.READ_DATA);
+  }
+
+  static List<PartialPath> getTopicReadPermissionPaths(final TopicMeta topicMeta) {
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(topicMeta.generateExtractorAttributes()));
+    return PipePattern.parsePipePatternFromSourceParameters(sourceParameters)
+        .getBaseInclusionPaths();
   }
 }
