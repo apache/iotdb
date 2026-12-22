@@ -22,6 +22,10 @@ package org.apache.iotdb.confignode.i18n;
 public final class ConfigNodeMessages {
 
   public static final String
+      EXCEPTION_DUPLICATE_TOPIC_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_4A81A799 =
+          "Duplicate topic attribute key after trimming and case normalization: %s.";
+
+  public static final String
       MESSAGE_SUBSCRIPTION_IS_DISABLED_WHEN_DATA_REGION_CONSENSUS_PROTOCOL_IS_RATIS_194CE431 =
           "Subscription is disabled when data region consensus protocol is Ratis.";
 
