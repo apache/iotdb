@@ -116,7 +116,26 @@ public class TopicMetaTest {
       Assert.assertFalse(updated.getConfig().getAttribute().containsKey(keys[0]));
       Assert.assertNull(
           TopicProperty.getDuplicatePipeAttributeKey(updated.getConfig().getAttribute()));
+
+      final PipeParameters sourceParameters =
+          PipePluginAgent.normalizeSourceParameters(
+              new PipeParameters(updated.generateExtractorAttributes("user")));
+      Assert.assertEquals(
+          "root.new.**", sourceParameters.getStringByKeys("extractor.path", "source.path"));
     }
+  }
+
+  @Test
+  public void testAlteredConnectorAliasIsForwardedToTheSink() {
+    final TopicMeta original = new TopicMeta("topic", 1L, Map.of("connector.format", "tablet"));
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(Map.of("connector.format", "tsfile"));
+
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(updated.generateConnectorAttributes("group")));
+    Assert.assertEquals(
+        "tsfile", sinkParameters.getStringByKeys("connector.format", "sink.format"));
   }
 
   @Test

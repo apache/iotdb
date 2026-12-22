@@ -163,6 +163,19 @@ public class TopicConfigTest {
   }
 
   @Test
+  public void testExtractorAndConnectorAliasesAreForwarded() {
+    final TopicConfig topicConfig =
+        new TopicConfig(
+            Map.of(" extractor.path ", "root.backdoor.**", " CONNECTOR.FORMAT ", "tsfile"));
+
+    Assert.assertEquals(
+        Map.of(" extractor.path ", "root.backdoor.**"),
+        topicConfig.getAttributesWithSourcePrefix());
+    Assert.assertEquals(
+        Map.of(" CONNECTOR.FORMAT ", "tsfile"), topicConfig.getAttributesWithSinkPrefix());
+  }
+
+  @Test
   public void testRealtimeModeSurvivesSerialization() throws Exception {
     final TopicConfig original =
         new TopicConfig(

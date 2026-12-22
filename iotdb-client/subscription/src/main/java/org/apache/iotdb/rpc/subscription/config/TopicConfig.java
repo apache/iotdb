@@ -393,10 +393,13 @@ public class TopicConfig extends PipeParameters {
     final Map<String, String> attributesWithProcessorPrefix = new HashMap<>();
     attributes.forEach(
         (key, value) -> {
-          if (key != null
-              && key.trim().toLowerCase(Locale.ROOT).startsWith("source")
-              && !TopicConstant.SOURCE_REALTIME_MODE_KEY.equalsIgnoreCase(key.trim())) {
-            attributesWithProcessorPrefix.put(key, value);
+          if (key != null) {
+            final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+            if ((normalizedKey.startsWith("source") || normalizedKey.startsWith("extractor"))
+                && !TopicConstant.SOURCE_REALTIME_MODE_KEY.equalsIgnoreCase(key.trim())
+                && !TopicConstant.EXTRACTOR_REALTIME_MODE_KEY.equalsIgnoreCase(key.trim())) {
+              attributesWithProcessorPrefix.put(key, value);
+            }
           }
         });
     return attributesWithProcessorPrefix;
@@ -448,8 +451,11 @@ public class TopicConfig extends PipeParameters {
     final Map<String, String> attributesWithProcessorPrefix = new HashMap<>();
     attributes.forEach(
         (key, value) -> {
-          if (key != null && key.trim().toLowerCase(Locale.ROOT).startsWith("sink")) {
-            attributesWithProcessorPrefix.put(key, value);
+          if (key != null) {
+            final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+            if (normalizedKey.startsWith("sink") || normalizedKey.startsWith("connector")) {
+              attributesWithProcessorPrefix.put(key, value);
+            }
           }
         });
     return attributesWithProcessorPrefix;
