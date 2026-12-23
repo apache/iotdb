@@ -247,6 +247,27 @@ public class IoTDBDataNodeReceiverTest {
   }
 
   @Test
+  public void testReceiverRejectsNestedSliceRequest() throws Exception {
+    TPipeTransferReq nestedRequest =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    for (int i = 0; i <= IoTDBDataNodeReceiver.MAX_NESTED_REQUEST_DEPTH; ++i) {
+      final ByteBuffer nestedBody = nestedRequest.body.duplicate();
+      nestedRequest =
+          PipeTransferSliceReq.toTPipeTransferReq(
+              1, nestedRequest.getType(), 0, 1, nestedBody, 0, nestedBody.remaining());
+    }
+
+    final TPipeTransferResp response = new TestingDataNodeReceiver().receive(nestedRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.PIPE_TYPE_ERROR.getStatusCode(), response.getStatus().getCode());
+    Assert.assertEquals(
+        PipeMessages.MESSAGE_NESTED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_BD9FE947,
+        response.getStatus().getMessage());
+  }
+
+  @Test
   public void testAirGapCompressedHandshakeWithinConfiguredLimitIsAccepted() throws Exception {
     final TPipeTransferReq handshake =
         PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
