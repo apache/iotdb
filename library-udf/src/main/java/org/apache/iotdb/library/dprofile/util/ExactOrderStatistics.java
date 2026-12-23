@@ -300,7 +300,17 @@ public class ExactOrderStatistics {
                         }
                       };
                     };
-                case BOOLEAN, TEXT, ROW, UNKNOWN, TIMESTAMP, DATE, BLOB, STRING, OBJECT, VECTOR ->
+                case VARIANT,
+                    BOOLEAN,
+                    TEXT,
+                    ROW,
+                    UNKNOWN,
+                    TIMESTAMP,
+                    DATE,
+                    BLOB,
+                    STRING,
+                    OBJECT,
+                    VECTOR ->
                     target -> {
                       throw new IllegalArgumentException(
                           String.format(

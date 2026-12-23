@@ -45,7 +45,9 @@ import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementVisitor;
 import org.apache.iotdb.db.utils.BitMapUtils;
 import org.apache.iotdb.db.utils.CommonUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.tsfile.annotations.TableModel;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -58,6 +60,8 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -570,6 +574,39 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
   @Override
   public Statement toRelationalStatement(MPPQueryContext context) {
     return new InsertTablet(this, context);
+  }
+
+  /** Apply device bindings without changing the logical VARIANT schema of the Tablet. */
+  @TableModel
+  public void bindVariantTypes(
+      List<Integer> variantColumns, Map<IDeviceID, TSDataType[]> deviceTypes) {
+    for (int row = 0; row < rowCount; row++) {
+      IDeviceID device = getTableDeviceID(row);
+      TSDataType[] types = deviceTypes.get(device);
+      for (int c = 0; c < types.length; c++) {
+        int index = variantColumns.get(c);
+        if (isNull(row, index)) {
+          continue;
+        }
+        VariantArray values = (VariantArray) columns[index];
+        TSDataType source = values.getValueType(row);
+        TSDataType target = types[c];
+        if (source == target) {
+          continue;
+        }
+        if (target == null || !target.isCompatible(source)) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.INCOMPATIBLE_DATA_TYPE_OF_COLUMN_S_S_S,
+                  device + "." + measurements[index],
+                  source,
+                  target),
+              TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode());
+        }
+        Object converted = target.castFromSingleValue(source, values.getObject(row));
+        values.setValue(row, TsPrimitiveType.getByType(target, converted), target);
+      }
+    }
   }
 
   public IDeviceID getTableDeviceID(int rowIdx) {

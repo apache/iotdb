@@ -27,6 +27,8 @@ public final class RestMessages {
   public static final String REST_SERVICE_STOP_FAILED = "RestService failed to stop: {}";
 
   // --- StatementConstructionHandler (v1 / v2 / table) ---
+  public static final String EXCEPTION_INVALID_VARIANT_CELL_AT_ROW_ARG_EXPECTED_A_SUPPORTED_TYPE_AND_A_MATCHING_VALUE_8708ACCB =
+      "Invalid VARIANT cell at row %d: expected a supported type and a matching value.";
   public static final String INVALID_INPUT = "Invalid input: ";
 
   // --- RequestValidationHandler (v2) ---

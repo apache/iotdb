@@ -31,8 +31,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Constants;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -132,7 +134,15 @@ public class InsertRows extends WrappedInsertStatement {
     }
     validationMap.values().stream()
         .flatMap(tableValidationMap -> tableValidationMap.values().stream())
-        .forEach(validation -> metadata.validateDeviceSchema(validation, context));
+        .forEach(
+            validation -> {
+              if (getInnerTreeStatement().isUniformTargets()) {
+                validation.validateValues(
+                    metadata, context, getInnerTreeStatement().getInsertRowStatementList());
+              } else {
+                metadata.validateDeviceSchema(validation, context);
+              }
+            });
   }
 
   protected ITableDeviceSchemaValidation createTableSchemaValidation(
@@ -196,9 +206,61 @@ public class InsertRows extends WrappedInsertStatement {
     private final List<String> attributeColumnNameList = new ArrayList<>();
     private final Map<String, Integer> attributeColumnIndexMap = new LinkedHashMap<>();
 
+    private List<String> variantColumnNames = Collections.emptyList();
+    private Map<IDeviceID, TSDataType[]> variantTypes = Collections.emptyMap();
+
     private CoalescedDeviceSchemaValidation(final String database, final String tableName) {
       this.database = database;
       this.tableName = tableName;
+    }
+
+    @Override
+    public List<String> getVariantColumnNameList() {
+      return variantColumnNames;
+    }
+
+    @Override
+    public List<TSDataType[]> getVariantColumnTypeList() {
+      return new ArrayList<>(variantTypes.values());
+    }
+
+    private void validateValues(
+        Metadata metadata, MPPQueryContext context, List<InsertRowStatement> rows) {
+      // VALUES rows share the same targets after TAG expansion and reordering.
+      MeasurementSchema[] schemas = rows.get(0).getMeasurementSchemas();
+      List<Integer> columns = new ArrayList<>();
+      for (int i = 0; i < schemas.length; i++) {
+        if (schemas[i] != null && schemas[i].getType() == TSDataType.VARIANT) {
+          columns.add(i);
+        }
+      }
+      if (columns.isEmpty()) {
+        metadata.validateDeviceSchema(this, context);
+        return;
+      }
+
+      variantColumnNames = columns.stream().map(i -> schemas[i].getMeasurementName()).toList();
+      variantTypes = new LinkedHashMap<>();
+      for (InsertRowStatement row : rows) {
+        TSDataType[] types =
+            variantTypes.computeIfAbsent(
+                row.getTableDeviceID(), device -> new TSDataType[columns.size()]);
+        for (int c = 0; c < columns.size(); c++) {
+          int index = columns.get(c);
+          if (types[c] == null && row.getValues()[index] != null) {
+            types[c] = row.getDataTypes()[index];
+          }
+        }
+      }
+
+      // SchemaRegion can override first-write candidates with an existing binding.
+      metadata.validateDeviceSchema(this, context);
+      for (InsertRowStatement row : rows) {
+        TSDataType[] types = variantTypes.get(row.getTableDeviceID());
+        for (int c = 0; c < columns.size(); c++) {
+          row.bindVariantType(columns.get(c), types[c]);
+        }
+      }
     }
 
     private void add(

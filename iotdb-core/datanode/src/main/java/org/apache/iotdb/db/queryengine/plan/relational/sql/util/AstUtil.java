@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Parameter;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
@@ -41,8 +42,11 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.ratis.thirdparty.com.google.common.graph.SuccessorsFunction;
 import org.apache.ratis.thirdparty.com.google.common.graph.Traverser;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
+
+import javax.annotation.Nullable;
 
 import java.time.ZoneId;
 import java.util.List;
@@ -54,6 +58,7 @@ import java.util.stream.Stream;
 
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.db.queryengine.plan.parser.ASTVisitor.parseDateTimeFormat;
+import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.ExpressionAnalyzer.getLiteralType;
 import static org.apache.ratis.thirdparty.com.google.common.collect.Streams.stream;
 
 public final class AstUtil {
@@ -137,7 +142,37 @@ public final class AstUtil {
     if (expression instanceof Literal) {
       return expressionToTsValue(expression);
     }
-    return evaluateInsertConstantExpression(expression, plannerContext, session);
+    return evaluateInsertConstantExpression(expression, plannerContext, session, null, 0);
+  }
+
+  /** Preserve the SQL type before folding removes distinctions such as STRING vs BLOB. */
+  public static Object expressionToVariantValue(
+      Expression expression,
+      PlannerContext plannerContext,
+      SessionInfo session,
+      TSDataType[] dataTypes,
+      int index) {
+    if (expression instanceof Literal literal) {
+      Type type = getLiteralType(literal);
+      if (type != null) {
+        return variantValue(expression, type, literal.getTsValue(), dataTypes, index);
+      }
+    }
+    return evaluateInsertConstantExpression(expression, plannerContext, session, dataTypes, index);
+  }
+
+  private static Object variantValue(
+      Expression expression, Type type, Object value, TSDataType[] dataTypes, int index) {
+    TSDataType dataType = InternalTypeManager.getTSDataType(type);
+    if (dataType == TSDataType.VARIANT || dataType == TSDataType.OBJECT) {
+      throw new SemanticException(DataNodeQueryMessages.UNSUPPORTED_EXPRESSION + expression);
+    }
+    dataTypes[index] = value == null ? null : dataType;
+    // Both LongLiteral and a folded expression can return a boxed Long for an INT32.
+    if (dataType == TSDataType.INT32 && value instanceof Long number) {
+      return Math.toIntExact(number);
+    }
+    return value;
   }
 
   public static long expressionToTimestamp(Expression expression, ZoneId zoneId) {
@@ -164,7 +199,7 @@ public final class AstUtil {
       return expressionToTimestamp(expression, zoneId);
     }
 
-    Object value = evaluateInsertConstantExpression(expression, plannerContext, session);
+    Object value = evaluateInsertConstantExpression(expression, plannerContext, session, null, 0);
     if (value == null) {
       throw new SemanticException(DataNodeQueryMessages.TIMESTAMP_CANNOT_BE_NULL);
     }
@@ -181,7 +216,11 @@ public final class AstUtil {
   }
 
   private static Object evaluateInsertConstantExpression(
-      Expression expression, PlannerContext plannerContext, SessionInfo session) {
+      Expression expression,
+      PlannerContext plannerContext,
+      SessionInfo session,
+      @Nullable TSDataType[] variantTypes,
+      int index) {
     if (preOrder(expression).anyMatch(Parameter.class::isInstance)) {
       throw new SemanticException(DataNodeQueryMessages.UNSUPPORTED_EXPRESSION + expression);
     }
@@ -206,7 +245,9 @@ public final class AstUtil {
                 expression,
                 value));
       }
-      return value;
+      return variantTypes == null
+          ? value
+          : variantValue(expression, types.get(NodeRef.of(expression)), value, variantTypes, index);
     } catch (SemanticException e) {
       throw e;
     } catch (RuntimeException e) {
