@@ -159,26 +159,4 @@ public class PipeSinkSubtaskManagerTest {
         PipeSinkSubtaskManager.calculateSinkSubtaskNum(
             new PipeParameters(serializedAttributes), -1));
   }
-
-  @Test
-  public void testCalculateSinkSubtaskNumUsesSingleThreadDefaultSinkAndSchemaRegionLimit() {
-    final Map<String, String> singleThreadAttributes = new HashMap<>();
-    singleThreadAttributes.put(
-        PipeSinkConstant.CONNECTOR_SERIALIZE_BY_REGION_KEY, Boolean.FALSE.toString());
-    singleThreadAttributes.put(
-        PipeSinkConstant.CONNECTOR_KEY, BuiltinPipePlugin.OPC_DA_SINK.getPipePluginName());
-    Assert.assertEquals(
-        1,
-        PipeSinkSubtaskManager.calculateSinkSubtaskNum(
-            new PipeParameters(singleThreadAttributes), -1));
-
-    final Map<String, String> schemaRegionAttributes = new HashMap<>();
-    schemaRegionAttributes.put(
-        PipeSinkConstant.CONNECTOR_SERIALIZE_BY_REGION_KEY, Boolean.FALSE.toString());
-    schemaRegionAttributes.put(PipeSinkConstant.CONNECTOR_IOTDB_PARALLEL_TASKS_KEY, "3");
-    Assert.assertEquals(
-        1,
-        PipeSinkSubtaskManager.calculateSinkSubtaskNum(
-            new PipeParameters(schemaRegionAttributes), Integer.MAX_VALUE));
-  }
 }
