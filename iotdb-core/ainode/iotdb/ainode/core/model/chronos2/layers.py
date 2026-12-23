@@ -43,12 +43,16 @@ class RoPE(nn.Module):
 
         self.dim = dim
         self.base = base
-        inv_freq = 1.0 / (
+        self.inv_freq: torch.Tensor  # type hint for type checker
+        self.register_buffer(
+            "inv_freq", tensor=self.compute_inv_freq(), persistent=False
+        )
+
+    def compute_inv_freq(self) -> torch.Tensor:
+        return 1.0 / (
             self.base
             ** (torch.arange(0, self.dim, 2, dtype=torch.int64).float() / self.dim)
         )
-        self.inv_freq: torch.Tensor  # type hint for type checker
-        self.register_buffer("inv_freq", tensor=inv_freq, persistent=False)
 
     @torch.no_grad()
     def forward(
