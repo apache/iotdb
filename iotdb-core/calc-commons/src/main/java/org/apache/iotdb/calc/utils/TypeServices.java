@@ -145,6 +145,7 @@ import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.VariantType;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
@@ -1698,7 +1699,38 @@ public class TypeServices {
                     columnBuilder.writeBoolean(accessor.getBooleanValues().get(groupId));
                   }
                 };
-            case VARIANT, ROW, UNKNOWN, VECTOR -> unsupportedGroupedValueService(type);
+            case VARIANT ->
+                // A grouped value keeps its per-row logical type: stored as variant-encoded bytes
+                // (type tag + payload, see encodeVariantValue) in the binary big array.
+                new GroupedValueService() {
+                  @Override
+                  public void initialize(GroupedValueAccessor accessor) {
+                    accessor.initializeBinaryValues();
+                  }
+
+                  @Override
+                  public void ensureCapacity(GroupedValueAccessor accessor, long groupCount) {
+                    accessor.getBinaryValues().ensureCapacity(groupCount);
+                  }
+
+                  @Override
+                  public long sizeOf(GroupedValueAccessor accessor) {
+                    return accessor.getBinaryValues().sizeOf();
+                  }
+
+                  @Override
+                  public void reset(GroupedValueAccessor accessor) {
+                    accessor.getBinaryValues().reset();
+                  }
+
+                  @Override
+                  public void write(
+                      GroupedValueAccessor accessor, int groupId, ColumnBuilder columnBuilder) {
+                    columnBuilder.writeTsPrimitiveType(
+                        decodeVariantValue(accessor.getBinaryValues().get(groupId)));
+                  }
+                };
+            case ROW, UNKNOWN, VECTOR -> unsupportedGroupedValueService(type);
           };
 
   /** Reads grouped input and intermediate columns using the native column accessor. */
@@ -1982,7 +2014,20 @@ public class TypeServices {
                                 arguments[1].isNull(position)
                                     ? 0
                                     : arguments[1].getLong(position)));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT ->
+                (groupIds, arguments, mask, consumer) ->
+                    forEachSelectedPosition(
+                        arguments[0],
+                        mask,
+                        position ->
+                            consumer.updateBinary(
+                                groupIds[position],
+                                encodeVariantValue(arguments[0].getTsPrimitiveType(position)),
+                                arguments[1].isNull(position),
+                                arguments[1].isNull(position)
+                                    ? 0
+                                    : arguments[1].getLong(position)));
+            case ROW, UNKNOWN, VECTOR ->
                 (groupIds, arguments, mask, consumer) -> {
                   throw unsupportedDataType(type);
                 };
@@ -2076,7 +2121,23 @@ public class TypeServices {
                                 arguments[2].isNull(position)
                                     ? 0
                                     : arguments[2].getLong(position)));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT ->
+                (groupIds, arguments, mask, consumer) ->
+                    forEachSelectedPosition(
+                        arguments[1],
+                        mask,
+                        position ->
+                            consumer.updateBinary(
+                                groupIds[position],
+                                arguments[0].isNull(position),
+                                arguments[0].isNull(position)
+                                    ? null
+                                    : encodeVariantValue(arguments[0].getTsPrimitiveType(position)),
+                                arguments[2].isNull(position),
+                                arguments[2].isNull(position)
+                                    ? 0
+                                    : arguments[2].getLong(position)));
+            case ROW, UNKNOWN, VECTOR ->
                 (groupIds, arguments, mask, consumer) -> {
                   throw unsupportedDataType(type);
                 };
@@ -2164,7 +2225,21 @@ public class TypeServices {
                     BytesUtils.boolToBytes(accessor.getBooleanValues().get(index), bytes, offset);
                   }
                 };
-            case VARIANT, ROW, UNKNOWN, VECTOR -> unsupportedGroupedValueSerializer(type);
+            case VARIANT ->
+                // Variant-encoded bytes have a variable width like binary values.
+                new GroupedValueSerializer() {
+                  @Override
+                  public int calcTypeSize(GroupedValueAccessor accessor, long index) {
+                    return Integer.BYTES + accessor.getBinaryValues().get(index).getLength();
+                  }
+
+                  @Override
+                  public void serialize(
+                      GroupedValueAccessor accessor, long index, byte[] bytes, int offset) {
+                    accessor.getBinaryValues().toBytes(index, bytes, offset);
+                  }
+                };
+            case ROW, UNKNOWN, VECTOR -> unsupportedGroupedValueSerializer(type);
           };
 
   /** Stores a column value in the typed big array selected for a grouped accumulator. */
@@ -2189,7 +2264,12 @@ public class TypeServices {
             case BOOLEAN ->
                 (accessor, index, column, position) ->
                     accessor.getBooleanValues().set(index, type.getBoolean(column, position));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT ->
+                (accessor, index, column, position) ->
+                    accessor
+                        .getBinaryValues()
+                        .set(index, encodeVariantValue(column.getTsPrimitiveType(position)));
+            case ROW, UNKNOWN, VECTOR ->
                 (accessor, index, column, position) -> {
                   throw unsupportedDataType(type);
                 };
@@ -2219,7 +2299,7 @@ public class TypeServices {
                     (bytes, offset, groupId, time, timeNull, consumer) ->
                         consumer.updateDouble(
                             groupId, BytesUtils.bytesToDouble(bytes, offset), timeNull, time);
-                case TEXT, STRING, BLOB, OBJECT ->
+                case TEXT, STRING, BLOB, OBJECT, VARIANT ->
                     (bytes, offset, groupId, time, timeNull, consumer) -> {
                       int length = BytesUtils.bytesToInt(bytes, offset);
                       consumer.updateBinary(
@@ -2232,7 +2312,7 @@ public class TypeServices {
                     (bytes, offset, groupId, time, timeNull, consumer) ->
                         consumer.updateBoolean(
                             groupId, BytesUtils.bytesToBool(bytes, offset), timeNull, time);
-                case VARIANT, ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR ->
                     (bytes, offset, groupId, time, timeNull, consumer) -> {
                       throw unsupportedDataType(type);
                     };
@@ -2275,7 +2355,7 @@ public class TypeServices {
                             xNull ? 0 : BytesUtils.bytesToDouble(bytes, offset),
                             timeNull,
                             time);
-                case TEXT, STRING, BLOB, OBJECT ->
+                case TEXT, STRING, BLOB, OBJECT, VARIANT ->
                     (bytes, offset, groupId, xNull, time, timeNull, consumer) -> {
                       Binary value = null;
                       if (!xNull) {
@@ -2293,7 +2373,7 @@ public class TypeServices {
                             xNull ? false : BytesUtils.bytesToBool(bytes, offset),
                             timeNull,
                             time);
-                case VARIANT, ROW, UNKNOWN, VECTOR ->
+                case ROW, UNKNOWN, VECTOR ->
                     (bytes, offset, groupId, xNull, time, timeNull, consumer) -> {
                       throw unsupportedDataType(type);
                     };
@@ -4737,6 +4817,20 @@ public class TypeServices {
     return new UnsupportedOperationException(
         String.format(
             CalcMessages.EXCEPTION_UNSUPPORTED_TARGET_DATATYPE_ARG_AFE3789A, type.getTypeEnum()));
+  }
+
+  /**
+   * Encodes a row-level VARIANT value (type tag + payload) so grouped accumulators can keep it in a
+   * binary big array with its original logical type.
+   */
+  private static Binary encodeVariantValue(TsPrimitiveType value) {
+    byte[] bytes = new byte[VariantType.VARIANT.calcTypeSize(value)];
+    VariantType.VARIANT.toBytes(value, bytes, 0);
+    return new Binary(bytes);
+  }
+
+  private static TsPrimitiveType decodeVariantValue(Binary value) {
+    return VariantType.VARIANT.deserialize(ByteBuffer.wrap(value.getValues()));
   }
 
   private static UnsupportedOperationException unsupportedCastSource(final Type type) {
