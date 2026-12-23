@@ -2547,11 +2547,6 @@ public class ConsensusPrefetchingQueue {
       state.walRollFrontier = new WriterProgress(safe.getPhysicalTime(), safe.getLocalSeq());
     }
 
-    if (liveWalCoversWriterProgress(walNode, writerNodeId, safe.getLocalSeq())) {
-      state.iterator.refresh();
-      return !walScanBudget.hasYielded();
-    }
-
     if (state.walRollAttempts >= MAX_ORDERED_WRITER_WAL_ROLL_ATTEMPTS) {
       return false;
     }
@@ -2559,6 +2554,13 @@ public class ConsensusPrefetchingQueue {
     final long nowNanos = System.nanoTime();
     if (state.walRollRetryAfterNanos != 0L && nowNanos - state.walRollRetryAfterNanos < 0L) {
       return false;
+    }
+
+    // The metadata snapshot is synchronized with WAL writes and can contain the whole live-file
+    // footer. Probe it only when a roll retry is due, rather than on every barrier retry round.
+    if (liveWalCoversWriterProgress(walNode, writerNodeId, safe.getLocalSeq())) {
+      state.iterator.refresh();
+      return !walScanBudget.hasYielded();
     }
 
     walNode.rollWALFile();

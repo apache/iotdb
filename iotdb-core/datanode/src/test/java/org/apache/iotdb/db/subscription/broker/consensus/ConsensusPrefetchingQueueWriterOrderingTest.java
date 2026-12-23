@@ -78,6 +78,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -434,6 +435,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     }
 
     verify(reader, times(maxAttempts)).rollWALFile();
+    verify(reader, times(maxAttempts)).getCurrentWALMetaDataSnapshot();
   }
 
   @Test
@@ -462,6 +464,36 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
             forceWalRoll.invoke(
                 queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
     verify(reader, never()).rollWALFile();
+  }
+
+  @Test
+  public void testOrderedWriterWalRollBackoffSkipsLiveWalProbe() throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("backoff-wal-roll"), 1);
+    when(reader.getCurrentWALMetaDataSnapshot()).thenReturn(null);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+    final ProgressWALIterator.ScanBudget scanBudget =
+        new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
+
+    assertTrue((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    verify(reader, times(1)).getCurrentWALMetaDataSnapshot();
+    verify(reader, times(1)).rollWALFile();
   }
 
   @Test
