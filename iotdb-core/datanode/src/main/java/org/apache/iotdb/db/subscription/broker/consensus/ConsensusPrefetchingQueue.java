@@ -50,6 +50,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.io.ProgressWALReader;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALMetaData;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils;
+import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
 import org.apache.iotdb.db.subscription.columnfilter.ColumnFilterMatcher;
 import org.apache.iotdb.db.subscription.event.SubscriptionEvent;
@@ -431,6 +432,7 @@ public class ConsensusPrefetchingQueue {
   // converting or retaining their Tablets, so a long writer prefix cannot exhaust the memory
   // needed to find an older record from another writer.
   private final Map<Integer, WriterReplayState> orderedWriterReplay = new ConcurrentHashMap<>();
+  private volatile long lastOrderedWriterWalRollNanos = Long.MIN_VALUE;
   private Map<Integer, SafeFrontier> safeFrontierSnapshot;
   private long safeFrontierSnapshotVersion = Long.MIN_VALUE;
   private long orderedReplayStartSearchIndex = Long.MIN_VALUE;
@@ -1830,7 +1832,7 @@ public class ConsensusPrefetchingQueue {
 
   private static final long WAL_GAP_RETRY_SLEEP_MS = 10L;
   private static final long WRITER_BARRIER_RETRY_SLEEP_MS = 100L;
-  private static final long INITIAL_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS =
+  private static final long MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS =
       TimeUnit.SECONDS.toNanos(1L);
   private static final long MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS =
       TimeUnit.SECONDS.toNanos(8L);
@@ -2538,21 +2540,26 @@ public class ConsensusPrefetchingQueue {
       resetOrderedWriterWalRollRetry(state);
       return false;
     }
-    // Keep the retry budget for the unresolved frontier. Replacing it whenever the applied
-    // sequence advances would turn a permanently unreadable WAL into one roll per new sequence.
-    if (Objects.isNull(state.walRollFrontier)) {
-      state.walRollFrontier = new WriterProgress(safe.getPhysicalTime(), safe.getLocalSeq());
-    } else if (state.consumedLocalSeq >= state.walRollFrontier.getLocalSeq()) {
-      resetOrderedWriterWalRollRetry(state);
-      state.walRollFrontier = new WriterProgress(safe.getPhysicalTime(), safe.getLocalSeq());
+    final long nowNanos = System.nanoTime();
+    final long initialRetryDelayNanos = getOrderedWriterWalRollRetryDelayNanos();
+    // Keep this retry episode until the reader catches the current applied frontier. Consuming an
+    // older frontier while new writes arrive must not reset the budget and force another roll.
+    if (!state.walRollRetryInitialized) {
+      state.walRollRetryInitialized = true;
+      state.walRollRetryDelayNanos = initialRetryDelayNanos;
+      state.walRollRetryAfterNanos = nowNanos + initialRetryDelayNanos;
     }
 
     if (state.walRollAttempts >= MAX_ORDERED_WRITER_WAL_ROLL_ATTEMPTS) {
       return false;
     }
 
-    final long nowNanos = System.nanoTime();
     if (state.walRollRetryAfterNanos != 0L && nowNanos - state.walRollRetryAfterNanos < 0L) {
+      return false;
+    }
+    final long lastRollNanos = lastOrderedWriterWalRollNanos;
+    if (lastRollNanos != Long.MIN_VALUE
+        && nowNanos - lastRollNanos < getOrderedWriterWalRollRetryDelayNanos()) {
       return false;
     }
 
@@ -2560,17 +2567,36 @@ public class ConsensusPrefetchingQueue {
     // footer. Probe it only when a roll retry is due, rather than on every barrier retry round.
     if (liveWalCoversWriterProgress(walNode, writerNodeId, safe.getLocalSeq())) {
       state.iterator.refresh();
+      state.walRollRetryAfterNanos = nowNanos + state.walRollRetryDelayNanos;
       return !walScanBudget.hasYielded();
     }
 
     walNode.rollWALFile();
+    final long rollCompletedNanos = System.nanoTime();
+    lastOrderedWriterWalRollNanos = rollCompletedNanos;
     state.iterator.refresh();
     state.walRollAttempts++;
     final long retryDelayNanos = state.walRollRetryDelayNanos;
-    state.walRollRetryAfterNanos = nowNanos + retryDelayNanos;
+    state.walRollRetryAfterNanos = rollCompletedNanos + retryDelayNanos;
     state.walRollRetryDelayNanos =
-        Math.min(retryDelayNanos * 2L, MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS);
+        Math.min(
+            retryDelayNanos * 2L,
+            Math.max(
+                retryDelayNanos,
+                Math.max(
+                    MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS,
+                    getOrderedWriterWalRollRetryDelayNanos())));
     return !walScanBudget.hasYielded();
+  }
+
+  private long getOrderedWriterWalRollRetryDelayNanos() {
+    final long asyncFlushDelayNanos =
+        IoTDBDescriptor.getInstance().getConfig().getWalMode() == WALMode.ASYNC
+            ? TimeUnit.MILLISECONDS.toNanos(
+                Math.max(
+                    0L, IoTDBDescriptor.getInstance().getConfig().getWalAsyncModeFsyncDelayInMs()))
+            : 0L;
+    return Math.max(MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS, asyncFlushDelayNanos);
   }
 
   private boolean liveWalCoversWriterProgress(
@@ -2600,10 +2626,10 @@ public class ConsensusPrefetchingQueue {
   }
 
   private void resetOrderedWriterWalRollRetry(final WriterReplayState state) {
-    state.walRollFrontier = null;
+    state.walRollRetryInitialized = false;
     state.walRollAttempts = 0;
     state.walRollRetryAfterNanos = 0L;
-    state.walRollRetryDelayNanos = INITIAL_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS;
+    state.walRollRetryDelayNanos = MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS;
   }
 
   private void releaseOrderedWriterHead(final WriterReplayState state) {
@@ -2641,10 +2667,10 @@ public class ConsensusPrefetchingQueue {
     private IndexedConsensusRequest head;
     private boolean fromPending;
     private boolean caughtUp;
-    private WriterProgress walRollFrontier;
+    private boolean walRollRetryInitialized;
     private int walRollAttempts;
     private long walRollRetryAfterNanos;
-    private long walRollRetryDelayNanos = INITIAL_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS;
+    private long walRollRetryDelayNanos = MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS;
 
     private WriterReplayState(final ProgressWALIterator iterator, final long consumedLocalSeq) {
       this.iterator = iterator;

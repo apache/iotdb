@@ -367,6 +367,10 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
 
     Thread.sleep(1200L);
     queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    Thread.sleep(1200L);
+    queue.drivePrefetchOnce();
 
     assertEvent(5, 1000);
     assertEvent(1, 2000);
@@ -402,6 +406,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     retryAfterField.setAccessible(true);
     final Field retryDelayField = state.getClass().getDeclaredField("walRollRetryDelayNanos");
     retryDelayField.setAccessible(true);
+    final Field consumedLocalSeqField = state.getClass().getDeclaredField("consumedLocalSeq");
+    consumedLocalSeqField.setAccessible(true);
     final Field maxAttemptsField =
         ConsensusPrefetchingQueue.class.getDeclaredField("MAX_ORDERED_WRITER_WAL_ROLL_ATTEMPTS");
     maxAttemptsField.setAccessible(true);
@@ -410,17 +416,24 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         ConsensusPrefetchingQueue.class.getDeclaredField(
             "MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS");
     maxDelayField.setAccessible(true);
-    final long maxDelay = maxDelayField.getLong(null);
-    final Field initialDelayField =
-        ConsensusPrefetchingQueue.class.getDeclaredField(
-            "INITIAL_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS");
-    initialDelayField.setAccessible(true);
-    final long initialDelay = initialDelayField.getLong(null);
+    final Method retryDelayMethod =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrderedWriterWalRollRetryDelayNanos");
+    retryDelayMethod.setAccessible(true);
+    final long initialDelay = (Long) retryDelayMethod.invoke(queue);
+    final long maxDelay = Math.max(maxDelayField.getLong(null), initialDelay);
+    final Field lastRollField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("lastOrderedWriterWalRollNanos");
+    lastRollField.setAccessible(true);
 
     assertEquals(state, replayStates.get(5));
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
     for (int attempt = 0; attempt < maxAttempts + 2; attempt++) {
       // Bypass the wall-clock delay so this test exercises the attempt budget directly.
       retryAfterField.setLong(state, 0L);
+      lastRollField.setLong(queue, Long.MIN_VALUE);
       final boolean retryable =
           (Boolean)
               forceWalRoll.invoke(
@@ -430,7 +443,9 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         final long delayAfterAttempt = retryDelayField.getLong(state);
         assertEquals(Math.min(initialDelay * (1L << (attempt + 1)), maxDelay), delayAfterAttempt);
       }
-      // Advancing the applied frontier must not reset an unresolved WAL roll episode.
+      // Consume the previous applied frontier while keeping the next frontier unresolved. This
+      // must not reset the retry budget for the existing roll episode.
+      consumedLocalSeqField.setLong(state, attempt + 1L);
       tracker.recordRemoteAppliedProgress(1000 + attempt + 1L, 5, attempt + 2L);
     }
 
@@ -451,6 +466,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
     getOrCreateWriterReplay.setAccessible(true);
     final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
     final Method forceWalRoll =
         ConsensusPrefetchingQueue.class.getDeclaredMethod(
             "forceOrderedWriterWalRollIfNeeded",
@@ -459,6 +476,11 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
             ProgressWALIterator.ScanBudget.class);
     forceWalRoll.setAccessible(true);
 
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    retryAfterField.setLong(state, 0L);
     assertTrue(
         (Boolean)
             forceWalRoll.invoke(
@@ -487,7 +509,71 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     final ProgressWALIterator.ScanBudget scanBudget =
         new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
 
+    // Give asynchronous WAL flush its configured window before probing live metadata.
+    assertFalse((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    verify(reader, never()).getCurrentWALMetaDataSnapshot();
+    verify(reader, never()).rollWALFile();
+
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
+    assertFalse((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    retryAfterField.setLong(state, 0L);
     assertTrue((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    retryAfterField.setLong(state, 0L);
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    verify(reader, times(1)).getCurrentWALMetaDataSnapshot();
+    verify(reader, times(1)).rollWALFile();
+  }
+
+  @Test
+  public void testConsumedFrontierCannotBypassQueueWalRollInterval() throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("consumed-frontier-wal-roll"), 1);
+    when(reader.getCurrentWALMetaDataSnapshot()).thenReturn(null);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
+    final Field lastRollField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("lastOrderedWriterWalRollNanos");
+    lastRollField.setAccessible(true);
+    final Field consumedLocalSeqField = state.getClass().getDeclaredField("consumedLocalSeq");
+    consumedLocalSeqField.setAccessible(true);
+    final ProgressWALIterator.ScanBudget scanBudget =
+        new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
+
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    retryAfterField.setLong(state, 0L);
+    assertTrue((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    verify(reader, times(1)).rollWALFile();
+
+    consumedLocalSeqField.setLong(state, 1L);
+    tracker.recordRemoteAppliedProgress(2000, 5, 2);
+    // Even if the per-frontier deadline is cleared, consuming the previous frontier cannot
+    // bypass the queue-wide minimum interval between blocking WAL rolls.
+    retryAfterField.setLong(state, 0L);
+    lastRollField.setLong(queue, System.nanoTime());
     assertFalse(
         (Boolean)
             forceWalRoll.invoke(
