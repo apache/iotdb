@@ -3239,9 +3239,16 @@ public class TypeServices {
                     }
                     return hash;
                   };
-              case ROW, VECTOR, UNKNOWN, VARIANT ->
-                  throw new UnSupportedDataTypeException(type.getTypeEnum().name())
-                      .setChecked(true);
+              case VARIANT ->
+                  (column, rowCount) -> {
+                    final VariantArray values = (VariantArray) column;
+                    int hash = 1;
+                    for (int i = 0; i < rowCount; i++) {
+                      hash = 31 * hash + values.hashRow(i);
+                    }
+                    return hash;
+                  };
+              case ROW, VECTOR, UNKNOWN -> (column, rowCount) -> Objects.hashCode(column);
             };
 
     public static final TypeService<ArrayValueGetter> ARRAY_VALUE_GETTER_SERVICE =
