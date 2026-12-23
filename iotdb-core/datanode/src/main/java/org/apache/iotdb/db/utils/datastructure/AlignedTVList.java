@@ -66,6 +66,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -77,6 +78,11 @@ import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_ARRAY_HEADER;
 import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_OBJECT_REF;
 
 public abstract class AlignedTVList extends TVList {
+
+  // A fresh block has timestamps and the two array headers and references charged by
+  // alignedTvListArrayMemCost. Value arrays are charged when their first value is written.
+  public static final long NEW_BLOCK_BASE_BYTES =
+      (long) ARRAY_SIZE * Long.BYTES + 2L * (NUM_BYTES_ARRAY_HEADER + NUM_BYTES_OBJECT_REF);
 
   private static final long BITMAP_RAM_COST =
       BitMap.createBitMapDynamically(ARRAY_SIZE).ramBytesUsed();
@@ -961,6 +967,20 @@ public abstract class AlignedTVList extends TVList {
     hasNull = true;
   }
 
+  /**
+   * Returns the open block's populated prefix length for memory admission. An absent value array
+   * covers no rows. Once a bitmap exists, it can represent gaps anywhere in this block.
+   */
+  public int getOpenBlockColumnCoverage(int columnIndex) {
+    if (!isTouched(columnIndex)) {
+      return 0;
+    }
+    List<BitMap> columnMaps = bitMaps == null ? null : bitMaps.get(columnIndex);
+    return columnMaps != null && columnMaps.get(timestamps.size() - 1) != null
+        ? ARRAY_SIZE
+        : blockLastRow[columnIndex];
+  }
+
   /** Materializes the open block null tails; not safe on the query thread. */
   private void materializeOpenBlockTails(int upToExclusive) {
     int arrayIndex = timestamps.size() - 1;
@@ -971,8 +991,10 @@ public abstract class AlignedTVList extends TVList {
     int openBlockRows = Math.min(rowCount - arrayIndex * ARRAY_SIZE, ARRAY_SIZE);
     int limit = Math.min(upToExclusive, openBlockRows);
     for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
-      if (!isTouched(columnIndex) || values.get(columnIndex) == null) {
-        // A released or moved column has no container left to materialize.
+      if (!isTouched(columnIndex)
+          || values.get(columnIndex) == null
+          || values.get(columnIndex).get(arrayIndex) == null) {
+        // An absent array already represents a block of nulls.
         continue;
       }
       int lastRow = blockLastRow[columnIndex];
@@ -1102,10 +1124,23 @@ public abstract class AlignedTVList extends TVList {
    */
   public synchronized int delete(long lowerBound, long upperBound) {
     int deletedNumber = 0;
-    for (int i = 0; i < dataTypes.size(); i++) {
-      deletedNumber += delete(lowerBound, upperBound, i).left;
+    for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
+      deletedNumber += delete(lowerBound, upperBound, columnIndex).left;
     }
     return deletedNumber;
+  }
+
+  @Override
+  public synchronized TVList.DeleteResult deleteWithMemSizeDelta(long lowerBound, long upperBound) {
+    int deletedNumber = 0;
+    long reclaimedMemSize = 0;
+    for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
+      ColumnDeleteResult columnDeleteResult =
+          deleteWithMemSizeDelta(lowerBound, upperBound, columnIndex);
+      deletedNumber += columnDeleteResult.deletedPoints();
+      reclaimedMemSize += columnDeleteResult.reclaimedMemSize();
+    }
+    return new TVList.DeleteResult(deletedNumber, reclaimedMemSize);
   }
 
   /*
@@ -1131,8 +1166,38 @@ public abstract class AlignedTVList extends TVList {
     if (needUpdateMinTime) {
       updateMinTime();
     }
+
     return timeDeletedCnt - prevDeletedCnt;
   }
+
+  public synchronized TVList.DeleteResult deleteTimeWithMemSizeDelta(
+      long lowerBound, long upperBound) {
+    TVList.DeleteResult valueDeleteResult = deleteWithMemSizeDelta(lowerBound, upperBound);
+    long reclaimedMemSize = valueDeleteResult.reclaimedMemSize();
+    int prevDeletedCnt = this.timeDeletedCnt;
+    for (int i = 0; i < rowCount; i++) {
+      long time = getTime(i);
+      if (time >= lowerBound && time <= upperBound) {
+        markRowNull(i);
+      }
+    }
+    boolean needUpdateMaxTime = lowerBound <= maxTime && maxTime <= upperBound;
+    if (needUpdateMaxTime) {
+      updateMaxTime();
+    }
+    boolean needUpdateMinTime = lowerBound <= minTime && minTime <= upperBound;
+    if (needUpdateMinTime) {
+      updateMinTime();
+    }
+
+    return new TVList.DeleteResult(timeDeletedCnt - prevDeletedCnt, reclaimedMemSize);
+  }
+
+  public record ColumnDeleteResult(
+      int deletedPoints, boolean fullyDeleted, long reclaimedMemSize) {}
+
+  private static final ColumnDeleteResult NO_COLUMN_DELETE_RESULT =
+      new ColumnDeleteResult(0, false, 0);
 
   private void updateMaxTime() {
     long maxTime = Long.MIN_VALUE;
@@ -1192,6 +1257,44 @@ public abstract class AlignedTVList extends TVList {
       }
     }
     return new Pair<>(deletedNumber, deleteColumn);
+  }
+
+  public synchronized ColumnDeleteResult deleteWithMemSizeDelta(
+      long lowerBound, long upperBound, int columnIndex) {
+    if (columnIndex >= values.size()) {
+      return NO_COLUMN_DELETE_RESULT;
+    }
+
+    int deletedNumber = 0;
+    boolean deleteColumn = true;
+    long reclaimedMemSize = 0;
+    for (int i = 0; i < rowCount; i++) {
+      long time = getTime(i);
+      if (time >= lowerBound && time <= upperBound) {
+        int originRowIndex = getValueIndex(i);
+        int arrayIndex = originRowIndex / ARRAY_SIZE;
+        int elementIndex = originRowIndex % ARRAY_SIZE;
+        if (arrayIndex == timestamps.size() - 1 && elementIndex >= blockLastRow[columnIndex]) {
+          // The open-block tail is implicitly null and has no value bytes to reclaim.
+          continue;
+        }
+        if (markNullValue(columnIndex, arrayIndex, elementIndex)) {
+          deletedNumber++;
+          TSDataType dataType = dataTypes.get(columnIndex);
+          if (dataType.isBinary()) {
+            Binary value = getBinaryByValueIndex(originRowIndex, columnIndex);
+            if (value != null) {
+              reclaimedMemSize += getBinarySize(value);
+            }
+          } else {
+            reclaimedMemSize += dataType.getDataTypeSize();
+          }
+        }
+      } else {
+        deleteColumn = false;
+      }
+    }
+    return new ColumnDeleteResult(deletedNumber, deleteColumn, reclaimedMemSize);
   }
 
   /*
@@ -1457,16 +1560,86 @@ public abstract class AlignedTVList extends TVList {
         time, (TsPrimitiveType) getAlignedValueForQuery(index, floatPrecision, encodingList));
   }
 
-  @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
   @Override
-  public synchronized void putAlignedValues(
+  public void putAlignedValues(
       long[] time, Object[] value, BitMap[] bitMaps, int start, int end, TSStatus[] results) {
-    putAlignedValues(time, value, bitMaps, null, start, end, results);
+    putAlignedValuesWithMemoryDelta(time, value, bitMaps, null, start, end, results);
   }
 
   /** Writes rows whose arrays only contain the written columns. */
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
-  public synchronized void putAlignedValues(
+  public void putAlignedValues(
+      long[] time,
+      Object[] value,
+      BitMap[] bitMaps,
+      int[] destColumns,
+      int start,
+      int end,
+      TSStatus[] results) {
+    putAlignedValuesWithMemoryDelta(time, value, bitMaps, destColumns, start, end, results);
+  }
+
+  /**
+   * Replaces a matching Tablet suffix in place when it is safe, returning the old Binary memory
+   * released by the replacement. Mismatched timestamps and lists visible to queries use append.
+   */
+  public long putAlignedValuesWithMemoryDelta(
+      long[] time,
+      Object[] value,
+      BitMap[] bitMaps,
+      int[] destColumns,
+      int start,
+      int end,
+      TSStatus[] results) {
+    return putAlignedValuesWithMemoryDelta(
+        time, value, bitMaps, destColumns, start, end, results, null);
+  }
+
+  /**
+   * Calculates caller-specific memory deltas after selecting the actual path and before mutation.
+   * For overwrites, this callback runs while locks keep replaced values stable.
+   *
+   * @param beforeWrite called once before mutation with {@code true} for an in-place overwrite or
+   *     {@code false} for an append; may be null when the caller needs no pre-write calculation
+   */
+  public long putAlignedValuesWithMemoryDelta(
+      long[] time,
+      Object[] value,
+      BitMap[] bitMaps,
+      int[] destColumns,
+      int start,
+      int end,
+      TSStatus[] results,
+      Consumer<Boolean> beforeWrite) {
+    if (start >= end) {
+      return 0;
+    }
+
+    if (hasMatchingTabletBounds(time, start, end)) {
+      lockQueryList();
+      try {
+        synchronized (this) {
+          if (canOverwriteTablet(time, value, destColumns, start, end)) {
+            if (beforeWrite != null) {
+              beforeWrite.accept(true);
+            }
+            return overwriteAlignedValues(
+                value, bitMaps, destColumns, start, end, results, rowCount - (end - start));
+          }
+        }
+      } finally {
+        unlockQueryList();
+      }
+    }
+    if (beforeWrite != null) {
+      beforeWrite.accept(false);
+    }
+    appendAlignedValues(time, value, bitMaps, destColumns, start, end, results);
+    return 0;
+  }
+
+  @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
+  private synchronized void appendAlignedValues(
       long[] time,
       Object[] value,
       BitMap[] bitMaps,
@@ -1528,6 +1701,168 @@ public abstract class AlignedTVList extends TVList {
     }
   }
 
+  private synchronized boolean hasMatchingTabletBounds(long[] time, int start, int end) {
+    int tabletRowCount = end - start;
+    int targetRowStart = rowCount - tabletRowCount;
+    return sorted
+        && start < end
+        && targetRowStart >= 0
+        && time[start] == getTime(targetRowStart)
+        && time[end - 1] == getTime(rowCount - 1);
+  }
+
+  // The caller holds the TVList monitor and query-list lock so row mapping and visibility are
+  // stable.
+  private boolean canOverwriteTablet(
+      long[] time, Object[] value, int[] destColumns, int start, int end) {
+    // Admission estimates indexed writes as appends because sorted rows do not map to a contiguous
+    // physical suffix. Overwriting indexed cells would reserve append blocks that are never
+    // created, so keep indexed writes on the append path to match the estimate.
+    if (!hasMatchingTabletBounds(time, start, end)
+        || indices != null
+        || !queryContextSet.isEmpty()
+        || getReferenceCount() != 0
+        || timeDeletedCnt != 0
+        || allValueColDeletedMap != null) {
+      return false;
+    }
+
+    int targetRowStart = rowCount - (end - start);
+    if (value != null) {
+      int columnCount = getColumnCount(destColumns);
+      for (int columnPosition = 0; columnPosition < columnCount; columnPosition++) {
+        if (value[columnPosition] != null
+            && values.get(getColumnIndex(destColumns, columnPosition)) == null) {
+          return false;
+        }
+      }
+    }
+    for (int inputIndex = start + 1; inputIndex < end; inputIndex++) {
+      // Duplicate timestamps rely on append order for last non-null value resolution.
+      if (time[inputIndex] == time[inputIndex - 1]
+          || time[inputIndex] != getTime(targetRowStart + inputIndex - start)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private long overwriteAlignedValues(
+      Object[] value,
+      BitMap[] bitMaps,
+      int[] destColumns,
+      int start,
+      int end,
+      TSStatus[] results,
+      int targetRowStart) {
+    long reclaimedBinaryBytes = 0;
+    int columnCount = getColumnCount(destColumns);
+    for (int columnPosition = 0; columnPosition < columnCount; columnPosition++) {
+      if (value[columnPosition] != null) {
+        int columnIndex = getColumnIndex(destColumns, columnPosition);
+        BitMap inputNulls = bitMaps == null ? null : bitMaps[columnPosition];
+        reclaimedBinaryBytes +=
+            overwriteColumn(
+                columnIndex,
+                value[columnPosition],
+                inputNulls,
+                start,
+                end,
+                targetRowStart,
+                results);
+      }
+    }
+    return reclaimedBinaryBytes;
+  }
+
+  private long overwriteColumn(
+      int columnIndex,
+      Object input,
+      BitMap inputNulls,
+      int start,
+      int end,
+      int targetRowStart,
+      TSStatus[] results) {
+    long reclaimedBinaryBytes = 0;
+    int tabletRowOffset = 0;
+    while (tabletRowOffset < end - start) {
+      int inputIndex = start + tabletRowOffset;
+      int targetRowIndex = targetRowStart + tabletRowOffset;
+      int valueIndex = getValueIndex(targetRowIndex);
+      int blockLength =
+          Math.min(end - start - tabletRowOffset, ARRAY_SIZE - valueIndex % ARRAY_SIZE);
+      if ((inputNulls == null || !inputNulls.isRangeAnyMarked(inputIndex, blockLength))
+          && (results == null || !containsFailedStatus(results, inputIndex, blockLength))) {
+        reclaimedBinaryBytes +=
+            overwriteValueRange(columnIndex, input, inputIndex, valueIndex, blockLength);
+      } else {
+        // Absent and failed cells preserve the prior value, matching duplicate-timestamp writes.
+        for (int offset = 0; offset < blockLength; offset++) {
+          int cellInputIndex = inputIndex + offset;
+          if ((inputNulls == null || !inputNulls.isMarked(cellInputIndex))
+              && (results == null || !containsFailedStatus(results, cellInputIndex, 1))) {
+            reclaimedBinaryBytes +=
+                overwriteValueRange(
+                    columnIndex, input, cellInputIndex, getValueIndex(targetRowIndex + offset), 1);
+          }
+        }
+      }
+      tabletRowOffset += blockLength;
+    }
+    return reclaimedBinaryBytes;
+  }
+
+  private long overwriteValueRange(
+      int columnIndex, Object input, int inputIndex, int valueIndex, int length) {
+    int arrayIndex = valueIndex / ARRAY_SIZE;
+    int elementIndex = valueIndex % ARRAY_SIZE;
+    List<BitMap> columnBitMaps = bitMaps == null ? null : bitMaps.get(columnIndex);
+    BitMap nulls = columnBitMaps == null ? null : columnBitMaps.get(arrayIndex);
+    Object valueArray = values.get(columnIndex).get(arrayIndex);
+    boolean openBlock = arrayIndex == timestamps.size() - 1;
+    if (openBlock && blockLastRow[columnIndex] < elementIndex) {
+      // Materialize the skipped prefix before advancing the open-block frontier.
+      markNullRange(columnIndex, arrayIndex, blockLastRow[columnIndex], elementIndex);
+      nulls = getBitMap(columnIndex, arrayIndex);
+    }
+    if (valueArray == null) {
+      valueArray = getOrCreateValueArray(columnIndex, arrayIndex, 0);
+      int liveBlockLength = Math.min(ARRAY_SIZE, rowCount - arrayIndex * ARRAY_SIZE);
+      if (length < liveBlockLength) {
+        // A previously absent block represents nulls at every visible position.
+        nulls = getBitMap(columnIndex, arrayIndex);
+        nulls.markRange(0, liveBlockLength);
+        hasNull = true;
+      }
+    }
+
+    long reclaimedBinaryBytes = 0;
+    if (dataTypes.get(columnIndex).isBinary()) {
+      Binary[] oldValues = (Binary[]) valueArray;
+      Binary[] newValues = (Binary[]) input;
+      for (int offset = 0; offset < length; offset++) {
+        Binary oldValue = oldValues[elementIndex + offset];
+        Binary newValue = newValues[inputIndex + offset];
+        if (oldValue != null) {
+          long oldValueSize = getBinarySize(oldValue);
+          reclaimedBinaryBytes += oldValueSize;
+          memoryBinaryChunkSize[columnIndex] -= oldValueSize;
+        }
+        if (newValue != null) {
+          memoryBinaryChunkSize[columnIndex] += getBinarySize(newValue);
+        }
+      }
+    }
+    System.arraycopy(input, inputIndex, valueArray, elementIndex, length);
+    if (nulls != null) {
+      nulls.unmarkRange(elementIndex, length);
+    }
+    if (openBlock) {
+      blockLastRow[columnIndex] = Math.max(blockLastRow[columnIndex], elementIndex + length);
+    }
+    return reclaimedBinaryBytes;
+  }
+
   private int getColumnCount(int[] destColumns) {
     return destColumns == null ? values.size() : destColumns.length;
   }
@@ -1582,7 +1917,7 @@ public abstract class AlignedTVList extends TVList {
     }
   }
 
-  private static boolean containsFailedStatus(TSStatus[] results, int start, int length) {
+  public static boolean containsFailedStatus(TSStatus[] results, int start, int length) {
     for (int i = start; i < start + length; i++) {
       if (results[i] != null && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return true;
@@ -1632,17 +1967,37 @@ public abstract class AlignedTVList extends TVList {
       }
       int columnIndex = getColumnIndex(destColumns, i);
       Object targetArray = getOrCreateValueArray(columnIndex, arrayIndex, elementIndex);
-      System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
-
       if (dataTypes.get(columnIndex).isBinary()) {
+        BitMap inputBitMap = bitMaps == null ? null : bitMaps[i];
         Binary[] binaryValues = (Binary[]) targetArray;
-        // update raw size of Text chunk
-        for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
-          memoryBinaryChunkSize[columnIndex] +=
-              binaryValues[elementIndex + valueIndex] != null
-                  ? getBinarySize(binaryValues[elementIndex + valueIndex])
-                  : 0;
+        if ((inputBitMap == null || !inputBitMap.isRangeAnyMarked(idx, remaining))
+            && (results == null || !containsFailedStatus(results, idx, remaining))) {
+          System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
+          for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
+            if (binaryValues[elementIndex + valueIndex] != null) {
+              memoryBinaryChunkSize[columnIndex] +=
+                  getBinarySize(binaryValues[elementIndex + valueIndex]);
+            }
+          }
+        } else {
+          Binary[] inputValues = (Binary[]) value[i];
+          for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
+            int inputIndex = idx + valueIndex;
+            boolean isNull = inputBitMap != null && inputBitMap.isMarked(inputIndex);
+            boolean isFailed = results != null && containsFailedStatus(results, inputIndex, 1);
+            if (isNull || isFailed) {
+              binaryValues[elementIndex + valueIndex] = null;
+            } else {
+              Binary inputValue = inputValues[inputIndex];
+              binaryValues[elementIndex + valueIndex] = inputValue;
+              if (inputValue != null) {
+                memoryBinaryChunkSize[columnIndex] += getBinarySize(inputValue);
+              }
+            }
+          }
         }
+      } else {
+        System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
       }
     }
   }
@@ -1677,7 +2032,9 @@ public abstract class AlignedTVList extends TVList {
       valueArray = getPrimitiveArraysByType(dataTypes.get(columnIndex));
       columnValues.set(arrayIndex, valueArray);
       updateStructureRamCost(previousContainerCost, columnValues);
-      markTouched(columnIndex);
+      if (arrayIndex == timestamps.size() - 1) {
+        markTouched(columnIndex);
+      }
       materializedValueArrayCounts[columnIndex]++;
       materializedValueArrayMemCost += primitiveArrayMemCost(dataTypes.get(columnIndex));
       if (elementIndex > 0) {
@@ -1965,13 +2322,9 @@ public abstract class AlignedTVList extends TVList {
     if (size == 0) {
       return size;
     }
-    // time array mem size
-    size += PrimitiveArrayManager.ARRAY_SIZE * 8L;
-    // array headers mem size
-    size += (long) NUM_BYTES_ARRAY_HEADER * (2 + measurementColumnNum);
-    // Object references size in ArrayList
-    size += (long) NUM_BYTES_OBJECT_REF * (2 + measurementColumnNum);
-    return size;
+    return NEW_BLOCK_BASE_BYTES
+        + size
+        + (long) measurementColumnNum * (NUM_BYTES_ARRAY_HEADER + NUM_BYTES_OBJECT_REF);
   }
 
   /**
@@ -1994,15 +2347,10 @@ public abstract class AlignedTVList extends TVList {
       }
     }
 
-    // time array mem size
-    size += PrimitiveArrayManager.ARRAY_SIZE * 8L;
-    // index array mem size
-    size += (indices != null) ? PrimitiveArrayManager.ARRAY_SIZE * 4L : 0;
-    // array headers mem size
-    size += (long) NUM_BYTES_ARRAY_HEADER * (2 + retainedColumnNum);
-    // Object references size in ArrayList
-    size += (long) NUM_BYTES_OBJECT_REF * (2 + retainedColumnNum);
-    return size;
+    return NEW_BLOCK_BASE_BYTES
+        + size
+        + (indices != null ? (long) ARRAY_SIZE * Integer.BYTES : 0)
+        + (long) retainedColumnNum * (NUM_BYTES_ARRAY_HEADER + NUM_BYTES_OBJECT_REF);
   }
 
   public long alignedTvListArrayMemCostWithoutPrimitiveArrays() {
@@ -2253,13 +2601,31 @@ public abstract class AlignedTVList extends TVList {
     throw new UnsupportedOperationException(ERR_DATATYPE_NOT_CONSISTENT);
   }
 
+  // Active columns are in physical order. Older lists may predate some trailing columns.
+  private int getWALColumnCount(int[] activeColumns) {
+    if (activeColumns == null) {
+      return dataTypes.size();
+    }
+    int count = Math.min(activeColumns.length, dataTypes.size());
+    while (count > 0 && activeColumns[count - 1] >= dataTypes.size()) {
+      count--;
+    }
+    return count;
+  }
+
   @Override
   public int serializedSize() {
-    int size = (1 + dataTypes.size()) * Byte.BYTES + 2 * Integer.BYTES;
+    return serializedSize(null);
+  }
+
+  public int serializedSize(int[] activeColumns) {
+    int columnCount = getWALColumnCount(activeColumns);
+    int size = (1 + columnCount) * Byte.BYTES + 2 * Integer.BYTES;
     // time
     size += rowCount * Long.BYTES;
     // value
-    for (int columnIndex = 0; columnIndex < values.size(); ++columnIndex) {
+    for (int position = 0; position < columnCount; ++position) {
+      int columnIndex = getColumnIndex(activeColumns, position);
       Type type = Type.fromTsDataType(dataTypes.get(columnIndex));
       size +=
           TypeServices.StorageEngine.SEGMENTED_ARRAY_SERIALIZED_SIZE_SERVICE
@@ -2267,44 +2633,81 @@ public abstract class AlignedTVList extends TVList {
               .calculate(values.get(columnIndex), rowCount, ARRAY_SIZE);
     }
     // bitmap
-    size += rowCount * dataTypes.size() * Byte.BYTES;
+    size += rowCount * columnCount * Byte.BYTES;
 
     // have timeColDeletedMap
     size += Byte.BYTES;
     if (timeColDeletedMap != null) {
-      int length = timeColDeletedMap.getByteArray().length;
-      // WALWriteUtils writes the bitmap length as a fixed-width int after the existing payload.
-      size += Integer.BYTES + length * Byte.BYTES;
+      // A deletion may have happened before later rows were appended.
+      size += Integer.BYTES + BitMap.getSizeOfBytes(rowCount);
     }
     return size;
   }
 
   @Override
   public void serializeToWAL(IWALByteBufferView buffer) {
+    serializeToWAL(buffer, null);
+  }
+
+  // Keep the timestamp order and the physical row mapping stable against concurrent sort().
+  public synchronized void serializeToWAL(IWALByteBufferView buffer, int[] activeColumns) {
     WALWriteUtils.write(TSDataType.VECTOR, buffer);
-    buffer.putInt(dataTypes.size());
-    for (TSDataType dataType : dataTypes) {
-      buffer.put(dataType.serialize());
+    int columnCount = getWALColumnCount(activeColumns);
+    buffer.putInt(columnCount);
+    for (int position = 0; position < columnCount; ++position) {
+      buffer.put(dataTypes.get(getColumnIndex(activeColumns, position)).serialize());
     }
     buffer.putInt(rowCount);
     // time
     for (int rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
       buffer.putLong(getTime(rowIndex));
     }
-    // serialize value and bitmap by column
-    for (int columnIndex = 0; columnIndex < values.size(); columnIndex++) {
-      TypeServices.StorageEngine.ALIGNED_WAL_BATCH_WRITER_SERVICE
-          .call(Type.fromTsDataType(dataTypes.get(columnIndex)))
-          .write(this, columnIndex, values.get(columnIndex), rowCount, buffer);
+    // Sorting puts timestamps in logical order while values remain in physical order. Serializing
+    // value arrays directly would pair timestamps with the wrong cells, so indexed lists serialize
+    // each value through getValueIndex(row).
+    for (int position = 0; position < columnCount; ++position) {
+      int columnIndex = getColumnIndex(activeColumns, position);
+      Type type = Type.fromTsDataType(dataTypes.get(columnIndex));
+      List<Object> arrays = values.get(columnIndex);
+      if (indices == null) {
+        TypeServices.StorageEngine.ALIGNED_WAL_BATCH_WRITER_SERVICE
+            .call(type)
+            .write(this, columnIndex, arrays, rowCount, buffer);
+      } else {
+        TypeServices.WALColumnWriter writer =
+            TypeServices.StorageEngine.WAL_ARRAY_WRITER_SERVICE.call(type);
+        for (int row = 0; row < rowCount; row++) {
+          int valueIndex = getValueIndex(row);
+          int offset = valueIndex % ARRAY_SIZE;
+          writer.write(arrays.get(valueIndex / ARRAY_SIZE), buffer, offset, offset + 1);
+          WALWriteUtils.write(isNullValue(valueIndex, columnIndex), buffer);
+        }
+      }
     }
 
     if (timeColDeletedMap != null) {
       buffer.put((byte) 1);
-      WALWriteUtils.write(timeColDeletedMap.getByteArray().length, buffer);
-      buffer.put(timeColDeletedMap.getByteArray());
+      byte[] deletions = getTimeDeletionBytesForWAL();
+      WALWriteUtils.write(deletions.length, buffer);
+      buffer.put(deletions);
     } else {
       buffer.put((byte) 0);
     }
+  }
+
+  private byte[] getTimeDeletionBytesForWAL() {
+    if (indices == null) {
+      byte[] bytes = timeColDeletedMap.getByteArray();
+      int length = BitMap.getSizeOfBytes(rowCount);
+      return bytes.length == length ? bytes : Arrays.copyOf(bytes, length);
+    }
+    BitMap deletions = new BitMap(rowCount);
+    for (int row = 0; row < rowCount; row++) {
+      if (isTimeDeleted(row)) {
+        deletions.mark(row);
+      }
+    }
+    return deletions.getByteArray();
   }
 
   @SuppressWarnings("java:S6541")
@@ -2351,9 +2754,21 @@ public abstract class AlignedTVList extends TVList {
     boolean hasTimeColDeletedMap = stream.read() == 1;
     if (hasTimeColDeletedMap) {
       int length = stream.readInt();
-      byte[] bytes = new byte[length];
-      stream.readFully(bytes);
+      // Older snapshots can end the bitmap at the last deletion. Appended rows are live.
+      byte[] bytes = new byte[Math.max(length, BitMap.getSizeOfBytes(rowCount))];
+      stream.readFully(bytes, 0, length);
       tvList.timeColDeletedMap = new BitMap(rowCount, bytes);
+      // The initial append included deleted rows. Restore the count and live time bounds together.
+      tvList.minTime = Long.MAX_VALUE;
+      tvList.maxTime = Long.MIN_VALUE;
+      for (int row = 0; row < rowCount; row++) {
+        if (tvList.timeColDeletedMap.isMarked(row)) {
+          tvList.timeDeletedCnt++;
+        } else {
+          tvList.minTime = Math.min(tvList.minTime, times[row]);
+          tvList.maxTime = Math.max(tvList.maxTime, times[row]);
+        }
+      }
     }
 
     tvList.setAccountedRamSize(tvList.getArrayRamSize(), tvList.getStructureRamSize());

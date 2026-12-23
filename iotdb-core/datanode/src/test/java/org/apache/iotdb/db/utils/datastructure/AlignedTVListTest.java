@@ -21,6 +21,7 @@ package org.apache.iotdb.db.utils.datastructure;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTest;
+import org.apache.iotdb.db.utils.MemUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
@@ -90,6 +91,21 @@ public class AlignedTVListTest {
 
     Pair<Integer, Boolean> deleted = list.delete(1, 1, 0);
     Assert.assertEquals(0, deleted.left.intValue());
+    list.clear();
+  }
+
+  // Deleting an implicit null in the open block must reclaim neither a value nor memory bytes.
+  @Test
+  public void testDeleteWithMemSizeDeltaDoesNotCountImplicitOpenBlockNull() {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    list.putAlignedValue(0, new Object[] {1L});
+    list.putAlignedValue(1, new Object[0], new int[0]);
+
+    AlignedTVList.ColumnDeleteResult deleteResult = list.deleteWithMemSizeDelta(1, 1, 0);
+
+    Assert.assertEquals(0, deleteResult.deletedPoints());
+    Assert.assertEquals(0, deleteResult.reclaimedMemSize());
     list.clear();
   }
 
@@ -424,6 +440,309 @@ public class AlignedTVListTest {
     Assert.assertEquals(1, AlignedTVList.buildResultBitMapBytes(new TSStatus[8], 0, 0, 8).length);
   }
 
+  // Bitmap-null and failed Binary cells carry input payloads that must be discarded while valid
+  // neighboring payloads remain in the TVList and in its memory estimate.
+  @Test
+  public void testAlignedBinaryAppendDoesNotRetainNullOrFailedPayloads() {
+    AlignedTVList tvList = AlignedTVList.newAlignedList(List.of(TSDataType.TEXT));
+    long[] times = new long[] {0, 1, 2, 3};
+    Binary[] values =
+        new Binary[] {
+          new Binary("kept-0", TSFileConfig.STRING_CHARSET),
+          new Binary("null-payload", TSFileConfig.STRING_CHARSET),
+          new Binary("failed-payload", TSFileConfig.STRING_CHARSET),
+          new Binary("kept-3", TSFileConfig.STRING_CHARSET)
+        };
+    BitMap nullValues = new BitMap(values.length);
+    nullValues.mark(1);
+    TSStatus[] results = new TSStatus[values.length];
+    results[2] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+
+    tvList.putAlignedValues(
+        times, new Object[] {values}, new BitMap[] {nullValues}, 0, values.length, results);
+
+    long retainedBinaryBytes =
+        MemUtils.getBinarySize(values[0]) + MemUtils.getBinarySize(values[3]);
+    Assert.assertNull(tvList.getBinaryByValueIndex(1, 0));
+    Assert.assertNull(tvList.getBinaryByValueIndex(2, 0));
+    Assert.assertEquals(retainedBinaryBytes, tvList.memoryBinaryChunkSize[0]);
+    Assert.assertEquals(
+        retainedBinaryBytes,
+        MemUtils.getBinaryColumnSize(values, 0, values.length, results, nullValues));
+  }
+
+  // A nonzero Tablet slice with matching timestamps replaces rows across block boundaries while
+  // bitmap-null and failed cells preserve their previous values and the row count stays fixed.
+  @Test
+  public void testAlignedTabletOverwritesMatchingRowsInPlace() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(Arrays.asList(TSDataType.INT64, TSDataType.INT64));
+    int rowCount = ARRAY_SIZE + 3;
+    long[] initialTimes = new long[rowCount];
+    long[][] initialValues = new long[2][rowCount];
+    for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      initialTimes[rowIndex] = rowIndex;
+      initialValues[0][rowIndex] = rowIndex + 100L;
+      initialValues[1][rowIndex] = rowIndex + 200L;
+    }
+    tvList.putAlignedValues(initialTimes, initialValues, null, 0, rowCount, null);
+    long ramSizeBeforeOverwrite = tvList.calculateRamSize().getRamSize();
+
+    long[] tabletTimes = new long[rowCount + 2];
+    long[][] tabletValues = new long[2][rowCount + 2];
+    for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      tabletTimes[rowIndex + 1] = rowIndex;
+      tabletValues[0][rowIndex + 1] = rowIndex + 1000L;
+      tabletValues[1][rowIndex + 1] = rowIndex + 2000L;
+    }
+    BitMap[] bitMaps = new BitMap[] {new BitMap(rowCount + 2), null};
+    bitMaps[0].mark(2);
+    TSStatus[] results = new TSStatus[rowCount + 2];
+    results[4] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+
+    tvList.putAlignedValuesWithMemoryDelta(
+        tabletTimes, tabletValues, bitMaps, null, 1, rowCount + 1, results);
+
+    Assert.assertEquals(rowCount, tvList.rowCount());
+    Assert.assertEquals(ramSizeBeforeOverwrite, tvList.calculateRamSize().getRamSize());
+    Assert.assertEquals(1000L, tvList.getLongByValueIndex(0, 0));
+    Assert.assertEquals(101L, tvList.getLongByValueIndex(1, 0));
+    Assert.assertEquals(103L, tvList.getLongByValueIndex(3, 0));
+    Assert.assertEquals(2000L, tvList.getLongByValueIndex(0, 1));
+    Assert.assertEquals(203L, tvList.getLongByValueIndex(3, 1));
+    Assert.assertEquals(1000L + ARRAY_SIZE, tvList.getLongByValueIndex(ARRAY_SIZE, 0));
+    Assert.assertEquals(1000L + rowCount - 1, tvList.getLongByValueIndex(rowCount - 1, 0));
+    Assert.assertEquals(0L, tvList.getTime(0));
+    Assert.assertEquals(rowCount - 1L, tvList.getTime(rowCount - 1));
+  }
+
+  // A matching Tablet suffix spans two blocks; it replaces only that tail and leaves earlier rows
+  // and masked or failed cells untouched.
+  @Test
+  public void testAlignedTabletOverwritesMatchingSuffixInPlace() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(Arrays.asList(TSDataType.INT64, TSDataType.INT64));
+    int initialRowCount = ARRAY_SIZE + 5;
+    long[] initialTimes = new long[initialRowCount];
+    long[][] initialValues = new long[2][initialRowCount];
+    for (int rowIndex = 0; rowIndex < initialRowCount; rowIndex++) {
+      initialTimes[rowIndex] = rowIndex;
+      initialValues[0][rowIndex] = rowIndex + 100L;
+      initialValues[1][rowIndex] = rowIndex + 200L;
+    }
+    tvList.putAlignedValues(initialTimes, initialValues, null, 0, initialRowCount, null);
+    long ramSizeBeforeOverwrite = tvList.calculateRamSize().getRamSize();
+
+    int tabletRowCount = ARRAY_SIZE + 2;
+    int tabletStart = 1;
+    int tabletEnd = tabletStart + tabletRowCount;
+    long[][] tabletValues = new long[2][tabletEnd + 1];
+    long[] tabletTimes = new long[tabletEnd + 1];
+    for (int rowOffset = 0; rowOffset < tabletRowCount; rowOffset++) {
+      int inputIndex = tabletStart + rowOffset;
+      long timestamp = initialRowCount - tabletRowCount + rowOffset;
+      tabletTimes[inputIndex] = timestamp;
+      tabletValues[0][inputIndex] = timestamp + 1000;
+      tabletValues[1][inputIndex] = timestamp + 2000;
+    }
+    BitMap[] bitMaps = new BitMap[] {new BitMap(tabletEnd + 1), null};
+    bitMaps[0].mark(tabletStart + 1);
+    TSStatus[] results = new TSStatus[tabletEnd + 1];
+    results[tabletStart + 3] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+
+    tvList.putAlignedValues(tabletTimes, tabletValues, bitMaps, tabletStart, tabletEnd, results);
+
+    Assert.assertEquals(initialRowCount, tvList.rowCount());
+    Assert.assertEquals(ramSizeBeforeOverwrite, tvList.calculateRamSize().getRamSize());
+    Assert.assertEquals(100L, tvList.getLongByValueIndex(0, 0));
+    int suffixStart = initialRowCount - tabletRowCount;
+    Assert.assertEquals(100L + suffixStart - 1, tvList.getLongByValueIndex(suffixStart - 1, 0));
+    Assert.assertEquals(1000L + suffixStart, tvList.getLongByValueIndex(suffixStart, 0));
+    Assert.assertEquals(100L + suffixStart + 1, tvList.getLongByValueIndex(suffixStart + 1, 0));
+    Assert.assertEquals(100L + suffixStart + 3, tvList.getLongByValueIndex(suffixStart + 3, 0));
+    Assert.assertEquals(1000L + ARRAY_SIZE, tvList.getLongByValueIndex(ARRAY_SIZE, 0));
+    Assert.assertEquals(2000L + suffixStart, tvList.getLongByValueIndex(suffixStart, 1));
+  }
+
+  // A matching suffix can materialize a column in the open block after sparse appends. The block
+  // frontier must advance so readers keep the new values visible and the skipped row remains null.
+  @Test
+  public void testAlignedTabletOverwriteMaterializesPreviouslyAbsentOpenBlockColumn() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(Arrays.asList(TSDataType.INT64, TSDataType.INT64));
+    long[] initialTimes = new long[ARRAY_SIZE];
+    long[][] initialValues = new long[][] {new long[ARRAY_SIZE], new long[ARRAY_SIZE]};
+    for (int rowIndex = 0; rowIndex < ARRAY_SIZE; rowIndex++) {
+      initialTimes[rowIndex] = rowIndex;
+      initialValues[0][rowIndex] = rowIndex + 100L;
+      initialValues[1][rowIndex] = rowIndex + 200L;
+    }
+    tvList.putAlignedValues(initialTimes, initialValues, null, 0, ARRAY_SIZE, null);
+
+    long[] appendedTimes = new long[] {ARRAY_SIZE, ARRAY_SIZE + 1L, ARRAY_SIZE + 2L};
+    long[][] appendedValues = new long[][] {{300L, 301L, 302L}};
+    tvList.putAlignedValues(
+        appendedTimes, appendedValues, null, new int[] {0}, 0, appendedTimes.length, null);
+
+    long[] overwriteTimes = new long[] {ARRAY_SIZE + 1L, ARRAY_SIZE + 2L};
+    long[][] overwriteValues = new long[][] {{1001L, 1002L}};
+    tvList.putAlignedValues(
+        overwriteTimes, overwriteValues, null, new int[] {1}, 0, overwriteTimes.length, null);
+
+    Assert.assertEquals(ARRAY_SIZE + 3, tvList.rowCount());
+    Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE, 1));
+    Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE + 1, 1));
+    Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE + 2, 1));
+    Assert.assertEquals(1001L, tvList.getLongByValueIndex(ARRAY_SIZE + 1, 1));
+    Assert.assertEquals(1002L, tvList.getLongByValueIndex(ARRAY_SIZE + 2, 1));
+
+    tvList.materializeOpenBlockForRead();
+
+    Assert.assertFalse(tvList.isNullValue(ARRAY_SIZE + 1, 1));
+    Assert.assertEquals(1001L, tvList.getLongByValueIndex(ARRAY_SIZE + 1, 1));
+    tvList.clear();
+  }
+
+  // Extended-column bitmap-null writes must stay null after open-block materialization.
+  @Test
+  public void testOverwriteMaterializesNullBitmapForExtendedColumn() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Collections.singletonList(TSDataType.INT64)));
+    int rowCount = ARRAY_SIZE + 5;
+    long[] times = new long[rowCount];
+    long[] initialValues = new long[rowCount];
+    for (int row = 0; row < rowCount; row++) {
+      times[row] = row;
+      initialValues[row] = row;
+    }
+    tvList.putAlignedValues(times, new Object[] {initialValues}, null, 0, rowCount, null);
+    tvList.extendColumn(TSDataType.INT64);
+
+    long[] overwriteValues = new long[rowCount];
+    Arrays.fill(overwriteValues, 7L);
+    BitMap newColumnBitMap = new BitMap(rowCount);
+    newColumnBitMap.mark(rowCount - 1);
+    tvList.putAlignedValuesWithMemoryDelta(
+        times,
+        new Object[] {overwriteValues, overwriteValues},
+        new BitMap[] {null, newColumnBitMap},
+        null,
+        0,
+        rowCount,
+        null);
+
+    Assert.assertFalse(tvList.isNullValue(rowCount - 2, 1));
+    Assert.assertTrue(tvList.isNullValue(rowCount - 1, 1));
+
+    tvList.materializeOpenBlockForRead();
+    Assert.assertTrue(tvList.isNullValue(rowCount - 1, 1));
+    tvList.clear();
+  }
+
+  // Binary suffix replacement returns only the old payloads it replaces and keeps the per-column
+  // memory tracker equal to the Binary objects still referenced by the TVList.
+  @Test
+  public void testAlignedBinaryOverwriteReturnsReclaimedTextDataBytes() {
+    AlignedTVList tvList = AlignedTVList.newAlignedList(List.of(TSDataType.TEXT));
+    Binary[] oldValues =
+        new Binary[] {
+          new Binary("old-0", TSFileConfig.STRING_CHARSET),
+          new Binary("old-1", TSFileConfig.STRING_CHARSET),
+          new Binary("old-2", TSFileConfig.STRING_CHARSET),
+          new Binary("old-3", TSFileConfig.STRING_CHARSET)
+        };
+    long[] times = new long[] {0, 1, 2, 3};
+    tvList.putAlignedValues(times, new Object[] {oldValues}, null, 0, times.length, null);
+
+    Binary[] newValues =
+        new Binary[] {
+          new Binary("new-0", TSFileConfig.STRING_CHARSET),
+          new Binary("new-1", TSFileConfig.STRING_CHARSET),
+          new Binary("new-2", TSFileConfig.STRING_CHARSET),
+          new Binary("new-3", TSFileConfig.STRING_CHARSET)
+        };
+    BitMap[] bitMaps = new BitMap[] {new BitMap(times.length)};
+    bitMaps[0].mark(2);
+    TSStatus[] results = new TSStatus[times.length];
+    results[3] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+
+    long reclaimedBinaryBytes =
+        tvList.putAlignedValuesWithMemoryDelta(
+            times, new Object[] {newValues}, bitMaps, null, 0, times.length, results);
+
+    Assert.assertEquals(
+        MemUtils.getBinarySize(oldValues[0]) + MemUtils.getBinarySize(oldValues[1]),
+        reclaimedBinaryBytes);
+    Assert.assertEquals(oldValues[2], tvList.getBinaryByValueIndex(2, 0));
+    Assert.assertEquals(oldValues[3], tvList.getBinaryByValueIndex(3, 0));
+    Assert.assertEquals(
+        MemUtils.getBinarySize(newValues[0])
+            + MemUtils.getBinarySize(newValues[1])
+            + MemUtils.getBinarySize(oldValues[2])
+            + MemUtils.getBinarySize(oldValues[3]),
+        tvList.memoryBinaryChunkSize[0]);
+    Assert.assertEquals(times.length, tvList.rowCount());
+  }
+
+  // Equal endpoints with a different interior timestamp must append because every timestamp is
+  // checked before selecting the in-place path.
+  @Test
+  public void testAlignedTabletWithInteriorTimestampMismatchAppends() {
+    AlignedTVList tvList = AlignedTVList.newAlignedList(List.of(TSDataType.INT64));
+    long[] initialTimes = new long[] {10, 20, 30};
+    long[][] initialValues = new long[][] {{1, 2, 3}};
+    tvList.putAlignedValues(initialTimes, initialValues, null, 0, initialTimes.length, null);
+
+    long[] tabletTimes = new long[] {10, 21, 30};
+    long[][] tabletValues = new long[][] {{4, 5, 6}};
+    tvList.putAlignedValuesWithMemoryDelta(
+        tabletTimes, tabletValues, null, null, 0, tabletTimes.length, null);
+
+    Assert.assertEquals(6, tvList.rowCount());
+    Assert.assertEquals(4L, tvList.getLongByValueIndex(3, 0));
+    Assert.assertEquals(5L, tvList.getLongByValueIndex(4, 0));
+    Assert.assertEquals(6L, tvList.getLongByValueIndex(5, 0));
+  }
+
+  // Matching sorted timestamps with a non-identity physical mapping are appended so the mapping
+  // stays unchanged and the existing values remain intact.
+  @Test
+  public void testAlignedTabletAppendsWhenSortedRowsHavePhysicalIndexMapping() {
+    AlignedTVList tvList = AlignedTVList.newAlignedList(List.of(TSDataType.INT64));
+    int rowCount = ARRAY_SIZE + 3;
+    long[] insertionTimes = new long[rowCount];
+    long[][] insertionValues = new long[1][rowCount];
+    for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      insertionTimes[rowIndex] = rowCount - rowIndex;
+      insertionValues[0][rowIndex] = rowIndex;
+    }
+    tvList.putAlignedValues(insertionTimes, insertionValues, null, 0, rowCount, null);
+    tvList.sort();
+    Assert.assertNotNull(tvList.getIndices());
+
+    long[] sortedTabletTimes = new long[rowCount];
+    long[][] sortedTabletValues = new long[1][rowCount];
+    for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      sortedTabletTimes[rowIndex] = tvList.getTime(rowIndex);
+      sortedTabletValues[0][rowIndex] = sortedTabletTimes[rowIndex] + 2000L;
+    }
+
+    tvList.putAlignedValues(sortedTabletTimes, sortedTabletValues, null, 0, rowCount, null);
+
+    Assert.assertEquals(rowCount * 2, tvList.rowCount());
+    for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      int physicalValueIndex = tvList.getValueIndex(rowIndex);
+      Assert.assertEquals(rowIndex + 1L, tvList.getTime(rowIndex));
+      Assert.assertEquals(
+          rowCount - rowIndex - 1L, tvList.getLongByValueIndex(physicalValueIndex, 0));
+      int appendedRowIndex = rowCount + rowIndex;
+      Assert.assertEquals(rowIndex + 1L, tvList.getTime(appendedRowIndex));
+      Assert.assertEquals(
+          tvList.getTime(appendedRowIndex) + 2000L,
+          tvList.getLongByValueIndex(tvList.getValueIndex(appendedRowIndex), 0));
+    }
+  }
+
   @Test
   public void testEmptyInputBitmapsDoNotMaterializeMemTableBitmaps() {
     AlignedTVList tvList = AlignedTVList.newAlignedList(List.of(TSDataType.INT64));
@@ -750,6 +1069,76 @@ public class AlignedTVListTest {
         restored.getAlignedValue(ARRAY_SIZE + 1).toString());
   }
 
+  // A delete may precede many appends. Older snapshots only stored the bytes covering the
+  // rows present at deletion, so later rows must be restored as live.
+  @Test
+  public void testRestoreShortTimeDeletionBitmap() throws IOException {
+    int rows = 203;
+    AlignedTVList list = AlignedTVList.newAlignedList(Collections.singletonList(TSDataType.INT64));
+    for (int row = 0; row < rows; row++) {
+      list.putAlignedValue(row, new Object[] {(long) row});
+      if (row == 2) {
+        list.deleteTime(1, 1);
+      }
+    }
+    WALByteBufferForTest buffer =
+        new WALByteBufferForTest(ByteBuffer.allocate(list.serializedSize()));
+    list.serializeToWAL(buffer);
+    ByteBuffer snapshot = buffer.getBuffer();
+    Assert.assertEquals(list.serializedSize(), snapshot.position());
+    // Locate the deletion bitmap after the vector header, times, values and null flags.
+    int lengthOffset = 3 * Byte.BYTES + 2 * Integer.BYTES + rows * (2 * Long.BYTES + Byte.BYTES);
+    Assert.assertEquals(1, snapshot.get(lengthOffset - 1));
+    int length = snapshot.getInt(lengthOffset);
+    Assert.assertEquals(snapshot.position(), lengthOffset + Integer.BYTES + length);
+    // Reproduce the single-byte bitmap of a legacy snapshot even if the writer pads it.
+    snapshot.putInt(lengthOffset, 1);
+    DataInputStream stream =
+        new DataInputStream(
+            new ByteArrayInputStream(snapshot.array(), 0, lengthOffset + Integer.BYTES + 1));
+    AlignedTVList restored = AlignedTVList.deserialize(stream);
+    Assert.assertEquals(-1, stream.read());
+    for (int row = 0; row < rows; row++) {
+      Assert.assertEquals(row == 1, restored.isTimeDeleted(row));
+    }
+    Assert.assertEquals(rows - 1, restored.deleteTime(0, rows - 1));
+    Assert.assertTrue(restored.isAllDeleted());
+    Assert.assertEquals(BitMap.getSizeOfBytes(rows), length);
+  }
+
+  // Sorting reverses the order across two blocks. WAL must align values, sparse nulls and a
+  // time deletion with their timestamps, including the missing first physical Binary block.
+  @Test
+  public void testSortedSnapshotPreservesValuesAndDeletions() throws IOException {
+    AlignedTVList list =
+        AlignedTVList.newAlignedList(Arrays.asList(TSDataType.INT32, TSDataType.TEXT));
+    Binary text = new Binary("last", TSFileConfig.STRING_CHARSET);
+    for (int row = 0; row <= ARRAY_SIZE; row++) {
+      list.putAlignedValue(ARRAY_SIZE - row, new Object[] {row, row == ARRAY_SIZE ? text : null});
+    }
+    list.deleteTime(1, 1);
+    list.sort();
+    WALByteBufferForTest buffer =
+        new WALByteBufferForTest(ByteBuffer.allocate(list.serializedSize()));
+    list.serializeToWAL(buffer);
+    Assert.assertEquals(list.serializedSize(), buffer.getBuffer().position());
+    DataInputStream stream =
+        new DataInputStream(new ByteArrayInputStream(buffer.getBuffer().array()));
+    AlignedTVList restored = AlignedTVList.deserialize(stream);
+    Assert.assertEquals(-1, stream.read());
+    Assert.assertEquals(ARRAY_SIZE + 1, restored.rowCount());
+    for (int row = 0; row <= ARRAY_SIZE; row++) {
+      Assert.assertEquals(row, restored.getTime(row));
+      Assert.assertEquals(row == 1, restored.isTimeDeleted(row));
+      Assert.assertEquals(row == 1, restored.isNullValue(row, 0));
+      if (row != 1) {
+        Assert.assertEquals(ARRAY_SIZE - row, restored.getIntByValueIndex(row, 0));
+      }
+      Assert.assertEquals(row != 0, restored.isNullValue(row, 1));
+    }
+    Assert.assertEquals(text, restored.getBinaryByValueIndex(0, 1));
+  }
+
   @Test
   public void testSerializedSizeIncludesDeletedTimeBitmap() throws IOException {
     AlignedTVList list = AlignedTVList.newAlignedList(Arrays.asList(TSDataType.INT64));
@@ -854,10 +1243,10 @@ public class AlignedTVListTest {
 
     tvList.putAlignedValues(
         ArrayUtils.toPrimitive(timeList.toArray(new Long[0])), vectorArray, bitMaps, 0, 10, null);
-    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 720);
+    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 540);
 
     tvList.delete(5, 15);
-    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 720);
+    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 540);
 
     tvList.deleteColumn(0);
     Assert.assertEquals(tvList.memoryBinaryChunkSize.length, 2);
@@ -870,12 +1259,12 @@ public class AlignedTVListTest {
     tvList.extendColumn(TSDataType.TEXT);
     Assert.assertEquals(tvList.memoryBinaryChunkSize.length, 4);
     Assert.assertEquals(tvList.memoryBinaryChunkSize[0], 0);
-    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 720);
+    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 540);
 
     tvList.delete(4, 6);
     Assert.assertEquals(tvList.memoryBinaryChunkSize.length, 4);
     Assert.assertEquals(tvList.memoryBinaryChunkSize[0], 0);
-    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 720);
+    Assert.assertEquals(tvList.memoryBinaryChunkSize[1], 540);
 
     tvList.clear();
     Assert.assertEquals(tvList.memoryBinaryChunkSize[0], 0);
