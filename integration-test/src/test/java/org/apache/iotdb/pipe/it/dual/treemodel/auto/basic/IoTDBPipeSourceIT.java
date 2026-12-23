@@ -68,6 +68,10 @@ public class IoTDBPipeSourceIT extends AbstractPipeTreeModelSharedClusterIT {
     super.setupConfig();
     senderEnv
         .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+    senderEnv
+        .getConfig()
         .getCommonConfig()
         .setAutoCreateSchemaEnabled(true)
         .setDatanodeMemoryProportion("3:3:1:1:1:0")
