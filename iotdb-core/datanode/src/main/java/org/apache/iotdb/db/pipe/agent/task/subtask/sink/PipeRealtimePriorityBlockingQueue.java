@@ -318,7 +318,7 @@ public class PipeRealtimePriorityBlockingQueue extends UnboundedBlockingPendingQ
               .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
     if (eventsToBeRemovedGroupByCommitterKey.isEmpty()) {
-      LOGGER.info(
+      LOGGER.debug(
           DataNodePipeMessages.REGION_NO_TSFILEINSERTIONEVENTS_TO_REPLACE_FOR_SOURCE,
           regionId,
           sourceFiles.stream()

@@ -440,6 +440,29 @@ public class PipeRealtimePriorityBlockingQueueTest {
   }
 
   @Test
+  public void testEmitCompactionResultProcessesSharedQueueOnce() throws Exception {
+    final PipeRealtimePriorityBlockingQueue queue =
+        Mockito.spy(new PipeRealtimePriorityBlockingQueue(true));
+    final PipeSinkSubtaskLifeCycle firstLifeCycle = Mockito.mock(PipeSinkSubtaskLifeCycle.class);
+    final PipeSinkSubtaskLifeCycle secondLifeCycle = Mockito.mock(PipeSinkSubtaskLifeCycle.class);
+    doReturn(queue).when(firstLifeCycle).getPendingQueue();
+    doReturn(queue).when(secondLifeCycle).getPendingQueue();
+    final PipeCompactionManager compactionManager = new PipeCompactionManager();
+    compactionManager.registerPipeConnectorSubtaskLifeCycle(firstLifeCycle);
+    compactionManager.registerPipeConnectorSubtaskLifeCycle(secondLifeCycle);
+
+    compactionManager.emitResult(
+        "root.db",
+        "1",
+        0,
+        Collections.singletonList(new TsFileResource(newTsFile("shared-source.tsfile"))),
+        Collections.emptyList(),
+        Collections.singletonList(new TsFileResource(newTsFile("shared-target.tsfile"))));
+
+    verify(queue, Mockito.times(1)).replace(Mockito.eq("1"), Mockito.anySet(), Mockito.anyList());
+  }
+
+  @Test
   public void testMultipleTargetCommitBarrierWaitsForEveryTarget() throws Exception {
     final PipeRealtimePriorityBlockingQueue queue = new PipeRealtimePriorityBlockingQueue(true);
     final PipeCompactionManager compactionManager = createCompactionManager(queue);
