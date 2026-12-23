@@ -99,6 +99,7 @@ public final class MqttMessages {
   public static final String LOG_FAILED_TO_CREATE_MQTT_SESSION_FOR_CLIENT_ARG_USER_ARG_7A5C4C20 = "Failed to create MQTT session for client {}, user {}.";
   public static final String LOG_FAILED_TO_CLOSE_MQTT_SESSION_FOR_CLIENT_ARG_9FCDD14E = "Failed to close MQTT session for client {}.";
   public static final String EXCEPTION_FAILED_TO_BIND_MOQUETTE_INTERNAL_SESSION_LOOKUP_FOR_MQTT_CONNECTION_CLEANUP_79E207C8 = "Failed to bind Moquette internal session lookup for MQTT connection cleanup.";
-  public static final String EXCEPTION_FAILED_TO_QUERY_MOQUETTE_SESSION_STATE_FOR_MQTT_CLIENT_ARG_F40A9ADD = "Failed to query Moquette session state for MQTT client {}.";
+  public static final String EXCEPTION_FAILED_TO_QUERY_MOQUETTE_SESSION_STATE_FOR_MQTT_CLIENT_ARG_77525A73 = "Failed to query Moquette session state for MQTT client %s.";
+  public static final String LOG_FAILED_TO_CHECK_THE_MQTT_CONNECTION_FOR_CLIENT_ARG_RETRYING_CLEANUP_9D645EE3 = "Failed to check the MQTT connection for client {}. Retrying cleanup.";
 
 }

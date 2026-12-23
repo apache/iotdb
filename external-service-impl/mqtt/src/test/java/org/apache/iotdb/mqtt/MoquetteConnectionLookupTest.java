@@ -32,6 +32,6 @@ public class MoquetteConnectionLookupTest {
     MoquetteConnectionLookup lookup = MoquetteConnectionLookup.create();
     assertNotNull(lookup);
 
-    assertNull(lookup.connectedConnectionId(new Server(), "client"));
+    assertNull(lookup.currentToken(new Server(), "client"));
   }
 }

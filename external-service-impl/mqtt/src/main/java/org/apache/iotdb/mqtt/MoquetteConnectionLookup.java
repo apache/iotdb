@@ -27,88 +27,62 @@ import io.moquette.broker.SessionRegistry;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.util.Optional;
 
 /**
- * Looks up the endpoint of the broker connection currently registered for a client ID in O(1)
- * without scanning all connected clients.
- *
- * <p>Moquette does not expose a per-client connection lookup in its public API. {@code
- * Server.listConnectedClients()} builds a list of every connected client, while {@code
- * SessionRegistry.retrieve(String)} is a direct map lookup. The non-public members used here
- * ({@code Server.sessions}, {@code SessionRegistry.retrieve} and {@code Session.remoteAddress}) are
- * bound once at startup with {@link MethodHandles}; Moquette upgrades must keep these members
- * compatible.
+ * Reads the per-CONNECT username reference of the current binding in Moquette's client-ID map.
+ * These non-public members are bound once at startup. Check them on Moquette upgrades.
  */
 final class MoquetteConnectionLookup {
-
-  private static final String SERVER_SESSIONS_FIELD = "sessions";
-  private static final String SESSION_CLASS_NAME = "io.moquette.broker.Session";
-  private static final String RETRIEVE_METHOD = "retrieve";
-  private static final String REMOTE_ADDRESS_METHOD = "remoteAddress";
-
   private final MethodHandle sessionsGetter;
   private final MethodHandle retrieveSession;
-  private final MethodHandle remoteAddress;
+  private final MethodHandle connected;
+  private final MethodHandle boundConnection;
+  private final MethodHandle username;
 
-  private MoquetteConnectionLookup(
-      MethodHandle sessionsGetter, MethodHandle retrieveSession, MethodHandle remoteAddress) {
-    this.sessionsGetter = sessionsGetter;
-    this.retrieveSession = retrieveSession;
-    this.remoteAddress = remoteAddress;
+  private MoquetteConnectionLookup() throws ReflectiveOperationException {
+    MethodHandles.Lookup lookup = MethodHandles.lookup();
+    sessionsGetter =
+        MethodHandles.privateLookupIn(Server.class, lookup)
+            .findGetter(Server.class, "sessions", SessionRegistry.class);
+    retrieveSession =
+        MethodHandles.privateLookupIn(SessionRegistry.class, lookup)
+            .unreflect(SessionRegistry.class.getDeclaredMethod("retrieve", String.class));
+    Class<?> session = retrieveSession.type().returnType();
+    MethodHandles.Lookup access = MethodHandles.privateLookupIn(session, lookup);
+    connected = access.findVirtual(session, "connected", MethodType.methodType(boolean.class));
+    boundConnection = access.unreflectGetter(session.getDeclaredField("mqttConnection"));
+    Class<?> connection = boundConnection.type().returnType();
+    username =
+        MethodHandles.privateLookupIn(connection, lookup)
+            .findVirtual(connection, "getUsername", MethodType.methodType(String.class));
   }
 
   static MoquetteConnectionLookup create() throws ReflectiveOperationException {
-    Class<?> sessionClass = Class.forName(SESSION_CLASS_NAME);
-    MethodHandles.Lookup lookup = MethodHandles.lookup();
-    MethodHandle sessionsGetter =
-        MethodHandles.privateLookupIn(Server.class, lookup)
-            .findGetter(Server.class, SERVER_SESSIONS_FIELD, SessionRegistry.class);
-    MethodHandle retrieveSession =
-        MethodHandles.privateLookupIn(SessionRegistry.class, lookup)
-            .findVirtual(
-                SessionRegistry.class,
-                RETRIEVE_METHOD,
-                MethodType.methodType(sessionClass, String.class));
-    MethodHandle remoteAddress =
-        MethodHandles.privateLookupIn(sessionClass, lookup)
-            .findVirtual(
-                sessionClass, REMOTE_ADDRESS_METHOD, MethodType.methodType(Optional.class));
-    return new MoquetteConnectionLookup(sessionsGetter, retrieveSession, remoteAddress);
+    return new MoquetteConnectionLookup();
   }
 
-  /**
-   * Returns the remote endpoint of the connection currently bound to the broker session of the
-   * client ID, or null if the client has no connected session.
-   */
-  String connectedConnectionId(Server server, String clientId) {
+  /** Returns the original connection token, or null when the client is offline. */
+  String currentToken(Server server, String clientId) {
     try {
-      Object sessions = sessionsGetter.invoke(server);
+      SessionRegistry sessions = (SessionRegistry) sessionsGetter.invokeExact(server);
       if (sessions == null) {
         return null;
       }
       Object session = retrieveSession.invoke(sessions, clientId);
-      if (session == null) {
+      // Moquette publishes the binding before its atomic transition to CONNECTED.
+      if (session == null || !(boolean) connected.invoke(session)) {
         return null;
       }
-      Object address = remoteAddress.invoke(session);
-      if (!(address instanceof Optional<?> optional) || optional.isEmpty()) {
-        return null;
-      }
-      if (!(optional.get() instanceof InetSocketAddress socketAddress)) {
-        return null;
-      }
-      InetAddress inetAddress = socketAddress.getAddress();
-      String host =
-          inetAddress == null ? socketAddress.getHostString() : inetAddress.getHostAddress();
-      return host + ":" + socketAddress.getPort();
+      // A persistent session can be rebound. Read its connection only once.
+      Object connection = boundConnection.invoke(session);
+      return connection == null ? null : (String) username.invoke(connection);
+    } catch (Error e) {
+      throw e;
     } catch (Throwable t) {
       throw new IllegalStateException(
           String.format(
               MqttMessages
-                  .EXCEPTION_FAILED_TO_QUERY_MOQUETTE_SESSION_STATE_FOR_MQTT_CLIENT_ARG_F40A9ADD,
+                  .EXCEPTION_FAILED_TO_QUERY_MOQUETTE_SESSION_STATE_FOR_MQTT_CLIENT_ARG_77525A73,
               clientId),
           t);
     }

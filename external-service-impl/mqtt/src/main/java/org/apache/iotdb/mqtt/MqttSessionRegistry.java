@@ -64,20 +64,16 @@ import java.util.function.LongConsumer;
  * duplicate callback can only affect its own generation. The token matching depends on this
  * Netty/Moquette behavior across the CONNECT, PUBLISH, DISCONNECT and CONNECTION_LOST callbacks.
  *
- * <p>The broker endpoint is never queried during CONNECT, PUBLISH or authentication callbacks.
- * Authentication only snapshots the endpoint of the connection that exists before the new one is
- * installed, and the endpoint is queried again only when an unconfirmed generation reaches the
- * CONNECT completion timeout. The lookup is O(1) by client ID through Moquette's session map.
+ * <p>Moquette may reuse a persistent session and omit the previous connection's loss callback. When
+ * logins overlap, reconcile confirmed connections against the broker's current binding. A pending
+ * login is checked separately at the handshake timeout. Neither the authentication nor the publish
+ * path needs to query the broker.
  */
 public final class MqttSessionRegistry {
 
   private static final Logger LOG = LoggerFactory.getLogger(MqttSessionRegistry.class);
 
-  /**
-   * Grace period before closing a disconnected session. A newer connection with the same client ID
-   * may still be completing its CONNECT handshake when the notification of the old connection is
-   * processed on the interceptor pool; the session is re-checked after this delay.
-   */
+  /** Keep the disconnected login briefly for its already queued publishes. */
   static final long DEFAULT_CLEANUP_DELAY_MILLIS = 1000L;
 
   /** Maximum time to wait for Moquette's asynchronous connect notification after authentication. */
@@ -85,7 +81,7 @@ public final class MqttSessionRegistry {
 
   private final SessionManager sessionManager;
   private final SqlDialect sqlDialect;
-  private final Function<String, String> connectedConnectionId;
+  private final Function<String, String> currentToken;
   private final LongConsumer queryCleanup;
   private final long cleanupDelayMillis;
   private final long connectCompletionTimeoutMillis;
@@ -95,14 +91,14 @@ public final class MqttSessionRegistry {
       new ConcurrentHashMap<>();
 
   public MqttSessionRegistry(IoTDBConfig config) {
-    this(config, (Function<String, String>) ignored -> null);
+    this(config, null);
   }
 
-  public MqttSessionRegistry(IoTDBConfig config, Function<String, String> connectedConnectionId) {
+  public MqttSessionRegistry(IoTDBConfig config, Function<String, String> currentToken) {
     this(
         SessionManager.getInstance(),
         resolveSqlDialect(config),
-        connectedConnectionId,
+        currentToken,
         queryId -> Coordinator.getInstance().cleanupQueryExecution(queryId),
         DEFAULT_CLEANUP_DELAY_MILLIS,
         DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
@@ -116,7 +112,7 @@ public final class MqttSessionRegistry {
     this(
         sessionManager,
         sqlDialect,
-        (Function<String, String>) ignored -> null,
+        null,
         queryCleanup,
         cleanupDelayMillis,
         DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
@@ -125,13 +121,13 @@ public final class MqttSessionRegistry {
   MqttSessionRegistry(
       SessionManager sessionManager,
       SqlDialect sqlDialect,
-      Function<String, String> connectedConnectionId,
+      Function<String, String> currentToken,
       LongConsumer queryCleanup,
       long cleanupDelayMillis,
       long connectCompletionTimeoutMillis) {
     this.sessionManager = sessionManager;
     this.sqlDialect = sqlDialect;
-    this.connectedConnectionId = connectedConnectionId;
+    this.currentToken = currentToken;
     this.queryCleanup = queryCleanup;
     this.cleanupDelayMillis = cleanupDelayMillis;
     this.connectCompletionTimeoutMillis = connectCompletionTimeoutMillis;
@@ -174,8 +170,8 @@ public final class MqttSessionRegistry {
    */
   public void connectionEstablished(String clientId, String username) {
     ClientSessions sessions = clientId == null ? null : clientIdToSessions.get(clientId);
-    if (sessions != null) {
-      sessions.activateGeneration(username);
+    if (sessions != null && sessions.activateGeneration(username)) {
+      reconcileEstablished(clientId, sessions);
     }
   }
 
@@ -192,7 +188,6 @@ public final class MqttSessionRegistry {
    * @return true if the session was created, false if the login failed
    */
   public boolean login(String clientId, String username, String password) {
-    String previousConnectionId = connectedConnectionId.apply(clientId);
     MqttClientSession session = createAndLoginSession(clientId, username, password);
     if (session == null) {
       return false;
@@ -205,8 +200,7 @@ public final class MqttSessionRegistry {
           // Allocate the ID under the per-client compute lock so deque order, which callers treat
           // as generation order, always matches the monotonically increasing ID order.
           SessionGeneration newGeneration =
-              new SessionGeneration(
-                  nextGenerationId.incrementAndGet(), session, username, previousConnectionId);
+              new SessionGeneration(nextGenerationId.incrementAndGet(), session, username);
           result.add(newGeneration);
           generationRef.set(newGeneration);
           return result;
@@ -230,37 +224,57 @@ public final class MqttSessionRegistry {
       return;
     }
 
-    // A later established generation owns the current connection for this client ID. Retire an
-    // earlier generation whose CONNECT callback never completed, even though that client ID is
-    // currently connected.
-    if (sessions.hasEstablishedGenerationAfter(generation)) {
-      if (sessions.disconnectPending(generation)) {
-        cleanupGeneration(clientId, generation);
-      }
+    String owner;
+    try {
+      owner = currentToken == null ? null : currentToken.apply(clientId);
+    } catch (RuntimeException e) {
+      retryCheck(clientId, () -> cleanupIncompleteConnection(clientId, generation), e);
       return;
     }
-
-    String connectedId = connectedConnectionId.apply(clientId);
-    if (connectedId != null && !connectedId.equals(generation.previousConnectionId)) {
-      // A broker connection different from the one that existed before this login is live: either
-      // this connection completed its handshake and its CONNECT callback is still queued, or a
-      // newer connection has replaced it. Keep this generation until its callbacks arrive.
-      scheduleIncompleteConnectionCheck(clientId, generation);
-      return;
-    }
-    // No broker connection exists, or the connection that existed before this login is still the
-    // current one. This login never established a connection, so release its session.
-    if (sessions.disconnectPending(generation)) {
+    if (generation.matchesConnectToken(owner)) {
+      // The transport is live and its CONNECT callback may still be queued.
+      scheduleCleanup(() -> cleanupIncompleteConnection(clientId, generation));
+    } else if (sessions.disconnectPending(generation)) {
       cleanupGeneration(clientId, generation);
     }
   }
 
-  private void scheduleIncompleteConnectionCheck(String clientId, SessionGeneration generation) {
+  private void reconcileEstablished(String clientId, ClientSessions sessions) {
+    if (currentToken == null || clientIdToSessions.get(clientId) != sessions) {
+      return;
+    }
+    // Take this snapshot before reading the broker. A CONNECT that completes during the
+    // lookup must never be retired using an earlier observation. Pending logins are excluded.
+    List<SessionGeneration> candidates = sessions.confirmedConnections();
+    if (candidates.isEmpty()) {
+      return;
+    }
+    String owner;
     try {
-      cleanupExecutor.schedule(
-          () -> cleanupIncompleteConnection(clientId, generation),
-          cleanupDelayMillis,
-          TimeUnit.MILLISECONDS);
+      owner = currentToken.apply(clientId);
+    } catch (RuntimeException e) {
+      retryCheck(clientId, () -> reconcileEstablished(clientId, sessions), e);
+      return;
+    }
+    for (SessionGeneration candidate : candidates) {
+      if (!candidate.matchesConnectToken(owner) && sessions.disconnectActive(candidate)) {
+        scheduleCleanup(() -> cleanupGeneration(clientId, candidate));
+      }
+    }
+  }
+
+  private void retryCheck(String clientId, Runnable check, RuntimeException cause) {
+    LOG.warn(
+        MqttMessages
+            .LOG_FAILED_TO_CHECK_THE_MQTT_CONNECTION_FOR_CLIENT_ARG_RETRYING_CLEANUP_9D645EE3,
+        clientId,
+        cause);
+    scheduleCleanup(check);
+  }
+
+  private void scheduleCleanup(Runnable task) {
+    try {
+      cleanupExecutor.schedule(task, cleanupDelayMillis, TimeUnit.MILLISECONDS);
     } catch (RejectedExecutionException e) {
       // The registry is shutting down; its sessions are closed by shutdown().
     }
@@ -301,11 +315,10 @@ public final class MqttSessionRegistry {
     if (generation == null) {
       return;
     }
-    try {
-      cleanupExecutor.schedule(
-          () -> cleanupGeneration(clientId, generation), cleanupDelayMillis, TimeUnit.MILLISECONDS);
-    } catch (RejectedExecutionException e) {
-      // The registry is shutting down; its sessions are closed by shutdown().
+    scheduleCleanup(() -> cleanupGeneration(clientId, generation));
+    // The replacement can disconnect before its own CONNECT callback is delivered.
+    if (!generation.active) {
+      reconcileEstablished(clientId, sessions);
     }
   }
 
@@ -377,22 +390,19 @@ public final class MqttSessionRegistry {
     private final long id;
     private final MqttClientSession session;
     private final String connectToken;
-    private final String previousConnectionId;
     private boolean active;
     private boolean disconnected;
     private boolean cleanDisconnectNotified;
     private boolean connectionLostNotified;
 
-    private SessionGeneration(
-        long id, MqttClientSession session, String connectToken, String previousConnectionId) {
+    private SessionGeneration(long id, MqttClientSession session, String connectToken) {
       this.id = id;
       this.session = session;
       this.connectToken = connectToken;
-      this.previousConnectionId = previousConnectionId;
     }
 
     private boolean matchesConnectToken(String token) {
-      return connectToken == token;
+      return token != null && connectToken == token;
     }
 
     private boolean markNotification(boolean cleanDisconnect) {
@@ -414,7 +424,11 @@ public final class MqttSessionRegistry {
   private static final class ClientSessions {
     private final Deque<SessionGeneration> generations = new ArrayDeque<>();
 
+    // A delayed CONNECT can arrive after the newer generation has already been removed.
+    private boolean overlapped;
+
     private synchronized void add(SessionGeneration generation) {
+      overlapped |= !generations.isEmpty();
       generations.addLast(generation);
     }
 
@@ -423,31 +437,38 @@ public final class MqttSessionRegistry {
       return current == null ? null : current.session;
     }
 
-    private synchronized void activateGeneration(String connectionToken) {
-      if (connectionToken == null) {
-        return;
-      }
+    private synchronized boolean activateGeneration(String connectionToken) {
       for (SessionGeneration generation : generations) {
         if (!generation.disconnected && generation.matchesConnectToken(connectionToken)) {
           generation.active = true;
-          return;
+          return overlapped;
         }
       }
+      return false;
+    }
+
+    private synchronized List<SessionGeneration> confirmedConnections() {
+      List<SessionGeneration> confirmed = new ArrayList<>();
+      for (SessionGeneration generation : generations) {
+        if (generation.active && !generation.disconnected) {
+          confirmed.add(generation);
+        }
+      }
+      return confirmed;
+    }
+
+    private synchronized boolean disconnectActive(SessionGeneration target) {
+      if (!target.active || target.disconnected || !generations.contains(target)) {
+        return false;
+      }
+      target.disconnected = true;
+      return true;
     }
 
     private synchronized boolean isPending(SessionGeneration target) {
       for (SessionGeneration generation : generations) {
         if (generation.id == target.id) {
           return !generation.active && !generation.disconnected;
-        }
-      }
-      return false;
-    }
-
-    private synchronized boolean hasEstablishedGenerationAfter(SessionGeneration target) {
-      for (SessionGeneration generation : generations) {
-        if (generation.id > target.id && generation.active && !generation.disconnected) {
-          return true;
         }
       }
       return false;

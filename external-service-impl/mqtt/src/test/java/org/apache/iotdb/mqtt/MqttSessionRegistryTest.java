@@ -32,6 +32,8 @@ import org.junit.After;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.nio.channels.ClosedChannelException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 
@@ -88,13 +90,11 @@ public class MqttSessionRegistryTest {
   }
 
   private MqttSessionRegistry createRegistry(
-      AtomicReference<String> connectedConnectionId,
-      long cleanupDelayMillis,
-      long connectTimeoutMillis) {
+      AtomicReference<String> brokerToken, long cleanupDelayMillis, long connectTimeoutMillis) {
     return new MqttSessionRegistry(
         sessionManager,
         SqlDialect.TREE,
-        clientId -> connectedConnectionId.get(),
+        clientId -> brokerToken.get(),
         queryId -> {},
         cleanupDelayMillis,
         connectTimeoutMillis);
@@ -480,12 +480,12 @@ public class MqttSessionRegistryTest {
   @Test
   public void delayedSuccessfulReconnectSurvivesConnectCompletionTimeout() throws Exception {
     mockSuccessfulLogin();
-    AtomicReference<String> connectedConnectionId = new AtomicReference<>("connection-1");
+    AtomicReference<String> brokerToken = new AtomicReference<>();
     registry =
         new MqttSessionRegistry(
             sessionManager,
             SqlDialect.TREE,
-            clientId -> connectedConnectionId.get(),
+            clientId -> brokerToken.get(),
             queryId -> {},
             20L,
             50L);
@@ -493,6 +493,7 @@ public class MqttSessionRegistryTest {
     String secondToken = newConnectionToken(USER);
     assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
     MqttClientSession oldSession = registry.getSession(CLIENT_ID);
+    brokerToken.set(firstToken);
     registry.connectionEstablished(CLIENT_ID, firstToken);
 
     // The replacement authenticates while the old connection is still the broker's connection.
@@ -502,7 +503,7 @@ public class MqttSessionRegistryTest {
 
     // The replacement now owns a new broker connection, but both its CONNECT callback and the old
     // connection's loss callback are delayed past the completion timeout.
-    connectedConnectionId.set("connection-2");
+    brokerToken.set(secondToken);
     Thread.sleep(150L);
     verify(sessionManager, never()).closeSession(eq(replacementSession), any(LongConsumer.class));
     verify(sessionManager, never()).closeSession(eq(oldSession), any(LongConsumer.class));
@@ -520,14 +521,14 @@ public class MqttSessionRegistryTest {
   }
 
   @Test
-  public void delayedConnectOfFirstConnectionDoesNotRecordReplacementEndpoint() throws Exception {
+  public void delayedConnectOfFirstConnectionPreservesReplacementToken() throws Exception {
     mockSuccessfulLogin();
-    AtomicReference<String> connectedConnectionId = new AtomicReference<>();
+    AtomicReference<String> brokerToken = new AtomicReference<>();
     registry =
         new MqttSessionRegistry(
             sessionManager,
             SqlDialect.TREE,
-            clientId -> connectedConnectionId.get(),
+            clientId -> brokerToken.get(),
             queryId -> {},
             20L,
             50L);
@@ -541,12 +542,11 @@ public class MqttSessionRegistryTest {
 
     // Both handshakes finish, so the broker now has connection 2, before the first CONNECT
     // callback is processed.
-    connectedConnectionId.set("connection-2");
+    brokerToken.set(secondToken);
     registry.connectionEstablished(CLIENT_ID, firstToken);
     Thread.sleep(150L);
 
-    // CONNECT 1 must not record connection 2's endpoint on session 1 and cause session 2 to be
-    // closed by the CONNECT completion timeout.
+    // A delayed CONNECT 1 must not retire connection 2, even when both logins have the same user.
     verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
 
     registry.connectionLost(CLIENT_ID, firstToken);
@@ -568,6 +568,58 @@ public class MqttSessionRegistryTest {
   }
 
   @Test
+  public void incompleteOverlappingLoginIsReleasedWhenOnlyTheFirstLoginConnects() {
+    mockSuccessfulLogin();
+    AtomicReference<String> brokerToken = new AtomicReference<>();
+    registry = createRegistry(brokerToken, 20L, 250L);
+    String first = newConnectionToken(USER);
+    String second = newConnectionToken(USER);
+
+    // Both authentications finish before the broker installs the first connection.
+    assertTrue(registry.login(CLIENT_ID, first, PASSWORD));
+    MqttClientSession established = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, second, PASSWORD));
+    MqttClientSession incomplete = registry.getSession(CLIENT_ID);
+    assertNotSame(established, incomplete);
+
+    // Only the first handshake completes. The second never receives a terminal callback.
+    brokerToken.set(first);
+    registry.connectionEstablished(CLIENT_ID, first);
+
+    verify(sessionManager, timeout(3000)).closeSession(eq(incomplete), any(LongConsumer.class));
+    assertSame(established, registry.getSession(CLIENT_ID, first));
+    assertNull(registry.getSession(CLIENT_ID, second));
+    verify(sessionManager, never()).closeSession(eq(established), any(LongConsumer.class));
+  }
+
+  @Test
+  public void retriesCleanupAfterTransientConnectionLookupFailure() {
+    mockSuccessfulLogin();
+    AtomicBoolean failFirstCheck = new AtomicBoolean(true);
+    registry =
+        new MqttSessionRegistry(
+            sessionManager,
+            SqlDialect.TREE,
+            clientId -> {
+              if (failFirstCheck.compareAndSet(true, false)) {
+                throw new IllegalStateException(new ClosedChannelException());
+              }
+              return null;
+            },
+            queryId -> {},
+            20L,
+            50L);
+
+    String token = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, token, PASSWORD));
+    MqttClientSession session = registry.getSession(CLIENT_ID);
+    assertNotNull(session);
+    verify(sessionManager, timeout(3000)).closeSession(eq(session), any(LongConsumer.class));
+    assertFalse(failFirstCheck.get());
+    assertNull(registry.getSession(CLIENT_ID));
+  }
+
+  @Test
   public void completedConnectKeepsItsSessionAfterTimeout() throws Exception {
     mockSuccessfulLogin();
     registry = createRegistry(new AtomicReference<>(), 20L, 50L);
@@ -584,18 +636,18 @@ public class MqttSessionRegistryTest {
   @Test
   public void incompleteConnectWaitsWhileBrokerReportsClientConnected() throws Exception {
     mockSuccessfulLogin();
-    AtomicReference<String> connectedConnectionId = new AtomicReference<>();
-    registry = createRegistry(connectedConnectionId, 20L, 50L);
-    assertTrue(registry.login(CLIENT_ID, newConnectionToken(USER), PASSWORD));
+    AtomicReference<String> brokerToken = new AtomicReference<>();
+    registry = createRegistry(brokerToken, 20L, 50L);
+    String token = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, token, PASSWORD));
     MqttClientSession session = registry.getSession(CLIENT_ID);
 
-    // A connection different from the one before login is live, so its CONNECT callback may still
-    // be queued; keep the pending session.
-    connectedConnectionId.set("connected");
+    // The broker owns this token but its CONNECT callback may still be queued.
+    brokerToken.set(token);
     Thread.sleep(120L);
     verify(sessionManager, never()).closeSession(eq(session), any(LongConsumer.class));
 
-    connectedConnectionId.set(null);
+    brokerToken.set(null);
     verify(sessionManager, timeout(2000)).closeSession(eq(session), any(LongConsumer.class));
     assertNull(registry.getSession(CLIENT_ID));
   }
@@ -603,12 +655,13 @@ public class MqttSessionRegistryTest {
   @Test
   public void incompleteReconnectClosesPendingSessionWhenPreviousConnectionRemainsActive() {
     mockSuccessfulLogin();
-    AtomicReference<String> connectedConnectionId = new AtomicReference<>("connection-1");
-    registry = createRegistry(connectedConnectionId, 20L, 50L);
+    AtomicReference<String> brokerToken = new AtomicReference<>();
+    registry = createRegistry(brokerToken, 20L, 50L);
     String firstToken = newConnectionToken(USER);
     String secondToken = newConnectionToken(USER);
     assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
     MqttClientSession establishedSession = registry.getSession(CLIENT_ID);
+    brokerToken.set(firstToken);
     registry.connectionEstablished(CLIENT_ID, firstToken);
 
     assertTrue(registry.login(CLIENT_ID, secondToken, PASSWORD));
@@ -623,14 +676,15 @@ public class MqttSessionRegistryTest {
   @Test
   public void retryAfterIncompleteConnectKeepsReplacementGeneration() {
     mockSuccessfulLogin();
-    AtomicReference<String> connectedConnectionId = new AtomicReference<>("connection-1");
-    registry = createRegistry(connectedConnectionId, 20L, 50L);
+    AtomicReference<String> brokerToken = new AtomicReference<>();
+    registry = createRegistry(brokerToken, 20L, 50L);
     String firstToken = newConnectionToken(USER);
     String secondToken = newConnectionToken(USER);
     assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
     MqttClientSession incompleteSession = registry.getSession(CLIENT_ID);
     assertTrue(registry.login(CLIENT_ID, secondToken, PASSWORD));
     MqttClientSession replacementSession = registry.getSession(CLIENT_ID);
+    brokerToken.set(secondToken);
     registry.connectionEstablished(CLIENT_ID, secondToken);
 
     assertNotSame(incompleteSession, replacementSession);
@@ -639,6 +693,92 @@ public class MqttSessionRegistryTest {
     verify(sessionManager, never()).closeSession(eq(replacementSession), any(LongConsumer.class));
     assertSame(replacementSession, registry.getSession(CLIENT_ID));
     assertSame(replacementSession, registry.getSession(CLIENT_ID, secondToken));
+  }
+
+  @Test
+  public void persistentReconnectClosesPreviousLoginEvenWithoutLossCallback() {
+    mockSuccessfulLogin();
+    AtomicReference<String> owner = new AtomicReference<>();
+    registry = createRegistry(owner, 250L, 30000L);
+    String first = newConnectionToken(USER);
+    String second = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, first, PASSWORD));
+    owner.set(first);
+    registry.connectionEstablished(CLIENT_ID, first);
+    MqttClientSession old = registry.getSession(CLIENT_ID);
+
+    assertTrue(registry.login(CLIENT_ID, second, PASSWORD));
+    MqttClientSession current = registry.getSession(CLIENT_ID);
+    owner.set(second);
+    registry.connectionEstablished(CLIENT_ID, second);
+    // A publish already queued on the first connection still gets the original login.
+    assertSame(old, registry.getSession(CLIENT_ID, first));
+    verify(sessionManager, timeout(3000)).closeSession(eq(old), any(LongConsumer.class));
+    assertNull(registry.getSession(CLIENT_ID, first));
+    assertSame(current, registry.getSession(CLIENT_ID, second));
+    verify(sessionManager, never()).closeSession(eq(current), any(LongConsumer.class));
+  }
+
+  @Test
+  public void delayedOldConnectAfterReplacementKeepsTheCurrentBinding() {
+    mockSuccessfulLogin();
+    AtomicReference<String> owner = new AtomicReference<>();
+    registry = createRegistry(owner, 20L, 30000L);
+    String first = newConnectionToken(USER);
+    String second = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, first, PASSWORD));
+    MqttClientSession old = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, second, PASSWORD));
+    MqttClientSession current = registry.getSession(CLIENT_ID);
+    owner.set(second);
+    registry.connectionEstablished(CLIENT_ID, second);
+    registry.connectionEstablished(CLIENT_ID, first);
+
+    verify(sessionManager, timeout(3000)).closeSession(eq(old), any(LongConsumer.class));
+    assertSame(current, registry.getSession(CLIENT_ID, second));
+    verify(sessionManager, never()).closeSession(eq(current), any(LongConsumer.class));
+  }
+
+  @Test
+  public void confirmedBindingSurvivesReverseHandshakeOrder() {
+    mockSuccessfulLogin();
+    AtomicReference<String> owner = new AtomicReference<>();
+    registry = createRegistry(owner, 20L, 30000L);
+    String first = newConnectionToken(USER);
+    String second = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, first, PASSWORD));
+    MqttClientSession current = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, second, PASSWORD));
+    MqttClientSession old = registry.getSession(CLIENT_ID);
+
+    owner.set(second);
+    registry.connectionEstablished(CLIENT_ID, second);
+    owner.set(first);
+    registry.connectionEstablished(CLIENT_ID, first);
+    verify(sessionManager, timeout(3000)).closeSession(eq(old), any(LongConsumer.class));
+    assertSame(current, registry.getSession(CLIENT_ID, first));
+    verify(sessionManager, never()).closeSession(eq(current), any(LongConsumer.class));
+  }
+
+  @Test
+  public void replacementCanDisconnectBeforeItsConnectNotification() {
+    mockSuccessfulLogin();
+    AtomicReference<String> owner = new AtomicReference<>();
+    registry = createRegistry(owner, 20L, 30000L);
+    String first = newConnectionToken(USER);
+    String second = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, first, PASSWORD));
+    owner.set(first);
+    registry.connectionEstablished(CLIENT_ID, first);
+    MqttClientSession old = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, second, PASSWORD));
+    MqttClientSession replacement = registry.getSession(CLIENT_ID);
+    owner.set(null);
+    registry.connectionLost(CLIENT_ID, second);
+    verify(sessionManager, timeout(3000)).closeSession(eq(replacement), any(LongConsumer.class));
+    verify(sessionManager, timeout(3000)).closeSession(eq(old), any(LongConsumer.class));
+    registry.connectionEstablished(CLIENT_ID, second);
+    assertNull(registry.getSession(CLIENT_ID));
   }
 
   @Test

@@ -43,7 +43,6 @@ public class MQTTService implements IExternalService {
   private static final Logger LOG = LoggerFactory.getLogger(MQTTService.class);
   private final Server server = new Server();
   private MqttSessionRegistry sessionRegistry;
-  private MoquetteConnectionLookup connectionLookup;
 
   @Override
   public void start() {
@@ -58,6 +57,7 @@ public class MQTTService implements IExternalService {
   public void startup() {
     IoTDBConfig iotDBConfig = IoTDBDescriptor.getInstance().getConfig();
     IConfig config = createBrokerConfig(iotDBConfig);
+    MoquetteConnectionLookup connectionLookup;
     try {
       connectionLookup = MoquetteConnectionLookup.create();
     } catch (ReflectiveOperationException e) {
@@ -67,7 +67,7 @@ public class MQTTService implements IExternalService {
           e);
     }
     MqttSessionRegistry sessionRegistry =
-        new MqttSessionRegistry(iotDBConfig, this::connectedConnectionId);
+        new MqttSessionRegistry(iotDBConfig, id -> connectionLookup.currentToken(server, id));
     this.sessionRegistry = sessionRegistry;
     List<InterceptHandler> handlers = new ArrayList<>(1);
     handlers.add(new MPPPublishHandler(iotDBConfig, sessionRegistry));
@@ -121,15 +121,5 @@ public class MQTTService implements IExternalService {
       sessionRegistry.shutdown();
       sessionRegistry = null;
     }
-  }
-
-  /**
-   * Returns an identifier of the broker connection currently owning the given client ID, or null if
-   * the broker has no live connection for it. The lookup reads the broker session map directly, so
-   * it is O(1) and is only performed during authentication snapshots and for unconfirmed
-   * generations reaching the CONNECT completion timeout.
-   */
-  private String connectedConnectionId(String clientId) {
-    return connectionLookup.connectedConnectionId(server, clientId);
   }
 }

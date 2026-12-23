@@ -898,11 +898,21 @@ public class IoTDBMQTTServiceJsonIT {
    */
   @Test
   public void testSameUserOnlineTakeoverKeepsReplacementSession() throws Exception {
+    checkSameUserOnlineReconnect(true, "root.sg.online_takeover");
+  }
+
+  @Test
+  public void testPersistentReconnectKeepsReplacementSession() throws Exception {
+    checkSameUserOnlineReconnect(false, "root.sg.persistent_reconnect");
+  }
+
+  private void checkSameUserOnlineReconnect(boolean cleanSession, String device) throws Exception {
     String clientId = newClientId();
     // The Fuse MQTT client reconnects automatically on transport loss. Two clients sharing the
     // same ID would continually kick each other off and reconnect; disable reconnect attempts so
     // the old connection stays closed after the broker's online takeover.
     MQTT firstClient = createMqtt(clientId, USER, PASSWORD);
+    firstClient.setCleanSession(cleanSession);
     firstClient.setReconnectAttemptsMax(0);
     BlockingConnection firstConnection = firstClient.blockingConnection();
     BlockingConnection secondConnection = null;
@@ -916,18 +926,18 @@ public class IoTDBMQTTServiceJsonIT {
       long firstLoginTime = firstSession.getLogInTime();
 
       MQTT secondClient = createMqtt(clientId, USER, PASSWORD);
+      secondClient.setCleanSession(cleanSession);
       secondClient.setReconnectAttemptsMax(0);
       secondConnection = secondClient.blockingConnection();
       secondConnection.connect();
       Awaitility.await("replacement session after online takeover")
           .atMost(10, TimeUnit.SECONDS)
           .pollInterval(100, TimeUnit.MILLISECONDS)
-          .until(
+          .untilAsserted(
               () -> {
+                assertEquals(1, countMqttConnections(session, clientId));
                 TSConnectionInfo info = findMqttConnection(session, clientId);
-                return countMqttConnections(session, clientId) == 1
-                    && info != null
-                    && info.getLogInTime() > firstLoginTime;
+                assertTrue(info != null && info.getLogInTime() > firstLoginTime);
               });
 
       // Wait past the disconnect cleanup grace period and make sure the old connection's
@@ -944,7 +954,6 @@ public class IoTDBMQTTServiceJsonIT {
                     && info.getLogInTime() > firstLoginTime;
               });
 
-      String device = "root.sg.online_takeover";
       String payload =
           "{"
               + "\"device\":\""
