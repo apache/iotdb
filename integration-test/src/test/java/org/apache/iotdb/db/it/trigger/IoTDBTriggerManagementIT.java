@@ -382,7 +382,8 @@ public class IoTDBTriggerManagementIT {
 
         // drop triggers
         statement.execute(
-            String.format("drop trigger %s", STATELESS_TRIGGER_BEFORE_INSERTION_PREFIX + "all"));
+            String.format(
+                "drop trigger if exists %s", STATELESS_TRIGGER_BEFORE_INSERTION_PREFIX + "all"));
         statement.execute(
             String.format("drop trigger %s", STATEFUL_TRIGGER_AFTER_INSERTION_PREFIX + "a"));
         ResultSet resultSet = statement.executeQuery("show triggers");

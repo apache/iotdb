@@ -845,12 +845,12 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     try (ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TSStatus executionStatus =
-          client.dropFunction(new TDropFunctionReq(udfName).setModel(model));
+          client.dropFunction(
+              new TDropFunctionReq(udfName)
+                  .setModel(model)
+                  .setIfExistsCondition(ifExistsCondition));
 
-      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()
-          && !(ifExistsCondition
-              && executionStatus.getCode()
-                  == TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode())) {
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()) {
         LOGGER.warn(DataNodeQueryMessages.FAILED_TO_DROP_FUNCTION, executionStatus, udfName);
         future.setException(new IoTDBException(executionStatus));
       } else {
@@ -1063,10 +1063,10 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     SettableFuture<ConfigTaskResult> future = SettableFuture.create();
     try (ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-      final TSStatus executionStatus = client.dropTrigger(new TDropTriggerReq(triggerName));
-      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()
-          && !(ifExistsCondition
-              && executionStatus.getCode() == TSStatusCode.DROP_TRIGGER_ERROR.getStatusCode())) {
+      final TSStatus executionStatus =
+          client.dropTrigger(
+              new TDropTriggerReq(triggerName).setIfExistsCondition(ifExistsCondition));
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()) {
         LOGGER.warn(DataNodeQueryMessages.FAILED_TO_DROP_TRIGGER, executionStatus, triggerName);
         future.setException(new IoTDBException(executionStatus));
       } else {
