@@ -72,6 +72,7 @@ import org.apache.iotdb.db.storageengine.dataregion.flush.CloseFileListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy.DirectFlushPolicy;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
 import org.apache.iotdb.db.storageengine.dataregion.wal.WALManager;
 import org.apache.iotdb.db.storageengine.dataregion.wal.exception.WALException;
 import org.apache.iotdb.db.storageengine.dataregion.wal.recover.WALRecoverManager;
@@ -499,6 +500,11 @@ public class StorageEngine implements IService {
       runCleanupOnFailure(e, dataRegion::markDeleted);
       runCleanupOnFailure(e, dataRegion::abortCompaction);
       runCleanupOnFailure(e, dataRegion::closeAllResources);
+      runCleanupOnFailure(
+          e,
+          () ->
+              FileTimeIndexCacheRecorder.getInstance()
+                  .removeFileTimeIndexCache(dataRegionId.getId()));
       runCleanupOnFailure(e, () -> WRITING_METRICS.removeDataRegionMemoryCostMetrics(dataRegionId));
       runCleanupOnFailure(
           e, () -> WRITING_METRICS.removeFlushingMemTableStatusMetrics(dataRegionId));
