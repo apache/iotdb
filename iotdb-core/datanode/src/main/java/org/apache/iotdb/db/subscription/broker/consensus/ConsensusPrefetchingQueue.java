@@ -1020,8 +1020,9 @@ public class ConsensusPrefetchingQueue {
             || prefetchExecutor != currentExecutor;
     if (!bindingMissing) {
       // Replicated WAL entries do not update the local search index or enter the realtime queue.
-      // Wake only when another replicated batch has become readable since the last round began.
-      return !currentSubtask.isScheduledOrRunning() && hasUnobservedReplicatedWalEntries();
+      // The local WAL frontier can advance after the last offer or ack wakeup has completed.
+      return !currentSubtask.isScheduledOrRunning()
+          && (hasUnobservedReplicatedWalEntries() || hasHistoricalWalLag());
     }
 
     return hasUnobservedReplicatedWalEntries()

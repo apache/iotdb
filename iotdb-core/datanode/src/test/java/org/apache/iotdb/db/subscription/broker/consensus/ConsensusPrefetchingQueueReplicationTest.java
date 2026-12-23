@@ -241,6 +241,21 @@ public class ConsensusPrefetchingQueueReplicationTest {
   }
 
   @Test(timeout = 20_000L)
+  public void testEmptyPollWakesForNewLocalWal() {
+    assertEmptyPollDoesNotEnqueue();
+    final int previousEnqueueCount = enqueueCount.get();
+
+    writeLocal(1L);
+
+    assertEquals(1L, queue.getRawWalGap());
+    assertNull(queue.poll("consumer"));
+    await().atMost(5L, TimeUnit.SECONDS).until(() -> enqueueCount.get() > previousEnqueueCount);
+    pollAndAck(1L);
+    assertEquals(0L, queue.getRawWalGap());
+    assertEquals(0L, queue.getWalGapSkippedEntries());
+  }
+
+  @Test(timeout = 20_000L)
   public void testReplicationPublishedDuringEmptyScanIsNotLost() throws Exception {
     final ExecutorService scanExecutor = Executors.newSingleThreadExecutor();
     try {
@@ -271,6 +286,14 @@ public class ConsensusPrefetchingQueueReplicationTest {
     node.setSearchIndex(-1L);
     node.setSyncIndex(localSeq);
     node.setPhysicalTime(1000L + localSeq);
+    node.setNodeId(8);
+    assertEquals(Status.SUCCESS, walNode.log(1L, node).waitForResult());
+  }
+
+  private void writeLocal(final long searchIndex) {
+    final InsertRowNode node = StatementTestUtils.genInsertRowNode(Math.toIntExact(searchIndex));
+    node.setSearchIndex(searchIndex);
+    node.setPhysicalTime(1000L + searchIndex);
     node.setNodeId(8);
     assertEquals(Status.SUCCESS, walNode.log(1L, node).waitForResult());
   }
