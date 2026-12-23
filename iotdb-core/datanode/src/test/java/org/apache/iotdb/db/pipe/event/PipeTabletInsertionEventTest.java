@@ -49,6 +49,8 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
@@ -547,6 +549,89 @@ public class PipeTabletInsertionEventTest {
                 null, null, tabletNode, new TablePattern(true, null, null))
             .convertToTablet();
     assertTabletDoesNotContainMeasurement(tablet, "s2", schemas.length - 1);
+  }
+
+  @Test
+  public void testVariantInsertTabletAndRawTabletFiltering() throws Exception {
+    final VariantArray values = new VariantArray(7);
+    values.setBoolean(0, true);
+    values.setInt(1, 20240628, TSDataType.DATE);
+    values.setInt(2, 42);
+    values.clear(3);
+    values.setLong(4, 99L, TSDataType.TIMESTAMP);
+    values.setDouble(5, 2.5);
+    final BitMap nulls = new BitMap(7);
+    nulls.mark(2);
+    final RelationalInsertTabletNode node =
+        new RelationalInsertTabletNode(
+            new PlanNodeId("variant"),
+            new PartialPath("table1", false),
+            true,
+            new String[] {"v"},
+            new TSDataType[] {TSDataType.VARIANT},
+            new MeasurementSchema[] {new MeasurementSchema("v", TSDataType.VARIANT)},
+            new long[] {10, 11, 12, 13, 14, 15, 0},
+            new BitMap[] {nulls},
+            new Object[] {values},
+            6,
+            new TsTableColumnCategory[] {TsTableColumnCategory.FIELD});
+    final Tablet tablet =
+        new TabletInsertionEventTablePatternParser(
+                null, null, node, new TablePattern(true, null, null))
+            .convertToTablet();
+    final VariantArray parsed = (VariantArray) tablet.getValues()[0];
+    Assert.assertEquals(6, parsed.getRowCount());
+    Assert.assertTrue(parsed.getBoolean(0));
+    Assert.assertTrue(parsed.isVacant(2));
+    Assert.assertTrue(tablet.getBitMaps()[0].isMarked(3));
+    Assert.assertEquals(42, values.getInt(2));
+
+    final Tablet filtered =
+        new PipeRawTabletInsertionEvent(true, tablet, 11L, 14L).convertToTablet();
+    Assert.assertArrayEquals(new long[] {11, 12, 13, 14}, filtered.getTimestamps());
+    final VariantArray selected = (VariantArray) filtered.getValues()[0];
+    Assert.assertEquals(4, selected.getRowCount());
+    Assert.assertEquals(TSDataType.DATE, selected.getValueType(0));
+    Assert.assertEquals(20240628, selected.getInt(0));
+    Assert.assertEquals(TSDataType.TIMESTAMP, selected.getValueType(3));
+    Assert.assertEquals(99L, selected.getLong(3));
+    for (int i = 0; i < 4; i++) {
+      Assert.assertEquals(i == 1 || i == 2, selected.isVacant(i));
+      Assert.assertEquals(selected.isVacant(i), filtered.getBitMaps()[0].isMarked(i));
+    }
+  }
+
+  @Test
+  public void testVariantRowAndNullColumnFiltering() throws Exception {
+    final RelationalInsertRowNode node =
+        new RelationalInsertRowNode(
+            new PlanNodeId("variant row"),
+            new PartialPath("table1", false),
+            true,
+            new String[] {"v", "empty"},
+            new TSDataType[] {TSDataType.VARIANT, TSDataType.VARIANT},
+            new MeasurementSchema[] {
+              new MeasurementSchema("v", TSDataType.VARIANT),
+              new MeasurementSchema("empty", TSDataType.VARIANT)
+            },
+            10L,
+            new Object[] {new TsPrimitiveType.TsDouble(2.5), null},
+            false,
+            new TsTableColumnCategory[] {TsTableColumnCategory.FIELD, TsTableColumnCategory.FIELD});
+    final Tablet tablet =
+        new TabletInsertionEventTablePatternParser(
+                null, null, node, new TablePattern(true, null, null))
+            .convertToTablet();
+    Assert.assertEquals(2.5, ((VariantArray) tablet.getValues()[0]).getDouble(0), 0.0);
+    final VariantArray empty = (VariantArray) tablet.getValues()[1];
+    Assert.assertEquals(1, empty.getRowCount());
+    Assert.assertTrue(empty.isVacant(0));
+    Assert.assertTrue(tablet.getBitMaps()[1].isMarked(0));
+
+    final Tablet excluded =
+        new PipeRawTabletInsertionEvent(true, tablet, 11L, 12L).convertToTablet();
+    Assert.assertEquals(0, excluded.getRowSize());
+    Assert.assertEquals(0, ((VariantArray) excluded.getValues()[0]).getRowCount());
   }
 
   @Test

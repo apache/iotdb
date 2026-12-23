@@ -27,6 +27,7 @@ import org.apache.iotdb.db.storageengine.load.converter.LoadConvertedInsertTable
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.utils.VariantArray;
@@ -164,6 +165,49 @@ public class PipeConvertedInsertTabletStatementTest {
     Assert.assertArrayEquals(
         new double[] {7.0, 0.0, 2.5}, (double[]) converted.getColumns()[0], 0.0);
     Assert.assertTrue(converted.getBitMaps()[0].isMarked(1));
+  }
+
+  @Test
+  public void testInterleavedVariantConversionPreservesRowsAndNulls() throws Exception {
+    final int rowCount = 1024;
+    final VariantArray values = new VariantArray(rowCount);
+    final BitMap nulls = new BitMap(rowCount);
+    final double[] expected = new double[rowCount];
+    final Binary number = new Binary("2.5".getBytes(StandardCharsets.UTF_8));
+    for (int row = 0; row < rowCount; row += 8) {
+      values.setInt(row, row + 1);
+      expected[row] = row + 1;
+      values.setDouble(row + 1, row + 0.5);
+      expected[row + 1] = row + 0.5;
+      values.setBinary(row + 2, number, TSDataType.OBJECT);
+      nulls.mark(row + 2);
+      values.setBinary(row + 3, number, TSDataType.STRING);
+      expected[row + 3] = 2.5;
+      values.setLong(row + 4, 9_000_000_000L + row);
+      expected[row + 4] = 9_000_000_000L + row;
+      values.setBoolean(row + 5, true);
+      expected[row + 5] = 1.0;
+      values.setFloat(row + 6, row + 0.25f);
+      expected[row + 6] = row + 0.25;
+      values.clear(row + 7);
+    }
+
+    for (final boolean load : new boolean[] {false, true}) {
+      final InsertTabletStatement source = createVariantStatement();
+      source.setTimes(new long[rowCount]);
+      source.setColumns(new Object[] {values});
+      source.setBitMaps(new BitMap[] {nulls.clone()});
+      source.setRowCount(rowCount);
+      final InsertTabletStatement converted =
+          load
+              ? new LoadConvertedInsertTabletStatement(source, true)
+              : new PipeConvertedInsertTabletStatement(source);
+      converted.selfCheckDataTypes(0);
+      Assert.assertArrayEquals(expected, (double[]) converted.getColumns()[0], 0.0);
+      for (int row = 0; row < rowCount; row++) {
+        Assert.assertEquals(row % 8 == 2 || row % 8 == 7, converted.getBitMaps()[0].isMarked(row));
+      }
+    }
   }
 
   @Test

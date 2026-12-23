@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.receiver.transform.converter.ArrayConverter;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
+import org.apache.iotdb.db.utils.TypeServices;
 
 import org.apache.tsfile.annotations.TableModel;
 import org.apache.tsfile.enums.TSDataType;
@@ -35,6 +36,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Arrays;
+import java.util.BitSet;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -157,10 +160,7 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
     }
 
     final VariantArray sourceValues = (VariantArray) columns[columnIndex];
-    final Object targetValues =
-        targetDataType == TSDataType.DATE
-            ? new int[rowCount]
-            : Type.fromTsDataType(targetDataType).createArray(rowCount);
+    final Map<TSDataType, BitSet> rowsByType = new EnumMap<>(TSDataType.class);
     BitMap nullMarks =
         nullBitMaps != null && columnIndex < nullBitMaps.length ? nullBitMaps[columnIndex] : null;
     for (int rowIndex = 0; rowIndex < rowCount; ++rowIndex) {
@@ -177,34 +177,41 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
         continue;
       }
 
-      final TsPrimitiveType value =
-          Type.fromTsDataType(TSDataType.VARIANT).getValueAsTsPrimitiveType(sourceValues, rowIndex);
-      final TSDataType sourceDataType = value.getDataType();
+      final TSDataType sourceDataType = sourceValues.getValueType(rowIndex);
       if (sourceDataType == TSDataType.OBJECT) {
         return false;
       }
-      final Type sourceType = Type.fromTsDataType(sourceDataType);
-      final Object singleSourceValue =
-          sourceDataType == TSDataType.DATE ? new int[1] : sourceType.createArray(1);
-      if (sourceDataType == TSDataType.DATE) {
-        ((int[]) singleSourceValue)[0] = value.getInt();
-      } else {
-        sourceType.write(value, singleSourceValue, 0);
+      rowsByType.computeIfAbsent(sourceDataType, ignored -> new BitSet()).set(rowIndex);
+    }
+
+    // Convert each concrete type once, keeping nulls out of the conversion and restoring row order.
+    final Type targetType = statementArrayType(targetDataType);
+    final Object targetValues = targetType.createArray(rowCount);
+    for (final Map.Entry<TSDataType, BitSet> entry : rowsByType.entrySet()) {
+      final TSDataType sourceDataType = entry.getKey();
+      final BitSet rows = entry.getValue();
+      final Object values = statementArrayType(sourceDataType).createArray(rows.cardinality());
+      final TypeServices.Pipe.VariantValueCopier copier =
+          TypeServices.Pipe.VARIANT_VALUE_COPIER_SERVICE.call(Type.fromTsDataType(sourceDataType));
+      int index = 0;
+      for (int row = rows.nextSetBit(0); row >= 0; row = rows.nextSetBit(row + 1)) {
+        copier.copy(sourceValues, row, values, index++);
       }
-      final Object convertedValue =
-          ArrayConverter.convert(sourceDataType, targetDataType, singleSourceValue);
-      if (targetDataType == TSDataType.DATE) {
-        ((int[]) targetValues)[rowIndex] = ((int[]) convertedValue)[0];
-        continue;
+      final Object converted = ArrayConverter.convert(sourceDataType, targetDataType, values);
+      index = 0;
+      for (int row = rows.nextSetBit(0); row >= 0; row = rows.nextSetBit(row + 1)) {
+        targetType.copyArrayElement(converted, index++, targetValues, row);
       }
-      final TsPrimitiveType convertedPrimitive =
-          Type.fromTsDataType(targetDataType).getValueAsTsPrimitiveType(convertedValue, 0);
-      Type.fromTsDataType(targetDataType).write(convertedPrimitive, targetValues, rowIndex);
     }
 
     columns[columnIndex] = targetValues;
     dataTypes[columnIndex] = targetDataType;
     return true;
+  }
+
+  private static Type statementArrayType(final TSDataType dataType) {
+    // Statements and ArrayConverter use encoded int[] dates, while Tablet uses LocalDate[].
+    return Type.fromTsDataType(dataType == TSDataType.DATE ? TSDataType.INT32 : dataType);
   }
 
   /**
