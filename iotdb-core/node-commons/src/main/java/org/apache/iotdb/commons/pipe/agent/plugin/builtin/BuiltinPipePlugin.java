@@ -48,7 +48,7 @@ public enum BuiltinPipePlugin {
   IOTDB_SOURCE("iotdb-source", IoTDBSource.class, true),
 
   // processors
-  DO_NOTHING_PROCESSOR("do-nothing-processor", DoNothingProcessor.class),
+  DO_NOTHING_PROCESSOR("do-nothing-processor", DoNothingProcessor.class, true),
 
   // Hidden-processors, which are plugins of the processors
   PIPE_CONSENSUS_PROCESSOR("pipe-consensus-processor", PipeConsensusProcessor.class),
