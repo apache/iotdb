@@ -59,11 +59,13 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -74,6 +76,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
+import java.util.function.IntPredicate;
 
 import static org.apache.iotdb.db.utils.CommonUtils.getTTLLowerBound;
 import static org.apache.iotdb.db.utils.CommonUtils.isAlive;
@@ -876,6 +879,11 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
       if (!shouldSerializeMeasurementToWAL(i)) {
         continue;
       }
+      if (columns[i] instanceof VariantArray values) {
+        VariantSlice slice = selectVariantRows(i, values, rangeList);
+        size += slice.values.serializedSize(slice.start, slice.count, slice.isNull);
+        continue;
+      }
       for (int[] range : rangeList) {
         size += getColumnSize(dataTypes[i], columns[i], range[0], range[1]);
       }
@@ -885,6 +893,31 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
     // column category
 
     return size;
+  }
+
+  private record VariantSlice(VariantArray values, int start, int count, IntPredicate isNull) {}
+
+  // The WAL reader expects one block per column even when file routing selected disjoint rows.
+  private VariantSlice selectVariantRows(int column, VariantArray values, List<int[]> ranges) {
+    BitMap mask = getBitMapIfPresent(column);
+    if (ranges.size() == 1) {
+      int[] range = ranges.get(0);
+      int start = range[0];
+      return new VariantSlice(
+          values, start, range[1] - start, i -> mask != null && mask.isMarked(start + i));
+    }
+    int[] positions = new int[getRowNumInRange(ranges)];
+    int dest = 0;
+    for (int[] range : ranges) {
+      for (int row = range[0]; row < range[1]; row++) {
+        positions[dest++] = row;
+      }
+    }
+    return new VariantSlice(
+        values.copyPositions(positions),
+        0,
+        positions.length,
+        i -> mask != null && mask.isMarked(positions[i]));
   }
 
   private int getRowNumInRange(List<int[]> rangeList) {
@@ -987,6 +1020,16 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
     for (int i = 0; measurements != null && i < measurements.length; i++) {
       // ignore failed partial insert and null columns
       if (!shouldSerializeMeasurementToWAL(i)) {
+        continue;
+      }
+      if (columns[i] instanceof VariantArray values) {
+        try {
+          VariantSlice slice = selectVariantRows(i, values, rangeList);
+          slice.values.serialize(
+              slice.start, slice.count, slice.isNull, new DataOutputStream(buffer));
+        } catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
         continue;
       }
       for (int[] startEnd : rangeList) {
@@ -1299,7 +1342,7 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
         && isWritableFieldMeasurement(measurementIndex);
   }
 
-  private BitMap getBitMapIfPresent(final int measurementIndex) {
+  public BitMap getBitMapIfPresent(final int measurementIndex) {
     return bitMaps != null && measurementIndex >= 0 && measurementIndex < bitMaps.length
         ? bitMaps[measurementIndex]
         : null;

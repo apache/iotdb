@@ -49,6 +49,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.stream.Collectors;
 
 import static java.util.Objects.requireNonNull;
@@ -155,8 +156,9 @@ public class InsertValues extends InsertRows {
 
   private List<InsertRowStatement> toInsertRowStatementsWithColumns(
       PlannerContext plannerContext, SessionInfo session) {
+    final TsTable table = getTable();
     final List<String> nonTimeColumnNames = new ArrayList<>(columnNames);
-    final int timeColumnIndex = findTimeColumnIndex(nonTimeColumnNames);
+    final int timeColumnIndex = findTimeColumnIndex(table, nonTimeColumnNames);
     if (timeColumnIndex != -1) {
       nonTimeColumnNames.remove(timeColumnIndex);
     }
@@ -165,12 +167,33 @@ public class InsertValues extends InsertRows {
     }
 
     final String[] nonTimeColumnArray = nonTimeColumnNames.toArray(new String[0]);
+    final TSDataType[] variantTypes = getVariantColumns(table, nonTimeColumnArray);
     return rows.stream()
         .map(
             row ->
                 toInsertRowStatement(
-                    row, timeColumnIndex, nonTimeColumnArray.clone(), plannerContext, session))
+                    row,
+                    timeColumnIndex,
+                    nonTimeColumnArray.clone(),
+                    variantTypes == null ? null : variantTypes.clone(),
+                    plannerContext,
+                    session))
         .collect(Collectors.toList());
+  }
+
+  // One template per VALUES list. Each row replaces its VARIANT entries with the SQL types.
+  private static TSDataType[] getVariantColumns(TsTable table, String[] names) {
+    TSDataType[] types = null;
+    for (int i = 0; i < names.length; i++) {
+      TsTableColumnSchema column = table.getColumnSchema(names[i].toLowerCase(Locale.ENGLISH));
+      if (column != null && column.getDataType() == TSDataType.VARIANT) {
+        if (types == null) {
+          types = new TSDataType[names.length];
+        }
+        types[i] = TSDataType.VARIANT;
+      }
+    }
+    return types;
   }
 
   private TsTable getTable() {
@@ -185,9 +208,9 @@ public class InsertValues extends InsertRows {
     return table;
   }
 
-  private int findTimeColumnIndex(final List<String> columnNames) {
+  private int findTimeColumnIndex(TsTable table, final List<String> columnNames) {
     List<TsTableColumnSchema> timeColumnCandidates =
-        getTable().getColumnList().stream()
+        table.getColumnList().stream()
             .filter(column -> column.getColumnCategory() == TIME)
             .collect(Collectors.toList());
     if (timeColumnCandidates.size() != 1) {
@@ -244,10 +267,10 @@ public class InsertValues extends InsertRows {
       if (columnSchema.getColumnCategory().equals(TIME)) {
         timestamp = AstUtil.expressionToTimestamp(expression, zoneId, plannerContext, session);
       } else {
-        Object value = AstUtil.expressionToTsValue(expression, plannerContext, session);
-        nonTimeValues[nonTimeColumnIndex] = value;
         nonTimeColumnNames[nonTimeColumnIndex] = columnSchema.getColumnName();
         dataTypes[nonTimeColumnIndex] = columnSchema.getDataType();
+        nonTimeValues[nonTimeColumnIndex] =
+            evaluateValue(expression, plannerContext, session, dataTypes, nonTimeColumnIndex);
         nonTimeColumnCategories[nonTimeColumnIndex] = columnSchema.getColumnCategory();
         columnSchemas[nonTimeColumnIndex] =
             new MeasurementSchema(columnSchema.getColumnName(), columnSchema.getDataType());
@@ -277,6 +300,7 @@ public class InsertValues extends InsertRows {
       List<Expression> expressions,
       int timeColumnIndex,
       String[] nonTimeColumnNames,
+      @Nullable TSDataType[] dataTypes,
       PlannerContext plannerContext,
       SessionInfo session) {
     InsertRowStatement insertRowStatement = new InsertRowStatement();
@@ -318,14 +342,27 @@ public class InsertValues extends InsertRows {
     int valuePosition = 0;
     for (int i = 0; i < expressions.size(); i++) {
       if (i != timeColumnIndex) {
-        values[valuePosition++] =
-            AstUtil.expressionToTsValue(expressions.get(i), plannerContext, session);
+        values[valuePosition] =
+            evaluateValue(expressions.get(i), plannerContext, session, dataTypes, valuePosition);
+        valuePosition++;
       }
     }
 
+    insertRowStatement.setDataTypes(dataTypes);
     insertRowStatement.setValues(values);
     insertRowStatement.setNeedInferType(true);
     insertRowStatement.setDatabaseName(databaseName);
     return insertRowStatement;
+  }
+
+  private static Object evaluateValue(
+      Expression expression,
+      PlannerContext plannerContext,
+      SessionInfo session,
+      @Nullable TSDataType[] dataTypes,
+      int index) {
+    return dataTypes != null && dataTypes[index] == TSDataType.VARIANT
+        ? AstUtil.expressionToVariantValue(expression, plannerContext, session, dataTypes, index)
+        : AstUtil.expressionToTsValue(expression, plannerContext, session);
   }
 }

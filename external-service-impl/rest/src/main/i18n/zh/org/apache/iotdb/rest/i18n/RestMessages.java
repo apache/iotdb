@@ -27,6 +27,8 @@ public final class RestMessages {
   public static final String REST_SERVICE_STOP_FAILED = "RestService 停止失败：{}";
 
   // --- StatementConstructionHandler (v1 / v2 / table) ---
+  public static final String EXCEPTION_INVALID_VARIANT_CELL_AT_ROW_ARG_EXPECTED_A_SUPPORTED_TYPE_AND_A_MATCHING_VALUE_8708ACCB =
+      "第 %d 行的 VARIANT 值无效，请提供支持的类型和与之匹配的值。";
   public static final String INVALID_INPUT = "无效输入：";
 
   // --- RequestValidationHandler (v2) ---

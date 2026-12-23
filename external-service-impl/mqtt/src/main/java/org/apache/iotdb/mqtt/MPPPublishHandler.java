@@ -23,7 +23,9 @@ import org.apache.iotdb.commons.conf.IoTDBConstant.ClientVersion;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
+import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBConfig;
@@ -43,6 +45,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.security.TreeAccessCheckC
 import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
+import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.utils.CommonUtils;
 import org.apache.iotdb.mqtt.i18n.MqttMessages;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -56,11 +59,15 @@ import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.reflect.Array;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -187,7 +194,7 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
     try {
       TimestampPrecisionUtils.checkTimestampPrecision(message.getTimestamp());
       InsertTabletStatement insertTabletStatement = constructInsertTabletStatement(message);
-      session.setDatabaseName(message.getDatabase().toLowerCase());
+      session.setDatabaseName(message.getDatabase().toLowerCase(Locale.ENGLISH));
       session.setSqlDialect(SqlDialect.TABLE);
       long queryId = sessionManager.requestQueryId();
       SqlParser relationSqlParser = new SqlParser();
@@ -253,8 +260,27 @@ public class MPPPublishHandler extends AbstractInterceptHandler {
     insertStatement.setWriteToTable(true);
     TSDataType[] dataTypes = new TSDataType[measurements.size()];
     TsTableColumnCategory[] columnCategories = new TsTableColumnCategory[measurements.size()];
+    TsTable table =
+        DataNodeTableCache.getInstance()
+            .getTableInWrite(
+                message.getDatabase().toLowerCase(Locale.ENGLISH),
+                message.getTable().toLowerCase(Locale.ENGLISH));
     for (int i = 0; i < message.getFields().size(); i++) {
-      dataTypes[i] = message.getDataTypes().get(i);
+      TSDataType inputType = message.getDataTypes().get(i);
+      TsTableColumnSchema field =
+          table == null
+              ? null
+              : table.getColumnSchema(measurements.get(i).toLowerCase(Locale.ENGLISH));
+      if (field != null && field.getDataType() == TSDataType.VARIANT) {
+        // The line formatter supplies one typed array per field, with one row per message.
+        VariantArray values = new VariantArray(rowSize);
+        values.setValue(
+            0, TsPrimitiveType.getByType(inputType, Array.get(columns[i], 0)), inputType);
+        columns[i] = values;
+        dataTypes[i] = TSDataType.VARIANT;
+      } else {
+        dataTypes[i] = inputType;
+      }
       columnCategories[i] = TsTableColumnCategory.FIELD;
     }
     for (int i = message.getFields().size();

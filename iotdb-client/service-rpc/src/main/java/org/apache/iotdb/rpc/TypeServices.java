@@ -45,7 +45,7 @@ final class TypeServices {
             case OBJECT -> BytesUtils::parseObjectByteArrayToString;
             case BLOB -> BytesUtils::parseBlobByteArrayToString;
             case DATE -> value -> DateUtils.formatDate(BytesUtils.bytesToInt(value));
-            case ROW, UNKNOWN, VECTOR -> ignored -> null;
+            case VARIANT, ROW, UNKNOWN, VECTOR -> ignored -> null;
           };
 
   static final TypeService<Function<byte[], Object>> JDBC_OBJECT_READER_SERVICE =
@@ -60,7 +60,7 @@ final class TypeServices {
             case OBJECT, BLOB -> Binary::new;
             case TIMESTAMP -> value -> new Timestamp(BytesUtils.bytesToLong(value));
             case DATE -> value -> DateUtils.parseIntToDate(BytesUtils.bytesToInt(value));
-            case ROW, UNKNOWN, VECTOR -> ignored -> null;
+            case VARIANT, ROW, UNKNOWN, VECTOR -> ignored -> null;
           };
 
   static final TypeService<RpcObjectReader> RPC_OBJECT_READER_SERVICE =
@@ -88,7 +88,8 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFactor) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
-            case ROW, UNKNOWN, VECTOR -> (actualType, column, position, timeFactor) -> null;
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
+                (actualType, column, position, timeFactor) -> null;
           };
 
   static final TypeService<RpcStringReader> RPC_STRING_READER_SERVICE =
@@ -129,7 +130,7 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) -> null;
           };
 

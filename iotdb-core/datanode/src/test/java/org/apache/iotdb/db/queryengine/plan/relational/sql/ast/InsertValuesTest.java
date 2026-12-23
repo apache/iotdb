@@ -30,6 +30,8 @@ import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.TableMetadataImpl;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
@@ -45,6 +47,7 @@ import org.junit.Before;
 import org.junit.Test;
 
 import java.time.ZoneId;
+import java.util.List;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
@@ -95,6 +98,72 @@ public class InsertValuesTest {
       insert.materialize(plannerContext, session);
       assertSame(statement, insert.getInnerTreeStatement());
     }
+  }
+
+  private void cacheVariantTable() {
+    cacheTable(
+        new TsTable(
+            TABLE,
+            ImmutableList.of(
+                new TimeColumnSchema("time", TSDataType.TIMESTAMP),
+                new TagColumnSchema("device_id", TSDataType.STRING),
+                new FieldColumnSchema("value", TSDataType.VARIANT))));
+  }
+
+  @Test
+  public void testVariantInputTypesBeforeDeviceValidation() {
+    cacheVariantTable();
+    for (String columns : new String[] {" (time, device_id, value)", ""}) {
+      InsertValues insert =
+          parse(
+              columns
+                  + " VALUES (1,'a',100), (2,'b',1.0), (3,'c','100'),"
+                  + " (4,'d',CAST(1.0 AS FLOAT)), (5,'e',2147483648), (6,'a',NULL)");
+      insert.materialize(plannerContext, session);
+      List<InsertRowStatement> rows = insert.getInnerTreeStatement().getInsertRowStatementList();
+      TSDataType[] expected = {
+        TSDataType.INT32,
+        TSDataType.DOUBLE,
+        TSDataType.STRING,
+        TSDataType.FLOAT,
+        TSDataType.INT64,
+        null
+      };
+      assertEquals(expected.length, rows.size());
+      for (int i = 0; i < expected.length; i++) {
+        assertEquals(expected[i], rows.get(i).getDataTypes()[1]);
+      }
+      assertEquals(100, rows.get(0).getValues()[1]);
+      assertEquals(1.0f, rows.get(3).getValues()[1]);
+    }
+  }
+
+  @Test
+  public void testVariantBindingUsesFirstNonNullValuePerDevice() {
+    cacheVariantTable();
+    InsertValues insert = parse(" VALUES (1,'a',NULL), (2,'b',1.0), (3,'a',7), (4,'b',8)");
+    insert.materialize(plannerContext, session);
+    insert.validateDeviceSchema(
+        new TableMetadataImpl() {
+          @Override
+          public void validateDeviceSchema(
+              ITableDeviceSchemaValidation request, MPPQueryContext context) {
+            assertEquals(List.of("value"), request.getVariantColumnNameList());
+            assertArrayEquals(new Object[] {"a"}, request.getDeviceIdList().get(0));
+            assertArrayEquals(new Object[] {"b"}, request.getDeviceIdList().get(1));
+            List<TSDataType[]> types = request.getVariantColumnTypeList();
+            assertEquals(TSDataType.INT32, types.get(0)[0]);
+            assertEquals(TSDataType.DOUBLE, types.get(1)[0]);
+            // The first device already has an INT64 binding.
+            types.get(0)[0] = TSDataType.INT64;
+          }
+        },
+        null);
+
+    List<InsertRowStatement> rows = insert.getInnerTreeStatement().getInsertRowStatementList();
+    assertEquals(TSDataType.INT64, rows.get(0).getDataTypes()[1]);
+    assertEquals(7L, rows.get(2).getValues()[1]);
+    assertEquals(8.0, rows.get(3).getValues()[1]);
   }
 
   @Test

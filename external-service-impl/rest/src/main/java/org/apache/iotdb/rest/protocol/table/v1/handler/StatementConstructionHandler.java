@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.db.exception.WriteProcessRejectException;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
+import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rest.protocol.table.v1.model.InsertTabletRequest;
 import org.apache.iotdb.rest.protocol.utils.TypeServices;
 
@@ -58,13 +59,26 @@ public class StatementConstructionHandler {
     List<String> rawDataType = insertTabletReq.getDataTypes();
     TSDataType[] dataTypes = new TSDataType[columnSize];
 
+    TsTableColumnCategory[] columnCategories = new TsTableColumnCategory[columnSize];
     for (int i = 0; i < columnSize; i++) {
       dataTypes[i] = TSDataType.valueOf(rawDataType.get(i).toUpperCase(Locale.ROOT));
+      columnCategories[i] =
+          TsTableColumnCategory.fromTsFileColumnCategory(
+              ColumnCategory.valueOf(insertTabletReq.getColumnCategories().get(i)));
     }
 
     for (int columnIndex = 0; columnIndex < columnSize; columnIndex++) {
       bitMaps[columnIndex] = new BitMap(rowSize);
       final int column = columnIndex;
+      if (dataTypes[column] == TSDataType.VARIANT) {
+        if (columnCategories[column] != TsTableColumnCategory.FIELD) {
+          throw new IllegalArgumentException(RestMessages.INVALID_INPUT + TSDataType.VARIANT);
+        }
+        columns[column] =
+            TypeServices.writeVariantColumn(
+                row -> rawData.get(row).get(column), rowSize, bitMaps[column]);
+        continue;
+      }
       columns[columnIndex] =
           TypeServices.INSERT_TABLET_COLUMN_WRITER_SERVICE
               .call(Type.fromTsDataType(dataTypes[columnIndex]))
@@ -76,13 +90,6 @@ public class StatementConstructionHandler {
     insertStatement.setDataTypes(dataTypes);
     insertStatement.setAligned(false);
     insertStatement.setWriteToTable(true);
-    TsTableColumnCategory[] columnCategories =
-        new TsTableColumnCategory[insertTabletReq.getColumnCategories().size()];
-    for (int i = 0; i < columnCategories.length; i++) {
-      columnCategories[i] =
-          TsTableColumnCategory.fromTsFileColumnCategory(
-              ColumnCategory.valueOf(insertTabletReq.getColumnCategories().get(i)));
-    }
     insertStatement.setColumnCategories(columnCategories);
 
     return insertStatement;

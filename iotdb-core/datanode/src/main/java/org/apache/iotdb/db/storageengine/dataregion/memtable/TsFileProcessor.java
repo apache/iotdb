@@ -101,6 +101,7 @@ import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.writer.RestorableTsFileIOWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -136,6 +137,9 @@ import static org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet.WORK
 
 @SuppressWarnings("java:S1135") // ignore todos
 public class TsFileProcessor {
+
+  private static final long ALIGNED_FIELD_METADATA_BYTES =
+      ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
 
   private static final int TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS = 3;
 
@@ -584,6 +588,7 @@ public class TsFileProcessor {
       List<int[]> rangeList,
       List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList,
       TSStatus[] results,
+      boolean noFailure,
       long[] infoForMetrics)
       throws WriteProcessException {
     long memControlStartTime = System.nanoTime();
@@ -591,12 +596,29 @@ public class TsFileProcessor {
     try {
       for (int rangeIndex = 0; rangeIndex < rangeList.size(); ++rangeIndex) {
         int[] range = rangeList.get(rangeIndex);
-        int start = range[0];
-        int end = range[1];
-        WriteMemoryDelta memIncrements =
-            checkMemCost(
-                insertTabletNode, start, end, deviceEndOffsetPairsList.get(rangeIndex), results);
-        totalMemIncrements.add(memIncrements);
+        if (insertTabletNode.isAligned()) {
+          int start = range[0];
+          for (Pair<IDeviceID, Integer> split : deviceEndOffsetPairsList.get(rangeIndex)) {
+            totalMemIncrements.add(
+                checkAlignedMemCostAndAddToTspForTablet(
+                    split.getLeft(),
+                    insertTabletNode,
+                    start,
+                    split.getRight(),
+                    noFailure ? null : results));
+            start = split.getRight();
+          }
+        } else {
+          totalMemIncrements.add(
+              checkMemCostAndAddToTspInfoForTablet(
+                  insertTabletNode.getDeviceID(),
+                  insertTabletNode.getMeasurements(),
+                  insertTabletNode.getDataTypes(),
+                  insertTabletNode.getColumns(),
+                  insertTabletNode.getColumnCategories(),
+                  range[0],
+                  range[1]));
+        }
       }
       return totalMemIncrements;
     } catch (final WriteProcessException e) {
@@ -612,64 +634,6 @@ public class TsFileProcessor {
       // recordScheduleMemoryBlockCost
       infoForMetrics[1] += System.nanoTime() - memControlStartTime;
     }
-  }
-
-  private WriteMemoryDelta checkMemCost(
-      InsertTabletNode insertTabletNode,
-      int start,
-      int end,
-      List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
-      TSStatus[] results)
-      throws WriteProcessException {
-    WriteMemoryDelta memIncrements;
-    if (insertTabletNode.isAligned()) {
-      memIncrements = checkAlignedMemCost(insertTabletNode, start, deviceEndOffsetPairs, results);
-    } else {
-      memIncrements =
-          checkMemCostAndAddToTspInfoForTablet(
-              insertTabletNode.getDeviceID(),
-              insertTabletNode.getMeasurements(),
-              insertTabletNode.getDataTypes(),
-              insertTabletNode.getColumns(),
-              insertTabletNode.getColumnCategories(),
-              start,
-              end);
-    }
-    return memIncrements;
-  }
-
-  private WriteMemoryDelta checkAlignedMemCost(
-      InsertTabletNode insertTabletNode,
-      int start,
-      List<Pair<IDeviceID, Integer>> deviceEndPosList,
-      TSStatus[] results)
-      throws WriteProcessException {
-    WriteMemoryDelta memIncrements = new WriteMemoryDelta();
-    int splitStart = start;
-    for (Pair<IDeviceID, Integer> iDeviceIDIntegerPair : deviceEndPosList) {
-      int splitEnd = iDeviceIDIntegerPair.getRight();
-      IDeviceID deviceID = iDeviceIDIntegerPair.getLeft();
-      final WriteMemoryDelta splitMemIncrements;
-      try {
-        splitMemIncrements =
-            checkAlignedMemCostAndAddToTspForTablet(
-                deviceID,
-                insertTabletNode.getMeasurements(),
-                insertTabletNode.getDataTypes(),
-                insertTabletNode.getColumns(),
-                insertTabletNode.getBitMaps(),
-                insertTabletNode.getColumnCategories(),
-                splitStart,
-                splitEnd,
-                results);
-      } catch (final WriteProcessException e) {
-        rollbackMemoryInfoIfNeeded(memIncrements);
-        throw e;
-      }
-      memIncrements.add(splitMemIncrements);
-      splitStart = splitEnd;
-    }
-    return memIncrements;
   }
 
   /**
@@ -690,16 +654,33 @@ public class TsFileProcessor {
       throws WriteProcessException {
 
     ensureMemTable(infoForMetrics);
-    workMemTable.checkDataType(insertTabletNode);
     List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList =
         splitTabletByDevice(insertTabletNode, rangeList);
+    if (insertTabletNode instanceof RelationalInsertTabletNode tablet
+        && tablet.hasVariantColumn()) {
+      // A conflicting type in a different file must not trigger a flush here.
+      for (int i = 0; i < rangeList.size(); i++) {
+        tablet.checkDataType(
+            workMemTable,
+            rangeList.get(i)[0],
+            deviceEndOffsetPairsList.get(i),
+            noFailure ? null : results);
+      }
+    } else {
+      workMemTable.checkDataType(insertTabletNode);
+    }
     AlignedTVListRamCostSnapshot alignedRamCostSnapshot =
         takeAlignedTVListRamCostSnapshotFromDeviceRanges(
             workMemTable, insertTabletNode, deviceEndOffsetPairsList);
 
     WriteMemoryDelta memIncrements =
         scheduleMemoryBlock(
-            insertTabletNode, rangeList, deviceEndOffsetPairsList, results, infoForMetrics);
+            insertTabletNode,
+            rangeList,
+            deviceEndOffsetPairsList,
+            results,
+            noFailure,
+            infoForMetrics);
 
     clearDataRegionReplicaSet(insertTabletNode);
     long startTime = System.nanoTime();
@@ -931,9 +912,7 @@ public class TsFileProcessor {
       TSDataType[] writableFieldDataTypes =
           getWritableFieldDataTypes(measurements, dataTypes, values, columnCategories);
       // A new aligned device creates one value ChunkMetadata entry for each writable field.
-      chunkMetadataIncrement +=
-          ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR)
-              * writableFieldDataTypes.length;
+      chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES * writableFieldDataTypes.length;
       // The first row creates the first aligned TVList block. All writable fields have a non-null
       // value, so this includes the timestamp array, value primitive arrays, array headers, and
       // ArrayList references for that block.
@@ -950,6 +929,9 @@ public class TsFileProcessor {
         }
 
         if (!isValueArrayMaterialized(alignedMemChunk, measurements[i], targetArrayIndex)) {
+          if (!alignedMemChunk.containsMeasurement(measurements[i])) {
+            chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES;
+          }
           // The non-null value materializes this column's primitive array in the target block.
           // Null historical placeholders are not charged.
           memTableIncrement += AlignedTVList.valueListArrayMemCost(dataTypes[i]);
@@ -1001,9 +983,7 @@ public class TsFileProcessor {
             increasingMemTableInfo.computeIfAbsent(deviceId, k -> new Pair<>(new HashMap<>(), 0));
         // The first row of a new aligned device creates one value ChunkMetadata entry for each
         // writable field.
-        chunkMetadataIncrement +=
-            ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR)
-                * writableFieldDataTypes.length;
+        chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES * writableFieldDataTypes.length;
         // The first row creates the first complete aligned TVList block: timestamp array, value
         // primitive arrays for the writable fields, headers, and references.
         memTableIncrement += AlignedTVList.alignedTvListArrayMemCost(writableFieldDataTypes, null);
@@ -1042,6 +1022,7 @@ public class TsFileProcessor {
               alignedMemChunk != null && alignedMemChunk.containsMeasurement(measurements[i]);
           if (!currentMemChunkContainsMeasurement
               && !addingPointNumInfo.left.containsKey(measurements[i])) {
+            chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES;
             addingPointNumInfo.left.put(measurements[i], dataTypes[i]);
           }
           Set<Integer> materializedArrayIndexes =
@@ -1119,32 +1100,13 @@ public class TsFileProcessor {
   }
 
   private WriteMemoryDelta checkAlignedMemCostAndAddToTspForTablet(
-      IDeviceID deviceId,
-      String[] measurements,
-      TSDataType[] dataTypes,
-      Object[] columns,
-      BitMap[] bitMaps,
-      TsTableColumnCategory[] columnCategories,
-      int start,
-      int end,
-      TSStatus[] results)
+      IDeviceID deviceId, InsertTabletNode tablet, int start, int end, TSStatus[] results)
       throws WriteProcessException {
-    if (start >= end) {
-      return new WriteMemoryDelta();
-    }
     WriteMemoryDelta memIncrements = new WriteMemoryDelta();
-
-    updateAlignedMemCost(
-        dataTypes,
-        deviceId,
-        measurements,
-        start,
-        end,
-        memIncrements,
-        columns,
-        bitMaps,
-        columnCategories,
-        results);
+    if (start >= end) {
+      return memIncrements;
+    }
+    updateAlignedMemCost(tablet, deviceId, start, end, memIncrements, results);
     long memTableIncrement = memIncrements.arrayBytes;
     long textDataIncrement = memIncrements.binaryBytes;
     long chunkMetadataIncrement = memIncrements.metadataBytes;
@@ -1196,29 +1158,39 @@ public class TsFileProcessor {
   }
 
   private void updateAlignedMemCost(
-      TSDataType[] dataTypes,
+      InsertTabletNode tablet,
       IDeviceID deviceId,
-      String[] measurementIds,
       int start,
       int end,
       WriteMemoryDelta memIncrements,
-      Object[] columns,
-      BitMap[] bitMaps,
-      TsTableColumnCategory[] columnCategories,
       TSStatus[] results) {
+    TSDataType[] dataTypes = tablet.getDataTypes();
+    String[] measurementIds = tablet.getMeasurements();
+    Object[] columns = tablet.getColumns();
+    BitMap[] bitMaps = tablet.getBitMaps();
+    TsTableColumnCategory[] columnCategories = tablet.getColumnCategories();
+    // Keep the node's logical types intact for WAL, replicas and subsequent devices.
+    TSDataType[] physicalTypes = dataTypes;
+    for (int i = 0; dataTypes != null && i < dataTypes.length; i++) {
+      if (dataTypes[i] == TSDataType.VARIANT
+          && isWritableFieldMeasurement(measurementIds, dataTypes, columns, columnCategories, i)) {
+        if (physicalTypes == dataTypes) {
+          physicalTypes = dataTypes.clone();
+        }
+        BitMap mask = tablet.getBitMapIfPresent(i);
+        physicalTypes[i] =
+            MemUtils.getVariantType((VariantArray) columns[i], mask, results, start, end);
+      }
+    }
+    dataTypes = physicalTypes;
     int incomingPointNum = end - start;
 
-    TSDataType[] writableFieldDataTypes =
-        getWritableFieldDataTypes(measurementIds, dataTypes, columns, columnCategories);
-
-    IWritableMemChunk memChunk =
-        workMemTable.getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
-    if (memChunk == null) {
-      // A new aligned device creates one value ChunkMetadata entry for each writable field.
-      memIncrements.metadataBytes +=
-          writableFieldDataTypes.length
-              * ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
-
+    AlignedWritableMemChunk alignedMemChunk =
+        (AlignedWritableMemChunk)
+            workMemTable.getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
+    if (alignedMemChunk == null) {
+      TSDataType[] writableFieldDataTypes =
+          getWritableFieldDataTypes(measurementIds, dataTypes, columns, columnCategories);
       int numArraysToAdd =
           incomingPointNum / PrimitiveArrayManager.ARRAY_SIZE
               + (incomingPointNum % PrimitiveArrayManager.ARRAY_SIZE > 0 ? 1 : 0);
@@ -1243,7 +1215,6 @@ public class TsFileProcessor {
               end,
               0);
     } else {
-      AlignedWritableMemChunk alignedMemChunk = (AlignedWritableMemChunk) memChunk;
       int currentPointNum = alignedMemChunk.alignedListSize();
       int newPointNum = currentPointNum + incomingPointNum;
       int currentArrayCnt =
@@ -1279,14 +1250,24 @@ public class TsFileProcessor {
               end,
               currentPointNum);
     }
-    // flexible-length data size
+    // Field metadata and variable-length values.
     for (int i = 0; dataTypes != null && i < dataTypes.length; i++) {
       TSDataType dataType = dataTypes[i];
       if (!isWritableFieldMeasurement(measurementIds, dataTypes, columns, columnCategories, i)) {
         continue;
       }
 
+      // An existing device can acquire a field later, e.g. after an all-null VARIANT range.
+      if (alignedMemChunk == null || !alignedMemChunk.containsMeasurement(measurementIds[i])) {
+        memIncrements.metadataBytes += ALIGNED_FIELD_METADATA_BYTES;
+      }
       if (dataType.isBinary()) {
+        if (columns[i] instanceof VariantArray values) {
+          BitMap mask = tablet.getBitMapIfPresent(i);
+          memIncrements.binaryBytes +=
+              MemUtils.getBinaryColumnSize(values, mask, start, end, results);
+          continue;
+        }
         Binary[] binColumn = (Binary[]) columns[i];
         // Binary values keep their variable-length content outside the fixed Binary[] arrays.
         // Failed rows are excluded because their values are not inserted into the memtable.
