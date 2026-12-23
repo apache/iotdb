@@ -86,7 +86,9 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ConsensusPrefetchingQueueDeliveryTest {
@@ -558,27 +560,16 @@ public class ConsensusPrefetchingQueueDeliveryTest {
     // Install the request a public seek hands to the serial worker. Drive it synchronously so the
     // test does not depend on a process-wide executor being enabled.
     final long oldGeneration = queue.getCurrentSeekGeneration();
-    final Class<?> requestClass =
-        Class.forName(ConsensusPrefetchingQueue.class.getName() + "$PendingSeekRequest");
-    final Constructor<?> constructor =
-        requestClass.getDeclaredConstructor(
-            long.class, RegionProgress.class, String.class, boolean.class, long.class, long.class);
-    constructor.setAccessible(true);
-    final Field generation = ConsensusPrefetchingQueue.class.getDeclaredField("seekGeneration");
-    generation.setAccessible(true);
-    ((AtomicLong) generation.get(queue)).incrementAndGet();
-    final Field pendingSeek =
-        ConsensusPrefetchingQueue.class.getDeclaredField("pendingSeekRequest");
-    pendingSeek.setAccessible(true);
-    pendingSeek.set(
-        queue,
-        constructor.newInstance(
-            1L,
-            new RegionProgress(Collections.emptyMap()),
-            "beginning",
-            true,
-            oldGeneration,
-            oldGeneration + 1));
+    final Method enqueueSeek =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "enqueueResolvedSeekUnderWriteLock",
+            long.class,
+            RegionProgress.class,
+            String.class,
+            boolean.class);
+    enqueueSeek.setAccessible(true);
+    enqueueSeek.invoke(queue, 1L, new RegionProgress(Collections.emptyMap()), "beginning", true);
+    assertEquals(oldGeneration + 1, queue.getCurrentSeekGeneration());
     queue.drivePrefetchOnce();
 
     assertEquals(0, deliveryRecordCount(queue));
@@ -629,6 +620,161 @@ public class ConsensusPrefetchingQueueDeliveryTest {
     } finally {
       executor.shutdownNow();
     }
+  }
+
+  @Test
+  public void testReopenWithRetainedProgressAndRebatchingAdvancesCommittedFrontier()
+      throws Exception {
+    writeWal(4, true);
+    memoryManager = new SubscriptionMemoryManager(tabletBytes * 8);
+    final ConsensusPrefetchingQueue queue1 = newQueue();
+    assertNull(queue1.poll(CONSUMER));
+
+    final List<SubscriptionEvent> events = new ArrayList<>();
+    for (int index = 1; index <= 4; index++) {
+      queue1.drivePrefetchOnce();
+      final SubscriptionEvent event = queue1.poll(CONSUMER);
+      assertNotNull(event);
+      events.add(event);
+    }
+    assertTrue(queue1.ack(CONSUMER, events.get(0).getCommitContext()));
+    // Commit seq 3 out of order while leaving seq 2 and seq 4 unacknowledged.
+    assertTrue(queue1.ack(CONSUMER, events.get(2).getCommitContext()));
+    assertEquals(
+        new WriterProgress(1001, 1), committedProgress().getWriterPositions().get(writerId()));
+
+    queue1.close(false, true);
+
+    config.setSubscriptionConsensusBatchMaxTabletCount(3);
+    final ConsensusPrefetchingQueue queue2 = newQueue();
+    assertNull(queue2.poll(CONSUMER));
+    queue2.drivePrefetchOnce();
+    final SubscriptionEvent mergedEvent = queue2.poll(CONSUMER);
+    assertNotNull(mergedEvent);
+    assertEquals(4L, mergedEvent.getCommitContext().getWriterProgress().getLocalSeq());
+    assertEquals(Arrays.asList(1002L, 1003L, 1004L), timestamps(deliver(mergedEvent)));
+    assertTrue(queue2.ack(CONSUMER, mergedEvent.getCommitContext()));
+    assertEquals(
+        new WriterProgress(1004, 4), committedProgress().getWriterPositions().get(writerId()));
+  }
+
+  @Test
+  public void testDeactivationAndReactivationWithRebatchingAdvancesCommittedFrontier()
+      throws Exception {
+    writeWal(4, true);
+    memoryManager = new SubscriptionMemoryManager(tabletBytes * 8);
+    final ConsensusPrefetchingQueue queue = newQueue();
+    assertNull(queue.poll(CONSUMER));
+
+    final List<SubscriptionEvent> events = new ArrayList<>();
+    for (int index = 1; index <= 4; index++) {
+      queue.drivePrefetchOnce();
+      final SubscriptionEvent event = queue.poll(CONSUMER);
+      assertNotNull(event);
+      events.add(event);
+    }
+    assertTrue(queue.ack(CONSUMER, events.get(0).getCommitContext()));
+    assertTrue(queue.ack(CONSUMER, events.get(2).getCommitContext()));
+    assertEquals(
+        new WriterProgress(1001, 1), committedProgress().getWriterPositions().get(writerId()));
+
+    queue.setActive(false);
+    config.setSubscriptionConsensusBatchMaxTabletCount(3);
+    queue.setActive(true);
+    assertNull(queue.poll(CONSUMER));
+
+    queue.drivePrefetchOnce();
+    final SubscriptionEvent mergedEvent = queue.poll(CONSUMER);
+    assertNotNull(mergedEvent);
+    assertEquals(4L, mergedEvent.getCommitContext().getWriterProgress().getLocalSeq());
+    assertEquals(Arrays.asList(1002L, 1003L, 1004L), timestamps(deliver(mergedEvent)));
+    assertTrue(queue.ack(CONSUMER, mergedEvent.getCommitContext()));
+    assertEquals(
+        new WriterProgress(1004, 4), committedProgress().getWriterPositions().get(writerId()));
+  }
+
+  @Test
+  public void testSupersededQueueStopsRetryingPendingEntry() throws Exception {
+    final ConsensusPrefetchingQueue oldQueue = newQueue();
+    assertNull(oldQueue.poll(CONSUMER));
+    assertTrue(pendingEntries(oldQueue).offer(request(1, 1, WRITER)));
+    final ConsensusPrefetchingQueue replacement = newQueue();
+
+    // Claim ownership between conversion and publication. A filtered entry needs a mapping
+    // immediately, while the original request is still at the head of the pending queue.
+    doAnswer(
+            invocation -> {
+              assertNull(replacement.poll(CONSUMER));
+              return Collections.emptyList();
+            })
+        .when(converter)
+        .convert(any());
+
+    for (int round = 0; round < 3; round++) {
+      assertEquals(PrefetchRoundResult.Type.DORMANT, oldQueue.drivePrefetchOnce().getType());
+    }
+    verify(converter).convert(any());
+    assertEquals(1, pendingEntries(oldQueue).size());
+    assertEquals(0L, oldQueue.getPendingPathAcceptedEntries());
+    assertFalse(pendingEntries(oldQueue).offer(request(2, 2, WRITER)));
+    assertTrue(committedProgress().getWriterPositions().isEmpty());
+  }
+
+  @Test
+  public void testRejectedBatchReleasesMemoryAndLeavesReplacementUsable() throws Exception {
+    final ConsensusPrefetchingQueue oldQueue = newQueue();
+    assertNull(oldQueue.poll(CONSUMER));
+    assertTrue(pendingEntries(oldQueue).offer(request(1, 1, WRITER)));
+    final ConsensusPrefetchingQueue replacement = newQueue();
+    assertNull(replacement.poll(CONSUMER));
+
+    // The non-empty tablet reaches the end-of-round flush after leaving pendingEntries.
+    assertEquals(PrefetchRoundResult.Type.DORMANT, oldQueue.drivePrefetchOnce().getType());
+    verify(converter).convert(any());
+    assertEquals(0L, oldQueue.getRetainedTabletBytes());
+    assertEquals(0L, oldQueue.getPrefetchedEventCount());
+    assertTrue(pendingEntries(replacement).offer(request(1, 1, WRITER)));
+    replacement.drivePrefetchOnce();
+    final SubscriptionEvent event = replacement.poll(CONSUMER);
+    assertNotNull(event);
+    assertTrue(replacement.ack(CONSUMER, event.getCommitContext()));
+    assertEquals(
+        new WriterProgress(1001, 1), committedProgress().getWriterPositions().get(writerId()));
+  }
+
+  @Test
+  public void testDelayedOldQueueCleanUpDoesNotClearReplacementQueueOutstandingState()
+      throws Exception {
+    writeWal(4, true);
+    memoryManager = new SubscriptionMemoryManager(tabletBytes * 8);
+    final ConsensusPrefetchingQueue queue1 = newQueue();
+    assertNull(queue1.poll(CONSUMER));
+
+    queue1.drivePrefetchOnce();
+    final SubscriptionEvent firstEvent = queue1.poll(CONSUMER);
+    assertNotNull(firstEvent);
+    assertTrue(queue1.ack(CONSUMER, firstEvent.getCommitContext()));
+    // Leave seq 2 unacknowledged on queue1 while replacement queue2 starts before queue1 cleans up.
+    queue1.drivePrefetchOnce();
+    assertNotNull(queue1.poll(CONSUMER));
+    assertEquals(
+        new WriterProgress(1001, 1), committedProgress().getWriterPositions().get(writerId()));
+
+    config.setSubscriptionConsensusBatchMaxTabletCount(3);
+    final ConsensusPrefetchingQueue queue2 = newQueue();
+    assertNull(queue2.poll(CONSUMER));
+    queue2.drivePrefetchOnce();
+    final SubscriptionEvent mergedEvent = queue2.poll(CONSUMER);
+    assertNotNull(mergedEvent);
+    assertEquals(4L, mergedEvent.getCommitContext().getWriterProgress().getLocalSeq());
+
+    // Simulate delayed closeAsync cleanup of queue1 after queue2 already recorded seq 4.
+    queue1.cleanUp();
+    queue1.close(false, true);
+
+    assertTrue(queue2.ack(CONSUMER, mergedEvent.getCommitContext()));
+    assertEquals(
+        new WriterProgress(1004, 4), committedProgress().getWriterPositions().get(writerId()));
   }
 
   private ConsensusPrefetchingQueue newQueue() {
