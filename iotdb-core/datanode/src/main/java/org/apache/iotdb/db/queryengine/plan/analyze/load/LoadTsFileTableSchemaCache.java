@@ -78,6 +78,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 
 import static org.apache.iotdb.commons.schema.MemUsageUtil.computeStringMemUsage;
 import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.validateDatabaseName;
@@ -181,12 +182,53 @@ public class LoadTsFileTableSchemaCache {
       final IDeviceID device, final Map<String, TSDataType> columnTypes) {
     if (Objects.isNull(columnTypes) || columnTypes.isEmpty()) {
       currentBatchDeviceColumnTypes.remove(device);
+      return;
+    }
+
+    final List<String> variantColumns = tableVariantColumns.get(device.getTableName());
+    if (Objects.isNull(variantColumns) || variantColumns.isEmpty()) {
+      currentBatchDeviceColumnTypes.remove(device);
+      return;
+    }
+
+    final Map<String, TSDataType> variantColumnTypes = new HashMap<>();
+    for (final String column : variantColumns) {
+      final TSDataType dataType = columnTypes.get(column);
+      if (Objects.nonNull(dataType)) {
+        variantColumnTypes.put(column, dataType);
+      }
+    }
+    if (variantColumnTypes.isEmpty()) {
+      currentBatchDeviceColumnTypes.remove(device);
     } else {
-      currentBatchDeviceColumnTypes.put(device, new HashMap<>(columnTypes));
+      currentBatchDeviceColumnTypes.put(device, variantColumnTypes);
+    }
+  }
+
+  public void setCurrentDeviceColumnTypes(
+      final IDeviceID device,
+      final Function<List<String>, Map<String, TSDataType>> columnTypesSupplier) {
+    final List<String> variantColumns = tableVariantColumns.get(device.getTableName());
+    if (Objects.isNull(variantColumns) || variantColumns.isEmpty()) {
+      currentBatchDeviceColumnTypes.remove(device);
+      return;
+    }
+    final Map<String, TSDataType> variantColumnTypes = columnTypesSupplier.apply(variantColumns);
+    if (Objects.isNull(variantColumnTypes) || variantColumnTypes.isEmpty()) {
+      currentBatchDeviceColumnTypes.remove(device);
+    } else {
+      currentBatchDeviceColumnTypes.put(device, variantColumnTypes);
     }
   }
 
   public void autoCreateAndVerify(final IDeviceID device) throws LoadAnalyzeException {
+    autoCreateAndVerify(device, ignored -> Collections.emptyMap());
+  }
+
+  public void autoCreateAndVerify(
+      final IDeviceID device,
+      final Function<List<String>, Map<String, TSDataType>> deviceColumnTypesSupplier)
+      throws LoadAnalyzeException {
     if (isDeviceDeletedByMods(device)) {
       return;
     }
@@ -204,6 +246,7 @@ public class LoadTsFileTableSchemaCache {
       }
     }
 
+    setCurrentDeviceColumnTypes(device, deviceColumnTypesSupplier);
     // TODO: add permission check and record auth cost
     addDevice(device);
     if (shouldFlushDevices()) {

@@ -92,11 +92,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -573,15 +575,58 @@ public class LoadTsFileAnalyzerTest {
       final ArgumentCaptor<List<String>> columnCaptor = ArgumentCaptor.forClass(List.class);
       verify(metadata)
           .fetchVariantColumnTypesForLoad(
-              org.mockito.ArgumentMatchers.eq("db"),
-              org.mockito.ArgumentMatchers.eq("table1"),
-              deviceCaptor.capture(),
-              columnCaptor.capture(),
-              org.mockito.ArgumentMatchers.eq(context));
+              eq("db"), eq("table1"), deviceCaptor.capture(), columnCaptor.capture(), eq(context));
       Assert.assertEquals(2, deviceCaptor.getValue().size());
       Assert.assertTrue(deviceCaptor.getValue().contains(firstDevice));
       Assert.assertTrue(deviceCaptor.getValue().contains(secondDevice));
       Assert.assertEquals(Arrays.asList("v1", "v2"), columnCaptor.getValue());
+    } finally {
+      schemaCache.close();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+    }
+  }
+
+  @Test
+  public void testLoadVariantSourceTypeCacheRetainsOnlyVariantColumns() throws Exception {
+    final Metadata metadata = mock(Metadata.class);
+    final MPPQueryContext context =
+        createTableQueryContext("variant_load_source_cache", "db", true);
+    final LoadTsFileTableSchemaCache schemaCache =
+        new LoadTsFileTableSchemaCache(metadata, context, false, true);
+    final IDeviceID variantDevice = new StringArrayDeviceID(new String[] {"table1", "device1"});
+    final IDeviceID normalDevice = new StringArrayDeviceID(new String[] {"table2", "device2"});
+    final AtomicBoolean variantColumnTypesRequested = new AtomicBoolean(false);
+    final AtomicBoolean normalColumnTypesRequested = new AtomicBoolean(false);
+    try {
+      getVariantColumns(schemaCache).put("table1", Collections.singletonList("v1"));
+      getVariantColumns(schemaCache).put("table2", Collections.emptyList());
+
+      schemaCache.setCurrentDeviceColumnTypes(
+          variantDevice,
+          variantColumns -> {
+            variantColumnTypesRequested.set(true);
+            Assert.assertEquals(Collections.singletonList("v1"), variantColumns);
+            return Collections.singletonMap("v1", TSDataType.INT32);
+          });
+      Assert.assertEquals(
+          Collections.singletonMap("v1", TSDataType.INT32),
+          getCurrentDeviceColumnTypes(schemaCache).get(variantDevice));
+      schemaCache.setCurrentDeviceColumnTypes(
+          variantDevice,
+          Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT, "regular", TSDataType.DOUBLE));
+      schemaCache.setCurrentDeviceColumnTypes(
+          normalDevice,
+          variantColumns -> {
+            normalColumnTypesRequested.set(true);
+            return Map.of("regular", TSDataType.DOUBLE);
+          });
+
+      Assert.assertTrue(variantColumnTypesRequested.get());
+      Assert.assertFalse(normalColumnTypesRequested.get());
+      Assert.assertEquals(
+          Collections.singletonMap("v1", TSDataType.INT32),
+          getCurrentDeviceColumnTypes(schemaCache).get(variantDevice));
+      Assert.assertFalse(getCurrentDeviceColumnTypes(schemaCache).containsKey(normalDevice));
     } finally {
       schemaCache.close();
       DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
@@ -652,11 +697,7 @@ public class LoadTsFileAnalyzerTest {
       schemaCache.flush();
       verify(metadata)
           .fetchVariantColumnTypesForLoad(
-              org.mockito.ArgumentMatchers.eq("db"),
-              org.mockito.ArgumentMatchers.eq("table1"),
-              anyList(),
-              org.mockito.ArgumentMatchers.eq(Arrays.asList("v1", "v2")),
-              org.mockito.ArgumentMatchers.eq(context));
+              eq("db"), eq("table1"), anyList(), eq(Arrays.asList("v1", "v2")), eq(context));
     } finally {
       schemaCache.close();
       DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
@@ -1142,6 +1183,15 @@ public class LoadTsFileAnalyzerTest {
     return (Map<String, List<String>>) field.get(schemaCache);
   }
 
+  @SuppressWarnings("unchecked")
+  private Map<IDeviceID, Map<String, TSDataType>> getCurrentDeviceColumnTypes(
+      final LoadTsFileTableSchemaCache schemaCache) throws Exception {
+    final Field field =
+        LoadTsFileTableSchemaCache.class.getDeclaredField("currentBatchDeviceColumnTypes");
+    field.setAccessible(true);
+    return (Map<IDeviceID, Map<String, TSDataType>>) field.get(schemaCache);
+  }
+
   private static class TrackingLoadTsFileTableSchemaCache extends LoadTsFileTableSchemaCache {
 
     private final Set<List<Object>> verifiedDevices = new HashSet<>();
@@ -1152,6 +1202,13 @@ public class LoadTsFileAnalyzerTest {
 
     @Override
     public void autoCreateAndVerify(final IDeviceID device) {
+      verifiedDevices.add(Arrays.asList(device.getSegments()));
+    }
+
+    @Override
+    public void autoCreateAndVerify(
+        final IDeviceID device,
+        final Function<List<String>, Map<String, TSDataType>> deviceColumnTypesSupplier) {
       verifiedDevices.add(Arrays.asList(device.getSegments()));
     }
 

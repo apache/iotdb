@@ -27,6 +27,7 @@ import org.apache.iotdb.db.utils.TSDataTypeTestUtils;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -56,6 +57,13 @@ public class PrimitiveArrayManagerTest {
     Assert.assertEquals(1, PrimitiveArrayManager.getArrayRowCount(ARRAY_SIZE - 1));
 
     Assert.assertEquals(2, PrimitiveArrayManager.getArrayRowCount(ARRAY_SIZE + 1));
+  }
+
+  @Test
+  public void testVariantTypeIsUnsupportedForPrimitiveArrays() {
+    Assert.assertThrows(
+        UnSupportedDataTypeException.class,
+        () -> PrimitiveArrayManager.allocate(TSDataType.VARIANT));
   }
 
   @Test

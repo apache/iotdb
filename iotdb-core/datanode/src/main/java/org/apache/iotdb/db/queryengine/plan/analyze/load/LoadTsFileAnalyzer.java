@@ -84,10 +84,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.DATABASE_NOT_SPECIFIED;
@@ -846,9 +848,11 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
 
       for (IDeviceID deviceId : device2TimeseriesMetadata.keySet()) {
         getOrCreateTableSchemaCache()
-            .setCurrentDeviceColumnTypes(
-                deviceId, getDeviceColumnTypes(device2TimeseriesMetadata.get(deviceId)));
-        getOrCreateTableSchemaCache().autoCreateAndVerify(deviceId);
+            .autoCreateAndVerify(
+                deviceId,
+                variantColumns ->
+                    getDeviceVariantColumnTypes(
+                        device2TimeseriesMetadata.get(deviceId), variantColumns));
       }
 
       writePointCount += getWritePointCount(device2TimeseriesMetadata);
@@ -921,10 +925,15 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
         .sum();
   }
 
-  private static Map<String, TSDataType> getDeviceColumnTypes(
-      final List<TimeseriesMetadata> timeseriesMetadataList) {
+  private static Map<String, TSDataType> getDeviceVariantColumnTypes(
+      final List<TimeseriesMetadata> timeseriesMetadataList, final List<String> variantColumns) {
+    final Set<String> variantColumnSet = new HashSet<>(variantColumns);
     final Map<String, TSDataType> columnTypes = new HashMap<>();
     for (final TimeseriesMetadata metadata : timeseriesMetadataList) {
+      final String columnName = metadata.getMeasurementId();
+      if (!variantColumnSet.contains(columnName)) {
+        continue;
+      }
       TSDataType dataType = metadata.getTsDataType();
       if (dataType == TSDataType.VARIANT) {
         dataType =
@@ -934,7 +943,7 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
                 .findFirst()
                 .orElse(TSDataType.UNKNOWN);
       }
-      columnTypes.put(metadata.getMeasurementId(), dataType);
+      columnTypes.put(columnName, dataType);
     }
     return columnTypes;
   }
