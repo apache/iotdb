@@ -29,13 +29,13 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
-public class PipeTsFileEpochProgressIndexKeeper {
+public class PipeTsFileEpochProgressIndexAndFlushManager {
 
   // data region id -> task scope id -> tsFile path -> max progress index
   private final Map<Integer, Map<String, Map<String, TsFileResource>>> progressIndexKeeper =
       new ConcurrentHashMap<>();
 
-  public synchronized void registerProgressIndex(
+  public synchronized void registerResource(
       final int dataRegionId, final String taskScopeID, final TsFileResource resource) {
     progressIndexKeeper
         .computeIfAbsent(dataRegionId, k -> new ConcurrentHashMap<>())
@@ -121,19 +121,20 @@ public class PipeTsFileEpochProgressIndexKeeper {
 
   private static class PipeTimePartitionProgressIndexKeeperHolder {
 
-    private static final PipeTsFileEpochProgressIndexKeeper INSTANCE =
-        new PipeTsFileEpochProgressIndexKeeper();
+    private static final PipeTsFileEpochProgressIndexAndFlushManager INSTANCE =
+        new PipeTsFileEpochProgressIndexAndFlushManager();
 
     private PipeTimePartitionProgressIndexKeeperHolder() {
       // empty constructor
     }
   }
 
-  public static PipeTsFileEpochProgressIndexKeeper getInstance() {
-    return PipeTsFileEpochProgressIndexKeeper.PipeTimePartitionProgressIndexKeeperHolder.INSTANCE;
+  public static PipeTsFileEpochProgressIndexAndFlushManager getInstance() {
+    return PipeTsFileEpochProgressIndexAndFlushManager.PipeTimePartitionProgressIndexKeeperHolder
+        .INSTANCE;
   }
 
-  private PipeTsFileEpochProgressIndexKeeper() {
+  private PipeTsFileEpochProgressIndexAndFlushManager() {
     // empty constructor
   }
 }
