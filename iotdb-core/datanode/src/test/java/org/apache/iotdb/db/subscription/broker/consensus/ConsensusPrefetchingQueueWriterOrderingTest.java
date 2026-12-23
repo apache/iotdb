@@ -346,6 +346,21 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   @Test
+  public void testLeaderOnlyReplayKeepsHandoffWriterWithPendingSafeTimeBarrier() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.observePendingWriterSafeTimeBarrier(1000, 5, 1);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
+
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+  }
+
+  @Test
   public void testLeaderOnlyReplayDoesNotDropUnreadRemoteProgress() throws Exception {
     final File directory = temporaryFolder.newFolder("leader-only-remote-delayed-wal");
     final WALNode reader = walNode(directory, 1);
@@ -375,10 +390,12 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
     queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
     queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.observePendingWriterSafeTimeBarrier(1000, 5, 1);
     assertTrue(pending().offer(request(1, 1, 2000)));
 
     queue.drivePrefetchOnce();
     assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
 
     queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
     tracker.recordRemoteAppliedProgress(0, 5, 1);

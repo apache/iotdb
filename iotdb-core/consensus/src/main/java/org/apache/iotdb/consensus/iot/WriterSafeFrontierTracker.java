@@ -77,7 +77,7 @@ public class WriterSafeFrontierTracker {
     long effectiveSafePt = Math.max(state.effectiveSafePt, physicalTime);
     if (state.hasPendingSafeTime() && state.appliedLocalSeq >= state.pendingSafeLocalSeq) {
       effectiveSafePt = Math.max(effectiveSafePt, state.pendingSafePhysicalTime);
-      state.clearPendingSafeTime();
+      clearPendingSafeTime(state);
     }
     advanceEffectiveSafePt(state, effectiveSafePt);
   }
@@ -90,11 +90,11 @@ public class WriterSafeFrontierTracker {
     final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
     if (state.appliedLocalSeq >= barrierLocalSeq) {
       advanceEffectiveSafePt(state, safePhysicalTime);
-      state.clearPendingSafeTime();
+      clearPendingSafeTime(state);
       return;
     }
     if (!state.hasPendingSafeTime()) {
-      state.recordPendingSafeTime(safePhysicalTime, barrierLocalSeq);
+      recordPendingSafeTime(state, safePhysicalTime, barrierLocalSeq);
       return;
     }
     if (dominates(
@@ -102,7 +102,7 @@ public class WriterSafeFrontierTracker {
         barrierLocalSeq,
         state.pendingSafePhysicalTime,
         state.pendingSafeLocalSeq)) {
-      state.recordPendingSafeTime(safePhysicalTime, barrierLocalSeq);
+      recordPendingSafeTime(state, safePhysicalTime, barrierLocalSeq);
       return;
     }
     if (dominates(
@@ -163,6 +163,22 @@ public class WriterSafeFrontierTracker {
     return state;
   }
 
+  private void recordPendingSafeTime(
+      final WriterFrontierState state, final long safePhysicalTime, final long safeLocalSeq) {
+    final boolean hadPendingSafeTime = state.hasPendingSafeTime();
+    state.recordPendingSafeTime(safePhysicalTime, safeLocalSeq);
+    if (!hadPendingSafeTime) {
+      safeFrontierVersion++;
+    }
+  }
+
+  private void clearPendingSafeTime(final WriterFrontierState state) {
+    if (state.hasPendingSafeTime()) {
+      state.clearPendingSafeTime();
+      safeFrontierVersion++;
+    }
+  }
+
   private void advanceEffectiveSafePt(
       final WriterFrontierState state, final long safePhysicalTime) {
     if (safePhysicalTime > state.effectiveSafePt) {
@@ -204,7 +220,8 @@ public class WriterSafeFrontierTracker {
               entry.getValue().effectiveSafePt,
               entry.getValue().appliedLocalSeq,
               entry.getValue().locallyReplayable,
-              entry.getValue().remoteAppliedProgress));
+              entry.getValue().remoteAppliedProgress,
+              entry.getValue().hasPendingSafeTime()));
     }
     return Collections.unmodifiableMap(snapshot);
   }
@@ -218,7 +235,8 @@ public class WriterSafeFrontierTracker {
               entry.getValue().effectiveSafePt,
               entry.getValue().appliedLocalSeq,
               entry.getValue().locallyReplayable,
-              entry.getValue().remoteAppliedProgress));
+              entry.getValue().remoteAppliedProgress,
+              entry.getValue().hasPendingSafeTime()));
     }
     return new SafeFrontierSnapshot(safeFrontierVersion, Collections.unmodifiableMap(snapshot));
   }
@@ -228,16 +246,19 @@ public class WriterSafeFrontierTracker {
     private final long localSeq;
     private final boolean locallyReplayable;
     private final boolean remoteAppliedProgress;
+    private final boolean pendingSafeTimeBarrier;
 
     private SafeFrontier(
         final long physicalTime,
         final long localSeq,
         final boolean locallyReplayable,
-        final boolean remoteAppliedProgress) {
+        final boolean remoteAppliedProgress,
+        final boolean pendingSafeTimeBarrier) {
       this.physicalTime = physicalTime;
       this.localSeq = localSeq;
       this.locallyReplayable = locallyReplayable;
       this.remoteAppliedProgress = remoteAppliedProgress;
+      this.pendingSafeTimeBarrier = pendingSafeTimeBarrier;
     }
 
     public long getPhysicalTime() {
@@ -254,6 +275,10 @@ public class WriterSafeFrontierTracker {
 
     public boolean hasRemoteAppliedProgress() {
       return remoteAppliedProgress;
+    }
+
+    public boolean hasPendingSafeTimeBarrier() {
+      return pendingSafeTimeBarrier;
     }
   }
 

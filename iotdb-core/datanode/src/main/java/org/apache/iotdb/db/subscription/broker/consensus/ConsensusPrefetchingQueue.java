@@ -2242,6 +2242,7 @@ public class ConsensusPrefetchingQueue {
           if (Objects.nonNull(safe)
               && !safe.isLocallyReplayable()
               && !hasUnreadAppliedProgress
+              && !safe.hasPendingSafeTimeBarrier()
               && state.caughtUp
               && isLeaderOnlyHandoffWriter(writerNodeId)
               && retireLeaderOnlyHandoffWriter(writerNodeId)) {
