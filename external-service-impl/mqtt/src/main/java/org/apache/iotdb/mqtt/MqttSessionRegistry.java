@@ -171,7 +171,7 @@ public final class MqttSessionRegistry {
   public void connectionEstablished(String clientId, String username) {
     ClientSessions sessions = clientId == null ? null : clientIdToSessions.get(clientId);
     if (sessions != null && sessions.activateGeneration(username)) {
-      reconcileEstablished(clientId, sessions);
+      reconcileEstablished(clientId, sessions, username);
     }
   }
 
@@ -236,28 +236,55 @@ public final class MqttSessionRegistry {
       scheduleCleanup(() -> cleanupIncompleteConnection(clientId, generation));
     } else if (sessions.disconnectPending(generation)) {
       cleanupGeneration(clientId, generation);
+      // A pending replacement may have disappeared without a terminal callback.
+      reconcileEstablished(clientId, sessions, null);
     }
   }
 
-  private void reconcileEstablished(String clientId, ClientSessions sessions) {
+  private void reconcileEstablished(
+      String clientId, ClientSessions sessions, String connectingToken) {
     if (currentToken == null || clientIdToSessions.get(clientId) != sessions) {
       return;
     }
     // Take this snapshot before reading the broker. A CONNECT that completes during the
     // lookup must never be retired using an earlier observation. Pending logins are excluded.
     List<SessionGeneration> candidates = sessions.confirmedConnections();
-    if (candidates.isEmpty()) {
+    if (!candidates.isEmpty()) {
+      reconcileConfirmed(clientId, sessions, candidates, connectingToken);
+    }
+  }
+
+  private void reconcileConfirmed(
+      String clientId,
+      ClientSessions sessions,
+      List<SessionGeneration> candidates,
+      String connectingToken) {
+    if (clientIdToSessions.get(clientId) != sessions) {
       return;
     }
     String owner;
     try {
       owner = currentToken.apply(clientId);
     } catch (RuntimeException e) {
-      retryCheck(clientId, () -> reconcileEstablished(clientId, sessions), e);
+      retryCheck(
+          clientId, () -> reconcileConfirmed(clientId, sessions, candidates, connectingToken), e);
+      return;
+    }
+    // The broker can be ahead of the interceptor queue. A delayed CONNECT for the old
+    // connection may still precede its own publishes. Wait for the new owner's CONNECT or
+    // terminal callback before starting the grace period for the old connection.
+    if (owner != null && sessions.hasPendingOwner(owner)) {
       return;
     }
     for (SessionGeneration candidate : candidates) {
-      if (!candidate.matchesConnectToken(owner) && sessions.disconnectActive(candidate)) {
+      if (owner == null && candidate.matchesConnectToken(connectingToken)) {
+        // Even the replacement may already be offline. Give this CONNECT's own queued
+        // publishes time to run until its terminal callback or a confirmed successor.
+        // Bound the wait if Moquette omitted the loss notification. Recheck only this login.
+        scheduleCleanup(
+            () -> reconcileConfirmed(clientId, sessions, List.of(candidate), null),
+            connectCompletionTimeoutMillis);
+      } else if (!candidate.matchesConnectToken(owner) && sessions.disconnectActive(candidate)) {
         scheduleCleanup(() -> cleanupGeneration(clientId, candidate));
       }
     }
@@ -273,8 +300,12 @@ public final class MqttSessionRegistry {
   }
 
   private void scheduleCleanup(Runnable task) {
+    scheduleCleanup(task, cleanupDelayMillis);
+  }
+
+  private void scheduleCleanup(Runnable task, long delayMillis) {
     try {
-      cleanupExecutor.schedule(task, cleanupDelayMillis, TimeUnit.MILLISECONDS);
+      cleanupExecutor.schedule(task, delayMillis, TimeUnit.MILLISECONDS);
     } catch (RejectedExecutionException e) {
       // The registry is shutting down; its sessions are closed by shutdown().
     }
@@ -318,7 +349,7 @@ public final class MqttSessionRegistry {
     scheduleCleanup(() -> cleanupGeneration(clientId, generation));
     // The replacement can disconnect before its own CONNECT callback is delivered.
     if (!generation.active) {
-      reconcileEstablished(clientId, sessions);
+      reconcileEstablished(clientId, sessions, null);
     }
   }
 
@@ -463,6 +494,15 @@ public final class MqttSessionRegistry {
       }
       target.disconnected = true;
       return true;
+    }
+
+    private synchronized boolean hasPendingOwner(String owner) {
+      for (SessionGeneration generation : generations) {
+        if (generation.matchesConnectToken(owner)) {
+          return !generation.active && !generation.disconnected;
+        }
+      }
+      return false;
     }
 
     private synchronized boolean isPending(SessionGeneration target) {

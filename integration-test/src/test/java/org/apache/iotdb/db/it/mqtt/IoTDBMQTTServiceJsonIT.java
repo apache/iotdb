@@ -674,7 +674,6 @@ public class IoTDBMQTTServiceJsonIT {
   public void testPublishImmediatelyAfterConnect() throws Exception {
     BlockingConnection immediateConnection =
         createMqtt(newClientId(), USER, PASSWORD).blockingConnection();
-    immediateConnection.connect();
     try (final ISession session = EnvFactory.getEnv().getSessionConnection()) {
       String payload =
           "{"
@@ -684,6 +683,7 @@ public class IoTDBMQTTServiceJsonIT {
               + "\"values\":[42.5]"
               + "}";
 
+      immediateConnection.connect();
       immediateConnection.publish(
           "root.sg.immediate", payload.getBytes(), QoS.AT_LEAST_ONCE, false);
       Awaitility.await()

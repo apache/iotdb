@@ -546,6 +546,10 @@ public class MqttSessionRegistryTest {
     registry.connectionEstablished(CLIENT_ID, firstToken);
     Thread.sleep(150L);
 
+    // PUBLISH 1 can be queued after CONNECT 1 and before both LOST 1 and CONNECT 2.
+    // Its login must survive even when earlier work takes longer than the grace period.
+    assertSame(firstSession, registry.getSession(CLIENT_ID, firstToken));
+
     // A delayed CONNECT 1 must not retire connection 2, even when both logins have the same user.
     verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
 
@@ -554,6 +558,45 @@ public class MqttSessionRegistryTest {
     verify(sessionManager, timeout(3000)).closeSession(eq(firstSession), any(LongConsumer.class));
     verify(sessionManager, never()).closeSession(eq(secondSession), any(LongConsumer.class));
     assertSame(secondSession, registry.getSession(CLIENT_ID));
+  }
+
+  @Test
+  public void bothConnectionsCanBeOfflineBeforeTheFirstConnectIsDispatched() throws Exception {
+    mockSuccessfulLogin();
+    registry = createRegistry(new AtomicReference<>(), 20L, 30000L);
+    String first = newConnectionToken(USER);
+    String second = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, first, PASSWORD));
+    MqttClientSession old = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, second, PASSWORD));
+    MqttClientSession replacement = registry.getSession(CLIENT_ID);
+
+    // A single interceptor worker drains CONNECT, PUBLISH, DISCONNECT for each login.
+    registry.connectionEstablished(CLIENT_ID, first);
+    Thread.sleep(150L);
+    assertSame(old, registry.getSession(CLIENT_ID, first));
+    registry.logout(CLIENT_ID, first);
+    registry.connectionEstablished(CLIENT_ID, second);
+    Thread.sleep(150L);
+    assertSame(replacement, registry.getSession(CLIENT_ID, second));
+    registry.logout(CLIENT_ID, second);
+    verify(sessionManager, timeout(3000)).closeSession(eq(old), any(LongConsumer.class));
+    verify(sessionManager, timeout(3000)).closeSession(eq(replacement), any(LongConsumer.class));
+  }
+
+  @Test
+  public void offlineDelayedConnectIsEventuallyReleasedWithoutALossCallback() {
+    mockSuccessfulLogin();
+    registry = createRegistry(new AtomicReference<>(), 20L, 500L);
+    String first = newConnectionToken(USER);
+    String second = newConnectionToken(USER);
+    assertTrue(registry.login(CLIENT_ID, first, PASSWORD));
+    MqttClientSession old = registry.getSession(CLIENT_ID);
+    assertTrue(registry.login(CLIENT_ID, second, PASSWORD));
+    registry.connectionLost(CLIENT_ID, second);
+    registry.connectionEstablished(CLIENT_ID, first);
+    verify(sessionManager, timeout(3000)).closeSession(eq(old), any(LongConsumer.class));
+    assertNull(registry.getSession(CLIENT_ID, first));
   }
 
   @Test
