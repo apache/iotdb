@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapOneByteResponse;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferHandshakeConstant;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferCompressedReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferPipeReceiverRuntimeInfoCleanupReq;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSliceReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
 import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.commons.utils.StatusUtils;
@@ -154,17 +155,23 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
   }
 
   @Test
-  public void testUnauthenticatedNestedCompressedAirGapTransferIsRejected() throws Exception {
-    TPipeTransferReq nestedRequest =
+  public void testUnauthenticatedCompressedSliceWrappingCompressedAirGapTransferIsRejected()
+      throws Exception {
+    final TPipeTransferReq handshakeRequest =
         PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
             CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
-    for (int i = 0; i < 32; i++) {
-      nestedRequest =
-          PipeTransferCompressedReq.toTPipeTransferReq(nestedRequest, Collections.emptyList());
-    }
+    final TPipeTransferReq nestedCompressedRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(handshakeRequest, Collections.emptyList());
+    final ByteBuffer nestedCompressedBody = nestedCompressedRequest.body.duplicate();
+    final int midpoint = nestedCompressedBody.limit() / 2;
+    final TPipeTransferReq sliceRequest =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            1, nestedCompressedRequest.getType(), 0, 2, nestedCompressedBody, 0, midpoint);
+    final TPipeTransferReq compressedSliceRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(sliceRequest, Collections.emptyList());
 
     final DataNodeWrapper dataNode = EnvFactory.getEnv().getDataNodeWrapper(0);
-    final byte[] requestBytes = serializePipeTransferRequest(nestedRequest);
+    final byte[] requestBytes = serializePipeTransferRequest(compressedSliceRequest);
     final CRC32 crc32 = new CRC32();
     crc32.update(requestBytes);
     final int payloadLength = Long.BYTES + requestBytes.length;

@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.receiver.protocol.thrift;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.receiver.runtime.PipeReceiverRuntimeRegistry;
@@ -210,8 +211,38 @@ public class IoTDBDataNodeReceiverTest {
     Assert.assertEquals(
         TSStatusCode.PIPE_TYPE_ERROR.getStatusCode(), response.getStatus().getCode());
     Assert.assertEquals(
-        DataNodePipeMessages
-            .MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889,
+        PipeMessages.MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889,
+        response.getStatus().getMessage());
+  }
+
+  @Test
+  public void testReceiverRejectsCompressedRequestNestedThroughSlice() throws Exception {
+    final TPipeTransferReq handshake =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    final TPipeTransferReq nestedCompressedRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(handshake, Collections.emptyList());
+    final ByteBuffer nestedCompressedBody = nestedCompressedRequest.body.duplicate();
+    final int midpoint = nestedCompressedBody.limit() / 2;
+    final PipeTransferSliceReq sliceRequest =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            1, nestedCompressedRequest.getType(), 0, 2, nestedCompressedBody, 0, midpoint);
+    final TPipeTransferReq compressedSliceRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(sliceRequest, Collections.emptyList());
+    final TPipeTransferReq strictUnidirectionalRequest =
+        new AirGapPseudoTPipeTransferRequest()
+            .setStrictUnidirectional(true)
+            .setVersion(compressedSliceRequest.getVersion())
+            .setType(compressedSliceRequest.getType())
+            .setBody(compressedSliceRequest.body.duplicate());
+
+    final TPipeTransferResp response =
+        new TestingDataNodeReceiver().receive(strictUnidirectionalRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.PIPE_TYPE_ERROR.getStatusCode(), response.getStatus().getCode());
+    Assert.assertEquals(
+        PipeMessages.MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889,
         response.getStatus().getMessage());
   }
 

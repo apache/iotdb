@@ -74,6 +74,28 @@ public class PipeTransferCompressedReqTest {
   }
 
   @Test
+  public void testDetectsNestedCompressedRequest() throws IOException {
+    final TPipeTransferReq originalReq = new TPipeTransferReq();
+    originalReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
+    originalReq.type = PipeRequestType.TRANSFER_TABLET_BINARY.getType();
+    originalReq.body = ByteBuffer.wrap(new byte[] {1, 2, 3, 4});
+
+    final TPipeTransferReq innerCompressedReq =
+        PipeTransferCompressedReq.toTPipeTransferReq(originalReq, Collections.emptyList());
+    final TPipeTransferReq outerCompressedReq =
+        PipeTransferCompressedReq.toTPipeTransferReq(innerCompressedReq, Collections.emptyList());
+    final TPipeTransferReq decompressedReq =
+        PipeTransferCompressedReq.fromTPipeTransferReq(outerCompressedReq);
+
+    Assert.assertFalse(
+        PipeTransferCompressedReq.isNestedCompressedRequest(outerCompressedReq.getType(), 0));
+    Assert.assertTrue(
+        PipeTransferCompressedReq.isNestedCompressedRequest(decompressedReq.getType(), 1));
+    Assert.assertFalse(
+        PipeTransferCompressedReq.isNestedCompressedRequest(originalReq.getType(), 1));
+  }
+
+  @Test
   public void testAdditionalDecompressedLengthExcludesTransferFrameBody() throws IOException {
     final TPipeTransferReq originalReq = new TPipeTransferReq();
     originalReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
