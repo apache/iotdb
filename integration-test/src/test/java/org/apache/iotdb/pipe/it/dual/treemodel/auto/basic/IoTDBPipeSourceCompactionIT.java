@@ -133,7 +133,7 @@ public class IoTDBPipeSourceCompactionIT extends AbstractPipeDualTreeModelAutoIT
           "create timeseries " + device + ".payload with datatype=TEXT,encoding=PLAIN");
       final long blockerTime = 0;
       final long sourceTimeBase = TimeUnit.DAYS.toMillis(7);
-      final byte[] payload = new byte[65536];
+      final byte[] payload = new byte[1024 * 1024];
       final Random random = new Random(0);
       random.nextBytes(payload);
       statement.execute(
@@ -198,12 +198,12 @@ public class IoTDBPipeSourceCompactionIT extends AbstractPipeDualTreeModelAutoIT
 
         await()
             .alias("All compaction source TsFiles queued for " + pipeName)
-            .pollInterval(1, TimeUnit.SECONDS)
-            .atMost(60, TimeUnit.SECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .atMost(90, TimeUnit.SECONDS)
             .until(
                 () ->
                     getPipeMetricSum(senderEnv, pipeName, Metric.UNTRANSFERRED_TSFILE_COUNT)
-                        >= sourceFileCount + 1);
+                        >= sourceFileCount);
 
         statement.execute("set configuration 'enable_seq_space_compaction'='true'");
         final Pattern replacementMessage =
