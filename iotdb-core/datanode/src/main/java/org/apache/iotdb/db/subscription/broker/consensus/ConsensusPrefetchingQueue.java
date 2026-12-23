@@ -324,6 +324,8 @@ public class ConsensusPrefetchingQueue {
 
   private volatile long lastPrefetchReplicatedWalVersion;
 
+  private volatile long lastPrefetchLocalSearchIndex;
+
   private volatile ConsensusPrefetchSubtask prefetchSubtask;
 
   private volatile ConsensusSubscriptionPrefetchExecutor prefetchExecutor;
@@ -1022,7 +1024,7 @@ public class ConsensusPrefetchingQueue {
       // Replicated WAL entries do not update the local search index or enter the realtime queue.
       // The local WAL frontier can advance after the last offer or ack wakeup has completed.
       return !currentSubtask.isScheduledOrRunning()
-          && (hasUnobservedReplicatedWalEntries() || hasHistoricalWalLag());
+          && (hasUnobservedReplicatedWalEntries() || hasUnobservedLocalWalLag());
     }
 
     return hasUnobservedReplicatedWalEntries()
@@ -1950,6 +1952,7 @@ public class ConsensusPrefetchingQueue {
       if (consensusReqReader instanceof WALNode) {
         lastPrefetchReplicatedWalVersion = ((WALNode) consensusReqReader).getReplicatedWalVersion();
       }
+      lastPrefetchLocalSearchIndex = consensusReqReader.getCurrentSearchIndex();
 
       if (LOGGER.isDebugEnabled()) {
         LOGGER.debug(
@@ -2829,6 +2832,11 @@ public class ConsensusPrefetchingQueue {
 
   private boolean hasHistoricalWalLag() {
     return hasUnreadWalEntriesBehindCursor();
+  }
+
+  private boolean hasUnobservedLocalWalLag() {
+    return hasHistoricalWalLag()
+        && consensusReqReader.getCurrentSearchIndex() > lastPrefetchLocalSearchIndex;
   }
 
   private boolean hasUnreadWalEntriesBehindCursor() {

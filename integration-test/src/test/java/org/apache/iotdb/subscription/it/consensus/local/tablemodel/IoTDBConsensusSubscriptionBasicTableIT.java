@@ -166,8 +166,8 @@ public class IoTDBConsensusSubscriptionBasicTableIT extends AbstractSubscription
         final SubscriptionTablePullConsumer consumer =
             ConsensusSubscriptionTableITSupport.createConsumer(
                 ids.consumer("worker_" + consumerIndex), ids.getConsumerGroupId());
-        consumer.subscribe(ids.getTopic());
         consumers.add(consumer);
+        consumer.subscribe(ids.getTopic());
       }
 
       final Set<String> firstBatchRowKeys =

@@ -64,6 +64,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.awaitility.Awaitility.await;
@@ -86,6 +87,10 @@ public class ConsensusPrefetchingQueueReplicationTest {
   private final AtomicReference<ConsensusPrefetchSubtask> subtask = new AtomicReference<>();
   private final AtomicInteger enqueueCount = new AtomicInteger();
   private final AtomicBoolean blockNextEmptyScan = new AtomicBoolean();
+  private final AtomicBoolean hideEntriesForNextRound = new AtomicBoolean();
+  private final AtomicBoolean holdDelayedWakeups = new AtomicBoolean();
+  private final AtomicInteger delayedWakeupCount = new AtomicInteger();
+  private final AtomicLong lastDelayedWakeupMs = new AtomicLong();
   private final CountDownLatch emptyScanChecked = new CountDownLatch(1);
   private final CountDownLatch releaseEmptyScan = new CountDownLatch(1);
   private volatile boolean hideEntriesForCurrentRound;
@@ -132,6 +137,17 @@ public class ConsensusPrefetchingQueueReplicationTest {
             enqueueCount.incrementAndGet();
             super.enqueue(task);
           }
+
+          @Override
+          public void schedule(
+              final ConsensusPrefetchSubtask task, final long delayMs, final long delayedToken) {
+            if (holdDelayedWakeups.get()) {
+              lastDelayedWakeupMs.set(delayMs);
+              delayedWakeupCount.incrementAndGet();
+              return;
+            }
+            super.schedule(task, delayMs, delayedToken);
+          }
         };
     final Field executorField =
         ConsensusSubscriptionPrefetchExecutorManager.class.getDeclaredField("executor");
@@ -170,7 +186,7 @@ public class ConsensusPrefetchingQueueReplicationTest {
             true) {
           @Override
           public PrefetchRoundResult drivePrefetchOnce() {
-            hideEntriesForCurrentRound = false;
+            hideEntriesForCurrentRound = hideEntriesForNextRound.getAndSet(false);
             return super.drivePrefetchOnce();
           }
 
@@ -253,6 +269,29 @@ public class ConsensusPrefetchingQueueReplicationTest {
     pollAndAck(1L);
     assertEquals(0L, queue.getRawWalGap());
     assertEquals(0L, queue.getWalGapSkippedEntries());
+  }
+
+  @Test(timeout = 20_000L)
+  public void testEmptyPollPreservesWalGapRetryBackoff() {
+    assertEmptyPollDoesNotEnqueue();
+    final int previousEnqueueCount = enqueueCount.get();
+    hideEntriesForNextRound.set(true);
+    holdDelayedWakeups.set(true);
+
+    writeLocal(1L);
+
+    assertNull(queue.poll("consumer"));
+    await()
+        .atMost(5L, TimeUnit.SECONDS)
+        .until(() -> delayedWakeupCount.get() > 0 && !subtask.get().isScheduledOrRunning());
+    assertEquals(10L, lastDelayedWakeupMs.get());
+
+    final int enqueueCountAfterGapScan = enqueueCount.get();
+    assertTrue(enqueueCountAfterGapScan > previousEnqueueCount);
+    for (int i = 0; i < 3; i++) {
+      assertNull(queue.poll("consumer"));
+    }
+    assertEquals(enqueueCountAfterGapScan, enqueueCount.get());
   }
 
   @Test(timeout = 20_000L)
