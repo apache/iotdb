@@ -61,6 +61,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
+import org.apache.iotdb.rpc.subscription.exception.ConsumerNotExistsException;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionNotExistsException;
 
@@ -1576,7 +1577,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
                 unsubscribeReq.getConsumerId(),
                 unsubscribeReq.getConsumerGroupId());
         LOGGER.warn(exceptionMessage);
-        throw new SubscriptionNotExistsException(exceptionMessage);
+        throw new ConsumerNotExistsException(exceptionMessage);
       }
     }
 

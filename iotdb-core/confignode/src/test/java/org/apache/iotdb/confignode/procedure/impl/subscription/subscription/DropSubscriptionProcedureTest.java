@@ -31,6 +31,7 @@ import org.apache.iotdb.confignode.client.async.handlers.rpc.PipePushMetaRPCHand
 import org.apache.iotdb.confignode.client.async.handlers.rpc.subscription.ConsumerGroupPushMetaRPCHandler;
 import org.apache.iotdb.confignode.client.async.handlers.rpc.subscription.PullCommitProgressRPCHandler;
 import org.apache.iotdb.confignode.client.async.handlers.rpc.subscription.TopicPushMetaRPCHandler;
+import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.AlterConsumerGroupPlan;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
@@ -52,6 +53,7 @@ import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionNotExistsException;
 
 import org.apache.thrift.TApplicationException;
 import org.apache.thrift.protocol.TProtocolException;
@@ -215,7 +217,8 @@ public class DropSubscriptionProcedureTest {
 
     DropSubscriptionProcedure proc =
         new DropSubscriptionProcedure(
-            new TUnsubscribeReq("old_consumer", "test_consumer_group", unsubscribeTopics));
+            new TUnsubscribeReq("old_consumer", "test_consumer_group", unsubscribeTopics)
+                .setIsTableModel(true));
 
     ConsumerGroupMeta newConsumerGroupMeta =
         new ConsumerGroupMeta(
@@ -239,11 +242,30 @@ public class DropSubscriptionProcedureTest {
           (DropSubscriptionProcedure) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc2);
+      Assert.assertTrue(proc2.getUnsubscribeReq().isTableModel);
       assertEquals(alterConsumerGroupProcedure, proc2.getAlterConsumerGroupProcedure());
       assertEquals(pipeProcedures, proc2.getDropPipeProcedures());
     } catch (Exception e) {
       fail();
     }
+  }
+
+  @Test
+  public void deserializeShouldReadLegacyProcedureWithoutTableModelFlag() throws Exception {
+    final PublicBAOS byteArrayOutputStream = new PublicBAOS();
+    final DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
+    final DropSubscriptionProcedure procedure =
+        new DropSubscriptionProcedure(
+            new TUnsubscribeReq("consumer", "group", Collections.singleton("topic")));
+
+    procedure.serialize(outputStream);
+    final ByteBuffer legacyBuffer =
+        ByteBuffer.wrap(byteArrayOutputStream.getBuf(), 0, byteArrayOutputStream.size() - 2);
+    final DropSubscriptionProcedure restoredProcedure =
+        (DropSubscriptionProcedure) ProcedureFactory.getInstance().create(legacyBuffer);
+
+    Assert.assertFalse(restoredProcedure.getUnsubscribeReq().isSetIsTableModel());
+    Assert.assertFalse(restoredProcedure.getUnsubscribeReq().isTableModel);
   }
 
   @Test
@@ -616,6 +638,41 @@ public class DropSubscriptionProcedureTest {
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
     Assert.assertFalse(proc.executeFromValidate(env));
+  }
+
+  @Test
+  public void testSessionUnsubscribeSkipsWhenConsumerGroupWasRemoved() throws Exception {
+    final SubscriptionInfo subscriptionInfo = Mockito.mock(SubscriptionInfo.class);
+    Mockito.when(subscriptionInfo.deepCopyConsumerGroupMeta("test_consumer_group"))
+        .thenReturn(null);
+
+    final DropSubscriptionProcedure proc =
+        new DropSubscriptionProcedure(
+            new TUnsubscribeReq(null, "test_consumer_group", Collections.singleton("test_topic")));
+    setField(proc, "subscriptionInfo", new AtomicReference<>(subscriptionInfo));
+
+    Assert.assertFalse(proc.executeFromValidate(Mockito.mock(ConfigNodeProcedureEnv.class)));
+  }
+
+  @Test
+  public void testUnsubscribeToMissingTopicStillFails() throws Exception {
+    final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+    subscriptionInfo.alterConsumerGroup(
+        new AlterConsumerGroupPlan(
+            new ConsumerGroupMeta(
+                "test_consumer_group",
+                1,
+                new ConsumerMeta("old_consumer", 1, Collections.emptyMap()))));
+
+    final DropSubscriptionProcedure proc =
+        new DropSubscriptionProcedure(
+            new TUnsubscribeReq(
+                "old_consumer", "test_consumer_group", Collections.singleton("missing_topic")));
+    setField(proc, "subscriptionInfo", new AtomicReference<>(subscriptionInfo));
+
+    Assert.assertThrows(
+        SubscriptionNotExistsException.class,
+        () -> proc.executeFromValidate(Mockito.mock(ConfigNodeProcedureEnv.class)));
   }
 
   @Test

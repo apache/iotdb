@@ -40,8 +40,8 @@ import org.apache.iotdb.confignode.rpc.thrift.TUnsubscribeReq;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.subscription.exception.ConsumerNotExistsException;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
-import org.apache.iotdb.rpc.subscription.exception.SubscriptionNotExistsException;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.slf4j.Logger;
@@ -81,10 +81,6 @@ public class DropSubscriptionProcedure extends AbstractOperateSubscriptionAndPip
     this.unsubscribeReq = unsubscribeReq;
   }
 
-  private boolean isUnsubscribe() {
-    return unsubscribeReq.getConsumerId() != null;
-  }
-
   @Override
   protected SubscriptionOperation getOperation() {
     return SubscriptionOperation.DROP_SUBSCRIPTION;
@@ -99,17 +95,16 @@ public class DropSubscriptionProcedure extends AbstractOperateSubscriptionAndPip
 
     try {
       subscriptionInfo.get().validateBeforeUnsubscribe(unsubscribeReq);
-    } catch (final SubscriptionNotExistsException e) {
-      if (isUnsubscribe()) {
-        return false;
-      } else {
-        throw e;
-      }
+    } catch (final ConsumerNotExistsException e) {
+      return false;
     }
 
     // Construct AlterConsumerGroupProcedure
     final ConsumerGroupMeta updatedConsumerGroupMeta =
         subscriptionInfo.get().deepCopyConsumerGroupMeta(unsubscribeReq.getConsumerGroupId());
+    if (updatedConsumerGroupMeta == null) {
+      return false;
+    }
 
     // Get topics subscribed by no consumers in this group after this un-subscription
     final Set<String> topicsUnsubByGroup =
@@ -307,6 +302,9 @@ public class DropSubscriptionProcedure extends AbstractOperateSubscriptionAndPip
     } else {
       ReadWriteIOUtils.write(false, stream);
     }
+
+    ReadWriteIOUtils.write(unsubscribeReq.isSetIsTableModel(), stream);
+    ReadWriteIOUtils.write(unsubscribeReq.isTableModel, stream);
   }
 
   @Override
@@ -358,6 +356,15 @@ public class DropSubscriptionProcedure extends AbstractOperateSubscriptionAndPip
         }
       }
     }
+
+    // Older procedure records do not contain the table-model flag.
+    if (byteBuffer.hasRemaining()) {
+      final boolean isTableModelSet = ReadWriteIOUtils.readBool(byteBuffer);
+      final boolean isTableModel = ReadWriteIOUtils.readBool(byteBuffer);
+      if (isTableModelSet) {
+        unsubscribeReq.setIsTableModel(isTableModel);
+      }
+    }
   }
 
   @Override
@@ -407,5 +414,10 @@ public class DropSubscriptionProcedure extends AbstractOperateSubscriptionAndPip
   @TestOnly
   public List<DropPipeProcedureV2> getDropPipeProcedures() {
     return this.dropPipeProcedures;
+  }
+
+  @TestOnly
+  public TUnsubscribeReq getUnsubscribeReq() {
+    return this.unsubscribeReq;
   }
 }
