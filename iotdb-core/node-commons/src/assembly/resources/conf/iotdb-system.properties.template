@@ -1983,7 +1983,7 @@ page_size_in_byte=65536
 max_number_of_points_in_page=10000
 
 # The threshold for pattern matching in regex
-# effectiveMode: restart
+# effectiveMode: hot_reload
 # Datatype: int
 pattern_matching_threshold=1000000
 

@@ -81,6 +81,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -147,11 +148,14 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         recovered = WALMetaData.readFromWALFile(data, channel);
       }
       assertTrue(new WALRepairWriter(data).repair(recovered));
+      // A partial scan leaves a blocked writer backlog that prevents further WAL reads.
+      // Materialize all nine entries before checking the barrier diagnostic.
+      diagnosticScanBudget = new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
       newQueue(walNode(directory, 8), 1024 * 1024);
       queue.setActiveWriterNodeIds(Set.of(7));
-      for (int round = 0; round < 5; round++) {
-        queue.drivePrefetchOnce();
-      }
+      queue.drivePrefetchOnce();
+      assertEquals(9, queue.getWalPathAcceptedEntries());
+      queue.drivePrefetchOnce();
       assertNull(queue.poll("consumer"));
       final int readsBefore = walReads.get();
       final long bytesBefore = queue.getRetainedTabletBytes();
@@ -292,8 +296,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     }
     queue.drivePrefetchOnce();
 
-    assertEvent(5, 1000);
-    assertEvent(1, 2000);
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
     assertNull(queue.poll("consumer"));
     assertEquals(2, conversions.get());
     assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
@@ -426,8 +430,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
             WALFileVersion.V3)) {}
     queue.drivePrefetchOnce();
 
-    assertEvent(5, 1000);
-    assertEvent(1, 2000);
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
     assertNull(queue.poll("consumer"));
     assertEquals(2, conversions.get());
   }
@@ -581,9 +585,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
       // The independent readers must refresh after previously exhausting an empty directory.
     }
     queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
-    queue.drivePrefetchOnce();
-    assertEvent(7, 2000);
+    assertEventEventually(8, 1000);
+    assertEventEventually(7, 2000);
     assertNull(queue.poll("consumer"));
   }
 
@@ -595,7 +598,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertTrue(pending().offer(request(2, 7, 2000)));
     assertTrue(pending().offer(request(-1, 8, 1000)));
     queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
+    assertEventEventually(8, 1000);
     consumeRemainingWriterSeven(2);
     for (int round = 0; round < 10; round++) {
       queue.drivePrefetchOnce();
@@ -639,10 +642,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertEquals(
         SubscriptionPollResponseType.ERROR.getType(), error.getCurrentResponse().getResponseType());
     assertEquals(1L, queue.getUnreadableWalFileCount());
-    queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
-    queue.drivePrefetchOnce();
-    assertEvent(7, 2000);
+    assertEventEventually(8, 1000);
+    assertEventEventually(7, 2000);
     queue.drivePrefetchOnce();
     assertEquals(1L, queue.getUnreadableWalFileCount());
     assertEquals(1L, queue.getWalGapSkippedEntries());
@@ -677,7 +678,23 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   private void assertEvent(final int writerNodeId, final long physicalTime) {
-    final SubscriptionEvent event = queue.poll("consumer");
+    assertEvent(queue.poll("consumer"), writerNodeId, physicalTime);
+  }
+
+  private void assertEventEventually(final int writerNodeId, final long physicalTime) {
+    for (int round = 0; round < 100; round++) {
+      final SubscriptionEvent event = queue.poll("consumer");
+      if (event != null) {
+        assertEvent(event, writerNodeId, physicalTime);
+        return;
+      }
+      queue.drivePrefetchOnce();
+    }
+    assertEvent(writerNodeId, physicalTime);
+  }
+
+  private void assertEvent(
+      final SubscriptionEvent event, final int writerNodeId, final long physicalTime) {
     assertNotNull(queue.coreReportMessage().toString(), event);
     assertEquals(writerNodeId, event.getCommitContext().getWriterId().getNodeId());
     assertEquals(physicalTime, event.getCommitContext().getWriterProgress().getPhysicalTime());
@@ -690,6 +707,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     tracker.observePendingWriterSafeTimeBarrier(3000, 7, writerSevenSeq);
     tracker.observePendingWriterSafeTimeBarrier(3000, 8, 1);
   }
+
+  private ProgressWALIterator.ScanBudget diagnosticScanBudget;
 
   private void newQueue(final ConsensusReqReader reader, final long memoryBytes) {
     newQueue(reader, memoryBytes, TopicConstant.ORDER_MODE_MULTI_WRITER_VALUE);
@@ -735,6 +754,11 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
               return null;
             }
             final ProgressWALIterator tracked = spy(iterator);
+            if (diagnosticScanBudget != null) {
+              doAnswer(invocation -> tracked.hasNext(diagnosticScanBudget))
+                  .when(tracked)
+                  .hasNext(argThat(budget -> budget != null && budget != diagnosticScanBudget));
+            }
             doAnswer(
                     invocation -> {
                       walReads.incrementAndGet();

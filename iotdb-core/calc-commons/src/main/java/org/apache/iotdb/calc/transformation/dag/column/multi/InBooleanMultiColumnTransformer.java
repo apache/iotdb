@@ -38,21 +38,13 @@ public class InBooleanMultiColumnTransformer extends InMultiColumnTransformer {
   }
 
   @Override
-  protected boolean satisfy(List<Column> childrenColumns, int index) {
-    boolean value = childrenColumns.get(0).getBoolean(index);
-    if (constantSet.contains(value)) {
-      return true;
-    } else {
-      for (int i = 1, size = childrenColumns.size(); i < size; i++) {
-        Column valueColumn = childrenColumns.get(i);
-        if (!valueColumn.isNull(i)) {
-          Type valueType = columnTransformerList.get(i).getType();
-          if (valueType.getBoolean(valueColumn, index) == value) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getBoolean(index));
+  }
+
+  @Override
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getBoolean(index) == candidateType.getBoolean(candidate, index);
   }
 }

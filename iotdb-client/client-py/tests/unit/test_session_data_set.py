@@ -22,8 +22,10 @@ from unittest.mock import Mock
 import pandas as pd
 import pytest
 
+from iotdb.Session import Session, SessionConnection
 from iotdb.thrift.common.ttypes import TSStatus
-from iotdb.thrift.rpc.ttypes import TSFetchResultsResp
+from iotdb.thrift.rpc.IClientRPCService import Client
+from iotdb.thrift.rpc.ttypes import TSExecuteStatementResp, TSFetchResultsResp
 from iotdb.utils.SessionDataSet import SessionDataSet
 
 EMPTY_BLOCK = struct.pack(">iBBiBBB???", 2, 1, 2, 0, 2, 1, 2, False, False, False)
@@ -61,6 +63,64 @@ def _result_with_timestamp(ignore_timestamp, blocks=None, client=None):
         time_precision="ms",
         column_index_2_tsblock_column_index_list=[0, 1],
     )
+
+
+@pytest.mark.parametrize(
+    "method,rpc_method",
+    [
+        ("execute_query_statement", "executeQueryStatementV2"),
+        ("execute_statement", "executeStatementV2"),
+    ],
+)
+@pytest.mark.parametrize(
+    "zone,expected",
+    [
+        ("Asia/Shanghai", "2023-11-15T06:13:20.123+08:00"),
+        ("Z", "2023-11-14T22:13:20.123+00:00"),
+        ("GMT-05:30", "2023-11-14T16:43:20.123-05:30"),
+    ],
+)
+def test_query_time_zone_is_scoped_to_result(
+    monkeypatch, method, rpc_method, zone, expected
+):
+    client = Mock(spec=Client)
+    client.closeOperation.return_value = TSStatus(code=200)
+    session = Session("127.0.0.1", 6667, zone_id="Asia/Tokyo")
+    session.sql_dialect = "table"
+    connection = SessionConnection(client, Mock(), 1, 2)
+    monkeypatch.setattr(session, "init_connection", Mock(return_value=connection))
+    session.open()
+    query = getattr(session, method)
+
+    def response(query_zone):
+        return TSExecuteStatementResp(
+            status=TSStatus(code=200),
+            queryId=3,
+            columns=["v", "ts"],
+            dataTypeList=["INT32", "TIMESTAMP"],
+            queryResult=[_timestamp_block(1)],
+            ignoreTimeStamp=True,
+            moreData=False,
+            timeZoneInSql=query_zone,
+        )
+
+    getattr(client, rpc_method).side_effect = [
+        response(zone),
+        response(zone),
+        response(None),
+    ]
+    sql = f"SELECT v, ts FROM t TZ('{zone}')"
+    with query(sql) as result:
+        assert result.next().get_fields()[1].get_string_value() == expected
+    with query(sql) as result:
+        timestamp = result.todf()["ts"].iloc[0]
+        assert timestamp.isoformat(timespec="milliseconds") == expected
+    with query("SELECT v, ts FROM t") as result:
+        assert (
+            result.next().get_fields()[1].get_string_value()
+            == "2023-11-15T07:13:20.123+09:00"
+        )
+    session.close()
 
 
 @pytest.mark.parametrize("ignore_timestamp", [False, True])

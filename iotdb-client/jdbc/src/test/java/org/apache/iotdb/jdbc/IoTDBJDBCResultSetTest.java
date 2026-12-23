@@ -42,6 +42,7 @@ import org.apache.tsfile.utils.Binary;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
 
@@ -580,6 +581,71 @@ public class IoTDBJDBCResultSetTest {
     resultSet.close();
 
     Assert.assertTrue(resultSet.isClosed());
+  }
+
+  @Test
+  public void testMaxRowsLimitsRowsWithinOneTsBlock() throws Exception {
+    mockVehicleQueryResponse();
+    statement.setMaxRows(1);
+    Assert.assertTrue(statement.execute("select * from root.vehicle.d0"));
+    try (ResultSet resultSet = statement.getResultSet()) {
+      statement.setMaxRows(0);
+      Assert.assertTrue(resultSet.next());
+      Assert.assertEquals(2L, resultSet.getLong(1));
+      Assert.assertFalse(resultSet.next());
+      Assert.assertFalse(resultSet.isClosed());
+      Assert.assertEquals(
+          RpcMessages.NO_RECORD_REMAINS,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getInt(4)).getMessage());
+      Assert.assertEquals(
+          RpcMessages.NO_RECORD_REMAINS,
+          Assert.assertThrows(SQLException.class, () -> resultSet.getString("Time")).getMessage());
+    }
+  }
+
+  @Test
+  public void testMaxRowsStopsBeforeFetchingAnotherPage() throws Exception {
+    mockTextQueryResponse();
+    execResp.moreData = true;
+    when(execResp.isSetQueryResult()).thenReturn(true);
+    when(execResp.getQueryResult()).thenReturn(execResp.queryResult);
+    when(client.executeQueryStatementV2(any(TSExecuteStatementReq.class))).thenReturn(execResp);
+    statement.setMaxRows(1);
+
+    try (ResultSet resultSet = statement.executeQuery("select s3 from root.vehicle.d0")) {
+      Assert.assertTrue(resultSet.next());
+      Assert.assertFalse(resultSet.next());
+      Assert.assertFalse(resultSet.next());
+      Assert.assertFalse(resultSet.isClosed());
+      verify(client, times(0)).fetchResultsV2(any(TSFetchResultsReq.class));
+      verify(client).closeOperation(any(TSCloseOperationReq.class));
+    }
+    verify(client).closeOperation(any(TSCloseOperationReq.class));
+  }
+
+  @Test
+  public void testMaxRowsCountsRowsAcrossPages() throws Exception {
+    mockTextQueryResponse();
+    execResp.moreData = true;
+    fetchResultsResp.hasResultSet = true;
+    fetchResultsResp.moreData = true;
+    when(fetchResultsResp.getQueryResult()).thenAnswer(invocation -> fakedTextFetchTsBlockResult());
+    statement.setFetchSize(2);
+    statement.setMaxRows(4);
+
+    Assert.assertTrue(statement.execute("select s3 from root.vehicle.d0"));
+    try (ResultSet resultSet = statement.getResultSet()) {
+      for (int row = 0; row < 4; row++) {
+        Assert.assertTrue(resultSet.next());
+      }
+      Assert.assertEquals(2, resultSet.getFetchSize());
+      Assert.assertFalse(resultSet.next());
+      ArgumentCaptor<TSFetchResultsReq> requests = ArgumentCaptor.forClass(TSFetchResultsReq.class);
+      verify(client, times(3)).fetchResultsV2(requests.capture());
+      Assert.assertEquals(2, requests.getAllValues().get(0).getFetchSize());
+      Assert.assertEquals(2, requests.getAllValues().get(1).getFetchSize());
+      Assert.assertEquals(1, requests.getAllValues().get(2).getFetchSize());
+    }
   }
 
   @SuppressWarnings("resource")

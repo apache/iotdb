@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.service.metric.PerformanceOverviewMetrics;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.query.KilledByOthersException;
@@ -695,6 +696,9 @@ public class QueryExecution implements IQueryExecution {
               throw (IoTDBRuntimeException) rootCause;
             } else if (rootCause instanceof IoTDBException) {
               throw (IoTDBException) rootCause;
+            } else if (RegexUtils.isPatternAccessThresholdExceeded(rootCause)) {
+              throw new IoTDBRuntimeException(
+                  rootCause.getMessage(), TSStatusCode.SEMANTIC_ERROR.getStatusCode(), true);
             }
             throw new IoTDBException(
                 stateMachine.getFailureMessage(),
@@ -752,6 +756,9 @@ public class QueryExecution implements IQueryExecution {
         } else if (rootCause instanceof DateTimeParseException) {
           throw new IoTDBRuntimeException(
               rootCause.getMessage(), DATE_OUT_OF_RANGE.getStatusCode(), true);
+        } else if (RegexUtils.isPatternAccessThresholdExceeded(rootCause)) {
+          throw new IoTDBRuntimeException(
+              rootCause.getMessage(), TSStatusCode.SEMANTIC_ERROR.getStatusCode(), true);
         }
         throw new IoTDBException(rootCause, TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
       } else {

@@ -28,9 +28,10 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.exe
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.AlignedSeriesBatchCompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.BatchCompactionPlan;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.CompactChunkPlan;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.CompactionAlignedPageLazyLoadPointReader;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.CompactionAlignedChunkWriter;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.FirstBatchCompactionAlignedChunkWriter;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.FollowingBatchCompactionAlignedChunkWriter;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.AlignedPageRowSelection.RowSelectionPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.ReadChunkAlignedSeriesCompactionExecutor;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.loader.ChunkLoader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.loader.InstantChunkLoader;
@@ -47,11 +48,7 @@ import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.read.common.TimeRange;
-import org.apache.tsfile.read.reader.IPointReader;
-import org.apache.tsfile.read.reader.page.TimePageReader;
-import org.apache.tsfile.read.reader.page.ValuePageReader;
 import org.apache.tsfile.utils.Pair;
-import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -211,7 +208,8 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
           summary,
           timeSchema,
           valueSchemaList,
-          ignoreAllNullRows);
+          ignoreAllNullRows,
+          RowSelectionPolicy.PRESERVE_ROWS);
       int compactionFileLevel =
           Integer.parseInt(this.targetResource.getTsFile().getName().split("-")[2]);
       this.flushController =
@@ -219,7 +217,7 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
     }
 
     @Override
-    protected AlignedChunkWriterImpl constructAlignedChunkWriter() {
+    protected CompactionAlignedChunkWriter constructAlignedChunkWriter() {
       return new FirstBatchCompactionAlignedChunkWriter(
           timeSchema, schemaList, EncryptUtils.getEncryptParameter(writer.getEncryptParameter()));
     }
@@ -289,13 +287,6 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
       writer.writeChunk(chunkWriter);
     }
 
-    @Override
-    protected IPointReader getPointReader(
-        TimePageReader timePageReader, List<ValuePageReader> valuePageReaders) throws IOException {
-      // we have to set ignoreAllNullRows=false because we can not get the entire row here
-      return new CompactionAlignedPageLazyLoadPointReader(timePageReader, valuePageReaders, false);
-    }
-
     private class FirstBatchReadChunkAlignedSeriesCompactionFlushController
         extends ReadChunkAlignedSeriesCompactionFlushController {
 
@@ -334,14 +325,13 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
           summary,
           timeSchema,
           valueSchemaList,
-          ignoreAllNullRows);
-      this.flushController = new FollowingBatchReadChunkAlignedSeriesCompactionFlushController();
-      this.chunkWriter =
+          ignoreAllNullRows,
+          RowSelectionPolicy.PRESERVE_ROWS,
           new FollowingBatchCompactionAlignedChunkWriter(
-              timeSchema,
-              schemaList,
+              valueSchemaList,
               batchCompactionPlan.getCompactChunkPlan(0),
-              EncryptUtils.getEncryptParameter(writer.getEncryptParameter()));
+              EncryptUtils.getEncryptParameter(writer.getEncryptParameter())));
+      this.flushController = new FollowingBatchReadChunkAlignedSeriesCompactionFlushController();
     }
 
     @Override
@@ -415,13 +405,6 @@ public class BatchedReadChunkAlignedSeriesCompactionExecutor
       writer.markEndingWritingAligned();
 
       nextChunk();
-    }
-
-    @Override
-    protected IPointReader getPointReader(
-        TimePageReader timePageReader, List<ValuePageReader> valuePageReaders) throws IOException {
-      // we have to set ignoreAllNullRows=false because we can not get the entire row here
-      return new CompactionAlignedPageLazyLoadPointReader(timePageReader, valuePageReaders, false);
     }
 
     private class FollowingBatchReadChunkAlignedSeriesCompactionFlushController

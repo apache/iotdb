@@ -34,6 +34,9 @@ public final class StorageEngineMessages {
       "WAL 格式不支持或对应实现不可用";
   public static final String EXCEPTION_MULTIPLE_WAL_FORMAT_PROVIDERS_ARE_CONFIGURED_DD78877D =
       "配置了多个 WAL 格式 Provider";
+  public static final String
+      EXCEPTION_THE_CURRENT_ALIGNED_OUTPUT_PAGE_HAS_NO_REMAINING_POINTS_0B41EFF8 =
+          "当前对齐输出页没有剩余数据点";
   public static final String EXCEPTION_INVALID_WAL_LOGICAL_POSITION_8CF34AFE =
       "WAL 逻辑位置无效";
 
