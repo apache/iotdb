@@ -81,6 +81,7 @@ import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -453,6 +454,11 @@ public class ConsensusSubscriptionCommitManager {
                     : current);
   }
 
+  private boolean hasPendingInitialBroadcastProgress(final String stateKey) {
+    final Map<WriterId, WriterProgress> progress = pendingInitialBroadcastProgress.get(stateKey);
+    return Objects.nonNull(progress) && !progress.isEmpty();
+  }
+
   private void setExplicitSeekReset(
       final String stateKey,
       final ConsensusSubscriptionCommitState state,
@@ -478,15 +484,12 @@ public class ConsensusSubscriptionCommitManager {
       return refreshedProgress;
     }
     setExplicitSeekReset(stateKey, state, false);
-    return mergeRegionProgress(authoritativeProgress, pendingBroadcastProgress);
+    return mergeRegionProgress(
+        mergeRegionProgress(state.getCommittedRegionProgress(), authoritativeProgress),
+        pendingBroadcastProgress);
   }
 
-  /**
-   * Initializes an already-bound existing-region queue from its local WAL-tail proposal.
-   *
-   * <p>A fresh proposal is only a candidate frontier. It remains pending, and therefore the queue
-   * remains dormant, until ConfigNode returns an explicitly present per-region progress field.
-   */
+  /** Registers a local WAL-tail proposal while keeping it separate from the committed frontier. */
   public void initializeStateFromTailProposal(
       final String consumerGroupId,
       final String topicName,
@@ -501,7 +504,6 @@ public class ConsensusSubscriptionCommitManager {
       }
       pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
 
-      final boolean hasLocalPersistedState = hasPersistedStateUnderLock(stateKey);
       final ConsensusSubscriptionCommitState localState =
           commitStates.computeIfAbsent(
               stateKey.encodedStateKey,
@@ -522,9 +524,8 @@ public class ConsensusSubscriptionCommitManager {
           pendingInitialProgressKeys.remove(stateKey.encodedStateKey);
           configNodeProgressAvailableKeys.add(stateKey.encodedStateKey);
         } else {
-          if (!hasLocalPersistedState) {
-            localState.resetForSeek(copyRegionProgress(tailProposal));
-          }
+          // A local WAL tail is only a proposal. Keep the committed state empty until an
+          // authoritative or client-confirmed checkpoint is available.
           configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
         }
       }
@@ -610,11 +611,18 @@ public class ConsensusSubscriptionCommitManager {
         final boolean startNewRegionFromBeginning =
             queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
                 && pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey);
-        if (!queryResult.isAvailable() && !startNewRegionFromBeginning) {
+        final boolean hasConfirmedPendingProgress =
+            hasPendingInitialBroadcastProgress(stateKey.encodedStateKey);
+        final boolean hasPersistedCommittedProgress =
+            !state.getCommittedRegionProgress().getWriterPositions().isEmpty();
+        if (!queryResult.isAvailable()
+            && !startNewRegionFromBeginning
+            && !hasConfirmedPendingProgress
+            && !hasPersistedCommittedProgress) {
           return false;
         }
         final RegionProgress authoritativeProgress =
-            startNewRegionFromBeginning
+            !queryResult.isAvailable() || startNewRegionFromBeginning
                 ? new RegionProgress(Collections.emptyMap())
                 : queryResult.getRegionProgress();
         state.resetForSeek(
@@ -623,7 +631,11 @@ public class ConsensusSubscriptionCommitManager {
         if (!startNewRegionFromBeginning) {
           pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
         }
-        configNodeProgressAvailableKeys.add(stateKey.encodedStateKey);
+        if (queryResult.isAvailable() || startNewRegionFromBeginning) {
+          configNodeProgressAvailableKeys.add(stateKey.encodedStateKey);
+        } else {
+          configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
+        }
       }
       persistRegionProgress(stateKey, state);
       return true;
@@ -676,13 +688,22 @@ public class ConsensusSubscriptionCommitManager {
               ignored ->
                   new ConsensusSubscriptionCommitState(
                       stateKey.regionIdStr, new SubscriptionConsensusProgress()));
+      final boolean hasConfirmedPendingProgress =
+          hasPendingInitialBroadcastProgress(stateKey.encodedStateKey);
       final RegionProgress authoritativeProgress =
-          startNewRegionFromBeginning
+          !queryResult.isAvailable() || startNewRegionFromBeginning
               ? new RegionProgress(Collections.emptyMap())
               : queryResult.getRegionProgress();
       final RegionProgress refreshedProgress;
       synchronized (state) {
         final RegionProgress localProgress = state.getCommittedRegionProgress();
+        if (!queryResult.isAvailable()
+            && !startNewRegionFromBeginning
+            && !hasConfirmedPendingProgress
+            && (!pendingInitialProgressKeys.contains(stateKey.encodedStateKey)
+                || localProgress.getWriterPositions().isEmpty())) {
+          return queryResult;
+        }
         if (explicitSeekResetKeys.contains(stateKey.encodedStateKey)) {
           // Explicit seek is an intentional reset; ConfigNode can retain a higher pre-seek
           // checkpoint until every DataNode has reported the replayed progress.
@@ -694,11 +715,11 @@ public class ConsensusSubscriptionCommitManager {
               state,
               !isRegionProgressAtLeast(refreshedProgress, authoritativeProgress));
         } else if (pendingInitialProgressKeys.contains(stateKey.encodedStateKey)) {
-          // A pending local-tail proposal is not a committed checkpoint. ConfigNode must resolve
-          // it exactly, while broadcasts received during the wait remain committed progress.
+          // The local WAL-tail proposal is not a committed checkpoint. Merge only persisted
+          // committed state, ConfigNode state, and progress confirmed by a replica or client.
           refreshedProgress =
               mergeRegionProgress(
-                  authoritativeProgress,
+                  mergeRegionProgress(localProgress, authoritativeProgress),
                   takePendingInitialBroadcastProgress(stateKey.encodedStateKey));
         } else {
           refreshedProgress = mergeRegionProgress(localProgress, authoritativeProgress);
@@ -714,7 +735,11 @@ public class ConsensusSubscriptionCommitManager {
       if (!startNewRegionFromBeginning) {
         pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
       }
-      configNodeProgressAvailableKeys.add(stateKey.encodedStateKey);
+      if (queryResult.isAvailable() || startNewRegionFromBeginning) {
+        configNodeProgressAvailableKeys.add(stateKey.encodedStateKey);
+      } else {
+        configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
+      }
       tailProposalInitializedKeys.add(stateKey.encodedStateKey);
       return ConfigNodeProgressQueryResult.available(refreshedProgress);
     }
@@ -926,6 +951,68 @@ public class ConsensusSubscriptionCommitManager {
       return new RegionProgress(Collections.emptyMap());
     }
     return state.getCommittedRegionProgress();
+  }
+
+  CommittedProgressSnapshot getCommittedProgressSnapshot(
+      final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
+    final ConsensusSubscriptionCommitState state =
+        getOrCreateState(consumerGroupId, topicName, regionId);
+    synchronized (state) {
+      return new CommittedProgressSnapshot(
+          state.getCommittedRegionProgress(), state.getCommittedProgressRevision());
+    }
+  }
+
+  boolean runIfCommittedProgressUnchanged(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final long expectedRevision,
+      final Runnable action) {
+    final ConsensusSubscriptionCommitState state =
+        getOrCreateState(consumerGroupId, topicName, regionId);
+    synchronized (state) {
+      if (state.getCommittedProgressRevision() != expectedRevision) {
+        return false;
+      }
+      action.run();
+      return true;
+    }
+  }
+
+  /** Merges progress reported by successful client commit responses on a per-writer basis. */
+  public void mergeClientCommittedProgress(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final RegionProgress clientCommittedProgress) {
+    mergeConfirmedProgress(consumerGroupId, topicName, regionId, clientCommittedProgress);
+  }
+
+  void mergeConfirmedProgress(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final RegionProgress confirmedProgress) {
+    if (Objects.isNull(confirmedProgress)) {
+      return;
+    }
+    for (final Map.Entry<WriterId, WriterProgress> entry :
+        confirmedProgress.getWriterPositions().entrySet()) {
+      if (Objects.isNull(entry.getKey()) || Objects.isNull(entry.getValue())) {
+        continue;
+      }
+      final RegionProgress before =
+          getCommittedRegionProgress(consumerGroupId, topicName, regionId);
+      receiveProgressBroadcast(
+          consumerGroupId, topicName, regionId.toString(), entry.getKey(), entry.getValue());
+      final RegionProgress after = getCommittedRegionProgress(consumerGroupId, topicName, regionId);
+      if (!Objects.equals(before, after)) {
+        persistRegionProgress(
+            getCommitStateKey(consumerGroupId, topicName, regionId.toString()),
+            commitStates.get(generateKey(consumerGroupId, topicName, regionId)));
+      }
+    }
   }
 
   /**
@@ -1348,24 +1435,26 @@ public class ConsensusSubscriptionCommitManager {
     }
     final CommitStateKey stateKey = getCommitStateKey(consumerGroupId, topicName, regionIdStr);
     recoverTopicStatesIfNeeded(stateKey);
-    final ConsensusSubscriptionCommitState state = commitStates.get(stateKey.encodedStateKey);
-    if (state != null) {
-      // Update only if broadcast is ahead
-      synchronized (state) {
-        state.updateFromBroadcast(writerId, writerProgress);
-        recordPendingInitialBroadcastProgress(stateKey.encodedStateKey, writerId, writerProgress);
-      }
-      persistProgressIfNeeded(stateKey, state);
-    } else {
-      // Create a new state from the broadcast progress
+    ConsensusSubscriptionCommitState state = commitStates.get(stateKey.encodedStateKey);
+    boolean createdState = false;
+    if (Objects.isNull(state)) {
       final ConsensusSubscriptionCommitState newState =
-          new ConsensusSubscriptionCommitState(
-              regionIdStr,
-              new SubscriptionConsensusProgress(
-                  new RegionProgress(Collections.singletonMap(writerId, writerProgress)), 0L));
-      newState.updateFromBroadcast(writerId, writerProgress);
-      commitStates.putIfAbsent(stateKey.encodedStateKey, newState);
-      persistRegionProgress(stateKey, commitStates.get(stateKey.encodedStateKey));
+          new ConsensusSubscriptionCommitState(regionIdStr, new SubscriptionConsensusProgress());
+      final ConsensusSubscriptionCommitState existingState =
+          commitStates.putIfAbsent(stateKey.encodedStateKey, newState);
+      state = Objects.nonNull(existingState) ? existingState : newState;
+      createdState = Objects.isNull(existingState);
+    }
+    synchronized (state) {
+      state.updateFromBroadcast(writerId, writerProgress);
+      recordPendingInitialBroadcastProgress(stateKey.encodedStateKey, writerId, writerProgress);
+    }
+    // A newly observed region must be durable immediately. Subsequent broadcasts use the configured
+    // persistence throttle.
+    if (createdState) {
+      persistRegionProgress(stateKey, state);
+    } else {
+      persistProgressIfNeeded(stateKey, state);
     }
     LOGGER.debug(
         DataNodePipeMessages
@@ -1977,6 +2066,26 @@ public class ConsensusSubscriptionCommitManager {
     }
   }
 
+  static final class CommittedProgressSnapshot {
+
+    private final RegionProgress regionProgress;
+
+    private final long revision;
+
+    private CommittedProgressSnapshot(final RegionProgress regionProgress, final long revision) {
+      this.regionProgress = copyRegionProgress(regionProgress);
+      this.revision = revision;
+    }
+
+    RegionProgress getRegionProgress() {
+      return copyRegionProgress(regionProgress);
+    }
+
+    long getRevision() {
+      return revision;
+    }
+  }
+
   static final class SetupSnapshot {
 
     private final String consumerGroupId;
@@ -2148,6 +2257,8 @@ public class ConsensusSubscriptionCommitManager {
 
     private final SubscriptionConsensusProgress progress;
 
+    private final AtomicLong committedProgressRevision = new AtomicLong();
+
     /** LRU set of recently committed keys for idempotent re-commit detection. */
     private static final int RECENTLY_COMMITTED_CAPACITY = 1024;
 
@@ -2274,6 +2385,10 @@ public class ConsensusSubscriptionCommitManager {
       }
     }
 
+    long getCommittedProgressRevision() {
+      return committedProgressRevision.get();
+    }
+
     /** Threshold for warning about outstanding (uncommitted) entries accumulation. */
     private static final int OUTSTANDING_SIZE_WARN_THRESHOLD = 10000;
 
@@ -2386,6 +2501,7 @@ public class ConsensusSubscriptionCommitManager {
         recentlyCommittedKeys.add(effectiveKey);
         stageCommittedAndAdvance(effectiveKey);
         progress.incrementPersistenceThrottleCounter();
+        committedProgressRevision.incrementAndGet();
         syncPersistedProgress();
         return buildCommitOperationResult(
             effectiveWriterId, before, getCommittedWriterProgressForWriter(effectiveWriterId));
@@ -2448,6 +2564,7 @@ public class ConsensusSubscriptionCommitManager {
         recentlyCommittedKeys.add(effectiveKey);
         stageCommittedAndAdvance(effectiveKey);
         progress.incrementPersistenceThrottleCounter();
+        committedProgressRevision.incrementAndGet();
         syncPersistedProgress();
         return buildCommitOperationResult(
             effectiveWriterId, before, getCommittedWriterProgressForWriter(effectiveWriterId));
@@ -2469,6 +2586,7 @@ public class ConsensusSubscriptionCommitManager {
             }
           }
         }
+        committedProgressRevision.incrementAndGet();
         syncPersistedProgress();
       }
     }
@@ -2490,6 +2608,7 @@ public class ConsensusSubscriptionCommitManager {
         if (broadcastKey.compareTo(current) > 0) {
           committedWriterPositions.put(broadcastWriterId, broadcastKey.toWriterProgress());
           progress.incrementPersistenceThrottleCounter();
+          committedProgressRevision.incrementAndGet();
           syncPersistedProgress();
         }
       }

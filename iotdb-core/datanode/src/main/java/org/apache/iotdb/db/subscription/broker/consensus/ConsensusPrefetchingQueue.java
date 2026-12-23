@@ -1059,11 +1059,20 @@ public class ConsensusPrefetchingQueue {
     return poll(
         consumerId,
         regionProgress,
+        null,
         new PollTimer(System.currentTimeMillis(), SubscriptionAgent.receiver().remainingMs()));
   }
 
   public SubscriptionEvent poll(
       final String consumerId, final RegionProgress regionProgress, final PollTimer timer) {
+    return poll(consumerId, regionProgress, null, timer);
+  }
+
+  public SubscriptionEvent poll(
+      final String consumerId,
+      final RegionProgress regionProgress,
+      final RegionProgress clientCommittedRegionProgress,
+      final PollTimer timer) {
     timer.update();
     if (timer.isExpired()) {
       return null;
@@ -1101,7 +1110,7 @@ public class ConsensusPrefetchingQueue {
       if (Objects.nonNull(walReplayError)) {
         return generateErrorResponse(walReplayError, true);
       }
-      if (!prefetchInitialized && !initPrefetch(regionProgress)) {
+      if (!prefetchInitialized && !initPrefetch(regionProgress, clientCommittedRegionProgress)) {
         return null;
       }
       if (pendingSeekRequest != null) {
@@ -1139,17 +1148,28 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
-  private boolean initPrefetch(final RegionProgress regionProgress) {
+  private boolean initPrefetch(
+      final RegionProgress regionProgress, final RegionProgress clientCommittedRegionProgress) {
     synchronized (prefetchInitializationLock) {
-      return initPrefetchUnderInitializationLock(regionProgress);
+      return initPrefetchUnderInitializationLock(regionProgress, clientCommittedRegionProgress);
     }
   }
 
-  private boolean initPrefetchUnderInitializationLock(final RegionProgress regionProgress) {
+  // Kept for reflective callers and subclasses compiled against the original initialization hook.
+  private boolean initPrefetch(final RegionProgress regionProgress) {
+    return initPrefetch(regionProgress, null);
+  }
+
+  private boolean initPrefetchUnderInitializationLock(
+      final RegionProgress regionProgress, final RegionProgress clientCommittedRegionProgress) {
     if (prefetchInitialized) {
       return true; // double-check under synchronization
     }
 
+    commitManager.mergeConfirmedProgress(
+        consumerGroupId, topicName, consensusGroupId, fallbackCommittedRegionProgress);
+    commitManager.mergeClientCommittedProgress(
+        consumerGroupId, topicName, consensusGroupId, clientCommittedRegionProgress);
     if (!commitManager.refreshPendingInitialProgress(
         consumerGroupId, topicName, consensusGroupId)) {
       return false;
@@ -1164,51 +1184,54 @@ public class ConsensusPrefetchingQueue {
     commitManager.claimTransientInFlightState(
         consumerGroupId, topicName, consensusGroupId, transientCommitOwnerToken);
     prefetchSuperseded = false;
-    final RegionProgress committedRegionProgress = resolveCommittedRegionProgressForInit();
-    final boolean useConsumerHint =
-        !configNodeProgressAvailable
-            && shouldUseConsumerRegionProgressHint(regionProgress, committedRegionProgress);
-    final RegionProgress recoveryRegionProgress =
-        useConsumerHint
-            ? mergeRecoveryRegionProgress(committedRegionProgress, regionProgress)
-            : committedRegionProgress;
-    final String progressSource =
-        useConsumerHint
-            ? Objects.nonNull(committedRegionProgress)
-                    && !committedRegionProgress.getWriterPositions().isEmpty()
-                ? DataNodePipeMessages
-                    .MESSAGE_MERGED_COMMITTED_REGION_PROGRESS_WITH_CONSUMER_TOPIC_PROGRESS_HINT_55C07BE8
-                : DataNodePipeMessages.MESSAGE_CONSUMER_TOPIC_PROGRESS_HINT_BC1EAE8F
-            : DataNodePipeMessages.MESSAGE_COMMITTED_REGION_PROGRESS_FALLBACK_237C42FD;
-    final ReplayLocateDecision resolvedStart =
-        resolveInitReplayStartDecision(
-            recoveryRegionProgress,
-            progressSource,
-            configNodeProgressAvailable || hasPersistedState);
-    if (resolvedStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
-      // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
-      // repeats the lookup before installing recovery frontiers or advancing the replay cursor.
-      return false;
-    }
+    // The legacy poll progress map contains delivered positions, including positions with no ACK.
+    // Only the separate client-confirmed map has already been merged into the commit manager.
+    ReplayLocateDecision resolvedStart;
+    while (true) {
+      final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot snapshot =
+          commitManager.getCommittedProgressSnapshot(consumerGroupId, topicName, consensusGroupId);
+      final ReplayLocateDecision candidateStart =
+          resolveInitReplayStartDecision(
+              snapshot.getRegionProgress(),
+              DataNodePipeMessages.MESSAGE_COMMITTED_REGION_PROGRESS_FALLBACK_237C42FD,
+              configNodeProgressAvailable || hasPersistedState);
+      if (candidateStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
+        // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
+        // repeats the lookup before installing recovery frontiers or advancing the replay cursor.
+        return false;
+      }
 
-    clearRecoveryWriterProgress();
-    final RegionProgress effectiveRecoveryRegionProgress =
-        resolvedStart.getRecoveryRegionProgress();
-    if (Objects.nonNull(effectiveRecoveryRegionProgress)
-        && !effectiveRecoveryRegionProgress.getWriterPositions().isEmpty()) {
-      installRecoveryWriterProgress(effectiveRecoveryRegionProgress);
+      if (!commitManager.runIfCommittedProgressUnchanged(
+          consumerGroupId,
+          topicName,
+          consensusGroupId,
+          snapshot.getRevision(),
+          () -> {
+            clearRecoveryWriterProgress();
+            final RegionProgress effectiveRecoveryRegionProgress =
+                candidateStart.getRecoveryRegionProgress();
+            if (Objects.nonNull(effectiveRecoveryRegionProgress)
+                && !effectiveRecoveryRegionProgress.getWriterPositions().isEmpty()) {
+              installRecoveryWriterProgress(effectiveRecoveryRegionProgress);
+            }
+            this.nextExpectedSearchIndex.set(candidateStart.getStartSearchIndex());
+            // Use the same factory as cursor resets. The default implementation still returns null
+            // for readers without WAL support.
+            resetSubscriptionWALPosition(candidateStart.getStartSearchIndex());
+            this.prefetchInitialized = true;
+            timeTracker.start();
+            this.observedSeekGeneration = seekGeneration.get();
+            discardBatch(this.lingerBatch);
+            resetBatchWriterProgress();
+            refreshCommittedWalRetentionBoundAndNotify();
+          })) {
+        // A commit or confirmed client checkpoint arrived during WAL lookup. Leave initialization
+        // dormant so the next poll resolves a replay start from a fresh snapshot.
+        return false;
+      }
+      resolvedStart = candidateStart;
+      break;
     }
-
-    this.nextExpectedSearchIndex.set(resolvedStart.getStartSearchIndex());
-    // Use the same factory as cursor resets; the default implementation still returns null for
-    // readers without WAL support.
-    resetSubscriptionWALPosition(resolvedStart.getStartSearchIndex());
-    this.prefetchInitialized = true;
-    timeTracker.start();
-    this.observedSeekGeneration = seekGeneration.get();
-    discardBatch(this.lingerBatch);
-    resetBatchWriterProgress();
-    refreshCommittedWalRetentionBoundAndNotify();
 
     LOGGER.info(
         DataNodePipeMessages
@@ -1272,85 +1295,6 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
-  private boolean shouldUseConsumerRegionProgressHint(
-      final RegionProgress regionProgress, final RegionProgress committedRegionProgress) {
-    if (Objects.isNull(regionProgress) || regionProgress.getWriterPositions().isEmpty()) {
-      return false;
-    }
-    if (Objects.isNull(committedRegionProgress)
-        || committedRegionProgress.getWriterPositions().isEmpty()) {
-      return true;
-    }
-    for (final Map.Entry<WriterId, WriterProgress> entry :
-        regionProgress.getWriterPositions().entrySet()) {
-      if (Objects.isNull(entry.getKey()) || Objects.isNull(entry.getValue())) {
-        continue;
-      }
-      final WriterProgress committedWriterProgress =
-          committedRegionProgress.getWriterPositions().get(entry.getKey());
-      if (Objects.isNull(committedWriterProgress)
-          || compareWriterProgress(entry.getValue(), committedWriterProgress) > 0) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private RegionProgress mergeRecoveryRegionProgress(
-      final RegionProgress committedRegionProgress, final RegionProgress consumerRegionProgress) {
-    if (Objects.isNull(committedRegionProgress)
-        || committedRegionProgress.getWriterPositions().isEmpty()) {
-      return consumerRegionProgress;
-    }
-    if (Objects.isNull(consumerRegionProgress)
-        || consumerRegionProgress.getWriterPositions().isEmpty()) {
-      return committedRegionProgress;
-    }
-
-    final Map<WriterId, WriterProgress> mergedWriterProgress = new LinkedHashMap<>();
-    committedRegionProgress
-        .getWriterPositions()
-        .forEach(
-            (writerId, writerProgress) -> {
-              if (Objects.nonNull(writerId) && Objects.nonNull(writerProgress)) {
-                mergedWriterProgress.put(writerId, writerProgress);
-              }
-            });
-    consumerRegionProgress
-        .getWriterPositions()
-        .forEach(
-            (writerId, writerProgress) -> {
-              if (Objects.isNull(writerId) || Objects.isNull(writerProgress)) {
-                return;
-              }
-              mergedWriterProgress.merge(
-                  writerId,
-                  writerProgress,
-                  (committedWriterProgress, consumerWriterProgress) ->
-                      compareWriterProgress(consumerWriterProgress, committedWriterProgress) > 0
-                          ? consumerWriterProgress
-                          : committedWriterProgress);
-            });
-    return new RegionProgress(mergedWriterProgress);
-  }
-
-  protected RegionProgress resolveCommittedRegionProgressForInit() {
-    commitManager.getOrCreateState(consumerGroupId, topicName, consensusGroupId);
-    final RegionProgress latestCommittedRegionProgress =
-        commitManager.getCommittedRegionProgress(consumerGroupId, topicName, consensusGroupId);
-    if (Objects.nonNull(latestCommittedRegionProgress)
-        && (!latestCommittedRegionProgress.getWriterPositions().isEmpty()
-            || commitManager.isConfigNodeProgressAvailable(
-                consumerGroupId, topicName, consensusGroupId)
-            || commitManager.hasPersistedState(consumerGroupId, topicName, consensusGroupId))) {
-      return latestCommittedRegionProgress;
-    }
-    return Objects.nonNull(fallbackCommittedRegionProgress)
-            && !fallbackCommittedRegionProgress.getWriterPositions().isEmpty()
-        ? fallbackCommittedRegionProgress
-        : null;
-  }
-
   private void installRecoveryWriterProgress(final RegionProgress regionProgress) {
     recoveryWriterProgressByWriter.clear();
     recoveryWriterProgressByWriter.putAll(regionProgress.getWriterPositions());
@@ -1358,6 +1302,37 @@ public class ConsensusPrefetchingQueue {
         .getWriterPositions()
         .keySet()
         .forEach(writerId -> trackWriterState(writerId.getNodeId()));
+  }
+
+  private RegionProgress mergeRecoveryRegionProgress(
+      final RegionProgress first, final RegionProgress second) {
+    final Map<WriterId, WriterProgress> merged = new LinkedHashMap<>();
+    if (Objects.nonNull(first)) {
+      first
+          .getWriterPositions()
+          .forEach(
+              (writerId, writerProgress) -> {
+                if (Objects.nonNull(writerId) && Objects.nonNull(writerProgress)) {
+                  merged.put(writerId, writerProgress);
+                }
+              });
+    }
+    if (Objects.nonNull(second)) {
+      second
+          .getWriterPositions()
+          .forEach(
+              (writerId, writerProgress) -> {
+                if (Objects.isNull(writerId) || Objects.isNull(writerProgress)) {
+                  return;
+                }
+                merged.merge(
+                    writerId,
+                    writerProgress,
+                    (current, candidate) ->
+                        compareWriterProgress(candidate, current) > 0 ? candidate : current);
+              });
+    }
+    return new RegionProgress(merged);
   }
 
   private void clearRecoveryWriterProgress() {

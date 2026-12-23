@@ -108,6 +108,15 @@ public class SubscriptionBrokerAgent {
       final Set<String> topicNames,
       final long maxBytes,
       final Map<String, TopicProgress> progressByTopic) {
+    return poll(consumerConfig, topicNames, maxBytes, progressByTopic, Collections.emptyMap());
+  }
+
+  public List<SubscriptionEvent> poll(
+      final ConsumerConfig consumerConfig,
+      final Set<String> topicNames,
+      final long maxBytes,
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic) {
     final String consumerGroupId = consumerConfig.getConsumerGroupId();
     final String consumerId = consumerConfig.getConsumerId();
     final List<String> unsupportedConsensusTopics =
@@ -129,7 +138,8 @@ public class SubscriptionBrokerAgent {
         break;
       }
       final List<SubscriptionEvent> events =
-          broker.poll(consumerId, topicNames, remainingBytes, progressByTopic);
+          broker.poll(
+              consumerId, topicNames, remainingBytes, progressByTopic, committedProgressByTopic);
       for (final SubscriptionEvent event : events) {
         try {
           final long currentSize = event.getCurrentResponseSize();

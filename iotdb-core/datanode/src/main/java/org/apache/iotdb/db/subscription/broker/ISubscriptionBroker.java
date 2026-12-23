@@ -43,6 +43,15 @@ public interface ISubscriptionBroker {
     return poll(consumerId, topicNames, maxBytes);
   }
 
+  default List<SubscriptionEvent> poll(
+      final String consumerId,
+      final Set<String> topicNames,
+      final long maxBytes,
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic) {
+    return poll(consumerId, topicNames, maxBytes, progressByTopic);
+  }
+
   List<SubscriptionEvent> pollTablets(
       String consumerId, SubscriptionCommitContext commitContext, int offset);
 

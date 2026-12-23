@@ -62,6 +62,7 @@ import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionPollResponseType;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
+import org.apache.iotdb.session.subscription.util.PollTimer;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -1722,6 +1723,83 @@ public class ConsensusPrefetchingQueueTest {
               new RegionProgress(Collections.emptyMap())));
       assertNull(queue.poll("consumer"));
       assertEquals(1L, queue.getCurrentReadSearchIndex());
+    } finally {
+      if (queue != null) {
+        queue.close();
+      }
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testClientConfirmedPollProgressOverridesConfigNodeRecoveryFrontier()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("clientConfirmedQueueProgress");
+    ConsensusPrefetchingQueue queue = null;
+    try {
+      final DataRegionId regionId = new DataRegionId(24);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
+      final RegionProgress configNodeProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(100L, 1L)));
+      final RegionProgress clientCommittedProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L)));
+      final RegionProgress deliveredProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(400L, 4L)));
+      final ConsensusSubscriptionCommitManager commitManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      configNodeProgress));
+      commitManager.initializeStateFromTailProposal(
+          "consumerGroup",
+          "topic",
+          regionId,
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L))));
+
+      final WALNode walNode = mock(WALNode.class);
+      when(walNode.getCurrentSearchIndex()).thenReturn(5L);
+      when(walNode.getLogDirectory()).thenReturn(systemDir);
+      final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
+      when(serverImpl.getConsensusReqReader()).thenReturn(walNode);
+      when(serverImpl.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+      final AtomicReference<RegionProgress> replayProgress = new AtomicReference<>();
+      queue =
+          new ConsensusPrefetchingQueue(
+              "consumerGroup",
+              "topic",
+              TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+              regionId,
+              serverImpl,
+              new SubscriptionWalRetentionPolicy(
+                  "topic",
+                  SubscriptionWalRetentionPolicy.UNBOUNDED,
+                  SubscriptionWalRetentionPolicy.UNBOUNDED),
+              mock(ConsensusLogToTabletConverter.class),
+              commitManager,
+              new RegionProgress(Collections.emptyMap()),
+              6L,
+              1L,
+              true) {
+            @Override
+            protected ReplayLocateDecision locateReplayStartForRegionProgress(
+                final RegionProgress regionProgress, final boolean seekAfter) {
+              replayProgress.set(regionProgress);
+              return ReplayLocateDecision.atEnd(6L, regionProgress, "test replay frontier");
+            }
+          };
+
+      queue.poll(
+          "consumer",
+          deliveredProgress,
+          clientCommittedProgress,
+          new PollTimer(System.currentTimeMillis(), 1_000L));
+
+      assertEquals(clientCommittedProgress, replayProgress.get());
+      assertEquals(
+          clientCommittedProgress,
+          commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
     } finally {
       if (queue != null) {
         queue.close();

@@ -41,6 +41,15 @@ public class SubscriptionPollRequestTest {
         new TopicProgress(Collections.singletonMap("1_100", new RegionProgress(writerPositions)));
     final Map<String, TopicProgress> progressByTopic = new LinkedHashMap<>();
     progressByTopic.put("topicA", topicProgress);
+    final Map<String, TopicProgress> committedProgressByTopic = new LinkedHashMap<>();
+    committedProgressByTopic.put(
+        "topicA",
+        new TopicProgress(
+            Collections.singletonMap(
+                "1_100",
+                new RegionProgress(
+                    Collections.singletonMap(
+                        new WriterId("1_100", 7), new WriterProgress(1000L, 10L))))));
 
     final SubscriptionPollRequest original =
         new SubscriptionPollRequest(
@@ -48,7 +57,8 @@ public class SubscriptionPollRequestTest {
             new PollPayload(Collections.singleton("topicA")),
             1234L,
             4096L,
-            progressByTopic);
+            progressByTopic,
+            committedProgressByTopic);
 
     final ByteBuffer serialized = SubscriptionPollRequest.serialize(original);
     final SubscriptionPollRequest parsed = SubscriptionPollRequest.deserialize(serialized);
@@ -58,5 +68,6 @@ public class SubscriptionPollRequestTest {
     assertEquals(original.getMaxBytes(), parsed.getMaxBytes());
     assertEquals(original.getPayload(), parsed.getPayload());
     assertEquals(progressByTopic, parsed.getProgressByTopic());
+    assertEquals(committedProgressByTopic, parsed.getCommittedProgressByTopic());
   }
 }

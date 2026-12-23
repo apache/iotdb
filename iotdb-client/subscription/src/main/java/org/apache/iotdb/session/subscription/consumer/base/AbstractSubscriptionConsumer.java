@@ -1656,7 +1656,10 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
         // ignore SubscriptionConnectionException to improve poll auto retry
         try {
           return provider.poll(
-              effectiveTopicNames, timeoutMs, buildCurrentProgressByTopic(effectiveTopicNames));
+              effectiveTopicNames,
+              timeoutMs,
+              buildCurrentProgressByTopic(effectiveTopicNames),
+              buildCommittedProgressByTopic(effectiveTopicNames));
         } catch (final SubscriptionConnectionException ignored) {
           clearTerminatedProviderStates();
           syncIfUnavailable = true;
@@ -2388,6 +2391,18 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
     final Map<String, TopicProgress> result = new HashMap<>();
     for (final String topicName : topicNames) {
       final TopicProgress topicProgress = currentPositionsByTopic.get(topicName);
+      if (Objects.isNull(topicProgress) || topicProgress.getRegionProgress().isEmpty()) {
+        continue;
+      }
+      result.put(topicName, new TopicProgress(topicProgress.getRegionProgress()));
+    }
+    return result;
+  }
+
+  private Map<String, TopicProgress> buildCommittedProgressByTopic(final Set<String> topicNames) {
+    final Map<String, TopicProgress> result = new HashMap<>();
+    for (final String topicName : topicNames) {
+      final TopicProgress topicProgress = committedPositionsByTopic.get(topicName);
       if (Objects.isNull(topicProgress) || topicProgress.getRegionProgress().isEmpty()) {
         continue;
       }

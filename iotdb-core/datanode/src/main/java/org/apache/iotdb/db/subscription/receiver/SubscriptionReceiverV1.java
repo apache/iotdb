@@ -853,7 +853,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
                   consumerConfig,
                   (PollPayload) request.getPayload(),
                   maxBytes,
-                  request.getProgressByTopic());
+                  request.getProgressByTopic(),
+                  request.getCommittedProgressByTopic());
           break;
         case POLL_FILE:
           final TSStatus tsFileOwnerStatus =
@@ -1048,7 +1049,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
       final ConsumerConfig consumerConfig,
       final PollPayload messagePayload,
       final long maxBytes,
-      final Map<String, TopicProgress> progressByTopic) {
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic) {
     final Set<String> subscribedTopicNames =
         SubscriptionAgent.consumer()
             .getTopicNamesSubscribedByConsumer(
@@ -1060,7 +1062,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
 
     // filter unsubscribed topics
     topicNames.removeIf((topicName) -> !subscribedTopicNames.contains(topicName));
-    return SubscriptionAgent.broker().poll(consumerConfig, topicNames, maxBytes, progressByTopic);
+    return SubscriptionAgent.broker()
+        .poll(consumerConfig, topicNames, maxBytes, progressByTopic, committedProgressByTopic);
   }
 
   private List<SubscriptionEvent> handlePipeSubscribePollTsFileRequest(
