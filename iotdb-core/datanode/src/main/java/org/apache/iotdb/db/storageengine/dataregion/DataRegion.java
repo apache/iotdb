@@ -513,13 +513,45 @@ public class DataRegion implements IDataRegionForQuery {
       }
     } else {
       asyncTsFileResourceRecoverTaskList = new ArrayList<>();
-      recover();
+      try {
+        recover();
+      } catch (DataRegionException | RuntimeException | Error e) {
+        removeFileTimeIndexCacheOnFailure(e);
+        removeFileMetricsOnFailure(e);
+        throw e;
+      }
     }
 
-    initDiskSelector();
+    try {
+      initDiskSelector();
 
-    this.metrics = new DataRegionMetrics(this);
-    MetricService.getInstance().addMetricSet(metrics);
+      this.metrics = new DataRegionMetrics(this);
+      MetricService.getInstance().addMetricSet(metrics);
+    } catch (RuntimeException | Error e) {
+      removeFileTimeIndexCacheOnFailure(e);
+      removeFileMetricsOnFailure(e);
+      throw e;
+    }
+  }
+
+  private void removeFileTimeIndexCacheOnFailure(final Throwable failure) {
+    try {
+      FileTimeIndexCacheRecorder.getInstance().removeFileTimeIndexCache(dataRegionId.getId());
+    } catch (RuntimeException | Error cleanupException) {
+      if (cleanupException != failure) {
+        failure.addSuppressed(cleanupException);
+      }
+    }
+  }
+
+  private void removeFileMetricsOnFailure(final Throwable failure) {
+    try {
+      FileMetrics.getInstance().deleteRegion(databaseName, dataRegionIdString);
+    } catch (RuntimeException | Error cleanupException) {
+      if (cleanupException != failure) {
+        failure.addSuppressed(cleanupException);
+      }
+    }
   }
 
   @TestOnly
