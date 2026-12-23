@@ -45,7 +45,14 @@ public abstract class IoTDBPredicateConversionTableIT extends IoTDBGroupByAllTab
         "INSERT INTO PredicateTestTable(time, int32_col, int64_col) VALUES(7, null, null)",
         "INSERT INTO PredicateTestTable(time, int32_col, int64_col) VALUES(8, 1000, 1000)",
         "INSERT INTO PredicateTestTable(time, int32_col, int64_col) VALUES(9, -29, -29)",
-        "INSERT INTO PredicateTestTable(time, int32_col, int64_col) VALUES(10, -30, -30)"
+        "INSERT INTO PredicateTestTable(time, int32_col, int64_col) VALUES(10, -30, -30)",
+        "CREATE TABLE BetweenTestTable(int32_col INT32, int64_col INT64)",
+        "INSERT INTO BetweenTestTable(time, int32_col, int64_col) VALUES(1, 1, 9007199254740992)",
+        "INSERT INTO BetweenTestTable(time, int32_col, int64_col) VALUES(2, 2, 9007199254740993)",
+        "INSERT INTO BetweenTestTable(time, int32_col, int64_col) VALUES(3, 10, 9007199254740994)",
+        "INSERT INTO BetweenTestTable(time, int32_col, int64_col) VALUES(4, 2147483647, 9223372036854775807)",
+        "INSERT INTO BetweenTestTable(time, int32_col, int64_col) VALUES(5, -2147483648, -9223372036854775808)",
+        "INSERT INTO BetweenTestTable(time, int32_col, int64_col) VALUES(6, null, null)"
       };
 
   @Test
@@ -355,6 +362,72 @@ public abstract class IoTDBPredicateConversionTableIT extends IoTDBGroupByAllTab
         "SELECT time, int64_col FROM PredicateTestTable WHERE int64_col <= 1.0E19 ORDER BY time",
         headerInt64,
         allInt64Rows,
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testBetweenInt32NumericBounds() {
+    String[] header = {"time", "int32_col"};
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM BetweenTestTable WHERE int32_col BETWEEN 1 AND 4294967298 ORDER BY time",
+        header,
+        new String[] {
+          "1970-01-01T00:00:00.001Z,1,",
+          "1970-01-01T00:00:00.002Z,2,",
+          "1970-01-01T00:00:00.003Z,10,",
+          "1970-01-01T00:00:00.004Z,2147483647,"
+        },
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM BetweenTestTable WHERE int32_col BETWEEN 3000000000 AND 4000000000 ORDER BY time",
+        header,
+        new String[0],
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM BetweenTestTable WHERE int32_col BETWEEN -4294967298 AND -2147483648 ORDER BY time",
+        header,
+        new String[] {"1970-01-01T00:00:00.005Z,-2147483648,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM BetweenTestTable WHERE int32_col BETWEEN 1.5 AND 2.5 ORDER BY time",
+        header,
+        new String[] {"1970-01-01T00:00:00.002Z,2,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT time, int32_col FROM BetweenTestTable WHERE int32_col BETWEEN 1.2 AND 1.8 ORDER BY time",
+        header,
+        new String[0],
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testBetweenInt64NumericBounds() {
+    String[] header = {"time", "int64_col"};
+    tableResultSetEqualTest(
+        "SELECT time, int64_col FROM BetweenTestTable WHERE int64_col BETWEEN 9007199254740993 AND 9007199254740994 ORDER BY time",
+        header,
+        new String[] {
+          "1970-01-01T00:00:00.002Z,9007199254740993,", "1970-01-01T00:00:00.003Z,9007199254740994,"
+        },
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT time, int64_col FROM BetweenTestTable WHERE int64_col BETWEEN 9007199254740993 AND 9223372036854775808.0 ORDER BY time",
+        header,
+        new String[] {
+          "1970-01-01T00:00:00.002Z,9007199254740993,",
+          "1970-01-01T00:00:00.003Z,9007199254740994,",
+          "1970-01-01T00:00:00.004Z,9223372036854775807,"
+        },
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT time, int64_col FROM BetweenTestTable WHERE int64_col BETWEEN 9223372036854775808.0 AND 9223372036854775808.0 ORDER BY time",
+        header,
+        new String[0],
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT time, int64_col FROM BetweenTestTable WHERE int64_col BETWEEN -9223372036854775808.0 AND -9223372036854775808.0 ORDER BY time",
+        header,
+        new String[] {"1970-01-01T00:00:00.005Z,-9223372036854775808,"},
         DATABASE_NAME);
   }
 }
