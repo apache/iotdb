@@ -25,28 +25,10 @@ import org.apache.iotdb.confignode.consensus.request.write.database.DatabaseSche
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 
-import java.lang.reflect.Field;
-
 public class ProcedureTestUtils {
   public static TSStatus createDatabase(ConfigManager configManager, String name) {
     TDatabaseSchema databaseSchema = new TDatabaseSchema(name);
     return configManager.setDatabase(
         new DatabaseSchemaPlan(ConfigPhysicalPlanType.CreateDatabase, databaseSchema));
-  }
-
-  public static void setField(final Object target, final String fieldName, final Object value)
-      throws Exception {
-    Class<?> clazz = target.getClass();
-    while (clazz != null) {
-      try {
-        final Field field = clazz.getDeclaredField(fieldName);
-        field.setAccessible(true);
-        field.set(target, value);
-        return;
-      } catch (NoSuchFieldException e) {
-        clazz = clazz.getSuperclass();
-      }
-    }
-    throw new NoSuchFieldException(fieldName);
   }
 }

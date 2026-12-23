@@ -56,7 +56,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.apache.iotdb.confignode.procedure.impl.testonly.ProcedureTestUtils.setField;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
@@ -141,9 +140,10 @@ public class DropConsumerProcedureTest {
 
   @Test
   public void testIdempotentClosingConsumer() throws Exception {
-    DropConsumerProcedure proc =
-        new DropConsumerProcedure(new TCloseConsumerReq("old_consumer1", "test_consumer_group"));
-    setField(proc, "subscriptionInfo", new AtomicReference<>(new SubscriptionInfo()));
+    TestDropConsumerProcedure proc =
+        new TestDropConsumerProcedure(
+            new TCloseConsumerReq("old_consumer1", "test_consumer_group"));
+    proc.setSubscriptionInfo(new SubscriptionInfo());
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
     Assert.assertFalse(proc.executeFromValidate(env));
@@ -225,5 +225,15 @@ public class DropConsumerProcedureTest {
     Mockito.when(env.pushSingleConsumerGroupOnDataNode(Mockito.any(ByteBuffer.class)))
         .thenReturn(Collections.singletonMap(1, new TPushConsumerGroupMetaResp(responseStatus)));
     return env;
+  }
+
+  private static final class TestDropConsumerProcedure extends DropConsumerProcedure {
+    private TestDropConsumerProcedure(final TCloseConsumerReq req) {
+      super(req);
+    }
+
+    private void setSubscriptionInfo(final SubscriptionInfo info) {
+      subscriptionInfo = new AtomicReference<>(info);
+    }
   }
 }

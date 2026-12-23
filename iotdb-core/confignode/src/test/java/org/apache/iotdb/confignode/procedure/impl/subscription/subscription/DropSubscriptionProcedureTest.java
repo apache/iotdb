@@ -78,7 +78,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
-import static org.apache.iotdb.confignode.procedure.impl.testonly.ProcedureTestUtils.setField;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
@@ -613,12 +612,12 @@ public class DropSubscriptionProcedureTest {
 
     final PipeTaskInfo pipeTaskInfo = Mockito.mock(PipeTaskInfo.class);
 
-    final DropSubscriptionProcedure proc =
-        new DropSubscriptionProcedure(
+    final TestDropSubscriptionProcedure proc =
+        new TestDropSubscriptionProcedure(
             new TUnsubscribeReq(
                 "old_consumer", "test_consumer_group", Collections.singleton("test_topic")));
-    setField(proc, "subscriptionInfo", new AtomicReference<>(subscriptionInfo));
-    setField(proc, "pipeTaskInfo", new AtomicReference<>(pipeTaskInfo));
+    proc.setSubscriptionInfo(subscriptionInfo);
+    proc.setPipeTaskInfo(pipeTaskInfo);
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
     proc.executeFromValidate(env);
@@ -630,11 +629,11 @@ public class DropSubscriptionProcedureTest {
 
   @Test
   public void testIdempotentDropSubscriptionByUnsubscribe() throws Exception {
-    final DropSubscriptionProcedure proc =
-        new DropSubscriptionProcedure(
+    final TestDropSubscriptionProcedure proc =
+        new TestDropSubscriptionProcedure(
             new TUnsubscribeReq(
                 "old_consumer", "test_consumer_group", Collections.singleton("test_topic")));
-    setField(proc, "subscriptionInfo", new AtomicReference<>(new SubscriptionInfo()));
+    proc.setSubscriptionInfo(new SubscriptionInfo());
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
     Assert.assertFalse(proc.executeFromValidate(env));
@@ -646,10 +645,10 @@ public class DropSubscriptionProcedureTest {
     Mockito.when(subscriptionInfo.deepCopyConsumerGroupMeta("test_consumer_group"))
         .thenReturn(null);
 
-    final DropSubscriptionProcedure proc =
-        new DropSubscriptionProcedure(
+    final TestDropSubscriptionProcedure proc =
+        new TestDropSubscriptionProcedure(
             new TUnsubscribeReq(null, "test_consumer_group", Collections.singleton("test_topic")));
-    setField(proc, "subscriptionInfo", new AtomicReference<>(subscriptionInfo));
+    proc.setSubscriptionInfo(subscriptionInfo);
 
     Assert.assertFalse(proc.executeFromValidate(Mockito.mock(ConfigNodeProcedureEnv.class)));
   }
@@ -664,11 +663,11 @@ public class DropSubscriptionProcedureTest {
                 1,
                 new ConsumerMeta("old_consumer", 1, Collections.emptyMap()))));
 
-    final DropSubscriptionProcedure proc =
-        new DropSubscriptionProcedure(
+    final TestDropSubscriptionProcedure proc =
+        new TestDropSubscriptionProcedure(
             new TUnsubscribeReq(
                 "old_consumer", "test_consumer_group", Collections.singleton("missing_topic")));
-    setField(proc, "subscriptionInfo", new AtomicReference<>(subscriptionInfo));
+    proc.setSubscriptionInfo(subscriptionInfo);
 
     Assert.assertThrows(
         SubscriptionNotExistsException.class,
@@ -697,12 +696,12 @@ public class DropSubscriptionProcedureTest {
           .thenReturn(new TopicMeta("test_topic", 1, topicAttributes));
 
       final PipeTaskInfo pipeTaskInfo = Mockito.mock(PipeTaskInfo.class);
-      final DropSubscriptionProcedure procedure =
-          new DropSubscriptionProcedure(
+      final TestDropSubscriptionProcedure procedure =
+          new TestDropSubscriptionProcedure(
               new TUnsubscribeReq(
                   "old_consumer", "test_consumer_group", Collections.singleton("test_topic")));
-      setField(procedure, "subscriptionInfo", new AtomicReference<>(subscriptionInfo));
-      setField(procedure, "pipeTaskInfo", new AtomicReference<>(pipeTaskInfo));
+      procedure.setSubscriptionInfo(subscriptionInfo);
+      procedure.setPipeTaskInfo(pipeTaskInfo);
 
       procedure.executeFromValidate(Mockito.mock(ConfigNodeProcedureEnv.class));
 
@@ -743,5 +742,19 @@ public class DropSubscriptionProcedureTest {
   private static TSStatus transportFailureStatus(final int statusCode, final String message) {
     return DataNodeTransportFailureUtils.markTransportFailure(
         new TSStatus(statusCode).setMessage(message));
+  }
+
+  private static final class TestDropSubscriptionProcedure extends DropSubscriptionProcedure {
+    private TestDropSubscriptionProcedure(final TUnsubscribeReq req) {
+      super(req);
+    }
+
+    private void setSubscriptionInfo(final SubscriptionInfo info) {
+      subscriptionInfo = new AtomicReference<>(info);
+    }
+
+    private void setPipeTaskInfo(final PipeTaskInfo info) {
+      pipeTaskInfo = new AtomicReference<>(info);
+    }
   }
 }

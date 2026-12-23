@@ -436,6 +436,10 @@ public class CreateSubscriptionProcedure extends AbstractOperateSubscriptionAndP
       }
     }
 
+    deserializeTableModel(byteBuffer);
+  }
+
+  private void deserializeTableModel(final ByteBuffer byteBuffer) {
     if (byteBuffer.hasRemaining()) {
       final boolean isTableModelSet = ReadWriteIOUtils.readBool(byteBuffer);
       final boolean isTableModel = ReadWriteIOUtils.readBool(byteBuffer);

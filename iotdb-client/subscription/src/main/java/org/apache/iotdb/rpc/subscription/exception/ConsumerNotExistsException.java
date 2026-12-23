@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.rpc.subscription.exception;
 
+// Keep the subscription exception hierarchy so callers can catch this as a subscription failure.
+@SuppressWarnings("java:S110")
 public class ConsumerNotExistsException extends SubscriptionNotExistsException {
   public ConsumerNotExistsException(String message) {
     super(message);

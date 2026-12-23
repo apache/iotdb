@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.rpc.subscription.exception;
 
+// Keep the SubscriptionException ancestry so existing procedure and API catches remain effective.
+@SuppressWarnings("java:S110")
 public class SubscriptionNotExistsException extends SubscriptionException {
   public SubscriptionNotExistsException(String message) {
     super(message);

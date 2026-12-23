@@ -152,7 +152,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
           TopicConstant.OWNER_LEASE_DURATION_MS_KEY);
 
   private final TopicMetaKeeper topicMetaKeeper;
-  private ConsumerGroupMetaKeeper consumerGroupMetaKeeper;
+  private final ConsumerGroupMetaKeeper consumerGroupMetaKeeper;
   private final CommitProgressKeeper commitProgressKeeper;
 
   private final ReentrantReadWriteLock subscriptionInfoLock = new ReentrantReadWriteLock(true);
