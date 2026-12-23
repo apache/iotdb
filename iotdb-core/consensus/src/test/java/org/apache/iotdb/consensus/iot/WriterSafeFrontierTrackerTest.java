@@ -24,6 +24,7 @@ import org.junit.Test;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class WriterSafeFrontierTrackerTest {
@@ -37,6 +38,7 @@ public class WriterSafeFrontierTrackerTest {
         tracker.snapshotSafeFrontiers();
     assertEquals(100L, before.get(7).getPhysicalTime());
     assertEquals(10L, before.get(7).getLocalSeq());
+    assertTrue(before.get(7).isLocallyReplayable());
 
     tracker.recordAppliedProgress(125L, 7, 20L);
     final WriterSafeFrontierTracker.SafeFrontier after = tracker.snapshotSafeFrontiers().get(7);
@@ -44,6 +46,19 @@ public class WriterSafeFrontierTrackerTest {
     assertEquals(20L, after.getLocalSeq());
     assertEquals(100L, before.get(7).getPhysicalTime());
     assertEquals(10L, before.get(7).getLocalSeq());
+  }
+
+  @Test
+  public void testRemoteAppliedProgressIsNotLocallyReplayable() {
+    final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
+
+    tracker.recordRemoteAppliedProgress(100L, 7, 10L);
+
+    final WriterSafeFrontierTracker.SafeFrontier frontier = tracker.snapshotSafeFrontiers().get(7);
+    assertEquals(100L, frontier.getPhysicalTime());
+    assertEquals(10L, frontier.getLocalSeq());
+    assertFalse(frontier.isLocallyReplayable());
+    assertTrue(frontier.hasRemoteAppliedProgress());
   }
 
   @Test

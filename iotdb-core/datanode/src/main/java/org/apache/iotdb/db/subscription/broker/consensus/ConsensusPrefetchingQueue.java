@@ -1830,6 +1830,8 @@ public class ConsensusPrefetchingQueue {
 
   private static final long WAL_GAP_RETRY_SLEEP_MS = 10L;
   private static final long WRITER_BARRIER_RETRY_SLEEP_MS = 100L;
+  private static final long ORDERED_WRITER_WAL_ROLL_RETRY_INTERVAL_NANOS =
+      TimeUnit.SECONDS.toNanos(1L);
   private static final long MEMORY_RETRY_SLEEP_MS = 100L;
   // Yield long WAL scans to other regions without closing readers or splitting writer requests.
   private static final long WAL_SCAN_TIME_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(50L);
@@ -2232,6 +2234,15 @@ public class ConsensusPrefetchingQueue {
           final SafeFrontier safe = safeFrontiers.get(writerNodeId);
           final boolean hasUnreadAppliedProgress =
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
+          if (Objects.nonNull(safe)
+              && safe.hasRemoteAppliedProgress()
+              && !safe.isLocallyReplayable()
+              && !hasUnreadAppliedProgress
+              && state.caughtUp
+              && isLeaderOnlyHandoffWriter(writerNodeId)
+              && retireLeaderOnlyHandoffWriter(writerNodeId)) {
+            return PrefetchRoundResult.rescheduleNow();
+          }
           if (!isWriterRuntimeActive(replayActiveWriterNodeIds, writerNodeId)
               && state.caughtUp
               && !hasUnreadAppliedProgress) {
@@ -2441,10 +2452,19 @@ public class ConsensusPrefetchingQueue {
           if (walScanBudget.hasYielded()) {
             return true;
           }
-          reportOrderedUnreadableWal(state.iterator);
-          state.caughtUp =
-              !state.iterator.hasReadError() && !state.iterator.isWaitingForReadableWal();
-          return true;
+          if (forceOrderedWriterWalRollIfNeeded(writerNodeId, state, walScanBudget)
+              && state.iterator.hasNext(walScanBudget)) {
+            // The roll made the live WAL visible. Continue with the same writer before building
+            // any barrier, otherwise a stale applied-progress snapshot can block newer writers.
+          } else {
+            if (walScanBudget.hasYielded()) {
+              return true;
+            }
+            reportOrderedUnreadableWal(state.iterator);
+            state.caughtUp =
+                !state.iterator.hasReadError() && !state.iterator.isWaitingForReadableWal();
+            return true;
+          }
         }
       }
       reportOrderedUnreadableWal(state.iterator);
@@ -2502,6 +2522,30 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
+  private boolean forceOrderedWriterWalRollIfNeeded(
+      final int writerNodeId,
+      final WriterReplayState state,
+      final ProgressWALIterator.ScanBudget walScanBudget) {
+    if (!(consensusReqReader instanceof WALNode)) {
+      return false;
+    }
+    final SafeFrontier safe = refreshSafeFrontierSnapshot().get(writerNodeId);
+    if (Objects.isNull(safe) || state.consumedLocalSeq >= safe.getLocalSeq()) {
+      return false;
+    }
+    final long nowNanos = System.nanoTime();
+    if (safe.getLocalSeq() <= state.lastWalRollLocalSeq
+        && state.lastWalRollNanos != Long.MIN_VALUE
+        && nowNanos - state.lastWalRollNanos < ORDERED_WRITER_WAL_ROLL_RETRY_INTERVAL_NANOS) {
+      return false;
+    }
+    state.lastWalRollLocalSeq = safe.getLocalSeq();
+    state.lastWalRollNanos = nowNanos;
+    ((WALNode) consensusReqReader).rollWALFile();
+    state.iterator.refresh();
+    return !walScanBudget.hasYielded();
+  }
+
   private void releaseOrderedWriterHead(final WriterReplayState state) {
     if (Objects.nonNull(state.head) && !state.fromPending) {
       orderedRequestBytes.addAndGet(-state.head.getRetainedMemorySize());
@@ -2537,6 +2581,8 @@ public class ConsensusPrefetchingQueue {
     private IndexedConsensusRequest head;
     private boolean fromPending;
     private boolean caughtUp;
+    private long lastWalRollLocalSeq = Long.MIN_VALUE;
+    private long lastWalRollNanos = Long.MIN_VALUE;
 
     private WriterReplayState(final ProgressWALIterator iterator, final long consumedLocalSeq) {
       this.iterator = iterator;
@@ -6151,6 +6197,27 @@ public class ConsensusPrefetchingQueue {
 
   private boolean isWriterRuntimeActive(final int writerNodeId) {
     return isWriterRuntimeActive(activeWriterNodeIds, writerNodeId);
+  }
+
+  private boolean isLeaderOnlyHandoffWriter(final int writerNodeId) {
+    synchronized (runtimeWriterStateLock) {
+      return TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)
+          && writerNodeId != preferredWriterNodeId
+          && handoffWriterNodeIds.contains(writerNodeId)
+          && runtimeActiveWriterNodeIds.contains(writerNodeId);
+    }
+  }
+
+  private boolean retireLeaderOnlyHandoffWriter(final int writerNodeId) {
+    synchronized (runtimeWriterStateLock) {
+      if (!TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)
+          || writerNodeId == preferredWriterNodeId
+          || !handoffWriterNodeIds.remove(writerNodeId)) {
+        return false;
+      }
+      refreshEffectiveActiveWriterNodeIds();
+      return true;
+    }
   }
 
   private static boolean isWriterRuntimeActive(

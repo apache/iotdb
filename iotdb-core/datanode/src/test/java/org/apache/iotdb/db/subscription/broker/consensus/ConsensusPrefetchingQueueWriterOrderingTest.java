@@ -304,6 +304,72 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   @Test
+  public void testLeaderOnlyReplayRetiresRemoteHandoffProgressWithoutLocalWal() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.recordRemoteAppliedProgress(0, 5, 0);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayDoesNotDropUnreadRemoteProgress() throws Exception {
+    final File directory = temporaryFolder.newFolder("leader-only-remote-delayed-wal");
+    final WALNode reader = walNode(directory, 1);
+    final AtomicInteger walRollAttempts = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              if (walRollAttempts.getAndIncrement() == 0) {
+                return null;
+              }
+              final File data =
+                  new File(
+                      directory,
+                      WALFileUtils.getLogFileName(0, 0, WALFileStatus.CONTAINS_SEARCH_INDEX));
+              try (WALWriter writer = new WALWriter(data, WALFileVersion.V3)) {
+                writeEntry(writer, -1, 5, 1000, 1);
+              }
+              try (WALWriter ignored =
+                  new WALWriter(
+                      new File(
+                          directory,
+                          WALFileUtils.getLogFileName(1, 1, WALFileStatus.CONTAINS_SEARCH_INDEX)),
+                      WALFileVersion.V3)) {}
+              return null;
+            })
+        .when(reader)
+        .rollWALFile();
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
+    tracker.recordRemoteAppliedProgress(0, 5, 1);
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    Thread.sleep(1200L);
+    queue.drivePrefetchOnce();
+
+    assertEvent(5, 1000);
+    assertEvent(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(2, walRollAttempts.get());
+  }
+
+  @Test
   public void testLeaderOnlyReplayKeepsHandoffWritersAcrossRuntimeRefresh() throws Exception {
     newQueue(
         mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
