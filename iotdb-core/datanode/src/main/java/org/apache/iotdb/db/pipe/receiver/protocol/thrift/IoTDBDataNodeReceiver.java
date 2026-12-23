@@ -319,6 +319,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         if (requestType == PipeRequestType.TRANSFER_COMPRESSED
             && isAirGapRequest
             && !hasPipeHandshakeCredential
+            && !hasConfigNodePipeHandshakeCredential()
             && !isLoggedInSession(SESSION_MANAGER.getCurrSession())) {
           final int maxDecompressedLengthInBytes =
               PipeConfig.getInstance()
@@ -755,7 +756,9 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   private TPipeTransferResp checkPipeTransferAuthenticated(
       final PipeRequestType requestType, final boolean isAirGapRequest) {
     if (!requiresAuthentication(requestType)
-        || (isAirGapRequest && requestType == PipeRequestType.TRANSFER_COMPRESSED)) {
+        || (isAirGapRequest && requestType == PipeRequestType.TRANSFER_COMPRESSED)
+        || (requestType == PipeRequestType.TRANSFER_COMPRESSED
+            && hasConfigNodePipeHandshakeCredential())) {
       return null;
     }
 
@@ -1566,6 +1569,10 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
             parsePipeCreationTime(
                 params.get(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PIPE_CREATION_TIME)),
             System.currentTimeMillis());
+  }
+
+  private boolean hasConfigNodePipeHandshakeCredential() {
+    return configPipeReceiverRuntimeSessionKey.get() != null;
   }
 
   private static Map<String, String> parseHandshakeV2Params(final TPipeTransferReq req) {
