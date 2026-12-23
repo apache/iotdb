@@ -48,8 +48,7 @@ public abstract class UnaryColumnTransformer extends ColumnTransformer {
   @Override
   public void evaluate() {
     childColumnTransformer.tryEvaluate();
-    Column column =
-        DeclaredTypeVariantColumn.adapt(childColumnTransformer.getColumn(), childDataType);
+    Column column = adaptChildColumn(childColumnTransformer.getColumn());
     ColumnBuilder columnBuilder = returnType.createColumnBuilder(column.getPositionCount());
     doTransform(column, columnBuilder);
     initializeColumnCache(columnBuilder.build());
@@ -58,12 +57,20 @@ public abstract class UnaryColumnTransformer extends ColumnTransformer {
   @Override
   public void evaluateWithSelection(boolean[] selection) {
     childColumnTransformer.evaluateWithSelection(selection);
-    Column column =
-        DeclaredTypeVariantColumn.adapt(childColumnTransformer.getColumn(), childDataType);
+    Column column = adaptChildColumn(childColumnTransformer.getColumn());
     ColumnBuilder columnBuilder = returnType.createColumnBuilder(column.getPositionCount());
     doTransform(column, columnBuilder, selection);
     initializeColumnCache(columnBuilder.build());
     childColumnTransformer.clearCache();
+  }
+
+  /**
+   * Adapts a VariantColumn child to a view reporting the refined superType, so {@code doTransform}
+   * keeps dispatching on {@code column.getDataType()}. Transformers that handle VARIANT inputs
+   * themselves (e.g. CAST) override this to receive the raw column.
+   */
+  protected Column adaptChildColumn(Column column) {
+    return DeclaredTypeVariantColumn.adapt(column, childDataType);
   }
 
   public ColumnTransformer getChildColumnTransformer() {

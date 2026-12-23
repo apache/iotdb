@@ -25,9 +25,13 @@ import org.apache.iotdb.calc.utils.TypeServices;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.block.column.VariantColumn;
 import org.apache.tsfile.read.common.type.Type;
 
 import java.time.ZoneId;
+import java.util.EnumMap;
+import java.util.Map;
 
 public abstract class AbstractCastFunctionColumnTransformer extends UnaryColumnTransformer {
 
@@ -35,6 +39,9 @@ public abstract class AbstractCastFunctionColumnTransformer extends UnaryColumnT
   private final TypeServices.NumericCastBatch numericCastBatch;
   private final TypeServices.CastInputService castInputService;
   private final TypeServices.CastValueService castValueService;
+  // Cast inputs keyed by the row's actual logical type when the source is a VARIANT column.
+  private final Map<TSDataType, TypeServices.CastInputService> variantCastInputServices =
+      new EnumMap<>(TSDataType.class);
 
   protected AbstractCastFunctionColumnTransformer(
       Type returnType, ColumnTransformer childColumnTransformer, ZoneId zoneId) {
@@ -48,31 +55,53 @@ public abstract class AbstractCastFunctionColumnTransformer extends UnaryColumnT
     this.castValueService = TypeServices.CAST_VALUE_SERVICE.call(returnType);
   }
 
+  /**
+   * CAST reads a VARIANT column row by row through each value's actual type, so it must receive the
+   * raw column: the declared-type view would hide rows and throw on an unresolved superType.
+   */
+  @Override
+  protected Column adaptChildColumn(Column column) {
+    return column;
+  }
+
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (!column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
+    doTransform(column, columnBuilder, null);
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    VariantColumn variantColumn = column instanceof VariantColumn variant ? variant : null;
     for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (selection[i] && !column.isNull(i)) {
-        transform(column, columnBuilder, i);
+      if ((selection == null || selection[i]) && !column.isNull(i)) {
+        if (variantColumn == null) {
+          transform(column, columnBuilder, i);
+        } else {
+          castVariantValue(variantColumn, columnBuilder, i);
+        }
       } else {
         columnBuilder.appendNull();
       }
     }
   }
 
+  /** Casts one VARIANT row from its actual logical type; TRY_CAST overrides to yield NULL. */
+  protected void castVariantValue(VariantColumn column, ColumnBuilder columnBuilder, int position) {
+    TSDataType actualType = column.getType(position);
+    if (actualType == null) {
+      columnBuilder.appendNull();
+      return;
+    }
+    variantCastInputServices
+        .computeIfAbsent(
+            actualType, type -> TypeServices.CAST_INPUT_SERVICE.call(Type.fromTsDataType(type)))
+        .cast(column, columnBuilder, position, castValueService, zoneId);
+  }
+
   protected boolean tryNumericBatchCast(
       Column column, ColumnBuilder builder, boolean[] selection, boolean tryCast) {
-    if (numericCastBatch == null) {
+    // A VariantColumn is converted per row from its actual type and never batch-cast.
+    if (numericCastBatch == null || column instanceof VariantColumn) {
       return false;
     }
     numericCastBatch.cast(column, builder, selection, tryCast);
