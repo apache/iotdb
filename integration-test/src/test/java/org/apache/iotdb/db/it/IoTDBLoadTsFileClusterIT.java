@@ -19,8 +19,13 @@
 
 package org.apache.iotdb.db.it;
 
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
+import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
+import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
+import org.apache.iotdb.confignode.rpc.thrift.TRegionRouteMapResp;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.it.utils.TestUtils;
@@ -497,6 +502,44 @@ public class IoTDBLoadTsFileClusterIT {
     return regionReplicas;
   }
 
+  /** The first routed peer receives LOAD commands for an IoTConsensus DataRegion. */
+  private static int firstDataRegionWritePeerNodeId() throws Exception {
+    final Set<Integer> dataRegionIds = dataRegionReplicas().keySet();
+    Assert.assertFalse("the loaded database must have data regions", dataRegionIds.isEmpty());
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
+      final TRegionRouteMapResp routeMap = client.getLatestRegionRouteMap();
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), routeMap.getStatus().getCode());
+      Assert.assertNotNull(routeMap.getRegionRouteMap());
+      for (final Map.Entry<TConsensusGroupId, TRegionReplicaSet> entry :
+          routeMap.getRegionRouteMap().entrySet()) {
+        final TConsensusGroupId regionId = entry.getKey();
+        if (regionId.getType() == TConsensusGroupType.DataRegion
+            && dataRegionIds.contains(regionId.getId())) {
+          Assert.assertFalse(
+              "the DataRegion route must have replicas",
+              entry.getValue().getDataNodeLocations().isEmpty());
+          return entry.getValue().getDataNodeLocations().get(0).getDataNodeId();
+        }
+      }
+    }
+    throw new AssertionError("cannot find the loaded database's DataRegion route");
+  }
+
+  private static int dataNodeIndexForId(final int dataNodeId) throws SQLException {
+    try (final Connection connection = EnvFactory.getEnv().getConnection();
+        final Statement statement = connection.createStatement()) {
+      for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
+        if (dataNodeId(statement, EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex))
+            == dataNodeId) {
+          return dataNodeIndex;
+        }
+      }
+    }
+    throw new AssertionError("cannot find DataNode " + dataNodeId + " in the test environment");
+  }
+
   /**
    * Counts the points of one local replica, after hard-linking the replica's TsFiles into
    * `<snapshotRoot>/<region>/<node>` so that a concurrent flush cannot change them while they are
@@ -826,13 +869,20 @@ public class IoTDBLoadTsFileClusterIT {
     }
     awaitAllReplicasAllocated();
 
-    EnvFactory.getEnv().getDataNodeWrapper(1).stop();
-    EnvFactory.getEnv().getDataNodeWrapper(2).stop();
+    final int writePeerIndex = dataNodeIndexForId(firstDataRegionWritePeerNodeId());
+    final int survivingDataNodeIndex = (writePeerIndex + 1) % DATA_NODE_NUM;
+    for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
+      if (dataNodeIndex != survivingDataNodeIndex) {
+        EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex).stop();
+      }
+    }
 
     try (final Connection connection =
             DriverManager.getConnection(
                 Config.IOTDB_URL_PREFIX
-                    + EnvFactory.getEnv().getDataNodeWrapper(0).getIpAndPortString(),
+                    + EnvFactory.getEnv()
+                        .getDataNodeWrapper(survivingDataNodeIndex)
+                        .getIpAndPortString(),
                 SessionConfig.DEFAULT_USER,
                 SessionConfig.DEFAULT_PASSWORD);
         final Statement statement = connection.createStatement()) {

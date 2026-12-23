@@ -146,8 +146,10 @@ public class IoTDBPipeAutoConflictIT extends AbstractPipeTreeModelSharedClusterI
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe("p1").getCode());
     }
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
 
     insertData(senderEnv, 100, 200, true);
+    PipeTestUtils.awaitDataPipeCompletion(senderEnv, "p1");
 
     insertData(receiverEnv, 200, 300, true);
 
@@ -178,6 +180,8 @@ public class IoTDBPipeAutoConflictIT extends AbstractPipeTreeModelSharedClusterI
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe("p1").getCode());
     }
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1", SqlDialect.TREE);
+    PipeTestUtils.awaitDataPipeCompletion(receiverEnv, "p1");
     insertData(receiverEnv, 300, 400, true);
 
     final Set<String> expectedResSet = new HashSet<>();
