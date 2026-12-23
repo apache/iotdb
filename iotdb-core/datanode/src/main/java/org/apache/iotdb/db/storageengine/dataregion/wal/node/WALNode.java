@@ -82,6 +82,7 @@ import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -845,11 +846,21 @@ public class WALNode implements IWALNode {
             // Known boundary: a single request can exceed walBufferSize. Keep its fragments and
             // retries together, but defer the next index's payload until the next batch.
             if (!pendingNodes.isEmpty()
-                && (!firstFile || batchMemorySize + pendingMemorySize > config.getWalBufferSize())
-                && reader.peekNextSearchIndex() > pendingSearchIndex) {
-              resumePosition = reader.getReadPosition();
-              collectPendingRequest();
-              return;
+                && (!firstFile
+                    || batchMemorySize + pendingMemorySize > config.getWalBufferSize())) {
+              final OptionalLong nextLocalSearchIndex =
+                  reader.peekNextLocalSearchIndex(config.getDataNodeId());
+              if (nextLocalSearchIndex.isPresent()) {
+                if (nextLocalSearchIndex.getAsLong() > pendingSearchIndex) {
+                  resumePosition = reader.getReadPosition();
+                  collectPendingRequest();
+                  return;
+                }
+              } else if (reader.peekNextSearchIndex() > pendingSearchIndex) {
+                resumePosition = reader.getReadPosition();
+                collectPendingRequest();
+                return;
+              }
             }
             final ByteBuffer entry = reader.next();
             final WALEntryType type = WALEntryType.valueOf(entry.get(0));
@@ -1005,38 +1016,37 @@ public class WALNode implements IWALNode {
 
     @Override
     public void waitForNextReady() throws InterruptedException {
-      boolean walFileRolled = false;
-      long bufferLastSearchIndex = 0;
+      final long timeoutNanos = TimeUnit.SECONDS.toNanos(WAIT_FOR_NEXT_WAL_ENTRY_TIMEOUT_IN_SEC);
+      long deadline = System.nanoTime() + timeoutNanos;
       while (!hasNext()) {
-        if (!walFileRolled) {
-          boolean timeout =
-              !buffer.waitForRollFile(WAIT_FOR_NEXT_WAL_ENTRY_TIMEOUT_IN_SEC, TimeUnit.SECONDS);
-          if (timeout) {
-            bufferLastSearchIndex = buffer.getCurrentSearchIndex();
+        final long remaining = deadline - System.nanoTime();
+        if (!buffer.waitForRollAfter(resumeFileVersion, remaining)) {
+          // A later fragment can arrive in the active file after a previous forced roll.
+          // Avoid rolling empty files while waiting for it.
+          if (buffer.getCurrentWALOriginalFileSize() > 0) {
             logger.info(
                 StorageEngineMessages
                     .STORAGE_LOG_TIMEOUT_WHEN_WAITING_FOR_NEXT_WAL_ENTRY_READY_EXECUTE_ROLLWALFILE_FEE9700E,
-                bufferLastSearchIndex,
+                buffer.getCurrentSearchIndex(),
                 nextSearchIndex);
             rollWALFile();
-            walFileRolled = true;
           }
-        } else {
-          // only wait when the search index of the buffer remains the same as the previous check
-          long finalBufferLastSearchIndex = bufferLastSearchIndex;
-          buffer.waitForRollFile(buf -> buf.getCurrentSearchIndex() == finalBufferLastSearchIndex);
         }
+        deadline = System.nanoTime() + timeoutNanos;
       }
     }
 
     @Override
     public void waitForNextReady(long time, TimeUnit unit)
         throws InterruptedException, TimeoutException {
-      if (!hasNext()) {
-        boolean timeout = !buffer.waitForRollFile(time, unit);
-        if (timeout && !hasNext()) {
+      final long deadline = System.nanoTime() + unit.toNanos(Math.max(0, time));
+      while (!hasNext()) {
+        // A roll may seal only a prefix. Recheck the request against the original deadline.
+        final long remaining = deadline - System.nanoTime();
+        if (remaining <= 0) {
           throw new TimeoutException();
         }
+        buffer.waitForRollAfter(resumeFileVersion, remaining);
       }
     }
 

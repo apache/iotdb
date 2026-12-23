@@ -42,6 +42,7 @@ import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.write.schema.MeasurementSchema;
+import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -54,6 +55,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -73,6 +76,7 @@ public class WALNodeWaitForRollFileTest {
   private String prevConsensus;
   private WALNode walNode;
   private long originWALThreshold;
+  private final AtomicBoolean rollAfterVersionRead = new AtomicBoolean();
 
   @Before
   public void setUp() throws Exception {
@@ -83,7 +87,18 @@ public class WALNodeWaitForRollFileTest {
     config.setWalMode(WALMode.SYNC);
     config.setDataRegionConsensusProtocolClass(ConsensusFactory.IOT_CONSENSUS);
     config.setWalFileSizeThresholdInByte(2 * 1024 * 1024);
-    walNode = new WALNode(identifier, logDirectory);
+    walNode =
+        new WALNode(identifier, logDirectory) {
+          @Override
+          public long getCurrentWALFileVersion() {
+            final long version = super.getCurrentWALFileVersion();
+            // Reproduce a roll between the iterator's last version read and the condition wait.
+            if (rollAfterVersionRead.compareAndSet(true, false)) {
+              rollWALFile();
+            }
+            return version;
+          }
+        };
   }
 
   @After
@@ -94,6 +109,74 @@ public class WALNodeWaitForRollFileTest {
     config.setWalFileSizeThresholdInByte(originWALThreshold);
     EnvironmentUtils.cleanDir(logDirectory);
     StorageEngine.getInstance().reset();
+  }
+
+  /** A roll after the version check seals the last fragment without changing the search index. */
+  @Test
+  public void testRollBetweenCheckAndWait() throws Exception {
+    final InsertTabletNode tablet = getInsertTabletNode(devicePath, new long[] {1, 2});
+    tablet.setSearchIndex(1).setLastFragment(false);
+    waitForFlush(walNode.log(0, tablet, Collections.singletonList(new int[] {0, 1})));
+    walNode.rollWALFile();
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    assertFalse(iterator.hasNext());
+
+    tablet.setLastFragment(true);
+    waitForFlush(walNode.log(1, tablet, Collections.singletonList(new int[] {1, 2})));
+    final long version = walNode.getCurrentWALFileVersion();
+    rollAfterVersionRead.set(true);
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<Integer> result =
+          executor.submit(
+              () -> {
+                iterator.waitForNextReady();
+                return iterator.next().getRequests().size();
+              });
+      assertEquals(2, result.get(5, TimeUnit.SECONDS).intValue());
+      assertEquals(version + 1, walNode.getCurrentWALFileVersion());
+    } finally {
+      shutdownExecutor(executor);
+    }
+  }
+
+  /**
+   * A partial roll times out, while a later roll containing the final fragment becomes readable.
+   */
+  @Test
+  public void testTimedWaitRequiresCompleteRequest() throws Exception {
+    final InsertTabletNode tablet = getInsertTabletNode(devicePath, new long[] {1, 2});
+    tablet.setSearchIndex(1).setLastFragment(false);
+    waitForFlush(walNode.log(0, tablet, Collections.singletonList(new int[] {0, 1})));
+    final ConsensusReqReader.ReqIterator iterator = walNode.getReqIterator(1);
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    final AtomicReference<Thread> waiter = new AtomicReference<>();
+    try {
+      final Future<Boolean> partialWait =
+          executor.submit(
+              () -> {
+                waiter.set(Thread.currentThread());
+                try {
+                  iterator.waitForNextReady(1, TimeUnit.SECONDS);
+                  return true;
+                } catch (TimeoutException expected) {
+                  return false;
+                }
+              });
+      Awaitility.await()
+          .until(
+              () -> waiter.get() != null && waiter.get().getState() == Thread.State.TIMED_WAITING);
+      walNode.rollWALFile();
+      assertFalse(
+          "A partial request must not satisfy the wait", partialWait.get(5, TimeUnit.SECONDS));
+      tablet.setLastFragment(true);
+      waitForFlush(walNode.log(1, tablet, Collections.singletonList(new int[] {1, 2})));
+      walNode.rollWALFile();
+      iterator.waitForNextReady(5, TimeUnit.SECONDS);
+      assertEquals(2, iterator.next().getRequests().size());
+    } finally {
+      shutdownExecutor(executor);
+    }
   }
 
   /**

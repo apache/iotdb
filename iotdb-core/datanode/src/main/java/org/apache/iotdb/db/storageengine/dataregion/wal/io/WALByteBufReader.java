@@ -35,6 +35,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Iterator;
 import java.util.List;
+import java.util.OptionalLong;
 
 /**
  * This reader returns {@link WALEntry} as {@link ByteBuffer}, the usage of WALByteBufReader is like
@@ -112,6 +113,37 @@ public class WALByteBufReader implements Closeable {
     return WALEntryType.valueOf(entryHeader.get(0)).needSearch()
         ? SearchNode.extractSearchIndex(entryHeader.getLong(SEARCH_INDEX_OFFSET))
         : SearchNode.NO_CONSENSUS_INDEX;
+  }
+
+  /**
+   * Classifies the next entry using V3 footer metadata. Empty means older, foreign, or incomplete
+   * metadata cannot safely classify the entry, so the caller must inspect its header. A present
+   * negative value means this entry is known to be non-searchable or no entry remains.
+   */
+  public OptionalLong peekNextLocalSearchIndex(int localNodeId) {
+    if (localNodeId < 0) {
+      return OptionalLong.empty();
+    }
+    final int nextEntryIndex = currentEntryIndex + 1;
+    if (nextEntryIndex >= metaData.getBuffersSize().size()) {
+      return OptionalLong.of(ConsensusReqReader.DEFAULT_SEARCH_INDEX);
+    }
+    final List<Short> nodeIds = metaData.getNodeIds();
+    final List<Long> localSeqs = metaData.getLocalSeqs();
+    if (nextEntryIndex >= nodeIds.size() || nextEntryIndex >= localSeqs.size()) {
+      return OptionalLong.empty();
+    }
+    final int nodeId = nodeIds.get(nextEntryIndex);
+    final long localSeq = localSeqs.get(nextEntryIndex);
+    if (nodeId == localNodeId && localSeq >= 0) {
+      return OptionalLong.of(localSeq);
+    }
+    if (nodeId < 0 && localSeq < 0) {
+      return OptionalLong.of(ConsensusReqReader.DEFAULT_SEARCH_INDEX);
+    }
+    // Foreign requests may share this consensus index. Unknown or incomplete metadata cannot
+    // classify the entry, so the caller must inspect its header.
+    return OptionalLong.empty();
   }
 
   /**

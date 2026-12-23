@@ -161,6 +161,41 @@ public class WALCompressionTest {
     }
   }
 
+  /** A known local V3 index ends a batch without loading the next compressed segment. */
+  @Test
+  public void testPeekNextLocalIndexUsesFooterMetadata() throws Exception {
+    final int localNodeId = 7;
+    final WALMetaData first = new WALMetaData();
+    first.add(4, 1, 1, 100, localNodeId, 1);
+    final WALMetaData remote = new WALMetaData();
+    remote.add(4, -1, -1, 200, 8, 1);
+    final WALMetaData nonSearchable = new WALMetaData();
+    nonSearchable.add(4, -1, -1, 0, -1, -1);
+    final WALMetaData last = new WALMetaData();
+    last.add(4, 2, 2, 300, localNodeId, 2);
+    try (WALWriter writer = new WALWriter(walFile, WALFileVersion.V3)) {
+      writer.setCompressedByteBuffer(ByteBuffer.allocate(128));
+      writer.write(ByteBuffer.allocate(4).putInt(11), first);
+      writer.write(ByteBuffer.allocate(4).putInt(22), remote);
+      writer.write(ByteBuffer.allocate(4).putInt(33), nonSearchable);
+      writer.write(ByteBuffer.allocate(4).putInt(44), last);
+    }
+
+    try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
+      Assert.assertEquals(1, reader.peekNextLocalSearchIndex(localNodeId).getAsLong());
+      Assert.assertEquals(11, reader.next().getInt());
+      Assert.assertTrue(reader.peekNextLocalSearchIndex(localNodeId).isEmpty());
+      Assert.assertEquals(22, reader.next().getInt());
+      Assert.assertEquals(-1, reader.peekNextLocalSearchIndex(localNodeId).getAsLong());
+      Assert.assertEquals(33, reader.next().getInt());
+      Assert.assertEquals(2, reader.peekNextLocalSearchIndex(localNodeId).getAsLong());
+      Assert.assertTrue(reader.peekNextLocalSearchIndex(9).isEmpty());
+      Assert.assertEquals(44, reader.next().getInt());
+      Assert.assertFalse(reader.hasNext());
+    }
+    Files.delete(walFile.toPath());
+  }
+
   @Test
   public void testReleaseReadBuffersPreservesPositionAcrossSegmentsAndSeeks() throws Exception {
     byte[] expected = new byte[24];
