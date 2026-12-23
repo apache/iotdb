@@ -78,6 +78,12 @@ import java.util.function.Predicate;
 /**
  * Streams the tablets of a table-model TsFile. It drives the table/device/chunk traversal and
  * delegates page decoding to {@link ChunkDirectTabletReader}.
+ *
+ * <p>Compared with the tree Scan parser, the traversal is driven by table/device metadata and emits
+ * tag columns; the row retention is {@code KEEP_ALL_NULL_ROWS} because table rows may be sparse.
+ * The tree parser filters by a {@code PatternTree} and emits single-column tablets for non-aligned
+ * series. The physical chunk-group scan, page decoding, deletion/modification handling and memory
+ * accounting are the shared pieces under {@code parser.util}.
  */
 public class TsFileInsertionEventTableParserTabletIterator
     implements Iterator<Tablet>, AutoCloseable {

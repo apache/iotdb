@@ -50,7 +50,7 @@ public class PageIoTest {
   }
 
   @Test
-  public void testScanSinglePageWithoutChunkStatistics() {
+  public void testScanSinglePageWithoutChunkStatistics() throws Exception {
     final Chunk chunk = mock(Chunk.class);
     final ChunkHeader header = mock(ChunkHeader.class);
     when(chunk.getHeader()).thenReturn(header);
@@ -68,7 +68,7 @@ public class PageIoTest {
     final ByteBuffer data = ByteBuffer.wrap(new byte[] {1});
     data.position(1);
     when(chunk.getData()).thenReturn(data);
-    Assert.assertTrue(PageIo.hasPageInRange(chunk, 1, 2));
+    Assert.assertThrows(RuntimeException.class, () -> PageIo.hasPageInRange(chunk, 1, 2));
     Assert.assertEquals(1, data.position());
   }
 }

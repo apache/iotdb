@@ -937,14 +937,14 @@ public class DirectAlignedQueryTabletIteratorTest {
           final DirectQueryChunk chunk =
               new DirectQueryChunk(reader, (ChunkMetadata) meta.getChunkMetadataList().get(0));
           Assert.assertSame(
-              DirectQueryChunk.Window.FULL,
+              DirectQueryChunk.InvolvedPages.FULL,
               chunk.window(reader, Long.MIN_VALUE, Long.MAX_VALUE, null));
           final var window = chunk.window(reader, 1200, 1200, null);
           if (width == 256) {
             Assert.assertTrue(
-                window.length() > 0 && window.length() < chunk.header().getDataSize());
+                window.byteLength() > 0 && window.byteLength() < chunk.header().getDataSize());
           } else {
-            Assert.assertSame(DirectQueryChunk.Window.FULL, window);
+            Assert.assertSame(DirectQueryChunk.InvolvedPages.FULL, window);
           }
         }
       }
@@ -992,11 +992,11 @@ public class DirectAlignedQueryTabletIteratorTest {
           reader.readTimeseriesMetadataForMeasurements(DEVICE, List.of("s0"), true).get("s0");
       final DirectQueryChunk chunk =
           new DirectQueryChunk(reader, (ChunkMetadata) metadata.getChunkMetadataList().get(0));
-      final DirectQueryChunk.Window window = chunk.window(reader, 40_000, 50_000, null);
-      Assert.assertNotSame(DirectQueryChunk.Window.FULL, window);
-      Assert.assertEquals(1, window.first());
-      Assert.assertEquals(1, window.last());
-      Assert.assertTrue(window.length() < chunk.header().getDataSize());
+      final DirectQueryChunk.InvolvedPages window = chunk.window(reader, 40_000, 50_000, null);
+      Assert.assertNotSame(DirectQueryChunk.InvolvedPages.FULL, window);
+      Assert.assertEquals(1, window.firstPage());
+      Assert.assertEquals(1, window.lastPage());
+      Assert.assertTrue(window.byteLength() < chunk.header().getDataSize());
     }
 
     try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getPath());

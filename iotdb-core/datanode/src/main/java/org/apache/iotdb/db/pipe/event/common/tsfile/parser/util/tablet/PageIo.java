@@ -27,6 +27,7 @@ import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.header.PageHeader;
 import org.apache.tsfile.file.metadata.statistics.Statistics;
+import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 import org.apache.tsfile.read.reader.chunk.ChunkReader;
 
@@ -42,33 +43,37 @@ public final class PageIo {
     return (chunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
   }
 
-  /** Only prune a chunk when its statistics rule out every page, without consuming its data. */
-  public static boolean hasPageInRange(
-      final Chunk chunk, final long startTime, final long endTime) {
+  /**
+   * Returns true if any page of the chunk may overlap the time range. A malformed page is not
+   * hidden here: the exception is propagated so the caller fails instead of emitting partial data.
+   */
+  public static boolean hasPageInRange(final Chunk chunk, final long startTime, final long endTime)
+      throws IOException {
     if (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE) {
       return true;
     }
-    try {
-      final ChunkHeader header = chunk.getHeader();
-      if (isSinglePageChunk(header)) {
-        // Single-page chunks omit statistics from their page header.
-        final Statistics<?> stats = chunk.getChunkStatistic();
-        return mayOverlap(stats, startTime, endTime);
-      }
-      final ByteBuffer buffer = chunk.getData().duplicate();
-      buffer.rewind();
-      while (buffer.hasRemaining()) {
-        final PageHeader page = readPageHeader(buffer, header, null);
-        if (page.getUncompressedSize() < 0 || isPageInRange(page, startTime, endTime)) {
-          return true;
-        }
-        skipBody(page, buffer);
-      }
-      return false;
-    } catch (final IOException | RuntimeException e) {
-      // Leave malformed pages for the normal reader to diagnose.
-      return true;
+    final ChunkHeader header = chunk.getHeader();
+    if (isSinglePageChunk(header)) {
+      // Single-page chunks omit statistics from their page header.
+      final Statistics<?> stats = chunk.getChunkStatistic();
+      return mayOverlap(stats, startTime, endTime);
     }
+    final ByteBuffer buffer = chunk.getData().duplicate();
+    buffer.rewind();
+    while (buffer.hasRemaining()) {
+      final PageHeader page = readPageHeader(buffer, header, null);
+      if (page.getUncompressedSize() < 0 || isPageInRange(page, startTime, endTime)) {
+        return true;
+      }
+      skipBody(page, buffer);
+    }
+    return false;
+  }
+
+  /** Whether the file uses page-level or keyed encryption and needs the original page ordinal. */
+  public static boolean isEncrypted(final TsFileSequenceReader reader) throws IOException {
+    final EncryptParameter encryptParam = reader.getEncryptParam();
+    return encryptParam != null && (encryptParam.isTdePageAead() || encryptParam.getKey() != null);
   }
 
   static PageHeader readPageHeader(
@@ -78,7 +83,11 @@ public final class PageIo {
         : PageHeader.deserializeFrom(buffer, chunkHeader.getDataType());
   }
 
-  /** The number of rows the page declares, or 0 when its header carries no statistics. */
+  /**
+   * The number of rows the page declares, or 0 when its header carries no statistics. This is a
+   * hint, not a guarantee: single-page chunks keep their statistics in the chunk header, and old
+   * files may omit page statistics entirely.
+   */
   static int expectedRows(final PageHeader pageHeader) {
     final Statistics<?> statistics = pageHeader.getStatistics();
     if (statistics == null || statistics.getCount() <= 0) {

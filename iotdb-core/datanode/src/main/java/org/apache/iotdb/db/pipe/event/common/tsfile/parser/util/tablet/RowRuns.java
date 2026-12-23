@@ -24,12 +24,18 @@ import java.util.Arrays;
 /** Sorted, disjoint half-open row intervals {@code [start, end)} within one page. */
 final class RowRuns {
 
-  private int[] start = new int[4];
-  private int[] end = new int[4];
+  /**
+   * Most pages have a few delete or modification runs, so a small fixed initial capacity covers the
+   * common case without growing; larger pages still grow geometrically.
+   */
+  private static final int INITIAL_CAPACITY = 4;
+
+  private int[] start = new int[INITIAL_CAPACITY];
+  private int[] end = new int[INITIAL_CAPACITY];
   private int count;
 
-  private int[] scratchStart = new int[4];
-  private int[] scratchEnd = new int[4];
+  private int[] scratchStart = new int[INITIAL_CAPACITY];
+  private int[] scratchEnd = new int[INITIAL_CAPACITY];
 
   void clear() {
     count = 0;

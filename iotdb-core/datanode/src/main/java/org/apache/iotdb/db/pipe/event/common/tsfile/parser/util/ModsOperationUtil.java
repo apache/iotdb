@@ -218,6 +218,50 @@ public class ModsOperationUtil {
   }
 
   /**
+   * Whether the modification ranges cover every point of {@code [rangeStart, rangeEnd]} inside the
+   * query window. The modification list is sorted and merged, so a binary search finds the first
+   * overlapping range and the walk only needs to follow consecutive ranges.
+   */
+  public static boolean isRangeFullyDeleted(
+      final ModsInfo info,
+      final long rangeStart,
+      final long rangeEnd,
+      final long startTime,
+      final long endTime) {
+    if (info == null || info.getMods().isEmpty()) {
+      return false;
+    }
+    final long from = Math.max(rangeStart, startTime);
+    final long to = Math.min(rangeEnd, endTime);
+    if (from > to) {
+      return false;
+    }
+    final List<ModEntry> mods = info.getMods();
+    int low = 0;
+    int high = mods.size();
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (mods.get(middle).getTimeRange().getMax() < from) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    long next = from;
+    for (int i = low; i < mods.size(); ++i) {
+      final var range = mods.get(i).getTimeRange();
+      if (range.getMin() > next) {
+        return false;
+      }
+      if (range.getMax() >= to) {
+        return true;
+      }
+      next = range.getMax() + 1;
+    }
+    return false;
+  }
+
+  /**
    * Whether any modification overlaps the given series. Runs on the in-memory pattern map and does
    * not read chunk metadata from the TsFile.
    */

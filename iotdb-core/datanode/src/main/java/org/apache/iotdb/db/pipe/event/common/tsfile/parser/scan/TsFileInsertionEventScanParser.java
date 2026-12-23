@@ -219,6 +219,13 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   private long pendingAlignedPageBytes;
   private CachedAlignedValueChunk cachedAlignedValueChunk;
 
+  /**
+   * Width of the last aligned tablet emitted for the current device. Memory-pressure emission waits
+   * for at least this many columns so a group split over several compaction batches is not cut into
+   * a narrower tablet than the previous batch.
+   */
+  private int currentDeviceAlignedTabletColumns;
+
   private int currentSubsetTablets;
   private byte lastMarker = Byte.MIN_VALUE;
   private boolean shouldRetryChunkHeaderAfterMemoryPressure;
@@ -956,10 +963,10 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
               // The value chunk has already been read from the file. Keep it as the next logical
               // input so a retry neither skips it nor reads it twice.
               cachedAlignedValueChunk = valueChunk;
-              // Emit an older group to free memory only when it already contains at least two
-              // value columns, or when the reader budget itself cannot hold another column of
-              // its group. A single-column group is kept pending instead of being flushed only
-              // because of current memory pressure; the caller retries later.
+              // Emit an older group to free memory only when it has reached the column threshold
+              // estimated from previous aligned batches, or when the reader budget itself cannot
+              // hold another column of its group. A narrower group is kept pending instead of
+              // being flushed only because of current memory pressure; the caller retries later.
               if (useNextPendingAlignedChunkOnMemoryPressure()) {
                 return;
               }
@@ -984,6 +991,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
             if (!Objects.equals(currentDevice, deviceID)) {
               currentDeviceTimeMods = null;
               currentDeviceTimeModsLoaded = false;
+              currentDeviceAlignedTabletColumns = 0;
             }
             currentDevice = treePattern.mayOverlapWithDevice(deviceID) ? deviceID : null;
             currentDeviceString =
@@ -1130,11 +1138,14 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     final PendingAlignedChunkGroup pendingAlignedChunkGroup = pendingAlignedChunkGroups.get(0);
     final long chunkLimit = getChunkMemoryLimitInBytes();
     final long pageLimit = getPageDataMemoryLimitInBytes();
-    if (pendingAlignedChunkGroup.valueChunkList.size() <= 1
+    final int columnThreshold = Math.max(2, currentDeviceAlignedTabletColumns);
+    if (pendingAlignedChunkGroup.valueChunkList.size() < columnThreshold
         && (chunkLimit <= 0 || pendingAlignedChunkGroup.chunkSize <= chunkLimit)
         && (pageLimit <= 0 || pendingAlignedChunkGroup.pageBytes <= pageLimit)) {
-      // One column alone does not exhaust the configured budget; wait for the retry instead of
-      // emitting a one-column tablet and fragmenting the downstream input.
+      // The group fits the configured reader budget; wait for the retry instead of emitting a
+      // narrow tablet that fragments the downstream input. The threshold follows the previous
+      // aligned batch of this device, so a group spread over compaction batches is collected
+      // before it is flushed.
       return false;
     }
     return useNextPendingAlignedChunk(Byte.MIN_VALUE);
@@ -1213,6 +1224,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         currentSubsetTablets = 0;
         parseMaxSubsetColumns =
             Math.max(parseMaxSubsetColumns, pendingAlignedChunkGroup.measurements.size());
+        currentDeviceAlignedTabletColumns = pendingAlignedChunkGroup.measurements.size();
         parseMaxSubsetChunkMemory =
             Math.max(parseMaxSubsetChunkMemory, pendingAlignedChunkGroup.chunkSize);
         parseMaxSubsetPageMemory =
@@ -1524,6 +1536,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     pendingAlignedPageBytes = 0;
     cachedAlignedValueChunk = null;
     activeReaderChunkBytes = 0;
+    currentDeviceAlignedTabletColumns = 0;
     timeChunkList.clear();
     prunedTimeChunkIndexes.clear();
     cachedTimeChunkBytes = 0;

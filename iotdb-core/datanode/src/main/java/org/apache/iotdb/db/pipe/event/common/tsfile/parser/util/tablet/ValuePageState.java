@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet;
 
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ByteBufferUtils;
 
 import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -29,12 +30,10 @@ import java.nio.ByteBuffer;
 /** Decoded value page state shared by the aligned and non-aligned direct tablet readers. */
 final class ValuePageState {
 
-  private static final byte[] EMPTY_BYTES = new byte[0];
-
   /** The null bitmap of an aligned value page is written MSB-first, 1 meaning present. */
   private static final int PRESENT_BIT_MASK = 0x80;
 
-  byte[] nullBitmap = EMPTY_BYTES;
+  byte[] nullBitmap = ByteBufferUtils.EMPTY_BYTES;
 
   ByteBuffer buffer;
   Decoder decoder;
@@ -57,7 +56,7 @@ final class ValuePageState {
 
   void release() {
     setEmpty();
-    nullBitmap = EMPTY_BYTES;
+    nullBitmap = ByteBufferUtils.EMPTY_BYTES;
   }
 
   /** Initializes a non-aligned value page: raw values only, with no count or null bitmap. */

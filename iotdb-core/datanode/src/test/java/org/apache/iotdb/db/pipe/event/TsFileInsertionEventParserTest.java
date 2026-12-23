@@ -941,7 +941,7 @@ public class TsFileInsertionEventParserTest {
   }
 
   @Test
-  public void testScanParserDoesNotFlushSingleAlignedColumnOnMemoryPressure() throws Exception {
+  public void testScanParserDoesNotFlushNarrowAlignedTabletOnMemoryPressure() throws Exception {
     alignedTsFile = new File("scan-aligned-memory-pressure.tsfile");
     final List<IMeasurementSchema> schemaList =
         Arrays.asList(
@@ -1003,13 +1003,13 @@ public class TsFileInsertionEventParserTest {
       Assert.assertTrue(iterator.hasNext());
       final Pair<Tablet, Boolean> first = iterator.next();
       rowCount += first.getLeft().getRowSize();
-      Assert.assertTrue(first.getLeft().getSchemas().size() > 1);
+      Assert.assertEquals(schemaList.size(), first.getLeft().getSchemas().size());
 
       boolean sawMemoryPressure = false;
       try {
         while (iterator.hasNext()) {
           final Pair<Tablet, Boolean> next = iterator.next();
-          Assert.assertTrue(next.getLeft().getSchemas().size() > 1);
+          Assert.assertEquals(schemaList.size(), next.getLeft().getSchemas().size());
           rowCount += next.getLeft().getRowSize();
         }
       } catch (final PipeException e) {
@@ -1018,7 +1018,7 @@ public class TsFileInsertionEventParserTest {
       }
       while (iterator.hasNext()) {
         final Pair<Tablet, Boolean> next = iterator.next();
-        Assert.assertTrue(next.getLeft().getSchemas().size() > 1);
+        Assert.assertEquals(schemaList.size(), next.getLeft().getSchemas().size());
         rowCount += next.getLeft().getRowSize();
       }
       Assert.assertTrue(sawMemoryPressure);

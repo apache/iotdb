@@ -30,6 +30,7 @@ import org.apache.tsfile.read.common.TimeRange;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.Assert.assertEquals;
@@ -61,6 +62,25 @@ public class ModsOperationUtilTest {
 
     assertTrue(ModsOperationUtil.hasOverlappingMods(device, "s1", mods, false));
     assertFalse(ModsOperationUtil.hasOverlappingMods(device, "s2", mods, false));
+  }
+
+  @Test
+  public void testIsRangeFullyDeletedFollowsConsecutiveMods() throws Exception {
+    final IDeviceID device = IDeviceID.Factory.DEFAULT_FACTORY.create("root.sg.d");
+    final MeasurementPath path = new MeasurementPath("root.sg.d.s1");
+    final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> mods =
+        PatternTreeMapFactory.getModsPatternTreeMap();
+    mods.append(path, new TreeDeletionEntry(path, 10, 20));
+    mods.append(path, new TreeDeletionEntry(path, 21, 30));
+    final ModsOperationUtil.ModsInfo info =
+        ModsOperationUtil.initializeMeasurementMods(
+                device, Collections.singletonList("s1"), mods, false)
+            .get(0);
+
+    assertTrue(ModsOperationUtil.isRangeFullyDeleted(info, 10, 30, 0, 100));
+    assertFalse(ModsOperationUtil.isRangeFullyDeleted(info, 10, 31, 0, 100));
+    assertFalse(ModsOperationUtil.isRangeFullyDeleted(info, 0, 100, 0, 100));
+    assertTrue(ModsOperationUtil.isRangeFullyDeleted(info, 0, 100, 10, 30));
   }
 
   @Test

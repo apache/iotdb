@@ -87,7 +87,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       new PriorityQueue<>(
           Comparator.comparingLong(cursor -> cursor.metadata.getOffsetOfChunkHeader()));
   private DirectQueryChunk pendingChunk;
-  private DirectQueryChunk.Window pendingWindow;
+  private DirectQueryChunk.InvolvedPages pendingWindow;
   private boolean pendingWindowResolved;
   private Chunk pendingBody;
   private long pendingBodyMemory;
@@ -277,8 +277,12 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
                       deviceId, Collections.singletonList(measurement), modificationMap, false)
                   .get(0)
               : null;
-      if (covered(
-          series.getStatistics().getStartTime(), series.getStatistics().getEndTime(), modsInfo)) {
+      if (ModsOperationUtil.isRangeFullyDeleted(
+          modsInfo,
+          series.getStatistics().getStartTime(),
+          series.getStatistics().getEndTime(),
+          startTime,
+          endTime)) {
         continue;
       }
       final List<ChunkMetadata> surviving = new ArrayList<>();
@@ -287,7 +291,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
             || candidate.getStatistics().getCount() == 0
             || candidate.getEndTime() < startTime
             || candidate.getStartTime() > endTime
-            || covered(candidate.getStartTime(), candidate.getEndTime(), modsInfo)) {
+            || ModsOperationUtil.isRangeFullyDeleted(
+                modsInfo, candidate.getStartTime(), candidate.getEndTime(), startTime, endTime)) {
           continue;
         }
         final ChunkMetadata chunk = (ChunkMetadata) candidate;
@@ -347,7 +352,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     }
   }
 
-  private void openChunk(final SeriesCursor entry, final DirectQueryChunk.Window window)
+  private void openChunk(final SeriesCursor entry, final DirectQueryChunk.InvolvedPages window)
       throws IOException {
     currentSchemaList = singleColumnSchemas.get(entry.field);
     currentDataTypeList = singleColumnDataTypes.get(entry.field);
@@ -412,37 +417,6 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     metadataBlock.forceResize(0L);
   }
 
-  private boolean covered(final long start, final long end, final ModsOperationUtil.ModsInfo info) {
-    if (info == null || info.getMods().isEmpty()) {
-      return false;
-    }
-    long next = Math.max(start, startTime);
-    final long last = Math.min(end, endTime);
-    final List<ModEntry> mods = info.getMods();
-    int low = 0;
-    int high = mods.size();
-    // Measurement mods are sorted and merged, so their end times are monotone.
-    while (low < high) {
-      final int mid = (low + high) >>> 1;
-      if (mods.get(mid).getTimeRange().getMax() < next) {
-        low = mid + 1;
-      } else {
-        high = mid;
-      }
-    }
-    for (int i = low; i < mods.size(); ++i) {
-      final var range = mods.get(i).getTimeRange();
-      if (range.getMin() > next) {
-        return false;
-      }
-      if (range.getMax() >= last) {
-        return true;
-      }
-      next = range.getMax() + 1;
-    }
-    return false;
-  }
-
   private final class SeriesCursor {
     private final int field;
     private final Iterator<ChunkMetadata> chunks;
@@ -465,7 +439,8 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
         if (candidate.getStatistics().getCount() > 0
             && candidate.getEndTime() >= startTime
             && candidate.getStartTime() <= endTime
-            && !covered(candidate.getStartTime(), candidate.getEndTime(), modsInfo)) {
+            && !ModsOperationUtil.isRangeFullyDeleted(
+                modsInfo, candidate.getStartTime(), candidate.getEndTime(), startTime, endTime)) {
           metadata = candidate;
           return true;
         }

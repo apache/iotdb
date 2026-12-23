@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.query.DirectQueryChunk.Window;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.query.DirectQueryChunk.InvolvedPages;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.enums.TSDataType;
@@ -57,9 +57,9 @@ public class DirectQueryChunkTest {
     when(reader.readChunk((long) PAGE_BYTES, 128)).thenReturn(page(100));
 
     final DirectQueryChunk[] chunks = {time, value};
-    final Window[] windows = DirectQueryChunk.windows(reader, chunks, 25, 75);
+    final InvolvedPages[] windows = DirectQueryChunk.windows(reader, chunks, 25, 75);
     for (int i = 0; i < chunks.length; ++i) {
-      Assert.assertSame(Window.EMPTY, windows[i]);
+      Assert.assertSame(InvolvedPages.EMPTY, windows[i]);
       Assert.assertEquals(0, chunks[i].bodySize(windows[i]));
       try (final Chunk body = chunks[i].readBody(reader, windows[i])) {
         Assert.assertEquals(0, body.getData().remaining());
@@ -73,14 +73,14 @@ public class DirectQueryChunkTest {
   @Test
   public void testEmptyAndMetadataMissRequireNoProbes() throws IOException {
     final DirectQueryChunk empty = chunk(0);
-    Assert.assertSame(Window.EMPTY, empty.window(reader, 0, 109, null));
+    Assert.assertSame(InvolvedPages.EMPTY, empty.window(reader, 0, 109, null));
     try (final Chunk body = empty.readBody(reader, null)) {
       Assert.assertEquals(0, body.getData().remaining());
     }
     final DirectQueryChunk small = chunk(100);
-    Assert.assertSame(Window.EMPTY, small.window(reader, 110, 120, null));
-    Assert.assertSame(Window.FULL, small.window(reader, 109, 120, null));
-    Assert.assertEquals(100, small.bodySize(Window.FULL));
+    Assert.assertSame(InvolvedPages.EMPTY, small.window(reader, 110, 120, null));
+    Assert.assertSame(InvolvedPages.FULL, small.window(reader, 109, 120, null));
+    Assert.assertEquals(100, small.bodySize(InvolvedPages.FULL));
     verify(reader, never()).readChunk(anyLong(), anyInt());
   }
 
@@ -89,8 +89,8 @@ public class DirectQueryChunkTest {
     final DirectQueryChunk empty = chunk(2 * PAGE_BYTES);
     when(reader.readChunk(0L, 128)).thenReturn(page(0));
     when(reader.readChunk((long) PAGE_BYTES, 128)).thenReturn(page(100));
-    final Window window = empty.window(reader, 25, 75, null);
-    Assert.assertSame(Window.EMPTY, window);
+    final InvolvedPages window = empty.window(reader, 25, 75, null);
+    Assert.assertSame(InvolvedPages.EMPTY, window);
     Assert.assertEquals(0, empty.bodySize(window));
     try (final Chunk body = empty.readBody(reader, window)) {
       Assert.assertEquals(0, body.getData().remaining());
@@ -155,7 +155,7 @@ public class DirectQueryChunkTest {
     when(reader.getEncryptParam()).thenReturn(encryption);
     when(encryption.isTdePageAead()).thenReturn(true);
     final DirectQueryChunk time = chunk(2 * PAGE_BYTES);
-    Assert.assertSame(Window.FULL, time.window(reader, 100, 100, null));
+    Assert.assertSame(InvolvedPages.FULL, time.window(reader, 100, 100, null));
     verify(reader, never()).readChunk(anyLong(), anyInt());
   }
 

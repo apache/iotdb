@@ -34,7 +34,9 @@ import java.util.Arrays;
 abstract class AbstractDirectTabletReader implements TabletPageReader {
 
   private static final long[] EMPTY_LONGS = new long[0];
-  private static final int MAX_INITIAL_TIME_ARRAY_CAPACITY = 65_536;
+
+  /** Drop the retained timing array after a large page so an idle reader does not pin it. */
+  private static final int MAX_RETAINED_TIME_ARRAY_CAPACITY = 65_536;
 
   protected final long startTime;
   protected final long endTime;
@@ -109,6 +111,12 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     hasPendingCounts = false;
   }
 
+  /**
+   * Decodes the time page into {@link #times}. {@code expectedCount} is the row count advertised by
+   * the page statistics; it is used as the exact initial capacity when present, otherwise the array
+   * starts empty and grows as the decoder produces timestamps (single-page chunks keep their
+   * statistics on the chunk header, and older files may omit them).
+   */
   protected final void decodeTimes(
       final ByteBuffer timePageData, final Decoder timeDecoder, final int expectedCount)
       throws IOException {
@@ -126,8 +134,7 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
       ColumnKind.readLongs(timePageData, times, 0, pageRowCount);
       return;
     }
-    final int initialCapacity =
-        Math.min(Math.max(0, expectedCount), MAX_INITIAL_TIME_ARRAY_CAPACITY);
+    final int initialCapacity = Math.max(0, expectedCount);
     long[] localTimes = initialCapacity > times.length ? new long[initialCapacity] : times;
     int count = 0;
     while (timeDecoder.hasNext(timePageData)) {
@@ -246,7 +253,7 @@ abstract class AbstractDirectTabletReader implements TabletPageReader {
     currentPageRamBytes = 0;
     droppedRows.clear();
     nextDropRun = 0;
-    if (times.length > MAX_INITIAL_TIME_ARRAY_CAPACITY) {
+    if (times.length > MAX_RETAINED_TIME_ARRAY_CAPACITY) {
       times = EMPTY_LONGS;
     }
     clearPageValues();

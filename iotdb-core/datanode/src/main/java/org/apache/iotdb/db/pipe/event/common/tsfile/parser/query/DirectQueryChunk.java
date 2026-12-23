@@ -19,7 +19,9 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.query;
 
-import org.apache.tsfile.encrypt.EncryptParameter;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ByteBufferUtils;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.PageIo;
+
 import org.apache.tsfile.file.MetaMarker;
 import org.apache.tsfile.file.header.ChunkHeader;
 import org.apache.tsfile.file.header.PageHeader;
@@ -28,7 +30,6 @@ import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.BufferUnderflowException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -49,7 +50,6 @@ final class DirectQueryChunk {
   private final boolean allowGroupHeaderTrailingBytes;
   private boolean sequentialBody;
 
-  private static final byte[] EMPTY_BYTES = new byte[0];
   private static final int MAX_CHUNK_GROUP_HEADER_BYTES = 64 * 1024;
   private static final long MAX_SEQUENTIAL_CHUNK_BYTES = 16L * 1024 * 1024;
   private static final int MAX_HEADER_PROBES = 64;
@@ -57,6 +57,13 @@ final class DirectQueryChunk {
   private static final int MAX_PROBE_BYTES = 4096;
   private static final int MIN_CHUNK_BYTES = 512 * 1024;
   private static final int MIN_PAGE_BYTES = 128 * 1024;
+
+  /**
+   * Page probing reads page headers only, so it pays off only when the query window covers a small
+   * part of the chunk's time span. Above this fraction the extra header reads plus the fallback
+   * risk cost more than reading the chunk sequentially; the probe work is also capped by {@link
+   * #MAX_HEADER_PROBES} and {@link #MAX_PROBE_BYTES}.
+   */
   private static final double MAX_PROBE_SELECTIVITY = 0.65;
 
   DirectQueryChunk(final TsFileSequenceReader reader, final ChunkMetadata metadata)
@@ -104,11 +111,6 @@ final class DirectQueryChunk {
     return chunk;
   }
 
-  static boolean isEncrypted(final TsFileSequenceReader reader) throws IOException {
-    final EncryptParameter encryptParam = reader.getEncryptParam();
-    return encryptParam != null && (encryptParam.isTdePageAead() || encryptParam.getKey() != null);
-  }
-
   ChunkMetadata metadata() {
     return metadata;
   }
@@ -130,19 +132,32 @@ final class DirectQueryChunk {
     return header == null && endOffset > offset && endOffset - offset <= Integer.MAX_VALUE;
   }
 
-  // Sorted page times make the overlap a contiguous range. Value chunks use the time
-  // chunk's page ordinals (including empty pages), never their own sparse statistics.
-  record Window(int first, int last, int count, int from, int length) {
-    static final Window EMPTY = new Window(-1, -1, 0, 0, 0);
-    static final Window FULL = new Window(-1, -1, 0, 0, -1);
+  /**
+   * The contiguous range of pages whose times may overlap the query window, expressed as a slice of
+   * the chunk body. {@link #EMPTY} means no page overlaps and {@link #FULL} means the whole body
+   * must be read.
+   *
+   * <p>Value chunks use the time chunk's page ordinals (including empty pages), never their own
+   * sparse page statistics, because only the time pages know which rows are in the window.
+   *
+   * @param firstPage ordinal of the first overlapping page
+   * @param lastPage ordinal of the last overlapping page
+   * @param scannedPages number of pages scanned while looking for the range, also the probe budget
+   * @param byteOffset offset of the first overlapping page in the chunk body
+   * @param byteLength total length of the overlapping pages, or -1 for {@link #FULL}
+   */
+  record InvolvedPages(
+      int firstPage, int lastPage, int scannedPages, int byteOffset, int byteLength) {
+    static final InvolvedPages EMPTY = new InvolvedPages(-1, -1, 0, 0, 0);
+    static final InvolvedPages FULL = new InvolvedPages(-1, -1, 0, 0, -1);
 
     boolean isEmpty() {
-      return length == 0;
+      return byteLength == 0;
     }
   }
 
-  int bodySize(final Window window) {
-    if (window == null || window == Window.FULL) {
+  int bodySize(final InvolvedPages pages) {
+    if (pages == null || pages == InvolvedPages.FULL) {
       if (header != null) {
         return header.getDataSize();
       }
@@ -151,38 +166,44 @@ final class DirectQueryChunk {
       final long range = endOffset - metadata.getOffsetOfChunkHeader();
       return range > 0 ? (int) range : 0;
     }
-    return window.length;
+    return pages.byteLength;
   }
 
-  Window window(
-      final TsFileSequenceReader reader, final long start, final long end, final Window time)
+  InvolvedPages window(
+      final TsFileSequenceReader reader,
+      final long start,
+      final long end,
+      final InvolvedPages timeWindow)
       throws IOException {
     ensureHeader(reader);
     final int size = header.getDataSize();
     if (size <= 0) {
-      return Window.EMPTY;
+      return InvolvedPages.EMPTY;
     }
-    if (time == Window.FULL || time == Window.EMPTY) {
-      return time;
+    if (timeWindow == InvolvedPages.FULL || timeWindow == InvolvedPages.EMPTY) {
+      return timeWindow;
     }
-    if (time == null
+    if (timeWindow == null
         && (start > end || end < metadata.getStartTime() || start > metadata.getEndTime())) {
-      return Window.EMPTY;
+      return InvolvedPages.EMPTY;
     }
     if (size < MIN_CHUNK_BYTES
-        || (time != null && (time.count <= 0 || size / time.count < MIN_PAGE_BYTES))
+        || (timeWindow != null
+            && (timeWindow.scannedPages <= 0 || size / timeWindow.scannedPages < MIN_PAGE_BYTES))
         || (header.getChunkType() & 0x3f) != MetaMarker.CHUNK_HEADER
-        || (time == null && start <= metadata.getStartTime() && end >= metadata.getEndTime())) {
-      return Window.FULL;
+        || (timeWindow == null
+            && start <= metadata.getStartTime()
+            && end >= metadata.getEndTime())) {
+      return InvolvedPages.FULL;
     }
-    if (isEncrypted(reader)) {
-      // A page window starts at a non-zero page ordinal, while the direct readers start their
+    if (PageIo.isEncrypted(reader)) {
+      // A page range starts at a non-zero page ordinal, while the direct readers start their
       // crypto page index at 0. Keep the whole chunk for encrypted files so page authentication
       // still uses the original page index.
-      return Window.FULL;
+      return InvolvedPages.FULL;
     }
-    if (time == null && !isSelectiveEnough(metadata, start, end)) {
-      return Window.FULL;
+    if (timeWindow == null && !isSelectiveEnough(metadata, start, end)) {
+      return InvolvedPages.FULL;
     }
     final long base = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
     int first = -1;
@@ -193,12 +214,12 @@ final class DirectQueryChunk {
 
     for (int pos = 0; pos < size; ordinal++) {
       // Bounded probe; fall back for longer variable-size statistics or tiny pages.
-      if (ordinal >= (time == null ? MAX_HEADER_PROBES : time.last + 1)
+      if (ordinal >= (timeWindow == null ? MAX_HEADER_PROBES : timeWindow.lastPage + 1)
           || (ordinal == 1
-              && time == null
+              && timeWindow == null
               && (header.getChunkType() & 0x80) == 0
               && pos < MIN_PAGE_BYTES)) {
-        return Window.FULL;
+        return InvolvedPages.FULL;
       }
       int length = Math.min(PROBE_BYTES, size - pos);
       PageHeader page;
@@ -212,25 +233,25 @@ final class DirectQueryChunk {
           break;
         } catch (BufferUnderflowException | IndexOutOfBoundsException e) {
           if (!header.getDataType().isBinary() || length >= Math.min(MAX_PROBE_BYTES, size - pos)) {
-            return Window.FULL;
+            return InvolvedPages.FULL;
           }
           length = Math.min(length * 2, size - pos);
         }
       }
       final long next = (long) pos + headerBytes + page.getCompressedSize();
       if (next <= pos || next > size || page.getCompressedSize() < 0) {
-        return Window.FULL;
+        return InvolvedPages.FULL;
       }
-      if (time == null
+      if (timeWindow == null
           && (page.getStatistics() == null || page.getStartTime() > page.getEndTime())) {
-        return Window.FULL;
+        return InvolvedPages.FULL;
       }
-      if (time == null && page.getStartTime() > end) {
+      if (timeWindow == null && page.getStartTime() > end) {
         break;
       }
-      if (time == null
+      if (timeWindow == null
           ? page.getStartTime() <= end && page.getEndTime() >= start
-          : ordinal >= time.first && ordinal <= time.last) {
+          : ordinal >= timeWindow.firstPage && ordinal <= timeWindow.lastPage) {
         if (first < 0) {
           first = ordinal;
           from = pos;
@@ -239,21 +260,21 @@ final class DirectQueryChunk {
         to = (int) next;
       }
       pos = (int) next;
-      if (time != null && ordinal == time.last) {
+      if (timeWindow != null && ordinal == timeWindow.lastPage) {
         ++ordinal;
         break;
       }
     }
-    if (time != null && last != time.last) {
-      return Window.FULL;
+    if (timeWindow != null && last != timeWindow.lastPage) {
+      return InvolvedPages.FULL;
     }
     if (first < 0) {
-      return Window.EMPTY;
+      return InvolvedPages.EMPTY;
     }
     if (to - from == size) {
-      return Window.FULL;
+      return InvolvedPages.FULL;
     }
-    return new Window(first, last, ordinal, from, to - from);
+    return new InvolvedPages(first, last, ordinal, from, to - from);
   }
 
   void ensureHeader(final TsFileSequenceReader reader) throws IOException {
@@ -278,7 +299,7 @@ final class DirectQueryChunk {
         <= MAX_PROBE_SELECTIVITY;
   }
 
-  static Window[] windows(
+  static InvolvedPages[] windows(
       final TsFileSequenceReader reader,
       final DirectQueryChunk[] chunks,
       final long start,
@@ -286,13 +307,13 @@ final class DirectQueryChunk {
       throws IOException {
     // A gap in the time pages excludes all values, even binary or tiny columns that cannot
     // themselves be clipped. Otherwise either every column uses the same ordinals or none do.
-    final Window[] result = new Window[chunks.length];
+    final InvolvedPages[] result = new InvolvedPages[chunks.length];
     result[0] = chunks[0].window(reader, start, end, null);
     if (result[0].isEmpty()) {
-      Arrays.fill(result, Window.EMPTY);
+      Arrays.fill(result, InvolvedPages.EMPTY);
       return result;
     }
-    if (result[0] == Window.FULL) {
+    if (result[0] == InvolvedPages.FULL) {
       return null;
     }
     int nonEmptyValueColumns = 0;
@@ -305,29 +326,29 @@ final class DirectQueryChunk {
       }
     }
     final long estimatedProbes =
-        result[0].count + (long) nonEmptyValueColumns * (result[0].last + 1);
+        result[0].scannedPages + (long) nonEmptyValueColumns * (result[0].lastPage + 1);
     if (estimatedProbes > MAX_HEADER_PROBES) {
       return null;
     }
 
     for (int i = 1; i < chunks.length; i++) {
       if (chunks[i] == null || chunks[i].header.getDataSize() == 0) {
-        result[i] = Window.EMPTY;
+        result[i] = InvolvedPages.EMPTY;
         continue;
       }
       result[i] = chunks[i].window(reader, start, end, result[0]);
-      if (result[i] == Window.FULL) {
+      if (result[i] == InvolvedPages.FULL) {
         return null;
       }
     }
     return result;
   }
 
-  Chunk readBody(final TsFileSequenceReader reader, final Window window) throws IOException {
+  Chunk readBody(final TsFileSequenceReader reader, final InvolvedPages window) throws IOException {
     if (header == null
-        && (window == null || window == Window.FULL)
+        && (window == null || window == InvolvedPages.FULL)
         && canReadSequentially()
-        && !isEncrypted(reader)) {
+        && !PageIo.isEncrypted(reader)) {
       final Chunk combined = readSequentialBody(reader);
       if (combined != null) {
         return combined;
@@ -337,16 +358,19 @@ final class DirectQueryChunk {
     final int length = bodySize(window);
     final long offset = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
     final ByteBuffer body;
-    if (sequentialBody && (window == null || window == Window.FULL)) {
+    if (sequentialBody && (window == null || window == InvolvedPages.FULL)) {
       // The final header read leaves the preceding bytes in the buffered input. Continue from the
       // current logical position instead of issuing an overlapping absolute read.
       reader.position(offset);
-      body = length == 0 ? ByteBuffer.wrap(EMPTY_BYTES) : reader.readChunk(-1L, length);
+      body =
+          length == 0
+              ? ByteBuffer.wrap(ByteBufferUtils.EMPTY_BYTES)
+              : reader.readChunk(-1L, length);
     } else {
       body =
           length == 0
-              ? ByteBuffer.wrap(EMPTY_BYTES)
-              : reader.readChunk(offset + (window == null ? 0 : window.from), length);
+              ? ByteBuffer.wrap(ByteBufferUtils.EMPTY_BYTES)
+              : reader.readChunk(offset + (window == null ? 0 : window.byteOffset), length);
     }
     return new Chunk(
         header,
@@ -380,7 +404,7 @@ final class DirectQueryChunk {
         return null;
       }
       final byte chunkType = headerView.get();
-      parsed = ChunkHeader.deserializeFrom(new ByteBufferInputStream(headerView), chunkType);
+      parsed = ChunkHeader.deserializeFrom(ByteBufferUtils.inputStream(headerView), chunkType);
       headerSize = parsed.getSerializedSize();
       dataSize = parsed.getDataSize();
       final int trailingBytes = raw.remaining() - headerSize - dataSize;
@@ -429,33 +453,5 @@ final class DirectQueryChunk {
         metadata.getDeleteIntervalList(),
         metadata.getStatistics(),
         reader.getEncryptParam());
-  }
-
-  private static final class ByteBufferInputStream extends InputStream {
-    private final ByteBuffer buffer;
-
-    private ByteBufferInputStream(final ByteBuffer buffer) {
-      this.buffer = buffer;
-    }
-
-    @Override
-    public int read() {
-      return buffer.hasRemaining() ? buffer.get() & 0xFF : -1;
-    }
-
-    @Override
-    public int read(final byte[] bytes, final int offset, final int length) {
-      if (!buffer.hasRemaining()) {
-        return -1;
-      }
-      final int count = Math.min(length, buffer.remaining());
-      buffer.get(bytes, offset, count);
-      return count;
-    }
-
-    @Override
-    public int available() {
-      return buffer.remaining();
-    }
   }
 }

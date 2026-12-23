@@ -244,13 +244,9 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
           if (valuePageHeader == null
               || valueChunk == null
               || valuePageHeader.getUncompressedSize() == 0) {
-            // No chunk or an empty page: every cell is null. A page body, if any, must be
-            // consumed or its bytes are read as the next header.
-            if (valueChunk != null
-                && valuePageHeader != null
-                && valuePageHeader.getCompressedSize() > 0) {
-              PageIo.skipBody(valuePageHeader, valueChunk.getData());
-            }
+            // No chunk or an empty page: every cell is null. The TsFile page format encodes an
+            // empty
+            // page as a single uncompressed-size varint, so it has no compressed body to consume.
             state.setEmpty();
             continue;
           }
@@ -380,7 +376,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       return;
     }
 
-    if (collectBitmapDrops(droppedRows)) {
+    if (tryCollectBitmapDrops(droppedRows)) {
       droppedRows.union(timeDeletionRuns);
       return;
     }
@@ -401,8 +397,15 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     droppedRows.union(timeDeletionRuns);
   }
 
-  // Empty columns cannot save a row. Partial columns and field deletions need the run fallback.
-  private boolean collectBitmapDrops(final RowRuns droppedRows) {
+  /**
+   * Fills {@code droppedRows} from the per-column null bitmaps when every active column is dense
+   * and has no field deletions.
+   *
+   * @return true when the bitmaps covered the page, false when the caller must use the slower
+   *     column-interval fallback (a column has fewer values than the clipped page or has field
+   *     deletions)
+   */
+  private boolean tryCollectBitmapDrops(final RowRuns droppedRows) {
     if (activeCount == 0) {
       droppedRows.add(cursor, endRow);
       return true;
@@ -444,13 +447,13 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     return true;
   }
 
-  private void collectByte(final RowRuns droppedRows, final int index) {
+  private void collectByte(final RowRuns droppedRows, final int byteIndex) {
     int present = 0;
-    for (int i = 0; i < activeCount && present != 0xFF; ++i) {
-      present |= pageStates[activeFields[i]].nullBitmap[index] & 0xFF;
+    for (int activeIndex = 0; activeIndex < activeCount && present != 0xFF; ++activeIndex) {
+      present |= pageStates[activeFields[activeIndex]].nullBitmap[byteIndex] & 0xFF;
     }
     if (present != 0xFF) {
-      appendBitmapDrops(droppedRows, present, index << 3, cursor, endRow);
+      appendBitmapDrops(droppedRows, present, byteIndex << 3, cursor, endRow);
     }
   }
 

@@ -27,6 +27,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletString
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.PageIo;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
@@ -86,7 +87,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private int nextChunkMetadataIndex;
   private DirectQueryChunk[] pendingChunks;
   private long[] globalChunkHeaderOffsets = new long[0];
-  private DirectQueryChunk.Window[] pendingWindows;
+  private DirectQueryChunk.InvolvedPages[] pendingWindows;
   private Chunk sharedTimeChunk;
   private Chunk deferredValue;
   private List<Integer> selectedFields;
@@ -360,39 +361,14 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     if (!hasMods) {
       return false;
     }
-    return isCoveredByMods(getFieldMods(measurement), rangeStart, rangeEnd);
+    return ModsOperationUtil.isRangeFullyDeleted(
+        getFieldMods(measurement), rangeStart, rangeEnd, startTime, endTime);
   }
 
   private boolean isTimeRangeFullyDeleted(final long rangeStart, final long rangeEnd) {
-    return hasMods && isCoveredByMods(timeModsInfo, rangeStart, rangeEnd);
-  }
-
-  private boolean isCoveredByMods(
-      final ModsOperationUtil.ModsInfo info, final long min, final long max) {
-    if (info == null || info.getMods().isEmpty()) {
-      return false;
-    }
-    final long from = Math.max(startTime, min);
-    final long to = Math.min(endTime, max);
-    if (from > to) {
-      return false;
-    }
-    final List<ModEntry> mods = info.getMods();
-    int low = 0;
-    int high = mods.size();
-    while (low < high) {
-      final int middle = (low + high) >>> 1;
-      if (mods.get(middle).getTimeRange().getMax() < from) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-    if (low >= mods.size()) {
-      return false;
-    }
-    final var range = mods.get(low).getTimeRange();
-    return range.getMin() <= from && range.getMax() >= to;
+    return hasMods
+        && ModsOperationUtil.isRangeFullyDeleted(
+            timeModsInfo, rangeStart, rangeEnd, startTime, endTime);
   }
 
   void setGlobalChunkHeaderOffsets(final long[] globalChunkHeaderOffsets) {
@@ -440,7 +416,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         final boolean sequential =
             startTime <= chunkMetadata.getStartTime()
                 && endTime >= chunkMetadata.getEndTime()
-                && !DirectQueryChunk.isEncrypted(dataReader);
+                && !PageIo.isEncrypted(dataReader);
         final List<IChunkMetadata> allChunks =
             sequential ? sortedChunkMetadata(chunkMetadata) : Collections.emptyList();
         final Map<Long, Long> nextChunkOffsets =
@@ -501,7 +477,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       final List<Chunk> valueChunks = new ArrayList<>();
       try {
         final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
-        final DirectQueryChunk.Window timeWindow = windowAt(0);
+        final DirectQueryChunk.InvolvedPages timeWindow = windowAt(0);
         final int first = nextField + 1;
         final long timeBytes =
             sharedTimeChunk == null
@@ -521,23 +497,23 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
                 sharedTimeChunk.getChunkStatistic(),
                 sharedTimeChunk.getEncryptParam());
         long chunkBytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(timeChunk);
-        // Chunk retained size includes a fixed wrapper and an aligned backing array. Use the
-        // time chunk to bound this overhead before reading another value body.
-        final long overhead = chunkBytes - timeChunk.getData().capacity() + Long.BYTES - 1;
+        final long retainedChunkOverhead = chunkRetainedOverhead(timeChunk);
         long pageBytes = ChunkDirectTabletReader.estimateTimePageBytes(timeChunk);
         final List<Integer> order = new ArrayList<>();
-        for (int i = nextField; i < selectedFields.size(); ++i) {
-          final int index = i + 1;
-          if (i > nextField) {
+        for (int fieldOrdinal = nextField; fieldOrdinal < selectedFields.size(); ++fieldOrdinal) {
+          final int chunkIndex = fieldOrdinal + 1;
+          if (fieldOrdinal > nextField) {
             final long reservation =
-                chunkBytes + overhead + pendingChunks[index].bodySize(windowAt(index));
+                chunkBytes
+                    + retainedChunkOverhead
+                    + pendingChunks[chunkIndex].bodySize(windowAt(chunkIndex));
             if (budget > 0 && (reservation > budget || pageBytes >= budget)) {
               break;
             }
             try {
               resizeChunkBlock(reservation);
             } catch (final RuntimeException e) {
-              if (i > nextField
+              if (fieldOrdinal > nextField
                   && valueChunks.size() > 1
                   && LoadTsFileDataTypeConverter.isMemoryPressureException(e)) {
                 break;
@@ -547,13 +523,13 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           }
           final Chunk value =
               deferredValue == null
-                  ? pendingChunks[index].readBody(dataReader, windowAt(index))
+                  ? pendingChunks[chunkIndex].readBody(dataReader, windowAt(chunkIndex))
                   : deferredValue;
           deferredValue = null;
           valueChunks.add(value);
           final long bytes = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(value);
           final long page = ChunkDirectTabletReader.estimatePageBytes(value);
-          if (i > nextField
+          if (fieldOrdinal > nextField
               && budget > 0
               && (chunkBytes + bytes > budget || pageBytes + page > budget)) {
             // The decoded page cost is known only after reading the body. Keep one lookahead
@@ -568,7 +544,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           }
           chunkBytes += bytes;
           pageBytes += page;
-          order.add(i);
+          order.add(fieldOrdinal);
         }
         resizeChunkBlock(
             chunkBytes + PipeMemoryWeightUtil.calculateChunkRamBytesUsed(deferredValue));
@@ -700,8 +676,21 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     chunkBlock.forceResize(bytes);
   }
 
-  private DirectQueryChunk.Window windowAt(int index) {
-    return pendingWindows == null ? DirectQueryChunk.Window.FULL : pendingWindows[index];
+  /**
+   * Bounds the retained size of one extra aligned value chunk while it is read. {@link
+   * PipeMemoryWeightUtil#calculateChunkRamBytesUsed} counts the body capacity plus a fixed Chunk
+   * wrapper and a fixed-size aligned backing array; subtract the capacity to isolate that overhead
+   * and add the worst-case alignment padding ({@link Long#BYTES} - 1) of the next aligned array.
+   */
+  private static long chunkRetainedOverhead(final Chunk chunk) {
+    return PipeMemoryWeightUtil.calculateChunkRamBytesUsed(chunk)
+        - chunk.getData().capacity()
+        + Long.BYTES
+        - 1;
+  }
+
+  private DirectQueryChunk.InvolvedPages windowAt(int index) {
+    return pendingWindows == null ? DirectQueryChunk.InvolvedPages.FULL : pendingWindows[index];
   }
 
   private void closeCurrentReader() {
