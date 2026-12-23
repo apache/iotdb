@@ -2240,7 +2240,6 @@ public class ConsensusPrefetchingQueue {
           final boolean hasUnreadAppliedProgress =
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
           if (Objects.nonNull(safe)
-              && safe.hasRemoteAppliedProgress()
               && !safe.isLocallyReplayable()
               && !hasUnreadAppliedProgress
               && state.caughtUp

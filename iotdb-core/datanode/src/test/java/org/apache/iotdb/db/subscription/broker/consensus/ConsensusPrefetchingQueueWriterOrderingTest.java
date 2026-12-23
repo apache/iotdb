@@ -251,6 +251,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
     queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
     queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.recordAppliedProgress(3000, 5, 0);
     tracker.observePendingWriterSafeTimeBarrier(3000, 5, 0);
     assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
     assertEquals(2L, queue.getActiveWriterCount());
@@ -323,6 +324,25 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
 
     assertEvent(1, 2000);
     assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayRetiresBarrierOnlyHandoffWriterWithoutAppliedProgress()
+      throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.observePendingWriterSafeTimeBarrier(1000, 5, 0);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
   }
 
   @Test
@@ -591,14 +611,17 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, writers));
     queue.applyRuntimeState(new ConsensusRegionRuntimeState(4, 7, true, writers));
     queue.applyRuntimeState(new ConsensusRegionRuntimeState(5, 7, true, writers));
+    tracker.recordRemoteAppliedProgress(1500, 5, 1);
     tracker.observePendingWriterSafeTimeBarrier(3000, 1, 0);
     tracker.observePendingWriterSafeTimeBarrier(1000, 5, 0);
     assertTrue(pending().offer(request(1, 7, 2000)));
 
-    queue.drivePrefetchOnce();
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
 
     assertNull(queue.poll("consumer"));
-    assertEquals(writers, queue.getActiveWriterNodeIds());
+    assertEquals(Set.of(5, 7), queue.getActiveWriterNodeIds());
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
 
     tracker.recordAppliedProgress(1500, 5, 1);
     tracker.observePendingWriterSafeTimeBarrier(3000, 5, 1);
