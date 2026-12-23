@@ -401,6 +401,11 @@ public class DataRegion implements IDataRegionForQuery {
         runCleanupOnFailure(e, () -> MetricService.getInstance().removeMetricSet(metricsToRemove));
       }
       runCleanupOnFailure(
+          e,
+          () ->
+              FileTimeIndexCacheRecorder.getInstance()
+                  .removeFileTimeIndexCache(dataRegionId.getId()));
+      runCleanupOnFailure(
           e, () -> FileMetrics.getInstance().deleteRegion(databaseName, dataRegionIdString));
       runCleanupOnFailure(
           e, () -> CompactionScheduleTaskManager.getInstance().unregisterDataRegion(this));
