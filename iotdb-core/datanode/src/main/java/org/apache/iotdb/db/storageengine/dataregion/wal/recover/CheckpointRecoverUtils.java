@@ -30,8 +30,10 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public class CheckpointRecoverUtils {
   private CheckpointRecoverUtils() {}
@@ -45,22 +47,20 @@ public class CheckpointRecoverUtils {
     }
     // desc sort by version id
     CheckpointFileUtils.descSortByVersionId(checkpointFiles);
-    // Read back to a complete snapshot within the newest contiguous run of readable checkpoints.
-    // A missing version may have removed mappings that are still present in an older snapshot.
+    // Read back to the latest snapshot. A gap can hide a flush, but older memtables might
+    // still have WAL entries that must not be discarded.
     Deque<CheckpointReader> readers = new ArrayDeque<>();
+    CheckpointReader firstAfterGap = null;
     int nextVersion = -1;
     for (File checkpointFile : checkpointFiles) {
       int version = CheckpointFileUtils.parseVersionId(checkpointFile.getName());
-      if (!readers.isEmpty() && version != nextVersion) {
-        break;
-      }
       CheckpointReader reader = new CheckpointReader(checkpointFile);
       List<Checkpoint> checkpoints = reader.getCheckpoints();
       if (checkpoints.isEmpty()) {
-        if (!readers.isEmpty()) {
-          break;
-        }
         continue;
+      }
+      if (firstAfterGap == null && !readers.isEmpty() && version != nextVersion) {
+        firstAfterGap = readers.getFirst();
       }
       readers.addFirst(reader);
       if (checkpoints.get(0).getType() == CheckpointType.GLOBAL_MEMORY_TABLE_INFO) {
@@ -72,29 +72,47 @@ public class CheckpointRecoverUtils {
     // Apply the snapshot and the readable incremental checkpoints in version order.
     long maxMemTableId = 0;
     Map<Long, MemTableInfo> memTableId2Info = new HashMap<>();
+    Set<Long> unresolvedMemTableIds = new HashSet<>();
     for (CheckpointReader reader : readers) {
+      if (reader == firstAfterGap) {
+        // Only the newest contiguous run can establish which mappings to replay.
+        unresolvedMemTableIds.addAll(memTableId2Info.keySet());
+        memTableId2Info.clear();
+        maxMemTableId = 0;
+      }
       maxMemTableId = Math.max(maxMemTableId, reader.getMaxMemTableId());
       for (Checkpoint checkpoint : reader.getCheckpoints()) {
         for (MemTableInfo memTableInfo : checkpoint.getMemTableInfos()) {
+          long id = memTableInfo.getMemTableId();
+          unresolvedMemTableIds.remove(id);
           if (checkpoint.getType() == CheckpointType.FLUSH_MEMORY_TABLE) {
-            memTableId2Info.remove(memTableInfo.getMemTableId());
+            memTableId2Info.remove(id);
           } else {
-            maxMemTableId = Math.max(maxMemTableId, memTableInfo.getMemTableId());
-            memTableId2Info.put(memTableInfo.getMemTableId(), memTableInfo);
+            maxMemTableId = Math.max(maxMemTableId, id);
+            memTableId2Info.put(id, memTableInfo);
           }
         }
       }
     }
-    return new CheckpointInfo(maxMemTableId, memTableId2Info);
+    return new CheckpointInfo(maxMemTableId, memTableId2Info, unresolvedMemTableIds);
   }
 
   public static class CheckpointInfo {
     private final long maxMemTableId;
     private final Map<Long, MemTableInfo> memTableId2Info;
+    private final Set<Long> unresolvedMemTableIds;
 
     public CheckpointInfo(long maxMemTableId, Map<Long, MemTableInfo> memTableId2Info) {
+      this(maxMemTableId, memTableId2Info, Collections.emptySet());
+    }
+
+    private CheckpointInfo(
+        long maxMemTableId,
+        Map<Long, MemTableInfo> memTableId2Info,
+        Set<Long> unresolvedMemTableIds) {
       this.maxMemTableId = maxMemTableId;
       this.memTableId2Info = memTableId2Info;
+      this.unresolvedMemTableIds = unresolvedMemTableIds;
     }
 
     public long getMaxMemTableId() {
@@ -103,6 +121,10 @@ public class CheckpointRecoverUtils {
 
     public Map<Long, MemTableInfo> getMemTableId2Info() {
       return memTableId2Info;
+    }
+
+    Set<Long> getUnresolvedMemTableIds() {
+      return unresolvedMemTableIds;
     }
   }
 }

@@ -18,6 +18,9 @@
  */
 package org.apache.iotdb.db.storageengine.dataregion.wal.recover;
 
+import org.apache.iotdb.commons.concurrent.ExceptionalCountDownLatch;
+import org.apache.iotdb.commons.conf.CommonConfig;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.consensus.ConsensusFactory;
@@ -34,6 +37,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.checkpoint.CheckpointTyp
 import org.apache.iotdb.db.storageengine.dataregion.wal.checkpoint.MemTableInfo;
 import org.apache.iotdb.db.storageengine.dataregion.wal.exception.WALRecoverException;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.CheckpointWriter;
+import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALFormatException;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALMetaData;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALWriter;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
@@ -59,7 +63,9 @@ import org.mockito.ArgumentCaptor;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -142,6 +148,131 @@ public class WALNodeRecoverTaskTest {
             "injected flush failure", new IOException("injected flush failure")),
         true,
         false);
+  }
+
+  @Test(timeout = 30000)
+  public void testMissingCheckpointKeepsWalForUnresolvedMemTable() throws Exception {
+    assertCheckpointGapKeepsWal(false);
+  }
+
+  @Test(timeout = 30000)
+  public void testUnreadableCheckpointKeepsWalForUnresolvedMemTable() throws Exception {
+    assertCheckpointGapKeepsWal(true);
+  }
+
+  private void assertCheckpointGapKeepsWal(boolean unreadable) throws Exception {
+    File walRoot = folder.newFolder("wal");
+    File node = new File(walRoot, "node");
+    Files.createDirectory(node.toPath());
+    File firstFile = new File(folder.getRoot(), "sequence/root.recovery/0/0/1-1-0-0.tsfile");
+    File secondFile = new File(folder.getRoot(), "sequence/root.recovery/0/0/2-1-0-0.tsfile");
+    MemTableInfo active = memTable(2, firstFile, 0);
+    File oldCheckpoint = new File(node, "_0.checkpoint");
+    File missingCheckpoint = new File(node, "_1.checkpoint");
+    File incremental = new File(node, "_2.checkpoint");
+    writeCheckpoint(
+        oldCheckpoint, 2, new Checkpoint(CheckpointType.GLOBAL_MEMORY_TABLE_INFO, List.of(active)));
+    if (unreadable) {
+      Files.createFile(missingCheckpoint.toPath());
+    }
+    writeCheckpoint(
+        incremental,
+        2,
+        new Checkpoint(CheckpointType.CREATE_MEMORY_TABLE, List.of(memTable(3, secondFile, 1))));
+    // The old memtable's WAL precedes the first version needed by the surviving create record.
+    File firstWal = new File(node, "_0-0-0.wal");
+    File secondWal = new File(node, "_1-0-0.wal");
+    writeWalEntries(
+        firstWal, List.of(new WALInfoEntry(2, getInsertRowNode("root.recovery.d1", 20))));
+    writeWalEntries(
+        secondWal, List.of(new WALInfoEntry(3, getInsertRowNode("root.recovery.d1", 30))));
+    byte[] firstBytes = Files.readAllBytes(firstWal.toPath());
+    byte[] secondBytes = Files.readAllBytes(secondWal.toPath());
+    CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
+    String[] previousDirs = commonConfig.getWalDirs();
+    ExceptionalCountDownLatch previousLatch = recovery.getAllDataRegionScannedLatch();
+    try {
+      commonConfig.setWalDirs(new String[] {walRoot.getAbsolutePath()});
+      recovery.setAllDataRegionScannedLatch(new ExceptionalCountDownLatch(0));
+      UnsealedTsFileRecoverPerformer first = register(firstFile);
+      UnsealedTsFileRecoverPerformer second = register(secondFile);
+      WALRecoverException failure = assertThrows(WALRecoverException.class, recovery::recover);
+      assertTrue(WALFormatException.isFatal(failure));
+      for (UnsealedTsFileRecoverPerformer performer : List.of(first, second)) {
+        assertEquals(
+            WALRecoverListener.Status.FAILURE, performer.getRecoverListener().waitForResult());
+        verify(performer, never()).startRecovery();
+      }
+      assertArrayEquals(firstBytes, Files.readAllBytes(firstWal.toPath()));
+      assertArrayEquals(secondBytes, Files.readAllBytes(secondWal.toPath()));
+      assertTrue(oldCheckpoint.exists());
+      assertTrue(incremental.exists());
+
+      // Once the missing snapshot is available, both inserts must still be replayable.
+      writeCheckpoint(
+          missingCheckpoint,
+          2,
+          new Checkpoint(CheckpointType.GLOBAL_MEMORY_TABLE_INFO, List.of(active)));
+      recovery.clear();
+      recovery.setAllDataRegionScannedLatch(new ExceptionalCountDownLatch(0));
+      first = register(firstFile);
+      second = register(secondFile);
+      recovery.recover();
+      ArgumentCaptor<WALEntry> replay = ArgumentCaptor.forClass(WALEntry.class);
+      verify(first).redoLog(replay.capture());
+      assertEquals(2, replay.getValue().getMemTableId());
+      verify(second).redoLog(replay.capture());
+      assertEquals(3, replay.getValue().getMemTableId());
+      assertFalse(node.exists());
+    } finally {
+      commonConfig.setWalDirs(previousDirs);
+      recovery.setAllDataRegionScannedLatch(previousLatch);
+    }
+  }
+
+  @Test(timeout = 30000)
+  public void testLaterFlushResolvesCheckpointGapForUnsealedWal() throws Exception {
+    File node = folder.newFolder("node");
+    File tsFile = new File(folder.getRoot(), "sequence/root.recovery/0/0/1-1-0-0.tsfile");
+    MemTableInfo old = memTable(1, tsFile, 0);
+    writeCheckpoint(
+        new File(node, "_0.checkpoint"),
+        1,
+        new Checkpoint(CheckpointType.GLOBAL_MEMORY_TABLE_INFO, List.of(old)));
+    writeCheckpoint(
+        new File(node, "_2.checkpoint"),
+        2,
+        new Checkpoint(CheckpointType.CREATE_MEMORY_TABLE, List.of(memTable(2, tsFile, 0))));
+    File wal = new File(node, "_0-0-0.wal");
+    long dataEnd =
+        writeWalEntries(
+            wal,
+            List.of(
+                new WALInfoEntry(1, getInsertRowNode("root.recovery.d1", 10)),
+                new WALInfoEntry(2, getInsertRowNode("root.recovery.d1", 20))));
+    // Simulate a crash before the writer appended the end marker and footer.
+    try (FileChannel channel = FileChannel.open(wal.toPath(), StandardOpenOption.WRITE)) {
+      channel.truncate(dataEnd);
+    }
+    byte[] before = Files.readAllBytes(wal.toPath());
+    IllegalStateException failure =
+        assertThrows(
+            IllegalStateException.class,
+            () -> new WALNodeRecoverTask(node, new CountDownLatch(1)).run());
+    assertTrue(WALFormatException.isFatal(failure));
+    assertArrayEquals(before, Files.readAllBytes(wal.toPath()));
+
+    writeCheckpoint(
+        new File(node, "_3.checkpoint"),
+        2,
+        new Checkpoint(CheckpointType.FLUSH_MEMORY_TABLE, List.of(old)));
+    UnsealedTsFileRecoverPerformer performer = register(tsFile);
+    new WALNodeRecoverTask(node, new CountDownLatch(1)).run();
+    assertEquals(WALRecoverListener.Status.SUCCESS, performer.getRecoverListener().waitForResult());
+    ArgumentCaptor<WALEntry> replay = ArgumentCaptor.forClass(WALEntry.class);
+    verify(performer).redoLog(replay.capture());
+    assertEquals(2, replay.getValue().getMemTableId());
+    assertFalse(node.exists());
   }
 
   @Test(timeout = 30000)
@@ -358,7 +489,7 @@ public class WALNodeRecoverTaskTest {
     }
   }
 
-  private static void writeWalEntries(File wal, List<WALEntry> entries) throws IOException {
+  private static long writeWalEntries(File wal, List<WALEntry> entries) throws IOException {
     try (WALWriter writer = new WALWriter(wal)) {
       for (WALEntry entry : entries) {
         ByteBuffer data = ByteBuffer.allocate(entry.serializedSize());
@@ -370,6 +501,7 @@ public class WALNodeRecoverTaskTest {
             entry.getMemTableId());
         writer.write(data, metadata);
       }
+      return writer.getOffset();
     }
   }
 

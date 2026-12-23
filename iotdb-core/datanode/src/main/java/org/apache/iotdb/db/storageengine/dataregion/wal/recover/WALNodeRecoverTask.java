@@ -51,6 +51,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -119,13 +120,10 @@ public class WALNodeRecoverTask implements Runnable {
   private void recoverNode() {
     logger.info(StorageEngineMessages.START_RECOVERING_WAL_NODE_IN_DIR, logDirectory);
 
-    // recover version id and search index
-    long[] indexInfo = readLastFileInfoAndRepairIt();
-    long lastVersionId = indexInfo[0];
-    long lastSearchIndex = indexInfo[1];
-
+    long[] indexInfo;
     try {
       recoverInfoFromCheckpoints();
+      indexInfo = readLastFileInfoAndRepairIt();
       recoverTsFiles();
     } catch (Exception e) {
       recoveryFailed = true;
@@ -138,6 +136,7 @@ public class WALNodeRecoverTask implements Runnable {
       if (WALFormatException.isFatal(e)) {
         throw new IllegalStateException(e);
       }
+      return;
     } finally {
       for (UnsealedTsFileRecoverPerformer recoverPerformer : tsFilePath2RecoverPerformer.values()) {
         try {
@@ -148,15 +147,19 @@ public class WALNodeRecoverTask implements Runnable {
           // continue
         }
       }
+      if (recoveryFailed) {
+        logger.warn(
+            StorageEngineMessages
+                .LOG_WAL_NODE_RECOVERY_IN_ARG_WAS_INCOMPLETE_RETAINING_WAL_AND_CHECKPOINT_FILES_FOR_RETRY_48C1F7BF,
+            logDirectory);
+      }
     }
 
     if (recoveryFailed) {
-      logger.warn(
-          StorageEngineMessages
-              .LOG_WAL_NODE_RECOVERY_IN_ARG_WAS_INCOMPLETE_RETAINING_WAL_AND_CHECKPOINT_FILES_FOR_RETRY_48C1F7BF,
-          logDirectory);
       return;
     }
+    long lastVersionId = indexInfo[0];
+    long lastSearchIndex = indexInfo[1];
     deleteRecoveredCheckpoints(CheckpointFileUtils.listCheckpointCandidates(logDirectory));
     if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.IOT_CONSENSUS)) {
       // delete checkpoint info to avoid repeated recover
@@ -306,10 +309,13 @@ public class WALNodeRecoverTask implements Runnable {
     }
   }
 
-  private void recoverInfoFromCheckpoints() {
+  private void recoverInfoFromCheckpoints() throws WALFormatException {
     // parse memTables information
     CheckpointRecoverUtils.CheckpointInfo info =
         CheckpointRecoverUtils.recoverMemTableInfo(logDirectory);
+    if (!info.getUnresolvedMemTableIds().isEmpty()) {
+      validateCheckpointGap(info.getUnresolvedMemTableIds());
+    }
     memTableId2Info = info.getMemTableId2Info();
     // update init memTable id
     long maxMemTableId = info.getMaxMemTableId();
@@ -335,6 +341,59 @@ public class WALNodeRecoverTask implements Runnable {
         }
       } catch (IOException e) {
         logger.error(StorageEngineMessages.FAIL_TO_REMOVE_RECOVER_PERFORMER, tsFile, e);
+      }
+    }
+  }
+
+  // Check all WALs before repair or replay. An unresolved memtable can predate firstValidVersionId.
+  private void validateCheckpointGap(Set<Long> unresolvedMemTableIds) throws WALFormatException {
+    File[] walFiles = WALFileUtils.listAllWALFiles(logDirectory);
+    if (walFiles == null) {
+      throw new WALFormatException(
+          String.format(
+              StorageEngineMessages
+                  .EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385,
+              logDirectory));
+    }
+    for (File walFile : walFiles) {
+      Set<Long> ids;
+      try {
+        ids = readMemTableIds(walFile);
+      } catch (IOException | RuntimeException e) {
+        throw new WALFormatException(
+            String.format(
+                StorageEngineMessages
+                    .EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385,
+                walFile),
+            e);
+      }
+      for (long id : ids) {
+        if (unresolvedMemTableIds.contains(id)) {
+          throw new WALFormatException(
+              String.format(
+                  StorageEngineMessages
+                      .EXCEPTION_CANNOT_RECOVER_WAL_FILE_ARG_BECAUSE_A_CHECKPOINT_VERSION_GAP_LEAVES_THE_FLUSH_STATUS_OF_MEMTABLE_ARG_UNKNOWN_ECC37DA9,
+                  walFile,
+                  id));
+        }
+      }
+    }
+  }
+
+  private static Set<Long> readMemTableIds(File walFile) throws IOException {
+    try (FileChannel channel = FileChannel.open(walFile.toPath())) {
+      return WALMetaData.readFromWALFileWithoutRecovery(walFile, channel).getMemTablesId();
+    } catch (BrokenWALFileException missingFooter) {
+      // An active WAL may lack a footer. Inspect the entries without repairing or quarantining it.
+      try (WALReader reader = new WALReader(walFile, true)) {
+        Set<Long> ids = new HashSet<>();
+        while (reader.hasNext()) {
+          ids.add(reader.next().getMemTableId());
+        }
+        if (reader.isFileCorrupted()) {
+          throw missingFooter;
+        }
+        return ids;
       }
     }
   }
