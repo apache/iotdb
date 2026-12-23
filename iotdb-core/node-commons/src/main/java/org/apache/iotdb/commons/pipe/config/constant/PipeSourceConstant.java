@@ -100,6 +100,8 @@ public class PipeSourceConstant {
   public static final String EXTRACTOR_HISTORY_ENABLE_KEY = "extractor.history.enable";
   public static final String SOURCE_HISTORY_ENABLE_KEY = "source.history.enable";
   public static final boolean EXTRACTOR_HISTORY_ENABLE_DEFAULT_VALUE = true;
+  public static final String SOURCE_SKIP_ON_FAILED_CLOSE_KEY = "source.skip-on-failed-close";
+  public static final boolean SOURCE_SKIP_ON_FAILED_CLOSE_DEFAULT_VALUE = false;
   public static final String EXTRACTOR_HISTORY_START_TIME_KEY = "extractor.history.start-time";
   public static final String SOURCE_HISTORY_START_TIME_KEY = "source.history.start-time";
   public static final String EXTRACTOR_HISTORY_END_TIME_KEY = "extractor.history.end-time";
