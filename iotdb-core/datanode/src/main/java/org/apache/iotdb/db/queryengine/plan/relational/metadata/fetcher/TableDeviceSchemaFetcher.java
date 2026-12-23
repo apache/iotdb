@@ -70,7 +70,6 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.utils.Binary;
@@ -329,20 +328,6 @@ public class TableDeviceSchemaFetcher {
         }
       }
     }
-  }
-
-  /**
-   * Fetch concrete VARIANT bindings for LOAD. The schema-region binding store is introduced by the
-   * VARIANT metadata implementation. Until it is available, an empty result deliberately means
-   * UNKNOWN for every requested device and column, preserving the existing LOAD behavior.
-   */
-  public Map<IDeviceID, TSDataType[]> fetchVariantColumnTypesForLoad(
-      final String database,
-      final String table,
-      final List<IDeviceID> deviceIds,
-      final List<String> variantColumns,
-      final MPPQueryContext context) {
-    return Collections.emptyMap();
   }
 
   // Collect local hits first. A null statement means that no remote schema read is needed.

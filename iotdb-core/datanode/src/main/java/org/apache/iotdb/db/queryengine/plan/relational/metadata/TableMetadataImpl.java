@@ -72,7 +72,6 @@ import org.apache.iotdb.udf.api.relational.ScalarFunction;
 import org.apache.iotdb.udf.api.relational.TableFunction;
 
 import org.apache.tsfile.annotations.TableModel;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.read.common.type.Type;
@@ -81,7 +80,6 @@ import org.apache.tsfile.read.common.type.TypeFactory;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
@@ -1730,17 +1728,6 @@ public class TableMetadataImpl implements Metadata {
             allowAutoCreateSchema,
             isStrictTagColumn,
             needDecode4DifferentTimeColumn);
-  }
-
-  @Override
-  public Map<IDeviceID, TSDataType[]> fetchVariantColumnTypesForLoad(
-      final String database,
-      final String table,
-      final List<IDeviceID> deviceIds,
-      final List<String> variantColumns,
-      final MPPQueryContext context) {
-    return TableDeviceSchemaFetcher.getInstance()
-        .fetchVariantColumnTypesForLoad(database, table, deviceIds, variantColumns, context);
   }
 
   @Override

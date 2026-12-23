@@ -46,6 +46,7 @@ import org.apache.iotdb.db.queryengine.common.schematree.ISchemaTree;
 import org.apache.iotdb.db.queryengine.plan.analyze.Analysis;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadTsFile;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
@@ -60,6 +61,8 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.StringArrayDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
+import org.apache.tsfile.file.metadata.TimeseriesMetadata;
+import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.TsFileSequenceReaderTimeseriesMetadataIterator;
 import org.apache.tsfile.read.common.Path;
@@ -87,12 +90,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.function.Function;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -100,6 +102,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -543,185 +546,198 @@ public class LoadTsFileAnalyzerTest {
   }
 
   @Test
-  public void testLoadVariantSchemaFetchValidatesEachDeviceAndColumn() throws Exception {
+  public void testLoadPassesPhysicalTypesForNewDevicesAcrossMetadataBatches() throws Exception {
+    final File file = File.createTempFile("load-variant-devices", ".tsfile");
+    final MPPQueryContext context = createTableQueryContext("variant_devices", "db", true);
     final Metadata metadata = mock(Metadata.class);
-    final MPPQueryContext context = createTableQueryContext("variant_load_fetch", "db", true);
-    final LoadTsFileTableSchemaCache schemaCache =
-        new LoadTsFileTableSchemaCache(metadata, context, false, true);
-    final IDeviceID firstDevice = new StringArrayDeviceID(new String[] {"table1", "device1"});
-    final IDeviceID secondDevice = new StringArrayDeviceID(new String[] {"table1", "device2"});
     try {
-      schemaCache.setDatabase("db");
-      configureVariantValidationBatch(
-          schemaCache,
-          firstDevice,
-          secondDevice,
-          Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
-      schemaCache.setCurrentDeviceColumnTypes(
-          secondDevice, Map.of("v1", TSDataType.INT64, "v2", TSDataType.TEXT));
+      final List<IMeasurementSchema> fields =
+          List.of(
+              new MeasurementSchema("tag1", TSDataType.STRING),
+              new MeasurementSchema("s1", TSDataType.VARIANT),
+              new MeasurementSchema("s2", TSDataType.VARIANT));
+      try (final TsFileIOWriter writer = new TsFileIOWriter(file)) {
+        writer
+            .getSchema()
+            .registerTableSchema(
+                new TableSchema(
+                    "table1",
+                    fields,
+                    List.of(ColumnCategory.TAG, ColumnCategory.FIELD, ColumnCategory.FIELD)));
+        final List<IMeasurementSchema> physicalColumns =
+            List.of(
+                fields.get(0),
+                new MeasurementSchema("s1", TSDataType.INT64),
+                new MeasurementSchema("s2", TSDataType.DOUBLE));
+        writeDevice(writer, physicalColumns, new String[] {"table1", "new"}, false);
+        writeDevice(writer, physicalColumns, new String[] {"table1", "empty"}, true);
+        writer.startChunkGroup(new StringArrayDeviceID(new String[] {"table1", "sparse"}));
+        final AlignedChunkWriterImpl chunk =
+            new AlignedChunkWriterImpl(List.of(new MeasurementSchema("s1", TSDataType.INT32)));
+        chunk.getTimeChunkWriter().write(100L);
+        chunk.getValueChunkWriterByIndex(0).write(100L, 7, false);
+        chunk.writeToFileWriter(writer);
+        writer.endChunkGroup();
+        writer.endFile();
+      }
 
-      when(metadata.fetchVariantColumnTypesForLoad(
-              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
+      // The target field order differs from the order in the file.
+      when(metadata.validateTableHeaderSchema4TsFile(
+              eq("db"), any(), eq(context), anyBoolean(), eq(true), any(AtomicBoolean.class)))
           .thenReturn(
+              Optional.of(
+                  new org.apache.iotdb.commons.queryengine.plan.relational.metadata.TableSchema(
+                      "table1",
+                      List.of(
+                          new ColumnSchema(
+                              "tag1",
+                              TypeFactory.getType(TSDataType.STRING),
+                              false,
+                              TsTableColumnCategory.TAG),
+                          new ColumnSchema(
+                              "s2",
+                              TypeFactory.getType(TSDataType.VARIANT),
+                              false,
+                              TsTableColumnCategory.FIELD),
+                          new ColumnSchema(
+                              "s1",
+                              TypeFactory.getType(TSDataType.VARIANT),
+                              false,
+                              TsTableColumnCategory.FIELD)))));
+      final LoadTsFile statement =
+          LoadTsFile.createUnchecked(null, file.getAbsolutePath(), Collections.emptyMap())
+              .setDatabase("db");
+      final Map<String, TSDataType[]> candidates = new HashMap<>();
+      doAnswer(
+              invocation -> {
+                final ITableDeviceSchemaValidation request = invocation.getArgument(0);
+                Assert.assertEquals("db", request.getDatabase());
+                Assert.assertEquals("table1", request.getTableName());
+                Assert.assertEquals(List.of("s2", "s1"), request.getVariantColumnNameList());
+                final List<Object[]> ids = request.getDeviceIdList();
+                final List<TSDataType[]> rows = request.getVariantColumnTypeList();
+                Assert.assertEquals(ids.size(), rows.size());
+                for (int i = 0; i < ids.size(); i++) {
+                  Assert.assertEquals(1, ids.get(i).length);
+                  candidates.put((String) ids.get(i)[0], rows.get(i));
+                }
+                return null;
+              })
+          .when(metadata)
+          .validateDeviceSchema(any(), eq(context));
+      try (final LoadTsFileAnalyzer analyzer = new LoadTsFileAnalyzer(statement, false, context);
+          final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
+        injectTableSchemaCache(
+            analyzer, new LoadTsFileTableSchemaCache(metadata, context, false, true));
+        final Method method =
+            LoadTsFileAnalyzer.class.getDeclaredMethod(
+                "doAnalyzeSingleTableFile",
+                File.class,
+                TsFileSequenceReader.class,
+                TsFileSequenceReaderTimeseriesMetadataIterator.class,
+                Map.class);
+        method.setAccessible(true);
+        method.invoke(
+            analyzer,
+            file,
+            reader,
+            new TsFileSequenceReaderTimeseriesMetadataIterator(reader, false, 1),
+            reader.getTableSchemaMap());
+      }
+      verify(metadata).validateDeviceSchema(any(), eq(context));
+      Assert.assertEquals(3, candidates.size());
+      Assert.assertArrayEquals(
+          new TSDataType[] {TSDataType.DOUBLE, TSDataType.INT64}, candidates.get("new"));
+      Assert.assertArrayEquals(new TSDataType[] {null, TSDataType.INT32}, candidates.get("sparse"));
+      Assert.assertArrayEquals(new TSDataType[] {null, null}, candidates.get("empty"));
+    } finally {
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+      Files.deleteIfExists(file.toPath());
+    }
+  }
+
+  @Test
+  public void testLoadChecksExistingVariantBindingAfterValidation() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.INT64, true);
+    assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.UNKNOWN, true);
+    assertLoadDeviceValidation(TSDataType.VARIANT, null, true);
+  }
+
+  @Test
+  public void testLoadRejectsIncompatibleVariantBinding() {
+    final LoadAnalyzeTypeMismatchException mismatch =
+        Assert.assertThrows(
+            LoadAnalyzeTypeMismatchException.class,
+            () -> assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.BOOLEAN, true));
+    Assert.assertTrue(mismatch.getMessage().contains("device1"));
+    Assert.assertTrue(mismatch.getMessage().contains("s1"));
+    Assert.assertTrue(mismatch.getMessage().contains("INT32"));
+    Assert.assertTrue(mismatch.getMessage().contains("BOOLEAN"));
+  }
+
+  @Test
+  public void testLoadSendsVariantTypesEvenWhenVerificationIsDisabled() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.BOOLEAN, false);
+  }
+
+  @Test
+  public void testLoadDoesNotSendVariantTypesForOrdinaryColumns() throws Exception {
+    assertLoadDeviceValidation(TSDataType.INT64, null, true);
+  }
+
+  private void assertLoadDeviceValidation(
+      final TSDataType fieldType, final TSDataType existingBinding, final boolean verifyTypes)
+      throws Exception {
+    final Metadata metadata = mock(Metadata.class);
+    final MPPQueryContext context = createTableQueryContext("variant_validation", "db", true);
+    final LoadTsFileTableSchemaCache cache =
+        new LoadTsFileTableSchemaCache(metadata, context, false, verifyTypes);
+    try {
+      cache.setDatabase("db");
+      cache.setTableSchemaMap(
+          new HashMap<>(
               Map.of(
-                  firstDevice,
-                  new TSDataType[] {TSDataType.INT64, TSDataType.TEXT},
-                  secondDevice,
-                  new TSDataType[] {TSDataType.INT64, TSDataType.TEXT}));
+                  "table1",
+                  new TableSchema(
+                      "table1",
+                      List.of(
+                          new MeasurementSchema("tag1", TSDataType.STRING),
+                          new MeasurementSchema("s1", TSDataType.INT32)),
+                      List.of(ColumnCategory.TAG, ColumnCategory.FIELD)))));
+      when(metadata.validateTableHeaderSchema4TsFile(
+              eq("db"), any(), eq(context), anyBoolean(), eq(true), any(AtomicBoolean.class)))
+          .thenReturn(Optional.of(createTableSchema(fieldType)));
+      doAnswer(
+              invocation -> {
+                final ITableDeviceSchemaValidation request = invocation.getArgument(0);
+                Assert.assertArrayEquals(
+                    new String[] {"device1"}, request.getDeviceIdList().get(0));
+                if (fieldType == TSDataType.VARIANT) {
+                  Assert.assertEquals(List.of("s1"), request.getVariantColumnNameList());
+                  final TSDataType[] row = request.getVariantColumnTypeList().get(0);
+                  Assert.assertArrayEquals(new TSDataType[] {TSDataType.INT32}, row);
+                  row[0] = existingBinding;
+                } else {
+                  Assert.assertTrue(request.getVariantColumnNameList().isEmpty());
+                  Assert.assertTrue(request.getVariantColumnTypeList().isEmpty());
+                }
+                return null;
+              })
+          .when(metadata)
+          .validateDeviceSchema(any(), eq(context));
 
-      schemaCache.flush();
-
-      final ArgumentCaptor<List<IDeviceID>> deviceCaptor = ArgumentCaptor.forClass(List.class);
-      final ArgumentCaptor<List<String>> columnCaptor = ArgumentCaptor.forClass(List.class);
-      verify(metadata)
-          .fetchVariantColumnTypesForLoad(
-              eq("db"), eq("table1"), deviceCaptor.capture(), columnCaptor.capture(), eq(context));
-      Assert.assertEquals(2, deviceCaptor.getValue().size());
-      Assert.assertTrue(deviceCaptor.getValue().contains(firstDevice));
-      Assert.assertTrue(deviceCaptor.getValue().contains(secondDevice));
-      Assert.assertEquals(Arrays.asList("v1", "v2"), columnCaptor.getValue());
+      final TimeseriesMetadata measurement = new TimeseriesMetadata();
+      measurement.setMeasurementId("s1");
+      measurement.setTsDataType(TSDataType.INT32);
+      final Statistics<?> stats = Statistics.getStatsByType(TSDataType.INT32);
+      stats.update(1L, 7);
+      measurement.setStatistics(stats);
+      cache.autoCreateAndVerify(
+          new StringArrayDeviceID(new String[] {"table1", "device1"}), List.of(measurement));
+      cache.flush();
+      verify(metadata).validateDeviceSchema(any(), eq(context));
     } finally {
-      schemaCache.close();
-      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
-    }
-  }
-
-  @Test
-  public void testLoadVariantSourceTypeCacheRetainsOnlyVariantColumns() throws Exception {
-    final Metadata metadata = mock(Metadata.class);
-    final MPPQueryContext context =
-        createTableQueryContext("variant_load_source_cache", "db", true);
-    final LoadTsFileTableSchemaCache schemaCache =
-        new LoadTsFileTableSchemaCache(metadata, context, false, true);
-    final IDeviceID variantDevice = new StringArrayDeviceID(new String[] {"table1", "device1"});
-    final IDeviceID normalDevice = new StringArrayDeviceID(new String[] {"table2", "device2"});
-    final AtomicBoolean variantColumnTypesRequested = new AtomicBoolean(false);
-    final AtomicBoolean normalColumnTypesRequested = new AtomicBoolean(false);
-    try {
-      getVariantColumns(schemaCache).put("table1", Collections.singletonList("v1"));
-      getVariantColumns(schemaCache).put("table2", Collections.emptyList());
-
-      schemaCache.setCurrentDeviceColumnTypes(
-          variantDevice,
-          variantColumns -> {
-            variantColumnTypesRequested.set(true);
-            Assert.assertEquals(Collections.singletonList("v1"), variantColumns);
-            return Collections.singletonMap("v1", TSDataType.INT32);
-          });
-      Assert.assertEquals(
-          Collections.singletonMap("v1", TSDataType.INT32),
-          getCurrentDeviceColumnTypes(schemaCache).get(variantDevice));
-      schemaCache.setCurrentDeviceColumnTypes(
-          variantDevice,
-          Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT, "regular", TSDataType.DOUBLE));
-      schemaCache.setCurrentDeviceColumnTypes(
-          normalDevice,
-          variantColumns -> {
-            normalColumnTypesRequested.set(true);
-            return Map.of("regular", TSDataType.DOUBLE);
-          });
-
-      Assert.assertTrue(variantColumnTypesRequested.get());
-      Assert.assertFalse(normalColumnTypesRequested.get());
-      Assert.assertEquals(
-          Collections.singletonMap("v1", TSDataType.INT32),
-          getCurrentDeviceColumnTypes(schemaCache).get(variantDevice));
-      Assert.assertFalse(getCurrentDeviceColumnTypes(schemaCache).containsKey(normalDevice));
-    } finally {
-      schemaCache.close();
-      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
-    }
-  }
-
-  @Test
-  public void testLoadVariantSchemaFetchRejectsIncompatibleDeviceType() throws Exception {
-    final Metadata metadata = mock(Metadata.class);
-    final MPPQueryContext context = createTableQueryContext("variant_load_mismatch", "db", true);
-    final LoadTsFileTableSchemaCache schemaCache =
-        new LoadTsFileTableSchemaCache(metadata, context, false, true);
-    final IDeviceID device = new StringArrayDeviceID(new String[] {"table1", "device1"});
-    try {
-      schemaCache.setDatabase("db");
-      configureVariantValidationBatch(
-          schemaCache, device, null, Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
-      when(metadata.fetchVariantColumnTypesForLoad(
-              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
-          .thenReturn(Map.of(device, new TSDataType[] {TSDataType.BOOLEAN, TSDataType.TEXT}));
-
-      final LoadAnalyzeTypeMismatchException exception =
-          Assert.assertThrows(LoadAnalyzeTypeMismatchException.class, schemaCache::flush);
-      Assert.assertTrue(exception.getMessage().contains("device1"));
-      Assert.assertTrue(exception.getMessage().contains("v1"));
-      Assert.assertTrue(exception.getMessage().contains("INT32"));
-      Assert.assertTrue(exception.getMessage().contains("BOOLEAN"));
-    } finally {
-      schemaCache.close();
-      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
-    }
-  }
-
-  @Test
-  public void testLoadVariantSchemaFetchSkipsUnknownAndMissingBindings() throws Exception {
-    final Metadata metadata = mock(Metadata.class);
-    final MPPQueryContext context = createTableQueryContext("variant_load_unknown", "db", true);
-    final LoadTsFileTableSchemaCache schemaCache =
-        new LoadTsFileTableSchemaCache(metadata, context, false, true);
-    final IDeviceID unknownTargetDevice =
-        new StringArrayDeviceID(new String[] {"table1", "unknown-target"});
-    final IDeviceID missingTargetDevice =
-        new StringArrayDeviceID(new String[] {"table1", "missing-target"});
-    final IDeviceID unknownSourceDevice =
-        new StringArrayDeviceID(new String[] {"table1", "unknown-source"});
-    try {
-      schemaCache.setDatabase("db");
-      configureVariantValidationBatch(
-          schemaCache,
-          unknownTargetDevice,
-          missingTargetDevice,
-          Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
-      getCurrentBatchDevices(schemaCache).get("table1").add(unknownSourceDevice);
-      schemaCache.setCurrentDeviceColumnTypes(
-          missingTargetDevice, Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
-      schemaCache.setCurrentDeviceColumnTypes(
-          unknownSourceDevice, Map.of("v1", TSDataType.UNKNOWN, "v2", TSDataType.TEXT));
-
-      when(metadata.fetchVariantColumnTypesForLoad(
-              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
-          .thenReturn(
-              Map.of(
-                  unknownTargetDevice,
-                  new TSDataType[] {TSDataType.UNKNOWN, TSDataType.TEXT},
-                  unknownSourceDevice,
-                  new TSDataType[] {TSDataType.BOOLEAN, TSDataType.TEXT}));
-
-      schemaCache.flush();
-      verify(metadata)
-          .fetchVariantColumnTypesForLoad(
-              eq("db"), eq("table1"), anyList(), eq(Arrays.asList("v1", "v2")), eq(context));
-    } finally {
-      schemaCache.close();
-      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
-    }
-  }
-
-  @Test
-  public void testLoadVariantSchemaFetchDoesNotThrowWhenVerificationIsDisabled() throws Exception {
-    final Metadata metadata = mock(Metadata.class);
-    final MPPQueryContext context = createTableQueryContext("variant_load_skip", "db", true);
-    final LoadTsFileTableSchemaCache schemaCache =
-        new LoadTsFileTableSchemaCache(metadata, context, false, false);
-    final IDeviceID device = new StringArrayDeviceID(new String[] {"table1", "device1"});
-    try {
-      schemaCache.setDatabase("db");
-      configureVariantValidationBatch(
-          schemaCache, device, null, Map.of("v1", TSDataType.INT32, "v2", TSDataType.TEXT));
-      when(metadata.fetchVariantColumnTypesForLoad(
-              anyString(), anyString(), anyList(), anyList(), any(MPPQueryContext.class)))
-          .thenReturn(Map.of(device, new TSDataType[] {TSDataType.BOOLEAN, TSDataType.TEXT}));
-
-      schemaCache.flush();
-    } finally {
-      schemaCache.close();
+      cache.close();
       DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
     }
   }
@@ -1020,7 +1036,7 @@ public class LoadTsFileAnalyzerTest {
   }
 
   private void injectTableSchemaCache(
-      final LoadTsFileAnalyzer analyzer, final TrackingLoadTsFileTableSchemaCache schemaCache)
+      final LoadTsFileAnalyzer analyzer, final LoadTsFileTableSchemaCache schemaCache)
       throws Exception {
     final Field tableSchemaCacheField =
         LoadTsFileAnalyzer.class.getDeclaredField("tableSchemaCache");
@@ -1151,47 +1167,6 @@ public class LoadTsFileAnalyzerTest {
     return context;
   }
 
-  private void configureVariantValidationBatch(
-      final LoadTsFileTableSchemaCache schemaCache,
-      final IDeviceID firstDevice,
-      final IDeviceID secondDevice,
-      final Map<String, TSDataType> firstDeviceColumnTypes)
-      throws Exception {
-    getCurrentBatchDevices(schemaCache)
-        .put("table1", new LinkedHashSet<>(Collections.singleton(firstDevice)));
-    if (secondDevice != null) {
-      getCurrentBatchDevices(schemaCache).get("table1").add(secondDevice);
-    }
-    getVariantColumns(schemaCache).put("table1", Arrays.asList("v1", "v2"));
-    schemaCache.setCurrentDeviceColumnTypes(firstDevice, firstDeviceColumnTypes);
-  }
-
-  @SuppressWarnings("unchecked")
-  private Map<String, Set<IDeviceID>> getCurrentBatchDevices(
-      final LoadTsFileTableSchemaCache schemaCache) throws Exception {
-    final Field field =
-        LoadTsFileTableSchemaCache.class.getDeclaredField("currentBatchTable2Devices");
-    field.setAccessible(true);
-    return (Map<String, Set<IDeviceID>>) field.get(schemaCache);
-  }
-
-  @SuppressWarnings("unchecked")
-  private Map<String, List<String>> getVariantColumns(final LoadTsFileTableSchemaCache schemaCache)
-      throws Exception {
-    final Field field = LoadTsFileTableSchemaCache.class.getDeclaredField("tableVariantColumns");
-    field.setAccessible(true);
-    return (Map<String, List<String>>) field.get(schemaCache);
-  }
-
-  @SuppressWarnings("unchecked")
-  private Map<IDeviceID, Map<String, TSDataType>> getCurrentDeviceColumnTypes(
-      final LoadTsFileTableSchemaCache schemaCache) throws Exception {
-    final Field field =
-        LoadTsFileTableSchemaCache.class.getDeclaredField("currentBatchDeviceColumnTypes");
-    field.setAccessible(true);
-    return (Map<IDeviceID, Map<String, TSDataType>>) field.get(schemaCache);
-  }
-
   private static class TrackingLoadTsFileTableSchemaCache extends LoadTsFileTableSchemaCache {
 
     private final Set<List<Object>> verifiedDevices = new HashSet<>();
@@ -1201,14 +1176,8 @@ public class LoadTsFileAnalyzerTest {
     }
 
     @Override
-    public void autoCreateAndVerify(final IDeviceID device) {
-      verifiedDevices.add(Arrays.asList(device.getSegments()));
-    }
-
-    @Override
     public void autoCreateAndVerify(
-        final IDeviceID device,
-        final Function<List<String>, Map<String, TSDataType>> deviceColumnTypesSupplier) {
+        final IDeviceID device, final List<TimeseriesMetadata> measurements) {
       verifiedDevices.add(Arrays.asList(device.getSegments()));
     }
 

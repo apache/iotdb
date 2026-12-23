@@ -65,8 +65,6 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.EncryptUtils;
-import org.apache.tsfile.enums.TSDataType;
-import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.TimeseriesMetadata;
@@ -83,13 +81,10 @@ import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.DATABASE_NOT_SPECIFIED;
@@ -846,13 +841,9 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
           IoTDBDescriptor.getInstance().getConfig().isCacheLastValuesForLoad());
       getOrCreateTableSchemaCache().setCurrentTimeIndex(tsFileResource.getTimeIndex());
 
-      for (IDeviceID deviceId : device2TimeseriesMetadata.keySet()) {
-        getOrCreateTableSchemaCache()
-            .autoCreateAndVerify(
-                deviceId,
-                variantColumns ->
-                    getDeviceVariantColumnTypes(
-                        device2TimeseriesMetadata.get(deviceId), variantColumns));
+      for (final Map.Entry<IDeviceID, List<TimeseriesMetadata>> entry :
+          device2TimeseriesMetadata.entrySet()) {
+        getOrCreateTableSchemaCache().autoCreateAndVerify(entry.getKey(), entry.getValue());
       }
 
       writePointCount += getWritePointCount(device2TimeseriesMetadata);
@@ -923,29 +914,6 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
         .filter(timeseriesMetadata -> !timeseriesMetadata.getMeasurementId().isEmpty())
         .mapToLong(t -> t.getStatistics().getCount())
         .sum();
-  }
-
-  private static Map<String, TSDataType> getDeviceVariantColumnTypes(
-      final List<TimeseriesMetadata> timeseriesMetadataList, final List<String> variantColumns) {
-    final Set<String> variantColumnSet = new HashSet<>(variantColumns);
-    final Map<String, TSDataType> columnTypes = new HashMap<>();
-    for (final TimeseriesMetadata metadata : timeseriesMetadataList) {
-      final String columnName = metadata.getMeasurementId();
-      if (!variantColumnSet.contains(columnName)) {
-        continue;
-      }
-      TSDataType dataType = metadata.getTsDataType();
-      if (dataType == TSDataType.VARIANT) {
-        dataType =
-            metadata.getChunkMetadataList().stream()
-                .map(IChunkMetadata::getDataType)
-                .filter(type -> type != null && type != TSDataType.VARIANT)
-                .findFirst()
-                .orElse(TSDataType.UNKNOWN);
-      }
-      columnTypes.put(columnName, dataType);
-    }
-    return columnTypes;
   }
 
   private void addWritePointCount(long writePointCount) {
