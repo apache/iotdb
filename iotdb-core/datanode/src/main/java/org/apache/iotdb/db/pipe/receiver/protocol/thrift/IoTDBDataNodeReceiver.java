@@ -550,6 +550,10 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
           case TRANSFER_CONFIG_SNAPSHOT_SEAL:
             {
               try {
+                if (requestType == PipeRequestType.HANDSHAKE_CONFIGNODE_V1
+                    || requestType == PipeRequestType.HANDSHAKE_CONFIGNODE_V2) {
+                  clearConfigNodePipeHandshakeCredential();
+                }
                 // Config requests will first be received by the DataNode receiver,
                 // then transferred to ConfigNode receiver to execute.
                 final Pair<TPipeTransferResp, Integer> respWithReceiverNodeId =
@@ -1575,6 +1579,11 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     return configPipeReceiverRuntimeSessionKey.get() != null;
   }
 
+  private void clearConfigNodePipeHandshakeCredential() {
+    PipeReceiverRuntimeRegistry.getInstance()
+        .deregister(configPipeReceiverRuntimeSessionKey.getAndSet(null));
+  }
+
   private static Map<String, String> parseHandshakeV2Params(final TPipeTransferReq req) {
     if (req.getBody() == null) {
       return Collections.emptyMap();
@@ -2249,8 +2258,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   public synchronized void handleExit() {
     lastSuccessfulUnidirectionalHandshake = null;
     lastSuccessfulUnidirectionalHandshakeResp = null;
-    PipeReceiverRuntimeRegistry.getInstance()
-        .deregister(configPipeReceiverRuntimeSessionKey.getAndSet(null));
+    clearConfigNodePipeHandshakeCredential();
     clearSliceReqHandler();
     if (Objects.nonNull(configReceiverId.get())) {
       try {

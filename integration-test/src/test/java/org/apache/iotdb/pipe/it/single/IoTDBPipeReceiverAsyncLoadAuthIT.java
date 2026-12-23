@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressor;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressorFactory;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapOneByteResponse;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferHandshakeConstant;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferCompressedReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferPipeReceiverRuntimeInfoCleanupReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSliceReq;
@@ -248,7 +249,8 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
         CommonDescriptor.getInstance()
             .getConfig()
             .getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
-    final TPipeTransferReq handshakeRequest = buildConfigNodeHandshakeReq();
+    final TPipeTransferReq handshakeRequest =
+        buildConfigNodeHandshakeReq(SessionConfig.DEFAULT_PASSWORD);
     final TPipeTransferReq compressedSnapshotPiece =
         buildCompressedConfigSnapshotPiece(preAuthLimit + 1);
     Assert.assertTrue(
@@ -277,25 +279,44 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
               + response.getStatus(),
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           response.getStatus().getCode());
+
+      final TPipeTransferResp failedHandshakeResponse =
+          client.pipeTransfer(buildConfigNodeHandshakeReq("incorrect-password"));
+      Assert.assertEquals(
+          TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode(),
+          failedHandshakeResponse.getStatus().getCode());
+
+      final TPipeTransferReq malformedCompressedRequest =
+          new TPipeTransferReq()
+              .setVersion((byte) 1)
+              .setType(PipeRequestType.TRANSFER_COMPRESSED.getType())
+              .setBody(new byte[0]);
+      final TPipeTransferResp responseAfterFailedHandshake =
+          client.pipeTransfer(malformedCompressedRequest);
+      Assert.assertEquals(
+          "A failed ConfigNode handshake must clear compressed-request admission state",
+          TSStatusCode.NOT_LOGIN.getStatusCode(),
+          responseAfterFailedHandshake.getStatus().getCode());
     }
 
     try (final Socket socket = new Socket(dataNode.getIp(), dataNode.getPipeAirGapReceiverPort())) {
       socket.setSoTimeout(5_000);
-      assertAirGapPipeTransferSucceeded(socket, buildConfigNodeHandshakeReq());
+      assertAirGapPipeTransferSucceeded(
+          socket, buildConfigNodeHandshakeReq(SessionConfig.DEFAULT_PASSWORD));
       assertAirGapPipeTransferSucceeded(
           socket, buildCompressedConfigSnapshotPiece(preAuthLimit + 1));
     }
   }
 
-  private static TPipeTransferReq buildConfigNodeHandshakeReq() throws IOException {
+  private static TPipeTransferReq buildConfigNodeHandshakeReq(final String password)
+      throws IOException {
     final Map<String, String> params = new HashMap<>();
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CLUSTER_ID, SENDER_CLUSTER_ID);
     params.put(
         PipeTransferHandshakeConstant.HANDSHAKE_KEY_TIME_PRECISION,
         CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_USERNAME, SessionConfig.DEFAULT_USER);
-    params.put(
-        PipeTransferHandshakeConstant.HANDSHAKE_KEY_PASSWORD, SessionConfig.DEFAULT_PASSWORD);
+    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PASSWORD, password);
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PIPE_NAME, "compressed_config_snapshot");
     params.put(
         PipeTransferHandshakeConstant.HANDSHAKE_KEY_PIPE_CREATION_TIME,
