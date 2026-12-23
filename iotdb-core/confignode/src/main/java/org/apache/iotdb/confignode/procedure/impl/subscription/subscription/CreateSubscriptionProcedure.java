@@ -373,6 +373,9 @@ public class CreateSubscriptionProcedure extends AbstractOperateSubscriptionAndP
     for (final String consensusTopicName : consensusTopicNames) {
       ReadWriteIOUtils.write(consensusTopicName, stream);
     }
+
+    ReadWriteIOUtils.write(subscribeReq.isSetIsTableModel(), stream);
+    ReadWriteIOUtils.write(subscribeReq.isTableModel, stream);
   }
 
   @Override
@@ -430,6 +433,14 @@ public class CreateSubscriptionProcedure extends AbstractOperateSubscriptionAndP
       size = ReadWriteIOUtils.readInt(byteBuffer);
       for (int i = 0; i < size; ++i) {
         consensusTopicNames.add(ReadWriteIOUtils.readString(byteBuffer));
+      }
+    }
+
+    if (byteBuffer.hasRemaining()) {
+      final boolean isTableModelSet = ReadWriteIOUtils.readBool(byteBuffer);
+      final boolean isTableModel = ReadWriteIOUtils.readBool(byteBuffer);
+      if (isTableModelSet) {
+        subscribeReq.setIsTableModel(isTableModel);
       }
     }
   }
@@ -495,5 +506,10 @@ public class CreateSubscriptionProcedure extends AbstractOperateSubscriptionAndP
   @TestOnly
   public List<CreatePipeProcedureV2> getCreatePipeProcedures() {
     return this.createPipeProcedures;
+  }
+
+  @TestOnly
+  public TSubscribeReq getSubscribeReq() {
+    return this.subscribeReq;
   }
 }
