@@ -33,10 +33,14 @@ import org.apache.ratis.thirdparty.io.netty.buffer.UnpooledByteBufAllocator;
 import org.apache.ratis.thirdparty.io.netty.channel.epoll.Epoll;
 import org.junit.Test;
 
+import java.io.BufferedReader;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -59,6 +63,7 @@ import java.util.concurrent.locks.LockSupport;
 import java.util.function.DoubleSupplier;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -111,6 +116,119 @@ public class PrometheusReporterTest {
       config.setPrometheusReporterPort(originalPort);
       config.setPrometheusReporterUsername(originalUser);
       config.setPrometheusReporterPassword(originalPassword);
+    }
+  }
+
+  @Test
+  public void testEarlyRejectionWithExpectContinue() throws Exception {
+    try (PrometheusHttpServer server = new PrometheusHttpServer("valid"::equals, () -> "ok")) {
+      server.bind(0, null);
+      HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+      URI uri = URI.create("http://127.0.0.1:" + server.port() + "/metrics");
+      HttpRequest followUp =
+          HttpRequest.newBuilder(uri)
+              .timeout(Duration.ofSeconds(5))
+              .header("Authorization", "valid")
+              .build();
+      for (String method : new String[] {"POST", "GET"}) {
+        HttpRequest request =
+            HttpRequest.newBuilder(uri)
+                .timeout(Duration.ofSeconds(5))
+                .expectContinue(true)
+                .method(method, HttpRequest.BodyPublishers.ofByteArray(new byte[1024]))
+                .build();
+        HttpResponse<String> rejected = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals("POST".equals(method) ? 404 : 401, rejected.statusCode());
+        HttpResponse<String> next = client.send(followUp, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, next.statusCode());
+        assertEquals("ok", next.body());
+        assertEquals("close", rejected.headers().firstValue("Connection").orElse(""));
+      }
+    }
+  }
+
+  @Test
+  public void testPipelinedScrapesWaitForPreviousResponse() throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    CountDownLatch first = new CountDownLatch(1);
+    CountDownLatch second = new CountDownLatch(1);
+    int size = 8 * 1024 * 1024;
+    try (PrometheusHttpServer server =
+            new PrometheusHttpServer(
+                h -> true,
+                () -> {
+                  int id = calls.incrementAndGet();
+                  (id == 1 ? first : second).countDown();
+                  return Integer.toString(id).repeat(id == 1 ? size : 1);
+                });
+        Socket socket = new Socket()) {
+      server.bind(0, null);
+      socket.setReceiveBufferSize(32768);
+      socket.connect(new InetSocketAddress("127.0.0.1", server.port()), 5000);
+      socket.setSoTimeout(10000);
+      String get = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n\r\n";
+      socket.getOutputStream().write(get.repeat(4).getBytes(StandardCharsets.US_ASCII));
+      assertTrue(first.await(5, TimeUnit.SECONDS));
+      // Leave the first response unread until the server has filled the socket buffers.
+      assertFalse(second.await(500, TimeUnit.MILLISECONDS));
+      BufferedReader reader =
+          new BufferedReader(
+              new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+      for (int id = 1; id <= 4; id++) {
+        assertEquals("HTTP/1.1 200 OK", reader.readLine());
+        while (!reader.readLine().isEmpty()) {
+          // Skip response headers.
+        }
+        int total = 0;
+        for (int length; (length = Integer.parseInt(reader.readLine(), 16)) != 0; ) {
+          assertEquals(Integer.toString(id).repeat(length), reader.readLine());
+          total += length;
+        }
+        assertEquals("", reader.readLine());
+        assertEquals(id == 1 ? size : 1, total);
+      }
+      assertEquals(4, calls.get());
+    }
+  }
+
+  @Test
+  public void testPipelinedRejectionsPreserveResponseOrder() throws Exception {
+    AtomicInteger calls = new AtomicInteger();
+    try (PrometheusHttpServer server =
+            new PrometheusHttpServer(
+                "valid"::equals, () -> Integer.toString(calls.incrementAndGet()));
+        Socket socket = new Socket()) {
+      server.bind(0, null);
+      socket.connect(new InetSocketAddress("127.0.0.1", server.port()), 5000);
+      socket.setSoTimeout(5000);
+      String get = "GET /metrics HTTP/1.1\r\nHost: localhost\r\n";
+      String authorized = get + "Authorization: valid\r\n";
+      String requests =
+          authorized
+              + "\r\n"
+              + get
+              + "\r\n"
+              + "GET /other HTTP/1.1\r\nHost: localhost\r\n\r\n"
+              + authorized
+              + "Connection: close\r\n\r\n";
+      socket.getOutputStream().write(requests.getBytes(StandardCharsets.US_ASCII));
+      BufferedReader reader =
+          new BufferedReader(
+              new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII));
+      List<String> responses = new ArrayList<>();
+      for (String line; (line = reader.readLine()) != null; ) {
+        if (line.startsWith("HTTP/1.1 ")) {
+          responses.add(line);
+        }
+      }
+      assertEquals(
+          List.of(
+              "HTTP/1.1 200 OK",
+              "HTTP/1.1 401 Unauthorized",
+              "HTTP/1.1 404 Not Found",
+              "HTTP/1.1 200 OK"),
+          responses);
+      assertEquals(2, calls.get());
     }
   }
 

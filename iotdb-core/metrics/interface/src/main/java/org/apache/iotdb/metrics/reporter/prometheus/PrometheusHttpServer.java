@@ -50,7 +50,6 @@ import org.apache.ratis.thirdparty.io.netty.handler.codec.http.HttpRequest;
 import org.apache.ratis.thirdparty.io.netty.handler.codec.http.HttpResponse;
 import org.apache.ratis.thirdparty.io.netty.handler.codec.http.HttpResponseStatus;
 import org.apache.ratis.thirdparty.io.netty.handler.codec.http.HttpServerCodec;
-import org.apache.ratis.thirdparty.io.netty.handler.codec.http.HttpServerKeepAliveHandler;
 import org.apache.ratis.thirdparty.io.netty.handler.codec.http.HttpUtil;
 import org.apache.ratis.thirdparty.io.netty.handler.codec.http.HttpVersion;
 import org.apache.ratis.thirdparty.io.netty.handler.codec.http.QueryStringDecoder;
@@ -68,6 +67,7 @@ import org.slf4j.LoggerFactory;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.util.ArrayDeque;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
@@ -149,7 +149,6 @@ final class PrometheusHttpServer implements AutoCloseable {
                             // ChunkedWriteHandler flushes every chunk. Batch flushes within a read.
                             new FlushConsolidationHandler(8, true),
                             new HttpServerCodec(),
-                            new HttpServerKeepAliveHandler(),
                             new ChunkedWriteHandler(),
                             new MetricsHandler());
                   }
@@ -214,7 +213,16 @@ final class PrometheusHttpServer implements AutoCloseable {
     }
   }
 
+  // Keep neither request headers (including credentials) nor snapshots in the pipeline queue.
+  private record PendingRequest(
+      HttpVersion version, HttpResponseStatus status, boolean keepAlive) {}
+
   private final class MetricsHandler extends SimpleChannelInboundHandler<HttpObject> {
+    private static final int MAX_PENDING_REQUESTS = 16;
+    private final ArrayDeque<PendingRequest> pending = new ArrayDeque<>();
+    private boolean writing;
+    private boolean closing;
+
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, HttpObject message) {
       // Route on headers. SimpleChannelInboundHandler releases each unused body chunk.
@@ -224,46 +232,87 @@ final class PrometheusHttpServer implements AutoCloseable {
         }
         return;
       }
+      if (closing) {
+        return;
+      }
+      // Turning off auto-read cannot recall requests already decoded in this read. Reserve
+      // the last slot for a final 503 so overload never reorders earlier responses.
+      HttpResponseStatus status =
+          pending.size() == MAX_PENDING_REQUESTS - 1
+              ? HttpResponseStatus.SERVICE_UNAVAILABLE
+              : requestStatus(request);
+      boolean keepAlive =
+          request.decoderResult().isSuccess()
+              && HttpUtil.isKeepAlive(request)
+              && !HttpUtil.is100ContinueExpected(request)
+              && !HttpResponseStatus.SERVICE_UNAVAILABLE.equals(status);
+      closing = !keepAlive;
+      PendingRequest next = new PendingRequest(request.protocolVersion(), status, keepAlive);
+      if (writing) {
+        pending.addLast(next);
+        ctx.channel().config().setAutoRead(false);
+      } else {
+        respond(ctx, next);
+      }
+    }
+
+    private HttpResponseStatus requestStatus(HttpRequest request) {
       if (!request.decoderResult().isSuccess()) {
         Throwable cause = request.decoderResult().cause();
-        HttpResponseStatus status = HttpResponseStatus.BAD_REQUEST;
         if (cause instanceof TooLongHttpLineException) {
-          status = HttpResponseStatus.REQUEST_URI_TOO_LONG;
-        } else if (cause instanceof TooLongHttpHeaderException) {
-          status = HttpResponseStatus.REQUEST_HEADER_FIELDS_TOO_LARGE;
+          return HttpResponseStatus.REQUEST_URI_TOO_LONG;
         }
-        reject(ctx, request, status);
-        return;
+        if (cause instanceof TooLongHttpHeaderException) {
+          return HttpResponseStatus.REQUEST_HEADER_FIELDS_TOO_LARGE;
+        }
+        return HttpResponseStatus.BAD_REQUEST;
       }
       if (!HttpMethod.GET.equals(request.method()) || !isMetricsPath(request.uri())) {
-        reject(ctx, request, HttpResponseStatus.NOT_FOUND);
-        return;
+        return HttpResponseStatus.NOT_FOUND;
       }
-      if (!authenticate.test(request.headers().get(HttpHeaderNames.AUTHORIZATION))) {
-        reject(ctx, request, HttpResponseStatus.UNAUTHORIZED);
-        return;
-      }
+      return authenticate.test(request.headers().get(HttpHeaderNames.AUTHORIZATION))
+          ? HttpResponseStatus.OK
+          : HttpResponseStatus.UNAUTHORIZED;
+    }
+
+    private void respond(ChannelHandlerContext ctx, PendingRequest request) {
+      writing = true;
       if (stopping || inFlight.register() < 0) {
         reject(ctx, request, HttpResponseStatus.SERVICE_UNAVAILABLE);
         return;
       }
       ChannelFuture write = null;
       try {
-        // Shutdown can start between the first check and registration.
-        write =
-            stopping
-                ? reject(ctx, request, HttpResponseStatus.SERVICE_UNAVAILABLE)
-                : sendMetrics(ctx, request);
+        if (stopping) {
+          write = reject(ctx, request, HttpResponseStatus.SERVICE_UNAVAILABLE);
+        } else if (request.status() != HttpResponseStatus.OK) {
+          write = reject(ctx, request, request.status());
+        } else {
+          write = sendMetrics(ctx, request);
+        }
       } finally {
         if (write == null) {
           inFlight.arriveAndDeregister();
         } else {
-          write.addListener(future -> inFlight.arriveAndDeregister());
+          write.addListener((ChannelFutureListener) future -> finishWrite(ctx, request, future));
         }
       }
     }
 
-    private ChannelFuture sendMetrics(ChannelHandlerContext ctx, HttpRequest request) {
+    private void finishWrite(
+        ChannelHandlerContext ctx, PendingRequest request, ChannelFuture future) {
+      inFlight.arriveAndDeregister();
+      if (!future.isSuccess() || !request.keepAlive() || !ctx.channel().isActive()) {
+        ctx.close();
+      } else if (pending.isEmpty()) {
+        writing = false;
+        ctx.channel().config().setAutoRead(ctx.channel().isWritable());
+      } else {
+        respond(ctx, pending.removeFirst());
+      }
+    }
+
+    private ChannelFuture sendMetrics(ChannelHandlerContext ctx, PendingRequest request) {
       String metrics;
       try {
         metrics = scrape.get();
@@ -271,39 +320,41 @@ final class PrometheusHttpServer implements AutoCloseable {
         LOGGER.error(MetricsMessages.LOG_FAILED_TO_COLLECT_PROMETHEUS_METRICS_4C5DE8B5, e);
         return reject(ctx, request, HttpResponseStatus.INTERNAL_SERVER_ERROR);
       }
-      HttpResponse response =
-          new DefaultHttpResponse(request.protocolVersion(), HttpResponseStatus.OK);
+      HttpResponse response = new DefaultHttpResponse(request.version(), HttpResponseStatus.OK);
       response.headers().set(HttpHeaderNames.CONTENT_TYPE, "text/plain");
-      if (HttpVersion.HTTP_1_1.equals(request.protocolVersion())) {
+      if (HttpVersion.HTTP_1_1.equals(request.version())) {
         HttpUtil.setTransferEncodingChunked(response, true);
       } else {
         HttpUtil.setContentLength(response, ByteBufUtil.utf8Bytes(metrics));
       }
-      HttpUtil.setKeepAlive(response, HttpUtil.isKeepAlive(request));
+      HttpUtil.setKeepAlive(response, request.keepAlive());
       ctx.write(response);
-      return ctx.writeAndFlush(new HttpChunkedInput(new MetricsChunks(metrics)))
-          .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
+      return ctx.writeAndFlush(new HttpChunkedInput(new MetricsChunks(metrics)));
     }
 
     private ChannelFuture reject(
-        ChannelHandlerContext ctx, HttpRequest request, HttpResponseStatus status) {
-      HttpResponse response = new DefaultFullHttpResponse(request.protocolVersion(), status);
+        ChannelHandlerContext ctx, PendingRequest request, HttpResponseStatus status) {
+      HttpResponse response = new DefaultFullHttpResponse(request.version(), status);
       if (status.equals(HttpResponseStatus.UNAUTHORIZED)) {
         response.headers().set(HttpHeaderNames.WWW_AUTHENTICATE, "Basic realm=\"metrics\"");
       }
       HttpUtil.setContentLength(response, 0);
-      HttpUtil.setKeepAlive(
-          response,
-          !HttpResponseStatus.INTERNAL_SERVER_ERROR.equals(status)
-              && !HttpResponseStatus.SERVICE_UNAVAILABLE.equals(status)
-              && request.decoderResult().isSuccess()
-              && HttpUtil.isKeepAlive(request));
-      return ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
+      boolean keepAlive = request.keepAlive() && status.code() < 500;
+      HttpUtil.setKeepAlive(response, keepAlive);
+      ChannelFuture write = ctx.writeAndFlush(response);
+      if (status.code() >= 500) {
+        // A terminal error overrides the original request's keep-alive preference.
+        closing = true;
+        write.addListener(ChannelFutureListener.CLOSE);
+      }
+      return write;
     }
 
     @Override
     public void channelWritabilityChanged(ChannelHandlerContext ctx) {
-      ctx.channel().config().setAutoRead(ctx.channel().isWritable());
+      ctx.channel()
+          .config()
+          .setAutoRead(pending.isEmpty() && !closing && ctx.channel().isWritable());
       ctx.fireChannelWritabilityChanged();
     }
 
