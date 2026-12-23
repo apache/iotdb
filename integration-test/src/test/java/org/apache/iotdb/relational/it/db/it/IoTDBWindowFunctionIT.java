@@ -461,6 +461,24 @@ public class IoTDBWindowFunctionIT {
   }
 
   @Test
+  public void testLagLeadWithNegativeOffset() {
+    String message = "701: Offset must be at least 0";
+    for (String function : new String[] {"lag", "lead"}) {
+      tableAssertTestFail(
+          "SELECT " + function + "(f2, -1) OVER (ORDER BY time) FROM demo3",
+          message,
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT "
+              + function
+              + "(f2, 3 - flow, 99) IGNORE NULLS OVER (ORDER BY time)"
+              + " FROM demo3 WHERE device = 'd1'",
+          message,
+          DATABASE_NAME);
+    }
+  }
+
+  @Test
   public void testRank() {
     String[] expectedHeader = new String[] {"time", "device", "value", "rk"};
     String[] retArray =

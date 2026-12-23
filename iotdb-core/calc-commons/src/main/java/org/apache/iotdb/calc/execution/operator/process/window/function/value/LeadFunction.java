@@ -47,10 +47,10 @@ public class LeadFunction extends ValueWindowFunction {
     }
 
     int length = partition.getPositionCount();
-    int offset = offsetChannel >= 0 ? partition.getInt(offsetChannel, index) : 1;
+    long offset = getOffset(partition, offsetChannel, index);
 
     int pos;
-    if (ignoreNull && offset != 0) {
+    if (ignoreNull && offset > 0) {
       int nonNullCount = 0;
       pos = index + 1;
       while (pos < length) {
@@ -64,7 +64,7 @@ public class LeadFunction extends ValueWindowFunction {
         pos++;
       }
     } else {
-      pos = index + offset;
+      pos = offset >= length - index ? length : index + (int) offset;
     }
 
     if (pos < length) {

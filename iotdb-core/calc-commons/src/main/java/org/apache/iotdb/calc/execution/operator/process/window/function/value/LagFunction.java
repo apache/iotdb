@@ -46,10 +46,10 @@ public class LagFunction extends ValueWindowFunction {
       return;
     }
 
-    int offset = offsetChannel >= 0 ? partition.getInt(offsetChannel, index) : 1;
+    long offset = getOffset(partition, offsetChannel, index);
 
     int pos;
-    if (ignoreNull && offset != 0) {
+    if (ignoreNull && offset > 0) {
       int nonNullCount = 0;
       pos = index - 1;
       while (pos >= 0) {
@@ -63,7 +63,7 @@ public class LagFunction extends ValueWindowFunction {
         pos--;
       }
     } else {
-      pos = index - offset;
+      pos = offset > index ? -1 : index - (int) offset;
     }
 
     if (pos >= 0) {
