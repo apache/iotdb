@@ -20,6 +20,7 @@
 package org.apache.iotdb.cli;
 
 import org.apache.iotdb.cli.AbstractCli.OperationResult;
+import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.cli.type.ExitType;
 import org.apache.iotdb.cli.utils.CliContext;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
@@ -118,7 +119,7 @@ public class AbstractCliTest {
   }
 
   @Test
-  public void testCustomSuccessMessageIsSeparateFromGenericMessage() throws Exception {
+  public void testServerMessageIsAppendedToSuccessMessage() throws Exception {
     String sql = "DROP TABLE test_table";
     String statusMessage =
         "Table deletion task 123 has been submitted for asynchronous execution. "
@@ -136,16 +137,19 @@ public class AbstractCliTest {
       AbstractCli.handleInputCmd(ctx, sql, connection);
 
       String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
-      assertTrue(output.contains(statusMessage));
-      assertTrue(output.contains("The statement is executed successfully"));
-      assertTrue(
-          output.indexOf(statusMessage) < output.indexOf("The statement is executed successfully"));
-      assertFalse(output.contains("The statement is executed successfully. " + statusMessage));
+      assertEquals(
+          String.format(
+                  CliMessages.LOG_MSG_ARG_240992E0,
+                  CliMessages.EXCEPTION_THE_STATEMENT_IS_EXECUTED_SUCCESSFULLY_B07F8CCB
+                      + " "
+                      + statusMessage)
+              + System.lineSeparator(),
+          output);
     }
   }
 
   @Test
-  public void testNoOpSuccessMessageIsSeparateFromGenericMessage() throws Exception {
+  public void testNoOpServerMessageIsAppendedToSuccessMessage() throws Exception {
     String sql = "DROP TABLE IF EXISTS missing_table";
     String statusMessage =
         "Table deletion is asynchronous. The specified table does not exist; no task was submitted.";
@@ -162,11 +166,14 @@ public class AbstractCliTest {
       AbstractCli.handleInputCmd(ctx, sql, connection);
 
       String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
-      assertTrue(output.contains(statusMessage));
-      assertTrue(output.contains("The statement is executed successfully"));
-      assertTrue(
-          output.indexOf(statusMessage) < output.indexOf("The statement is executed successfully"));
-      assertFalse(output.contains("The statement is executed successfully. " + statusMessage));
+      assertEquals(
+          String.format(
+                  CliMessages.LOG_MSG_ARG_240992E0,
+                  CliMessages.EXCEPTION_THE_STATEMENT_IS_EXECUTED_SUCCESSFULLY_B07F8CCB
+                      + " "
+                      + statusMessage)
+              + System.lineSeparator(),
+          output);
     }
   }
 
