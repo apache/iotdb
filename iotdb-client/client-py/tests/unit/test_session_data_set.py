@@ -174,6 +174,45 @@ def test_next_df_after_has_next():
     assert result.next() is None
 
 
+@pytest.mark.parametrize("read_frame", [SessionDataSet.todf, SessionDataSet.next_df])
+def test_dataframe_preserves_trailing_nuls(read_frame):
+    def binary_values(*values):
+        return b"".join(struct.pack(">i", len(value)) + value for value in values)
+
+    # TEXT and STRING are both encoded as binary columns in the TsBlock.
+    header = struct.pack(">iBBiBBB", 2, 5, 5, 3, 2, 3, 3)
+    times = struct.pack(">?qqq", False, 1, 2, 3)
+    text = struct.pack(">?", False) + binary_values(b"a\x00", b"\x00", b"")
+    # The second STRING value is SQL NULL.
+    strings = struct.pack(">?B", True, 0x40) + binary_values(
+        "温度\x00\x00".encode("utf-8"), b"a\x00b"
+    )
+    result = SessionDataSet(
+        sql="select s1, s2 from root.test.d",
+        column_name_list=["s1", "s2"],
+        column_type_list=["TEXT", "STRING"],
+        column_name_index={"s1": 0, "s2": 1},
+        query_id=1,
+        statement_id=1,
+        client=None,
+        session_id=1,
+        query_result=[header + times + text + strings],
+        ignore_timestamp=False,
+        time_out=0,
+        more_data=False,
+        fetch_size=100,
+        zone_id="Asia/Shanghai",
+        time_precision="ms",
+        column_index_2_tsblock_column_index_list=[0, 1],
+    )
+
+    frame = read_frame(result)
+    assert frame["s1"].tolist() == ["a\x00", "\x00", ""]
+    assert frame.at[0, "s2"] == "温度\x00\x00"
+    assert pd.isna(frame.at[1, "s2"])
+    assert frame.at[2, "s2"] == "a\x00b"
+
+
 @pytest.mark.parametrize("max_rows", [2, 3, None])
 def test_pop_rows_then_todf(max_rows):
     result = _result_with_timestamp(False, [_timestamp_block(1), _timestamp_block(3)])
