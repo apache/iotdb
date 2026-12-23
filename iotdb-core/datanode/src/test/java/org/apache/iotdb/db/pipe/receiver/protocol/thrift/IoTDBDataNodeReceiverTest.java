@@ -268,6 +268,31 @@ public class IoTDBDataNodeReceiverTest {
   }
 
   @Test
+  public void testReceiverAcceptsCompressedRequestNestedThroughTopLevelSlice() throws Exception {
+    final TPipeTransferReq handshake =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    final TPipeTransferReq compressedRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(handshake, Collections.emptyList());
+    final ByteBuffer compressedBody = compressedRequest.body.duplicate();
+    final PipeTransferSliceReq sliceRequest =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            1, compressedRequest.getType(), 0, 1, compressedBody, 0, compressedBody.remaining());
+    final TPipeTransferReq strictUnidirectionalRequest =
+        new AirGapPseudoTPipeTransferRequest()
+            .setStrictUnidirectional(true)
+            .setVersion(sliceRequest.getVersion())
+            .setType(sliceRequest.getType())
+            .setBody(sliceRequest.body.duplicate());
+
+    final TPipeTransferResp response =
+        new TestingDataNodeReceiver().receive(strictUnidirectionalRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+  }
+
+  @Test
   public void testAirGapCompressedHandshakeWithinConfiguredLimitIsAccepted() throws Exception {
     final TPipeTransferReq handshake =
         PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
