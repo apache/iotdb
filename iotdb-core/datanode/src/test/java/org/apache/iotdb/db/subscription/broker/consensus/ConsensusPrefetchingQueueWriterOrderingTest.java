@@ -71,6 +71,7 @@ import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -84,7 +85,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ConsensusPrefetchingQueueWriterOrderingTest {
@@ -367,6 +371,97 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertEvent(1, 2000);
     assertNull(queue.poll("consumer"));
     assertEquals(2, walRollAttempts.get());
+  }
+
+  @Test
+  public void testOrderedWriterWalRollIsBoundedWhenAppliedFrontierKeepsAdvancing()
+      throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("bounded-wal-roll"), 1);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Field replayField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("orderedWriterReplay");
+    replayField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    final Map<Integer, Object> replayStates = (Map<Integer, Object>) replayField.get(queue);
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
+    final Field retryDelayField = state.getClass().getDeclaredField("walRollRetryDelayNanos");
+    retryDelayField.setAccessible(true);
+    final Field maxAttemptsField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("MAX_ORDERED_WRITER_WAL_ROLL_ATTEMPTS");
+    maxAttemptsField.setAccessible(true);
+    final int maxAttempts = maxAttemptsField.getInt(null);
+    final Field maxDelayField =
+        ConsensusPrefetchingQueue.class.getDeclaredField(
+            "MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS");
+    maxDelayField.setAccessible(true);
+    final long maxDelay = maxDelayField.getLong(null);
+    final Field initialDelayField =
+        ConsensusPrefetchingQueue.class.getDeclaredField(
+            "INITIAL_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS");
+    initialDelayField.setAccessible(true);
+    final long initialDelay = initialDelayField.getLong(null);
+
+    assertEquals(state, replayStates.get(5));
+    for (int attempt = 0; attempt < maxAttempts + 2; attempt++) {
+      // Bypass the wall-clock delay so this test exercises the attempt budget directly.
+      retryAfterField.setLong(state, 0L);
+      final boolean retryable =
+          (Boolean)
+              forceWalRoll.invoke(
+                  queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE));
+      assertEquals(attempt < maxAttempts, retryable);
+      if (attempt < maxAttempts) {
+        final long delayAfterAttempt = retryDelayField.getLong(state);
+        assertEquals(Math.min(initialDelay * (1L << (attempt + 1)), maxDelay), delayAfterAttempt);
+      }
+      // Advancing the applied frontier must not reset an unresolved WAL roll episode.
+      tracker.recordRemoteAppliedProgress(1000 + attempt + 1L, 5, attempt + 2L);
+    }
+
+    verify(reader, times(maxAttempts)).rollWALFile();
+  }
+
+  @Test
+  public void testOrderedWriterWalRollSkipsLiveWalContainingAppliedFrontier() throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("live-wal-roll"), 1);
+    final WALMetaData liveMetadata = new WALMetaData();
+    liveMetadata.add(1, 1, 0, 900, 5, 1);
+    when(reader.getCurrentWALMetaDataSnapshot()).thenReturn(liveMetadata);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+
+    assertTrue(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    verify(reader, never()).rollWALFile();
   }
 
   @Test
