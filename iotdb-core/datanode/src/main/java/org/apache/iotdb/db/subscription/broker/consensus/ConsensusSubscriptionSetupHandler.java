@@ -313,7 +313,8 @@ public class ConsensusSubscriptionSetupHandler {
                 tailStartSearchIndex,
                 initialRuntimeVersion,
                 initialActive,
-                hasLocalPersistedState);
+                hasLocalPersistedState,
+                true);
         SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
       } catch (final Exception e) {
         LOGGER.error(
@@ -854,6 +855,7 @@ public class ConsensusSubscriptionSetupHandler {
                   tailStartSearchIndex,
                   initialRuntimeVersion,
                   initialActive,
+                  hasLocalPersistedState,
                   hasLocalPersistedState);
       commitManager.initializeStateFromTailProposal(
           consumerGroupId, topicName, groupId, queue.computeTailRegionProgress());

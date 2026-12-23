@@ -735,7 +735,8 @@ public class ConsensusSubscriptionBroker implements ISubscriptionBroker {
       final long tailStartSearchIndex,
       final long initialRuntimeVersion,
       final boolean initialActive,
-      final boolean replaceDetachedRetention) {
+      final boolean replaceDetachedRetention,
+      final boolean startFromBeginningWhenEmpty) {
     synchronized (queueLifecycleLock) {
       // Get or create the list of queues for this topic
       final List<ConsensusPrefetchingQueue> queues =
@@ -770,7 +771,8 @@ public class ConsensusSubscriptionBroker implements ISubscriptionBroker {
               tailStartSearchIndex,
               initialRuntimeVersion,
               initialActive,
-              replaceDetachedRetention);
+              replaceDetachedRetention,
+              startFromBeginningWhenEmpty);
       queues.add(consensusQueue);
       LOGGER.info(
           DataNodePipeMessages

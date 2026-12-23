@@ -859,6 +859,44 @@ public class ConsensusSubscriptionCommitStateTest {
   }
 
   @Test
+  public void testClientConfirmedProgressDoesNotRestoreCheckpointAfterExplicitSeekReset()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("clientProgressAfterExplicitSeekReset");
+    try {
+      final DataRegionId regionId = new DataRegionId(37);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
+      final RegionProgress preSeekProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L)));
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      preSeekProgress));
+      manager.getOrCreateState("cg", "topic", regionId);
+      manager.resetState("cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      manager.persistAll();
+      final ConsensusSubscriptionCommitManager recoveredManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      preSeekProgress));
+
+      recoveredManager.mergeClientCommittedProgress("cg", "topic", regionId, preSeekProgress);
+      recoveredManager.mergeConfirmedProgress("cg", "topic", regionId, preSeekProgress);
+
+      assertTrue(recoveredManager.isExplicitSeekReset("cg", "topic", regionId));
+      assertEquals(
+          new RegionProgress(Collections.emptyMap()),
+          recoveredManager.getCommittedRegionProgress("cg", "topic", regionId));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
   public void testInitializationSnapshotCannotOverwriteNewerConfirmedProgress() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
     final File systemDir = temporaryFolder.newFolder("initializationProgressRevision");

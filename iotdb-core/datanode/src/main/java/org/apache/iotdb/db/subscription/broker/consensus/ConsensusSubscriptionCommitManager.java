@@ -997,20 +997,29 @@ public class ConsensusSubscriptionCommitManager {
     if (Objects.isNull(confirmedProgress)) {
       return;
     }
-    for (final Map.Entry<WriterId, WriterProgress> entry :
-        confirmedProgress.getWriterPositions().entrySet()) {
-      if (Objects.isNull(entry.getKey()) || Objects.isNull(entry.getValue())) {
-        continue;
+    final CommitStateKey stateKey =
+        getCommitStateKey(consumerGroupId, topicName, regionId.toString());
+    recoverTopicStatesIfNeeded(stateKey);
+    synchronized (getTopicPersistLock(stateKey.topicFileKey)) {
+      // Confirmed snapshots have no seek generation. While an explicit seek reset is pending, a
+      // snapshot may still describe the pre-seek frontier and must not restore that checkpoint.
+      if (explicitSeekResetKeys.contains(stateKey.encodedStateKey)) {
+        return;
       }
-      final RegionProgress before =
-          getCommittedRegionProgress(consumerGroupId, topicName, regionId);
-      receiveProgressBroadcast(
-          consumerGroupId, topicName, regionId.toString(), entry.getKey(), entry.getValue());
-      final RegionProgress after = getCommittedRegionProgress(consumerGroupId, topicName, regionId);
-      if (!Objects.equals(before, after)) {
-        persistRegionProgress(
-            getCommitStateKey(consumerGroupId, topicName, regionId.toString()),
-            commitStates.get(generateKey(consumerGroupId, topicName, regionId)));
+      for (final Map.Entry<WriterId, WriterProgress> entry :
+          confirmedProgress.getWriterPositions().entrySet()) {
+        if (Objects.isNull(entry.getKey()) || Objects.isNull(entry.getValue())) {
+          continue;
+        }
+        final RegionProgress before =
+            getCommittedRegionProgress(consumerGroupId, topicName, regionId);
+        receiveProgressBroadcast(
+            consumerGroupId, topicName, regionId.toString(), entry.getKey(), entry.getValue());
+        final RegionProgress after =
+            getCommittedRegionProgress(consumerGroupId, topicName, regionId);
+        if (!Objects.equals(before, after)) {
+          persistRegionProgress(stateKey, commitStates.get(stateKey.encodedStateKey));
+        }
       }
     }
   }

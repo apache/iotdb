@@ -51,6 +51,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALMetaData;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
+import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionCommitManager.CommittedProgressSnapshot;
 import org.apache.iotdb.db.subscription.columnfilter.ColumnFilterMatcher;
 import org.apache.iotdb.db.subscription.event.SubscriptionEvent;
 import org.apache.iotdb.db.subscription.metric.ConsensusSubscriptionPrefetchingQueueMetrics;
@@ -412,6 +413,9 @@ public class ConsensusPrefetchingQueue {
   /** Fallback committed region progress from local persisted state. */
   private final RegionProgress fallbackCommittedRegionProgress;
 
+  /** Whether an empty committed frontier represents prior state that needs WAL replay. */
+  private final boolean startFromBeginningWhenEmpty;
+
   /** Recovery-time per-writer frontiers used to skip already committed entries after restart. */
   private final Map<WriterId, WriterProgress> recoveryWriterProgressByWriter =
       new ConcurrentHashMap<>();
@@ -749,7 +753,8 @@ public class ConsensusPrefetchingQueue {
         tailStartSearchIndex,
         initialRuntimeVersion,
         initialActive,
-        false);
+        false,
+        true);
   }
 
   public ConsensusPrefetchingQueue(
@@ -766,6 +771,38 @@ public class ConsensusPrefetchingQueue {
       final long initialRuntimeVersion,
       final boolean initialActive,
       final boolean replaceDetachedRetention) {
+    this(
+        consumerGroupId,
+        topicName,
+        orderMode,
+        consensusGroupId,
+        serverImpl,
+        retentionPolicy,
+        converter,
+        commitManager,
+        fallbackCommittedRegionProgress,
+        tailStartSearchIndex,
+        initialRuntimeVersion,
+        initialActive,
+        replaceDetachedRetention,
+        true);
+  }
+
+  public ConsensusPrefetchingQueue(
+      final String consumerGroupId,
+      final String topicName,
+      final String orderMode,
+      final ConsensusGroupId consensusGroupId,
+      final IoTConsensusServerImpl serverImpl,
+      final SubscriptionWalRetentionPolicy retentionPolicy,
+      final ConsensusLogToTabletConverter converter,
+      final ConsensusSubscriptionCommitManager commitManager,
+      final RegionProgress fallbackCommittedRegionProgress,
+      final long tailStartSearchIndex,
+      final long initialRuntimeVersion,
+      final boolean initialActive,
+      final boolean replaceDetachedRetention,
+      final boolean startFromBeginningWhenEmpty) {
     this.consumerGroupId = consumerGroupId;
     this.topicName = topicName;
     this.consensusGroupId = consensusGroupId;
@@ -780,6 +817,7 @@ public class ConsensusPrefetchingQueue {
     this.subscriptionMemoryHandle = subscriptionMemoryManager.registerQueue();
     this.subscriptionMemoryHandle.setActive(initialActive);
     this.fallbackCommittedRegionProgress = fallbackCommittedRegionProgress;
+    this.startFromBeginningWhenEmpty = startFromBeginningWhenEmpty;
     this.fallbackTailSearchIndex = tailStartSearchIndex;
     this.runtimeVersion = initialRuntimeVersion;
     this.isActive = initialActive;
@@ -1175,10 +1213,6 @@ public class ConsensusPrefetchingQueue {
       return false;
     }
 
-    final boolean configNodeProgressAvailable =
-        commitManager.isConfigNodeProgressAvailable(consumerGroupId, topicName, consensusGroupId);
-    final boolean hasPersistedState =
-        commitManager.hasPersistedState(consumerGroupId, topicName, consensusGroupId);
     // Claim transient commit ownership and discard any stale in-flight state left by a previous
     // queue or deactivation cycle before snapshotting committed progress and starting replay.
     commitManager.claimTransientInFlightState(
@@ -1188,13 +1222,13 @@ public class ConsensusPrefetchingQueue {
     // Only the separate client-confirmed map has already been merged into the commit manager.
     ReplayLocateDecision resolvedStart;
     while (true) {
-      final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot snapshot =
+      final CommittedProgressSnapshot snapshot =
           commitManager.getCommittedProgressSnapshot(consumerGroupId, topicName, consensusGroupId);
       final ReplayLocateDecision candidateStart =
           resolveInitReplayStartDecision(
               snapshot.getRegionProgress(),
               DataNodePipeMessages.MESSAGE_COMMITTED_REGION_PROGRESS_FALLBACK_237C42FD,
-              configNodeProgressAvailable || hasPersistedState);
+              startFromBeginningWhenEmpty);
       if (candidateStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
         // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
         // repeats the lookup before installing recovery frontiers or advancing the replay cursor.

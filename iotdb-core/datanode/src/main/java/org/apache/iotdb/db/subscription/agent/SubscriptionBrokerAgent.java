@@ -698,7 +698,8 @@ public class SubscriptionBrokerAgent {
       final long tailStartSearchIndex,
       final long initialRuntimeVersion,
       final boolean initialActive,
-      final boolean replaceDetachedRetention) {
+      final boolean replaceDetachedRetention,
+      final boolean startFromBeginningWhenEmpty) {
     final ConsensusPrefetchingQueue queue =
         getOrCreateBroker(
                 consumerGroupId,
@@ -721,7 +722,8 @@ public class SubscriptionBrokerAgent {
                 tailStartSearchIndex,
                 initialRuntimeVersion,
                 initialActive,
-                replaceDetachedRetention);
+                replaceDetachedRetention,
+                startFromBeginningWhenEmpty);
     prefetchingQueueCount.invalidate();
     return queue;
   }
