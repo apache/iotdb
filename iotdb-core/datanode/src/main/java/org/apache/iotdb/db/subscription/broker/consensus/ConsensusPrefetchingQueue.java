@@ -652,6 +652,7 @@ public class ConsensusPrefetchingQueue {
     private final RegionProgress committedRegionProgress;
     private final String seekReason;
     private final boolean explicitSeek;
+    private final boolean emptyReplayStartsFromBeginning;
     private final boolean previousPrefetchInitialized;
     private final long previousSeekGeneration;
     private final long targetSeekGeneration;
@@ -664,6 +665,7 @@ public class ConsensusPrefetchingQueue {
         final RegionProgress committedRegionProgress,
         final String seekReason,
         final boolean explicitSeek,
+        final boolean emptyReplayStartsFromBeginning,
         final boolean previousPrefetchInitialized,
         final long previousSeekGeneration,
         final long targetSeekGeneration) {
@@ -671,6 +673,7 @@ public class ConsensusPrefetchingQueue {
       this.committedRegionProgress = committedRegionProgress;
       this.seekReason = seekReason;
       this.explicitSeek = explicitSeek;
+      this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
       this.previousPrefetchInitialized = previousPrefetchInitialized;
       this.previousSeekGeneration = previousSeekGeneration;
       this.targetSeekGeneration = targetSeekGeneration;
@@ -1224,11 +1227,15 @@ public class ConsensusPrefetchingQueue {
     while (true) {
       final CommittedProgressSnapshot snapshot =
           commitManager.getCommittedProgressSnapshot(consumerGroupId, topicName, consensusGroupId);
+      final boolean effectiveStartFromBeginningWhenEmpty =
+          snapshot.hasEmptyReplayStartMode()
+              ? snapshot.isEmptyReplayStartsFromBeginning()
+              : startFromBeginningWhenEmpty;
       final ReplayLocateDecision candidateStart =
           resolveInitReplayStartDecision(
               snapshot.getRegionProgress(),
               DataNodePipeMessages.MESSAGE_COMMITTED_REGION_PROGRESS_FALLBACK_237C42FD,
-              startFromBeginningWhenEmpty);
+              effectiveStartFromBeginningWhenEmpty);
       if (candidateStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
         // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
         // repeats the lookup before installing recovery frontiers or advancing the replay cursor.
@@ -4902,6 +4909,11 @@ public class ConsensusPrefetchingQueue {
             committedRegionProgress,
             seekReason,
             explicitSeek,
+            explicitSeek
+                && ("beginning".equals(seekReason)
+                    || ("regionProgress".equals(seekReason)
+                        && (Objects.isNull(committedRegionProgress)
+                            || committedRegionProgress.getWriterPositions().isEmpty()))),
             previousPrefetchInitialized,
             previousSeekGeneration,
             previousSeekGeneration + 1);
@@ -5067,6 +5079,10 @@ public class ConsensusPrefetchingQueue {
       reconcileRetainedTabletMemoryAfterCleanup();
       resetBatchWriterProgress();
       return false;
+    }
+    if (request.explicitSeek) {
+      commitManager.setEmptyReplayStartMode(
+          consumerGroupId, topicName, consensusGroupId, request.emptyReplayStartsFromBeginning);
     }
 
     prefetchSuperseded = false;

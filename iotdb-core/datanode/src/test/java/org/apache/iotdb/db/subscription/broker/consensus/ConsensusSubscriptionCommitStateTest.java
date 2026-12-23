@@ -26,6 +26,7 @@ import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
 
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -138,6 +139,23 @@ public class ConsensusSubscriptionCommitStateTest {
     assertEquals(5, restored.getCommittedWriterNodeId());
     assertEquals(writerB, restored.getCommittedWriterId());
     assertEquals(new WriterProgress(230L, 4L), restored.getCommittedWriterProgress());
+  }
+
+  @Test
+  public void testDeserializeOldProgressPayloadLeavesReplayStartModeUnset() throws Exception {
+    final ByteArrayOutputStream baos = new ByteArrayOutputStream();
+    try (DataOutputStream dos = new DataOutputStream(baos)) {
+      new RegionProgress(Collections.emptyMap()).serialize(dos);
+      ReadWriteIOUtils.write(3L, dos);
+      ReadWriteIOUtils.write(false, dos);
+    }
+
+    final SubscriptionConsensusProgress restored =
+        SubscriptionConsensusProgress.deserialize(ByteBuffer.wrap(baos.toByteArray()));
+
+    assertFalse(restored.hasEmptyReplayStartMode());
+    assertFalse(restored.isEmptyReplayStartsFromBeginning());
+    assertEquals(3L, restored.getPersistenceThrottleCounter());
   }
 
   @Test
@@ -920,6 +938,113 @@ public class ConsensusSubscriptionCommitStateTest {
           manager.runIfCommittedProgressUnchanged(
               "cg", "topic", regionId, snapshot.getRevision(), () -> {}));
       assertEquals(newerProgress, manager.getCommittedRegionProgress("cg", "topic", regionId));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testExistingEmptyCheckpointPersistsTailReplayModeAcrossRestart() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("persistedTailReplayMode");
+    try {
+      final DataRegionId regionId = new DataRegionId(38);
+      final ConsensusSubscriptionCommitManager firstManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+
+      firstManager.initializeStateFromTailProposal(
+          "cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot firstSnapshot =
+          firstManager.getCommittedProgressSnapshot("cg", "topic", regionId);
+      assertTrue(firstSnapshot.hasEmptyReplayStartMode());
+      assertFalse(firstSnapshot.isEmptyReplayStartsFromBeginning());
+
+      final ConsensusSubscriptionCommitManager recoveredManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      recoveredManager.initializeStateFromTailProposal(
+          "cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot recoveredSnapshot =
+          recoveredManager.getCommittedProgressSnapshot("cg", "topic", regionId);
+      assertTrue(recoveredSnapshot.hasEmptyReplayStartMode());
+      assertFalse(recoveredSnapshot.isEmptyReplayStartsFromBeginning());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testNewRegionEmptyCheckpointPersistsBeginningReplayModeAcrossRestart()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("persistedBeginningReplayMode");
+    try {
+      final DataRegionId regionId = new DataRegionId(39);
+      final ConsensusSubscriptionCommitManager firstManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+
+      firstManager.initializeStateWithoutTailProposal("cg", "topic", regionId);
+      final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot firstSnapshot =
+          firstManager.getCommittedProgressSnapshot("cg", "topic", regionId);
+      assertTrue(firstSnapshot.hasEmptyReplayStartMode());
+      assertTrue(firstSnapshot.isEmptyReplayStartsFromBeginning());
+
+      final ConsensusSubscriptionCommitManager recoveredManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      recoveredManager.initializeStateWithoutTailProposal("cg", "topic", regionId);
+      final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot recoveredSnapshot =
+          recoveredManager.getCommittedProgressSnapshot("cg", "topic", regionId);
+      assertTrue(recoveredSnapshot.hasEmptyReplayStartMode());
+      assertTrue(recoveredSnapshot.isEmptyReplayStartsFromBeginning());
+      assertEquals(
+          new RegionProgress(Collections.emptyMap()), recoveredSnapshot.getRegionProgress());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testExplicitSeekKeepsBeginningReplayModeAfterSeekMarkerClears() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("explicitSeekReplayMode");
+    try {
+      final DataRegionId regionId = new DataRegionId(40);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
+      final WriterProgress preSeekProgress = new WriterProgress(200L, 2L);
+      final RegionProgress authoritativeProgress =
+          new RegionProgress(Collections.singletonMap(writerId, preSeekProgress));
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      authoritativeProgress));
+
+      manager.getOrCreateState("cg", "topic", regionId);
+      manager.resetState("cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      manager.persistAll();
+      assertTrue(manager.isExplicitSeekReset("cg", "topic", regionId));
+
+      manager.receiveProgressBroadcast(
+          "cg", "topic", regionId.toString(), writerId, preSeekProgress);
+      manager.refreshAuthoritativeProgress("cg", "topic", regionId);
+
+      final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot snapshot =
+          manager.getCommittedProgressSnapshot("cg", "topic", regionId);
+      assertFalse(manager.isExplicitSeekReset("cg", "topic", regionId));
+      assertTrue(snapshot.hasEmptyReplayStartMode());
+      assertTrue(snapshot.isEmptyReplayStartsFromBeginning());
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }

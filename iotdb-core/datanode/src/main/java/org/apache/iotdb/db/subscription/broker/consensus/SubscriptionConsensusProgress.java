@@ -48,6 +48,12 @@ public class SubscriptionConsensusProgress {
 
   private volatile boolean explicitSeekReset;
 
+  /** Whether the empty-frontier replay policy has been explicitly persisted. */
+  private volatile boolean emptyReplayStartModeSet;
+
+  /** Replay policy to use when the committed per-writer frontier is empty. */
+  private volatile boolean emptyReplayStartsFromBeginning;
+
   public SubscriptionConsensusProgress() {
     this(new RegionProgress(Collections.emptyMap()), 0L);
   }
@@ -61,9 +67,20 @@ public class SubscriptionConsensusProgress {
       final RegionProgress committedRegionProgress,
       final long persistenceThrottleCounter,
       final boolean explicitSeekReset) {
+    this(committedRegionProgress, persistenceThrottleCounter, explicitSeekReset, false, false);
+  }
+
+  public SubscriptionConsensusProgress(
+      final RegionProgress committedRegionProgress,
+      final long persistenceThrottleCounter,
+      final boolean explicitSeekReset,
+      final boolean emptyReplayStartModeSet,
+      final boolean emptyReplayStartsFromBeginning) {
     this.committedRegionProgress = normalize(committedRegionProgress);
     this.persistenceThrottleCounter = new AtomicLong(persistenceThrottleCounter);
     this.explicitSeekReset = explicitSeekReset;
+    this.emptyReplayStartModeSet = emptyReplayStartModeSet;
+    this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
   }
 
   public RegionProgress getCommittedRegionProgress() {
@@ -80,6 +97,19 @@ public class SubscriptionConsensusProgress {
 
   public void setExplicitSeekReset(final boolean explicitSeekReset) {
     this.explicitSeekReset = explicitSeekReset;
+  }
+
+  public boolean hasEmptyReplayStartMode() {
+    return emptyReplayStartModeSet;
+  }
+
+  public boolean isEmptyReplayStartsFromBeginning() {
+    return emptyReplayStartsFromBeginning;
+  }
+
+  public void setEmptyReplayStartMode(final boolean startsFromBeginning) {
+    this.emptyReplayStartModeSet = true;
+    this.emptyReplayStartsFromBeginning = startsFromBeginning;
   }
 
   public WriterId getCommittedWriterId() {
@@ -102,14 +132,33 @@ public class SubscriptionConsensusProgress {
     committedRegionProgress.serialize(stream);
     ReadWriteIOUtils.write(persistenceThrottleCounter.get(), stream);
     ReadWriteIOUtils.write(explicitSeekReset, stream);
+    ReadWriteIOUtils.write(emptyReplayStartModeSet, stream);
+    if (emptyReplayStartModeSet) {
+      ReadWriteIOUtils.write(emptyReplayStartsFromBeginning, stream);
+    }
   }
 
   public static SubscriptionConsensusProgress deserialize(final ByteBuffer buffer) {
     final RegionProgress committedRegionProgress = RegionProgress.deserialize(buffer);
     final long persistenceThrottleCounter = ReadWriteIOUtils.readLong(buffer);
     final boolean explicitSeekReset = buffer.hasRemaining() && ReadWriteIOUtils.readBool(buffer);
+    boolean emptyReplayStartModeSet = buffer.hasRemaining() && ReadWriteIOUtils.readBool(buffer);
+    boolean emptyReplayStartsFromBeginning = false;
+    if (emptyReplayStartModeSet) {
+      if (buffer.hasRemaining()) {
+        emptyReplayStartsFromBeginning = ReadWriteIOUtils.readBool(buffer);
+      } else {
+        // Treat a truncated optional suffix as an old-format record. Falling back to the queue's
+        // constructor policy is safer than interpreting a partial record as an explicit mode.
+        emptyReplayStartModeSet = false;
+      }
+    }
     return new SubscriptionConsensusProgress(
-        committedRegionProgress, persistenceThrottleCounter, explicitSeekReset);
+        committedRegionProgress,
+        persistenceThrottleCounter,
+        explicitSeekReset,
+        emptyReplayStartModeSet,
+        emptyReplayStartsFromBeginning);
   }
 
   @Override
@@ -123,13 +172,19 @@ public class SubscriptionConsensusProgress {
     final SubscriptionConsensusProgress that = (SubscriptionConsensusProgress) o;
     return persistenceThrottleCounter.get() == that.persistenceThrottleCounter.get()
         && explicitSeekReset == that.explicitSeekReset
+        && emptyReplayStartModeSet == that.emptyReplayStartModeSet
+        && emptyReplayStartsFromBeginning == that.emptyReplayStartsFromBeginning
         && Objects.equals(committedRegionProgress, that.committedRegionProgress);
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
-        committedRegionProgress, persistenceThrottleCounter.get(), explicitSeekReset);
+        committedRegionProgress,
+        persistenceThrottleCounter.get(),
+        explicitSeekReset,
+        emptyReplayStartModeSet,
+        emptyReplayStartsFromBeginning);
   }
 
   @Override
@@ -141,6 +196,10 @@ public class SubscriptionConsensusProgress {
         + persistenceThrottleCounter.get()
         + ", explicitSeekReset="
         + explicitSeekReset
+        + ", emptyReplayStartModeSet="
+        + emptyReplayStartModeSet
+        + ", emptyReplayStartsFromBeginning="
+        + emptyReplayStartsFromBeginning
         + '}';
   }
 

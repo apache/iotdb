@@ -286,7 +286,9 @@ public class ConsensusSubscriptionCommitManager {
                   new SubscriptionConsensusProgress(
                       copyRegionProgress(state.getCommittedRegionProgress()),
                       state.getProgress().getPersistenceThrottleCounter(),
-                      state.getProgress().isExplicitSeekReset()),
+                      state.getProgress().isExplicitSeekReset(),
+                      state.getProgress().hasEmptyReplayStartMode(),
+                      state.getProgress().isEmptyReplayStartsFromBeginning()),
                   pendingInitialProgressKeys.contains(entry.getKey()),
                   pendingNewRegionProgressKeys.contains(entry.getKey()),
                   configNodeProgressAvailableKeys.contains(entry.getKey()),
@@ -343,7 +345,9 @@ public class ConsensusSubscriptionCommitManager {
                   new SubscriptionConsensusProgress(
                       copyRegionProgress(stateSnapshot.progress.getCommittedRegionProgress()),
                       stateSnapshot.progress.getPersistenceThrottleCounter(),
-                      stateSnapshot.explicitSeekReset)));
+                      stateSnapshot.explicitSeekReset,
+                      stateSnapshot.progress.hasEmptyReplayStartMode(),
+                      stateSnapshot.progress.isEmptyReplayStartsFromBeginning())));
           restoreSetupMarker(
               pendingInitialProgressKeys,
               stateKey.encodedStateKey,
@@ -471,6 +475,11 @@ public class ConsensusSubscriptionCommitManager {
     state.getProgress().setExplicitSeekReset(explicitSeekReset);
   }
 
+  private void setEmptyReplayStartModeIfUnset(
+      final ConsensusSubscriptionCommitState state, final boolean startsFromBeginning) {
+    state.setEmptyReplayStartModeIfUnset(startsFromBeginning);
+  }
+
   private RegionProgress resolveInitialProgress(
       final String stateKey,
       final ConsensusSubscriptionCommitState state,
@@ -511,6 +520,10 @@ public class ConsensusSubscriptionCommitManager {
                   new ConsensusSubscriptionCommitState(
                       stateKey.regionIdStr, new SubscriptionConsensusProgress()));
       synchronized (localState) {
+        // Existing regions are created from the local tail. Persist that policy separately from
+        // the empty committed frontier so a restart cannot mistake the checkpoint for a fresh
+        // region and replay all retained WAL records.
+        setEmptyReplayStartModeIfUnset(localState, false);
         if (!pendingInitialProgressKeys.contains(stateKey.encodedStateKey)) {
           pendingInitialBroadcastProgress.remove(stateKey.encodedStateKey);
         }
@@ -548,6 +561,14 @@ public class ConsensusSubscriptionCommitManager {
                   new ConsensusSubscriptionCommitState(
                       stateKey.regionIdStr, new SubscriptionConsensusProgress()));
       synchronized (localState) {
+        // New regions must retain the beginning-of-region policy across queue deactivation and
+        // DataNode restart. The mode is installed before querying ConfigNode, but is persisted
+        // only after the initialization has a usable ConfigNode result below.
+        setEmptyReplayStartModeIfUnset(localState, true);
+        final boolean persistedBeginningMode =
+            localState.getProgress().hasEmptyReplayStartMode()
+                && localState.getProgress().isEmptyReplayStartsFromBeginning()
+                && localState.getCommittedRegionProgress().getWriterPositions().isEmpty();
         if (!pendingInitialProgressKeys.contains(stateKey.encodedStateKey)) {
           pendingInitialBroadcastProgress.remove(stateKey.encodedStateKey);
         }
@@ -564,7 +585,8 @@ public class ConsensusSubscriptionCommitManager {
           persistRegionProgress(stateKey, localState);
         } else if (queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
             && (!hasLocalPersistedState
-                || pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey))) {
+                || pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey)
+                || persistedBeginningMode)) {
           localState.resetForSeek(
               resolveInitialProgress(
                   stateKey.encodedStateKey,
@@ -610,7 +632,10 @@ public class ConsensusSubscriptionCommitManager {
             configNodeProgressFetcher.fetch(consumerGroupId, topicName, regionId);
         final boolean startNewRegionFromBeginning =
             queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
-                && pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey);
+                && (pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey)
+                    || (state.getProgress().hasEmptyReplayStartMode()
+                        && state.getProgress().isEmptyReplayStartsFromBeginning()
+                        && state.getCommittedRegionProgress().getWriterPositions().isEmpty()));
         final boolean hasConfirmedPendingProgress =
             hasPendingInitialBroadcastProgress(stateKey.encodedStateKey);
         final boolean hasPersistedCommittedProgress =
@@ -654,6 +679,26 @@ public class ConsensusSubscriptionCommitManager {
     return explicitSeekResetKeys.contains(generateKey(consumerGroupId, topicName, regionId));
   }
 
+  void setEmptyReplayStartMode(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final boolean startsFromBeginning) {
+    final CommitStateKey stateKey =
+        getCommitStateKey(consumerGroupId, topicName, regionId.toString());
+    recoverTopicStatesIfNeeded(stateKey);
+    synchronized (getTopicPersistLock(stateKey.topicFileKey)) {
+      final ConsensusSubscriptionCommitState state = commitStates.get(stateKey.encodedStateKey);
+      if (Objects.isNull(state)) {
+        return;
+      }
+      synchronized (state) {
+        state.setEmptyReplayStartMode(startsFromBeginning);
+      }
+      persistRegionProgress(stateKey, state);
+    }
+  }
+
   /** Refreshes the activation frontier without regressing newer locally replicated progress. */
   public ConfigNodeProgressQueryResult refreshAuthoritativeProgress(
       final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
@@ -676,18 +721,28 @@ public class ConsensusSubscriptionCommitManager {
 
     recoverTopicStatesIfNeeded(stateKey);
     synchronized (getTopicPersistLock(stateKey.topicFileKey)) {
-      final boolean startNewRegionFromBeginning =
+      final boolean pendingNewRegionFromBeginning =
           queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
               && pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey);
-      if (!queryResult.isAvailable() && !startNewRegionFromBeginning) {
-        return queryResult;
-      }
       final ConsensusSubscriptionCommitState state =
           commitStates.computeIfAbsent(
               stateKey.encodedStateKey,
               ignored ->
                   new ConsensusSubscriptionCommitState(
                       stateKey.regionIdStr, new SubscriptionConsensusProgress()));
+      final boolean persistedBeginningMode =
+          state.getProgress().hasEmptyReplayStartMode()
+              && state.getProgress().isEmptyReplayStartsFromBeginning()
+              && state.getCommittedRegionProgress().getWriterPositions().isEmpty();
+      if (!queryResult.isAvailable() && !pendingNewRegionFromBeginning && !persistedBeginningMode) {
+        return queryResult;
+      }
+      final boolean startNewRegionFromBeginning =
+          queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
+              && (pendingNewRegionFromBeginning || persistedBeginningMode);
+      if (startNewRegionFromBeginning) {
+        setEmptyReplayStartModeIfUnset(state, true);
+      }
       final boolean hasConfirmedPendingProgress =
           hasPendingInitialBroadcastProgress(stateKey.encodedStateKey);
       final RegionProgress authoritativeProgress =
@@ -959,7 +1014,10 @@ public class ConsensusSubscriptionCommitManager {
         getOrCreateState(consumerGroupId, topicName, regionId);
     synchronized (state) {
       return new CommittedProgressSnapshot(
-          state.getCommittedRegionProgress(), state.getCommittedProgressRevision());
+          state.getCommittedRegionProgress(),
+          state.getCommittedProgressRevision(),
+          state.getProgress().hasEmptyReplayStartMode(),
+          state.getProgress().isEmptyReplayStartsFromBeginning());
     }
   }
 
@@ -1187,6 +1245,7 @@ public class ConsensusSubscriptionCommitManager {
         state.resetForSeek(resetProgress);
         if (explicitSeek) {
           setExplicitSeekReset(stateKey.encodedStateKey, state, true);
+          state.setEmptyReplayStartMode(true);
         }
         afterReset.accept(resetProgress);
       }
@@ -2081,9 +2140,19 @@ public class ConsensusSubscriptionCommitManager {
 
     private final long revision;
 
-    private CommittedProgressSnapshot(final RegionProgress regionProgress, final long revision) {
+    private final boolean emptyReplayStartModeSet;
+
+    private final boolean emptyReplayStartsFromBeginning;
+
+    private CommittedProgressSnapshot(
+        final RegionProgress regionProgress,
+        final long revision,
+        final boolean emptyReplayStartModeSet,
+        final boolean emptyReplayStartsFromBeginning) {
       this.regionProgress = copyRegionProgress(regionProgress);
       this.revision = revision;
+      this.emptyReplayStartModeSet = emptyReplayStartModeSet;
+      this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
     }
 
     RegionProgress getRegionProgress() {
@@ -2092,6 +2161,14 @@ public class ConsensusSubscriptionCommitManager {
 
     long getRevision() {
       return revision;
+    }
+
+    boolean hasEmptyReplayStartMode() {
+      return emptyReplayStartModeSet;
+    }
+
+    boolean isEmptyReplayStartsFromBeginning() {
+      return emptyReplayStartsFromBeginning;
     }
   }
 
@@ -2365,6 +2442,30 @@ public class ConsensusSubscriptionCommitManager {
 
     public SubscriptionConsensusProgress getProgress() {
       return progress;
+    }
+
+    boolean setEmptyReplayStartModeIfUnset(final boolean startsFromBeginning) {
+      synchronized (this) {
+        if (progress.hasEmptyReplayStartMode()) {
+          return false;
+        }
+        progress.setEmptyReplayStartMode(startsFromBeginning);
+        committedProgressRevision.incrementAndGet();
+        syncPersistedProgress();
+        return true;
+      }
+    }
+
+    void setEmptyReplayStartMode(final boolean startsFromBeginning) {
+      synchronized (this) {
+        if (progress.hasEmptyReplayStartMode()
+            && progress.isEmptyReplayStartsFromBeginning() == startsFromBeginning) {
+          return;
+        }
+        progress.setEmptyReplayStartMode(startsFromBeginning);
+        committedProgressRevision.incrementAndGet();
+        syncPersistedProgress();
+      }
     }
 
     public long getCommittedPhysicalTime() {
