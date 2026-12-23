@@ -96,6 +96,7 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
 
   private final AtomicReference<PipeTabletMemoryBlock> allocatedMemoryBlock;
   private final PipeMemoryBlock eventMemoryBlock;
+  private final long eventMemoryUsageInBytes;
   private volatile List<Tablet> tablets;
   // Calculated together with tablets so downstream batching does not rescan Tablet internals.
   private volatile long tabletsMemoryUsageInBytes;
@@ -105,7 +106,6 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
   private InsertNode insertNode;
 
   private ProgressIndex progressIndex;
-  private long bytes = Long.MIN_VALUE;
 
   private long extractTime = 0;
 
@@ -161,6 +161,10 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
         databaseNameFromDataRegion);
     this.insertNode = insertNode;
     this.progressIndex = insertNode.getProgressIndex();
+    this.eventMemoryUsageInBytes =
+        INSTANCE_SIZE
+            + InsertNodeMemoryEstimator.sizeOf(insertNode)
+            + (Objects.nonNull(progressIndex) ? progressIndex.ramBytesUsed() : 0);
 
     this.eventMemoryBlock =
         PipeDataNodeResourceManager.memory()
@@ -170,6 +174,8 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
                 PipeMemoryBlockCategory.EVENT,
                 this,
                 null);
+    // This estimate is also tracked as floating memory while the event is referenced by a Pipe.
+    eventMemoryBlock.setUnaccountedMemoryUsageInBytes(eventMemoryUsageInBytes);
     this.allocatedMemoryBlock = new AtomicReference<>();
   }
 
@@ -201,7 +207,7 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
         PipeDataNodeSinglePipeMetrics.getInstance()
             .increaseInsertNodeEventCount(pipeName, creationTime);
         PipeDataNodeAgent.task()
-            .addFloatingMemoryUsageInByte(pipeName, creationTime, ramBytesUsed());
+            .addFloatingMemoryUsageInByte(pipeName, creationTime, eventMemoryUsageInBytes);
       }
       return true;
     } catch (final Exception e) {
@@ -232,7 +238,7 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
     } finally {
       if (Objects.nonNull(pipeName)) {
         PipeDataNodeAgent.task()
-            .decreaseFloatingMemoryUsageInByte(pipeName, creationTime, ramBytesUsed());
+            .decreaseFloatingMemoryUsageInByte(pipeName, creationTime, eventMemoryUsageInBytes);
         PipeDataNodeSinglePipeMetrics.getInstance()
             .decreaseInsertNodeEventCount(
                 pipeName,
@@ -687,15 +693,7 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
   // invoked, the event will soon be released.
   @Override
   public long ramBytesUsed() {
-    if (bytes > 0) {
-      return bytes;
-    }
-    final InsertNode node = insertNode;
-    bytes =
-        INSTANCE_SIZE
-            + (Objects.nonNull(node) ? InsertNodeMemoryEstimator.sizeOf(node) : 0)
-            + (Objects.nonNull(progressIndex) ? progressIndex.ramBytesUsed() : 0);
-    return bytes;
+    return eventMemoryUsageInBytes;
   }
 
   private static class PipeInsertNodeTabletInsertionEventResource extends PipeEventResource {

@@ -1908,8 +1908,10 @@ public class PipeMemoryManager {
                   block.getCategory().name(),
                   owner == null ? null : owner.getPipeName(),
                   owner == null ? null : owner.getPipeModel(),
-                  block.getMemoryUsageInBytes(),
-                  block.getPeakMemorySizeInBytes(),
+                  safeAdd(block.getMemoryUsageInBytes(), block.getUnaccountedMemoryUsageInBytes()),
+                  safeAdd(
+                      block.getPeakMemorySizeInBytes(),
+                      block.getPeakUnaccountedMemorySizeInBytes()),
                   block.getMaxMemorySizeInBytes(),
                   block.getAllocationTimeInMillis(),
                   block.getAssigner(),

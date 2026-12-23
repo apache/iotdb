@@ -183,6 +183,12 @@ public class IoTDBShowPipeMemoryIT {
                       readPipeOwnersOnAllDataNodes(BaseEnv.TABLE_SQL_DIALECT, "SHOW PIPE MEMORY")
                           .containsAll(expectedOwners));
                   assertTrue(
+                      readInsertNodeEventMemoryOwnersOnAllDataNodes(BaseEnv.TREE_SQL_DIALECT)
+                          .containsAll(expectedOwners));
+                  assertTrue(
+                      readInsertNodeEventMemoryOwnersOnAllDataNodes(BaseEnv.TABLE_SQL_DIALECT)
+                          .containsAll(expectedOwners));
+                  assertTrue(
                       readPipeOwnersOnAllDataNodes(
                               BaseEnv.TABLE_SQL_DIALECT,
                               "SELECT * FROM information_schema.pipe_memory")
@@ -211,6 +217,34 @@ public class IoTDBShowPipeMemoryIT {
                       dialect);
           Statement statement = connection.createStatement()) {
         owners.addAll(assertPipeMemoryColumnsAndReadOwners(statement, sql));
+      }
+    }
+    return owners;
+  }
+
+  private static Set<String> readInsertNodeEventMemoryOwnersOnAllDataNodes(String dialect)
+      throws SQLException {
+    final Set<String> owners = new HashSet<>();
+    for (DataNodeWrapper dataNode : EnvFactory.getEnv().getDataNodeWrapperList()) {
+      try (Connection connection =
+              EnvFactory.getEnv()
+                  .getConnection(
+                      dataNode,
+                      SessionConfig.DEFAULT_USER,
+                      SessionConfig.DEFAULT_PASSWORD,
+                      dialect);
+          Statement statement = connection.createStatement();
+          ResultSet resultSet = statement.executeQuery("SHOW PIPE MEMORY")) {
+        while (resultSet.next()) {
+          if (PIPE_NAME.equals(resultSet.getString("pipe_name"))
+              && "PipeInsertNodeTabletInsertionEvent".equals(resultSet.getString("name"))) {
+            final long memoryUsageInBytes = resultSet.getLong("memory_usage_in_bytes");
+            assertTrue(memoryUsageInBytes > 0);
+            assertTrue(memoryUsageInBytes > resultSet.getLong("accounted_memory_usage_in_bytes"));
+            assertTrue(resultSet.getLong("peak_memory_size_in_bytes") >= memoryUsageInBytes);
+            owners.add(resultSet.getString("pipe_model"));
+          }
+        }
       }
     }
     return owners;
