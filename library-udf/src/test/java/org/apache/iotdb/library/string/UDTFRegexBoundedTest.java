@@ -20,6 +20,7 @@
 package org.apache.iotdb.library.string;
 
 import org.apache.iotdb.commons.i18n.UtilMessages;
+import org.apache.iotdb.library.i18n.LibraryUdfMessages;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.customizer.config.UDTFConfigurations;
 import org.apache.iotdb.udf.api.customizer.parameter.UDFParameters;
@@ -166,6 +167,50 @@ public class UDTFRegexBoundedTest {
     } finally {
       TSFileDescriptor.getInstance().getConfig().setPatternMatchingThreshold(original);
     }
+  }
+
+  @Test
+  public void testUDTFRegexReplaceInvalidGroupReferences() throws Exception {
+    for (final boolean reverse : new boolean[] {false, true}) {
+      assertIllegalGroupReference(
+          Assert.assertThrows(
+              IllegalArgumentException.class,
+              () ->
+                  createRegexReplace("(a)", "$2", -1, 0, reverse)
+                      .transform(createStringRow(1L, "a"))));
+      assertIllegalGroupReference(
+          Assert.assertThrows(
+              IllegalArgumentException.class,
+              () ->
+                  createRegexReplace("(?<first>a)", "${missing}", -1, 0, reverse)
+                      .transform(createStringRow(1L, "a"))));
+    }
+  }
+
+  @Test
+  public void testUDTFRegexReplaceReverseSkipsUnselectedMatches() throws Exception {
+    // offset excludes every match, so invalid replacement references must not be expanded
+    Assert.assertEquals(
+        "a1b2",
+        createRegexReplace("(\\d)", "$2", -1, 2, true).transform(createStringRow(1L, "a1b2")));
+    Assert.assertEquals(
+        "a1b2",
+        createRegexReplace("(?<digit>\\d)", "${missing}", -1, 2, true)
+            .transform(createStringRow(1L, "a1b2")));
+
+    for (final boolean reverse : new boolean[] {false, true}) {
+      assertIllegalGroupReference(
+          Assert.assertThrows(
+              IllegalArgumentException.class,
+              () ->
+                  createRegexReplace("(\\d)", "$2", 1, 1, reverse)
+                      .transform(createStringRow(1L, "a1b2"))));
+    }
+  }
+
+  private static void assertIllegalGroupReference(IllegalArgumentException exception) {
+    Assert.assertEquals(
+        LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE, exception.getMessage());
   }
 
   @Test
