@@ -151,7 +151,10 @@ public enum TopicProperty {
     }
     final Set<String> normalizedKeys = new HashSet<>();
     for (final String key : attributes.keySet()) {
-      if (fromKey(key) != null) {
+      final TopicProperty property = fromKey(key);
+      if (property != null
+          && property != SOURCE_CAPTURE_TREE
+          && property != EXTRACTOR_CAPTURE_TREE) {
         continue;
       }
       final String pipeAttributeIdentity = getPipeAttributeIdentity(key);

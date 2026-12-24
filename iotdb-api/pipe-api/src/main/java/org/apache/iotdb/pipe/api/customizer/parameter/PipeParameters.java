@@ -366,23 +366,40 @@ public class PipeParameters {
    * @return this {@link PipeParameters}
    */
   public PipeParameters addOrReplaceEquivalentAttributesWithClone(final PipeParameters that) {
+    final Map<String, Entry<String, String>> thisMap =
+        this.attributes.entrySet().stream()
+            .collect(
+                Collectors.toMap(
+                    entry -> reduceCloneAttributeKey(entry.getKey()),
+                    entry -> entry,
+                    PipeParameters::preferCanonicalEntry));
     final Map<String, Entry<String, String>> thatMap =
         that.attributes.entrySet().stream()
             .collect(
                 Collectors.toMap(
-                    entry -> reduceEquivalentAttributeKey(entry.getKey()),
+                    entry -> reduceCloneAttributeKey(entry.getKey()),
                     entry -> entry,
                     PipeParameters::preferCanonicalEntry));
-    final Map<String, String> mergedAttributes = new HashMap<>(this.attributes);
+    final Map<String, String> mergedAttributes = new HashMap<>();
+    thisMap.forEach((key, entry) -> mergedAttributes.put(entry.getKey(), entry.getValue()));
     thatMap.forEach(
         (key, entry) -> {
           mergedAttributes
               .keySet()
-              .removeIf(
-                  attributeKey -> Objects.equals(key, reduceEquivalentAttributeKey(attributeKey)));
+              .removeIf(attributeKey -> Objects.equals(key, reduceCloneAttributeKey(attributeKey)));
           mergedAttributes.put(entry.getKey(), entry.getValue());
         });
     return new PipeParameters(mergedAttributes);
+  }
+
+  private static String reduceCloneAttributeKey(final String key) {
+    if (key == null) {
+      return null;
+    }
+    final String reducedKey = KeyReducer.reduce(key.trim());
+    return "user-id".equalsIgnoreCase(reducedKey) || "userid".equalsIgnoreCase(reducedKey)
+        ? reducedKey.toLowerCase(Locale.ROOT)
+        : reducedKey;
   }
 
   private static String reduceEquivalentAttributeKey(final String key) {

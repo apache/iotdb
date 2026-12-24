@@ -619,8 +619,14 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   private static boolean isTreeExclusionAttribute(final String key) {
-    return PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY.equalsIgnoreCase(key)
-        || PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY.equalsIgnoreCase(key);
+    if (key == null) {
+      return false;
+    }
+    final String reducedKey = PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
+    return reducedKey.equals(
+            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY))
+        || reducedKey.equals(
+            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY));
   }
 
   private static void mergeSourcePrefixAttributes(

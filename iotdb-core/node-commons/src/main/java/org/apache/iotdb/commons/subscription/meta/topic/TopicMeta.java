@@ -57,6 +57,8 @@ public class TopicMeta {
           "userid",
           "skipif",
           SystemConstant.SQL_DIALECT_KEY);
+  private static final Set<String> SINK_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
+      Set.of("topic", "consumer-group");
 
   private String topicName;
   private long creationTime; // unit in ms
@@ -117,13 +119,14 @@ public class TopicMeta {
     final Map<String, String> copiedAttributes = canonicalizeTopicAttributes(config.getAttribute());
     if (Objects.nonNull(updatedAttributes)) {
       for (final String updatedKey : updatedAttributes.keySet()) {
-        final String updatedPipeAttributeIdentity = getUpdatedPipeAttributeIdentity(updatedKey);
-        if (updatedPipeAttributeIdentity != null) {
+        final Set<String> updatedPipeAttributeIdentities =
+            getUpdatedPipeAttributeIdentities(updatedKey);
+        if (!updatedPipeAttributeIdentities.isEmpty()) {
           copiedAttributes
               .keySet()
               .removeIf(
                   key ->
-                      updatedPipeAttributeIdentity.equals(
+                      updatedPipeAttributeIdentities.contains(
                           TopicProperty.getPipeAttributeIdentity(key)));
         }
       }
@@ -148,10 +151,11 @@ public class TopicMeta {
   }
 
   // A built-in Topic key can replace an override only in the Pipe stage it configures.
-  private static String getUpdatedPipeAttributeIdentity(final String key) {
+  private static Set<String> getUpdatedPipeAttributeIdentities(final String key) {
     final TopicProperty property = TopicProperty.fromKey(key);
     if (property == null) {
-      return TopicProperty.getPipeAttributeIdentity(key);
+      final String identity = TopicProperty.getPipeAttributeIdentity(key);
+      return identity == null ? Set.of() : Set.of(identity);
     }
     return switch (property) {
       case PATH,
@@ -162,14 +166,18 @@ public class TopicMeta {
           TAG_FILTER,
           START_TIME,
           END_TIME,
-          LOOSE_RANGE,
           STRICT,
           SQL_DIALECT,
           MODE,
           REALTIME_MODE ->
-          "source." + property.getKey();
-      case FORMAT -> "sink." + property.getKey();
-      default -> TopicProperty.getPipeAttributeIdentity(key);
+          Set.of("source." + property.getKey());
+      case LOOSE_RANGE ->
+          Set.of("source.loose-range", "source.history.loose-range", "source.realtime.loose-range");
+      case FORMAT -> Set.of("sink." + property.getKey());
+      default -> {
+        final String identity = TopicProperty.getPipeAttributeIdentity(key);
+        yield identity == null ? Set.of() : Set.of(identity);
+      }
     };
   }
 
@@ -587,7 +595,11 @@ public class TopicMeta {
     connectorAttributes.put(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY, consumerGroupId);
     connectorAttributes.putAll(config.getAttributesWithSinkFormat());
     // backdoor configs
-    putAllWithEquivalentKeys(connectorAttributes, config.getAttributesWithSinkPrefix());
+    final Map<String, String> sinkBackdoorAttributes = config.getAttributesWithSinkPrefix();
+    sinkBackdoorAttributes
+        .keySet()
+        .removeIf(key -> SINK_NON_OVERRIDABLE_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key)));
+    putAllWithEquivalentKeys(connectorAttributes, sinkBackdoorAttributes);
     return connectorAttributes;
   }
 

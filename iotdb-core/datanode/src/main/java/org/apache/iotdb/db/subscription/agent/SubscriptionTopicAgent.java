@@ -23,7 +23,9 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
@@ -581,20 +583,31 @@ public class SubscriptionTopicAgent {
             : new PipeParameters(topicMeta.generateExtractorAttributes(null));
     final PipeParameters sourceParameters =
         PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
-    return TreePattern.parsePipePatternFromSourceParameters(sourceParameters)
-        .getBaseInclusionPaths();
+    final TreePattern treePattern =
+        TreePattern.parsePipePatternFromSourceParameters(sourceParameters);
+    try {
+      return treePattern.getBaseInclusionPaths();
+    } catch (final UnsupportedOperationException ignored) {
+      final Map<String, String> inclusionOnlyAttributes =
+          new HashMap<>(sourceParameters.getAttribute());
+      inclusionOnlyAttributes.keySet().removeIf(SubscriptionTopicAgent::isTreeExclusionAttribute);
+      return TreePattern.parsePipePatternFromSourceParameters(
+              new PipeParameters(inclusionOnlyAttributes))
+          .getBaseInclusionPaths();
+    }
   }
 
   private TSStatus checkTableTopicReadPermission(final String username, final TopicMeta topicMeta) {
     if (AuthorityChecker.SUPER_USER.equals(username)) {
       return RpcUtils.SUCCESS_STATUS;
     }
-    final TopicConfig topicConfig = topicMeta.getConfig();
-    final String database =
-        topicConfig.getStringOrDefault(
-            TopicConstant.DATABASE_KEY, TopicConstant.DATABASE_DEFAULT_VALUE);
-    final String table =
-        topicConfig.getStringOrDefault(TopicConstant.TABLE_KEY, TopicConstant.TABLE_DEFAULT_VALUE);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(topicMeta.generateExtractorAttributes(null)));
+    final TablePattern tablePattern =
+        TablePattern.parsePipePatternFromSourceParameters(sourceParameters);
+    final String database = tablePattern.getDatabasePattern();
+    final String table = tablePattern.getTablePattern();
 
     // A database-level SELECT grant covers all tables in one database. For a topic whose
     // database/table is a regular expression, only an any-scope SELECT grant is broad enough to
@@ -612,6 +625,17 @@ public class SubscriptionTopicAgent {
     return allowed
         ? RpcUtils.SUCCESS_STATUS
         : AuthorityChecker.getTSStatus(false, PrivilegeType.SELECT, database, table);
+  }
+
+  private static boolean isTreeExclusionAttribute(final String key) {
+    if (key == null) {
+      return false;
+    }
+    final String reducedKey = PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
+    return reducedKey.equals(
+            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY))
+        || reducedKey.equals(
+            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY));
   }
 
   private static boolean isRegexPattern(final String value) {
