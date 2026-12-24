@@ -36,6 +36,7 @@ import org.mockito.InOrder;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -588,5 +589,9 @@ public class PipeProcessorSubtaskWorkerTest {
     when(subtask.isSubmittingSelf()).thenReturn(true);
     when(subtask.isStoppedByException()).thenReturn(false);
     return subtask;
+  }
+
+  private static PipeProcessorSubtaskWorker newWorker(final Set<PipeProcessorSubtask> subtasks) {
+    return new PipeProcessorSubtaskWorker(subtasks);
   }
 }
