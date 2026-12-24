@@ -48,6 +48,7 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import java.io.IOException;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -97,6 +98,9 @@ public class IoTDBConfigRegionSource extends IoTDBNonDataRegionSource {
 
   @Override
   protected boolean canSkipSnapshotPrivilegeCheck(final PipeSnapshotEvent event) {
+    if (userName == null || userName.isEmpty()) {
+      return true;
+    }
     return treePrivilegeParseVisitor.canSkipSnapshotPrivilegeCheck(
         ((PipeConfigRegionSnapshotEvent) event).getFileType(), userName);
   }
@@ -202,6 +206,9 @@ public class IoTDBConfigRegionSource extends IoTDBNonDataRegionSource {
 
   @Override
   protected List<PipeWritePlanEvent> trimRealtimeEventByPrivilege(final PipeWritePlanEvent event) {
+    if (userName == null || userName.isEmpty()) {
+      return Collections.singletonList(event);
+    }
     final ConfigPhysicalPlan plan =
         ((PipeConfigRegionWritePlanEvent) event).getConfigPhysicalPlan();
     return treePrivilegeParseVisitor.processAll(plan, userName).stream()

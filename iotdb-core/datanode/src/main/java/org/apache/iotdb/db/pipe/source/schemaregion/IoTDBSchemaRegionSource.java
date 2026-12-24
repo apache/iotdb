@@ -132,8 +132,10 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
 
   @Override
   protected boolean canSkipSnapshotPrivilegeCheck(final PipeSnapshotEvent event) {
-    if (userEntity == null || userEntity.getUsername() == null) {
-      return false;
+    if (userEntity == null
+        || userEntity.getUsername() == null
+        || userEntity.getUsername().isEmpty()) {
+      return true;
     }
     if (AuthorityChecker.SUPER_USER.equals(userEntity.getUsername())) {
       return true;
@@ -267,6 +269,11 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
 
   @Override
   protected List<PipeWritePlanEvent> trimRealtimeEventByPrivilege(final PipeWritePlanEvent event) {
+    if (userEntity == null
+        || userEntity.getUsername() == null
+        || userEntity.getUsername().isEmpty()) {
+      return Collections.singletonList(event);
+    }
     return privilegeParseVisitor
         .process(
             ((PipeSchemaRegionWritePlanEvent) event).getPlanNode(),

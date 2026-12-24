@@ -433,9 +433,19 @@ public class TabletInsertionDataContainer {
                   .collect(Collectors.toList())));
     }
 
+    final boolean[] unauthorizedColumnMask;
+    if (unauthorizedIndexes.isEmpty()) {
+      unauthorizedColumnMask = null;
+    } else {
+      unauthorizedColumnMask = new boolean[originColumnSize];
+      for (final int unauthorizedIndex : unauthorizedIndexes) {
+        unauthorizedColumnMask[unauthorizedIndex] = true;
+      }
+    }
+
     int filteredCount = 0;
     for (final int index : patternMatchedIndexes) {
-      if (!unauthorizedIndexes.contains(index)) {
+      if (unauthorizedColumnMask == null || !unauthorizedColumnMask[index]) {
         originColumnIndex2FilteredColumnIndexMapperList[index] = filteredCount++;
       }
     }
