@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
@@ -49,6 +50,25 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 public class PipeTransferTsFileHandlerRateLimitTest {
+
+  @Test
+  public void testDroppedPipeIsCheckedBeforeSinkRateLimiting() throws Exception {
+    final PipeTaskAgent taskAgent = mock(PipeTaskAgent.class);
+    when(taskAgent.isPipeAlive("pipeA", 1L)).thenReturn(false);
+    final Field taskAgentField = PipeEndPointRateLimiter.class.getDeclaredField("taskAgent");
+    taskAgentField.setAccessible(true);
+    final PipeTaskAgent originalTaskAgent = (PipeTaskAgent) taskAgentField.get(null);
+    PipeEndPointRateLimiter.setTaskAgent(taskAgent);
+
+    final RecordingAsyncSink sink = new RecordingAsyncSink();
+    try {
+      Assert.assertFalse(
+          sink.rateLimitAndCheckPipeAlive("pipeA", 1L, new TEndPoint("127.0.0.1", 6667), 1024));
+      Assert.assertEquals(0, sink.rateLimitInvocationCount);
+    } finally {
+      PipeEndPointRateLimiter.setTaskAgent(originalTaskAgent);
+    }
+  }
 
   @Test
   public void testRateLimitUsesActualReadLengthAndSkipsEndOfFile() throws Exception {
@@ -159,6 +179,28 @@ public class PipeTransferTsFileHandlerRateLimitTest {
     protected void mayLimitRateAndRecordIO(final long requiredBytes) {
       rateLimitedBytes.addAndGet(requiredBytes);
       rateLimitInvocationCount.incrementAndGet();
+    }
+  }
+
+  private static class RecordingAsyncSink extends IoTDBDataRegionAsyncSink {
+
+    private int rateLimitInvocationCount;
+
+    private boolean rateLimitAndCheckPipeAlive(
+        final String pipeName,
+        final long creationTime,
+        final TEndPoint endPoint,
+        final long bytesLength) {
+      return rateLimitIfNeededAndCheckPipeAlive(pipeName, creationTime, endPoint, bytesLength);
+    }
+
+    @Override
+    public void rateLimitIfNeeded(
+        final String pipeName,
+        final long creationTime,
+        final TEndPoint endPoint,
+        final long bytesLength) {
+      rateLimitInvocationCount++;
     }
   }
 }

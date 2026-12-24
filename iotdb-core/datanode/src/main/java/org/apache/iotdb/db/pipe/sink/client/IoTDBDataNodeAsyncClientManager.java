@@ -443,6 +443,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     synchronized (borrowedClient2BorrowId) {
       if (!isClosed && !transfersAborted) {
         borrowedClient2BorrowId.put(client, borrowId);
+        client.setBorrowReleaseListener(this::removeBorrowedClient);
         return client;
       }
     }
@@ -468,6 +469,13 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     cancelBorrow(client, expectedBorrowId == null ? client.getBorrowId() : expectedBorrowId);
     throw new PipeConnectionException(
         PipeMessages.EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373);
+  }
+
+  private void removeBorrowedClient(
+      final AsyncPipeDataTransferServiceClient client, final long borrowId) {
+    synchronized (borrowedClient2BorrowId) {
+      borrowedClient2BorrowId.remove(client, borrowId);
+    }
   }
 
   private void cancelBorrow(final AsyncPipeDataTransferServiceClient client, final long borrowId) {

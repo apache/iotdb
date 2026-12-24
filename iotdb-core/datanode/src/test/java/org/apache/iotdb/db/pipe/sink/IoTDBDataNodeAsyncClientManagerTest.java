@@ -29,6 +29,7 @@ import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
@@ -36,7 +37,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
+import java.util.function.BiConsumer;
 
 public class IoTDBDataNodeAsyncClientManagerTest {
 
@@ -104,6 +107,50 @@ public class IoTDBDataNodeAsyncClientManagerTest {
       Mockito.verify(client).cancelBorrow(17L);
       Assert.assertThrows(PipeConnectionException.class, manager::borrowClient);
       Mockito.verify(clients).borrowClient(endPoint);
+    } finally {
+      manager.close();
+    }
+  }
+
+  @Test
+  public void testBorrowReleaseRemovesOnlyMatchingBorrowFromTracking() throws Exception {
+    final TEndPoint endPoint = new TEndPoint("127.0.0.1", 11669);
+    final IoTDBDataNodeAsyncClientManager manager =
+        createAsyncManager(new ArrayList<>(Collections.singletonList(endPoint)));
+    final IClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clients =
+        Mockito.mock(IClientManager.class);
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    final Field clientManagerField =
+        IoTDBDataNodeAsyncClientManager.class.getDeclaredField("endPoint2Client");
+    clientManagerField.setAccessible(true);
+    clientManagerField.set(manager, clients);
+    final Field borrowedClientsField =
+        IoTDBDataNodeAsyncClientManager.class.getDeclaredField("borrowedClient2BorrowId");
+    borrowedClientsField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    final Map<AsyncPipeDataTransferServiceClient, Long> borrowedClients =
+        (Map<AsyncPipeDataTransferServiceClient, Long>) borrowedClientsField.get(manager);
+    final ArgumentCaptor<BiConsumer<AsyncPipeDataTransferServiceClient, Long>> listener =
+        ArgumentCaptor.forClass(BiConsumer.class);
+    Mockito.when(clients.borrowClient(endPoint)).thenReturn(client);
+    Mockito.when(client.isHandshakeFinished()).thenReturn(true);
+    Mockito.when(client.isBorrowed()).thenReturn(true);
+    Mockito.when(client.getBorrowId()).thenReturn(17L);
+
+    try {
+      Assert.assertSame(client, manager.borrowClient());
+      Mockito.verify(client).setBorrowReleaseListener(listener.capture());
+      Assert.assertEquals(1, borrowedClients.size());
+
+      borrowedClients.put(client, 18L);
+      listener.getValue().accept(client, 17L);
+
+      Assert.assertEquals(Long.valueOf(18L), borrowedClients.get(client));
+
+      listener.getValue().accept(client, 18L);
+
+      Assert.assertTrue(borrowedClients.isEmpty());
     } finally {
       manager.close();
     }

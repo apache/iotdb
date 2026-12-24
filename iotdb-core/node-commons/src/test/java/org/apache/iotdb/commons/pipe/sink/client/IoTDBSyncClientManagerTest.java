@@ -138,4 +138,15 @@ public class IoTDBSyncClientManagerTest {
       return cleanupClient;
     }
   }
+
+  @Test
+  public void testCloseClearsClientReferences() {
+    final TEndPoint endPoint = new TEndPoint("127.0.0.1", 6667);
+    final TestIoTDBSyncClientManager manager = new TestIoTDBSyncClientManager(List.of(endPoint));
+    manager.endPoint2ClientAndStatus.get(endPoint).setLeft(mock(IoTDBSyncClient.class));
+
+    manager.close();
+
+    Assert.assertTrue(manager.endPoint2ClientAndStatus.isEmpty());
+  }
 }

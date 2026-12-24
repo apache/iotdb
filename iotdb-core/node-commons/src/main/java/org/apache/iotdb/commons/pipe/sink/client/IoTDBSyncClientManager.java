@@ -381,6 +381,7 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
 
   @Override
   public void close() {
+    transfersAborted = true;
     for (final Map.Entry<TEndPoint, Pair<IoTDBSyncClient, Boolean>> entry :
         endPoint2ClientAndStatus.entrySet()) {
       final TEndPoint endPoint = entry.getKey();
@@ -406,6 +407,8 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
         clientAndStatus.setRight(false);
       }
     }
+    endPoint2ClientAndStatus.clear();
+    endPoint2HandshakeErrorMessage.clear();
   }
 
   public void discardReceiverRuntimeSessions() {

@@ -43,6 +43,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncClient
@@ -64,6 +65,8 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   private final AtomicBoolean isHandshakeFinished = new AtomicBoolean(false);
 
   private long activeRequestBorrowId = -1L;
+
+  private BiConsumer<AsyncPipeDataTransferServiceClient, Long> borrowReleaseListener;
 
   public AsyncPipeDataTransferServiceClient(
       final ThriftClientProperty property,
@@ -157,6 +160,7 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   public void returnSelf(
       final long expectedBorrowId, final Function<Exception, Boolean> ignoreError) {
     if (shouldReturnSelf.get() && releaseBorrow(expectedBorrowId)) {
+      notifyBorrowRelease(expectedBorrowId);
       clientManager.returnClient(endpoint, this, ignoreError);
     }
   }
@@ -192,6 +196,7 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   private synchronized void startBorrow() {
     borrowed = true;
     ++borrowId;
+    borrowReleaseListener = null;
   }
 
   public synchronized long getBorrowId() {
@@ -213,8 +218,25 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   /** Cancels the request only if its client has not been returned or borrowed again. */
   public void cancelBorrow(final long expectedBorrowId) throws Exception {
     if (releaseBorrow(expectedBorrowId)) {
+      notifyBorrowRelease(expectedBorrowId);
       clientManager.invalidateClient(endpoint, this);
     }
+  }
+
+  private void notifyBorrowRelease(final long borrowId) {
+    final BiConsumer<AsyncPipeDataTransferServiceClient, Long> listener;
+    synchronized (this) {
+      listener = borrowReleaseListener;
+      borrowReleaseListener = null;
+    }
+    if (listener != null) {
+      listener.accept(this, borrowId);
+    }
+  }
+
+  public synchronized void setBorrowReleaseListener(
+      final BiConsumer<AsyncPipeDataTransferServiceClient, Long> listener) {
+    borrowReleaseListener = listener;
   }
 
   public void setShouldReturnSelf(final boolean shouldReturnSelf) {
