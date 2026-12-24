@@ -205,7 +205,7 @@ public class TsFileProcessor {
    */
   private volatile boolean shouldClose;
 
-  /** Whether a failed TsFile force must leave this unsealed file available for WAL recovery. */
+  /** Whether a failed flush must leave this unsealed file available for WAL recovery. */
   private volatile boolean keepTsFileForWalRecovery;
 
   /** Working memtable. */
@@ -2204,12 +2204,7 @@ public class TsFileProcessor {
                   isTableModel());
           flushTask.syncFlushMemTable();
           // Keep the WAL checkpoint active until the flushed TsFile data is durable.
-          try {
-            writer.getTsFileOutput().force();
-          } catch (IOException e) {
-            keepTsFileForWalRecovery = true;
-            throw e;
-          }
+          writer.getTsFileOutput().force();
           memTableFlushPointCount = memTableToFlush.getTotalPointsNum();
         } catch (Throwable e) {
           if (writer == null) {
@@ -2222,6 +2217,9 @@ public class TsFileProcessor {
               flushingMemTables.notifyAll();
             }
           } else {
+            // Any failed flush may have partially written the TsFile. Preserve its path so WAL
+            // recovery can replay the active checkpoint after the corrupted tail is truncated.
+            keepTsFileForWalRecovery = true;
             logger.error(
                 StorageEngineMessages
                     .STORAGE_LOG_MEET_ERROR_WHEN_FLUSHING_A_MEMTABLE_CHANGE_SYSTEM_MODE_TO_0C6D5025,

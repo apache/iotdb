@@ -753,9 +753,20 @@ public class DataRegionTest {
     }
   }
 
-  // A force failure must retain the unsealed file path so restart can replay its active WAL.
+  // Flush and force failures must retain the unsealed file path for WAL replay after restart.
   @Test
   public void testTsFileForceFailurePreservesFileForWalRecovery() throws Exception {
+    assertFlushFailurePreservesFileForWalRecovery(false);
+  }
+
+  // A failure while writing flush metadata must follow the same recovery path as a force failure.
+  @Test
+  public void testTsFileFlushFailurePreservesFileForWalRecovery() throws Exception {
+    assertFlushFailurePreservesFileForWalRecovery(true);
+  }
+
+  private void assertFlushFailurePreservesFileForWalRecovery(boolean failDuringFlush)
+      throws Exception {
     WALMode originalWalMode = config.getWalMode();
     config.setWalMode(WALMode.SYNC);
     try {
@@ -770,11 +781,21 @@ public class DataRegionTest {
       processorWriterField.setAccessible(true);
       RestorableTsFileIOWriter processorWriter =
           (RestorableTsFileIOWriter) processorWriterField.get(processor);
-      TsFileOutput failingOutput = Mockito.spy(processorWriter.getTsFileOutput());
-      Mockito.doThrow(new IOException("injected TsFile force failure")).when(failingOutput).force();
-      Field outputField = TsFileIOWriter.class.getDeclaredField("out");
-      outputField.setAccessible(true);
-      outputField.set(processorWriter, failingOutput);
+      if (failDuringFlush) {
+        RestorableTsFileIOWriter failingWriter = Mockito.spy(processorWriter);
+        Mockito.doThrow(new IOException("injected TsFile flush failure"))
+            .when(failingWriter)
+            .writePlanIndices();
+        processorWriterField.set(processor, failingWriter);
+      } else {
+        TsFileOutput failingOutput = Mockito.spy(processorWriter.getTsFileOutput());
+        Mockito.doThrow(new IOException("injected TsFile force failure"))
+            .when(failingOutput)
+            .force();
+        Field outputField = TsFileIOWriter.class.getDeclaredField("out");
+        outputField.setAccessible(true);
+        outputField.set(processorWriter, failingOutput);
+      }
 
       dataRegion.asyncCloseOneTsFileProcessor(true, processor).get(30, TimeUnit.SECONDS);
 
