@@ -550,6 +550,8 @@ public class RegionMigrateService implements IService {
         } else {
           SchemaRegionConsensusImpl.getInstance().deleteLocalPeer(regionId);
         }
+      } catch (ConsensusGroupNotExistException e) {
+        // The peer was already removed by an earlier attempt, so continue with local cleanup.
       } catch (ConsensusException e) {
         String errorMsg =
             String.format(
