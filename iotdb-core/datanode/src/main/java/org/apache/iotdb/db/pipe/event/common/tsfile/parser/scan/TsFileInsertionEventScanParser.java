@@ -72,6 +72,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -207,6 +208,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
   }
 
   private final List<CachedTimeChunk> timeChunkList = new ArrayList<>();
+  private final Set<Integer> prunedTimeChunkIndexes = new HashSet<>();
   private long cachedTimeChunkBytes;
   private long activeReaderChunkBytes;
 
@@ -917,6 +919,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
                       measurementID,
                       (measurement, index) -> Objects.nonNull(index) ? index + 1 : 0);
 
+              if (prunedTimeChunkIndexes.contains(valueIndex)) {
+                tsFileSequenceReader.position(
+                    tsFileSequenceReader.position() + chunkHeader.getDataSize());
+                break;
+              }
+
               try {
                 if (filterChunk(chunkHeader, true, currentChunkHeaderOffset)) {
                   break;
@@ -1068,6 +1076,12 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
         try {
           if (retainedReservation > allocatedMemoryBlockForChunk.getMemoryUsageInBytes()) {
             allocatedMemoryBlockForChunk.forceResize(retainedReservation);
+          }
+          if (!PageIo.hasPageInRange(timeChunk, startTime, endTime)) {
+            timeChunk.close();
+            prunedTimeChunkIndexes.add(timeChunkList.size());
+            timeChunkList.add(null);
+            return true;
           }
           timeChunkList.add(
               new CachedTimeChunk(
@@ -1524,6 +1538,7 @@ public class TsFileInsertionEventScanParser extends TsFileInsertionEventParser {
     activeReaderChunkBytes = 0;
     currentDeviceAlignedTabletColumns = 0;
     timeChunkList.clear();
+    prunedTimeChunkIndexes.clear();
     cachedTimeChunkBytes = 0;
     measurementIndexMap.clear();
     // A failed pre-allocation leaves a zero baseline. Never grow the block on release.

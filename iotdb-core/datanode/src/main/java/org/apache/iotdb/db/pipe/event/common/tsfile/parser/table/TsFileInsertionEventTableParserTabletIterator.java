@@ -29,6 +29,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeTabletUtils.TabletString
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.ChunkDirectTabletReader;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.PageIo;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.tablet.TabletColumnUtils;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
@@ -940,6 +941,8 @@ public class TsFileInsertionEventTableParserTabletIterator
         header,
         reader.readChunk(
             metadata.getOffsetOfChunkHeader() + header.getSerializedSize(), header.getDataSize()),
+        metadata.getDeleteIntervalList(),
+        metadata.getStatistics(),
         reader.getEncryptParam());
   }
 
@@ -955,6 +958,11 @@ public class TsFileInsertionEventTableParserTabletIterator
       }
       final Chunk loadedTimeChunk = readChunkBody(timeMetadata, timeHeader);
       ++chunkCount;
+      if (!PageIo.hasPageInRange(loadedTimeChunk, startTime, endTime)) {
+        loadedTimeChunk.close();
+        currentChunkMetadata = null;
+        return;
+      }
       final long loadedTimeChunkSize =
           PipeMemoryWeightUtil.calculateChunkRamBytesUsed(loadedTimeChunk);
       try {

@@ -43,6 +43,39 @@ public final class PageIo {
     return (chunkHeader.getChunkType() & 0x3F) == MetaMarker.ONLY_ONE_PAGE_CHUNK_HEADER;
   }
 
+  /**
+   * Returns true if any page of the chunk may overlap the time range. A malformed page is not
+   * hidden here: the exception is propagated so the caller fails instead of emitting partial data.
+   * This only inspects an already loaded chunk in memory; it does not perform file page I/O.
+   */
+  public static boolean hasPageInRange(final Chunk chunk, final long startTime, final long endTime)
+      throws IOException {
+    if (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE) {
+      return true;
+    }
+    final Statistics<?> chunkStatistics = chunk.getChunkStatistic();
+    if (chunkStatistics != null) {
+      // Chunk metadata already carries the whole-chunk time bounds; avoid walking its pages.
+      return mayOverlap(chunkStatistics, startTime, endTime);
+    }
+    final ChunkHeader header = chunk.getHeader();
+    if (isSinglePageChunk(header)) {
+      // Single-page chunks omit statistics from their page header.
+      final Statistics<?> stats = chunk.getChunkStatistic();
+      return mayOverlap(stats, startTime, endTime);
+    }
+    final ByteBuffer buffer = chunk.getData().duplicate();
+    buffer.rewind();
+    while (buffer.hasRemaining()) {
+      final PageHeader page = readPageHeader(buffer, header, null);
+      if (page.getUncompressedSize() < 0 || isPageInRange(page, startTime, endTime)) {
+        return true;
+      }
+      skipBody(page, buffer);
+    }
+    return false;
+  }
+
   /** Whether the file uses page-level or keyed encryption and needs the original page ordinal. */
   public static boolean isEncrypted(final TsFileSequenceReader reader) throws IOException {
     final EncryptParameter encryptParam = reader.getEncryptParam();
