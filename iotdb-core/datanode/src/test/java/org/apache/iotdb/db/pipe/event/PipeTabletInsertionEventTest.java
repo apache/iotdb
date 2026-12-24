@@ -296,9 +296,18 @@ public class PipeTabletInsertionEventTest {
             Long.MIN_VALUE,
             Long.MAX_VALUE);
     try {
-      final long eventMemorySizeInBytes = insert.ramBytesUsed();
       final long eventMemoryBlockId = insert.getEventMemoryBlock().getBlockId();
-      final PipeMemoryManager.PipeMemoryBlockInfo memoryBlockInfo =
+      PipeMemoryManager.PipeMemoryBlockInfo memoryBlockInfo =
+          PipeDataNodeResourceManager.memory().getPipeMemoryBlockInfoList().stream()
+              .filter(info -> info.getBlockId() == eventMemoryBlockId)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("Insert node event memory block is missing"));
+
+      Assert.assertEquals(0, memoryBlockInfo.getMemoryUsageInBytes());
+      Assert.assertEquals(0, memoryBlockInfo.getPeakMemorySizeInBytes());
+
+      final long eventMemorySizeInBytes = insert.ramBytesUsed();
+      memoryBlockInfo =
           PipeDataNodeResourceManager.memory().getPipeMemoryBlockInfoList().stream()
               .filter(info -> info.getBlockId() == eventMemoryBlockId)
               .findFirst()
