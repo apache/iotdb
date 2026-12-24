@@ -24,6 +24,7 @@ import org.apache.iotdb.udf.api.exception.UDFArgumentNotValidException;
 import org.apache.tsfile.block.column.Column;
 import org.junit.Test;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.apache.iotdb.library.table.TableUdfTestSupport.counts;
@@ -31,6 +32,7 @@ import static org.apache.iotdb.library.table.TableUdfTestSupport.keys;
 import static org.apache.iotdb.library.table.TableUdfTestSupport.run;
 import static org.apache.iotdb.library.table.TableUdfTestSupport.series;
 import static org.apache.iotdb.library.table.TableUdfTestSupport.values;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -66,15 +68,15 @@ public class ProfileFunctionsTest {
     Object[][] signal = series(1, 2, 3, 10);
     Column[] acf = run(new ProfileFunctions.Acf(), signal);
     keys(acf[0], -3, -2, -1, 0, 1, 2, 3);
-    values(acf[1], 10, 11.5, 38.0 / 3, 28.5, 9.5, 5.75, 2.5);
+    values(acf[1], 10, 11.5, 38.0 / 3, 28.5, 38.0 / 3, 11.5, 10);
     Column[] pacf = run(new ProfileFunctions.Pacf(), signal, Map.of("LAG", 2));
     keys(pacf[0], 0, 1, 2);
     values(pacf[1], 1, 0.05333333333333333, -0.3638794794080942);
     keys(run(new ProfileFunctions.Pacf(), series(1, 2, 3))[0], 0, 1, 2);
     Column[] qlb = run(new ProfileFunctions.Qlb(), signal);
     keys(qlb[0], 1, 2);
-    values(qlb[1], 9.5, 5.75);
-    values(qlb[2], 0, 0);
+    values(qlb[1], 0.04, -0.18);
+    values(qlb[2], 0.9099218741589818, 0.8180760303995094);
     values(run(new ProfileFunctions.Qlb(), series(0, 0, 0, 0), Map.of("LAG", 1))[2], 1);
   }
 
@@ -84,8 +86,7 @@ public class ProfileFunctionsTest {
     Column[] rows = run(spline, series(1, 2, 3, 4, 5), Map.of("POINTS", 3));
     keys(rows[0], 1000, 3000, 5000);
     values(rows[1], 1, 3, 5);
-    assertThrows(
-        UDFArgumentNotValidException.class, () -> run(spline, series(1, 2), Map.of("POINTS", 3)));
+    assertEquals(0, run(spline, series(1, 2), Map.of("POINTS", 3))[0].getPositionCount());
   }
 
   @Test
@@ -98,5 +99,72 @@ public class ProfileFunctionsTest {
     Column[] all = run(fn, signal, Map.of("METHOD", "swab", "WINDOW_SIZE", 2, "OUTPUT", "all"));
     keys(all[0], 1000, 2000, 3000, 4000);
     values(all[1], 1, 2, 3, 10);
+  }
+
+  @Test
+  public void shiftAndScaleDoNotChangeLjungBox() {
+    Object[][] input = series(30, 40, 50, 120);
+    Column[] rows = run(new ProfileFunctions.Qlb(), input);
+    values(rows[1], 0.04, -0.18);
+    values(rows[2], 0.9099218741589818, 0.8180760303995094);
+  }
+
+  @Test
+  public void preservePositionsOfMissingObservations() {
+    Object[][] gap = {{0L, 1.0}, {1000L, null}, {2000L, 3.0}, {3000L, 10.0}};
+    Object[][] filled = series(1, 1, 3, 10);
+    for (SeriesTableFunction fn :
+        List.of(new ProfileFunctions.Pacf(), new ProfileFunctions.Qlb())) {
+      Column a = run(fn, gap)[1];
+      Column b = run(fn, filled)[1];
+      assertEquals(b.getPositionCount(), a.getPositionCount());
+      for (int i = 0; i < b.getPositionCount(); i++) {
+        assertEquals(b.getDouble(i), a.getDouble(i), 1e-10);
+      }
+    }
+  }
+
+  @Test
+  public void keepOddTailSeparateWhenErrorIsTooLarge() {
+    values(
+        run(new ProfileFunctions.Segments(), series(0, 0, 0, 0, 0, 10, 0), Map.of("OUTPUT", "all"))[
+            1],
+        0,
+        0,
+        0,
+        0,
+        0,
+        10,
+        0);
+    values(
+        run(new ProfileFunctions.Segments(), series(0, 10, 0), Map.of("OUTPUT", "all"))[1],
+        0,
+        10,
+        0);
+  }
+
+  @Test
+  public void nanosecondSplineStaysInsideInputRange() {
+    for (long span : new long[] {4800000000000001L, 10000000000000003L}) {
+      Object[][] rows = {
+        {0L, 1.0}, {span / 4, 2.0}, {span / 2, 3.0}, {span * 3 / 4, 4.0}, {span, 5.0}
+      };
+      Column[] result = run(new ProfileFunctions.Spline(), rows, Map.of("POINTS", 497));
+      assertEquals(0L, result[0].getLong(0));
+      assertEquals(span, result[0].getLong(496));
+      assertEquals(5.0, result[1].getDouble(496), 1e-12);
+    }
+  }
+
+  @Test
+  public void histogramDistinguishesUnusableDataFromBadBounds() {
+    ProfileFunctions.Histogram fn = new ProfileFunctions.Histogram();
+    assertEquals(0, run(fn, series(1, 2), Map.of("MIN", 10.0))[0].getPositionCount());
+    assertEquals(0, run(fn, series(1, 2), Map.of("MAX", -1.0))[0].getPositionCount());
+    assertThrows(
+        UDFArgumentNotValidException.class,
+        () -> run(fn, series(1, 2), Map.of("MIN", 10.0, "MAX", 1.0)));
+    assertEquals(
+        86400, run(new ProfileFunctions.ZScore(), series(new double[86400]))[0].getPositionCount());
   }
 }

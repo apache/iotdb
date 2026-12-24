@@ -115,4 +115,36 @@ public class SequenceFunctionsTest {
     values(matches[1], 0.0);
     assertEquals(0, run(fn, points)[0].getPositionCount());
   }
+
+  @Test
+  public void interpolationUsesActualObservationTimes() {
+    Object[][] input = {{0L, 0.0}, {1000L, 1.0}, {2000L, 2.0}};
+    SequenceFunctions.Resample fn = new SequenceFunctions.Resample();
+    Column[] linear = run(fn, input, Map.of(EVERY, 400L, INTERP, "linear"));
+    keys(linear[0], 0, 400, 800, 1200, 1600, 2000);
+    values(linear[1], 0, 0.4, 0.8, 1.2, 1.6, 2);
+    values(run(fn, input, Map.of(EVERY, 400L, INTERP, "ffill"))[1], 0, 0, 0, 1, 1, 2);
+    values(run(fn, input, Map.of(EVERY, 400L, INTERP, "bfill"))[1], 0, 1, 1, 2, 2, 2);
+    values(
+        run(fn, input, Map.of(EVERY, 400L))[1],
+        0,
+        Double.NaN,
+        Double.NaN,
+        Double.NaN,
+        Double.NaN,
+        2);
+  }
+
+  @Test
+  public void continuousRunsSpanPrefixAndBufferedPartitionLimits() {
+    Object[][] data = series(new double[140000]);
+    Column[] runs = run(new SequenceFunctions.ConsecutiveSequences(), data);
+    keys(runs[0], 1000);
+    counts(runs[1], 140000);
+    Column[] windows =
+        run(new SequenceFunctions.ConsecutiveWindows(), data, Map.of("LENGTH", 2000L));
+    assertEquals(139998, windows[0].getPositionCount());
+    assertEquals(139998000L, windows[0].getLong(139997));
+    assertEquals(3, windows[1].getInt(139997));
+  }
 }

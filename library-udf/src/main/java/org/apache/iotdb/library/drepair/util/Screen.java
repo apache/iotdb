@@ -33,6 +33,7 @@ public class Screen extends ValueRepair {
   private double smin;
   private double smax;
   private double w;
+  private boolean ambiguousSpeed;
 
   public Screen(RowIterator dataIterator) throws Exception {
     super(dataIterator);
@@ -45,11 +46,17 @@ public class Screen extends ValueRepair {
     Median median = new Median();
     double mid = median.evaluate(speed);
     double sigma = Util.mad(speed);
+    ambiguousSpeed = sigma == 0 && Arrays.stream(speed).anyMatch(v -> v != mid);
     smax = mid + 3 * sigma;
     smin = mid - 3 * sigma;
     // set the default window size
     double[] interval = Util.variation(time);
     w = 5 * median.evaluate(interval);
+  }
+
+  /** A collapsed speed range would force every step to the median, including valid transitions. */
+  public boolean needsSpeedBounds() {
+    return ambiguousSpeed;
   }
 
   @Override

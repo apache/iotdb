@@ -40,8 +40,9 @@ public final class AnomalyFunctions {
     throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
   }
 
-  public static final class Iqr extends SeriesTableFunction {
+  public static final class Iqr extends SeriesTableFunction.Buffered {
     public Iqr() {
+      super("iqr");
       parameter("Q1", Type.DOUBLE, Double.NaN);
       parameter("Q3", Type.DOUBLE, Double.NaN);
     }
@@ -72,8 +73,9 @@ public final class AnomalyFunctions {
     }
   }
 
-  public static final class KSigma extends SeriesTableFunction {
+  public static final class KSigma extends SeriesTableFunction.Buffered {
     public KSigma() {
+      super("ksigma");
       parameter(WINDOW_SIZE, Type.INT32, 10000);
       parameter("K", Type.DOUBLE, 3.0);
     }
@@ -87,36 +89,65 @@ public final class AnomalyFunctions {
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
       int window = Math.min(points.size(), o.integer(WINDOW_SIZE));
-      // Score the entire first window, then only the newest sample of each subsequent one.
-      double mean = 0;
-      double m2 = 0;
-      for (int i = 0; i < points.size(); i++) {
-        if (i >= window) {
-          double old = points.get(i - window).value();
-          double previous = mean;
-          mean += (mean - old) / (window - 1);
-          m2 -= (old - previous) * (old - mean);
+      if (window < 2) {
+        return;
+      }
+      double k = o.number("K");
+      // Every window is a suffix of the preceding block plus a prefix of this block.
+      // Never subtract a departing spike from a running sum of squares.
+      Moments[] suffix = new Moments[window];
+      for (int start = 0; start < points.size(); start += window) {
+        if (start > 0) {
+          Moments tail = Moments.EMPTY;
+          for (int j = window - 1; j > 0; j--) {
+            tail = tail.add(points.get(start - window + j).value());
+            suffix[j] = tail;
+          }
         }
-        double x = points.get(i).value();
-        double delta = x - mean;
-        mean += delta / Math.min(i + 1, window);
-        m2 += delta * (x - mean);
-        if (i + 1 < window || window < 2) {
-          continue;
-        }
-        double threshold = o.number("K") * Math.sqrt(Math.max(0, m2) / (window - 1));
-        for (int j = i + 1 == window ? 0 : i; j <= i; j++) {
-          SeriesPoint p = points.get(j);
-          if (Math.abs(p.value() - mean) > threshold) {
-            out.emit(p.time(), p.value());
+        Moments prefix = Moments.EMPTY;
+        for (int i = start; i < points.size() && i - start < window; i++) {
+          prefix = prefix.add(points.get(i).value());
+          if (i + 1 < window) {
+            continue;
+          }
+          Moments stats = prefix.count == window ? prefix : prefix.merge(suffix[prefix.count]);
+          double threshold = k * Math.sqrt(stats.m2 / (window - 1));
+          for (int j = i + 1 == window ? 0 : i; j <= i; j++) {
+            SeriesPoint p = points.get(j);
+            if (Math.abs(p.value() - stats.mean) > threshold) {
+              out.emit(p.time(), p.value());
+            }
           }
         }
       }
     }
+
+    private record Moments(int count, double mean, double m2) {
+      private static final Moments EMPTY = new Moments(0, 0, 0);
+
+      Moments add(double value) {
+        if (count == 0) {
+          return new Moments(1, value, 0);
+        }
+        double delta = value - mean;
+        double updated = mean + delta / (count + 1);
+        return new Moments(count + 1, updated, m2 + delta * (value - updated));
+      }
+
+      Moments merge(Moments other) {
+        int n = count + other.count;
+        double delta = other.mean - mean;
+        return new Moments(
+            n,
+            mean + delta * other.count / n,
+            m2 + other.m2 + delta * delta * count * other.count / n);
+      }
+    }
   }
 
-  public static final class MissDetect extends SeriesTableFunction {
+  public static final class MissDetect extends SeriesTableFunction.Buffered {
     public MissDetect() {
+      super("missdetect");
       parameter(MINLEN, Type.INT32, 10);
     }
 
@@ -149,8 +180,9 @@ public final class AnomalyFunctions {
     }
   }
 
-  public static final class TwoSidedFilter extends SeriesTableFunction {
+  public static final class TwoSidedFilter extends SeriesTableFunction.Buffered {
     public TwoSidedFilter() {
+      super("twosidedfilter");
       parameter("LEN", Type.INT32, 5);
       parameter(THRESHOLD, Type.DOUBLE, 0.4);
     }
@@ -170,6 +202,8 @@ public final class AnomalyFunctions {
         SeriesPoint p = points.get(i);
         double left = 0;
         double right = 0;
+        int leftCount = 0;
+        int rightCount = 0;
         for (int j = Math.max(0, i - len); j <= Math.min(points.size() - 1, i + len); j++) {
           SeriesPoint q = points.get(j);
           if (Math.abs(Math.subtractExact(q.time(), p.time())) > horizon) {
@@ -177,25 +211,29 @@ public final class AnomalyFunctions {
           }
           if (j < i) {
             left += q.value();
+            leftCount++;
           }
           if (j > i) {
             right += q.value();
+            rightCount++;
           }
         }
-        if (deviation(left / len, p.value()) < threshold
-            || deviation(right / len, p.value()) < threshold) {
+        if ((leftCount == 0 && rightCount == 0)
+            || (leftCount > 0 && deviation(left / leftCount, p.value()) < threshold)
+            || (rightCount > 0 && deviation(right / rightCount, p.value()) < threshold)) {
           out.emit(p.time(), p.value());
         }
       }
     }
 
     private double deviation(double mean, double value) {
-      return Math.abs(mean - value) / (Math.max(mean, value) + 1);
+      return Math.abs(mean - value) / (Math.max(Math.abs(mean), Math.abs(value)) + 1);
     }
   }
 
-  public static final class Outlier extends SeriesTableFunction {
+  public static final class Outlier extends SeriesTableFunction.Buffered {
     public Outlier() {
+      super("outlier");
       parameter("W", Type.INT32, 1000);
       parameter("S", Type.INT32, 500);
       parameter("R", Type.DOUBLE, 5.0);
@@ -261,9 +299,9 @@ public final class AnomalyFunctions {
     }
   }
 
-  public static final class Lof extends SeriesTableFunction {
+  public static final class Lof extends SeriesTableFunction.Buffered {
     public Lof() {
-      super(1, 64, QUADRATIC_ROWS);
+      super("lof", 1, 64, QUADRATIC_ROWS);
       parameter("K", Type.INT32, 3);
       parameter(METHOD, Type.STRING, "default");
       parameter(WINDOW_SIZE, Type.INT32, 10000);
@@ -292,15 +330,9 @@ public final class AnomalyFunctions {
         }
         limit((long) n * n * dims, 64_000_000, name, LibraryUdfMessages.EXCEPTION_CELLS_5C203840);
         double[][] samples = samples(points, start, n, dims, series);
-        double[] density = new double[n];
-        double[] distances = new double[n];
-        double total = 0;
+        double[] scores = localOutlierFactors(samples, k);
         for (int i = 0; i < n; i++) {
-          density[i] = localDensity(samples, samples[i], distances, k);
-          total += density[i];
-        }
-        for (int i = 0; i < n; i++) {
-          out.emit(points.get(start + i).time(), total / density[i] / k);
+          out.emit(points.get(start + i).time(), scores[i]);
         }
       }
     }
@@ -321,22 +353,62 @@ public final class AnomalyFunctions {
       return samples;
     }
 
-    private double localDensity(double[][] samples, double[] sample, double[] distances, int k) {
-      for (int i = 0; i < samples.length; i++) {
-        double sum = 0;
-        for (int j = 0; j < sample.length; j++) {
-          double delta = sample[j] - samples[i][j];
-          sum += delta * delta;
+    // Recompute distances in each pass to retain O(n) working memory. Include all ties
+    // at the k-distance and exclude the point itself from its neighborhood.
+    private double[] localOutlierFactors(double[][] samples, int k) {
+      int n = samples.length;
+      double[] radius = new double[n];
+      double[] distances = new double[n - 1];
+      for (int i = 0; i < n; i++) {
+        int index = 0;
+        for (int j = 0; j < n; j++) {
+          if (i != j) {
+            distances[index++] = distance(samples[i], samples[j]);
+          }
         }
-        distances[i] = Math.sqrt(sum);
+        Arrays.sort(distances);
+        radius[i] = distances[k - 1];
       }
-      // The tree library includes the point itself at distance zero in each window.
-      Arrays.sort(distances);
-      double density = 0;
-      for (double distance : distances) {
-        density += Math.max(distance, distances[k]);
+      double[] reach = new double[n];
+      double[] scores = new double[n];
+      for (int i = 0; i < n; i++) {
+        reach[i] = neighborMean(samples, radius, i, null);
       }
-      return density / k;
+      for (int i = 0; i < n; i++) {
+        scores[i] = neighborMean(samples, radius, i, reach);
+      }
+      return scores;
+    }
+
+    private double neighborMean(double[][] samples, double[] radius, int i, double[] reach) {
+      int count = 0;
+      double sum = 0;
+      for (int j = 0; j < samples.length; j++) {
+        if (i == j) {
+          continue;
+        }
+        double d = distance(samples[i], samples[j]);
+        if (d > radius[i]) {
+          continue;
+        }
+        count++;
+        if (reach == null) {
+          sum += Math.max(d, radius[j]);
+        } else {
+          // Local reachability density is the reciprocal of mean reachability distance.
+          sum += reach[i] == reach[j] ? 1 : reach[i] / reach[j];
+        }
+      }
+      return sum / count;
+    }
+
+    private double distance(double[] a, double[] b) {
+      double sum = 0;
+      for (int d = 0; d < a.length; d++) {
+        double delta = a[d] - b[d];
+        sum += delta * delta;
+      }
+      return Math.sqrt(sum);
     }
   }
 }

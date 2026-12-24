@@ -25,11 +25,13 @@ import org.apache.iotdb.library.dlearn.util.cluster.MedoidShape;
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
 import org.apache.iotdb.udf.api.type.Type;
 
+import org.apache.commons.math3.stat.StatUtils;
+
 import java.util.Arrays;
 import java.util.List;
+import java.util.Random;
 
 import static org.apache.iotdb.library.table.Arguments.limit;
-import static org.apache.iotdb.library.table.Arguments.require;
 
 public final class LearningFunctions {
   private static final String MAXITER = "MAXITER";
@@ -43,8 +45,9 @@ public final class LearningFunctions {
     throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
   }
 
-  public static final class Ar extends SeriesTableFunction {
+  public static final class Ar extends SeriesTableFunction.Buffered {
     public Ar() {
+      super("ar");
       parameter("P", Type.INT32, 1);
     }
 
@@ -61,11 +64,9 @@ public final class LearningFunctions {
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
       int order = o.integer("P");
-      require(
-          points.size() > order,
-          LibraryUdfMessages.EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3,
-          name,
-          order + 1);
+      if (points.size() <= order) {
+        return;
+      }
       long interval = SequenceFunctions.interval(points, points.size());
       double[] x = new double[points.size()];
       x[0] = points.get(0).value();
@@ -83,6 +84,10 @@ public final class LearningFunctions {
         }
         x[n++] = cur.value();
       }
+      double mean = StatUtils.mean(x, 0, n);
+      for (int i = 0; i < n; i++) {
+        x[i] -= mean;
+      }
       double[] r = new double[order + 1];
       for (int k = 0; k <= order; k++) {
         for (int j = k; j < n; j++) {
@@ -90,7 +95,7 @@ public final class LearningFunctions {
         }
         r[k] /= (n - k);
       }
-      // Durbin-Levinson recursion using the library's uncentered lag products.
+      // Durbin-Levinson recursion using centered lag products.
       double[] a = new double[order + 1];
       double variance = r[0];
       for (int k = 1; k <= order; k++) {
@@ -98,7 +103,9 @@ public final class LearningFunctions {
         for (int j = 1; j < k; j++) {
           residual -= a[j] * r[k - j];
         }
-        o.check(variance != 0, "DATA");
+        if (variance == 0 || !Double.isFinite(variance)) {
+          return;
+        }
         double[] next = a.clone();
         next[k] = residual / variance;
         for (int j = 1; j < k; j++) {
@@ -113,9 +120,9 @@ public final class LearningFunctions {
     }
   }
 
-  public static final class Cluster extends SeriesTableFunction {
+  public static final class Cluster extends SeriesTableFunction.Buffered {
     public Cluster() {
-      super(QUADRATIC_ROWS);
+      super("cluster", QUADRATIC_ROWS);
       parameter("L", Type.INT32, null);
       parameter("K", Type.INT32, null);
       parameter(METHOD, Type.STRING, KMEANS);
@@ -129,7 +136,7 @@ public final class LearningFunctions {
     List<Field> fields(Options o) {
       return LABEL.equalsIgnoreCase(o.text(OUTPUT))
           ? List.of(TIME, new Field(LABEL, Type.INT32))
-          : List.of(new Field("cluster_id", Type.INT32), INDEX, VALUE);
+          : List.of(new Field("centroid_id", Type.INT32), INDEX, VALUE);
     }
 
     @Override
@@ -138,7 +145,10 @@ public final class LearningFunctions {
       o.check(o.positive("K", 64) >= 2, "K");
       o.positive(MAXITER, 1000);
       o.check(o.number(SAMPLE_RATE) > 0 && o.number(SAMPLE_RATE) <= 1, SAMPLE_RATE);
-      o.choice(METHOD, KMEANS, KSHAPE, MEDOIDSHAPE);
+      String method = o.choice(METHOD, KMEANS, KSHAPE, MEDOIDSHAPE);
+      if (KSHAPE.equals(method)) {
+        o.check(o.integer("L") <= 256, "L");
+      }
       o.choice(OUTPUT, LABEL, "centroid");
     }
 
@@ -148,11 +158,18 @@ public final class LearningFunctions {
       int k = o.integer("K");
       int iterations = o.integer(MAXITER);
       int count = points.size() / l;
-      require(
-          count >= k,
-          LibraryUdfMessages.EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3,
-          name,
-          k * l);
+      if (count < k) {
+        return;
+      }
+      String method = o.choice(METHOD, KMEANS, KSHAPE, MEDOIDSHAPE);
+      // Bound iterative assignments and the extra NCC work of greedy candidate selection.
+      long work = (long) count * k * l * iterations;
+      if (MEDOIDSHAPE.equals(method)) {
+        limit(count, 512, name, LibraryUdfMessages.EXCEPTION_SAMPLES_6EF9161B);
+        long candidates = Math.max(1, (int) (count * o.number(SAMPLE_RATE)));
+        work += candidates * l * Math.min(2 * k, count) * k * (k + 1) / 2;
+      }
+      limit(work, 64_000_000, name, LibraryUdfMessages.EXCEPTION_CELLS_5C203840);
       boolean norm = o.flag("NORM");
       double[][] windows = new double[count][l];
       for (int i = 0; i < count; i++) {
@@ -162,17 +179,16 @@ public final class LearningFunctions {
       }
       double[][] centers;
       int[] labels;
-      switch (o.choice(METHOD, KMEANS, KSHAPE, MEDOIDSHAPE)) {
+      switch (method) {
         case KSHAPE:
-          o.check(l <= 256, "L");
           KShape ks = new KShape();
           ks.fit(windows, k, norm, iterations);
           centers = ks.getCentroids();
           labels = ks.getLabels();
           break;
         case MEDOIDSHAPE:
-          limit(count, 512, name, LibraryUdfMessages.EXCEPTION_SAMPLES_6EF9161B);
           MedoidShape ms = new MedoidShape();
+          ms.setRandom(new Random(0L));
           ms.setSampleRate(o.number(SAMPLE_RATE));
           ms.fit(windows, k, norm, iterations);
           centers = ms.getCentroids();

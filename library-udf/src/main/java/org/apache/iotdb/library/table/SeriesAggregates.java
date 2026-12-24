@@ -31,11 +31,14 @@ import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.type.Type;
 import org.apache.iotdb.udf.api.utils.ResultValue;
 
+import org.apache.tsfile.utils.RamUsageEstimator;
+
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 import static org.apache.iotdb.library.table.Arguments.limit;
 import static org.apache.iotdb.library.table.Arguments.require;
@@ -44,7 +47,7 @@ import static org.apache.iotdb.library.table.Arguments.require;
 public abstract class SeriesAggregates implements AggregateFunction {
   private final int dimensions;
   private final int maxRows;
-  private final String name = getClass().getSimpleName();
+  private final String name = getClass().getSimpleName().toLowerCase(Locale.ROOT);
 
   private SeriesAggregates(int dimensions, int maxRows) {
     this.dimensions = dimensions;
@@ -79,12 +82,10 @@ public abstract class SeriesAggregates implements AggregateFunction {
       return;
     }
     Samples s = (Samples) state;
-    double[] values = new double[dimensions];
-    for (int i = 0; i < dimensions; i++) {
-      values[i] = Arguments.number(input, i + 1);
-      if (!(this instanceof Quality) && !Double.isFinite(values[i])) {
-        return;
-      }
+    double first = Arguments.number(input, 1);
+    double second = dimensions == 2 ? Arguments.number(input, 2) : 0;
+    if (this instanceof Dtw && (!Double.isFinite(first) || !Double.isFinite(second))) {
+      return;
     }
     if (input.size() > dimensions + 1) {
       require(
@@ -94,45 +95,36 @@ public abstract class SeriesAggregates implements AggregateFunction {
           name);
       s.setDowntime(input.getBoolean(2));
     }
-    limit(s.points.size() + 1L, maxRows, name, LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
-    s.points.add(new SeriesPoint(input.getLong(0), values));
+    s.add(input.getLong(0), first, second);
   }
 
   @Override
   public void combineState(State state, State rhs) {
     Samples target = (Samples) state;
     Samples other = (Samples) rhs;
-    limit(
-        (long) target.points.size() + other.points.size(),
-        maxRows,
-        name,
-        LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
-    if (other.downtime != null) {
-      target.setDowntime(other.downtime);
-    }
-    target.points.addAll(other.points);
+    target.append(other);
   }
 
   @Override
   public void outputFinal(State state, ResultValue result) {
     Samples s = (Samples) state;
-    if (s.points.isEmpty()
-        || this instanceof Quality && s.points.size() <= TimeSeriesQuality.WINDOW_SIZE) {
+    if (s.size == 0 || this instanceof Quality && s.size <= TimeSeriesQuality.WINDOW_SIZE) {
       result.setNull();
       return;
     }
-    s.points.sort(Comparator.comparingLong(SeriesPoint::time));
-    for (int i = 1; i < s.points.size(); i++) {
-      long time = s.points.get(i).time();
+    List<SeriesPoint> points = s.materialize();
+    points.sort(Comparator.comparingLong(SeriesPoint::time));
+    for (int i = 1; i < s.size; i++) {
+      long time = points.get(i).time();
       require(
-          time != s.points.get(i - 1).time(),
+          time != points.get(i - 1).time(),
           LibraryUdfMessages
               .EXCEPTION_DUPLICATE_TIMESTAMP_ARG_IN_ARG_GROUP_BY_ALL_DEVICE_KEYS_DBFCDF24,
           time,
           name);
     }
     try {
-      compute(s.points, s.downtime == null || s.downtime, result);
+      compute(points, s.downtime == null || s.downtime, result);
     } catch (UDFException e) {
       throw e;
     } catch (Exception e) {
@@ -140,7 +132,7 @@ public abstract class SeriesAggregates implements AggregateFunction {
           String.format(
               LibraryUdfMessages.EXCEPTION_CANNOT_EVALUATE_ARG_FOR_ARG_INPUT_ROWS_7CE48D1C,
               name,
-              s.points.size()),
+              s.size),
           e);
     }
   }
@@ -149,7 +141,13 @@ public abstract class SeriesAggregates implements AggregateFunction {
       throws Exception;
 
   static final class Samples implements State {
-    private final List<SeriesPoint> points = new ArrayList<>();
+    private static final long INSTANCE_SIZE =
+        RamUsageEstimator.shallowSizeOfInstance(Samples.class);
+    private static final long[] EMPTY_TIMES = new long[0];
+    private static final double[] EMPTY_VALUES = new double[0];
+    private long[] times = EMPTY_TIMES;
+    private double[] values = EMPTY_VALUES;
+    private int size;
     private final int dimensions;
     private final int maxRows;
     private final String name;
@@ -159,6 +157,56 @@ public abstract class SeriesAggregates implements AggregateFunction {
       this.dimensions = dimensions;
       this.maxRows = maxRows;
       this.name = name;
+    }
+
+    // Store primitive samples while groups coexist. Only the group being finalized needs rows.
+    private void ensureCapacity(long required) {
+      limit(required, maxRows, name, LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
+      if (required > times.length) {
+        int capacity =
+            Math.min(
+                maxRows, Math.max((int) required, Math.max(4, times.length + times.length / 2)));
+        times = Arrays.copyOf(times, capacity);
+        values = Arrays.copyOf(values, capacity * dimensions);
+      }
+    }
+
+    private void add(long time, double first, double second) {
+      ensureCapacity(size + 1L);
+      times[size] = time;
+      values[size * dimensions] = first;
+      if (dimensions == 2) {
+        values[size * dimensions + 1] = second;
+      }
+      size++;
+    }
+
+    private void append(Samples other) {
+      ensureCapacity((long) size + other.size);
+      if (other.downtime != null) {
+        setDowntime(other.downtime);
+      }
+      System.arraycopy(other.times, 0, times, size, other.size);
+      System.arraycopy(other.values, 0, values, size * dimensions, other.size * dimensions);
+      size += other.size;
+    }
+
+    private List<SeriesPoint> materialize() {
+      List<SeriesPoint> points = new ArrayList<>(size);
+      for (int i = 0; i < size; i++) {
+        points.add(
+            new SeriesPoint(
+                times[i], Arrays.copyOfRange(values, i * dimensions, (i + 1) * dimensions)));
+      }
+      return points;
+    }
+
+    @Override
+    public long getEstimatedSize() {
+      return INSTANCE_SIZE
+          + (times.length == 0
+              ? 0
+              : RamUsageEstimator.sizeOf(times) + RamUsageEstimator.sizeOf(values));
     }
 
     private void setDowntime(boolean flag) {
@@ -171,7 +219,9 @@ public abstract class SeriesAggregates implements AggregateFunction {
 
     @Override
     public void reset() {
-      points.clear();
+      size = 0;
+      times = EMPTY_TIMES;
+      values = EMPTY_VALUES;
       downtime = null;
     }
 
@@ -181,16 +231,16 @@ public abstract class SeriesAggregates implements AggregateFunction {
 
     @Override
     public byte[] serialize() {
-      ByteBuffer out = ByteBuffer.allocate(1 + stride() * points.size());
+      ByteBuffer out = ByteBuffer.allocate(1 + stride() * size);
       byte flag = 0;
       if (downtime != null) {
         flag = (byte) (downtime ? 1 : 2);
       }
       out.put(flag);
-      for (SeriesPoint point : points) {
-        out.putLong(point.time());
-        for (double v : point.values()) {
-          out.putDouble(v);
+      for (int i = 0; i < size; i++) {
+        out.putLong(times[i]);
+        for (int d = 0; d < dimensions; d++) {
+          out.putDouble(values[i * dimensions + d]);
         }
       }
       return out.array();
@@ -204,20 +254,18 @@ public abstract class SeriesAggregates implements AggregateFunction {
           LibraryUdfMessages.EXCEPTION_INVALID_SERIALIZED_STATE_FOR_ARG_ARG_BYTES_9F0EBF65,
           name,
           bytes.length);
-      limit(
-          (bytes.length - 1) / stride(), maxRows, name, LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
+      ensureCapacity((bytes.length - 1) / stride());
       ByteBuffer in = ByteBuffer.wrap(bytes);
       byte flag = in.get();
       if (flag != 0) {
         setDowntime(flag == 1);
       }
       while (in.hasRemaining()) {
-        long time = in.getLong();
-        double[] values = new double[dimensions];
-        for (int i = 0; i < dimensions; i++) {
-          values[i] = in.getDouble();
+        times[size] = in.getLong();
+        for (int d = 0; d < dimensions; d++) {
+          values[size * dimensions + d] = in.getDouble();
         }
-        points.add(new SeriesPoint(time, values));
+        size++;
       }
     }
   }
@@ -290,9 +338,7 @@ public abstract class SeriesAggregates implements AggregateFunction {
 
     @Override
     void compute(List<SeriesPoint> points, boolean downtime, ResultValue result) {
-      result.setInt(
-          new UDAFPeriod()
-              .estimatePeriod(points.stream().mapToDouble(SeriesPoint::value).toArray()));
+      result.setInt(new UDAFPeriod().estimatePeriod(SeriesPoint.forwardFill(points)));
     }
   }
 

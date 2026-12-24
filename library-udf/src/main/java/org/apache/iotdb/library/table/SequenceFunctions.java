@@ -20,10 +20,14 @@
 package org.apache.iotdb.library.table;
 
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
+import org.apache.iotdb.udf.api.relational.access.Record;
+import org.apache.iotdb.udf.api.relational.table.processor.TableFunctionDataProcessor;
 import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.commons.math3.stat.descriptive.rank.Median;
+import org.apache.tsfile.block.column.ColumnBuilder;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -58,18 +62,13 @@ public final class SequenceFunctions {
   }
 
   private abstract static class Runs extends SeriesTableFunction {
-    Runs() {
-      super(1, 64, MAX_ROWS);
+    Runs(String name) {
+      super(name, 1, 64);
       parameter("GAP", Type.INT64, 0L);
     }
 
     @Override
     boolean presenceOnly() {
-      return true;
-    }
-
-    @Override
-    boolean keepMissing() {
       return true;
     }
 
@@ -84,42 +83,107 @@ public final class SequenceFunctions {
     }
 
     @Override
-    void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      if (points.size() < 2) {
-        return;
-      }
-      long gap = o.ticks("GAP");
-      if (gap == 0) {
-        gap = interval(points, 128);
-      }
-      int start = 0;
-      for (int i = 0; i <= points.size(); i++) {
-        boolean missing =
-            i == points.size() || Arrays.stream(points.get(i).values()).anyMatch(Double::isNaN);
-        if (missing
-            || i > start
-                && Math.subtractExact(points.get(i).time(), points.get(i - 1).time()) != gap) {
-          if (i - start >= 2) {
-            emitRun(points, start, i, gap, o, out);
-          }
-          start = missing ? i + 1 : i;
-        }
-      }
+    TableFunctionDataProcessor newProcessor(Options o) {
+      return new RunProcessor(
+          o.ticks("GAP"), this instanceof ConsecutiveWindows ? o.ticks(LENGTH) : 0);
     }
 
-    abstract void emitRun(
-        List<SeriesPoint> points, int start, int end, long gap, Options o, Output out);
+    // With an explicit gap no samples need buffering. Otherwise replay only the inference prefix.
+    private final class RunProcessor extends OrderedProcessor {
+      private static final int PREFIX = 128;
+      private final List<SeriesPoint> prefix = new ArrayList<>();
+      private final long length;
+      private long gap;
+      private long start;
+      private long previousTime;
+      private int count;
+
+      RunProcessor(long gap, long length) {
+        this.gap = gap;
+        this.length = length;
+      }
+
+      @Override
+      void accept(long time, Record input, List<ColumnBuilder> builders) {
+        boolean valid = true;
+        for (int i = 1; i < input.size(); i++) {
+          if (input.isNull(i)) {
+            valid = false;
+            break;
+          }
+        }
+        if (gap > 0) {
+          consume(time, valid, builders);
+          return;
+        }
+        prefix.add(new SeriesPoint(time, valid ? 1 : 0));
+        if (prefix.size() == PREFIX) {
+          inferAndReplay(builders);
+        }
+      }
+
+      private void inferAndReplay(List<ColumnBuilder> builders) {
+        gap = interval(prefix, PREFIX);
+        for (SeriesPoint point : prefix) {
+          consume(point.time(), point.getBoolean(0), builders);
+        }
+        prefix.clear();
+      }
+
+      private void consume(long time, boolean valid, List<ColumnBuilder> builders) {
+        if (!valid
+            || (count > 0 && (previousTime > Long.MAX_VALUE - gap || time != previousTime + gap))) {
+          endRun(builders);
+        }
+        if (!valid) {
+          return;
+        }
+        if (count == 0) {
+          start = time;
+        }
+        previousTime = time;
+        count = Math.incrementExact(count);
+        if (length > 0) {
+          long hops = length / gap;
+          long intervals = count - 1L;
+          if (intervals > hops || (intervals == hops && length % gap == 0)) {
+            write(builders, start, Math.toIntExact(hops + 1));
+            start += gap;
+          }
+        }
+      }
+
+      private void endRun(List<ColumnBuilder> builders) {
+        if (length == 0 && count >= 2) {
+          write(builders, start, count);
+        }
+        count = 0;
+      }
+
+      private void write(List<ColumnBuilder> builders, long time, int size) {
+        builders.get(0).writeLong(time);
+        builders.get(1).writeInt(size);
+      }
+
+      @Override
+      public void finish(List<ColumnBuilder> builders, ColumnBuilder ignored) {
+        if (prefix.size() > 1) {
+          inferAndReplay(builders);
+        }
+        endRun(builders);
+      }
+    }
   }
 
   public static final class ConsecutiveSequences extends Runs {
-    @Override
-    void emitRun(List<SeriesPoint> points, int start, int end, long gap, Options o, Output out) {
-      out.emit(points.get(start).time(), end - start);
+    public ConsecutiveSequences() {
+      super("consecutivesequences");
     }
   }
 
   public static final class ConsecutiveWindows extends Runs {
     public ConsecutiveWindows() {
+      super("consecutivewindows");
       parameter(LENGTH, Type.INT64, null);
     }
 
@@ -128,24 +192,11 @@ public final class SequenceFunctions {
       super.validate(o);
       o.check(o.ticks(LENGTH) > 0, LENGTH);
     }
-
-    @Override
-    void emitRun(List<SeriesPoint> points, int start, int end, long gap, Options o, Output out) {
-      long length = o.ticks(LENGTH);
-      long hops = length / gap;
-      if (hops >= end - start) {
-        return;
-      }
-      int count = (int) hops + 1;
-      int required = count + (length % gap == 0 ? 0 : 1);
-      for (int i = start; i <= end - required; i++) {
-        out.emit(points.get(i).time(), count);
-      }
-    }
   }
 
-  public static final class Resample extends SeriesTableFunction {
+  public static final class Resample extends SeriesTableFunction.Buffered {
     public Resample() {
+      super("re_sample");
       parameter(EVERY, Type.INT64, null);
       parameter("AGGR", Type.STRING, "mean");
       parameter(INTERP, Type.STRING, "nan");
@@ -175,51 +226,62 @@ public final class SequenceFunctions {
       }
       long steps = Math.subtractExact(last, start) / step;
       limit(steps, MAX_ROWS - 1, name, LibraryUdfMessages.EXCEPTION_OUTPUT_ROWS_1F73947F);
-      double[] buckets = new double[(int) steps + 1];
-      fillBuckets(points, buckets, start, last, step, o.text("AGGR").toLowerCase(Locale.ROOT));
-      interpolate(buckets, start, step, o.text(INTERP).toLowerCase(Locale.ROOT), out);
+      List<SeriesPoint> anchors =
+          anchors(points, start, last, step, o.text("AGGR").toLowerCase(Locale.ROOT));
+      String mode = o.text(INTERP).toLowerCase(Locale.ROOT);
+      int next = 0;
+      for (int i = 0; i <= steps; i++) {
+        long time = start + i * step;
+        while (next < anchors.size() && anchors.get(next).time() < time) {
+          next++;
+        }
+        SeriesPoint left = next == 0 ? null : anchors.get(next - 1);
+        SeriesPoint right = next == anchors.size() ? null : anchors.get(next);
+        out.emit(time, interpolate(time, left, right, mode));
+      }
     }
 
-    private void fillBuckets(
-        List<SeriesPoint> points, double[] buckets, long start, long last, long step, String aggr) {
-      Arrays.fill(buckets, Double.NaN);
+    private List<SeriesPoint> anchors(
+        List<SeriesPoint> points, long start, long last, long step, String aggr) {
+      List<SeriesPoint> result = new ArrayList<>();
       int cursor = 0;
       while (cursor < points.size() && points.get(cursor).time() < start) {
         cursor++;
       }
-      for (int i = 0; i < buckets.length; i++) {
-        int first = cursor;
+      while (cursor < points.size() && points.get(cursor).time() <= last) {
+        int first = cursor++;
+        SeriesPoint point = points.get(first);
+        long bucket = (point.time() - start) / step;
         while (cursor < points.size()
             && points.get(cursor).time() <= last
-            && (points.get(cursor).time() - start) / step == i) {
+            && (points.get(cursor).time() - start) / step == bucket) {
           cursor++;
         }
-        if (first < cursor) {
-          buckets[i] = aggregate(points.subList(first, cursor), aggr);
-        }
+        // A single observation retains its acquisition time. Only aggregates belong to the grid.
+        result.add(
+            cursor == first + 1
+                ? point
+                : new SeriesPoint(
+                    start + bucket * step, aggregate(points.subList(first, cursor), aggr)));
       }
+      return result;
     }
 
-    private void interpolate(double[] buckets, long start, long step, String interp, Output out) {
-      int prev = -1;
-      int next = 0;
-      for (int i = 0; i < buckets.length; i++) {
-        while (next < buckets.length && Double.isNaN(buckets[next])) {
-          next++;
-        }
-        double v = buckets[i];
-        if (!Double.isNaN(v)) {
-          prev = i;
-          next = i + 1;
-        } else if ("ffill".equals(interp) && prev >= 0) {
-          v = buckets[prev];
-        } else if ("bfill".equals(interp) && next < buckets.length) {
-          v = buckets[next];
-        } else if ("linear".equals(interp) && prev >= 0 && next < buckets.length) {
-          v = buckets[prev] + (buckets[next] - buckets[prev]) * (i - prev) / (next - prev);
-        }
-        out.emit(start + i * step, v);
+    private double interpolate(long time, SeriesPoint left, SeriesPoint right, String mode) {
+      if (right != null && right.time() == time) {
+        return right.value();
       }
+      if ("ffill".equals(mode) && left != null) {
+        return left.value();
+      }
+      if ("bfill".equals(mode) && right != null) {
+        return right.value();
+      }
+      if ("linear".equals(mode) && left != null && right != null) {
+        double ratio = (double) (time - left.time()) / (right.time() - left.time());
+        return left.value() + (right.value() - left.value()) * ratio;
+      }
+      return Double.NaN;
     }
 
     private double aggregate(List<SeriesPoint> points, String aggr) {
@@ -235,8 +297,9 @@ public final class SequenceFunctions {
     }
   }
 
-  public static final class PtnSym extends SeriesTableFunction {
+  public static final class PtnSym extends SeriesTableFunction.Buffered {
     public PtnSym() {
+      super("ptnsym");
       parameter(WINDOW_SIZE, Type.INT32, 10);
       parameter(THRESHOLD, Type.DOUBLE, Double.MAX_VALUE);
     }

@@ -31,8 +31,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-import static org.apache.iotdb.library.table.Arguments.require;
-
 public final class SignalFunctions {
   private static final String RESULT = "RESULT";
   private static final String LAYER = "LAYER";
@@ -43,9 +41,9 @@ public final class SignalFunctions {
     throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
   }
 
-  private abstract static class Polynomial extends SeriesTableFunction {
-    Polynomial() {
-      super(2, 2, QUADRATIC_ROWS);
+  private abstract static class Polynomial extends SeriesTableFunction.Buffered {
+    Polynomial(String name) {
+      super(name, 2, 2, QUADRATIC_ROWS);
     }
 
     @Override
@@ -78,6 +76,10 @@ public final class SignalFunctions {
   }
 
   public static final class Conv extends Polynomial {
+    public Conv() {
+      super("conv");
+    }
+
     @Override
     double[] calculate(double[] a, double[] b, Options o) {
       double[] result = new double[a.length + b.length - 1];
@@ -92,6 +94,7 @@ public final class SignalFunctions {
 
   public static final class Deconv extends Polynomial {
     public Deconv() {
+      super("deconv");
       parameter(RESULT, Type.STRING, "quotient");
     }
 
@@ -104,7 +107,9 @@ public final class SignalFunctions {
     double[] calculate(double[] a, double[] b, Options o) {
       boolean remainder = "remainder".equalsIgnoreCase(o.text(RESULT));
       int degree = b.length - 1;
-      require(b[degree] != 0, LibraryUdfMessages.DIVIDED_BY_ZERO);
+      if (b[degree] == 0) {
+        return new double[0];
+      }
       if (b.length > a.length) {
         return remainder ? a : new double[] {0};
       }
@@ -120,10 +125,11 @@ public final class SignalFunctions {
     }
   }
 
-  private abstract static class Wavelet extends SeriesTableFunction {
+  private abstract static class Wavelet extends SeriesTableFunction.Buffered {
     private final boolean inverse;
 
     Wavelet(boolean inverse) {
+      super(inverse ? "idwt" : "dwt");
       this.inverse = inverse;
       parameter(METHOD, Type.STRING, "haar");
       parameter(LAYER, Type.INT32, 1);
@@ -186,9 +192,9 @@ public final class SignalFunctions {
     }
   }
 
-  public static final class Ifft extends SeriesTableFunction {
+  public static final class Ifft extends SeriesTableFunction.Buffered {
     public Ifft() {
-      super(2, 2, MAX_ROWS);
+      super("ifft", 2, 2, MAX_ROWS);
       parameter("N", Type.INT32, 0);
       parameter(START_TIME, Type.INT64, 0L);
       parameter(
@@ -230,8 +236,9 @@ public final class SignalFunctions {
     }
   }
 
-  public static final class Envelope extends SeriesTableFunction {
+  public static final class Envelope extends SeriesTableFunction.Buffered {
     public Envelope() {
+      super("envelope");
       parameter(FREQUENCY, Type.DOUBLE, 0.0);
       parameter(AMPLIFICATION, Type.INT32, 1);
     }
@@ -249,11 +256,9 @@ public final class SignalFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      require(
-          points.size() >= 2,
-          LibraryUdfMessages.EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3,
-          name,
-          2);
+      if (points.size() < 2) {
+        return;
+      }
       double frequency = o.number(FREQUENCY);
       if (frequency == 0) {
         frequency =

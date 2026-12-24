@@ -184,9 +184,9 @@ public class IoTDBLibraryUdfTableIT {
   public void profiles() throws SQLException {
     check("histogram", POINTS, ", \"COUNT\"=>4, \"MIN\"=>0.0, \"MAX\"=>12.0", 2, 1, 0, 1);
     check("zscore", POINTS, "", -0.848528137, -0.565685425, -0.282842712, 1.697056275);
-    check("acf", POINTS, "", 10, 11.5, 38.0 / 3, 28.5, 9.5, 5.75, 2.5);
+    check("acf", POINTS, "", 10, 11.5, 38.0 / 3, 28.5, 38.0 / 3, 11.5, 10);
     check("pacf", POINTS, ", \"LAG\"=>2", 1, 0.053333333, -0.363879479);
-    check("qlb", POINTS, ", \"LAG\"=>2", 9.5, 5.75);
+    check("qlb", POINTS, ", \"LAG\"=>2", 0.04, -0.18);
     check("segment", POINTS, "", 1, 3);
     check("spline", SERIES, ", POINTS=>5", 1, 8.8125, 2.5, 1.25, 10);
     check("re_sample", POINTS, ", \"EVERY\"=>2000", 1.5, 6.5);
@@ -199,12 +199,27 @@ public class IoTDBLibraryUdfTableIT {
   public void anomalyAndRepair() throws SQLException {
     check("ksigma", POINTS, ", WINDOW_SIZE=>3, K=>1.0", 10);
     check("iqr", POINTS, "", 10);
-    check("lof", PAIRS, ", K=>2", 2.5277082074, 2.6124580988, 2.8485029704, 1.1487098381);
-    check("twosidedfilter", POINTS, ", LEN=>2", 3);
+    check("lof", PAIRS, ", K=>2", 1, 1, 1, 3.5383793770642504);
+    check("twosidedfilter", POINTS, ", LEN=>2", 2, 3);
     check("outlier", POINTS, ", W=>3,S=>1,R=>1.0,K=>3", 1, 3);
     check(
         "timestamprepair", SERIES, ", INTERVAL_SIZE=>1000", 1, 2, 3, 10, 1, 2, 3, 10, 1, 2, 3, 10);
-    check("valuerepair", SERIES, "", 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12);
+    check(
+        "valuerepair",
+        SERIES,
+        ", MIN_SPEED=>-0.01,MAX_SPEED=>0.01",
+        1,
+        2,
+        3,
+        10,
+        1,
+        2,
+        3,
+        10,
+        1,
+        2,
+        3,
+        10);
     tableResultSetEqualTest(
         "SELECT count(*) AS n, count_if(is_missing) AS m FROM missdetect(DATA=>"
             + SERIES
@@ -219,7 +234,7 @@ public class IoTDBLibraryUdfTableIT {
   public void signalAndLearning() throws SQLException {
     check("conv", PAIRS, "", 2, 8, 17, 39, 51, 33, 10);
     check("deconv", PAIRS, "", 10);
-    check("ar", SERIES, ", P=>2", 0.3119528174, 0.2701700876);
+    check("ar", SERIES, ", P=>2", -0.31155848663658453, -0.4279763970843457);
     check("cluster", SERIES, ", L=>3,K=>2,NORM=>false", 0, 1, 0, 0);
     check("envelope", POINTS, ", FREQUENCY=>100.0", 5.352262306, 1.965714464);
     check(
@@ -261,14 +276,48 @@ public class IoTDBLibraryUdfTableIT {
   }
 
   @Test
+  public void keepValidPartitionsAndRealSampleTimes() {
+    tableResultSetEqualTest(
+        "SELECT device_id,count(*) AS n FROM spline(DATA=>(SELECT time,device_id,y FROM samples)"
+            + ORDER
+            + ",POINTS=>3) GROUP BY device_id ORDER BY device_id",
+        new String[] {"device_id", "n"},
+        new String[] {"a,3,"},
+        DB);
+    tableResultSetEqualTest(
+        "SELECT centroid_id, count(*) AS n FROM \"cluster\"(DATA=>(SELECT time,device_id,x FROM samples)"
+            + ORDER
+            + ",L=>2,K=>2,OUTPUT=>'centroid') GROUP BY centroid_id ORDER BY centroid_id",
+        new String[] {"centroid_id", "n"},
+        new String[] {"0,2,", "1,2,"},
+        DB);
+    tableResultSetEqualTest(
+        "SELECT device_id,coefficient FROM ar(DATA=>(SELECT time,device_id,x FROM samples)"
+            + ORDER
+            + ") ORDER BY device_id,1",
+        new String[] {"device_id", "coefficient"},
+        new String[] {"a,0.23076923076923078,"},
+        DB);
+    tableResultSetEqualTest(
+        "SELECT value FROM re_sample(DATA=>(SELECT time,x FROM signal WHERE time<=3000) ORDER BY time,\"EVERY\"=>400,INTERP=>'linear') ORDER BY time",
+        new String[] {"value"},
+        new String[] {"1.0,", "1.4,", "1.8,", "2.2,", "2.6,", "3.0,"},
+        DB);
+  }
+
+  @Test
   public void validation() {
     tableAssertTestFail(
+        "select * from valuerepair(DATA=>(SELECT time,x from signal) ORDER BY time)",
+        "301: valuerepair needs explicit MIN_SPEED and MAX_SPEED when speed MAD is zero and speeds vary.",
+        DB);
+    tableAssertTestFail(
         "select * from conv(data => (select time,x from signal) order by time)",
-        "701: Function Conv requires exactly 2 value columns, but got 1.",
+        "701: Function conv requires exactly 2 value columns, but got 1.",
         DB);
     tableAssertTestFail(
         "select * from re_sample(data => (select time,x from signal) order by time, \"EVERY\"=>0)",
-        "701: Invalid EVERY value for Resample.",
+        "701: Invalid EVERY value for re_sample.",
         DB);
     tableAssertTestFail(
         "select * from zscore(data => (select time,x from signal) order by time desc)",

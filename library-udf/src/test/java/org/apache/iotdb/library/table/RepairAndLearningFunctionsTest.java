@@ -26,6 +26,7 @@ import org.apache.iotdb.udf.api.exception.UDFException;
 import org.apache.tsfile.block.column.Column;
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
@@ -68,7 +69,10 @@ public class RepairAndLearningFunctionsTest {
     values(limited[1], 1, 2, 3, 4);
     values(run(fn, gap, Map.of(METHOD, "lsgreedy", "SIGMA", 1.0))[1], 1, 2, 3, 4);
     values(
-        run(fn, series(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 30))[1],
+        run(
+            fn,
+            series(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 30),
+            Map.of("MIN_SPEED", 0.0, "MAX_SPEED", 0.001))[1],
         1,
         2,
         3,
@@ -90,11 +94,14 @@ public class RepairAndLearningFunctionsTest {
   public void arCoefficientsMatchAnExplicitlyInterpolatedSequence() {
     LearningFunctions.Ar fn = new LearningFunctions.Ar();
     Object[][] sparse = {{1000L, 1.0}, {2000L, 2.0}, {4000L, 4.0}, {5000L, 5.0}};
-    values(run(fn, sparse)[1], 10.0 / 11);
+    values(run(fn, sparse)[1], 0.5);
     Column[] two = run(fn, series(1, 2, 3, 10, 1, 2, 3, 10, 1, 2, 3, 10), Map.of("P", 2));
     keys(two[0], 1, 2);
-    values(two[1], 0.3119528174, 0.2701700876);
-    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, series(1)));
+    values(two[1], -0.31155848663658453, -0.4279763970843457);
+    assertEquals(0, run(fn, series(1))[0].getPositionCount());
+    assertEquals(0, run(fn, series(0, 0, 0))[0].getPositionCount());
+    values(run(fn, series(19, 21, 19, 21, 19, 21))[1], -1);
+    values(run(fn, series(-1, 1, -1, 1, -1, 1))[1], -1);
   }
 
   @Test
@@ -117,7 +124,7 @@ public class RepairAndLearningFunctionsTest {
       int label = medoids[1].getInt(i);
       assertTrue(label == 0 || label == 1);
     }
-    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, rows, Map.of("L", 8, "K", 2)));
+    assertEquals(0, run(fn, rows, Map.of("L", 8, "K", 2))[0].getPositionCount());
   }
 
   @Test
@@ -129,5 +136,110 @@ public class RepairAndLearningFunctionsTest {
     assertThrows(UDFException.class, () -> greedy.repair(1));
     greedy.repair();
     assertTrue(Math.abs(greedy.getRepaired()[1]) <= 1.5);
+  }
+
+  @Test
+  public void timestampRepairBacktracksToRealGridTimes() {
+    long t = 1700000000000L;
+    Object[][] early = {
+      {t - 100, 1.0}, {t + 1000, 2.0}, {t + 2000, 3.0}, {t + 3000, 4.0}, {t + 4000, 5.0}
+    };
+    Column[] fixed = run(new RepairFunctions.Timestamps(), early);
+    keys(fixed[0], t - 1000, t, t + 1000, t + 2000, t + 3000, t + 4000);
+    assertTrue(fixed[1].isNull(0));
+    for (int i = 1; i <= 5; i++) {
+      assertEquals(i, fixed[1].getDouble(i), 0);
+    }
+  }
+
+  @Test
+  public void timestampRepairKeepsAlignedValuesAndMarksRealGaps() {
+    Object[][] input = new Object[100][];
+    int pos = 0;
+    for (int i = 0; i < 100; i++) {
+      if (i != 60) {
+        input[pos++] = new Object[] {1000L * i, (double) i};
+      }
+      if (i == 10) {
+        input[pos++] = new Object[] {10500L, -1.0};
+      }
+    }
+    Column[] fixed = run(new RepairFunctions.Timestamps(), input, Map.of(INTERVAL, 1000L));
+    assertEquals(100, fixed[0].getPositionCount());
+    for (int i = 0; i < 100; i++) {
+      assertEquals(1000L * i, fixed[0].getLong(i));
+      if (i == 60) {
+        assertTrue(fixed[1].isNull(i));
+      } else {
+        assertEquals(i, fixed[1].getDouble(i), 0);
+      }
+    }
+    Object[][] jitter = new Object[500][];
+    for (int i = 0; i < 500; i++) {
+      jitter[i] = new Object[] {i * 1_000_000_000L + (i % 3) * 500000, (double) i};
+    }
+    Column[] ns = run(new RepairFunctions.Timestamps(), jitter, Map.of(INTERVAL, 1_000_000_000L));
+    for (int i = 0; i < 500; i++) {
+      assertEquals(i * 1_000_000_000L, ns[0].getLong(i));
+      assertEquals(i, ns[1].getDouble(i), 0);
+    }
+  }
+
+  @Test
+  public void clusterHandlesLargeTimeUnits() {
+    long h = 3600000;
+    Object[][] data = {
+      {0L, 1.0}, {h, 2.0}, {2 * h, 3.0}, {122 * h, 4.0}, {123 * h, 5.0}, {124 * h, 6.0}
+    };
+    Column[] fixed = run(new RepairFunctions.Timestamps(), data, Map.of(METHOD, "cluster"));
+    assertEquals(125, fixed[0].getPositionCount());
+    assertEquals(4.0, fixed[1].getDouble(122), 0);
+    assertTrue(fixed[1].isNull(121));
+  }
+
+  @Test
+  public void zeroMadNeedsExplicitLimitsButShortPartitionsAreSkipped() {
+    RepairFunctions.Values fn = new RepairFunctions.Values();
+    double[] step = new double[100];
+    Arrays.fill(step, 0, 70, 20);
+    Arrays.fill(step, 70, 100, 25);
+    Object[][] data = series(step);
+    UDFArgumentNotValidException error =
+        assertThrows(UDFArgumentNotValidException.class, () -> run(fn, data));
+    assertTrue(error.getMessage().contains("MIN_SPEED"));
+    values(run(fn, data, Map.of("MIN_SPEED", -0.01, "MAX_SPEED", 0.01))[1], step);
+    double[] counter = new double[500];
+    for (int i = 0; i < counter.length; i++) {
+      counter[i] = i / 5;
+    }
+    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, series(counter)));
+    UDFArgumentNotValidException greedy =
+        assertThrows(
+            UDFArgumentNotValidException.class, () -> run(fn, data, Map.of(METHOD, "lsgreedy")));
+    assertTrue(greedy.getMessage().contains("SIGMA"));
+    values(run(fn, data, Map.of(METHOD, "lsgreedy", "SIGMA", 0.01))[1], step);
+    values(run(fn, series(1, 1, 1))[1], 1, 1, 1);
+    assertEquals(0, run(fn, series(1, 2))[0].getPositionCount());
+    assertEquals(0, run(fn, series(1, Double.NaN, Double.NaN))[0].getPositionCount());
+  }
+
+  @Test
+  public void clusteringIsReproducibleAndChecksWorkBeforeFitting() {
+    LearningFunctions.Cluster fn = new LearningFunctions.Cluster();
+    double[] x = new double[120];
+    for (int i = 0; i < x.length; i++) {
+      x[i] = Math.sin(i * 0.7) + Math.cos(i * 0.1);
+    }
+    Map<String, Object> options = Map.of("K", 3, "L", 6, METHOD, "medoidshape");
+    Column one = run(fn, series(x), options)[1];
+    Column two = run(fn, series(x), options)[1];
+    for (int i = 0; i < 20; i++) {
+      assertEquals(one.getInt(i), two.getInt(i));
+    }
+    for (String method : List.of("kshape", "medoidshape")) {
+      Map<String, Object> huge = Map.of("K", 64, "L", 8, METHOD, method, "MAXITER", 1000);
+      assertThrows(
+          UDFArgumentNotValidException.class, () -> run(fn, series(new double[4096]), huge));
+    }
   }
 }

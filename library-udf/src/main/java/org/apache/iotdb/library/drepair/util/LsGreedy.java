@@ -43,6 +43,20 @@ public class LsGreedy extends ValueRepair {
     sigma = Util.mad(speedchange);
   }
 
+  /** A zero MAD cannot distinguish a real step from an outlier. */
+  public boolean needsSigma() {
+    if (sigma != 0) {
+      return false;
+    }
+    double[] changes = Util.variation(Util.speed(original, time));
+    for (double change : changes) {
+      if (Math.abs(change - center) > EPSILON) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @Override
   public void repair() {
     repair(0);

@@ -46,9 +46,9 @@ public final class RepairFunctions {
     throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
   }
 
-  public static final class Timestamps extends SeriesTableFunction {
+  public static final class Timestamps extends SeriesTableFunction.Buffered {
     public Timestamps() {
-      super(QUADRATIC_ROWS);
+      super("timestamprepair", QUADRATIC_ROWS);
       parameter(INTERVAL_SIZE, Type.INT64, 0L);
       parameter(METHOD, Type.STRING, MEDIAN);
     }
@@ -115,9 +115,9 @@ public final class RepairFunctions {
     }
   }
 
-  public static final class Values extends SeriesTableFunction {
+  public static final class Values extends SeriesTableFunction.Buffered {
     public Values() {
-      super(QUADRATIC_ROWS);
+      super("valuerepair", QUADRATIC_ROWS);
       parameter(METHOD, Type.STRING, SCREEN);
       parameter(MIN_SPEED, Type.DOUBLE, Double.NaN);
       parameter(MAX_SPEED, Type.DOUBLE, Double.NaN);
@@ -130,10 +130,14 @@ public final class RepairFunctions {
       o.choice(METHOD, SCREEN, "lsgreedy");
       double minSpeed = o.number(MIN_SPEED);
       double maxSpeed = o.number(MAX_SPEED);
+      o.check(!Double.isInfinite(minSpeed) && !Double.isInfinite(maxSpeed), "MIN_SPEED/MAX_SPEED");
       o.check(
           Double.isNaN(minSpeed) || Double.isNaN(maxSpeed) || minSpeed < maxSpeed,
           "MIN_SPEED/MAX_SPEED");
-      o.check(Double.isNaN(o.number(SIGMA)) || o.number(SIGMA) > 0, SIGMA);
+      o.check(
+          Double.isNaN(o.number(SIGMA))
+              || (o.number(SIGMA) > 0 && Double.isFinite(o.number(SIGMA))),
+          SIGMA);
     }
 
     @Override
@@ -143,14 +147,18 @@ public final class RepairFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) throws Exception {
-      require(
-          points.size() >= 3,
-          LibraryUdfMessages.EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3,
-          name,
-          3);
+      if (points.size() < 3
+          || points.stream().filter(p -> Double.isFinite(p.value())).limit(2).count() < 2) {
+        return;
+      }
       ValueRepair repair;
       if (SCREEN.equalsIgnoreCase(o.text(METHOD))) {
         Screen screen = new Screen(SeriesPoint.iterator(points));
+        require(
+            !screen.needsSpeedBounds()
+                || (Double.isFinite(o.number(MIN_SPEED)) && Double.isFinite(o.number(MAX_SPEED))),
+            LibraryUdfMessages
+                .EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_MIN_SPEED_AND_MAX_SPEED_WHEN_SPEED_MAD_IS_ZERO_AND_SPEEDS_VARY_A079ACFA);
         if (!Double.isNaN(o.number(MIN_SPEED))) {
           screen.setSmin(o.number(MIN_SPEED));
         }
@@ -165,6 +173,10 @@ public final class RepairFunctions {
           greedy.setSigma(o.number(SIGMA));
         }
         greedy.setCenter(o.number("CENTER"));
+        require(
+            !greedy.needsSigma(),
+            LibraryUdfMessages
+                .EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_SIGMA_WHEN_SPEED_CHANGE_MAD_IS_ZERO_15E99839);
         greedy.repair(100_000);
         repair = greedy;
       }

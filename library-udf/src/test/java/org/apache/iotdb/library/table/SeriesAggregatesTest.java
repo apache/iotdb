@@ -175,4 +175,54 @@ public class SeriesAggregatesTest {
     UDFException error = assertThrows(UDFException.class, () -> result(fn, state));
     assertTrue(error.getCause() instanceof ArithmeticException);
   }
+
+  @Test
+  public void estimationTracksRetainedBuffersAcrossMergeAndReset() {
+    SeriesAggregates fn = new SeriesAggregates.Validity();
+    State state = fn.createState();
+    long empty = state.getEstimatedSize();
+    for (int i = 0; i < 1000; i++) {
+      fn.addInput(state, record((long) i, 1.0));
+    }
+    assertTrue(state.getEstimatedSize() >= empty + 16000);
+    State partial = fn.createState();
+    partial.deserialize(state.serialize());
+    assertTrue(partial.getEstimatedSize() >= empty + 16000);
+    fn.combineState(state, partial);
+    assertTrue(state.getEstimatedSize() >= empty + 32000);
+    state.reset();
+    assertEquals(empty, state.getEstimatedSize());
+  }
+
+  @Test
+  public void preserveLagPositionsAndRejectSpuriousPeaks() {
+    SeriesAggregates.Period fn = new SeriesAggregates.Period();
+    for (int mode = 0; mode < 4; mode++) {
+      State state = fn.createState();
+      for (int i = 287; i >= 0; i--) {
+        double value =
+            switch (mode) {
+              case 0 -> 21.3;
+              case 1 -> i;
+              case 2 -> Math.sin(i * Math.PI / 12);
+              default -> 1e7 + Math.sin(i * Math.PI / 12);
+            };
+        fn.addInput(state, record((long) i, mode >= 2 && i % 19 == 0 ? null : value));
+      }
+      IntColumnBuilder out = new IntColumnBuilder(null, 1);
+      fn.outputFinal(state, new ResultValue(out));
+      assertEquals(mode < 2 ? 0 : 24, out.build().getInt(0));
+    }
+  }
+
+  @Test
+  public void exactRampsAreValidAtDifferentScales() {
+    for (double step : new double[] {0.1, 0.25, 0.3}) {
+      double[] x = new double[100];
+      for (int i = 0; i < x.length; i++) {
+        x[i] = step * i;
+      }
+      assertEquals(1.0, score(new SeriesAggregates.Validity(), x), 0);
+    }
+  }
 }

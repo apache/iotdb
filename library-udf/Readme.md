@@ -37,9 +37,19 @@ Build from the IoTDB source root with JDK 17. Install a single copy of the resul
 mvn clean package -pl library-udf -am -DskipTests -P get-jar-with-dependencies
 ```
 
-Execute [register-table-UDF.sql](src/assembly/tools/register-table-UDF.sql) in a table
-SQL session. The class names include a literal `$`. Use `SHOW FUNCTIONS` to verify
-registration. The original `register-UDF.sh` and `register-UDF.bat` register tree functions.
+From the directory containing [register-table-UDF.sql](src/assembly/tools/register-table-UDF.sql),
+run the following command with the IoTDB CLI on your PATH. Select only the CREATE
+statements because the CLI splits commands at every semicolon, including those in
+the license header. Quoting the command substitution keeps the SQL in one argument.
+
+```sh
+start-cli.sh -sql_dialect table -e "$(grep '^CREATE' register-table-UDF.sql)"
+```
+
+Verify that `SHOW FUNCTIONS` includes all 36 functions, including `regexmatch`.
+The original `register-UDF.sh` and `register-UDF.bat` register tree functions.
+Use a matching DataNode build for aggregate memory accounting. Older nodes do not
+consult `State.getEstimatedSize()` when enforcing the query memory budget.
 
 ```sql
 SELECT regexsplit('a,b,c', ','), regexsplit('a,b,c', ',', 1);
@@ -89,9 +99,9 @@ the server timestamp precision unless otherwise stated.
 | --- | --- | --- |
 | histogram | x, COUNT=1, MIN/MAX default to data bounds | bucket (zero-based), frequency |
 | zscore | x, optional AVG and SD together, defaults to population statistics | time, value (NULL for zero variance) |
-| acf | x, raw lag products with library normalization | lag_index, value |
+| acf | x, symmetric mean lag product over the overlap | lag_index, value |
 | pacf | x, LAG=-1 (automatic, explicit maximum 128) | lag_index, value |
-| qlb | x, LAG=0 (automatic) | lag_index, correlation, p_value |
+| qlb | x, LAG=0 (automatic), centered Ljung–Box test | lag_index, correlation, p_value |
 | segment | x, METHOD=bottom-up or swab, ERROR=0.1, WINDOW_SIZE=10, OUTPUT=first or all | time, value |
 | spline | x, **POINTS**, at least five samples | time, value |
 | re_sample | x, **EVERY**, AGGR=mean (also min, max, first, last, median), INTERP=nan (also ffill, bfill, linear), START_TIME inclusive, END_TIME exclusive | time, value |
@@ -112,17 +122,54 @@ the server timestamp precision unless otherwise stated.
 | ifft | real, imaginary ordered by zero-based bin, N=0 (infer), STEP defaults to one second, START_TIME=0 | time, value |
 | envelope | x, FREQUENCY=0.0 (infer Hz), AMPLIFICATION=1 | frequency, value |
 | ar | x, P=1 | lag_index, coefficient |
-| cluster | x, **L**, **K**, METHOD=kmeans, kshape or medoidshape, NORM=true, MAXITER=200, SAMPLE_RATE=0.3, OUTPUT=label or centroid | time, label or cluster_id, idx, value |
+| cluster | x, **L**, **K**, METHOD=kmeans, kshape or medoidshape, NORM=true, MAXITER=200, SAMPLE_RATE=0.3, OUTPUT=label or centroid | time, label or centroid_id, idx, value |
+
+### Input, output and limits
 
 Values are numeric and computed as doubles. Most functions skip rows with null or
 non-finite values. The continuity functions accept any value type and break at NULL.
-`acf` keeps sample positions, `conv` and `deconv` compact each column separately,
-and `valuerepair` keeps missing positions for interpolation.
+`period`, `pacf` and `qlb` preserve positions by carrying forward the last observation
+and filling leading gaps with the first observation. `acf` skips invalid products
+without shifting the lags. `conv` and `deconv` compact each column independently.
 
-The functions buffer bounded partitions. The general limit is 65,536 rows and
-1,048,576 input values per partition. Quality scores accept up to 32,768 rows per
-group. `dtw`, `period`, `acf`, `pacf`, `qlb`, `segment`, `lof`, `timestamprepair`,
-`valuerepair`, `conv`, `deconv`, and `cluster` accept up to 4,096 rows or samples.
-Further limits apply to expanded grids, pairwise comparisons, and matrix sizes.
-Use explicit time ranges for expensive algorithms. Splitting a series into separate
-partitions changes its statistics and boundary conditions.
+A partition with too few points for `spline`, `ar`, `cluster`, `envelope` or
+`valuerepair` produces no rows. This also applies to singular AR inputs, a zero
+leading divisor coefficient in `deconv`, and a one-sided histogram bound that
+excludes the entire partition. Invalid parameters still fail the query.
+
+`valuerepair` interpolates missing positions before estimating speeds. If speeds
+vary but their median absolute deviation (MAD) is zero, supply both `MIN_SPEED`
+and `MAX_SPEED` in units per timestamp tick. For example, a step from 20 to 25
+between readings 1,000 ticks apart has a speed of 0.005. A range of 0 to 0.01
+allows that step. If `lsgreedy` infers zero dispersion but needs to adjust the
+series, specify a positive `SIGMA`.
+
+- `consecutivesequences` and `consecutivewindows` stream rows, buffering at most
+  128 observations to infer a gap. Other table functions buffer at most 131,072
+  rows and 1,048,576 values per partition. Histograms, resampled grids, spline
+  outputs, IFFT and the expanded AR input retain a 65,536 element limit.
+- The four quality aggregates accept up to 32,768 samples per group. `dtw`,
+  `period`, `acf`, `pacf`, `qlb`, `segment`, `lof`, `timestamprepair`,
+  `valuerepair`, `conv`, `deconv`, and `cluster` accept up to 4,096 rows or samples.
+  Accumulators account for retained state across groups against query memory.
+- Clustering budgets at most 64 million work units per partition, starting with
+  window count × K × L × MAXITER. MedoidShape adds candidate scoring work and uses
+  a fixed seed for reproducible labels. Reduce K, MAXITER or the sample rate for
+  expensive partitions. Additional limits apply to pairwise comparisons and repair grids.
+
+### Migrating from tree queries
+
+- `re_sample` interpolates using the actual timestamp of a singleton observation.
+  Only a bucket containing multiple values assigns its aggregate to the bucket start.
+- `consecutivesequences` emits maximal non-null runs with at least two samples.
+  `consecutivewindows` emits each complete inclusive window once. Four one-second
+  readings with a two-second span yield two windows of three points each.
+- `ptnsym` compares the two endpoints of each subinterval. Multilevel `dwt` transforms
+  only the approximation prefix at each level, and `idwt` reverses the levels.
+  `envelope` preserves fractional frequencies in a DOUBLE column.
+- `acf` uses the same overlap divisor for both lag signs. `qlb` divides centered
+  lag products by the lag-zero sum of squares. `ar` centers the observations before
+  fitting coefficients. These conventions differ from the original tree library.
+- `lof` uses the local reachability densities of the nearest neighbors, including
+  ties at the K-th distance. Identical neighborhoods score 1. `twosidedfilter`
+  averages only available neighbors and retains isolated points.

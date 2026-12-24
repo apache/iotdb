@@ -32,6 +32,7 @@ import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.utils.Binary;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -63,12 +64,16 @@ public final class RegexFunctions {
       require(
           types.size() >= 2 && stringType(types.get(0)) && stringType(types.get(1)) && valid(types),
           LibraryUdfMessages.EXCEPTION_INVALID_ARGUMENTS_FOR_ARG_EXPECTED_ARG_08860FCB,
-          getClass().getSimpleName(),
+          sqlName(),
           signature());
       return new ScalarFunctionAnalysis.Builder().outputDataType(result(types.size())).build();
     }
 
     abstract String signature();
+
+    final String sqlName() {
+      return "regex" + getClass().getSimpleName().toLowerCase(Locale.ROOT);
+    }
 
     @Override
     public Object evaluate(Record input) {
@@ -99,7 +104,7 @@ public final class RegexFunctions {
           value >= 0,
           LibraryUdfMessages.EXCEPTION_INVALID_ARG_VALUE_FOR_ARG_458DA099,
           "index",
-          getClass().getSimpleName());
+          sqlName());
       return value;
     }
   }

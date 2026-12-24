@@ -107,6 +107,27 @@ record SeriesPoint(long time, double... values) implements Row {
     return values[0];
   }
 
+  /**
+   * Preserve sample positions for lag statistics. Extend the first observation over leading gaps.
+   */
+  static double[] forwardFill(List<SeriesPoint> points) {
+    double previous =
+        points.stream()
+            .mapToDouble(SeriesPoint::value)
+            .filter(Double::isFinite)
+            .findFirst()
+            .orElse(0);
+    double[] result = new double[points.size()];
+    for (int i = 0; i < points.size(); i++) {
+      double current = points.get(i).value();
+      if (Double.isFinite(current)) {
+        previous = current;
+      }
+      result[i] = previous;
+    }
+    return result;
+  }
+
   static RowIterator iterator(List<SeriesPoint> points) {
     return new RowIterator() {
       private int pos;

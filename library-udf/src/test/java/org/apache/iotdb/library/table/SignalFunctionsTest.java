@@ -52,7 +52,7 @@ public class SignalFunctionsTest {
     Object[][] longer = {{1L, 4.0, 1.0}, {2L, null, 2.0}};
     values(run(fn, longer)[1], 0);
     values(run(fn, longer, Map.of(RESULT, "remainder"))[1], 4);
-    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, new Object[][] {{1L, 1, 0}}));
+    assertEquals(0, run(fn, new Object[][] {{1L, 1, 0}})[0].getPositionCount());
     assertEquals(0, run(fn, new Object[][] {{1L, null, 2.0}})[0].getPositionCount());
   }
 
@@ -108,6 +108,6 @@ public class SignalFunctionsTest {
     values(result[1], 5.352262306, 1.965714464);
     Column[] inferred = run(fn, rows);
     values(inferred[0], 0, 0.25);
-    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, series(1)));
+    assertEquals(0, run(fn, series(1))[0].getPositionCount());
   }
 }

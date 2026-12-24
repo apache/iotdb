@@ -65,7 +65,7 @@ abstract class SeriesTableFunction implements TableFunction {
   static final int QUADRATIC_ROWS = 4096;
   static final String DATA = "DATA";
   private static final String WIDTH = "width";
-  final String name = getClass().getSimpleName();
+  final String name;
 
   record Field(String name, Type type) {}
 
@@ -75,20 +75,11 @@ abstract class SeriesTableFunction implements TableFunction {
   private final List<ParameterSpecification> specs = new ArrayList<>();
   private final int minColumns;
   private final int maxColumns;
-  private final int maxRows;
 
-  SeriesTableFunction() {
-    this(1, 1, MAX_ROWS);
-  }
-
-  SeriesTableFunction(int maxRows) {
-    this(1, 1, maxRows);
-  }
-
-  SeriesTableFunction(int minColumns, int maxColumns, int maxRows) {
+  SeriesTableFunction(String name, int minColumns, int maxColumns) {
+    this.name = name;
     this.minColumns = minColumns;
     this.maxColumns = maxColumns;
-    this.maxRows = maxRows;
     specs.add(
         TableParameterSpecification.builder().name(DATA).setSemantics().ascendingOrder().build());
   }
@@ -115,15 +106,11 @@ abstract class SeriesTableFunction implements TableFunction {
     // Functions with scalar parameters validate them before the handle is sent to workers.
   }
 
-  boolean keepMissing() {
-    return false;
-  }
-
   boolean presenceOnly() {
     return false;
   }
 
-  abstract void evaluate(List<SeriesPoint> points, Options options, Output output) throws Exception;
+  abstract TableFunctionDataProcessor newProcessor(Options options);
 
   @Override
   public TableFunctionAnalysis analyze(Map<String, Argument> arguments) {
@@ -215,72 +202,103 @@ abstract class SeriesTableFunction implements TableFunction {
     return new TableFunctionProcessorProvider() {
       @Override
       public TableFunctionDataProcessor getDataProcessor() {
-        return new Processor(options);
+        return newProcessor(options);
       }
     };
   }
 
-  final class Processor implements TableFunctionDataProcessor {
-    private final List<SeriesPoint> points = new ArrayList<>();
-    private final Options options;
-    private final int width;
-    private int count;
+  abstract class OrderedProcessor implements TableFunctionDataProcessor {
+    private boolean initialized;
     private long previous;
 
-    Processor(Options options) {
-      this.options = options;
-      width = options.integer(WIDTH);
+    @Override
+    public final void process(Record input, List<ColumnBuilder> builders, ColumnBuilder ignored) {
+      require(
+          !input.isNull(0) && (!initialized || input.getLong(0) > previous),
+          LibraryUdfMessages
+              .EXCEPTION_FUNCTION_ARG_REQUIRES_STRICTLY_INCREASING_NON_NULL_TIMESTAMPS_IN_EACH_PARTITION_3C4D4D26,
+          name);
+      previous = input.getLong(0);
+      initialized = true;
+      accept(previous, input, builders);
     }
 
+    abstract void accept(long time, Record input, List<ColumnBuilder> builders);
+  }
+
+  /** Algorithms that require the entire partition retain a bounded numeric snapshot. */
+  abstract static class Buffered extends SeriesTableFunction {
+    private final int maxRows;
+
+    Buffered(String name) {
+      this(name, 2 * MAX_ROWS);
+    }
+
+    Buffered(String name, int maxRows) {
+      this(name, 1, 1, maxRows);
+    }
+
+    Buffered(String name, int minColumns, int maxColumns, int maxRows) {
+      super(name, minColumns, maxColumns);
+      this.maxRows = maxRows;
+    }
+
+    boolean keepMissing() {
+      return false;
+    }
+
+    abstract void evaluate(List<SeriesPoint> points, Options options, Output output)
+        throws Exception;
+
     @Override
-    public void process(Record input, List<ColumnBuilder> builders, ColumnBuilder ignored) {
-      limit(++count, maxRows, name, LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
-      limit((long) count * width, 1_048_576, name, LibraryUdfMessages.EXCEPTION_CELLS_5C203840);
-      require(
-          !input.isNull(0),
-          LibraryUdfMessages
-              .EXCEPTION_FUNCTION_ARG_REQUIRES_STRICTLY_INCREASING_NON_NULL_TIMESTAMPS_IN_EACH_PARTITION_3C4D4D26,
-          name);
-      long time = input.getLong(0);
-      require(
-          count == 1 || time > previous,
-          LibraryUdfMessages
-              .EXCEPTION_FUNCTION_ARG_REQUIRES_STRICTLY_INCREASING_NON_NULL_TIMESTAMPS_IN_EACH_PARTITION_3C4D4D26,
-          name);
-      previous = time;
-      double[] values = new double[width];
-      for (int i = 0; i < width; i++) {
-        int col = 1 + i;
-        if (presenceOnly()) {
-          values[i] = input.isNull(col) ? Double.NaN : 1.0;
-        } else {
-          values[i] = Arguments.number(input, col);
+    TableFunctionDataProcessor newProcessor(Options options) {
+      return new Processor(options);
+    }
+
+    private final class Processor extends OrderedProcessor {
+      private final List<SeriesPoint> points = new ArrayList<>();
+      private final Options options;
+      private final int width;
+      private int count;
+
+      Processor(Options options) {
+        this.options = options;
+        width = options.integer(WIDTH);
+      }
+
+      @Override
+      void accept(long time, Record input, List<ColumnBuilder> builders) {
+        limit(++count, maxRows, name, LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
+        limit((long) count * width, 1_048_576, name, LibraryUdfMessages.EXCEPTION_CELLS_5C203840);
+        double[] values = new double[width];
+        for (int i = 0; i < width; i++) {
+          values[i] = Arguments.number(input, 1 + i);
+          if (!keepMissing() && !Double.isFinite(values[i])) {
+            return;
+          }
         }
-        if (!keepMissing() && !Double.isFinite(values[i])) {
+        points.add(new SeriesPoint(time, values));
+      }
+
+      @Override
+      public void finish(List<ColumnBuilder> builders, ColumnBuilder ignored) {
+        if (points.isEmpty()) {
           return;
         }
-      }
-      points.add(new SeriesPoint(time, values));
-    }
-
-    @Override
-    public void finish(List<ColumnBuilder> builders, ColumnBuilder ignored) {
-      if (points.isEmpty()) {
-        return;
-      }
-      try {
-        evaluate(points, options, new Output(builders, fields(options), name));
-      } catch (UDFException e) {
-        throw e;
-      } catch (Exception e) {
-        throw new UDFException(
-            String.format(
-                LibraryUdfMessages.EXCEPTION_CANNOT_EVALUATE_ARG_FOR_ARG_INPUT_ROWS_7CE48D1C,
-                name,
-                points.size()),
-            e);
-      } finally {
-        points.clear();
+        try {
+          evaluate(points, options, new Output(builders, fields(options), name));
+        } catch (UDFException e) {
+          throw e;
+        } catch (Exception e) {
+          throw new UDFException(
+              String.format(
+                  LibraryUdfMessages.EXCEPTION_CANNOT_EVALUATE_ARG_FOR_ARG_INPUT_ROWS_7CE48D1C,
+                  name,
+                  points.size()),
+              e);
+        } finally {
+          points.clear();
+        }
       }
     }
   }

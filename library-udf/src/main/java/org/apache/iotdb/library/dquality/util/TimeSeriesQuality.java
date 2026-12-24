@@ -163,26 +163,36 @@ public class TimeSeriesQuality {
   /** preparation for validity. */
   public void valueDetect() {
     int k = 3;
-    valueCnt = findOutliers(origin, k);
+    // Propagate rounding of the original readings through both differences. A perfect
+    // ramp can have non-zero residuals even when its true speed variation is zero.
+    double tolerance = 0;
+    double minStep = Double.POSITIVE_INFINITY;
+    for (int i = 0; i < origin.length; i++) {
+      tolerance = Math.max(tolerance, Math.ulp(origin[i]));
+      if (i > 0 && time[i] > time[i - 1]) {
+        minStep = Math.min(minStep, time[i] - time[i - 1]);
+      }
+    }
+    valueCnt = findOutliers(origin, k, tolerance);
     // range anomaly
     double[] variation = Util.variation(origin);
-    variationCnt = findOutliers(variation, k);
+    variationCnt = findOutliers(variation, k, 2 * tolerance);
     // speed anomaly
     double[] speed = Util.speed(origin, time);
-    speedCnt = findOutliers(speed, k);
+    speedCnt = findOutliers(speed, k, 4 * tolerance / minStep);
     // acceleration anomaly
     double[] speedchange = Util.variation(speed);
-    speedchangeCnt = findOutliers(speedchange, k);
+    speedchangeCnt = findOutliers(speedchange, k, 8 * tolerance / minStep);
   }
 
   /** return number of points lie out of median +- k * MAD. */
-  private int findOutliers(double[] value, double k) {
+  private int findOutliers(double[] value, double k, double tolerance) {
     Median median = new Median();
     double mid = median.evaluate(value);
     double sigma = Util.mad(value);
     int num = 0;
     for (double v : value) {
-      if (Math.abs(v - mid) > k * sigma) {
+      if (Math.abs(v - mid) > k * sigma + tolerance) {
         num++;
       }
     }

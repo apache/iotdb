@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.library.table;
 
-import org.apache.iotdb.library.dprofile.util.CrossCorrelation;
 import org.apache.iotdb.library.dprofile.util.Segment;
 import org.apache.iotdb.library.dprofile.util.YuleWalker;
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
@@ -33,8 +32,6 @@ import org.apache.commons.math3.stat.StatUtils;
 import java.util.Arrays;
 import java.util.List;
 
-import static org.apache.iotdb.library.table.Arguments.require;
-
 public final class ProfileFunctions {
   private static final String COUNT = "COUNT";
   private static final String POINTS = "POINTS";
@@ -44,8 +41,9 @@ public final class ProfileFunctions {
     throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
   }
 
-  public static final class Histogram extends SeriesTableFunction {
+  public static final class Histogram extends SeriesTableFunction.Buffered {
     public Histogram() {
+      super("histogram");
       parameter(COUNT, Type.INT32, 1);
       parameter("MIN", Type.DOUBLE, Double.NaN);
       parameter("MAX", Type.DOUBLE, Double.NaN);
@@ -59,6 +57,15 @@ public final class ProfileFunctions {
     @Override
     void validate(Options o) {
       o.positive(COUNT, MAX_ROWS);
+      double min = o.number("MIN");
+      double max = o.number("MAX");
+      o.check(
+          !Double.isInfinite(min)
+              && !Double.isInfinite(max)
+              && (Double.isNaN(min)
+                  || Double.isNaN(max)
+                  || (min <= max && Double.isFinite(max - min))),
+          "MIN/MAX");
     }
 
     @Override
@@ -72,7 +79,9 @@ public final class ProfileFunctions {
       if (Double.isNaN(hi)) {
         hi = points.stream().mapToDouble(SeriesPoint::value).max().getAsDouble();
       }
-      o.check(lo <= hi && Double.isFinite(hi - lo), "MIN/MAX");
+      if (lo > hi || !Double.isFinite(hi - lo)) {
+        return;
+      }
       double width = (hi - lo) / counts.length;
       for (SeriesPoint point : points) {
         int bucket = width == 0 ? 0 : (int) Math.floor((point.value() - lo) / width);
@@ -84,8 +93,9 @@ public final class ProfileFunctions {
     }
   }
 
-  public static final class ZScore extends SeriesTableFunction {
+  public static final class ZScore extends SeriesTableFunction.Buffered {
     public ZScore() {
+      super("zscore");
       parameter("AVG", Type.DOUBLE, Double.NaN);
       parameter("SD", Type.DOUBLE, Double.NaN);
     }
@@ -118,9 +128,9 @@ public final class ProfileFunctions {
   private static final SeriesTableFunction.Field LAG =
       new SeriesTableFunction.Field("lag_index", Type.INT64);
 
-  public static final class Acf extends SeriesTableFunction {
+  public static final class Acf extends SeriesTableFunction.Buffered {
     public Acf() {
-      super(QUADRATIC_ROWS);
+      super("acf", QUADRATIC_ROWS);
     }
 
     @Override
@@ -135,17 +145,33 @@ public final class ProfileFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      List<Double> data = points.stream().map(SeriesPoint::value).toList();
-      long lag = 1L - data.size();
-      for (double value : CrossCorrelation.calculateCrossCorrelation(data, data)) {
-        out.emit(lag++, value);
+      int n = points.size();
+      double[] correlations = new double[n];
+      for (int lag = 0; lag < n; lag++) {
+        double sum = 0;
+        for (int i = lag; i < n; i++) {
+          double left = points.get(i - lag).value();
+          double right = points.get(i).value();
+          if (Double.isFinite(left) && Double.isFinite(right)) {
+            sum += left * right;
+          }
+        }
+        correlations[lag] = sum / (n - lag);
+      }
+      for (long lag = 1L - n; lag < n; lag++) {
+        out.emit(lag, correlations[(int) Math.abs(lag)]);
       }
     }
   }
 
-  public static final class Pacf extends SeriesTableFunction {
+  public static final class Pacf extends SeriesTableFunction.Buffered {
+    @Override
+    boolean keepMissing() {
+      return true;
+    }
+
     public Pacf() {
-      super(QUADRATIC_ROWS);
+      super("pacf", QUADRATIC_ROWS);
       parameter("LAG", Type.INT32, -1);
     }
 
@@ -161,7 +187,7 @@ public final class ProfileFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      double[] x = points.stream().mapToDouble(SeriesPoint::value).toArray();
+      double[] x = SeriesPoint.forwardFill(points);
       double mean = StatUtils.mean(x);
       for (int i = 0; i < x.length; i++) {
         x[i] -= mean;
@@ -178,9 +204,14 @@ public final class ProfileFunctions {
     }
   }
 
-  public static final class Qlb extends SeriesTableFunction {
+  public static final class Qlb extends SeriesTableFunction.Buffered {
+    @Override
+    boolean keepMissing() {
+      return true;
+    }
+
     public Qlb() {
-      super(QUADRATIC_ROWS);
+      super("qlb", QUADRATIC_ROWS);
       parameter("LAG", Type.INT32, 0);
     }
 
@@ -202,21 +233,28 @@ public final class ProfileFunctions {
         lag = n - 2;
       }
       double q = 0;
-      // Preserve the library's raw (not centered) lag products and Q statistic.
+      double[] x = SeriesPoint.forwardFill(points);
+      double mean = StatUtils.mean(x);
+      double sumSquares = 0;
+      for (int i = 0; i < n; i++) {
+        x[i] -= mean;
+        sumSquares += x[i] * x[i];
+      }
       for (int k = 1; k <= lag; k++) {
         double corr = 0;
         for (int j = k; j < n; j++) {
-          corr += points.get(j).value() * points.get(j - k).value();
+          corr += x[j] * x[j - k];
         }
-        corr /= n;
+        corr = sumSquares == 0 ? 0 : corr / sumSquares;
         q += corr * corr / (n - k) * n * (n + 2);
         out.emit((long) k, corr, 1.0 - new ChiSquaredDistribution(k).cumulativeProbability(q));
       }
     }
   }
 
-  public static final class Spline extends SeriesTableFunction {
+  public static final class Spline extends SeriesTableFunction.Buffered {
     public Spline() {
+      super("spline");
       parameter(POINTS, Type.INT32, null);
     }
 
@@ -227,28 +265,33 @@ public final class ProfileFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      require(
-          points.size() >= 5,
-          LibraryUdfMessages.EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3,
-          name,
-          5);
+      if (points.size() < 5) {
+        return;
+      }
       int n = o.integer(POINTS);
       long first = points.get(0).time();
       long span = Math.subtractExact(points.get(points.size() - 1).time(), first);
-      o.check(n - 1 <= span, POINTS);
+      if (n - 1 > span) {
+        return;
+      }
       double[] times = points.stream().mapToDouble(p -> p.time() - first).toArray();
       double[] values = points.stream().mapToDouble(SeriesPoint::value).toArray();
       PolynomialSplineFunction curve = new AkimaSplineInterpolator().interpolate(times, values);
+      // Round the fractional remainder only. Multiplying the full span loses nanosecond
+      // precision and can move the last target outside the interpolator's domain.
+      long intervals = n - 1L;
+      long step = span / intervals;
+      long remainder = span % intervals;
       for (int i = 0; i < n; i++) {
-        long offset = Math.round((double) span * i / (n - 1));
+        long offset = step * i + (remainder * i + intervals / 2) / intervals;
         out.emit(first + offset, curve.value((double) offset));
       }
     }
   }
 
-  public static final class Segments extends SeriesTableFunction {
+  public static final class Segments extends SeriesTableFunction.Buffered {
     public Segments() {
-      super(QUADRATIC_ROWS);
+      super("segment", QUADRATIC_ROWS);
       parameter(METHOD, Type.STRING, "bottom-up");
       parameter(ERROR, Type.DOUBLE, 0.1);
       parameter(WINDOW_SIZE, Type.INT32, 10);
