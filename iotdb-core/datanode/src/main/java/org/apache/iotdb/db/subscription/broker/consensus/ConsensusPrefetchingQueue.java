@@ -2239,12 +2239,13 @@ public class ConsensusPrefetchingQueue {
           final SafeFrontier safe = safeFrontiers.get(writerNodeId);
           final boolean hasUnreadAppliedProgress =
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
-          if (Objects.nonNull(safe)
-              && !safe.isLocallyReplayable()
-              && !hasUnreadAppliedProgress
-              && !safe.hasPendingSafeTimeBarrier()
+          if (!hasUnreadAppliedProgress
               && state.caughtUp
               && isLeaderOnlyHandoffWriter(writerNodeId)
+              && ((Objects.isNull(safe) && hasMissingSafeFrontierRetirementDelayElapsed(state))
+                  || (Objects.nonNull(safe)
+                      && !safe.isLocallyReplayable()
+                      && !safe.hasPendingSafeTimeBarrier()))
               && retireLeaderOnlyHandoffWriter(writerNodeId)) {
             return PrefetchRoundResult.rescheduleNow();
           }
@@ -2599,6 +2600,17 @@ public class ConsensusPrefetchingQueue {
     return Math.max(MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS, asyncFlushDelayNanos);
   }
 
+  private boolean hasMissingSafeFrontierRetirementDelayElapsed(final WriterReplayState state) {
+    final long nowNanos = System.nanoTime();
+    if (!state.missingSafeFrontierRetirementDelayInitialized) {
+      state.missingSafeFrontierRetirementDelayInitialized = true;
+      state.missingSafeFrontierRetirementAfterNanos =
+          nowNanos + getOrderedWriterWalRollRetryDelayNanos();
+      return false;
+    }
+    return nowNanos - state.missingSafeFrontierRetirementAfterNanos >= 0L;
+  }
+
   private boolean liveWalCoversWriterProgress(
       final WALNode walNode, final int writerNodeId, final long targetLocalSeq) {
     final WALMetaData metadata = walNode.getCurrentWALMetaDataSnapshot();
@@ -2667,8 +2679,10 @@ public class ConsensusPrefetchingQueue {
     private IndexedConsensusRequest head;
     private boolean fromPending;
     private boolean caughtUp;
+    private boolean missingSafeFrontierRetirementDelayInitialized;
     private boolean walRollRetryInitialized;
     private int walRollAttempts;
+    private long missingSafeFrontierRetirementAfterNanos;
     private long walRollRetryAfterNanos;
     private long walRollRetryDelayNanos = MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS;
 

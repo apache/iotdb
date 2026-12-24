@@ -346,6 +346,29 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   @Test
+  public void testLeaderOnlyReplayRetiresHandoffWriterWithoutSafeFrontier() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    assertFalse(tracker.snapshotSafeFrontiers().containsKey(5));
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+
+    Thread.sleep(1100L);
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+  }
+
+  @Test
   public void testLeaderOnlyReplayKeepsHandoffWriterWithPendingSafeTimeBarrier() throws Exception {
     newQueue(
         mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
