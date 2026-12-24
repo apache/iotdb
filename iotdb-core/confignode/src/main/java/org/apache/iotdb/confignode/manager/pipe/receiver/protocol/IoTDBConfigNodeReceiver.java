@@ -207,10 +207,22 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
         final long startTime = System.nanoTime();
         switch (type) {
           case HANDSHAKE_CONFIGNODE_V1:
-            resp = new TPipeTransferResp(getUnsupportedHandshakeV1Status());
-            PipeConfigNodeReceiverMetrics.getInstance()
-                .recordHandshakeConfigNodeV1Timer(System.nanoTime() - startTime);
-            return recordConfigNodeHandshakeIfSuccess(resp, req);
+            try {
+              return new TPipeTransferResp(getUnsupportedHandshakeV1Status());
+            } finally {
+              // A rejected handshake still invalidates the credentials of the previous receiver
+              // session. Otherwise, a later compressed request could keep using that identity.
+              hasPipeHandshakeCredential = false;
+              username = null;
+              password = null;
+              userEntity = null;
+              senderClusterId = PipeReceiverRuntimeRegistry.UNKNOWN;
+              receiverPipeName = null;
+              receiverPipeCreationTime = Long.MIN_VALUE;
+              clearPipeReceiverRuntime();
+              PipeConfigNodeReceiverMetrics.getInstance()
+                  .recordHandshakeConfigNodeV1Timer(System.nanoTime() - startTime);
+            }
           case HANDSHAKE_CONFIGNODE_V2:
             resp =
                 handleTransferHandshakeV2(

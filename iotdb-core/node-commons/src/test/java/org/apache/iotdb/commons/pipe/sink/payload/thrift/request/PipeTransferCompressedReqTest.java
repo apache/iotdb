@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressor;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressorFactory;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
@@ -119,6 +120,37 @@ public class PipeTransferCompressedReqTest {
         maxDecompressedLength - compressedBodySize,
         PipeTransferCompressedReq.getMaxAdditionalDecompressedLengthInBytes(compressedReq));
     Assert.assertEquals(0, compressedReq.body.position());
+  }
+
+  @Test
+  public void testRejectsDecompressedLengthAboveConfiguredLimit() throws IOException {
+    final TPipeTransferReq originalReq = new TPipeTransferReq();
+    originalReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
+    originalReq.type = PipeRequestType.TRANSFER_TABLET_BINARY.getType();
+    originalReq.body = ByteBuffer.wrap(new byte[128]);
+    final TPipeTransferReq compressedReq =
+        PipeTransferCompressedReq.toTPipeTransferReq(
+            originalReq,
+            Collections.singletonList(
+                PipeCompressorFactory.getCompressor(
+                    PipeCompressor.PipeCompressionType.GZIP.getIndex())));
+
+    final int originalMaxLength =
+        CommonDescriptor.getInstance().getConfig().getPipeReceiverReqDecompressedMaxLengthInBytes();
+    try {
+      CommonDescriptor.getInstance().getConfig().setPipeReceiverReqDecompressedMaxLengthInBytes(1);
+
+      Assert.assertThrows(
+          IllegalArgumentException.class,
+          () -> PipeTransferCompressedReq.getMaxDecompressedLengthInBytes(compressedReq));
+      Assert.assertThrows(
+          IllegalArgumentException.class,
+          () -> PipeTransferCompressedReq.fromTPipeTransferReq(compressedReq));
+    } finally {
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeReceiverReqDecompressedMaxLengthInBytes(originalMaxLength);
+    }
   }
 
   @Test
