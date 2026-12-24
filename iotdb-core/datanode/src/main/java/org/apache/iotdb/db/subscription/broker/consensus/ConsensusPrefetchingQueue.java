@@ -2265,8 +2265,7 @@ public class ConsensusPrefetchingQueue {
       if (releasedRetiredWriter
           && safeFrontierSnapshotVersion
               != serverImpl.getWriterSafeFrontierTracker().getSafeFrontierVersion()) {
-        refreshSafeFrontierSnapshot();
-        continue;
+        return PrefetchRoundResult.rescheduleNow();
       }
       final WriterFrontier next = frontiers.peek();
       if (Objects.isNull(next) || next.isBarrier) {
@@ -2468,7 +2467,9 @@ public class ConsensusPrefetchingQueue {
             }
             reportOrderedUnreadableWal(state.iterator);
             state.caughtUp =
-                !state.iterator.hasReadError() && !state.iterator.isWaitingForReadableWal();
+                !state.iterator.hasReadError()
+                    && !state.iterator.isWaitingForReadableWal()
+                    && !state.iterator.hasPendingRequestFragments();
             return true;
           }
         }

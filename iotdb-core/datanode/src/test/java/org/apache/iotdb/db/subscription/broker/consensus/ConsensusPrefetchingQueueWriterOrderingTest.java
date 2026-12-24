@@ -720,6 +720,37 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   @Test
+  public void testLeaderOnlyReplayBoundsSafeFrontierRefreshAfterRetiredWriterRelease()
+      throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(2, 1, true));
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    getOrCreateWriterReplay.invoke(queue, 5);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    final AtomicInteger safeFrontierSnapshots = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              final int snapshot = safeFrontierSnapshots.getAndIncrement();
+              final Object result = invocation.callRealMethod();
+              if (snapshot < 4) {
+                tracker.recordAppliedProgress(1000, 1, snapshot + 1L);
+              }
+              return result;
+            })
+        .when(tracker)
+        .snapshotSafeFrontiersWithVersion();
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+
+    assertEquals(2, safeFrontierSnapshots.get());
+    assertNull(queue.poll("consumer"));
+  }
+
+  @Test
   public void testLeaderOnlyReplayWaitsForUnreadRetiredWriterUntilWalVisibility() throws Exception {
     final File directory = temporaryFolder.newFolder("leader-only-unseen-writer-wal");
     newQueue(walNode(directory, 1), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
