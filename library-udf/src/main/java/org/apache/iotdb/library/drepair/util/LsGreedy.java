@@ -20,6 +20,7 @@
 package org.apache.iotdb.library.drepair.util;
 
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
+import org.apache.iotdb.library.util.RoundingTolerance;
 import org.apache.iotdb.library.util.Util;
 import org.apache.iotdb.udf.api.access.RowIterator;
 import org.apache.iotdb.udf.api.exception.UDFException;
@@ -30,6 +31,9 @@ public class LsGreedy extends ValueRepair {
 
   private double center = 0;
   private double sigma;
+  private boolean uninformativeSigma;
+  private double minCenter = Double.NEGATIVE_INFINITY;
+  private double maxCenter = Double.POSITIVE_INFINITY;
   private static final double EPSILON = 1e-12;
 
   public LsGreedy(RowIterator dataIterator) throws Exception {
@@ -41,20 +45,21 @@ public class LsGreedy extends ValueRepair {
     double[] speed = Util.speed(original, time);
     double[] speedchange = Util.variation(speed);
     sigma = Util.mad(speedchange);
-  }
-
-  /** A zero MAD cannot distinguish a real step from an outlier. */
-  public boolean needsSigma() {
-    if (sigma != 0) {
-      return false;
-    }
-    double[] changes = Util.variation(Util.speed(original, time));
-    for (double change : changes) {
-      if (Math.abs(change - center) > EPSILON) {
-        return true;
+    RoundingTolerance tolerance = speedTolerance(Util.variation(time)).differences();
+    uninformativeSigma = 3 * sigma <= tolerance.median();
+    if (uninformativeSigma) {
+      // CENTER can be set after construction. Keep the intersection of compatible
+      // intervals so a steady ramp can bypass iterative repair without retaining arrays.
+      for (int i = 0; i < speedchange.length; i++) {
+        minCenter = Math.max(minCenter, speedchange[i] - tolerance.at(i));
+        maxCenter = Math.min(maxCenter, speedchange[i] + tolerance.at(i));
       }
     }
-    return false;
+  }
+
+  /** An inferred MAD below the rounding error cannot identify significant changes. */
+  public boolean needsSigma() {
+    return uninformativeSigma && (center < minCenter || center > maxCenter);
   }
 
   @Override
@@ -70,6 +75,9 @@ public class LsGreedy extends ValueRepair {
   public void repair(int maxUpdates) {
     int updates = 0;
     repaired = original.clone();
+    if (uninformativeSigma && !needsSigma()) {
+      return;
+    }
     RepairNode[] table = new RepairNode[n];
     PriorityQueue<RepairNode> heap = new PriorityQueue<>();
     for (int i = 1; i < n - 1; i++) {
@@ -166,6 +174,7 @@ public class LsGreedy extends ValueRepair {
   }
 
   public void setSigma(double sigma) {
+    uninformativeSigma = false;
     this.sigma = sigma;
   }
 }

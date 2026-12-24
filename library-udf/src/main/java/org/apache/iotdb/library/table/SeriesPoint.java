@@ -30,22 +30,32 @@ import java.util.List;
 /**
  * Numeric snapshot. A processor may receive a reusable Record, so never retain the Record itself.
  */
-record SeriesPoint(long time, double... values) implements Row {
+record SeriesPoint(long time, boolean floatInput, double... values) implements Row {
+  SeriesPoint(long time, double... values) {
+    this(time, false, values);
+  }
+
   @Override
   public boolean equals(Object other) {
     return other instanceof SeriesPoint point
         && time == point.time
+        && floatInput == point.floatInput
         && Arrays.equals(values, point.values);
   }
 
   @Override
   public int hashCode() {
-    return 31 * Long.hashCode(time) + Arrays.hashCode(values);
+    return 31 * (31 * Long.hashCode(time) + Boolean.hashCode(floatInput)) + Arrays.hashCode(values);
   }
 
   @Override
   public String toString() {
-    return "SeriesPoint[time=" + time + ", values=" + Arrays.toString(values) + "]";
+    return "SeriesPoint[time="
+        + time
+        + (floatInput ? ", type=FLOAT" : "")
+        + ", values="
+        + Arrays.toString(values)
+        + "]";
   }
 
   @Override
@@ -60,7 +70,7 @@ record SeriesPoint(long time, double... values) implements Row {
 
   @Override
   public Type getDataType(int i) {
-    return Type.DOUBLE;
+    return floatInput ? Type.FLOAT : Type.DOUBLE;
   }
 
   @Override

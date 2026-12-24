@@ -386,6 +386,6 @@ public final class LibraryUdfMessages {
   public static final String EXCEPTION_ARG_CANNOT_USE_PARTITION_COLUMN_ARG_AS_AN_OUTPUT_COLUMN_23896A53 = "%s cannot use partition column %s as an output column.";
   public static final String EXCEPTION_FUNCTION_ARG_REQUIRES_EXACTLY_ARG_VALUE_COLUMNS_BUT_GOT_ARG_54137F37 = "Function %s requires exactly %d value columns, but got %d.";
   public static final String EXCEPTION_LSGREEDY_DID_NOT_CONVERGE_WITHIN_ARG_UPDATES_CHECK_CENTER_AND_SIGMA_OR_REDUCE_THE_INPUT_RANGE_EDC9089E = "LsGreedy did not converge within %d updates. Check center and sigma or reduce the input range.";
-  public static final String EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_MIN_SPEED_AND_MAX_SPEED_WHEN_SPEED_MAD_IS_ZERO_AND_SPEEDS_VARY_A079ACFA = "valuerepair needs explicit MIN_SPEED and MAX_SPEED when speed MAD is zero and speeds vary.";
-  public static final String EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_SIGMA_WHEN_SPEED_CHANGE_MAD_IS_ZERO_15E99839 = "valuerepair needs explicit SIGMA when speed change MAD is zero.";
+  public static final String EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_MIN_SPEED_AND_MAX_SPEED_WHEN_SPEEDS_VARY_BUT_THEIR_MAD_IS_WITHIN_ROUNDING_ERROR_EA8A0A3D = "valuerepair needs explicit MIN_SPEED and MAX_SPEED when speeds vary but their MAD is within rounding error.";
+  public static final String EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_SIGMA_WHEN_THE_MAD_OF_SPEED_CHANGES_IS_WITHIN_ROUNDING_ERROR_EFA49B69 = "valuerepair needs explicit SIGMA when the MAD of speed changes is within rounding error.";
 }

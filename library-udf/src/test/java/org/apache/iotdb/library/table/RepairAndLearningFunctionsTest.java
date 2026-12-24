@@ -94,14 +94,14 @@ public class RepairAndLearningFunctionsTest {
   public void arCoefficientsMatchAnExplicitlyInterpolatedSequence() {
     LearningFunctions.Ar fn = new LearningFunctions.Ar();
     Object[][] sparse = {{1000L, 1.0}, {2000L, 2.0}, {4000L, 4.0}, {5000L, 5.0}};
-    values(run(fn, sparse)[1], 0.5);
+    values(run(fn, sparse)[1], 0.4);
     Column[] two = run(fn, series(1, 2, 3, 10, 1, 2, 3, 10, 1, 2, 3, 10), Map.of("P", 2));
     keys(two[0], 1, 2);
-    values(two[1], -0.31155848663658453, -0.4279763970843457);
+    values(two[1], -13.0 / 48, -17.0 / 48);
     assertEquals(0, run(fn, series(1))[0].getPositionCount());
     assertEquals(0, run(fn, series(0, 0, 0))[0].getPositionCount());
-    values(run(fn, series(19, 21, 19, 21, 19, 21))[1], -1);
-    values(run(fn, series(-1, 1, -1, 1, -1, 1))[1], -1);
+    values(run(fn, series(19, 21, 19, 21, 19, 21))[1], -5.0 / 6);
+    values(run(fn, series(-1, 1, -1, 1, -1, 1))[1], -5.0 / 6);
   }
 
   @Test
@@ -241,5 +241,69 @@ public class RepairAndLearningFunctionsTest {
       assertThrows(
           UDFArgumentNotValidException.class, () -> run(fn, series(new double[4096]), huge));
     }
+  }
+
+  @Test
+  public void defaultRepairsPreserveDecimalRampsButRequireLimitsAtRealTransitions() {
+    RepairFunctions.Values fn = new RepairFunctions.Values();
+    for (boolean floats : new boolean[] {true, false}) {
+      for (String method : List.of("screen", "lsgreedy")) {
+        for (int length : new int[] {10, 100, 400}) {
+          Object[][] ramp = new Object[length][2];
+          Object[][] plateau = new Object[length][2];
+          for (int i = 0; i < length; i++) {
+            long time = 1000L * i;
+            double x = (200 + i) / 10.0;
+            double y = Math.min(i, length * 6 / 10) / 10.0;
+            ramp[i] = new Object[] {time, floats ? (Object) (float) x : x};
+            plateau[i] = new Object[] {time, floats ? (Object) (float) y : y};
+          }
+          Map<String, Object> options = Map.of(METHOD, method);
+          Column[] result = run(fn, ramp, options);
+          assertEquals(length, result[1].getPositionCount());
+          for (int i = 0; i < length; i++) {
+            assertEquals(((Number) ramp[i][1]).doubleValue(), result[1].getDouble(i), 0.0);
+          }
+          UDFArgumentNotValidException error =
+              assertThrows(UDFArgumentNotValidException.class, () -> run(fn, plateau, options));
+          assertTrue(error.getMessage().contains("screen".equals(method) ? "MAX_SPEED" : "SIGMA"));
+        }
+      }
+    }
+  }
+
+  @Test
+  public void honorSuppliedParametersOnDecimalData() {
+    RepairFunctions.Values fn = new RepairFunctions.Values();
+    double[] plateau = {0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.6, 0.6, 0.6};
+    values(run(fn, series(plateau), Map.of("MIN_SPEED", 0.0, "MAX_SPEED", 0.001))[1], plateau);
+    values(run(fn, series(plateau), Map.of(METHOD, "lsgreedy", "SIGMA", 0.01))[1], plateau);
+    values(
+        run(fn, series(0.0, 0.1, 0.2, 0.3), Map.of("MIN_SPEED", 0.0, "MAX_SPEED", 0.00005))[1],
+        0.10,
+        0.15,
+        0.20,
+        0.25);
+  }
+
+  @Test
+  public void periodicArMatchesTheYuleWalkerSolution() {
+    LearningFunctions.Ar ar = new LearningFunctions.Ar();
+    double[] alternating = new double[101];
+    Arrays.setAll(alternating, i -> i % 2 == 0 ? 19.1 : 21.3);
+    values(
+        run(ar, series(alternating), Map.of("P", 2))[1],
+        -0.9952199785386792,
+        -0.005172178324065945);
+    double[] four = {20.5, 21.1, 24.8, 22.3};
+    double[] repeated = new double[40];
+    Arrays.setAll(repeated, i -> four[i % 4]);
+    values(
+        run(ar, series(repeated), Map.of("P", 5))[1],
+        -0.3647377736747384,
+        -0.6718595695926515,
+        -0.5878536378690703,
+        0.27265417798593866,
+        -0.23964842236200387);
   }
 }

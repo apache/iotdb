@@ -95,6 +95,9 @@ public abstract class SeriesAggregates implements AggregateFunction {
           name);
       s.setDowntime(input.getBoolean(2));
     }
+    if (this instanceof Validity && input.getDataType(1) == Type.FLOAT) {
+      s.floatInput = true;
+    }
     s.add(input.getLong(0), first, second);
   }
 
@@ -151,6 +154,10 @@ public abstract class SeriesAggregates implements AggregateFunction {
     private final int dimensions;
     private final int maxRows;
     private final String name;
+    // The low two bits keep the existing optional downtime flag. Carry the precision
+    // of FLOAT observations through partial aggregation without adding bytes per row.
+    private static final int FLOAT_FLAG = 4;
+    private boolean floatInput;
     private Boolean downtime;
 
     Samples(int dimensions, int maxRows, String name) {
@@ -186,6 +193,7 @@ public abstract class SeriesAggregates implements AggregateFunction {
       if (other.downtime != null) {
         setDowntime(other.downtime);
       }
+      floatInput |= other.floatInput;
       System.arraycopy(other.times, 0, times, size, other.size);
       System.arraycopy(other.values, 0, values, size * dimensions, other.size * dimensions);
       size += other.size;
@@ -196,7 +204,9 @@ public abstract class SeriesAggregates implements AggregateFunction {
       for (int i = 0; i < size; i++) {
         points.add(
             new SeriesPoint(
-                times[i], Arrays.copyOfRange(values, i * dimensions, (i + 1) * dimensions)));
+                times[i],
+                floatInput,
+                Arrays.copyOfRange(values, i * dimensions, (i + 1) * dimensions)));
       }
       return points;
     }
@@ -223,6 +233,7 @@ public abstract class SeriesAggregates implements AggregateFunction {
       times = EMPTY_TIMES;
       values = EMPTY_VALUES;
       downtime = null;
+      floatInput = false;
     }
 
     private int stride() {
@@ -235,6 +246,9 @@ public abstract class SeriesAggregates implements AggregateFunction {
       byte flag = 0;
       if (downtime != null) {
         flag = (byte) (downtime ? 1 : 2);
+      }
+      if (floatInput) {
+        flag |= FLOAT_FLAG;
       }
       out.put(flag);
       for (int i = 0; i < size; i++) {
@@ -250,13 +264,17 @@ public abstract class SeriesAggregates implements AggregateFunction {
     public void deserialize(byte[] bytes) {
       reset();
       require(
-          bytes.length >= 1 && (bytes.length - 1) % stride() == 0 && bytes[0] >= 0 && bytes[0] <= 2,
+          bytes.length >= 1
+              && (bytes.length - 1) % stride() == 0
+              && ((bytes[0] & ~FLOAT_FLAG) >= 0 && (bytes[0] & ~FLOAT_FLAG) <= 2),
           LibraryUdfMessages.EXCEPTION_INVALID_SERIALIZED_STATE_FOR_ARG_ARG_BYTES_9F0EBF65,
           name,
           bytes.length);
       ensureCapacity((bytes.length - 1) / stride());
       ByteBuffer in = ByteBuffer.wrap(bytes);
-      byte flag = in.get();
+      byte header = in.get();
+      floatInput = (header & FLOAT_FLAG) != 0;
+      int flag = header & ~FLOAT_FLAG;
       if (flag != 0) {
         setDowntime(flag == 1);
       }
@@ -288,7 +306,10 @@ public abstract class SeriesAggregates implements AggregateFunction {
           points.stream()
               .map(
                   point ->
-                      new SeriesPoint(Math.subtractExact(point.time(), origin), point.values()))
+                      new SeriesPoint(
+                          Math.subtractExact(point.time(), origin),
+                          point.floatInput(),
+                          point.values()))
               .toList();
       TimeSeriesQuality quality = new TimeSeriesQuality(SeriesPoint.iterator(relative));
       quality.setDowntime(downtime);

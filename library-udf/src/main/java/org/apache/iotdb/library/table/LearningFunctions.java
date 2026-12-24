@@ -93,7 +93,9 @@ public final class LearningFunctions {
         for (int j = k; j < n; j++) {
           r[k] += x[j] * x[j - k];
         }
-        r[k] /= (n - k);
+        // The same denominator for every lag keeps the Toeplitz covariance matrix
+        // positive semidefinite even for a short, exactly periodic series.
+        r[k] /= n;
       }
       // Durbin-Levinson recursion using centered lag products.
       double[] a = new double[order + 1];
@@ -103,7 +105,7 @@ public final class LearningFunctions {
         for (int j = 1; j < k; j++) {
           residual -= a[j] * r[k - j];
         }
-        if (variance == 0 || !Double.isFinite(variance)) {
+        if (variance <= 0 || !Double.isFinite(variance)) {
           return;
         }
         double[] next = a.clone();

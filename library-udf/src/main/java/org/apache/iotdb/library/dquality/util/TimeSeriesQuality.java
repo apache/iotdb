@@ -20,10 +20,12 @@
 package org.apache.iotdb.library.dquality.util;
 
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
+import org.apache.iotdb.library.util.RoundingTolerance;
 import org.apache.iotdb.library.util.Util;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.access.RowIterator;
 import org.apache.iotdb.udf.api.exception.UDFException;
+import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.commons.math3.stat.descriptive.rank.Median;
 
@@ -32,6 +34,7 @@ import java.util.ArrayList;
 /** Class for computing data quality index. */
 public class TimeSeriesQuality {
   public static final int WINDOW_SIZE = 10;
+  private boolean floatInput;
   private boolean downtime = true; // count for shutdown period
   private int cnt = 0; // total number of points
   private int missCnt = 0; // number of missing points
@@ -51,6 +54,7 @@ public class TimeSeriesQuality {
     while (dataIterator.hasNextRow()) {
       Row row = dataIterator.next();
       cnt++;
+      floatInput |= row.getDataType(0) == Type.FLOAT;
       double v = Util.getValueAsDouble(row);
       double t = row.getTime();
       if (Double.isFinite(v)) {
@@ -163,36 +167,22 @@ public class TimeSeriesQuality {
   /** preparation for validity. */
   public void valueDetect() {
     int k = 3;
-    // Propagate rounding of the original readings through both differences. A perfect
-    // ramp can have non-zero residuals even when its true speed variation is zero.
-    double tolerance = 0;
-    double minStep = Double.POSITIVE_INFINITY;
-    for (int i = 0; i < origin.length; i++) {
-      tolerance = Math.max(tolerance, Math.ulp(origin[i]));
-      if (i > 0 && time[i] > time[i - 1]) {
-        minStep = Math.min(minStep, time[i] - time[i - 1]);
-      }
-    }
-    valueCnt = findOutliers(origin, k, tolerance);
-    // range anomaly
-    double[] variation = Util.variation(origin);
-    variationCnt = findOutliers(variation, k, 2 * tolerance);
-    // speed anomaly
+    RoundingTolerance readings = RoundingTolerance.readings(origin, floatInput);
+    RoundingTolerance differences = readings.differences();
+    RoundingTolerance speeds = differences.perInterval(Util.variation(time));
+    valueCnt = findOutliers(origin, k, readings);
+    variationCnt = findOutliers(Util.variation(origin), k, differences);
     double[] speed = Util.speed(origin, time);
-    speedCnt = findOutliers(speed, k, 4 * tolerance / minStep);
-    // acceleration anomaly
-    double[] speedchange = Util.variation(speed);
-    speedchangeCnt = findOutliers(speedchange, k, 8 * tolerance / minStep);
+    speedCnt = findOutliers(speed, k, speeds);
+    speedchangeCnt = findOutliers(Util.variation(speed), k, speeds.differences());
   }
 
-  /** return number of points lie out of median +- k * MAD. */
-  private int findOutliers(double[] value, double k, double tolerance) {
-    Median median = new Median();
-    double mid = median.evaluate(value);
-    double sigma = Util.mad(value);
+  private int findOutliers(double[] value, double k, RoundingTolerance tolerance) {
+    double mid = new Median().evaluate(value);
+    double threshold = k * Util.mad(value);
     int num = 0;
-    for (double v : value) {
-      if (Math.abs(v - mid) > k * sigma + tolerance) {
+    for (int i = 0; i < value.length; i++) {
+      if (Math.abs(value[i] - mid) > threshold + tolerance.at(i)) {
         num++;
       }
     }

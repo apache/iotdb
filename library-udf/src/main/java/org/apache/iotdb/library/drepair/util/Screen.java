@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.library.drepair.util;
 
+import org.apache.iotdb.library.util.RoundingTolerance;
 import org.apache.iotdb.library.util.Util;
 import org.apache.iotdb.udf.api.access.RowIterator;
 
@@ -34,6 +35,7 @@ public class Screen extends ValueRepair {
   private double smax;
   private double w;
   private boolean ambiguousSpeed;
+  private boolean steady;
 
   public Screen(RowIterator dataIterator) throws Exception {
     super(dataIterator);
@@ -46,21 +48,32 @@ public class Screen extends ValueRepair {
     Median median = new Median();
     double mid = median.evaluate(speed);
     double sigma = Util.mad(speed);
-    ambiguousSpeed = sigma == 0 && Arrays.stream(speed).anyMatch(v -> v != mid);
+    double[] interval = Util.variation(time);
+    RoundingTolerance tolerance = speedTolerance(interval);
+    if (3 * sigma <= tolerance.median()) {
+      steady = tolerance.allWithin(speed, mid);
+      ambiguousSpeed = !steady;
+    }
     smax = mid + 3 * sigma;
     smin = mid - 3 * sigma;
     // set the default window size
-    double[] interval = Util.variation(time);
     w = 5 * median.evaluate(interval);
   }
 
-  /** A collapsed speed range would force every step to the median, including valid transitions. */
+  /**
+   * A speed range within rounding error would force every step to the median, including valid
+   * transitions.
+   */
   public boolean needsSpeedBounds() {
     return ambiguousSpeed;
   }
 
   @Override
   public void repair() {
+    if (steady) {
+      repaired = original.clone();
+      return;
+    }
     // fixed window
     ArrayList<Pair<Long, Double>> ans = new ArrayList<>();
     ans.add(Pair.of(time[0], original[0]));
@@ -129,10 +142,12 @@ public class Screen extends ValueRepair {
   }
 
   public void setSmin(double smin) {
+    steady = false;
     this.smin = smin;
   }
 
   public void setSmax(double smax) {
+    steady = false;
     this.smax = smax;
   }
 

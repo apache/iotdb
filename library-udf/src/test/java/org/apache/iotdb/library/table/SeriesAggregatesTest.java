@@ -225,4 +225,45 @@ public class SeriesAggregatesTest {
       assertEquals(1.0, score(new SeriesAggregates.Validity(), x), 0);
     }
   }
+
+  @Test
+  public void floatValiditySurvivesPartialAggregationAndReset() {
+    SeriesAggregates fn = new SeriesAggregates.Validity();
+    State left = fn.createState();
+    State right = fn.createState();
+    for (int i = 0; i < 20; i++) {
+      fn.addInput(i % 2 == 0 ? left : right, record(1000L * i, i / 10.0f));
+    }
+    State merged = fn.createState();
+    for (State part : List.of(left, right)) {
+      State snapshot = fn.createState();
+      snapshot.deserialize(part.serialize());
+      fn.combineState(merged, snapshot);
+    }
+    assertEquals(1.0, result(fn, merged).build().getDouble(0), 0.0);
+    merged.reset();
+    for (int i = 0; i < 20; i++) {
+      fn.addInput(merged, record(1000L * i, (double) (i / 10.0f)));
+    }
+    // A DOUBLE column containing already rounded data must not inherit the previous FLOAT
+    // tolerance.
+    assertTrue(result(fn, merged).build().getDouble(0) < 1.0);
+  }
+
+  @Test
+  public void extremeReadingsDoNotHideOtherOutliers() {
+    SeriesAggregates fn = new SeriesAggregates.Validity();
+    double[] x = {20.1, 19.8, 20.3, 20.0, 60, 19.9, 20.2, 20.4, 3.4e38, 20.1, 20.2, 19.9};
+    assertEquals(1.0 - 13.0 / 48.0, score(fn, x), 1e-12);
+    x[8] = 19.7;
+    assertEquals(1.0 - 8.0 / 48.0, score(fn, x), 1e-12);
+    double[] steps = new double[200];
+    Arrays.fill(steps, 20.0);
+    for (int i = 10; i < steps.length; i += 20) {
+      steps[i] = 60;
+    }
+    double initial = score(fn, steps);
+    steps[100] = 3.4e38;
+    assertTrue(score(fn, steps) < initial);
+  }
 }

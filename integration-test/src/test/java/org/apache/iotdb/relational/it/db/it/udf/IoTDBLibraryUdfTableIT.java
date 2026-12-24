@@ -77,6 +77,30 @@ public class IoTDBLibraryUdfTableIT {
           "CREATE TABLE samples(device_id STRING TAG, x DOUBLE FIELD, y INT32 FIELD, s STRING FIELD)");
       s.execute(
           "INSERT INTO samples(time,device_id,x,y,s) VALUES (0,'a',1,1,'a_b_c'),(1000,'a',NULL,1,NULL),(2000,'a',3,3,'d'),(3000,'a',4,3,'3'),(5000,'a',6,2,'5'),(0,'b',2,2,'x_y'),(1000,'b',2,1,'x_y_'),(2000,'b',2,2,'x__y')");
+      s.execute(
+          "CREATE TABLE ramps (device_id STRING TAG, f FLOAT FIELD, d DOUBLE FIELD, plateau DOUBLE FIELD)");
+      for (int i = 0; i < 20; i++) {
+        double delta = i / 10.0;
+        double plateau = Math.min(i, 12) / 10.0;
+        s.execute(
+            "INSERT INTO ramps(time,device_id,f,d,plateau) VALUES ("
+                + (1000L * i)
+                + ",'a',"
+                + delta
+                + ","
+                + delta
+                + ","
+                + plateau
+                + "),("
+                + (1000L * i)
+                + ",'b',"
+                + (20 + delta)
+                + ","
+                + (20 + delta)
+                + ","
+                + plateau
+                + ")");
+      }
       s.execute("FLUSH");
       register(s, "regexmatch", RegexFunctions.Match.class);
       register(s, "regexsplit", RegexFunctions.Split.class);
@@ -234,7 +258,7 @@ public class IoTDBLibraryUdfTableIT {
   public void signalAndLearning() throws SQLException {
     check("conv", PAIRS, "", 2, 8, 17, 39, 51, 33, 10);
     check("deconv", PAIRS, "", 10);
-    check("ar", SERIES, ", P=>2", -0.31155848663658453, -0.4279763970843457);
+    check("ar", SERIES, ", P=>2", -13.0 / 48, -17.0 / 48);
     check("cluster", SERIES, ", L=>3,K=>2,NORM=>false", 0, 1, 0, 0);
     check("envelope", POINTS, ", FREQUENCY=>100.0", 5.352262306, 1.965714464);
     check(
@@ -296,7 +320,7 @@ public class IoTDBLibraryUdfTableIT {
             + ORDER
             + ") ORDER BY device_id,1",
         new String[] {"device_id", "coefficient"},
-        new String[] {"a,0.23076923076923078,"},
+        new String[] {"a,0.17307692307692307,"},
         DB);
     tableResultSetEqualTest(
         "SELECT value FROM re_sample(DATA=>(SELECT time,x FROM signal WHERE time<=3000) ORDER BY time,\"EVERY\"=>400,INTERP=>'linear') ORDER BY time",
@@ -306,10 +330,55 @@ public class IoTDBLibraryUdfTableIT {
   }
 
   @Test
+  public void decimalRampsKeepInputPrecisionAcrossDevices() throws SQLException {
+    tableResultSetEqualTest(
+        "SELECT device_id,validity(time,f) AS vf, validity(time,d) AS vd FROM ramps GROUP BY device_id ORDER BY device_id",
+        new String[] {"device_id", "vf", "vd"},
+        new String[] {"a,1.0,1.0,", "b,1.0,1.0,"},
+        DB);
+    try (Connection c = EnvFactory.getEnv().getTableConnection();
+        Statement s = c.createStatement()) {
+      s.execute("USE " + DB);
+      for (String method : new String[] {"screen", "lsgreedy"}) {
+        for (String column : new String[] {"f", "d"}) {
+          String sql =
+              "SELECT device_id,value FROM valuerepair(DATA=>(SELECT time,device_id,"
+                  + column
+                  + " FROM ramps)"
+                  + ORDER
+                  + ",METHOD=>'"
+                  + method
+                  + "') ORDER BY device_id,time";
+          try (ResultSet rs = s.executeQuery(sql)) {
+            for (int i = 0; i < 40; i++) {
+              assertTrue(sql, rs.next());
+              assertEquals(i < 20 ? "a" : "b", rs.getString(1));
+              double expected = (i < 20 ? 0 : 20) + (i % 20) / 10.0;
+              assertEquals(
+                  sql,
+                  "f".equals(column) ? (double) (float) expected : expected,
+                  rs.getDouble(2),
+                  0.0);
+              assertFalse(rs.wasNull());
+            }
+            assertFalse(rs.next());
+          }
+        }
+      }
+    }
+    tableAssertTestFail(
+        "SELECT * FROM valuerepair(DATA=>(SELECT time,device_id,plateau FROM ramps)"
+            + ORDER
+            + ",METHOD=>'lsgreedy')",
+        "301: valuerepair needs explicit SIGMA when the MAD of speed changes is within rounding error.",
+        DB);
+  }
+
+  @Test
   public void validation() {
     tableAssertTestFail(
         "select * from valuerepair(DATA=>(SELECT time,x from signal) ORDER BY time)",
-        "301: valuerepair needs explicit MIN_SPEED and MAX_SPEED when speed MAD is zero and speeds vary.",
+        "301: valuerepair needs explicit MIN_SPEED and MAX_SPEED when speeds vary but their MAD is within rounding error.",
         DB);
     tableAssertTestFail(
         "select * from conv(data => (select time,x from signal) order by time)",

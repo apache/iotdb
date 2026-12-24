@@ -277,7 +277,8 @@ abstract class SeriesTableFunction implements TableFunction {
             return;
           }
         }
-        points.add(new SeriesPoint(time, values));
+        // Preserve the source precision for single-column repair after numeric promotion.
+        points.add(new SeriesPoint(time, width == 1 && input.getDataType(1) == Type.FLOAT, values));
       }
 
       @Override

@@ -82,7 +82,9 @@ SELECT bucket, frequency, device FROM histogram(
   preserve samples and are sorted after merging. `completeness(time,x[,downtime])`,
   `consistency(time,x)`, `timeliness(time,x)` and `validity(time,x)` need more than ten
   rows and at least two finite values, otherwise they return NULL. The optional
-  downtime flag defaults to true and must be constant per group.
+  downtime flag defaults to true and must be constant per group. `validity` accounts
+  for rounding at the input precision of each reading and its adjacent differences.
+  A single large reading does not set the tolerance for the whole group.
 - `dtw(time,x,y)` computes the cumulative absolute-distance DTW score over finite
   pairs. `"period"(time,x)` returns the estimated period in samples (0 if undetected).
 
@@ -137,12 +139,14 @@ A partition with too few points for `spline`, `ar`, `cluster`, `envelope` or
 leading divisor coefficient in `deconv`, and a one-sided histogram bound that
 excludes the entire partition. Invalid parameters still fail the query.
 
-`valuerepair` interpolates missing positions before estimating speeds. If speeds
-vary but their median absolute deviation (MAD) is zero, supply both `MIN_SPEED`
-and `MAX_SPEED` in units per timestamp tick. For example, a step from 20 to 25
-between readings 1,000 ticks apart has a speed of 0.005. A range of 0 to 0.01
-allows that step. If `lsgreedy` infers zero dispersion but needs to adjust the
-series, specify a positive `SIGMA`.
+`valuerepair` interpolates missing positions before estimating speeds. Both methods
+allow for rounding at the original FLOAT or DOUBLE precision. With default settings,
+a steady ramp such as 20.0, 20.1, ..., 20.9 keeps its values. When a ramp levels off,
+the speed may change even though its median absolute deviation (MAD) is within
+rounding error. In this case, `screen` requires both `MIN_SPEED` and `MAX_SPEED`
+in units per timestamp tick. For example, a range of 0 to 0.01 allows a step from
+20 to 25 over 1,000 ticks followed by a plateau. For `lsgreedy`, specify a positive
+`SIGMA` if speed changes deviate from `CENTER` but their MAD is within rounding error.
 
 - `consecutivesequences` and `consecutivewindows` stream rows, buffering at most
   128 observations to infer a gap. Other table functions buffer at most 131,072
@@ -168,8 +172,9 @@ series, specify a positive `SIGMA`.
   only the approximation prefix at each level, and `idwt` reverses the levels.
   `envelope` preserves fractional frequencies in a DOUBLE column.
 - `acf` uses the same overlap divisor for both lag signs. `qlb` divides centered
-  lag products by the lag-zero sum of squares. `ar` centers the observations before
-  fitting coefficients. These conventions differ from the original tree library.
+  lag products by the lag-zero sum of squares. `ar` centers the observations and
+  divides all lag products by the same sample count when estimating the Yule–Walker
+  coefficients. These conventions differ from the original tree library.
 - `lof` uses the local reachability densities of the nearest neighbors, including
   ties at the K-th distance. Identical neighborhoods score 1. `twosidedfilter`
   averages only available neighbors and retains isolated points.

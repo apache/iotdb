@@ -158,7 +158,7 @@ public final class RepairFunctions {
             !screen.needsSpeedBounds()
                 || (Double.isFinite(o.number(MIN_SPEED)) && Double.isFinite(o.number(MAX_SPEED))),
             LibraryUdfMessages
-                .EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_MIN_SPEED_AND_MAX_SPEED_WHEN_SPEED_MAD_IS_ZERO_AND_SPEEDS_VARY_A079ACFA);
+                .EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_MIN_SPEED_AND_MAX_SPEED_WHEN_SPEEDS_VARY_BUT_THEIR_MAD_IS_WITHIN_ROUNDING_ERROR_EA8A0A3D);
         if (!Double.isNaN(o.number(MIN_SPEED))) {
           screen.setSmin(o.number(MIN_SPEED));
         }
@@ -176,7 +176,7 @@ public final class RepairFunctions {
         require(
             !greedy.needsSigma(),
             LibraryUdfMessages
-                .EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_SIGMA_WHEN_SPEED_CHANGE_MAD_IS_ZERO_15E99839);
+                .EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_SIGMA_WHEN_THE_MAD_OF_SPEED_CHANGES_IS_WITHIN_ROUNDING_ERROR_EFA49B69);
         greedy.repair(100_000);
         repair = greedy;
       }
