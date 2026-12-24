@@ -25,6 +25,7 @@ import org.apache.iotdb.calc.transformation.dag.util.CommonTransformUtils;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isBlobType;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isBool;
@@ -108,16 +109,36 @@ public class BetweenColumnTransformer extends CompareTernaryColumnTransformer {
               ^ isNotBetween;
     } else {
       flag =
-          ((Double.compare(
-                          firstColumnTransformer.getType().getDouble(firstColumn, i),
-                          secondColumnTransformer.getType().getDouble(secondColumn, i))
-                      >= 0)
-                  && (Double.compare(
-                          firstColumnTransformer.getType().getDouble(firstColumn, i),
-                          thirdColumnTransformer.getType().getDouble(thirdColumn, i))
+          ((compareNumber(firstColumn, secondColumnTransformer.getType(), secondColumn, i) >= 0)
+                  && (compareNumber(firstColumn, thirdColumnTransformer.getType(), thirdColumn, i)
                       <= 0))
               ^ isNotBetween;
     }
     returnType.writeBoolean(builder, flag);
+  }
+
+  private int compareNumber(Column firstColumn, Type boundType, Column boundColumn, int i) {
+    Type firstType = firstColumnTransformer.getType();
+    // INT64 and TIMESTAMP values above 2^53 may not be representable as double
+    if (isLongType(firstType) && isFloatingPointType(boundType)) {
+      return CommonTransformUtils.compareLongToDouble(
+          firstType.getLong(firstColumn, i), boundType.getDouble(boundColumn, i));
+    }
+    if (isFloatingPointType(firstType) && isLongType(boundType)) {
+      return -CommonTransformUtils.compareLongToDouble(
+          boundType.getLong(boundColumn, i), firstType.getDouble(firstColumn, i));
+    }
+    if (isLongType(firstType) || isLongType(boundType)) {
+      return Long.compare(firstType.getLong(firstColumn, i), boundType.getLong(boundColumn, i));
+    }
+    return Double.compare(firstType.getDouble(firstColumn, i), boundType.getDouble(boundColumn, i));
+  }
+
+  private static boolean isLongType(Type type) {
+    return type.getTypeEnum() == TypeEnum.INT64 || type.getTypeEnum() == TypeEnum.TIMESTAMP;
+  }
+
+  private static boolean isFloatingPointType(Type type) {
+    return type.getTypeEnum() == TypeEnum.FLOAT || type.getTypeEnum() == TypeEnum.DOUBLE;
   }
 }
