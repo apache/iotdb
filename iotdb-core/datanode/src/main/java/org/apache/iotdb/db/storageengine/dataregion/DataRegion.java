@@ -2900,10 +2900,9 @@ public class DataRegion implements IDataRegionForQuery {
     int closedProcessorCount = 0;
     while (!targetsToClose.isEmpty()) {
       final List<Future<?>> currentFutures = new ArrayList<>();
-      // An ordinary flush is TsFileProcessor.asyncFlush(): it flushes memtables without closing
-      // the file. Await that flush outside the region lock, then retry the close for the full
-      // FLUSH.
-      final Set<TsFileProcessor> targetsWaitingForOrdinaryFlush = new HashSet<>();
+      // If the flush manager is still managing a processor, wait outside the region lock and retry
+      // closing it after the flush manager releases it.
+      final Set<TsFileProcessor> targetsWaitingForFlushManager = new HashSet<>();
 
       writeLock("syncCloseAllWorkingAndClosingTsFileProcessors");
       try {
@@ -2918,7 +2917,7 @@ public class DataRegion implements IDataRegionForQuery {
             iterator.remove();
             closedProcessorCount++;
           } else {
-            targetsWaitingForOrdinaryFlush.add(target);
+            targetsWaitingForFlushManager.add(target);
           }
         }
       } finally {
@@ -2930,7 +2929,7 @@ public class DataRegion implements IDataRegionForQuery {
           future.get();
         }
       }
-      for (final TsFileProcessor target : targetsWaitingForOrdinaryFlush) {
+      for (final TsFileProcessor target : targetsWaitingForFlushManager) {
         target.waitUntilFlushManagerReleased();
       }
     }
@@ -3075,7 +3074,7 @@ public class DataRegion implements IDataRegionForQuery {
     closingTsFileProcessors.add(tsFileProcessor);
     final Future<?> future = tsFileProcessor.asyncCloseForFullFlush();
     if (!tsFileProcessor.alreadyMarkedClosing()) {
-      // An ordinary flush is still running. Keep the processor working, wait outside the locks,
+      // A flush-manager task is still running. Keep the processor working, wait outside the locks,
       // and retry after the flush manager has released it.
       closingTsFileProcessors.remove(tsFileProcessor);
       return future;

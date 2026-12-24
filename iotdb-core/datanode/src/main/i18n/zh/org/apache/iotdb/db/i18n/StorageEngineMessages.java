@@ -1016,8 +1016,6 @@ public final class StorageEngineMessages {
       "[Deletion] workMemTable 中 Deletion 涉及 {}，已删除 {} 个点";
   public static final String STORAGE_LOG_SYNC_CLOSE_FILE_WILL_FIRSTLY_ASYNC_CLOSE_IT_34588A7D =
       "同步关闭文件：{}，将先异步关闭它";
-  public static final String STORAGE_LOG_ASYNC_FLUSH_A_MEMTABLE_TO_TSFILE_00ED383A =
-      "异步 flush memtable 到 TsFile：{}";
   public static final String STORAGE_LOG_THIS_NORMAL_MEMTABLE_IS_EMPTY_SKIP_FLUSH_6C195557 =
       "该普通 MemTable 为空，跳过 flush。{}：{}";
   public static final String STORAGE_LOG_IS_CLOSED_DURING_FLUSH_ABANDON_FLUSH_TASK_DD47632F =
@@ -1034,8 +1032,6 @@ public final class StorageEngineMessages {
       "{} 将 FileMetadata flush 到 {} 时遇到错误，将重试";
   public static final String STORAGE_LOG_ASYNC_CLOSE_FAILED_BECAUSE_C5B63B78 =
       "{}：{} 异步关闭失败，原因：";
-  public static final String STORAGE_LOG_ADD_A_MEMTABLE_INTO_FLUSHING_LIST_FAILED_30FA8E58 =
-      "{}：{} 添加 memtable 到刷写列表失败";
   public static final String STORAGE_LOG_MEET_ERROR_WHEN_FLUSHING_A_MEMTABLE_CHANGE_SYSTEM_MODE_TO_0C6D5025 =
       "{}：{} flush memtable 时遇到错误，将系统模式切换为错误状态";
   public static final String STORAGE_LOG_IOTASK_MEETS_ERROR_TRUNCATE_THE_CORRUPTED_DATA_E9041D54 =

@@ -1975,12 +1975,11 @@ public class TsFileProcessor {
   }
 
   /**
-   * Tries to close this TsFile after any previous ordinary flush has finished.
+   * Tries to close this TsFile after the flush manager releases this processor.
    *
-   * <p>If an ordinary flush is still being managed by the flush manager, this method only returns
-   * that flush's future. The caller must wait for it and retry until {@link
-   * #alreadyMarkedClosing()} becomes {@code true}. This avoids adding a close signal while the old
-   * flush task is about to leave the flush manager.
+   * <p>If the flush manager is still managing this processor, the caller must wait for it to be
+   * released and retry until {@link #alreadyMarkedClosing()} becomes {@code true}. This avoids
+   * adding a close signal while the flush task is about to leave the flush manager.
    */
   public Future<?> asyncCloseForFullFlush() {
     return asyncClose(true);
@@ -2046,30 +2045,6 @@ public class TsFileProcessor {
             e);
         return CompletableFuture.failedFuture(e);
       }
-    } finally {
-      flushQueryLock.writeLock().unlock();
-      logFlushQueryWriteUnlocked();
-    }
-  }
-
-  /** Put the working memtable into flushing list and set the working memtable to null */
-  public void asyncFlush() {
-    flushQueryLock.writeLock().lock();
-    logFlushQueryWriteLocked();
-    try {
-      if (workMemTable.get() == null) {
-        return;
-      }
-      logger.info(
-          StorageEngineMessages.STORAGE_LOG_ASYNC_FLUSH_A_MEMTABLE_TO_TSFILE_00ED383A,
-          tsFileResource.getTsFile().getAbsolutePath());
-      closeFuture = addAMemtableIntoFlushingList(workMemTable.get());
-    } catch (Exception e) {
-      logger.error(
-          StorageEngineMessages.STORAGE_LOG_ADD_A_MEMTABLE_INTO_FLUSHING_LIST_FAILED_30FA8E58,
-          dataRegionName,
-          tsFileResource.getTsFile().getName(),
-          e);
     } finally {
       flushQueryLock.writeLock().unlock();
       logFlushQueryWriteUnlocked();

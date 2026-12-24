@@ -3200,32 +3200,9 @@ public class DataRegionTest {
   }
 
   @Test
-  public void testFullFlushClosesProcessorAfterOrdinaryAsyncFlush() throws Exception {
-    final TSRecord record = new TSRecord(deviceId, 100);
-    record.addTuple(DataPoint.getDataPoint(TSDataType.INT32, measurementId, String.valueOf(100)));
-    dataRegion.insert(buildInsertRowNodeByTSRecord(record));
-
-    final TsFileProcessor tsFileProcessor =
-        dataRegion.getWorkSequenceTsFileProcessors().iterator().next();
-    final TsFileResource tsFileResource = tsFileProcessor.getTsFileResource();
-    tsFileProcessor.asyncFlush();
-    final Future<?> ordinaryFlushFuture = tsFileProcessor.getCloseFuture();
-    Assert.assertNotNull(ordinaryFlushFuture);
-    ordinaryFlushFuture.get();
-
-    Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
-    Assert.assertFalse(tsFileResource.isClosed());
-
-    dataRegion.syncCloseAllWorkingAndClosingTsFileProcessors();
-
-    Assert.assertTrue(tsFileResource.isClosed());
-    Assert.assertFalse(dataRegion.getWorkSequenceTsFileProcessors().contains(tsFileProcessor));
-  }
-
-  @Test
-  public void testFullFlushWaitsForRunningOrdinaryAsyncFlush() throws Exception {
-    final CountDownLatch ordinaryFlushBlocked = new CountDownLatch(1);
-    final CountDownLatch allowOrdinaryFlush = new CountDownLatch(1);
+  public void testFullFlushWaitsForRunningFlushManagerTask() throws Exception {
+    final CountDownLatch flushManagerTaskBlocked = new CountDownLatch(1);
+    final CountDownLatch allowFlushManagerTask = new CountDownLatch(1);
     final CountDownLatch fullFlushStarted = new CountDownLatch(1);
     dataRegion.setCustomFlushListeners(
         Collections.singletonList(
@@ -3237,9 +3214,9 @@ public class DataRegionTest {
 
               @Override
               public void onMemTableFlushed(final IMemTable memTable) {
-                ordinaryFlushBlocked.countDown();
+                flushManagerTaskBlocked.countDown();
                 try {
-                  allowOrdinaryFlush.await();
+                  allowFlushManagerTask.await();
                 } catch (final InterruptedException e) {
                   Thread.currentThread().interrupt();
                   throw new AssertionError(e);
@@ -3256,8 +3233,9 @@ public class DataRegionTest {
 
     final CompletableFuture<Void> fullFlushFuture;
     try {
-      tsFileProcessor.asyncFlush();
-      Assert.assertTrue(ordinaryFlushBlocked.await(30, TimeUnit.SECONDS));
+      tsFileProcessor.getWorkMemTable().setShouldFlush();
+      tsFileProcessor.submitAFlushTask();
+      Assert.assertTrue(flushManagerTaskBlocked.await(30, TimeUnit.SECONDS));
       Assert.assertTrue(tsFileProcessor.isManagedByFlushManager());
       fullFlushFuture =
           CompletableFuture.runAsync(
@@ -3276,10 +3254,10 @@ public class DataRegionTest {
       Assert.assertTrue(fullFlushStarted.await(30, TimeUnit.SECONDS));
       Assert.assertThrows(
           TimeoutException.class, () -> fullFlushFuture.get(200, TimeUnit.MILLISECONDS));
-      Assert.assertFalse(tsFileProcessor.alreadyMarkedClosing());
+      Assert.assertTrue(tsFileProcessor.alreadyMarkedClosing());
       Assert.assertFalse(tsFileResource.isClosed());
     } finally {
-      allowOrdinaryFlush.countDown();
+      allowFlushManagerTask.countDown();
     }
 
     fullFlushFuture.get(30, TimeUnit.SECONDS);

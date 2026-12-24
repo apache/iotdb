@@ -1046,8 +1046,6 @@ public final class StorageEngineMessages {
       "[Deletion] Deletion with {} in workMemTable, {} points deleted";
   public static final String STORAGE_LOG_SYNC_CLOSE_FILE_WILL_FIRSTLY_ASYNC_CLOSE_IT_34588A7D =
       "Sync close file: {}, will firstly async close it";
-  public static final String STORAGE_LOG_ASYNC_FLUSH_A_MEMTABLE_TO_TSFILE_00ED383A =
-      "Async flush a memtable to tsfile: {}";
   public static final String STORAGE_LOG_THIS_NORMAL_MEMTABLE_IS_EMPTY_SKIP_FLUSH_6C195557 =
       "This normal memtable is empty, skip flush. {}: {}";
   public static final String STORAGE_LOG_IS_CLOSED_DURING_FLUSH_ABANDON_FLUSH_TASK_DD47632F =
@@ -1064,8 +1062,6 @@ public final class StorageEngineMessages {
       "{} meet error when flush FileMetadata to {}, retry it again";
   public static final String STORAGE_LOG_ASYNC_CLOSE_FAILED_BECAUSE_C5B63B78 =
       "{}: {} async close failed, because";
-  public static final String STORAGE_LOG_ADD_A_MEMTABLE_INTO_FLUSHING_LIST_FAILED_30FA8E58 =
-      "{}: {} add a memtable into flushing list failed";
   public static final String STORAGE_LOG_MEET_ERROR_WHEN_FLUSHING_A_MEMTABLE_CHANGE_SYSTEM_MODE_TO_0C6D5025 =
       "{}: {} meet error when flushing a memtable, change system mode to error";
   public static final String STORAGE_LOG_IOTASK_MEETS_ERROR_TRUNCATE_THE_CORRUPTED_DATA_E9041D54 =
