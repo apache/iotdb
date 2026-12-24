@@ -316,6 +316,9 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
         if (Objects.nonNull(authResp)) {
           return authResp;
         }
+        // This property is an additional limit for unauthenticated AirGap traffic before a
+        // handshake. Every compressed request is also checked against the general receiver
+        // decompressed-size limit in PipeTransferCompressedReq before decoding.
         if (requestType == PipeRequestType.TRANSFER_COMPRESSED
             && isAirGapRequest
             && !hasPipeHandshakeCredential
