@@ -58,6 +58,14 @@ final class DirectQueryChunk {
   private static final int MIN_CHUNK_BYTES = 512 * 1024;
   private static final int MIN_PAGE_BYTES = 128 * 1024;
 
+  /**
+   * Page probing reads page headers only, so it pays off only when the query window covers a small
+   * part of the chunk's time span. Above this fraction the extra header reads plus the fallback
+   * risk cost more than reading the chunk sequentially; the probe work is also capped by {@link
+   * #MAX_HEADER_PROBES} and {@link #MAX_PROBE_BYTES}.
+   */
+  private static final double MAX_PROBE_SELECTIVITY = 0.65;
+
   DirectQueryChunk(final TsFileSequenceReader reader, final ChunkMetadata metadata)
       throws IOException {
     this(metadata, reader.readChunkHeader(metadata.getOffsetOfChunkHeader()), -1L, false, null);
@@ -194,6 +202,9 @@ final class DirectQueryChunk {
       // still uses the original page index.
       return InvolvedPages.FULL;
     }
+    if (timeWindow == null && !isSelectiveEnough(metadata, start, end)) {
+      return InvolvedPages.FULL;
+    }
     final long base = metadata.getOffsetOfChunkHeader() + header.getSerializedSize();
     int first = -1;
     int last = -1;
@@ -270,6 +281,22 @@ final class DirectQueryChunk {
     if (header == null) {
       header = reader.readChunkHeader(metadata.getOffsetOfChunkHeader());
     }
+  }
+
+  private static boolean isSelectiveEnough(
+      final ChunkMetadata metadata, final long startTime, final long endTime) {
+    final long chunkStart = metadata.getStartTime();
+    final long chunkEnd = metadata.getEndTime();
+    if (chunkEnd <= chunkStart) {
+      return false;
+    }
+    final long clippedStart = Math.max(chunkStart, startTime);
+    final long clippedEnd = Math.min(chunkEnd, endTime);
+    if (clippedStart > clippedEnd) {
+      return false;
+    }
+    return ((double) clippedEnd - clippedStart) / ((double) chunkEnd - chunkStart)
+        <= MAX_PROBE_SELECTIVITY;
   }
 
   static InvolvedPages[] windows(
