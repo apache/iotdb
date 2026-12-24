@@ -21,6 +21,8 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TRegionMaintainTaskStatus;
+import org.apache.iotdb.common.rpc.thrift.TRegionMigrateFailedType;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.consensus.IConsensus;
@@ -42,7 +44,9 @@ import java.lang.reflect.Constructor;
 import static org.junit.Assert.assertEquals;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyZeroInteractions;
+import static org.mockito.Mockito.when;
 
 @PowerMockIgnore({"com.sun.org.apache.xerces.*", "javax.xml.*", "org.xml.*", "javax.management.*"})
 @RunWith(PowerMockRunner.class)
@@ -83,6 +87,47 @@ public class RegionMigrateServiceDeleteOldPeerTaskTest {
       assertEquals(
           TSStatusCode.MIGRATE_REGION_ERROR.getStatusCode(), result.getMigrateResult().getCode());
       verifyZeroInteractions(regionManager);
+    } finally {
+      DataRegionConsensusImpl.setInstance(originalConsensus);
+    }
+  }
+
+  @Test
+  public void testPreservesFailureWhenRegionDeletionFails() throws Exception {
+    final IConsensus originalConsensus = DataRegionConsensusImpl.getInstance();
+    final IConsensus consensus = mock(IConsensus.class);
+    final DataNodeRegionManager regionManager = mock(DataNodeRegionManager.class);
+    final DataRegionId consensusGroupId = new DataRegionId(12346);
+    final TConsensusGroupId regionId = new TConsensusGroupId(TConsensusGroupType.DataRegion, 12346);
+    final TDataNodeLocation originalDataNode = new TDataNodeLocation().setDataNodeId(1);
+    final long taskId = System.nanoTime();
+
+    when(regionManager.deleteDataRegion(consensusGroupId))
+        .thenReturn(new TSStatus(TSStatusCode.DELETE_REGION_ERROR.getStatusCode()));
+    DataRegionConsensusImpl.setInstance(consensus);
+    PowerMockito.mockStatic(DataNodeRegionManager.class);
+    PowerMockito.when(DataNodeRegionManager.getInstance()).thenReturn(regionManager);
+
+    try {
+      final Class<?> taskClass =
+          Class.forName(RegionMigrateService.class.getName() + "$DeleteOldRegionPeerTask");
+      final Constructor<?> constructor =
+          taskClass.getDeclaredConstructor(
+              long.class, TConsensusGroupId.class, TDataNodeLocation.class);
+      constructor.setAccessible(true);
+      final Runnable task = (Runnable) constructor.newInstance(taskId, regionId, originalDataNode);
+
+      task.run();
+
+      final TRegionMigrateResult result =
+          RegionMigrateService.getInstance().getRegionMaintainResult(taskId);
+      assertEquals(TRegionMaintainTaskStatus.FAIL, result.getTaskStatus());
+      assertEquals(
+          TSStatusCode.DELETE_REGION_ERROR.getStatusCode(), result.getMigrateResult().getCode());
+      assertEquals(
+          TRegionMigrateFailedType.DeleteRegionFailed,
+          result.getFailedNodeAndReason().get(originalDataNode));
+      verify(regionManager).deleteDataRegion(consensusGroupId);
     } finally {
       DataRegionConsensusImpl.setInstance(originalConsensus);
     }
