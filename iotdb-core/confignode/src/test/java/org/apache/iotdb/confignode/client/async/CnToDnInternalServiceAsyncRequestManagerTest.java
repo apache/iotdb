@@ -49,11 +49,17 @@ public class CnToDnInternalServiceAsyncRequestManagerTest {
 
   private static final int DEFAULT_TIMEOUT_MS = 1_000;
   private static final CnToDnAsyncRequestType[] NO_TIMEOUT_REQUEST_TYPES = {
+    CnToDnAsyncRequestType.INVALIDATE_SCHEMA_CACHE,
     CnToDnAsyncRequestType.INVALIDATE_MATCHED_SCHEMA_CACHE,
     CnToDnAsyncRequestType.PRE_DELETE_TABLE,
     CnToDnAsyncRequestType.INVALIDATE_COLUMN_CACHE,
     CnToDnAsyncRequestType.CONSTRUCT_SCHEMA_BLACK_LIST,
     CnToDnAsyncRequestType.ROLLBACK_SCHEMA_BLACK_LIST,
+    CnToDnAsyncRequestType.CONSTRUCT_TABLE_DEVICE_BLACK_LIST,
+    CnToDnAsyncRequestType.ROLLBACK_TABLE_DEVICE_BLACK_LIST,
+    CnToDnAsyncRequestType.INVALIDATE_MATCHED_TABLE_DEVICE_CACHE,
+    CnToDnAsyncRequestType.DELETE_DATA_FOR_TABLE_DEVICE,
+    CnToDnAsyncRequestType.DELETE_TABLE_DEVICE_IN_BLACK_LIST,
     CnToDnAsyncRequestType.DELETE_DATA_FOR_DELETE_SCHEMA,
     CnToDnAsyncRequestType.DELETE_TIMESERIES,
     CnToDnAsyncRequestType.DELETE_COLUMN_DATA,
@@ -154,9 +160,9 @@ public class CnToDnInternalServiceAsyncRequestManagerTest {
   public void ordinaryCacheInvalidationKeepsDefaultAndExplicitTimeouts() {
     for (final CnToDnAsyncRequestType requestType :
         new CnToDnAsyncRequestType[] {
-          CnToDnAsyncRequestType.INVALIDATE_SCHEMA_CACHE,
           CnToDnAsyncRequestType.INVALIDATE_PARTITION_CACHE,
-          CnToDnAsyncRequestType.INVALIDATE_MATCHED_TABLE_DEVICE_CACHE
+          CnToDnAsyncRequestType.INVALIDATE_LAST_CACHE,
+          CnToDnAsyncRequestType.INVALIDATE_PERMISSION_CACHE
         }) {
       requestManager.adjustClientTimeoutIfNecessary(requestType, client, null);
       assertTrue(client.hasTimeout());

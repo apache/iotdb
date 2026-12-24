@@ -570,11 +570,17 @@ public class CnToDnInternalServiceAsyncRequestManager
       Long timeoutInMs) {
     if (CnToDnAsyncRequestType.SUBMIT_TEST_CONNECTION_TASK.equals(requestType)) {
       client.setTimeoutTemporarily(TestConnectionUtils.calculateCnLeaderToAllDnMaxTime());
-    } else if (CnToDnAsyncRequestType.INVALIDATE_MATCHED_SCHEMA_CACHE.equals(requestType)
+    } else if (CnToDnAsyncRequestType.INVALIDATE_SCHEMA_CACHE.equals(requestType)
+        || CnToDnAsyncRequestType.INVALIDATE_MATCHED_SCHEMA_CACHE.equals(requestType)
         || CnToDnAsyncRequestType.PRE_DELETE_TABLE.equals(requestType)
         || CnToDnAsyncRequestType.INVALIDATE_COLUMN_CACHE.equals(requestType)
         || CnToDnAsyncRequestType.CONSTRUCT_SCHEMA_BLACK_LIST.equals(requestType)
         || CnToDnAsyncRequestType.ROLLBACK_SCHEMA_BLACK_LIST.equals(requestType)
+        || CnToDnAsyncRequestType.CONSTRUCT_TABLE_DEVICE_BLACK_LIST.equals(requestType)
+        || CnToDnAsyncRequestType.ROLLBACK_TABLE_DEVICE_BLACK_LIST.equals(requestType)
+        || CnToDnAsyncRequestType.INVALIDATE_MATCHED_TABLE_DEVICE_CACHE.equals(requestType)
+        || CnToDnAsyncRequestType.DELETE_DATA_FOR_TABLE_DEVICE.equals(requestType)
+        || CnToDnAsyncRequestType.DELETE_TABLE_DEVICE_IN_BLACK_LIST.equals(requestType)
         || CnToDnAsyncRequestType.DELETE_DATA_FOR_DELETE_SCHEMA.equals(requestType)
         || CnToDnAsyncRequestType.DELETE_TIMESERIES.equals(requestType)
         || CnToDnAsyncRequestType.DELETE_COLUMN_DATA.equals(requestType)
