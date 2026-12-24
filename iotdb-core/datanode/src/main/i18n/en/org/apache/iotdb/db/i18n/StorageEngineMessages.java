@@ -30,6 +30,10 @@ public final class StorageEngineMessages {
       "Precalculated chunk staging is not supported by the file encryption policy";
   public static final String EXCEPTION_MULTIPLE_FILE_ENCRYPTION_PARAMETER_PROVIDERS_ARE_CONFIGURED_5E7DDA5B =
       "Multiple file encryption parameter providers are configured";
+  public static final String EXCEPTION_CANNOT_RECOVER_WAL_FILE_ARG_BECAUSE_A_CHECKPOINT_VERSION_GAP_LEAVES_THE_FLUSH_STATUS_OF_MEMTABLE_ARG_UNKNOWN_ECC37DA9 =
+      "Cannot recover WAL file %s because a checkpoint version gap leaves the flush status of memtable %d unknown";
+  public static final String EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385 =
+      "Cannot check %s for WAL records affected by a checkpoint version gap";
   public static final String EXCEPTION_UNSUPPORTED_OR_UNAVAILABLE_WAL_FORMAT_4629CFE4 =
       "Unsupported or unavailable WAL format";
   public static final String EXCEPTION_MULTIPLE_WAL_FORMAT_PROVIDERS_ARE_CONFIGURED_DD78877D =
