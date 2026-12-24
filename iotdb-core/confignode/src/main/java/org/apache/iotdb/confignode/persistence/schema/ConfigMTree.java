@@ -677,6 +677,7 @@ public class ConfigMTree {
 
   public void preCreateTable(final PartialPath database, final TsTable table)
       throws MetadataException {
+    validateTableName(table.getTableName());
     final IConfigMNode databaseNode = getDatabaseNodeByDatabasePath(database).getAsMNode();
     final IConfigMNode node = databaseNode.getChild(table.getTableName());
     if (node == null) {
@@ -697,6 +698,7 @@ public class ConfigMTree {
   public void preCreateTableView(
       final PartialPath database, final TsTable table, final TableNodeStatus status)
       throws MetadataException {
+    validateTableName(table.getTableName());
     final IConfigMNode databaseNode = getDatabaseNodeByDatabasePath(database).getAsMNode();
     final IConfigMNode node = databaseNode.getChild(table.getTableName());
     if (Objects.nonNull(node)) {
@@ -712,6 +714,13 @@ public class ConfigMTree {
                 table.getTableName(), new ConfigTableNode(databaseNode, table.getTableName()));
     tableNode.setTable(table);
     tableNode.setStatus(status);
+  }
+
+  private void validateTableName(final String tableName) throws MetadataException {
+    if (Objects.isNull(tableName) || tableName.isEmpty()) {
+      throw new MetadataException(
+          ConfigNodeMessages.EXCEPTION_TABLE_NAME_MUST_NOT_BE_EMPTY_89B81B31);
+    }
   }
 
   public void rollbackCreateTable(final PartialPath database, final String tableName)
