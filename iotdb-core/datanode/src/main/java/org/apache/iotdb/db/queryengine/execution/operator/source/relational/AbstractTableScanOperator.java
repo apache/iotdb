@@ -408,7 +408,6 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
             scanOrder,
             seriesScanOptions,
             ((OperatorContext) operatorContext).getInstanceContext(),
-            true,
             measurementColumnTSDataTypes);
   }
 

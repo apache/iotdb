@@ -72,6 +72,8 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
   /** Some special data types(like BLOB) cannot use statistics. */
   protected final boolean canUseStatistics;
 
+  private final boolean hasTimeStatisticsAggregator;
+
   @SuppressWarnings("squid:S107")
   protected AbstractSeriesAggregationScanOperator(
       PlanNodeId sourceId,
@@ -99,6 +101,14 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
     this.maxReturnSize = maxReturnSize;
     this.outputEndTime = outputEndTime;
     this.canUseStatistics = canUseStatistics;
+    boolean usesTimeStatistics = false;
+    for (TreeAggregator aggregator : aggregators) {
+      if (aggregator.usesTimeStatistics()) {
+        usesTimeStatistics = true;
+        break;
+      }
+    }
+    this.hasTimeStatisticsAggregator = usesTimeStatistics;
   }
 
   @Override
@@ -282,7 +292,10 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
       if (!b.get()) {
         break;
       }
-      if (canUseStatistics && seriesScanUtil.canUseCurrentFileStatistics()) {
+      if (canUseStatistics
+          && (hasTimeStatisticsAggregator
+              ? seriesScanUtil.canUseCurrentFileTimeStatistics()
+              : seriesScanUtil.canUseCurrentFileStatistics())) {
         Statistics fileTimeStatistics = seriesScanUtil.currentFileTimeStatistics();
         if (fileTimeStatistics.getStartTime() > curTimeRange.getMax()) {
           if (ascending) {
@@ -330,7 +343,10 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
       if (!b.get()) {
         break;
       }
-      if (canUseStatistics && seriesScanUtil.canUseCurrentChunkStatistics()) {
+      if (canUseStatistics
+          && (hasTimeStatisticsAggregator
+              ? seriesScanUtil.canUseCurrentChunkTimeStatistics()
+              : seriesScanUtil.canUseCurrentChunkStatistics())) {
         Statistics chunkTimeStatistics = seriesScanUtil.currentChunkTimeStatistics();
         if (chunkTimeStatistics.getStartTime() > curTimeRange.getMax()) {
           if (ascending) {
@@ -372,7 +388,10 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
     long start = System.nanoTime();
     try {
       while (System.nanoTime() - start < leftRuntimeOfOneNextCall && seriesScanUtil.hasNextPage()) {
-        if (canUseStatistics && seriesScanUtil.canUseCurrentPageStatistics()) {
+        if (canUseStatistics
+            && (hasTimeStatisticsAggregator
+                ? seriesScanUtil.canUseCurrentPageTimeStatistics()
+                : seriesScanUtil.canUseCurrentPageStatistics())) {
           Statistics pageTimeStatistics = seriesScanUtil.currentPageTimeStatistics();
           // There is no more eligible points in current time range
           if (pageTimeStatistics.getStartTime() > curTimeRange.getMax()) {

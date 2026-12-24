@@ -126,6 +126,15 @@ public class TreeAggregator {
     }
   }
 
+  public boolean usesTimeStatistics() {
+    for (InputLocation[] inputLocations : inputLocationList) {
+      if (inputLocations[0].getValueColumnIndex() == -1) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public TSDataType[] getOutputType() {
     if (step.isOutputPartial()) {
       return accumulator.getIntermediateType();

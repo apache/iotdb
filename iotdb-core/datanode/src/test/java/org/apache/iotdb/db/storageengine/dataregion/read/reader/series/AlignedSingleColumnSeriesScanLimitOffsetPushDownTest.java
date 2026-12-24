@@ -68,28 +68,22 @@ public class AlignedSingleColumnSeriesScanLimitOffsetPushDownTest
   public void testSkipFile() throws IllegalPathException, IOException {
     AlignedSeriesScanUtil seriesScanUtil = getAlignedSingleColumnSeriesScanUtil(20);
 
-    // File 1 skipped
-    // File 2
+    // File 1 skipped (10 points)
+    // File 2 skipped (6 points via single selected column statistics)
+    // File 3 (10 points, skips remaining 4 points)
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
     Assert.assertTrue(seriesScanUtil.hasNextPage());
 
     TsBlock tsBlock = seriesScanUtil.nextPage();
-    Assert.assertEquals(0, tsBlock.getPositionCount());
-
-    Assert.assertFalse(seriesScanUtil.hasNextPage());
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
-
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
-    Assert.assertTrue(seriesScanUtil.hasNextPage());
-
-    tsBlock = seriesScanUtil.nextPage();
     Assert.assertEquals(5, tsBlock.getPositionCount());
     long expectedTime = 24;
     for (int i = 0, size = tsBlock.getPositionCount(); i < size; i++) {
       Assert.assertEquals(expectedTime++, tsBlock.getTimeByIndex(i));
     }
+    Assert.assertFalse(seriesScanUtil.hasNextPage());
+    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
+    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, false);
   }
 
   @Test
@@ -97,17 +91,7 @@ public class AlignedSingleColumnSeriesScanLimitOffsetPushDownTest
     AlignedSeriesScanUtil seriesScanUtil = getAlignedSingleColumnSeriesScanUtil(30);
 
     // File 1 skipped (10 points)
-    // File 2 skipped (6 points)
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
-    Assert.assertTrue(seriesScanUtil.hasNextPage());
-
-    TsBlock tsBlock = seriesScanUtil.nextPage();
-    Assert.assertEquals(0, tsBlock.getPositionCount());
-
-    Assert.assertFalse(seriesScanUtil.hasNextPage());
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
-
+    // File 2 skipped (6 points via single selected column statistics)
     // File 3
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
     // File 3 Chunk 1 skipped (10 points)
@@ -115,7 +99,7 @@ public class AlignedSingleColumnSeriesScanLimitOffsetPushDownTest
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
     Assert.assertTrue(seriesScanUtil.hasNextPage());
 
-    tsBlock = seriesScanUtil.nextPage();
+    TsBlock tsBlock = seriesScanUtil.nextPage();
     Assert.assertEquals(2, tsBlock.getPositionCount());
     long expectedTime = 34;
     for (int i = 0, size = tsBlock.getPositionCount(); i < size; i++) {
@@ -126,7 +110,7 @@ public class AlignedSingleColumnSeriesScanLimitOffsetPushDownTest
     Assert.assertFalse(seriesScanUtil.hasNextPage());
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
 
-    // File 3
+    // File 4
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
     Assert.assertTrue(seriesScanUtil.hasNextPage());
@@ -147,39 +131,16 @@ public class AlignedSingleColumnSeriesScanLimitOffsetPushDownTest
     AlignedSeriesScanUtil seriesScanUtil = getAlignedSingleColumnSeriesScanUtil(45);
 
     // File 1 skipped (10 points)
-    // File 2 skipped (6 points)
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
-    Assert.assertTrue(seriesScanUtil.hasNextPage());
-
-    TsBlock tsBlock = seriesScanUtil.nextPage();
-    Assert.assertEquals(0, tsBlock.getPositionCount());
-
-    Assert.assertFalse(seriesScanUtil.hasNextPage());
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
-
-    // File 3
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
-
-    // File 3 - Chunk 1 skipped (10 points)
-    // File 3 - Chunk 2 skipped (6 points)
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
-    Assert.assertTrue(seriesScanUtil.hasNextPage());
-
-    tsBlock = seriesScanUtil.nextPage();
-    Assert.assertEquals(0, tsBlock.getPositionCount());
-
-    Assert.assertFalse(seriesScanUtil.hasNextPage());
-    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
-
+    // File 2 skipped (6 points via single selected column statistics)
+    // File 3 skipped (16 points via single selected column statistics)
     // File 4
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, true);
 
     // File 4 - Chunk 1 - Page 1 skipped (10 points)
-    // File 4 - Chunk 1 - Page 2  (6 points should skip 3 points)
+    // File 4 - Chunk 1 - Page 2 (6 points should skip 3 points)
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
     Assert.assertTrue(seriesScanUtil.hasNextPage());
-    tsBlock = seriesScanUtil.nextPage();
+    TsBlock tsBlock = seriesScanUtil.nextPage();
     Assert.assertEquals(3, tsBlock.getPositionCount());
     long expectedTime = 53;
     for (int i = 0, size = tsBlock.getPositionCount(); i < size; i++) {
@@ -187,7 +148,7 @@ public class AlignedSingleColumnSeriesScanLimitOffsetPushDownTest
     }
     Assert.assertFalse(seriesScanUtil.hasNextPage());
 
-    // File 4 - Chunk 1 - Page 2 (remaining 2 points)
+    // File 4 - Chunk 1 - Page 3 (remaining 2 points)
     SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, true);
     Assert.assertTrue(seriesScanUtil.hasNextPage());
 
@@ -197,5 +158,8 @@ public class AlignedSingleColumnSeriesScanLimitOffsetPushDownTest
     for (int i = 0, size = tsBlock.getPositionCount(); i < size; i++) {
       Assert.assertEquals(expectedTime++, tsBlock.getTimeByIndex(i));
     }
+    Assert.assertFalse(seriesScanUtil.hasNextPage());
+    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextChunk, false);
+    SeriesReaderTestUtil.assertWithHasNext(seriesScanUtil::hasNextFile, false);
   }
 }

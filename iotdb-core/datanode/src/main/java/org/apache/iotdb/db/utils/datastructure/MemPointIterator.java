@@ -30,8 +30,6 @@ import org.apache.tsfile.read.reader.series.PaginationController;
 import org.apache.tsfile.write.chunk.IChunkWriter;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.List;
 
 public abstract class MemPointIterator implements IPointReader {
 
@@ -42,16 +40,12 @@ public abstract class MemPointIterator implements IPointReader {
   protected PaginationController paginationController =
       PaginationController.UNLIMITED_PAGINATION_CONTROLLER;
   protected TimeRange timeRange;
-  protected List<TsBlock> tsBlocks;
-  protected boolean streamingQueryMemChunk = true;
   protected QueryContext queryContext = null;
 
   public MemPointIterator(Ordering scanOrder, QueryContext queryContext) {
     this.scanOrder = scanOrder;
     this.queryContext = queryContext;
   }
-
-  public abstract TsBlock getBatch(int tsBlockIndex);
 
   // When returned by nextBatch, the pagination controller and push down filter are applied. This
   // can only be used when there is no overlap with other pages.
@@ -87,18 +81,6 @@ public abstract class MemPointIterator implements IPointReader {
         && (scanOrder.isAscending() ? (time > timeRange.getMax()) : (time < timeRange.getMin()));
   }
 
-  public void setStreamingQueryMemChunk(boolean streamingQueryMemChunk) {
-    this.streamingQueryMemChunk = streamingQueryMemChunk;
-  }
-
-  protected void addTsBlock(TsBlock tsBlock) {
-    if (streamingQueryMemChunk) {
-      return;
-    }
-    tsBlocks = tsBlocks == null ? new ArrayList<>() : tsBlocks;
-    tsBlocks.add(tsBlock);
-  }
-
   public void setQueryContext(QueryContext queryContext) {
     this.queryContext = queryContext;
   }
@@ -109,8 +91,6 @@ public abstract class MemPointIterator implements IPointReader {
 
   @Override
   public void close() throws IOException {
-    if (tsBlocks != null) {
-      tsBlocks.clear();
-    }
+    // nothing to close
   }
 }

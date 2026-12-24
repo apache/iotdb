@@ -46,10 +46,9 @@ public class ExternalTsFileSeriesScanUtil extends AlignedSeriesScanUtil {
       Ordering scanOrder,
       SeriesScanOptions scanOptions,
       FragmentInstanceContext context,
-      boolean queryAllSensors,
       List<TSDataType> givenDataTypes,
       ExternalTsFileMetadataLoader metadataLoader) {
-    super(seriesPath, scanOrder, scanOptions, context, queryAllSensors, givenDataTypes);
+    super(seriesPath, scanOrder, scanOptions, context, givenDataTypes);
     this.metadataLoader = metadataLoader;
   }
 
