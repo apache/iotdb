@@ -119,6 +119,20 @@ public class DirectQueryChunkTest {
   }
 
   @Test
+  public void testHighSelectivityWindowStillProbesPages() throws IOException {
+    final DirectQueryChunk chunk = chunk(3 * PAGE_BYTES, 0, 209);
+    when(reader.readChunk(0L, 128)).thenReturn(page(0));
+    when(reader.readChunk((long) PAGE_BYTES, 128)).thenReturn(page(100));
+    when(reader.readChunk((long) 2 * PAGE_BYTES, 128)).thenReturn(page(200));
+
+    final InvolvedPages window = chunk.window(reader, 30, 205, null);
+    Assert.assertNotSame(InvolvedPages.FULL, window);
+    Assert.assertEquals(1, window.firstPage());
+    Assert.assertEquals(2, window.lastPage());
+    verify(reader, times(3)).readChunk(anyLong(), anyInt());
+  }
+
+  @Test
   public void testAlignedFallbackWhenValueCannotBeClipped() throws IOException {
     final DirectQueryChunk time = chunk(2 * PAGE_BYTES);
     when(reader.readChunk(0L, 128)).thenReturn(page(0));
