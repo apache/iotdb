@@ -3225,6 +3225,8 @@ public final class DataNodeQueryMessages {
       "分布式计划完成。FragmentInstance 数量为 {}，详情：\n {}";
   public static final String FAILED_TO_CHECK_TABLE_SCHEMA_WILL_SKIP_BECAUSE_SKIPFAILEDTABLESCHEMACHECK_IS_SET_TO_TRUE =
       "检查表元数据失败，但由于 skipFailedTableSchemaCheck 设置为 true，将跳过该检查，消息：{}";
+  public static final String EXCEPTION_INVALID_TABLE_NAME_ARG_IN_TSFILE_ARG_TABLE_NAME_MUST_NOT_BE_EMPTY_B3A84AA2 =
+      "表名 '%s' 在 TsFile '%s' 中无效：表名不能为空。";
   public static final String FAILED_TO_CHECK_IF_DEVICE_ARG_IS_DELETED_BY_MODS_WILL_SEE_IT_AS_NOT_DELETED =
 
       "检查设备 {} 是否被 mods 删除失败，将视为未删除。";

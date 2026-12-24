@@ -2808,6 +2808,8 @@ public final class DataNodeQueryMessages {
       "distribution plan done. Fragment instance count is {}, details is: \n {}";
   public static final String FAILED_TO_CHECK_TABLE_SCHEMA_WILL_SKIP_BECAUSE_SKIPFAILEDTABLESCHEMACHECK_IS_SET_TO_TRUE =
       "Failed to check table schema, will skip because skipFailedTableSchemaCheck is set to true, message: {}";
+  public static final String EXCEPTION_INVALID_TABLE_NAME_ARG_IN_TSFILE_ARG_TABLE_NAME_MUST_NOT_BE_EMPTY_B3A84AA2 =
+      "Invalid table name '%s' in TsFile '%s': table name must not be empty.";
   public static final String FAILED_TO_CHECK_IF_DEVICE_ARG_IS_DELETED_BY_MODS_WILL_SEE_IT_AS_NOT_DELETED =
       "Failed to check if device {} is deleted by mods. Will see it as not deleted.";
   public static final String COLUMN_ARG_IN_TABLE_ARG_IS_NOT_FOUND_IN_IOTDB_WHILE_LOADING_TSFILE =
