@@ -517,6 +517,7 @@ public class RegionMigrateService implements IService {
             originalDataNode,
             TRegionMigrateFailedType.RemoveConsensusGroupFailed,
             runResult);
+        return;
       }
 
       // deleteRegion: delete region data
