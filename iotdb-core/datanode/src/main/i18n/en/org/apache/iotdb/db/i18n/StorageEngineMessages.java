@@ -1399,6 +1399,8 @@ public final class StorageEngineMessages {
       "The search index of next WAL entry should be {}, but actually it's {}";
   public static final String STORAGE_LOG_SKIP_FROM_TO_IT_S_A_DANGEROUS_OPERATION_BECAUSE_INSERT_PLAN_9283DC91 =
       "Skip from {} to {}, it's a dangerous operation because insert plan {} may have been lost.";
+  public static final String LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230 =
+      "Skipping unreadable WAL file {} while collecting search index {}. Replication will continue with the available fragments and may omit data.";
   public static final String STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079 =
       "Fail to read wal from wal file {}, skip this file.";
   public static final String STORAGE_LOG_FAIL_TO_TRIGGER_ROLLING_WAL_NODE_S_WAL_FILE_LOG_WRITER_D1E595DC =

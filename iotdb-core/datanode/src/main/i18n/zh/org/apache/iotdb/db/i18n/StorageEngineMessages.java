@@ -1338,6 +1338,8 @@ public final class StorageEngineMessages {
       "下一个 WAL entry 的 search index 应为 {}，实际为 {}";
   public static final String STORAGE_LOG_SKIP_FROM_TO_IT_S_A_DANGEROUS_OPERATION_BECAUSE_INSERT_PLAN_9283DC91 =
       "跳过从 {} 到 {}，这是危险操作，原因：insert plan {} 可能已丢失。";
+  public static final String LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230 =
+      "跳过无法读取的 WAL 文件 {}。当前正在收集搜索索引 {} 的分片，将继续同步已有分片，可能遗漏数据。";
   public static final String STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079 =
       "无法从 wal 文件 {} 读取 WAL，跳过该文件。";
   public static final String STORAGE_LOG_FAIL_TO_TRIGGER_ROLLING_WAL_NODE_S_WAL_FILE_LOG_WRITER_D1E595DC =

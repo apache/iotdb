@@ -417,7 +417,7 @@ public class WalDeleteOutdatedNewTest {
 
   /**
    * Ensure that files that can be cleaned can be deleted: <br>
-   * 1. _0-0-1.wal: memTable0 <br>
+   * 1. _0-0-1.wal: memTable0 with a complete request <br>
    * 2. roll wal file <br>
    * 3. _1-1-0.wal: memTable1<br>
    * 4. memTable1 flush <br>
@@ -436,7 +436,7 @@ public class WalDeleteOutdatedNewTest {
     walNode1.rollWALFile();
 
     ConsensusReqReader.ReqIterator itr1 = walNode1.getReqIterator(1);
-    Assert.assertFalse(itr1.hasNext());
+    Assert.assertTrue(itr1.hasNext());
 
     IMemTable memTable1 = new PrimitiveMemTable(databasePath, dataRegionId);
     walNode1.onMemTableCreated(memTable1, logDirectory1 + "/" + "fake.tsfile");
@@ -464,14 +464,16 @@ public class WalDeleteOutdatedNewTest {
     walNode1.deleteOutdatedFiles();
 
     ConsensusReqReader.ReqIterator itr4 = walNode1.getReqIterator(1);
-    Assert.assertFalse(itr4.hasNext());
+    Assert.assertTrue(itr4.hasNext());
+    Assert.assertEquals(1, itr4.next().getSearchIndex());
     walNode1.rollWALFile();
     Assert.assertTrue(itr4.hasNext());
+    Assert.assertEquals(2, itr4.next().getSearchIndex());
   }
 
   /**
    * Ensure that files that can be cleaned can be deleted: <br>
-   * 1. _0-0-1.wal: memTable0 <br>
+   * 1. _0-0-1.wal: memTable0 with a complete request <br>
    * 2. roll wal file <br>
    * 3. _2-1-0.wal: memTable2 <br>
    * 4. wait until all walEntry consumed <br>
@@ -497,7 +499,7 @@ public class WalDeleteOutdatedNewTest {
     Awaitility.await().until(() -> walNode1.isAllWALEntriesConsumed());
 
     ConsensusReqReader.ReqIterator itr3 = walNode1.getReqIterator(1);
-    Assert.assertFalse(itr3.hasNext());
+    Assert.assertTrue(itr3.hasNext());
   }
 
   public static InsertRowNode generateInsertRowNode(String devicePath, long time, long searchIndex)
@@ -536,6 +538,8 @@ public class WalDeleteOutdatedNewTest {
     }
     node.setMeasurementSchemas(schemas);
     node.setSearchIndex(searchIndex);
+    // The iterator only returns requests whose search-index group is complete.
+    node.setLastFragment(true);
     return node;
   }
 }

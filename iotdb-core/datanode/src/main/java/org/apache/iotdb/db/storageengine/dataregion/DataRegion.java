@@ -3897,6 +3897,8 @@ public class DataRegion implements IDataRegionForQuery {
     if (config.getWalMode() == WALMode.DISABLE) {
       return Collections.emptyList();
     }
+    // Each processor logs a complete copy of the table deletion.
+    deleteDataNode.setLastFragment(true);
     List<WALFlushListener> walFlushListeners = new ArrayList<>();
     Set<TsFileProcessor> involvedProcessors = new HashSet<>();
 
@@ -3952,13 +3954,15 @@ public class DataRegion implements IDataRegionForQuery {
         .setPhysicalTime(templateDeleteDataNode.getPhysicalTime())
         .setNodeId(templateDeleteDataNode.getNodeId())
         .setSyncIndex(templateDeleteDataNode.getSyncIndex());
+    final boolean lastPath =
+        templateDeleteDataNode.isLastFragment() || templateDeleteDataNode.getPathList().size() == 1;
+    final List<TsFileProcessor> involvedProcessors = new ArrayList<>();
     for (Map.Entry<Long, TsFileProcessor> entry : workSequenceTsFileProcessors.entrySet()) {
       if (TimePartitionUtils.satisfyPartitionId(
           templateDeleteDataNode.getDeleteStartTime(),
           templateDeleteDataNode.getDeleteEndTime(),
           entry.getKey())) {
-        WALFlushListener walFlushListener = entry.getValue().logDeleteDataNodeInWAL(deleteDataNode);
-        walFlushListeners.add(walFlushListener);
+        involvedProcessors.add(entry.getValue());
       }
     }
     for (Map.Entry<Long, TsFileProcessor> entry : workUnsequenceTsFileProcessors.entrySet()) {
@@ -3966,15 +3970,22 @@ public class DataRegion implements IDataRegionForQuery {
           templateDeleteDataNode.getDeleteStartTime(),
           templateDeleteDataNode.getDeleteEndTime(),
           entry.getKey())) {
-        WALFlushListener walFlushListener = entry.getValue().logDeleteDataNodeInWAL(deleteDataNode);
-        walFlushListeners.add(walFlushListener);
+        involvedProcessors.add(entry.getValue());
       }
+    }
+    // Only the final copy ends the group. An earlier marker would make the next processor's
+    // copy look like a retry and discard the other paths. WALInfoEntry freezes the bit on enqueue.
+    int remaining = involvedProcessors.size();
+    for (TsFileProcessor processor : involvedProcessors) {
+      deleteDataNode.setLastFragment(lastPath && --remaining == 0);
+      walFlushListeners.add(processor.logDeleteDataNodeInWAL(deleteDataNode));
     }
     // Some time the deletion operation doesn't have any related tsfile processor or memtable,
     // but it's still necessary to write to the WAL, so that iot consensus can synchronize the
     // delete
     // operation to other nodes.
     if (walFlushListeners.isEmpty()) {
+      deleteDataNode.setLastFragment(lastPath);
       getWALNode()
           .ifPresent(
               walNode ->
