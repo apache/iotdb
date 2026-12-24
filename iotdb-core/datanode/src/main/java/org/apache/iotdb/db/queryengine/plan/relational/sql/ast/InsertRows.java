@@ -31,8 +31,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Constants;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -125,14 +127,17 @@ public class InsertRows extends WrappedInsertStatement {
               rowValidation.getTableName(),
               tableName ->
                   new CoalescedDeviceSchemaValidation(rowValidation.getDatabase(), tableName))
-          .add(
-              rowValidation.getDeviceIdList().get(0),
-              rowValidation.getAttributeColumnNameList(),
-              rowValidation.getAttributeValueList().get(0));
+          .add(rowValidation);
     }
     validationMap.values().stream()
         .flatMap(tableValidationMap -> tableValidationMap.values().stream())
-        .forEach(validation -> metadata.validateDeviceSchema(validation, context));
+        .forEach(
+            validation -> {
+              if (getInnerTreeStatement().isUniformTargets()) {
+                validation.collectVariantTypes();
+              }
+              metadata.validateDeviceSchema(validation, context);
+            });
   }
 
   protected ITableDeviceSchemaValidation createTableSchemaValidation(
@@ -187,7 +192,7 @@ public class InsertRows extends WrappedInsertStatement {
     };
   }
 
-  private static class CoalescedDeviceSchemaValidation implements ITableDeviceSchemaValidation {
+  private class CoalescedDeviceSchemaValidation implements ITableDeviceSchemaValidation {
 
     private final String database;
     private final String tableName;
@@ -196,15 +201,92 @@ public class InsertRows extends WrappedInsertStatement {
     private final List<String> attributeColumnNameList = new ArrayList<>();
     private final Map<String, Integer> attributeColumnIndexMap = new LinkedHashMap<>();
 
+    private List<Integer> variantColumns = Collections.emptyList();
+    private List<String> variantColumnNames = Collections.emptyList();
+    private Map<IDeviceID, TSDataType[]> variantTypes = Collections.emptyMap();
+
     private CoalescedDeviceSchemaValidation(final String database, final String tableName) {
       this.database = database;
       this.tableName = tableName;
     }
 
-    private void add(
-        final Object[] deviceId,
-        final List<String> attributeColumnNames,
-        final Object[] attributeValues) {
+    @Override
+    public List<String> getVariantColumnNameList() {
+      return variantColumnNames;
+    }
+
+    @Override
+    public List<TSDataType[]> getVariantColumnTypeList() {
+      return new ArrayList<>(variantTypes.values());
+    }
+
+    private void collectVariantTypes() {
+      List<InsertRowStatement> rows = getInnerTreeStatement().getInsertRowStatementList();
+      // VALUES rows share the same targets after TAG expansion and reordering.
+      MeasurementSchema[] schemas = rows.get(0).getMeasurementSchemas();
+      List<Integer> columns = new ArrayList<>();
+      for (int i = 0; i < schemas.length; i++) {
+        if (schemas[i] != null && schemas[i].getType() == TSDataType.VARIANT) {
+          columns.add(i);
+        }
+      }
+      if (columns.isEmpty()) {
+        return;
+      }
+
+      variantColumns = columns;
+      variantColumnNames = columns.stream().map(i -> schemas[i].getMeasurementName()).toList();
+      variantTypes = new LinkedHashMap<>();
+      for (InsertRowStatement row : rows) {
+        TSDataType[] types =
+            variantTypes.computeIfAbsent(
+                row.getTableDeviceID(), device -> new TSDataType[columns.size()]);
+        for (int c = 0; c < columns.size(); c++) {
+          int index = columns.get(c);
+          if (types[c] == null && row.getValues()[index] != null) {
+            types[c] = row.getDataTypes()[index];
+          }
+        }
+      }
+    }
+
+    @Override
+    public void validateVariantValues() {
+      if (variantColumns.isEmpty()) {
+        return;
+      }
+      InsertRowsStatement values = getInnerTreeStatement();
+      List<InsertRowStatement> rows = values.getInsertRowStatementList();
+      boolean hasFailures = false;
+      for (InsertRowStatement row : rows) {
+        // Each device can have a different type for the same VARIANT field.
+        TSDataType[] types = variantTypes.get(row.getTableDeviceID());
+        for (int c = 0; c < variantColumns.size(); c++) {
+          // c indexes only VARIANT fields. Map it back to the column index in the full row.
+          row.bindVariantType(variantColumns.get(c), types[c]);
+        }
+        hasFailures |= row.hasFailedMeasurements();
+      }
+      if (hasFailures) {
+        // Drop rows where every FIELD failed. An explicit NULL still keeps the timestamp.
+        // Filtering replaces the statement's list, so rows still refers to the original batch.
+        values.removeRowsWithoutValidFields();
+        if (!attributeColumnNameList.isEmpty()
+            && rows.size() != values.getInsertRowStatementList().size()) {
+          // A dropped row may have supplied the last non-null attribute value for a device.
+          // Clear only the values so device indices still match the metadata lookup results.
+          deviceAttributeValueMap.values().forEach(Map::clear);
+          for (InsertRowStatement row : values.getInsertRowStatementList()) {
+            add(createTableSchemaValidation(row));
+          }
+        }
+      }
+    }
+
+    private void add(ITableDeviceSchemaValidation row) {
+      final Object[] deviceId = row.getDeviceIdList().get(0);
+      final List<String> attributeColumnNames = row.getAttributeColumnNameList();
+      final Object[] attributeValues = row.getAttributeValueList().get(0);
       final Map<Integer, Object> attributeValueMap =
           deviceAttributeValueMap.computeIfAbsent(
               new DeviceIdKey(deviceId), key -> new HashMap<>());

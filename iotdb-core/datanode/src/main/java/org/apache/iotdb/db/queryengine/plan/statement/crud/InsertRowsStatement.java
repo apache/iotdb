@@ -110,6 +110,20 @@ public class InsertRowsStatement extends InsertBaseStatement {
     this.insertRowStatementList = insertRowStatementList;
   }
 
+  /** Keep the original rows for error reporting, but plan only rows with a remaining FIELD. */
+  @TableModel
+  public void removeRowsWithoutValidFields() {
+    List<InsertRowStatement> validRows =
+        insertRowStatementList.stream()
+            .filter(InsertBaseStatement::hasValidMeasurements)
+            .collect(Collectors.toList());
+    if (validRows.isEmpty()) {
+      throw new SemanticException(
+          DataNodeQueryMessages.NO_COLUMN_OTHER_THAN_TIME_PRESENT_PLEASE_CHECK);
+    }
+    insertRowStatementList = validRows;
+  }
+
   public boolean isUniformTargets() {
     return uniformTargets;
   }
