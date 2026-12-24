@@ -265,6 +265,33 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
   }
 
   @Test
+  public void testChunkStatsIndexMemoryIsChargedAndReleased() throws Exception {
+    final File file = new File(Files.createTempDirectory("table-stats").toFile(), "stats.tsfile");
+    writeTableModelTsFile(file, 2, 64);
+    final InMemoryBlock metadata = new InMemoryBlock();
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
+        final TsFileInsertionEventTableParserTabletIterator iterator =
+            new TsFileInsertionEventTableParserTabletIterator(
+                reader,
+                entry -> true,
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                new InMemoryBlock(),
+                metadata,
+                new InMemoryBlock(),
+                PatternTreeMapFactory.getModsPatternTreeMap(),
+                1,
+                62)) {
+      Assert.assertTrue(iterator.hasNext());
+      Assert.assertTrue(metadata.getMemoryUsageInBytes() > 0);
+      while (iterator.hasNext()) {
+        iterator.next();
+      }
+    }
+    Assert.assertEquals(0, metadata.getMemoryUsageInBytes());
+  }
+
+  @Test
   public void testNextAfterExhaustionThrowsNoSuchElementException() throws Exception {
     final File file = new File(Files.createTempDirectory("table-empty").toFile(), "empty.tsfile");
     writeTableModelTsFile(file, 1, 1);

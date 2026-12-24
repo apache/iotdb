@@ -3046,6 +3046,54 @@ public class TsFileInsertionEventParserTest {
     bitMaps[columnIndex].mark(rowIndex);
   }
 
+  @Test
+  public void testTableParserSkipsEmptyTabletWhenTableHasNoTagColumns() throws Exception {
+    alignedTsFile = new File("table-parser-empty-no-tags.tsfile");
+    deleteTsFileAndMods(alignedTsFile);
+    final List<IMeasurementSchema> schemaList =
+        List.of(
+            new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN, CompressionType.LZ4));
+    final List<String> columnNameList = List.of("s0");
+    final List<TSDataType> dataTypeList = List.of(TSDataType.INT64);
+    final List<ColumnCategory> columnCategoryList = List.of(ColumnCategory.FIELD);
+    try (final TsFileWriter writer = new TsFileWriter(alignedTsFile)) {
+      writer.registerTableSchema(new TableSchema("empty_no_tags", schemaList, columnCategoryList));
+      final Tablet tablet =
+          new Tablet("empty_no_tags", columnNameList, dataTypeList, columnCategoryList, 4);
+      for (int row = 0; row < 4; ++row) {
+        tablet.addTimestamp(row, row);
+        tablet.addValue(row, 0, (long) row);
+      }
+      writer.writeTable(tablet);
+    }
+    try (final ModificationFile modificationFile =
+        new ModificationFile(ModificationFile.getExclusiveMods(alignedTsFile), false)) {
+      // Delete only the field column, leaving a time-only chunk group whose tablet has no columns.
+      modificationFile.write(
+          new TableDeletionEntry(
+              new DeletionPredicate("empty_no_tags", new TagPredicate.NOP(), List.of("s0")),
+              new TimeRange(0, 3)));
+    }
+    try (final TsFileInsertionEventTableParser parser =
+        new TsFileInsertionEventTableParser(
+            alignedTsFile,
+            new TablePattern(true, null, null),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE,
+            null,
+            null,
+            null,
+            true)) {
+      final Iterator<TabletInsertionEvent> iterator = parser.toTabletInsertionEvents().iterator();
+      int eventCount = 0;
+      while (iterator.hasNext()) {
+        iterator.next();
+        ++eventCount;
+      }
+      Assert.assertEquals(0, eventCount);
+    }
+  }
+
   private void assertTableParserParsedRows(final long startTime, final long endTime)
       throws Exception {
     assertTableParserParsedRows(startTime, endTime, false, -1, -1);

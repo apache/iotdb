@@ -57,6 +57,7 @@ import org.apache.tsfile.read.controller.IMetadataQuerier;
 import org.apache.tsfile.read.controller.MetadataQuerierByFileImpl;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -103,6 +104,7 @@ public class TsFileInsertionEventTableParserTabletIterator
   private final Map<String, TableSchema> tableSchemas = new HashMap<>();
   private List<ChunkStat> chunkStats;
   private boolean chunkStatsBuilt;
+  private long chunkStatsRetainedBytes;
   private final TabletStringInternPool tabletStringInternPool = new TabletStringInternPool();
 
   // For memory control
@@ -149,6 +151,10 @@ public class TsFileInsertionEventTableParserTabletIterator
 
   /** Compact value-chunk statistics used only to prune fields for a bounded time range. */
   private record ChunkStat(long offset, long startTime, long endTime, int count) {}
+
+  private static final long CHUNK_STAT_RETAINED_BYTES =
+      RamUsageEstimator.shallowSizeOfInstance(ChunkStat.class)
+          + RamUsageEstimator.NUM_BYTES_OBJECT_REF;
 
   private List<Field> fields;
 
@@ -362,7 +368,7 @@ public class TsFileInsertionEventTableParserTabletIterator
       chunkStatsBuilt = true;
       return;
     }
-    final List<ChunkStat> stats = new ArrayList<>();
+    final ArrayList<ChunkStat> stats = new ArrayList<>();
     for (final Map.Entry<String, TableSchema> entry : filteredTableSchemaList) {
       final String table = entry.getKey();
       final MetadataIndexNode tableRoot = fileMetadata.getTableMetadataIndexNode(table);
@@ -401,6 +407,14 @@ public class TsFileInsertionEventTableParserTabletIterator
       }
     }
     stats.sort(Comparator.comparingLong(ChunkStat::offset));
+    stats.trimToSize();
+    final long statsBytes = (long) stats.size() * CHUNK_STAT_RETAINED_BYTES;
+    if (statsBytes > 0
+        && allocatedMemoryBlockForChunkMeta.getMemoryUsageInBytes()
+            < metadataBaseline + statsBytes) {
+      allocatedMemoryBlockForChunkMeta.forceResize(metadataBaseline + statsBytes);
+    }
+    chunkStatsRetainedBytes = statsBytes;
     chunkStats = stats;
     chunkStatsBuilt = true;
   }
@@ -516,8 +530,10 @@ public class TsFileInsertionEventTableParserTabletIterator
       final AlignedChunkMetadata group = new AlignedChunkMetadata(timeMetadata, valueMetadataList);
       final long metadataBytes = PipeMemoryWeightUtil.calculateAlignedChunkMetaBytesUsed(group);
       try {
-        if (allocatedMemoryBlockForChunkMeta.getMemoryUsageInBytes() < metadataBytes) {
-          allocatedMemoryBlockForChunkMeta.forceResize(metadataBytes);
+        final long requiredMetadataBytes =
+            metadataBaseline + chunkStatsRetainedBytes + metadataBytes;
+        if (allocatedMemoryBlockForChunkMeta.getMemoryUsageInBytes() < requiredMetadataBytes) {
+          allocatedMemoryBlockForChunkMeta.forceResize(requiredMetadataBytes);
         }
       } catch (final PipeRuntimeOutOfMemoryCriticalException | LoadRuntimeOutOfMemoryException e) {
         currentGroupHeaders.clear();
@@ -701,7 +717,7 @@ public class TsFileInsertionEventTableParserTabletIterator
     encodedDeviceTags = null;
     deviceID = null;
     isSameDeviceID = false;
-    shrinkTo(allocatedMemoryBlockForChunkMeta, metadataBaseline);
+    shrinkTo(allocatedMemoryBlockForChunkMeta, metadataBaseline + chunkStatsRetainedBytes);
   }
 
   private void releaseChunkGroup() {
@@ -1256,6 +1272,9 @@ public class TsFileInsertionEventTableParserTabletIterator
         releaseChunkGroup();
       } finally {
         releaseDevice();
+        shrinkTo(allocatedMemoryBlockForChunkMeta, metadataBaseline);
+        chunkStatsRetainedBytes = 0;
+        chunkStats = null;
       }
     }
   }

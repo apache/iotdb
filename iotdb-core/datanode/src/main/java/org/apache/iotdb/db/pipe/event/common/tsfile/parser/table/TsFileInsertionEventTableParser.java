@@ -234,18 +234,34 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                     return false;
                   }
                   try {
-                    if (pendingTablet != null) {
-                      readyEvent = finalizeTablet(pendingTablet);
-                      pendingTablet = null;
+                    while (true) {
+                      if (pendingTablet != null) {
+                        final Tablet tablet = pendingTablet;
+                        pendingTablet = null;
+                        if (PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
+                          recordEmptyTablet();
+                          releaseTabletMemoryBlock();
+                          continue;
+                        }
+                        readyEvent = finalizeTablet(tablet);
+                        return true;
+                      }
+                      ensureTabletIterator();
+                      recordParseStartTime();
+                      if (!tabletIterator.hasNext()) {
+                        closeIteration();
+                        return false;
+                      }
+                      final Tablet tablet = tabletIterator.next();
+                      if (PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
+                        recordEmptyTablet();
+                        releaseTabletMemoryBlock();
+                        continue;
+                      }
+                      recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
+                      readyEvent = finalizeTablet(tablet);
                       return true;
                     }
-                    ensureTabletIterator();
-                    recordParseStartTime();
-                    if (tabletIterator.hasNext()) {
-                      return true;
-                    }
-                    closeIteration();
-                    return false;
                   } catch (final PipeRuntimeOutOfMemoryCriticalException
                       | LoadRuntimeOutOfMemoryException e) {
                     throw e;
@@ -264,39 +280,9 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                   if (!hasNext()) {
                     throw new NoSuchElementException();
                   }
-                  if (readyEvent != null) {
-                    final PipeRawTabletInsertionEvent event = readyEvent;
-                    readyEvent = null;
-                    return event;
-                  }
-                  try {
-                    while (true) {
-                      final Tablet tablet = tabletIterator.next();
-                      if (PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
-                        recordEmptyTablet();
-                        releaseTabletMemoryBlock();
-                        if (!tabletIterator.hasNext()) {
-                          closeIteration();
-                          throw new NoSuchElementException();
-                        }
-                        continue;
-                      }
-                      recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
-                      return finalizeTablet(tablet);
-                    }
-                  } catch (final PipeRuntimeOutOfMemoryCriticalException
-                      | LoadRuntimeOutOfMemoryException e) {
-                    throw e;
-                  } catch (final NoSuchElementException e) {
-                    throw e;
-                  } catch (final Exception e) {
-                    if (!isMemoryPressureException(e)) {
-                      recordParseFailure(e);
-                      closeIterationOnFailure();
-                    }
-                    throw new PipeException(
-                        DataNodePipeMessages.ERROR_WHILE_PARSING_TSFILE_INSERTION_EVENT, e);
-                  }
+                  final PipeRawTabletInsertionEvent event = readyEvent;
+                  readyEvent = null;
+                  return event;
                 }
 
                 private PipeRawTabletInsertionEvent finalizeTablet(final Tablet tablet) {
