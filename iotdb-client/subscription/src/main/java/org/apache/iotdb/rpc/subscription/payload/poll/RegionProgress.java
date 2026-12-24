@@ -31,13 +31,33 @@ import java.util.Objects;
 
 public class RegionProgress {
 
+  public static final long UNKNOWN_SEEK_EPOCH = -1L;
+
   private final Map<WriterId, WriterProgress> writerPositions;
 
+  // Only ACK and poll envelopes carry this metadata. The position itself, including equality
+  // and its nested representation in a user-supplied seek, remains writer-based.
+  private final transient long seekEpoch;
+
   public RegionProgress(final Map<WriterId, WriterProgress> writerPositions) {
+    this.seekEpoch = UNKNOWN_SEEK_EPOCH;
     this.writerPositions =
         writerPositions == null
             ? Collections.emptyMap()
             : Collections.unmodifiableMap(new LinkedHashMap<>(writerPositions));
+  }
+
+  private RegionProgress(final RegionProgress progress, final long seekEpoch) {
+    this.writerPositions = progress.writerPositions;
+    this.seekEpoch = seekEpoch;
+  }
+
+  public RegionProgress withSeekEpoch(final long seekEpoch) {
+    return new RegionProgress(this, seekEpoch);
+  }
+
+  public long getSeekEpoch() {
+    return seekEpoch;
   }
 
   public Map<WriterId, WriterProgress> getWriterPositions() {

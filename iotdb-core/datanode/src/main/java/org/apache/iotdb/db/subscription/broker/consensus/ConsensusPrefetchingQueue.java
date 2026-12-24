@@ -192,6 +192,10 @@ public class ConsensusPrefetchingQueue {
    */
   private final AtomicLong seekGeneration;
 
+  // The queue generation also fences deactivation and runtime refresh. Only user seeks change
+  // the persisted epoch shared with client checkpoints.
+  private volatile long seekEpoch = RegionProgress.UNKNOWN_SEEK_EPOCH;
+
   /** Internal WAL reader cursor used only for local replay positioning and deduplication. */
   private final AtomicLong nextExpectedSearchIndex;
 
@@ -1151,7 +1155,7 @@ public class ConsensusPrefetchingQueue {
       if (Objects.nonNull(walReplayError)) {
         return generateErrorResponse(walReplayError, true);
       }
-      if (!prefetchInitialized && !initPrefetch(regionProgress, clientCommittedRegionProgress)) {
+      if (!prefetchInitialized && !initPrefetch(clientCommittedRegionProgress)) {
         return null;
       }
       if (pendingSeekRequest != null) {
@@ -1189,20 +1193,14 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
-  private boolean initPrefetch(
-      final RegionProgress regionProgress, final RegionProgress clientCommittedRegionProgress) {
+  private boolean initPrefetch(final RegionProgress clientCommittedRegionProgress) {
     synchronized (prefetchInitializationLock) {
-      return initPrefetchUnderInitializationLock(regionProgress, clientCommittedRegionProgress);
+      return initPrefetchUnderInitializationLock(clientCommittedRegionProgress);
     }
   }
 
-  // Kept for reflective callers and subclasses compiled against the original initialization hook.
-  private boolean initPrefetch(final RegionProgress regionProgress) {
-    return initPrefetch(regionProgress, null);
-  }
-
   private boolean initPrefetchUnderInitializationLock(
-      final RegionProgress regionProgress, final RegionProgress clientCommittedRegionProgress) {
+      final RegionProgress clientCommittedRegionProgress) {
     if (prefetchInitialized) {
       return true; // double-check under synchronization
     }
@@ -1238,6 +1236,7 @@ public class ConsensusPrefetchingQueue {
       final RegionProgress committedRegionProgress = snapshot.getRegionProgress();
       final RegionProgress recoveryRegionProgress =
           committedRegionProgress.getWriterPositions().isEmpty()
+                  && !effectiveStartFromBeginningWhenEmpty
                   && snapshot.hasEmptyReplayStartAnchor()
                   && !usePersistedTailSearchIndex
               ? snapshot.getEmptyReplayStartRegionProgress()
@@ -1268,6 +1267,7 @@ public class ConsensusPrefetchingQueue {
               installRecoveryWriterProgress(effectiveRecoveryRegionProgress);
             }
             this.nextExpectedSearchIndex.set(candidateStart.getStartSearchIndex());
+            this.seekEpoch = committedRegionProgress.getSeekEpoch();
             // Use the same factory as cursor resets. The default implementation still returns null
             // for readers without WAL support.
             resetSubscriptionWALPosition(candidateStart.getStartSearchIndex());
@@ -1366,33 +1366,13 @@ public class ConsensusPrefetchingQueue {
 
   private RegionProgress mergeRecoveryRegionProgress(
       final RegionProgress first, final RegionProgress second) {
-    final Map<WriterId, WriterProgress> merged = new LinkedHashMap<>();
-    if (Objects.nonNull(first)) {
-      first
-          .getWriterPositions()
-          .forEach(
-              (writerId, writerProgress) -> {
-                if (Objects.nonNull(writerId) && Objects.nonNull(writerProgress)) {
-                  merged.put(writerId, writerProgress);
-                }
-              });
+    if (Objects.isNull(first)) {
+      return second;
     }
-    if (Objects.nonNull(second)) {
-      second
-          .getWriterPositions()
-          .forEach(
-              (writerId, writerProgress) -> {
-                if (Objects.isNull(writerId) || Objects.isNull(writerProgress)) {
-                  return;
-                }
-                merged.merge(
-                    writerId,
-                    writerProgress,
-                    (current, candidate) ->
-                        compareWriterProgress(candidate, current) > 0 ? candidate : current);
-              });
+    if (Objects.isNull(second)) {
+      return first;
     }
-    return new RegionProgress(merged);
+    return ConsensusSubscriptionCommitManager.mergeRegionProgress(first, second);
   }
 
   private void clearRecoveryWriterProgress() {
@@ -3611,13 +3591,15 @@ public class ConsensusPrefetchingQueue {
 
     final SubscriptionEvent event =
         new SubscriptionEvent(
-            SubscriptionPollResponseType.TABLETS.getType(),
-            payload,
-            commitContext,
-            SubscriptionAgent.broker()
-                .getColumnFilterMatcher(topicName, tableModel)
-                .isTimeSelected(),
-            getTimeSelectedByTable(converter.getDatabaseName(), tablets));
+            new SubscriptionPollResponse(
+                SubscriptionPollResponseType.TABLETS.getType(),
+                payload,
+                commitContext,
+                SubscriptionAgent.broker()
+                    .getColumnFilterMatcher(topicName, tableModel)
+                    .isTimeSelected(),
+                getTimeSelectedByTable(converter.getDatabaseName(), tablets),
+                seekEpoch));
 
     // Install the ownership record before exposing the event to concurrent poll/ack threads.
     retainEventMemory(event, retainedBytes);
@@ -5088,6 +5070,7 @@ public class ConsensusPrefetchingQueue {
             request.committedRegionProgress,
             request.explicitSeek,
             progress -> {
+              seekEpoch = progress.getSeekEpoch();
               if (!progress.getWriterPositions().isEmpty()) {
                 installRecoveryWriterProgress(progress);
               }

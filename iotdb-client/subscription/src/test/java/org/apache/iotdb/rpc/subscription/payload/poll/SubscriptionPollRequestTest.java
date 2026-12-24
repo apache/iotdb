@@ -19,6 +19,9 @@
 
 package org.apache.iotdb.rpc.subscription.payload.poll;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.rpc.subscription.payload.response.PipeSubscribeCommitResp;
+
 import org.junit.Test;
 
 import java.io.IOException;
@@ -48,8 +51,9 @@ public class SubscriptionPollRequestTest {
             Collections.singletonMap(
                 "1_100",
                 new RegionProgress(
-                    Collections.singletonMap(
-                        new WriterId("1_100", 7), new WriterProgress(1000L, 10L))))));
+                        Collections.singletonMap(
+                            new WriterId("1_100", 7), new WriterProgress(1000L, 10L)))
+                    .withSeekEpoch(4L))));
 
     final SubscriptionPollRequest original =
         new SubscriptionPollRequest(
@@ -69,5 +73,43 @@ public class SubscriptionPollRequestTest {
     assertEquals(original.getPayload(), parsed.getPayload());
     assertEquals(progressByTopic, parsed.getProgressByTopic());
     assertEquals(committedProgressByTopic, parsed.getCommittedProgressByTopic());
+    assertEquals(
+        4L,
+        parsed
+            .getCommittedProgressByTopic()
+            .get("topicA")
+            .getRegionProgress()
+            .get("1_100")
+            .getSeekEpoch());
+    final ByteBuffer legacy = SubscriptionPollRequest.serialize(original);
+    legacy.limit(legacy.limit() - Integer.BYTES - Long.BYTES);
+    assertEquals(
+        RegionProgress.UNKNOWN_SEEK_EPOCH,
+        SubscriptionPollRequest.deserialize(legacy)
+            .getCommittedProgressByTopic()
+            .get("topicA")
+            .getRegionProgress()
+            .get("1_100")
+            .getSeekEpoch());
+  }
+
+  @Test
+  public void testAckEpochsRetainRegionAndTopicBoundaries() throws IOException {
+    final RegionProgress empty = new RegionProgress(Collections.emptyMap());
+    final Map<String, RegionProgress> regions = new LinkedHashMap<>();
+    regions.put("r2", empty.withSeekEpoch(2L));
+    regions.put("r1", empty.withSeekEpoch(1L));
+    final Map<String, TopicProgress> checkpoints = new LinkedHashMap<>();
+    checkpoints.put("b", new TopicProgress(regions));
+    checkpoints.put(
+        "a", new TopicProgress(Collections.singletonMap("r1", empty.withSeekEpoch(3L))));
+    final PipeSubscribeCommitResp wire =
+        PipeSubscribeCommitResp.toTPipeSubscribeResp(
+            new TSStatus(200), Collections.emptyList(), checkpoints);
+    final Map<String, TopicProgress> result =
+        PipeSubscribeCommitResp.fromTPipeSubscribeResp(wire).getCommittedProgressByTopic();
+    assertEquals(2L, result.get("b").getRegionProgress().get("r2").getSeekEpoch());
+    assertEquals(1L, result.get("b").getRegionProgress().get("r1").getSeekEpoch());
+    assertEquals(3L, result.get("a").getRegionProgress().get("r1").getSeekEpoch());
   }
 }

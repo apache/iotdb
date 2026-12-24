@@ -135,11 +135,7 @@ public class SubscriptionPollRequest {
       ReadWriteIOUtils.write(entry.getKey(), stream);
       entry.getValue().serialize(stream);
     }
-    ReadWriteIOUtils.write(committedProgressByTopic.size(), stream);
-    for (final Map.Entry<String, TopicProgress> entry : committedProgressByTopic.entrySet()) {
-      ReadWriteIOUtils.write(entry.getKey(), stream);
-      entry.getValue().serialize(stream);
-    }
+    TopicProgress.serializeCheckpoints(committedProgressByTopic, stream);
   }
 
   public static SubscriptionPollRequest deserialize(final ByteBuffer buffer) {
@@ -179,17 +175,10 @@ public class SubscriptionPollRequest {
       }
     }
 
-    Map<String, TopicProgress> committedProgressByTopic = Collections.emptyMap();
-    if (buffer.hasRemaining()) {
-      final int mapSize = ReadWriteIOUtils.readInt(buffer);
-      if (mapSize > 0) {
-        committedProgressByTopic = new HashMap<>(mapSize);
-        for (int i = 0; i < mapSize; i++) {
-          committedProgressByTopic.put(
-              ReadWriteIOUtils.readString(buffer), TopicProgress.deserialize(buffer));
-        }
-      }
-    }
+    final Map<String, TopicProgress> committedProgressByTopic =
+        buffer.hasRemaining()
+            ? TopicProgress.deserializeCheckpoints(buffer)
+            : Collections.emptyMap();
 
     return new SubscriptionPollRequest(
         requestType, payload, timeoutMs, maxBytes, progressByTopic, committedProgressByTopic);

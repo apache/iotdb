@@ -1871,9 +1871,29 @@ public class ConsensusPrefetchingQueueTest {
               (consumerGroupId, topicName, ignored) ->
                   ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
                       new RegionProgress(Collections.emptyMap())));
-      commitManager.getOrCreateState("consumerGroup", "topic", regionId);
+      final RegionProgress tail =
+          new RegionProgress(
+              Collections.singletonMap(
+                  new WriterId(regionId.toString(), 7), new WriterProgress(200L, 2L)));
+      commitManager.initializeStateFromTailProposal("consumerGroup", "topic", regionId, tail, 40L);
       commitManager.resetState(
           "consumerGroup", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      final SubscriptionConsensusProgress afterSeek =
+          commitManager.getOrCreateState("consumerGroup", "topic", regionId).getProgress();
+      assertFalse(afterSeek.hasEmptyReplayStartAnchor());
+      assertTrue(afterSeek.getEmptyReplayStartRegionProgress().getWriterPositions().isEmpty());
+      assertEquals(-1L, afterSeek.getEmptyReplayStartSearchIndex());
+
+      // Simulate a file written before beginning seeks cleared the old bind-time tail.
+      afterSeek.setEmptyReplayStartAnchor(tail, 40L);
+      commitManager.persistAll();
+      final ConsensusSubscriptionCommitManager recovered =
+          newCommitManager(
+              systemDir,
+              (group, topic, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      new RegionProgress(Collections.emptyMap())));
+      recovered.initializeStateFromTailProposal("consumerGroup", "topic", regionId, tail, 50L);
 
       queue =
           new ConsensusPrefetchingQueue(
@@ -1887,7 +1907,7 @@ public class ConsensusPrefetchingQueueTest {
                   SubscriptionWalRetentionPolicy.UNBOUNDED,
                   SubscriptionWalRetentionPolicy.UNBOUNDED),
               mock(ConsensusLogToTabletConverter.class),
-              commitManager,
+              recovered,
               new RegionProgress(Collections.emptyMap()),
               50L,
               1L,

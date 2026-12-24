@@ -32,6 +32,8 @@ import java.util.Objects;
 
 public class TopicProgress {
 
+  private static final int CHECKPOINT_EPOCH_EXTENSION_MAGIC = 0x43485054;
+
   private final Map<String, RegionProgress> regionProgress;
 
   public TopicProgress(final Map<String, RegionProgress> regionProgress) {
@@ -68,6 +70,47 @@ public class TopicProgress {
       regionProgress.put(ReadWriteIOUtils.readString(buffer), RegionProgress.deserialize(buffer));
     }
     return new TopicProgress(regionProgress);
+  }
+
+  public static void serializeCheckpoints(
+      final Map<String, TopicProgress> checkpoints, final DataOutputStream stream)
+      throws IOException {
+    ReadWriteIOUtils.write(checkpoints.size(), stream);
+    for (final Map.Entry<String, TopicProgress> entry : checkpoints.entrySet()) {
+      ReadWriteIOUtils.write(entry.getKey(), stream);
+      entry.getValue().serialize(stream);
+    }
+    ReadWriteIOUtils.write(CHECKPOINT_EPOCH_EXTENSION_MAGIC, stream);
+    for (final TopicProgress topic : checkpoints.values()) {
+      for (final RegionProgress region : topic.regionProgress.values()) {
+        ReadWriteIOUtils.write(region.getSeekEpoch(), stream);
+      }
+    }
+  }
+
+  public static Map<String, TopicProgress> deserializeCheckpoints(final ByteBuffer buffer) {
+    final int size = ReadWriteIOUtils.readInt(buffer);
+    final Map<String, TopicProgress> checkpoints = new LinkedHashMap<>();
+    for (int i = 0; i < size; i++) {
+      checkpoints.put(ReadWriteIOUtils.readString(buffer), deserialize(buffer));
+    }
+    final int regionCount =
+        checkpoints.values().stream().mapToInt(topic -> topic.regionProgress.size()).sum();
+    if (buffer.remaining() != Integer.BYTES + (long) regionCount * Long.BYTES
+        || buffer.getInt(buffer.position()) != CHECKPOINT_EPOCH_EXTENSION_MAGIC) {
+      return checkpoints;
+    }
+    ReadWriteIOUtils.readInt(buffer);
+    checkpoints.replaceAll(
+        (topicName, topic) -> {
+          final Map<String, RegionProgress> regionProgress = new LinkedHashMap<>();
+          topic.regionProgress.forEach(
+              (regionId, region) ->
+                  regionProgress.put(
+                      regionId, region.withSeekEpoch(ReadWriteIOUtils.readLong(buffer))));
+          return new TopicProgress(regionProgress);
+        });
+    return checkpoints;
   }
 
   @Override

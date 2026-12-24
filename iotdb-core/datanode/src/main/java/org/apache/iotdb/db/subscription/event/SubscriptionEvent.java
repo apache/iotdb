@@ -20,7 +20,6 @@
 package org.apache.iotdb.db.subscription.event;
 
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
-import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.subscription.broker.SubscriptionPrefetchingQueue;
 import org.apache.iotdb.db.subscription.event.batch.SubscriptionPipeTabletEventBatch;
@@ -115,14 +114,10 @@ public class SubscriptionEvent implements Comparable<SubscriptionEvent> {
     this.commitContext = commitContext;
   }
 
-  @TestOnly
   public SubscriptionEvent(final SubscriptionPollResponse response) {
-    this(
-        response.getResponseType(),
-        response.getPayload(),
-        response.getCommitContext(),
-        response.isTimeSelected(),
-        response.getTimeSelectedByTable());
+    this.pipeEvents = new SubscriptionPipeEmptyEvent();
+    this.response = new SubscriptionEventSingleResponse(response);
+    this.commitContext = response.getCommitContext();
   }
 
   /**

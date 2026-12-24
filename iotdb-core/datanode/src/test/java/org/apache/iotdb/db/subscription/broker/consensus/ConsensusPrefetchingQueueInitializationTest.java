@@ -53,6 +53,7 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
@@ -142,11 +143,14 @@ public class ConsensusPrefetchingQueueInitializationTest {
     }
     final File hiddenWal = new File(temporaryFolder.getRoot(), "hidden.wal");
     final AtomicBoolean hideFile = new AtomicBoolean(true);
+    final AtomicInteger currentWalVersionLookups = new AtomicInteger();
     when(walNode.getCurrentWALFileVersion())
         .thenAnswer(
             invocation -> {
-              // The iterator has listed the old filename but has not opened it yet.
-              if (hideFile.compareAndSet(true, false)) {
+              // The first lookup happens before listing. Hide the file during reader open, after
+              // the iterator has cached the old filename.
+              if (currentWalVersionLookups.incrementAndGet() == 2
+                  && hideFile.compareAndSet(true, false)) {
                 Files.move(dataWal.toPath(), hiddenWal.toPath());
               }
               return 3L;

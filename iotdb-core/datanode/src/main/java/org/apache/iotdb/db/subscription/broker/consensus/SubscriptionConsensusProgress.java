@@ -48,6 +48,9 @@ public class SubscriptionConsensusProgress {
 
   private volatile boolean explicitSeekReset;
 
+  // Unlike the temporary ConfigNode catch-up marker, this survives every explicit seek.
+  private volatile long seekEpoch;
+
   /** Whether the empty-frontier replay policy has been explicitly persisted. */
   private volatile boolean emptyReplayStartModeSet;
 
@@ -117,6 +120,29 @@ public class SubscriptionConsensusProgress {
     return committedRegionProgress;
   }
 
+  SubscriptionConsensusProgress copy() {
+    final SubscriptionConsensusProgress copy =
+        new SubscriptionConsensusProgress(
+            committedRegionProgress,
+            persistenceThrottleCounter.get(),
+            explicitSeekReset,
+            emptyReplayStartModeSet,
+            emptyReplayStartsFromBeginning,
+            emptyReplayStartAnchorSet,
+            emptyReplayStartRegionProgress,
+            emptyReplayStartSearchIndex);
+    copy.seekEpoch = seekEpoch;
+    return copy;
+  }
+
+  long getSeekEpoch() {
+    return seekEpoch;
+  }
+
+  void advanceSeekEpoch() {
+    seekEpoch++;
+  }
+
   public void setCommittedRegionProgress(final RegionProgress committedRegionProgress) {
     this.committedRegionProgress = normalize(committedRegionProgress);
   }
@@ -140,6 +166,11 @@ public class SubscriptionConsensusProgress {
   public void setEmptyReplayStartMode(final boolean startsFromBeginning) {
     this.emptyReplayStartModeSet = true;
     this.emptyReplayStartsFromBeginning = startsFromBeginning;
+    if (startsFromBeginning) {
+      emptyReplayStartAnchorSet = false;
+      emptyReplayStartRegionProgress = new RegionProgress(Collections.emptyMap());
+      emptyReplayStartSearchIndex = -1L;
+    }
   }
 
   public boolean hasEmptyReplayStartAnchor() {
@@ -190,8 +221,10 @@ public class SubscriptionConsensusProgress {
       emptyReplayStartRegionProgress.serialize(stream);
       ReadWriteIOUtils.write(emptyReplayStartSearchIndex, stream);
     }
+    ReadWriteIOUtils.write(seekEpoch, stream);
   }
 
+  /** The topic file length-prefixes each region. Only this region's bytes may be in the buffer. */
   public static SubscriptionConsensusProgress deserialize(final ByteBuffer buffer) {
     final RegionProgress committedRegionProgress = RegionProgress.deserialize(buffer);
     final long persistenceThrottleCounter = ReadWriteIOUtils.readLong(buffer);
@@ -226,15 +259,22 @@ public class SubscriptionConsensusProgress {
         }
       }
     }
-    return new SubscriptionConsensusProgress(
-        committedRegionProgress,
-        persistenceThrottleCounter,
-        explicitSeekReset,
-        emptyReplayStartModeSet,
-        emptyReplayStartsFromBeginning,
-        emptyReplayStartAnchorSet,
-        emptyReplayStartRegionProgress,
-        emptyReplayStartSearchIndex);
+    final SubscriptionConsensusProgress result =
+        new SubscriptionConsensusProgress(
+            committedRegionProgress,
+            persistenceThrottleCounter,
+            explicitSeekReset,
+            emptyReplayStartModeSet,
+            emptyReplayStartsFromBeginning,
+            emptyReplayStartAnchorSet,
+            emptyReplayStartRegionProgress,
+            emptyReplayStartSearchIndex);
+    // A legacy pending seek must still fence unversioned checkpoints after the marker clears.
+    result.seekEpoch =
+        buffer.remaining() >= Long.BYTES
+            ? ReadWriteIOUtils.readLong(buffer)
+            : (explicitSeekReset ? 1L : 0L);
+    return result;
   }
 
   @Override
@@ -248,6 +288,7 @@ public class SubscriptionConsensusProgress {
     final SubscriptionConsensusProgress that = (SubscriptionConsensusProgress) o;
     return persistenceThrottleCounter.get() == that.persistenceThrottleCounter.get()
         && explicitSeekReset == that.explicitSeekReset
+        && seekEpoch == that.seekEpoch
         && emptyReplayStartModeSet == that.emptyReplayStartModeSet
         && emptyReplayStartsFromBeginning == that.emptyReplayStartsFromBeginning
         && emptyReplayStartAnchorSet == that.emptyReplayStartAnchorSet
@@ -262,6 +303,7 @@ public class SubscriptionConsensusProgress {
         committedRegionProgress,
         persistenceThrottleCounter.get(),
         explicitSeekReset,
+        seekEpoch,
         emptyReplayStartModeSet,
         emptyReplayStartsFromBeginning,
         emptyReplayStartAnchorSet,
@@ -278,6 +320,8 @@ public class SubscriptionConsensusProgress {
         + persistenceThrottleCounter.get()
         + ", explicitSeekReset="
         + explicitSeekReset
+        + ", seekEpoch="
+        + seekEpoch
         + ", emptyReplayStartModeSet="
         + emptyReplayStartModeSet
         + ", emptyReplayStartsFromBeginning="

@@ -22,6 +22,7 @@ package org.apache.iotdb.session.subscription.payload;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionIncompatibleHandlerException;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionRuntimeException;
 import org.apache.iotdb.rpc.subscription.i18n.SubscriptionMessages;
+import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionCommitContext;
 
 import org.apache.thrift.annotation.Nullable;
@@ -46,6 +47,8 @@ public class SubscriptionMessage implements Comparable<SubscriptionMessage> {
   /** Watermark timestamp, valid only when messageType == WATERMARK. */
   private final long watermarkTimestamp;
 
+  private final long seekEpoch;
+
   private volatile boolean userDataRemoved = false;
 
   public SubscriptionMessage(
@@ -65,11 +68,26 @@ public class SubscriptionMessage implements Comparable<SubscriptionMessage> {
       final Map<String, List<Tablet>> tablets,
       final boolean timeSelected,
       final Map<String, Map<String, Boolean>> timeSelectedByTable) {
+    this(
+        commitContext,
+        tablets,
+        timeSelected,
+        timeSelectedByTable,
+        RegionProgress.UNKNOWN_SEEK_EPOCH);
+  }
+
+  public SubscriptionMessage(
+      final SubscriptionCommitContext commitContext,
+      final Map<String, List<Tablet>> tablets,
+      final boolean timeSelected,
+      final Map<String, Map<String, Boolean>> timeSelectedByTable,
+      final long seekEpoch) {
     this.commitContext = commitContext;
     this.messageType = SubscriptionMessageType.RECORD_HANDLER.getType();
     this.handler = new SubscriptionRecordHandler(tablets, timeSelected, timeSelectedByTable);
     this.timeSelected = timeSelected;
     this.watermarkTimestamp = Long.MIN_VALUE;
+    this.seekEpoch = seekEpoch;
   }
 
   public SubscriptionMessage(
@@ -89,6 +107,7 @@ public class SubscriptionMessage implements Comparable<SubscriptionMessage> {
     this.handler = new SubscriptionTsFileHandler(absolutePath, databaseName);
     this.timeSelected = timeSelected;
     this.watermarkTimestamp = Long.MIN_VALUE;
+    this.seekEpoch = RegionProgress.UNKNOWN_SEEK_EPOCH;
   }
 
   /** Watermark message carrying server-side timestamp progress for a region. */
@@ -99,10 +118,15 @@ public class SubscriptionMessage implements Comparable<SubscriptionMessage> {
     this.handler = null;
     this.timeSelected = true;
     this.watermarkTimestamp = watermarkTimestamp;
+    this.seekEpoch = RegionProgress.UNKNOWN_SEEK_EPOCH;
   }
 
   public SubscriptionCommitContext getCommitContext() {
     return commitContext;
+  }
+
+  public long getSeekEpoch() {
+    return seekEpoch;
   }
 
   public short getMessageType() {

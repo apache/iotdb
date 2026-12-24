@@ -283,15 +283,7 @@ public class ConsensusSubscriptionCommitManager {
           stateSnapshots.put(
               stateKey.regionIdStr,
               new StateSetupSnapshot(
-                  new SubscriptionConsensusProgress(
-                      copyRegionProgress(state.getCommittedRegionProgress()),
-                      state.getProgress().getPersistenceThrottleCounter(),
-                      state.getProgress().isExplicitSeekReset(),
-                      state.getProgress().hasEmptyReplayStartMode(),
-                      state.getProgress().isEmptyReplayStartsFromBeginning(),
-                      state.getProgress().hasEmptyReplayStartAnchor(),
-                      copyRegionProgress(state.getProgress().getEmptyReplayStartRegionProgress()),
-                      state.getProgress().getEmptyReplayStartSearchIndex()),
+                  state.copyProgress(),
                   pendingInitialProgressKeys.contains(entry.getKey()),
                   pendingNewRegionProgressKeys.contains(entry.getKey()),
                   configNodeProgressAvailableKeys.contains(entry.getKey()),
@@ -344,17 +336,7 @@ public class ConsensusSubscriptionCommitManager {
           replaceCommitState(
               stateKey.encodedStateKey,
               new ConsensusSubscriptionCommitState(
-                  stateKey.regionIdStr,
-                  new SubscriptionConsensusProgress(
-                      copyRegionProgress(stateSnapshot.progress.getCommittedRegionProgress()),
-                      stateSnapshot.progress.getPersistenceThrottleCounter(),
-                      stateSnapshot.explicitSeekReset,
-                      stateSnapshot.progress.hasEmptyReplayStartMode(),
-                      stateSnapshot.progress.isEmptyReplayStartsFromBeginning(),
-                      stateSnapshot.progress.hasEmptyReplayStartAnchor(),
-                      copyRegionProgress(
-                          stateSnapshot.progress.getEmptyReplayStartRegionProgress()),
-                      stateSnapshot.progress.getEmptyReplayStartSearchIndex())));
+                  stateKey.regionIdStr, stateSnapshot.progress.copy()));
           restoreSetupMarker(
               pendingInitialProgressKeys,
               stateKey.encodedStateKey,
@@ -1081,33 +1063,47 @@ public class ConsensusSubscriptionCommitManager {
       final String topicName,
       final ConsensusGroupId regionId,
       final RegionProgress confirmedProgress) {
-    if (Objects.isNull(confirmedProgress)) {
+    if (Objects.isNull(confirmedProgress) || confirmedProgress.getWriterPositions().isEmpty()) {
       return;
     }
     final CommitStateKey stateKey =
         getCommitStateKey(consumerGroupId, topicName, regionId.toString());
     recoverTopicStatesIfNeeded(stateKey);
     synchronized (getTopicPersistLock(stateKey.topicFileKey)) {
-      // Confirmed snapshots have no seek generation. While an explicit seek reset is pending, a
-      // snapshot may still describe the pre-seek frontier and must not restore that checkpoint.
-      if (explicitSeekResetKeys.contains(stateKey.encodedStateKey)) {
-        return;
-      }
-      for (final Map.Entry<WriterId, WriterProgress> entry :
-          confirmedProgress.getWriterPositions().entrySet()) {
-        if (Objects.isNull(entry.getKey()) || Objects.isNull(entry.getValue())) {
-          continue;
+      final ConsensusSubscriptionCommitState state =
+          commitStates.computeIfAbsent(
+              stateKey.encodedStateKey,
+              ignored ->
+                  new ConsensusSubscriptionCommitState(
+                      stateKey.regionIdStr, new SubscriptionConsensusProgress()));
+      synchronized (state) {
+        // A pre-seek checkpoint can arrive long after ConfigNode has caught up and the temporary
+        // reset marker has cleared. Only the initial epoch can accept legacy, untagged progress.
+        final long epoch = state.getProgress().getSeekEpoch();
+        if (confirmedProgress.getSeekEpoch() != epoch
+            && !(confirmedProgress.getSeekEpoch() == RegionProgress.UNKNOWN_SEEK_EPOCH
+                && epoch == 0L
+                && !state.getProgress().isExplicitSeekReset())) {
+          return;
         }
-        final RegionProgress before =
-            getCommittedRegionProgress(consumerGroupId, topicName, regionId);
-        receiveProgressBroadcast(
-            consumerGroupId, topicName, regionId.toString(), entry.getKey(), entry.getValue());
-        final RegionProgress after =
-            getCommittedRegionProgress(consumerGroupId, topicName, regionId);
-        if (!Objects.equals(before, after)) {
-          persistRegionProgress(stateKey, commitStates.get(stateKey.encodedStateKey));
+        if (!state.mergeConfirmedProgress(confirmedProgress)) {
+          return;
+        }
+        if (pendingInitialProgressKeys.contains(stateKey.encodedStateKey)) {
+          confirmedProgress
+              .getWriterPositions()
+              .forEach(
+                  (writerId, position) -> {
+                    if (Objects.nonNull(writerId)
+                        && Objects.nonNull(position)
+                        && stateKey.regionIdStr.equals(writerId.getRegionId())) {
+                      recordPendingInitialBroadcastProgress(
+                          stateKey.encodedStateKey, writerId, position);
+                    }
+                  });
         }
       }
+      persistRegionProgress(stateKey, state);
     }
   }
 
@@ -1273,10 +1269,12 @@ public class ConsensusSubscriptionCommitManager {
                 : mergeRegionProgress(state.getCommittedRegionProgress(), regionProgress);
         state.resetForSeek(resetProgress);
         if (explicitSeek) {
+          state.getProgress().advanceSeekEpoch();
+          pendingInitialBroadcastProgress.remove(stateKey.encodedStateKey);
           setExplicitSeekReset(stateKey.encodedStateKey, state, true);
           state.setEmptyReplayStartMode(true);
         }
-        afterReset.accept(resetProgress);
+        afterReset.accept(resetProgress.withSeekEpoch(state.getProgress().getSeekEpoch()));
       }
       persistRegionProgress(stateKey, state);
       return resetProgress;
@@ -2046,7 +2044,7 @@ public class ConsensusSubscriptionCommitManager {
             : Collections.emptyMap());
   }
 
-  private static RegionProgress mergeRegionProgress(
+  static RegionProgress mergeRegionProgress(
       final RegionProgress currentProgress, final RegionProgress refreshedProgress) {
     final Map<WriterId, WriterProgress> mergedWriterPositions = new LinkedHashMap<>();
     mergeWriterPositions(mergedWriterPositions, currentProgress);
@@ -2187,7 +2185,7 @@ public class ConsensusSubscriptionCommitManager {
         final boolean emptyReplayStartAnchorSet,
         final RegionProgress emptyReplayStartRegionProgress,
         final long emptyReplayStartSearchIndex) {
-      this.regionProgress = copyRegionProgress(regionProgress);
+      this.regionProgress = regionProgress;
       this.revision = revision;
       this.emptyReplayStartModeSet = emptyReplayStartModeSet;
       this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
@@ -2197,7 +2195,7 @@ public class ConsensusSubscriptionCommitManager {
     }
 
     RegionProgress getRegionProgress() {
-      return copyRegionProgress(regionProgress);
+      return regionProgress;
     }
 
     long getRevision() {
@@ -2497,6 +2495,10 @@ public class ConsensusSubscriptionCommitManager {
       return progress;
     }
 
+    private synchronized SubscriptionConsensusProgress copyProgress() {
+      return progress.copy();
+    }
+
     boolean setEmptyReplayStartModeIfUnset(final boolean startsFromBeginning) {
       synchronized (this) {
         if (progress.hasEmptyReplayStartMode()) {
@@ -2512,7 +2514,8 @@ public class ConsensusSubscriptionCommitManager {
     void setEmptyReplayStartMode(final boolean startsFromBeginning) {
       synchronized (this) {
         if (progress.hasEmptyReplayStartMode()
-            && progress.isEmptyReplayStartsFromBeginning() == startsFromBeginning) {
+            && progress.isEmptyReplayStartsFromBeginning() == startsFromBeginning
+            && !(startsFromBeginning && progress.hasEmptyReplayStartAnchor())) {
           return;
         }
         progress.setEmptyReplayStartMode(startsFromBeginning);
@@ -2573,7 +2576,7 @@ public class ConsensusSubscriptionCommitManager {
 
     public RegionProgress getCommittedRegionProgress() {
       synchronized (this) {
-        return new RegionProgress(new LinkedHashMap<>(committedWriterPositions));
+        return new RegionProgress(committedWriterPositions).withSeekEpoch(progress.getSeekEpoch());
       }
     }
 
@@ -2792,18 +2795,43 @@ public class ConsensusSubscriptionCommitManager {
         return;
       }
       synchronized (this) {
-        final ProgressKey broadcastKey = new ProgressKey(writerId, writerProgress);
-        final WriterId broadcastWriterId = broadcastKey.toWriterId(regionId);
-        final WriterProgress currentWriterProgress =
-            getCommittedWriterProgressForWriter(broadcastWriterId);
-        final ProgressKey current = new ProgressKey(broadcastWriterId, currentWriterProgress);
-        if (broadcastKey.compareTo(current) > 0) {
-          committedWriterPositions.put(broadcastWriterId, broadcastKey.toWriterProgress());
-          progress.incrementPersistenceThrottleCounter();
+        if (mergeWriterProgress(writerId, writerProgress)) {
           committedProgressRevision.incrementAndGet();
           syncPersistedProgress();
         }
       }
+    }
+
+    private synchronized boolean mergeConfirmedProgress(final RegionProgress confirmedProgress) {
+      boolean changed = false;
+      for (final Map.Entry<WriterId, WriterProgress> entry :
+          confirmedProgress.getWriterPositions().entrySet()) {
+        if (Objects.nonNull(entry.getKey())
+            && Objects.nonNull(entry.getValue())
+            && regionId.equals(entry.getKey().getRegionId())) {
+          changed |= mergeWriterProgress(entry.getKey(), entry.getValue());
+        }
+      }
+      if (changed) {
+        committedProgressRevision.incrementAndGet();
+        syncPersistedProgress();
+      }
+      return changed;
+    }
+
+    private boolean mergeWriterProgress(
+        final WriterId writerId, final WriterProgress writerProgress) {
+      final ProgressKey candidate = new ProgressKey(writerId, writerProgress);
+      final WriterId writer = candidate.toWriterId(regionId);
+      if (Objects.isNull(writer)
+          || candidate.compareTo(
+                  new ProgressKey(writer, getCommittedWriterProgressForWriter(writer)))
+              <= 0) {
+        return false;
+      }
+      committedWriterPositions.put(writer, writerProgress);
+      progress.incrementPersistenceThrottleCounter();
+      return true;
     }
 
     private void advanceCommitted(final ProgressKey key) {

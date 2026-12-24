@@ -156,6 +156,63 @@ public class ConsensusSubscriptionCommitStateTest {
     assertFalse(restored.hasEmptyReplayStartMode());
     assertFalse(restored.isEmptyReplayStartsFromBeginning());
     assertEquals(3L, restored.getPersistenceThrottleCounter());
+    assertEquals(0L, restored.getSeekEpoch());
+  }
+
+  @Test
+  public void testMixedRegionPayloadVersionsStayWithinTheirLengthPrefixes() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("mixedRegionVersions");
+    try {
+      final DataRegionId first = new DataRegionId(51);
+      final DataRegionId second = new DataRegionId(52);
+      final ConsensusSubscriptionCommitManager manager = newCommitManager(systemDir);
+      manager.receiveProgressBroadcast(
+          "cg",
+          "topic",
+          first.toString(),
+          new WriterId(first.toString(), 1),
+          new WriterProgress(10L, 1L));
+      final File[] files =
+          new File(systemDir, "subscription/consensus_progress")
+              .listFiles((dir, name) -> name.endsWith(".meta"));
+      assertNotNull(files);
+      assertEquals(1, files.length);
+      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      try (DataOutputStream meta = new DataOutputStream(new FileOutputStream(files[0]));
+          DataOutputStream payload = new DataOutputStream(bytes)) {
+        meta.writeInt(1);
+        meta.writeInt(2);
+        ReadWriteIOUtils.write(first.toString(), meta);
+        new RegionProgress(Collections.emptyMap()).serialize(payload);
+        payload.writeLong(17L);
+        payload.writeBoolean(true);
+        meta.writeInt(bytes.size());
+        bytes.writeTo(meta);
+        bytes.reset();
+        ReadWriteIOUtils.write(second.toString(), meta);
+        final SubscriptionConsensusProgress current = new SubscriptionConsensusProgress();
+        current.setEmptyReplayStartMode(false);
+        current.setEmptyReplayStartAnchor(new RegionProgress(Collections.emptyMap()), 55L);
+        current.serialize(payload);
+        meta.writeInt(bytes.size());
+        bytes.writeTo(meta);
+      }
+      final ConsensusSubscriptionCommitManager recovered = newCommitManager(systemDir);
+      final SubscriptionConsensusProgress legacy =
+          recovered.getOrCreateState("cg", "topic", first).getProgress();
+      assertEquals(17L, legacy.getPersistenceThrottleCounter());
+      assertTrue(legacy.isExplicitSeekReset());
+      assertFalse(legacy.hasEmptyReplayStartMode());
+      assertEquals(1L, legacy.getSeekEpoch());
+      final SubscriptionConsensusProgress current =
+          recovered.getOrCreateState("cg", "topic", second).getProgress();
+      assertTrue(current.hasEmptyReplayStartAnchor());
+      assertEquals(55L, current.getEmptyReplayStartSearchIndex());
+      assertEquals(0L, current.getSeekEpoch());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
   }
 
   @Test
@@ -856,8 +913,24 @@ public class ConsensusSubscriptionCommitStateTest {
       final Map<WriterId, WriterProgress> clientPositions = new LinkedHashMap<>();
       clientPositions.put(writerA, new WriterProgress(200L, 2L));
       clientPositions.put(writerB, new WriterProgress(300L, 3L));
+      clientPositions.put(new WriterId(regionId.toString(), 9), new WriterProgress(350L, 4L));
+      final ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState state =
+          manager.getOrCreateState("cg", "topic", regionId);
+      final long revision = state.getCommittedProgressRevision();
+      final long throttle = state.getProgress().getPersistenceThrottleCounter();
       manager.mergeClientCommittedProgress(
           "cg", "topic", regionId, new RegionProgress(clientPositions));
+      assertEquals(revision + 1, state.getCommittedProgressRevision());
+      assertEquals(throttle + 2, state.getProgress().getPersistenceThrottleCounter());
+      manager.mergeClientCommittedProgress(
+          "cg", "topic", regionId, new RegionProgress(clientPositions));
+      assertEquals(revision + 1, state.getCommittedProgressRevision());
+      assertEquals(throttle + 2, state.getProgress().getPersistenceThrottleCounter());
+      assertEquals(
+          state.getCommittedRegionProgress(),
+          newCommitManager(systemDir)
+              .getOrCreateState("cg", "topic", regionId)
+              .getCommittedRegionProgress());
 
       assertEquals(
           new WriterProgress(250L, 5L),
@@ -909,6 +982,55 @@ public class ConsensusSubscriptionCommitStateTest {
       assertEquals(
           new RegionProgress(Collections.emptyMap()),
           recoveredManager.getCommittedRegionProgress("cg", "topic", regionId));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testOldCheckpointRejectedAfterSeekMarkerClearsAndRestart() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("checkpointEpoch");
+    try {
+      final DataRegionId regionId = new DataRegionId(53);
+      final WriterId writer = new WriterId(regionId.toString(), 7);
+      final RegionProgress configNode =
+          new RegionProgress(Collections.singletonMap(writer, new WriterProgress(100L, 8L)));
+      final RegionProgress old =
+          new RegionProgress(Collections.singletonMap(writer, new WriterProgress(100L, 12L)));
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              systemDir,
+              (group, topic, region) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      configNode));
+      manager.getOrCreateState("cg", "topic", regionId);
+      manager.mergeClientCommittedProgress("cg", "topic", regionId, old.withSeekEpoch(0L));
+      final RegionProgress preSeek = manager.getCommittedRegionProgress("cg", "topic", regionId);
+      assertEquals(old, preSeek);
+      assertEquals(0L, preSeek.getSeekEpoch());
+      manager.resetState("cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      manager.receiveProgressBroadcast(
+          "cg", "topic", regionId.toString(), writer, new WriterProgress(100L, 8L));
+      manager.refreshAuthoritativeProgress("cg", "topic", regionId);
+      assertFalse(manager.isExplicitSeekReset("cg", "topic", regionId));
+
+      final ConsensusSubscriptionCommitManager recovered = newCommitManager(systemDir);
+      recovered.mergeClientCommittedProgress("cg", "topic", regionId, preSeek);
+      recovered.mergeClientCommittedProgress("cg", "topic", regionId, old);
+      recovered.mergeConfirmedProgress("cg", "topic", regionId, preSeek);
+      final RegionProgress current = recovered.getCommittedRegionProgress("cg", "topic", regionId);
+      assertEquals(configNode, current);
+      assertEquals(1L, current.getSeekEpoch());
+      assertFalse(recovered.isExplicitSeekReset("cg", "topic", regionId));
+
+      final ConsensusSubscriptionCommitManager.SetupSnapshot snapshot =
+          recovered.captureSetupSnapshot("cg", Collections.singleton("topic"));
+      recovered.resetState("cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      recovered.restoreSetupSnapshot(snapshot, Collections.singleton("topic"));
+      recovered.mergeClientCommittedProgress(
+          "cg", "topic", regionId, old.withSeekEpoch(current.getSeekEpoch()));
+      assertEquals(old, recovered.getCommittedRegionProgress("cg", "topic", regionId));
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
@@ -1055,7 +1177,11 @@ public class ConsensusSubscriptionCommitStateTest {
                   ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
                       authoritativeProgress));
 
-      manager.getOrCreateState("cg", "topic", regionId);
+      manager.initializeStateFromTailProposal("cg", "topic", regionId, authoritativeProgress, 55L);
+      assertTrue(
+          manager
+              .getCommittedProgressSnapshot("cg", "topic", regionId)
+              .hasEmptyReplayStartAnchor());
       manager.resetState("cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
       manager.persistAll();
       assertTrue(manager.isExplicitSeekReset("cg", "topic", regionId));
@@ -1069,6 +1195,7 @@ public class ConsensusSubscriptionCommitStateTest {
       assertFalse(manager.isExplicitSeekReset("cg", "topic", regionId));
       assertTrue(snapshot.hasEmptyReplayStartMode());
       assertTrue(snapshot.isEmptyReplayStartsFromBeginning());
+      assertFalse(snapshot.hasEmptyReplayStartAnchor());
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
