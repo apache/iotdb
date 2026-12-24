@@ -82,7 +82,7 @@ public class PipeParametersTest {
         new PipeParameters(new HashMap<>(Map.of(" EXTRACTOR.USER-ID ", "old")))
             .addOrReplaceEquivalentAttributesWithClone(
                 new PipeParameters(Map.of("source.user-id", "new")));
-    Assert.assertEquals(Map.of("user-id", "new"), cloned.getAttribute());
+    Assert.assertEquals(Map.of("source.user-id", "new"), cloned.getAttribute());
   }
 
   @Test
@@ -96,6 +96,6 @@ public class PipeParametersTest {
         new PipeParameters(new HashMap<>(Map.of(" SINK.USER-ID ", "old")))
             .addOrReplaceEquivalentAttributesWithClone(
                 new PipeParameters(Map.of("sink.user-id", "new")));
-    Assert.assertEquals(Map.of("user-id", "new"), cloned.getAttribute());
+    Assert.assertEquals(Map.of("sink.user-id", "new"), cloned.getAttribute());
   }
 }

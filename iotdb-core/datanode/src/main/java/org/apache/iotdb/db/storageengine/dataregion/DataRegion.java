@@ -518,6 +518,8 @@ public class DataRegion implements IDataRegionForQuery {
       } catch (DataRegionException | RuntimeException | Error e) {
         removeFileTimeIndexCacheOnFailure(e);
         removeFileMetricsOnFailure(e);
+        releaseDirectBufferMemoryOnFailure(e);
+        removeTableDiskUsageIndexOnFailure(e);
         throw e;
       }
     }
@@ -530,7 +532,32 @@ public class DataRegion implements IDataRegionForQuery {
     } catch (RuntimeException | Error e) {
       removeFileTimeIndexCacheOnFailure(e);
       removeFileMetricsOnFailure(e);
+      releaseDirectBufferMemoryOnFailure(e);
+      removeTableDiskUsageIndexOnFailure(e);
       throw e;
+    }
+  }
+
+  private void releaseDirectBufferMemoryOnFailure(final Throwable failure) {
+    try {
+      releaseDirectBufferMemory();
+    } catch (RuntimeException | Error cleanupException) {
+      if (cleanupException != failure) {
+        failure.addSuppressed(cleanupException);
+      }
+    }
+  }
+
+  private void removeTableDiskUsageIndexOnFailure(final Throwable failure) {
+    if (!isTableModel) {
+      return;
+    }
+    try {
+      TableDiskUsageIndex.getInstance().remove(databaseName, dataRegionId.getId());
+    } catch (RuntimeException | Error cleanupException) {
+      if (cleanupException != failure) {
+        failure.addSuppressed(cleanupException);
+      }
     }
   }
 

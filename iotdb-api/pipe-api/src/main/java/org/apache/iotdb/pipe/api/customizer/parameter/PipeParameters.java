@@ -366,13 +366,6 @@ public class PipeParameters {
    * @return this {@link PipeParameters}
    */
   public PipeParameters addOrReplaceEquivalentAttributesWithClone(final PipeParameters that) {
-    final Map<String, Entry<String, String>> thisMap =
-        this.attributes.entrySet().stream()
-            .collect(
-                Collectors.toMap(
-                    entry -> reduceEquivalentAttributeKey(entry.getKey()),
-                    entry -> entry,
-                    PipeParameters::preferCanonicalEntry));
     final Map<String, Entry<String, String>> thatMap =
         that.attributes.entrySet().stream()
             .collect(
@@ -380,9 +373,15 @@ public class PipeParameters {
                     entry -> reduceEquivalentAttributeKey(entry.getKey()),
                     entry -> entry,
                     PipeParameters::preferCanonicalEntry));
-    final Map<String, String> mergedAttributes = new HashMap<>();
-    thisMap.forEach((key, entry) -> mergedAttributes.put(key, entry.getValue()));
-    thatMap.forEach((key, entry) -> mergedAttributes.put(key, entry.getValue()));
+    final Map<String, String> mergedAttributes = new HashMap<>(this.attributes);
+    thatMap.forEach(
+        (key, entry) -> {
+          mergedAttributes
+              .keySet()
+              .removeIf(
+                  attributeKey -> Objects.equals(key, reduceEquivalentAttributeKey(attributeKey)));
+          mergedAttributes.put(entry.getKey(), entry.getValue());
+        });
     return new PipeParameters(mergedAttributes);
   }
 

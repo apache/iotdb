@@ -139,9 +139,15 @@ public class PipeDataNodeTask implements PipeTask {
   @Override
   public synchronized void stop() {
     final long startTime = System.currentTimeMillis();
-    sourceStage.stop();
-    processorStage.stop();
-    sinkStage.stop();
+    if (!sourceStage.isDropped()) {
+      sourceStage.stop();
+    }
+    if (!processorStage.isDropped()) {
+      processorStage.stop();
+    }
+    if (!sinkStage.isDropped()) {
+      sinkStage.stop();
+    }
     LOGGER.info(
         DataNodePipeMessages.STOP_PIPE_DN_TASK_SUCCESSFULLY_WITHIN_MS,
         this,
@@ -155,7 +161,9 @@ public class PipeDataNodeTask implements PipeTask {
 
   @Override
   public void discardReceiverRuntimeSessions(final String pipeName, final long creationTime) {
-    sinkStage.discardReceiverRuntimeSessions(pipeName, creationTime);
+    if (!sinkStage.isDropped()) {
+      sinkStage.discardReceiverRuntimeSessions(pipeName, creationTime);
+    }
   }
 
   public int getRegionId() {
