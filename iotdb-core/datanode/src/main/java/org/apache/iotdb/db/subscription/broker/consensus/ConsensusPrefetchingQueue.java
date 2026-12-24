@@ -1231,11 +1231,23 @@ public class ConsensusPrefetchingQueue {
           snapshot.hasEmptyReplayStartMode()
               ? snapshot.isEmptyReplayStartsFromBeginning()
               : startFromBeginningWhenEmpty;
+      final boolean usePersistedTailSearchIndex =
+          !effectiveStartFromBeginningWhenEmpty
+              && snapshot.hasEmptyReplayStartAnchor()
+              && snapshot.getEmptyReplayStartSearchIndex() >= FIRST_CONSENSUS_SEARCH_INDEX;
+      final RegionProgress committedRegionProgress = snapshot.getRegionProgress();
+      final RegionProgress recoveryRegionProgress =
+          committedRegionProgress.getWriterPositions().isEmpty()
+                  && snapshot.hasEmptyReplayStartAnchor()
+                  && !usePersistedTailSearchIndex
+              ? snapshot.getEmptyReplayStartRegionProgress()
+              : committedRegionProgress;
       final ReplayLocateDecision candidateStart =
           resolveInitReplayStartDecision(
-              snapshot.getRegionProgress(),
+              recoveryRegionProgress,
               DataNodePipeMessages.MESSAGE_COMMITTED_REGION_PROGRESS_FALLBACK_237C42FD,
-              effectiveStartFromBeginningWhenEmpty);
+              effectiveStartFromBeginningWhenEmpty,
+              usePersistedTailSearchIndex ? snapshot.getEmptyReplayStartSearchIndex() : -1L);
       if (candidateStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
         // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
         // repeats the lookup before installing recovery frontiers or advancing the replay cursor.
@@ -1289,11 +1301,18 @@ public class ConsensusPrefetchingQueue {
   private ReplayLocateDecision resolveInitReplayStartDecision(
       final RegionProgress recoveryRegionProgress,
       final String progressSource,
-      final boolean startFromBeginningWhenEmpty) {
+      final boolean startFromBeginningWhenEmpty,
+      final long emptyFrontierTailStartSearchIndex) {
     if (Objects.isNull(recoveryRegionProgress)
         || recoveryRegionProgress.getWriterPositions().isEmpty()) {
+      final long emptyFrontierStartSearchIndex =
+          startFromBeginningWhenEmpty
+              ? FIRST_CONSENSUS_SEARCH_INDEX
+              : emptyFrontierTailStartSearchIndex >= FIRST_CONSENSUS_SEARCH_INDEX
+                  ? Math.min(emptyFrontierTailStartSearchIndex, fallbackTailSearchIndex)
+                  : fallbackTailSearchIndex;
       return ReplayLocateDecision.found(
-          startFromBeginningWhenEmpty ? FIRST_CONSENSUS_SEARCH_INDEX : fallbackTailSearchIndex,
+          emptyFrontierStartSearchIndex,
           new RegionProgress(Collections.emptyMap()),
           String.format(
               DataNodePipeMessages.MESSAGE_ARG_TAIL_START_WITHOUT_PROGRESS_F2F00AE5,
@@ -5082,7 +5101,12 @@ public class ConsensusPrefetchingQueue {
     }
     if (request.explicitSeek) {
       commitManager.setEmptyReplayStartMode(
-          consumerGroupId, topicName, consensusGroupId, request.emptyReplayStartsFromBeginning);
+          consumerGroupId,
+          topicName,
+          consensusGroupId,
+          request.emptyReplayStartsFromBeginning,
+          committedRegionProgress,
+          request.targetSearchIndex);
     }
 
     prefetchSuperseded = false;

@@ -1791,6 +1791,7 @@ public class ConsensusPrefetchingQueueTest {
     ConsensusPrefetchingQueue queue = null;
     try {
       final DataRegionId regionId = new DataRegionId(41);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
       final FakeConsensusReqReader reader = new FakeConsensusReqReader();
       reader.currentSearchIndex = 49L;
       final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
@@ -1803,7 +1804,23 @@ public class ConsensusPrefetchingQueueTest {
                   ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
                       new RegionProgress(Collections.emptyMap())));
       commitManager.initializeStateFromTailProposal(
-          "consumerGroup", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+          "consumerGroup",
+          "topic",
+          regionId,
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L))),
+          50L);
+      final ConsensusSubscriptionCommitManager recoveredCommitManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      new RegionProgress(Collections.emptyMap())));
+      recoveredCommitManager.initializeStateFromTailProposal(
+          "consumerGroup",
+          "topic",
+          regionId,
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L))),
+          70L);
 
       queue =
           new ConsensusPrefetchingQueue(
@@ -1817,9 +1834,9 @@ public class ConsensusPrefetchingQueueTest {
                   SubscriptionWalRetentionPolicy.UNBOUNDED,
                   SubscriptionWalRetentionPolicy.UNBOUNDED),
               mock(ConsensusLogToTabletConverter.class),
-              commitManager,
+              recoveredCommitManager,
               new RegionProgress(Collections.emptyMap()),
-              50L,
+              70L,
               1L,
               true,
               false,

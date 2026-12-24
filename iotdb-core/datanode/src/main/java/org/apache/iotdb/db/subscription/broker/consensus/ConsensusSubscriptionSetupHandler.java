@@ -858,7 +858,11 @@ public class ConsensusSubscriptionSetupHandler {
                   hasLocalPersistedState,
                   false);
       commitManager.initializeStateFromTailProposal(
-          consumerGroupId, topicName, groupId, queue.computeTailRegionProgress());
+          consumerGroupId,
+          topicName,
+          groupId,
+          queue.computeTailRegionProgress(),
+          tailStartSearchIndex);
 
       SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
 

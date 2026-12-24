@@ -288,7 +288,10 @@ public class ConsensusSubscriptionCommitManager {
                       state.getProgress().getPersistenceThrottleCounter(),
                       state.getProgress().isExplicitSeekReset(),
                       state.getProgress().hasEmptyReplayStartMode(),
-                      state.getProgress().isEmptyReplayStartsFromBeginning()),
+                      state.getProgress().isEmptyReplayStartsFromBeginning(),
+                      state.getProgress().hasEmptyReplayStartAnchor(),
+                      copyRegionProgress(state.getProgress().getEmptyReplayStartRegionProgress()),
+                      state.getProgress().getEmptyReplayStartSearchIndex()),
                   pendingInitialProgressKeys.contains(entry.getKey()),
                   pendingNewRegionProgressKeys.contains(entry.getKey()),
                   configNodeProgressAvailableKeys.contains(entry.getKey()),
@@ -347,7 +350,11 @@ public class ConsensusSubscriptionCommitManager {
                       stateSnapshot.progress.getPersistenceThrottleCounter(),
                       stateSnapshot.explicitSeekReset,
                       stateSnapshot.progress.hasEmptyReplayStartMode(),
-                      stateSnapshot.progress.isEmptyReplayStartsFromBeginning())));
+                      stateSnapshot.progress.isEmptyReplayStartsFromBeginning(),
+                      stateSnapshot.progress.hasEmptyReplayStartAnchor(),
+                      copyRegionProgress(
+                          stateSnapshot.progress.getEmptyReplayStartRegionProgress()),
+                      stateSnapshot.progress.getEmptyReplayStartSearchIndex())));
           restoreSetupMarker(
               pendingInitialProgressKeys,
               stateKey.encodedStateKey,
@@ -504,6 +511,15 @@ public class ConsensusSubscriptionCommitManager {
       final String topicName,
       final ConsensusGroupId regionId,
       final RegionProgress tailProposal) {
+    initializeStateFromTailProposal(consumerGroupId, topicName, regionId, tailProposal, -1L);
+  }
+
+  public void initializeStateFromTailProposal(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final RegionProgress tailProposal,
+      final long tailStartSearchIndex) {
     final CommitStateKey stateKey =
         getCommitStateKey(consumerGroupId, topicName, regionId.toString());
     recoverTopicStatesIfNeeded(stateKey);
@@ -524,6 +540,10 @@ public class ConsensusSubscriptionCommitManager {
         // the empty committed frontier so a restart cannot mistake the checkpoint for a fresh
         // region and replay all retained WAL records.
         setEmptyReplayStartModeIfUnset(localState, false);
+        if (localState.getProgress().hasEmptyReplayStartMode()
+            && !localState.getProgress().isEmptyReplayStartsFromBeginning()) {
+          localState.setEmptyReplayStartAnchorIfUnset(tailProposal, tailStartSearchIndex);
+        }
         if (!pendingInitialProgressKeys.contains(stateKey.encodedStateKey)) {
           pendingInitialBroadcastProgress.remove(stateKey.encodedStateKey);
         }
@@ -683,7 +703,9 @@ public class ConsensusSubscriptionCommitManager {
       final String consumerGroupId,
       final String topicName,
       final ConsensusGroupId regionId,
-      final boolean startsFromBeginning) {
+      final boolean startsFromBeginning,
+      final RegionProgress regionProgress,
+      final long searchIndex) {
     final CommitStateKey stateKey =
         getCommitStateKey(consumerGroupId, topicName, regionId.toString());
     recoverTopicStatesIfNeeded(stateKey);
@@ -694,6 +716,10 @@ public class ConsensusSubscriptionCommitManager {
       }
       synchronized (state) {
         state.setEmptyReplayStartMode(startsFromBeginning);
+        if (!startsFromBeginning
+            && (Objects.isNull(regionProgress) || regionProgress.getWriterPositions().isEmpty())) {
+          state.setEmptyReplayStartAnchor(regionProgress, searchIndex);
+        }
       }
       persistRegionProgress(stateKey, state);
     }
@@ -1017,7 +1043,10 @@ public class ConsensusSubscriptionCommitManager {
           state.getCommittedRegionProgress(),
           state.getCommittedProgressRevision(),
           state.getProgress().hasEmptyReplayStartMode(),
-          state.getProgress().isEmptyReplayStartsFromBeginning());
+          state.getProgress().isEmptyReplayStartsFromBeginning(),
+          state.getProgress().hasEmptyReplayStartAnchor(),
+          state.getProgress().getEmptyReplayStartRegionProgress(),
+          state.getProgress().getEmptyReplayStartSearchIndex());
     }
   }
 
@@ -2144,15 +2173,27 @@ public class ConsensusSubscriptionCommitManager {
 
     private final boolean emptyReplayStartsFromBeginning;
 
+    private final boolean emptyReplayStartAnchorSet;
+
+    private final RegionProgress emptyReplayStartRegionProgress;
+
+    private final long emptyReplayStartSearchIndex;
+
     private CommittedProgressSnapshot(
         final RegionProgress regionProgress,
         final long revision,
         final boolean emptyReplayStartModeSet,
-        final boolean emptyReplayStartsFromBeginning) {
+        final boolean emptyReplayStartsFromBeginning,
+        final boolean emptyReplayStartAnchorSet,
+        final RegionProgress emptyReplayStartRegionProgress,
+        final long emptyReplayStartSearchIndex) {
       this.regionProgress = copyRegionProgress(regionProgress);
       this.revision = revision;
       this.emptyReplayStartModeSet = emptyReplayStartModeSet;
       this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
+      this.emptyReplayStartAnchorSet = emptyReplayStartAnchorSet;
+      this.emptyReplayStartRegionProgress = copyRegionProgress(emptyReplayStartRegionProgress);
+      this.emptyReplayStartSearchIndex = emptyReplayStartSearchIndex;
     }
 
     RegionProgress getRegionProgress() {
@@ -2169,6 +2210,18 @@ public class ConsensusSubscriptionCommitManager {
 
     boolean isEmptyReplayStartsFromBeginning() {
       return emptyReplayStartsFromBeginning;
+    }
+
+    boolean hasEmptyReplayStartAnchor() {
+      return emptyReplayStartAnchorSet;
+    }
+
+    RegionProgress getEmptyReplayStartRegionProgress() {
+      return copyRegionProgress(emptyReplayStartRegionProgress);
+    }
+
+    long getEmptyReplayStartSearchIndex() {
+      return emptyReplayStartSearchIndex;
     }
   }
 
@@ -2463,6 +2516,35 @@ public class ConsensusSubscriptionCommitManager {
           return;
         }
         progress.setEmptyReplayStartMode(startsFromBeginning);
+        committedProgressRevision.incrementAndGet();
+        syncPersistedProgress();
+      }
+    }
+
+    boolean setEmptyReplayStartAnchorIfUnset(
+        final RegionProgress regionProgress, final long searchIndex) {
+      synchronized (this) {
+        if (progress.hasEmptyReplayStartAnchor()
+            || ((Objects.isNull(regionProgress) || regionProgress.getWriterPositions().isEmpty())
+                && searchIndex < 0L)) {
+          return false;
+        }
+        progress.setEmptyReplayStartAnchor(regionProgress, searchIndex);
+        committedProgressRevision.incrementAndGet();
+        syncPersistedProgress();
+        return true;
+      }
+    }
+
+    void setEmptyReplayStartAnchor(final RegionProgress regionProgress, final long searchIndex) {
+      synchronized (this) {
+        if (progress.hasEmptyReplayStartAnchor()
+            && progress.getEmptyReplayStartSearchIndex() == searchIndex
+            && Objects.equals(
+                progress.getEmptyReplayStartRegionProgress(), copyRegionProgress(regionProgress))) {
+          return;
+        }
+        progress.setEmptyReplayStartAnchor(regionProgress, searchIndex);
         committedProgressRevision.incrementAndGet();
         syncPersistedProgress();
       }

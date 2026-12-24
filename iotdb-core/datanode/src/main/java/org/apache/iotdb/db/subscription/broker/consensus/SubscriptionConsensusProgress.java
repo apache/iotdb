@@ -54,6 +54,13 @@ public class SubscriptionConsensusProgress {
   /** Replay policy to use when the committed per-writer frontier is empty. */
   private volatile boolean emptyReplayStartsFromBeginning;
 
+  /** Bind-time replay anchor used when an existing region starts from an empty tail frontier. */
+  private volatile boolean emptyReplayStartAnchorSet;
+
+  private volatile RegionProgress emptyReplayStartRegionProgress;
+
+  private volatile long emptyReplayStartSearchIndex;
+
   public SubscriptionConsensusProgress() {
     this(new RegionProgress(Collections.emptyMap()), 0L);
   }
@@ -76,11 +83,34 @@ public class SubscriptionConsensusProgress {
       final boolean explicitSeekReset,
       final boolean emptyReplayStartModeSet,
       final boolean emptyReplayStartsFromBeginning) {
+    this(
+        committedRegionProgress,
+        persistenceThrottleCounter,
+        explicitSeekReset,
+        emptyReplayStartModeSet,
+        emptyReplayStartsFromBeginning,
+        false,
+        new RegionProgress(Collections.emptyMap()),
+        -1L);
+  }
+
+  public SubscriptionConsensusProgress(
+      final RegionProgress committedRegionProgress,
+      final long persistenceThrottleCounter,
+      final boolean explicitSeekReset,
+      final boolean emptyReplayStartModeSet,
+      final boolean emptyReplayStartsFromBeginning,
+      final boolean emptyReplayStartAnchorSet,
+      final RegionProgress emptyReplayStartRegionProgress,
+      final long emptyReplayStartSearchIndex) {
     this.committedRegionProgress = normalize(committedRegionProgress);
     this.persistenceThrottleCounter = new AtomicLong(persistenceThrottleCounter);
     this.explicitSeekReset = explicitSeekReset;
     this.emptyReplayStartModeSet = emptyReplayStartModeSet;
     this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
+    this.emptyReplayStartAnchorSet = emptyReplayStartAnchorSet;
+    this.emptyReplayStartRegionProgress = normalize(emptyReplayStartRegionProgress);
+    this.emptyReplayStartSearchIndex = emptyReplayStartSearchIndex;
   }
 
   public RegionProgress getCommittedRegionProgress() {
@@ -112,6 +142,25 @@ public class SubscriptionConsensusProgress {
     this.emptyReplayStartsFromBeginning = startsFromBeginning;
   }
 
+  public boolean hasEmptyReplayStartAnchor() {
+    return emptyReplayStartAnchorSet;
+  }
+
+  public RegionProgress getEmptyReplayStartRegionProgress() {
+    return emptyReplayStartRegionProgress;
+  }
+
+  public long getEmptyReplayStartSearchIndex() {
+    return emptyReplayStartSearchIndex;
+  }
+
+  public void setEmptyReplayStartAnchor(
+      final RegionProgress regionProgress, final long searchIndex) {
+    this.emptyReplayStartRegionProgress = normalize(regionProgress);
+    this.emptyReplayStartSearchIndex = searchIndex;
+    this.emptyReplayStartAnchorSet = true;
+  }
+
   public WriterId getCommittedWriterId() {
     return getDerivedCommittedWriterState().writerId;
   }
@@ -136,6 +185,11 @@ public class SubscriptionConsensusProgress {
     if (emptyReplayStartModeSet) {
       ReadWriteIOUtils.write(emptyReplayStartsFromBeginning, stream);
     }
+    ReadWriteIOUtils.write(emptyReplayStartAnchorSet, stream);
+    if (emptyReplayStartAnchorSet) {
+      emptyReplayStartRegionProgress.serialize(stream);
+      ReadWriteIOUtils.write(emptyReplayStartSearchIndex, stream);
+    }
   }
 
   public static SubscriptionConsensusProgress deserialize(final ByteBuffer buffer) {
@@ -153,12 +207,34 @@ public class SubscriptionConsensusProgress {
         emptyReplayStartModeSet = false;
       }
     }
+    boolean emptyReplayStartAnchorSet = false;
+    RegionProgress emptyReplayStartRegionProgress = new RegionProgress(Collections.emptyMap());
+    long emptyReplayStartSearchIndex = -1L;
+    if (buffer.hasRemaining()) {
+      emptyReplayStartAnchorSet = ReadWriteIOUtils.readBool(buffer);
+      if (emptyReplayStartAnchorSet) {
+        if (buffer.remaining() >= Integer.BYTES) {
+          emptyReplayStartRegionProgress = RegionProgress.deserialize(buffer);
+          if (buffer.remaining() >= Long.BYTES) {
+            emptyReplayStartSearchIndex = ReadWriteIOUtils.readLong(buffer);
+          } else {
+            // Ignore a truncated optional anchor instead of using a partial replay position.
+            emptyReplayStartAnchorSet = false;
+          }
+        } else {
+          emptyReplayStartAnchorSet = false;
+        }
+      }
+    }
     return new SubscriptionConsensusProgress(
         committedRegionProgress,
         persistenceThrottleCounter,
         explicitSeekReset,
         emptyReplayStartModeSet,
-        emptyReplayStartsFromBeginning);
+        emptyReplayStartsFromBeginning,
+        emptyReplayStartAnchorSet,
+        emptyReplayStartRegionProgress,
+        emptyReplayStartSearchIndex);
   }
 
   @Override
@@ -174,7 +250,10 @@ public class SubscriptionConsensusProgress {
         && explicitSeekReset == that.explicitSeekReset
         && emptyReplayStartModeSet == that.emptyReplayStartModeSet
         && emptyReplayStartsFromBeginning == that.emptyReplayStartsFromBeginning
-        && Objects.equals(committedRegionProgress, that.committedRegionProgress);
+        && emptyReplayStartAnchorSet == that.emptyReplayStartAnchorSet
+        && emptyReplayStartSearchIndex == that.emptyReplayStartSearchIndex
+        && Objects.equals(committedRegionProgress, that.committedRegionProgress)
+        && Objects.equals(emptyReplayStartRegionProgress, that.emptyReplayStartRegionProgress);
   }
 
   @Override
@@ -184,7 +263,10 @@ public class SubscriptionConsensusProgress {
         persistenceThrottleCounter.get(),
         explicitSeekReset,
         emptyReplayStartModeSet,
-        emptyReplayStartsFromBeginning);
+        emptyReplayStartsFromBeginning,
+        emptyReplayStartAnchorSet,
+        emptyReplayStartRegionProgress,
+        emptyReplayStartSearchIndex);
   }
 
   @Override
@@ -200,6 +282,12 @@ public class SubscriptionConsensusProgress {
         + emptyReplayStartModeSet
         + ", emptyReplayStartsFromBeginning="
         + emptyReplayStartsFromBeginning
+        + ", emptyReplayStartAnchorSet="
+        + emptyReplayStartAnchorSet
+        + ", emptyReplayStartRegionProgress="
+        + emptyReplayStartRegionProgress
+        + ", emptyReplayStartSearchIndex="
+        + emptyReplayStartSearchIndex
         + '}';
   }
 
