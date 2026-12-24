@@ -28,6 +28,7 @@ import org.apache.iotdb.calc.execution.operator.process.fill.constant.DoubleCons
 import org.apache.iotdb.calc.execution.operator.process.fill.constant.FloatConstantFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.constant.IntConstantFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.constant.LongConstantFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.constant.VariantConstantFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.identity.IdentityFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.identity.IdentityLinearFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.linear.DoubleLinearFill;
@@ -40,6 +41,7 @@ import org.apache.iotdb.calc.execution.operator.process.fill.next.DoubleNextFill
 import org.apache.iotdb.calc.execution.operator.process.fill.next.FloatNextFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.next.IntNextFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.next.LongNextFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.next.VariantNextFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.BinaryPreviousFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.BinaryPreviousFillWithTimeDuration;
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.BooleanPreviousFill;
@@ -52,6 +54,7 @@ import org.apache.iotdb.calc.execution.operator.process.fill.previous.IntPreviou
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.IntPreviousFillWithTimeDuration;
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.LongPreviousFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.LongPreviousFillWithTimeDuration;
+import org.apache.iotdb.calc.execution.operator.process.fill.previous.VariantPreviousFill;
 import org.apache.iotdb.calc.execution.operator.process.join.merge.comparator.AscBinaryTypeJoinKeyComparator;
 import org.apache.iotdb.calc.execution.operator.process.join.merge.comparator.AscBooleanTypeJoinKeyComparator;
 import org.apache.iotdb.calc.execution.operator.process.join.merge.comparator.AscDoubleTypeJoinKeyComparator;
@@ -106,6 +109,7 @@ import org.apache.iotdb.calc.plan.relational.planner.CastToInt32LiteralVisitor;
 import org.apache.iotdb.calc.plan.relational.planner.CastToInt64LiteralVisitor;
 import org.apache.iotdb.calc.plan.relational.planner.CastToStringLiteralVisitor;
 import org.apache.iotdb.calc.plan.relational.planner.CastToTimestampLiteralVisitor;
+import org.apache.iotdb.calc.plan.relational.planner.CastToVariantLiteralVisitor;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.multi.BinaryGreatestColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.multi.BinaryLeastColumnTransformer;
@@ -199,8 +203,8 @@ public class TypeServices {
             case INT64, TIMESTAMP -> LongLinearFill::new;
             case FLOAT -> FloatLinearFill::new;
             case DOUBLE -> DoubleLinearFill::new;
-            case BOOLEAN, TEXT, STRING, BLOB, OBJECT -> () -> IDENTITY_LINEAR_FILL;
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case BOOLEAN, TEXT, STRING, BLOB, OBJECT, VARIANT -> () -> IDENTITY_LINEAR_FILL;
+            case ROW, UNKNOWN, VECTOR ->
                 () -> {
                   throw unsupportedDataType(type);
                 };
@@ -239,7 +243,8 @@ public class TypeServices {
                     filter == null
                         ? new DoublePreviousFill()
                         : new DoublePreviousFillWithTimeDuration(filter);
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT -> VariantPreviousFill::new;
+            case ROW, UNKNOWN, VECTOR ->
                 filter -> {
                   throw unsupportedDataType(type);
                 };
@@ -254,7 +259,8 @@ public class TypeServices {
             case INT64, TIMESTAMP -> LongNextFill::new;
             case FLOAT -> FloatNextFill::new;
             case DOUBLE -> DoubleNextFill::new;
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT -> VariantNextFill::new;
+            case ROW, UNKNOWN, VECTOR ->
                 filter -> {
                   throw unsupportedDataType(type);
                 };
@@ -424,7 +430,14 @@ public class TypeServices {
                   Double value = literal.accept(new CastToDoubleLiteralVisitor(), null);
                   return value == null ? IDENTITY_FILL : new DoubleConstantFill(value);
                 };
-            case OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT ->
+                (literal, zoneId) -> {
+                  TsPrimitiveType value =
+                      literal.accept(
+                          new CastToVariantLiteralVisitor(TSFileConfig.STRING_CHARSET), null);
+                  return value == null ? IDENTITY_FILL : new VariantConstantFill(value);
+                };
+            case OBJECT, ROW, UNKNOWN, VECTOR ->
                 (literal, zoneId) -> {
                   throw unsupportedDataType(type);
                 };

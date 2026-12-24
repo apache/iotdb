@@ -138,7 +138,7 @@ public final class VariantOperatorValidator {
       throw new SemanticException(
           String.format(
               CalcMessages
-                  .EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_ITS_SUPER_TYPE_IS_UNRESOLVED_86F9347E,
+                  .EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465,
               operation));
     }
   }

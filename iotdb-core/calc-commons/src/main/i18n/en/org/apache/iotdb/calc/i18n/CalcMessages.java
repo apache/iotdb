@@ -660,6 +660,6 @@ public final class CalcMessages {
           "Scalar function %s requires a string argument, but the VARIANT column super type is %s.";
 
   public static final String
-      EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_ITS_SUPER_TYPE_IS_UNRESOLVED_86F9347E =
-          "VARIANT column cannot be used as %s key because its super type is unresolved.";
+      EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465 =
+          "VARIANT column cannot be used as %s key because it has no super type.";
 }

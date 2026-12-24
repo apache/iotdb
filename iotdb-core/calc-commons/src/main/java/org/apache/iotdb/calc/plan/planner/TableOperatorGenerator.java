@@ -451,10 +451,16 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitGapFill(GapFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int timeColumnIndex = getColumnIndex(node.getGapFillColumn(), node.getChild());
+    Set<Integer> groupingKeysIndexSet = new HashSet<>();
+    Comparator<SortKey> groupKeyComparator =
+        node.getGapFillGroupingKeys().isEmpty()
+            ? null
+            : genFillGroupKeyComparator(
+                node.getGapFillGroupingKeys(), node, inputDataTypes, groupingKeysIndexSet);
+    Operator child = node.getChild().accept(this, context);
     if (node.getGapFillGroupingKeys().isEmpty()) { // without group keys
       if (node.getMonthDuration() == 0) { // without month interval
         CommonOperatorContext operatorContext =
@@ -489,10 +495,6 @@ public abstract class TableOperatorGenerator<
       }
 
     } else { // with group keys
-      Set<Integer> groupingKeysIndexSet = new HashSet<>();
-      Comparator<SortKey> groupKeyComparator =
-          genFillGroupKeyComparator(
-              node.getGapFillGroupingKeys(), node, inputDataTypes, groupingKeysIndexSet);
       if (node.getMonthDuration() == 0) { // without month interval
         CommonOperatorContext operatorContext =
             addOperatorContext(
@@ -533,8 +535,6 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitPreviousFill(PreviousFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
-
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int inputColumnCount = inputDataTypes.size();
@@ -548,19 +548,18 @@ public abstract class TableOperatorGenerator<
             inputDataTypes,
             node.getTimeBound().orElse(null),
             context.getZoneId());
+    Comparator<SortKey> groupKeyComparator =
+        node.getGroupingKeys()
+            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .orElse(null);
+    Operator child = node.getChild().accept(this, context);
 
-    if (node.getGroupingKeys().isPresent()) {
+    if (groupKeyComparator != null) {
       CommonOperatorContext operatorContext =
           addOperatorContext(
               context, node.getPlanNodeId(), PreviousFillWithGroupOperator.class.getSimpleName());
       return new PreviousFillWithGroupOperator(
-          operatorContext,
-          fillArray,
-          child,
-          helperColumnIndex,
-          genFillGroupKeyComparator(
-              node.getGroupingKeys().get(), node, inputDataTypes, new HashSet<>()),
-          inputDataTypes);
+          operatorContext, fillArray, child, helperColumnIndex, groupKeyComparator, inputDataTypes);
     } else {
       CommonOperatorContext operatorContext =
           addOperatorContext(
@@ -586,6 +585,11 @@ public abstract class TableOperatorGenerator<
       // QueryPlanner.fillGroup
       sortOrderList.add(ASC_NULLS_LAST);
       int index = columnIndex.get(symbol);
+      // The keys are sorted by the inner SortNode below the fill node, so an unresolved VARIANT
+      // key cannot be ordered; validated here (before the child is built) so the error names
+      // FILL_GROUP instead of that internal ORDER BY.
+      VariantOperatorValidator.validateKey(
+          Type.fromTsDataType(inputDataTypes.get(index)), "FILL_GROUP");
       groupItemIndexList.add(index);
       groupItemDataTypeList.add(inputDataTypes.get(index));
     }
@@ -612,28 +616,25 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitLinearFill(LinearFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
-
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int inputColumnCount = inputDataTypes.size();
     int helperColumnIndex = getColumnIndex(node.getHelperColumn(), node.getChild());
     ILinearFill[] fillArray = getLinearFill(inputColumnCount, inputDataTypes);
+    Comparator<SortKey> groupKeyComparator =
+        node.getGroupingKeys()
+            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .orElse(null);
+    Operator child = node.getChild().accept(this, context);
 
-    if (node.getGroupingKeys().isPresent()) {
+    if (groupKeyComparator != null) {
       CommonOperatorContext operatorContext =
           addOperatorContext(
               context,
               node.getPlanNodeId(),
               TableLinearFillWithGroupOperator.class.getSimpleName());
       return new TableLinearFillWithGroupOperator(
-          operatorContext,
-          fillArray,
-          child,
-          helperColumnIndex,
-          genFillGroupKeyComparator(
-              node.getGroupingKeys().get(), node, inputDataTypes, new HashSet<>()),
-          inputDataTypes);
+          operatorContext, fillArray, child, helperColumnIndex, groupKeyComparator, inputDataTypes);
     } else {
       CommonOperatorContext operatorContext =
           addOperatorContext(
@@ -644,8 +645,6 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitNextFill(NextFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
-
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int inputColumnCount = inputDataTypes.size();
@@ -659,8 +658,13 @@ public abstract class TableOperatorGenerator<
             inputDataTypes,
             node.getTimeBound().orElse(null),
             context.getZoneId());
+    Comparator<SortKey> groupKeyComparator =
+        node.getGroupingKeys()
+            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .orElse(null);
+    Operator child = node.getChild().accept(this, context);
 
-    if (node.getGroupingKeys().isPresent()) {
+    if (groupKeyComparator != null) {
       CommonOperatorContext operatorContext =
           addOperatorContext(
               context, node.getPlanNodeId(), TableNextFillWithGroupOperator.class.getSimpleName());
@@ -670,8 +674,7 @@ public abstract class TableOperatorGenerator<
           child,
           helperColumnIndex,
           node.getTimeBound().isPresent(),
-          genFillGroupKeyComparator(
-              node.getGroupingKeys().get(), node, inputDataTypes, new HashSet<>()),
+          groupKeyComparator,
           inputDataTypes);
     } else {
       CommonOperatorContext operatorContext =

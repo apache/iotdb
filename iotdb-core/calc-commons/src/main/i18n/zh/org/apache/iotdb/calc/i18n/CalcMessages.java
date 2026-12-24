@@ -633,6 +633,6 @@ public final class CalcMessages {
           "标量函数 %s 要求使用字符串类型的参数，但 VARIANT 列的超类型为 %s。";
 
   public static final String
-      EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_ITS_SUPER_TYPE_IS_UNRESOLVED_86F9347E =
-          "VARIANT 列不能用作 %s 的键，因为其超类型未确定。";
+      EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465 =
+          "VARIANT 列不能用作 %s 的键，因为它没有超类型。";
 }
