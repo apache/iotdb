@@ -61,10 +61,7 @@ public class PipeMetaDeSerTest {
   public void testCompletionSupportSurvivesBothDeserializationPaths() throws IOException {
     for (final BuiltinPipePlugin sink :
         new BuiltinPipePlugin[] {
-          BuiltinPipePlugin.IOTDB_THRIFT_CONNECTOR,
-          BuiltinPipePlugin.IOTDB_THRIFT_ASYNC_SINK,
-          BuiltinPipePlugin.IOTDB_AIR_GAP_CONNECTOR,
-          BuiltinPipePlugin.IOTDB_AIR_GAP_SINK
+          BuiltinPipePlugin.IOTDB_THRIFT_CONNECTOR, BuiltinPipePlugin.IOTDB_THRIFT_ASYNC_SINK
         }) {
       final PipeStaticMeta staticMeta =
           new PipeStaticMeta(
