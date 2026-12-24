@@ -257,6 +257,9 @@ public class DataNodeRegionManager {
     } catch (final Exception e) {
       creationException.addSuppressed(e);
       LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, database, e.getMessage(), e);
+      // The peer may still be created after an interrupted Ratis request. Keep the region while
+      // consensus state is unknown so a late peer cannot outlive its local SchemaRegion.
+      return;
     }
     try {
       final TSStatus rollbackStatus = deleteSchemaRegion(schemaRegionId);
@@ -286,6 +289,9 @@ public class DataNodeRegionManager {
     } catch (final Exception e) {
       creationException.addSuppressed(e);
       LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, e.getMessage(), e);
+      // The peer may still be created after an interrupted consensus request. Keep the region
+      // while consensus state is unknown so a late peer cannot outlive its local DataRegion.
+      return;
     }
     try {
       final TSStatus rollbackStatus = deleteDataRegion(dataRegionId);
