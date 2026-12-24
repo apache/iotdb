@@ -173,11 +173,9 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             sslResourceKey);
     clientResourceKey = generateClientResourceKey(receiverAttributes, endPoints);
     synchronized (IoTDBDataNodeAsyncClientManager.class) {
-      if (!IN_FLIGHT_REQUEST_TYPE_COUNTER_HOLDER.containsKey(clientResourceKey)) {
-        IN_FLIGHT_REQUEST_TYPE_COUNTER_HOLDER.putIfAbsent(
-            clientResourceKey, new PipeTransferRequestTypeCounter());
-      }
-      inFlightRequestTypeCounter = IN_FLIGHT_REQUEST_TYPE_COUNTER_HOLDER.get(clientResourceKey);
+      inFlightRequestTypeCounter =
+          IN_FLIGHT_REQUEST_TYPE_COUNTER_HOLDER.computeIfAbsent(
+              clientResourceKey, key -> new PipeTransferRequestTypeCounter());
 
       if (!ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.containsKey(clientResourceKey)) {
         ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.putIfAbsent(
