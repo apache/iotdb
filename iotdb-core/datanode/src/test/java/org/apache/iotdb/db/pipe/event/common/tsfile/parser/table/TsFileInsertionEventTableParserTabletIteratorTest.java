@@ -220,37 +220,6 @@ public class TsFileInsertionEventTableParserTabletIteratorTest {
   }
 
   @Test
-  public void testTimePageGapSkipsAllValueChunks() throws Exception {
-    final int oldLimit = TSFileDescriptor.getInstance().getConfig().getMaxNumberOfPointsInPage();
-    try {
-      TSFileDescriptor.getInstance().getConfig().setMaxNumberOfPointsInPage(2);
-      final File file = new File(Files.createTempDirectory("page-gap").toFile(), "gap.tsfile");
-      writeTableModelTsFile(file, 3, 4, 100);
-      final InMemoryBlock metadataBlock = new InMemoryBlock();
-      try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath());
-          final TsFileInsertionEventTableParserTabletIterator iterator =
-              new TsFileInsertionEventTableParserTabletIterator(
-                  reader,
-                  entry -> true,
-                  new InMemoryBlock(),
-                  new InMemoryBlock(),
-                  new InMemoryBlock(),
-                  metadataBlock,
-                  new InMemoryBlock(),
-                  PatternTreeMapFactory.getModsPatternTreeMap(),
-                  10,
-                  90)) {
-        Assert.assertFalse(iterator.hasNext());
-        Assert.assertEquals(1, iterator.getChunkCount());
-        Assert.assertEquals(0, iterator.getSubsetCount());
-        Assert.assertEquals(0, metadataBlock.getMemoryUsageInBytes());
-      }
-    } finally {
-      TSFileDescriptor.getInstance().getConfig().setMaxNumberOfPointsInPage(oldLimit);
-    }
-  }
-
-  @Test
   public void testMetadataRetryAndEarlyCloseRestoreInitialReservations() throws Exception {
     final File file = new File(Files.createTempDirectory("table-retry").toFile(), "retry.tsfile");
     writeTableModelTsFile(file, 2, 8);

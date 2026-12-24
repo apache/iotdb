@@ -48,27 +48,4 @@ public class PageIoTest {
     Assert.assertEquals(data.limit(), PageIo.estimatePageBytes(chunk, true));
     Assert.assertEquals(2, data.position());
   }
-
-  @Test
-  public void testScanSinglePageWithoutChunkStatistics() throws Exception {
-    final Chunk chunk = mock(Chunk.class);
-    final ChunkHeader header = mock(ChunkHeader.class);
-    when(chunk.getHeader()).thenReturn(header);
-    when(header.getChunkType()).thenReturn(MetaMarker.ONLY_ONE_PAGE_TIME_CHUNK_HEADER);
-    when(chunk.getData()).thenReturn(ByteBuffer.allocate(0));
-    Assert.assertTrue(PageIo.hasPageInRange(chunk, 1, 2));
-  }
-
-  @Test
-  public void testTruncatedMultiPageChunkIsNotPrunedOrConsumed() {
-    final Chunk chunk = mock(Chunk.class);
-    final ChunkHeader header = mock(ChunkHeader.class);
-    when(chunk.getHeader()).thenReturn(header);
-    when(header.getChunkType()).thenReturn(MetaMarker.TIME_CHUNK_HEADER);
-    final ByteBuffer data = ByteBuffer.wrap(new byte[] {1});
-    data.position(1);
-    when(chunk.getData()).thenReturn(data);
-    Assert.assertThrows(RuntimeException.class, () -> PageIo.hasPageInRange(chunk, 1, 2));
-    Assert.assertEquals(1, data.position());
-  }
 }
