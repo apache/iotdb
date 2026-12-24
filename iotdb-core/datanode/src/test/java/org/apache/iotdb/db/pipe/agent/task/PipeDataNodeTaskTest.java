@@ -36,6 +36,8 @@ import java.util.concurrent.TimeoutException;
 
 public class PipeDataNodeTaskTest {
 
+  private static final long TEST_TIMEOUT_SECONDS = 10L;
+
   @Test
   public void testStartStartsSinkAndProcessorBeforeSource() {
     final List<String> startedStages = new ArrayList<>();
@@ -51,6 +53,25 @@ public class PipeDataNodeTaskTest {
     task.start();
 
     Assert.assertEquals(Arrays.asList("sink", "processor", "source"), startedStages);
+  }
+
+  @Test
+  public void testAwaitSharesTheFirstExecutionDeadlineAcrossDownstreamStages() {
+    final List<Long> deadlines = new ArrayList<>();
+    final PipeDataNodeTask task =
+        new PipeDataNodeTask(
+            "pipe",
+            1,
+            new DeadlineRecordingStage("source", new ArrayList<>(), deadlines),
+            new DeadlineRecordingStage("processor", new ArrayList<>(), deadlines),
+            new DeadlineRecordingStage("sink", new ArrayList<>(), deadlines));
+
+    task.create();
+    task.start();
+    Assert.assertTrue(deadlines.isEmpty());
+    task.awaitFirstExecutionUntil(123L);
+
+    Assert.assertEquals(Arrays.asList(123L, 123L), deadlines);
   }
 
   @Test
@@ -88,7 +109,7 @@ public class PipeDataNodeTaskTest {
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
       final Future<?> start = executor.submit(task::start);
-      Assert.assertTrue(sinkStartEntered.await(1, TimeUnit.SECONDS));
+      Assert.assertTrue(sinkStartEntered.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS));
 
       final CountDownLatch stopAttempted = new CountDownLatch(1);
       final Future<?> stop =
@@ -97,12 +118,12 @@ public class PipeDataNodeTaskTest {
                 stopAttempted.countDown();
                 task.stop();
               });
-      Assert.assertTrue(stopAttempted.await(1, TimeUnit.SECONDS));
+      Assert.assertTrue(stopAttempted.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS));
       Assert.assertThrows(TimeoutException.class, () -> stop.get(100, TimeUnit.MILLISECONDS));
 
       allowSinkStartToComplete.countDown();
-      start.get(1, TimeUnit.SECONDS);
-      stop.get(1, TimeUnit.SECONDS);
+      start.get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+      stop.get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     } finally {
       allowSinkStartToComplete.countDown();
       executor.shutdownNow();
@@ -177,6 +198,22 @@ public class PipeDataNodeTaskTest {
         Thread.currentThread().interrupt();
         throw new IllegalStateException(e);
       }
+    }
+  }
+
+  private static class DeadlineRecordingStage extends RecordingStage {
+
+    private final List<Long> deadlines;
+
+    private DeadlineRecordingStage(
+        final String stageName, final List<String> stageEvents, final List<Long> deadlines) {
+      super(stageName, stageEvents);
+      this.deadlines = deadlines;
+    }
+
+    @Override
+    public void awaitFirstExecutionUntil(final long firstExecutionDeadlineNanos) {
+      deadlines.add(firstExecutionDeadlineNanos);
     }
   }
 }

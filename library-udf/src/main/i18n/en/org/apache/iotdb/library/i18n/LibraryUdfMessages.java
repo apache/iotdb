@@ -357,4 +357,13 @@ public final class LibraryUdfMessages {
 
   public static final String EXCEPTION_PARAMETER_Q1_SHOULD_BE_SMALLER_THAN_Q3_74CEA186 =
       "parameter $q1$ should be smaller than $q3$";
+
+  public static final String EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB =
+      "character to be escaped is missing";
+
+  public static final String EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE =
+      "Illegal group reference";
+
+  public static final String EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA =
+      "Named capturing group is missing trailing '}'";
 }

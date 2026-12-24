@@ -497,4 +497,7 @@ public final class CommonMessages {
   public static final String LOG_EXCEPTION_THROWN_BY_SCHEDULER_DISCARDED_TASK_A219ACAC = "Exception thrown by scheduler; discarded task";
   public static final String EXCEPTION_WEIGHT_CANNOT_BE_NEGATIVE_ARG_224339E2 = "weight cannot be negative: %s";
   public static final String LOG_EXCEPTION_THROWN_BY_STATS_COUNTER_259634D3 = "Exception thrown by stats counter";
+  public static final String
+      EXCEPTION_PATTERN_MATCHING_THRESHOLD_MUST_BE_GREATER_THAN_0_BUT_WAS_ARG_793E5A4D =
+          "pattern_matching_threshold must be greater than 0, but was %d.";
 }

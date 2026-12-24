@@ -50,7 +50,7 @@ public class BatchCompactionPlan {
         new Pair<>(reader.getFileName(), chunkMetadata.getOffsetOfChunkHeader());
     Chunk chunk = cachedTimeChunks.get(key);
     if (chunk == null) {
-      chunk = reader.readMemChunk(chunkMetadata);
+      chunk = reader.readMemChunk(chunkMetadata).decryptToPlaintext();
     }
     chunk.getData().rewind();
     return chunk;

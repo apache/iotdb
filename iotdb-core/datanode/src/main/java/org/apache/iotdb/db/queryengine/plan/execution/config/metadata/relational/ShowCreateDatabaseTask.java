@@ -28,6 +28,7 @@ import org.apache.iotdb.db.queryengine.common.header.DatasetHeaderFactory;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
 import org.apache.iotdb.db.queryengine.plan.execution.config.IConfigTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.executor.IConfigTaskExecutor;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
@@ -55,7 +56,9 @@ public class ShowCreateDatabaseTask implements IConfigTask {
   }
 
   public static void buildTsBlock(
-      final TDatabaseInfo databaseInfo, final SettableFuture<ConfigTaskResult> future) {
+      final TDatabaseInfo databaseInfo,
+      final String createSql,
+      final SettableFuture<ConfigTaskResult> future) {
     final List<TSDataType> outputDataTypes =
         ColumnHeaderConstant.showCreateDatabaseColumnHeaders.stream()
             .map(ColumnHeader::getColumnType)
@@ -66,10 +69,7 @@ public class ShowCreateDatabaseTask implements IConfigTask {
     builder
         .getColumnBuilder(0)
         .writeBinary(new Binary(databaseInfo.getName(), TSFileConfig.STRING_CHARSET));
-    builder
-        .getColumnBuilder(1)
-        .writeBinary(
-            new Binary(getShowCreateDatabaseSQL(databaseInfo), TSFileConfig.STRING_CHARSET));
+    builder.getColumnBuilder(1).writeBinary(new Binary(createSql, TSFileConfig.STRING_CHARSET));
     builder.declarePosition();
 
     final DatasetHeader datasetHeader = DatasetHeaderFactory.getShowCreateDatabaseColumnHeader();
@@ -92,5 +92,37 @@ public class ShowCreateDatabaseTask implements IConfigTask {
         .append(databaseInfo.getMaxDataRegionNum())
         .append(")")
         .toString();
+  }
+
+  public static String getShowCreateTreeDatabaseSQL(
+      final TDatabaseInfo databaseInfo,
+      final List<String> pathNodes,
+      final boolean canSetMaxSchemaRegionGroupNum,
+      final boolean canSetMaxDataRegionGroupNum) {
+    final StringBuilder builder = new StringBuilder("CREATE DATABASE ").append(pathNodes.get(0));
+    for (int i = 1; i < pathNodes.size(); i++) {
+      final String node = pathNodes.get(i);
+      builder
+          .append('.')
+          .append(
+              node.startsWith("`") && node.endsWith("`")
+                  ? node
+                  : ShowCreateFunctionTask.quoteTreeIdentifier(node));
+    }
+    builder
+        .append(" WITH TTL=")
+        .append(databaseInfo.getTTL())
+        .append(", TIME_PARTITION_INTERVAL=")
+        .append(databaseInfo.getTimePartitionInterval());
+    if (canSetMaxSchemaRegionGroupNum) {
+      builder.append(", MAX_SCHEMA_REGION_GROUP_NUM=").append(databaseInfo.getMaxSchemaRegionNum());
+    }
+    if (canSetMaxDataRegionGroupNum) {
+      builder.append(", MAX_DATA_REGION_GROUP_NUM=").append(databaseInfo.getMaxDataRegionNum());
+    }
+    if (databaseInfo.isSetNeedLastCache()) {
+      builder.append(", NEED_LAST_CACHE=").append(databaseInfo.isNeedLastCache());
+    }
+    return builder.toString();
   }
 }

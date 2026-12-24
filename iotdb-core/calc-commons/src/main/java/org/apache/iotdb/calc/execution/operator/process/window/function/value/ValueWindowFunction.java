@@ -21,7 +21,9 @@ package org.apache.iotdb.calc.execution.operator.process.window.function.value;
 
 import org.apache.iotdb.calc.execution.operator.process.window.function.WindowFunction;
 import org.apache.iotdb.calc.execution.operator.process.window.partition.Partition;
+import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.utils.TypeServices;
+import org.apache.iotdb.commons.exception.SemanticException;
 
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
@@ -46,6 +48,14 @@ public abstract class ValueWindowFunction implements WindowFunction {
 
   public abstract void transform(
       Partition partition, ColumnBuilder builder, int index, int frameStart, int frameEnd);
+
+  protected static long getOffset(Partition partition, int offsetChannel, int index) {
+    long offset = offsetChannel >= 0 ? partition.getLong(offsetChannel, index) : 1;
+    if (offset < 0) {
+      throw new SemanticException(CalcMessages.EXCEPTION_OFFSET_MUST_BE_AT_LEAST_0_D5F2323B);
+    }
+    return offset;
+  }
 
   protected void writeDefaultValue(
       Partition partition, int defaultValChannel, int index, ColumnBuilder builder) {

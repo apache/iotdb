@@ -50,12 +50,14 @@ import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredica
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
+import org.apache.iotdb.db.storageengine.dataregion.read.filescan.IChunkHandle;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.wal.WALManager;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALEntry;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALReader;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALFakeNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
+import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTest;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.listener.AbstractResultListener;
@@ -64,13 +66,16 @@ import org.apache.iotdb.db.storageengine.rescon.memory.PrimitiveArrayManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryBlock;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
+import org.apache.iotdb.db.utils.MemUtils;
 import org.apache.iotdb.db.utils.constant.TestConstant;
 import org.apache.iotdb.db.utils.datastructure.AlignedTVList;
+import org.apache.iotdb.db.utils.datastructure.TVList;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.external.commons.io.FileUtils;
+import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
@@ -81,7 +86,9 @@ import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Path;
 import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.read.common.TimeRange;
+import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.expression.QueryExpression;
+import org.apache.tsfile.read.filter.factory.TimeFilterApi;
 import org.apache.tsfile.read.query.dataset.QueryDataSet;
 import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.utils.Binary;
@@ -89,6 +96,7 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.datapoint.DataPoint;
+import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.After;
 import org.junit.Assert;
@@ -97,15 +105,19 @@ import org.junit.Test;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -126,8 +138,8 @@ public class TsFileProcessorTest {
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
   private TsFileProcessor processor;
-  private final String storageGroup = "root.vehicle";
-  private DataRegionInfo sgInfo;
+  private final String database = "root.vehicle";
+  private DataRegionInfo databaseInfo;
   private final String filePath = TestConstant.getTestTsFilePath("root.vehicle", 0, 0, 0);
   private final String deviceId = "root.vehicle.d0";
   private final String measurementId = "s0";
@@ -151,7 +163,7 @@ public class TsFileProcessorTest {
     defaultTargetChunkPointNum = config.getTargetChunkPointNum();
     defaultTargetChunkSize = config.getTargetChunkSize();
     EnvironmentUtils.envSetUp();
-    sgInfo = new DataRegionInfo(new DataRegionTest.DummyDataRegion(systemDir, storageGroup));
+    databaseInfo = new DataRegionInfo(new DataRegionTest.DummyDataRegion(systemDir, database));
     context = EnvironmentUtils.TEST_QUERY_CONTEXT;
   }
 
@@ -176,9 +188,9 @@ public class TsFileProcessorTest {
   public void testRegisterToTsFileCachesTableSchemaByVersion() throws IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
@@ -256,17 +268,17 @@ public class TsFileProcessorTest {
     try {
       processor =
           new TsFileProcessor(
-              storageGroup,
+              database,
               SystemFileFactory.INSTANCE.getFile(filePath),
-              sgInfo,
+              databaseInfo,
               this::closeTsFileProcessor,
               (tsFileProcessor, updateMap, systemFlushTime) -> {
                 // Take over flushing after asyncClose's guard, before FlushManager registration.
                 tsFileProcessor.setManagedByFlushManager(true);
               },
               true);
-      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(sgInfo));
-      sgInfo.initTsFileProcessorInfo(processor);
+      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(databaseInfo));
+      databaseInfo.initTsFileProcessorInfo(processor);
       TSRecord record = new TSRecord(deviceId, 1);
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, "1"));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
@@ -341,21 +353,21 @@ public class TsFileProcessorTest {
     try {
       processor =
           new TsFileProcessor(
-              storageGroup,
+              database,
               SystemFileFactory.INSTANCE.getFile(filePath),
-              sgInfo,
+              databaseInfo,
               this::closeTsFileProcessor,
               (tsFileProcessor, updateMap, systemFlushTime) -> {
                 // Take over flushing after asyncClose's guard, before FlushManager registration.
                 tsFileProcessor.setManagedByFlushManager(true);
               },
               true);
-      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(sgInfo));
-      sgInfo.initTsFileProcessorInfo(processor);
+      processor.setTsFileProcessorInfo(new TsFileProcessorInfo(databaseInfo));
+      databaseInfo.initTsFileProcessorInfo(processor);
       WALNode walNode =
           (WALNode)
               WALManager.getInstance()
-                  .applyForWALNode(WALManager.getApplicantUniqueId(storageGroup, true));
+                  .applyForWALNode(WALManager.getApplicantUniqueId(database, true));
 
       Assert.assertNull(processor.getWorkMemTable());
       logDeletionForTest(tableModel, 1);
@@ -434,7 +446,7 @@ public class TsFileProcessorTest {
               new PlanNodeId(""),
               new TableDeletionEntry(
                   new DeletionPredicate("t2"), new TimeRange(Long.MIN_VALUE, Long.MAX_VALUE)),
-              storageGroup);
+              database);
       deletion.setSearchIndex(searchIndex);
       listener = processor.logDeleteDataNodeInWAL(deletion);
     } else {
@@ -456,17 +468,17 @@ public class TsFileProcessorTest {
     logger.info("testWriteAndFlush begin..");
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     NonAlignedFullPath fullPath =
         new NonAlignedFullPath(
@@ -525,17 +537,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkPointNum(40);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     NonAlignedFullPath fullPath =
         new NonAlignedFullPath(
@@ -594,17 +606,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkSize(1536L);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     NonAlignedFullPath fullPath =
         new NonAlignedFullPath(
@@ -667,17 +679,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkPointNum(40);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     AlignedFullPath fullPath =
         new AlignedFullPath(
@@ -747,17 +759,17 @@ public class TsFileProcessorTest {
     config.setTargetChunkSize(1536L);
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
     AlignedFullPath fullPath =
         new AlignedFullPath(
@@ -829,16 +841,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     // Test Tablet
     processor.insertTablet(
         genInsertTableNode(0, true),
@@ -936,6 +948,366 @@ public class TsFileProcessorTest {
         processor.getWorkMemTable().getTVListsRamCost() - ramCostBeforeNewBlock);
   }
 
+  // Rewriting matching Binary timestamps replaces the two non-null payloads in place, preserving
+  // the bitmap-null cell and releasing only the prior payload memory that was charged.
+  @Test
+  public void alignedBinaryTabletOverwriteReleasesReplacedTextDataMemory()
+      throws IOException, WriteProcessException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-binary-overwrite");
+    String[] oldValues = {"old-0", "old-1", "old-2"};
+    processor.insertTablet(
+        genAlignedBinaryTablet(oldValues),
+        Collections.singletonList(new int[] {0, oldValues.length}),
+        new TSStatus[oldValues.length],
+        true,
+        new long[5]);
+
+    IMemTable memTable = processor.getWorkMemTable();
+    long ramCostBeforeOverwrite = memTable.getTVListsRamCost();
+    long arrayMemoryBeforeOverwrite = memTable.getArrayMemoryBlock().getUsedMemoryInBytes();
+    long binaryMemoryBeforeOverwrite = memTable.getBinaryMemoryBlock().getUsedMemoryInBytes();
+    long databaseCostBeforeOverwrite = databaseInfo.getMemCost();
+    long memSizeBeforeOverwrite = memTable.memSize();
+    String[] newValues = {"replacement-0", "replacement-1", "replacement-2"};
+    InsertTabletNode overwriteTablet = genAlignedBinaryTablet(newValues);
+    BitMap nullValues = new BitMap(newValues.length);
+    nullValues.mark(2);
+    overwriteTablet.setBitMaps(new BitMap[] {nullValues});
+    processor.insertTablet(
+        overwriteTablet,
+        Collections.singletonList(new int[] {0, newValues.length}),
+        new TSStatus[newValues.length],
+        true,
+        new long[5]);
+
+    long reclaimedTextPayloadBytes = binaryColumnSize(oldValues, nullValues);
+    long newTextPayloadBytes = binaryColumnSize(newValues, nullValues);
+    Assert.assertEquals(
+        arrayMemoryBeforeOverwrite, memTable.getArrayMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(
+        binaryMemoryBeforeOverwrite - reclaimedTextPayloadBytes + newTextPayloadBytes,
+        memTable.getBinaryMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(
+        ramCostBeforeOverwrite - reclaimedTextPayloadBytes + newTextPayloadBytes,
+        memTable.getTVListsRamCost());
+    Assert.assertEquals(
+        databaseCostBeforeOverwrite - reclaimedTextPayloadBytes + newTextPayloadBytes,
+        databaseInfo.getMemCost());
+    Assert.assertEquals(
+        memSizeBeforeOverwrite + newTextPayloadBytes - reclaimedTextPayloadBytes,
+        memTable.memSize());
+    Assert.assertEquals(
+        oldValues[2],
+        getAlignedMemChunk(deviceId).getWorkingTVList().getBinaryByValueIndex(2, 0).toString());
+  }
+
+  // A full matching Tablet rewrite must preserve the TVList row count and fixed-array accounting
+  // while replacing values across a TVList block boundary.
+  @Test
+  public void alignedTabletOverwriteReusesBlocksAndKeepsRamAccountingAccurate()
+      throws MetadataException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-overwrite");
+    int rowCount = PrimitiveArrayManager.ARRAY_SIZE + 3;
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s0", "s1"}, rowCount, 0),
+        Collections.singletonList(new int[] {0, rowCount}),
+        new TSStatus[rowCount],
+        true,
+        new long[5]);
+
+    AlignedTVList workingTVList = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long ramCostBeforeOverwrite = processor.getWorkMemTable().getTVListsRamCost();
+    long memSizeBeforeOverwrite = processor.getWorkMemTable().memSize();
+    InsertTabletNode overwriteTablet = genAlignedTablet(new String[] {"s0", "s1"}, rowCount, 0);
+    for (int rowIndex = 0; rowIndex < rowCount; rowIndex++) {
+      ((int[]) overwriteTablet.getColumns()[0])[rowIndex] = rowIndex + 1000;
+    }
+
+    processor.insertTablet(
+        overwriteTablet,
+        Collections.singletonList(new int[] {0, rowCount}),
+        new TSStatus[rowCount],
+        true,
+        new long[5]);
+
+    Assert.assertEquals(rowCount, workingTVList.rowCount());
+    Assert.assertEquals(ramCostBeforeOverwrite, processor.getWorkMemTable().getTVListsRamCost());
+    Assert.assertEquals(memSizeBeforeOverwrite, processor.getWorkMemTable().memSize());
+    Assert.assertEquals(1000, workingTVList.getIntByValueIndex(0, 0));
+    Assert.assertEquals(
+        1000 + PrimitiveArrayManager.ARRAY_SIZE,
+        workingTVList.getIntByValueIndex(PrimitiveArrayManager.ARRAY_SIZE, 0));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // A shorter matching Tablet replaces only the suffix, retaining the earlier rows and avoiding
+  // reservations for another timestamp or value-array block.
+  @Test
+  public void alignedTabletOverwriteMatchingSuffixKeepsRamAccountingAccurate()
+      throws MetadataException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-overwrite-suffix");
+    int initialRowCount = PrimitiveArrayManager.ARRAY_SIZE + 5;
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s0", "s1"}, initialRowCount, 0),
+        Collections.singletonList(new int[] {0, initialRowCount}),
+        new TSStatus[initialRowCount],
+        true,
+        new long[5]);
+
+    AlignedTVList workingTVList = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long ramCostBeforeOverwrite = processor.getWorkMemTable().getTVListsRamCost();
+    int suffixRowCount = 8;
+    int suffixStartTime = initialRowCount - suffixRowCount;
+    InsertTabletNode overwriteTablet =
+        genAlignedTablet(new String[] {"s0", "s1"}, suffixRowCount, suffixStartTime);
+    for (int rowIndex = 0; rowIndex < suffixRowCount; rowIndex++) {
+      ((int[]) overwriteTablet.getColumns()[0])[rowIndex] += suffixStartTime + 2000;
+    }
+
+    processor.insertTablet(
+        overwriteTablet,
+        Collections.singletonList(new int[] {0, suffixRowCount}),
+        new TSStatus[suffixRowCount],
+        true,
+        new long[5]);
+
+    Assert.assertEquals(initialRowCount, workingTVList.rowCount());
+    Assert.assertEquals(ramCostBeforeOverwrite, processor.getWorkMemTable().getTVListsRamCost());
+    Assert.assertEquals(
+        PrimitiveArrayManager.ARRAY_SIZE, workingTVList.getTime(PrimitiveArrayManager.ARRAY_SIZE));
+    Assert.assertEquals(
+        PrimitiveArrayManager.ARRAY_SIZE + 2000,
+        workingTVList.getIntByValueIndex(PrimitiveArrayManager.ARRAY_SIZE, 0));
+    Assert.assertEquals(
+        suffixStartTime + 2000, workingTVList.getIntByValueIndex(suffixStartTime, 0));
+    Assert.assertEquals(initialRowCount - 1L, workingTVList.getTime(initialRowCount - 1));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // Bitmap-null cells retain their previous value during an aligned in-place overwrite and keep
+  // their original memSize charge.
+  @Test
+  public void alignedTabletNullBitmapPreservesOverwriteMemSize()
+      throws IllegalPathException, WriteProcessException {
+    PrimitiveMemTable memTable = new PrimitiveMemTable(database, "0");
+    memTable.insertAlignedTablet(genAlignedTablet(new String[] {"s0"}, 3, 0), 0, 3, null);
+    long memSizeBeforeOverwrite = memTable.memSize();
+
+    InsertTabletNode overwriteTablet = genAlignedTablet(new String[] {"s0"}, 3, 0);
+    BitMap nullValues = new BitMap(3);
+    nullValues.mark(1);
+    overwriteTablet.setBitMaps(new BitMap[] {nullValues});
+    memTable.insertAlignedTablet(overwriteTablet, 0, 3, null);
+
+    Assert.assertEquals(memSizeBeforeOverwrite, memTable.memSize());
+    IDeviceID targetDeviceId = IDeviceID.Factory.DEFAULT_FACTORY.create(deviceId);
+    AlignedWritableMemChunkGroup chunkGroup =
+        (AlignedWritableMemChunkGroup) memTable.getWritableMemChunkGroup(targetDeviceId);
+    Assert.assertEquals(
+        1, chunkGroup.getAlignedMemChunk().getWorkingTVList().getIntByValueIndex(1, 0));
+  }
+
+  // A WAL-restored sparse aligned memtable has no insertion charge history. Replaying a matching
+  // Tablet must leave memSize equal to final TVList contents, including retained Binary bytes.
+  @Test
+  public void alignedTabletRecoveryRecalculatesMemSizeFromStoredValues()
+      throws MetadataException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".aligned-overwrite-sparse-charges");
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s0"}, 10, 0),
+        Collections.singletonList(new int[] {0, 10}),
+        new TSStatus[10],
+        true,
+        new long[5]);
+    processor.insertTablet(
+        genAlignedTablet(new String[] {"s1"}, 10, 10),
+        Collections.singletonList(new int[] {0, 10}),
+        new TSStatus[10],
+        true,
+        new long[5]);
+
+    IMemTable memTable = processor.getWorkMemTable();
+    Assert.assertEquals(320, memTable.memSize());
+    WALByteBufferForTest walBuffer =
+        new WALByteBufferForTest(ByteBuffer.allocate(memTable.serializedSize()));
+    memTable.serializeToWAL(walBuffer);
+    Assert.assertEquals(walBuffer.getBuffer().capacity(), walBuffer.getBuffer().position());
+    memTable =
+        AbstractMemTable.Factory.create(
+            new DataInputStream(new ByteArrayInputStream(walBuffer.getBuffer().array())));
+    Assert.assertEquals(320, memTable.memSize());
+    memTable.insertAlignedTablet(
+        genAlignedTablet(new String[] {"s0", "s1"}, 20, 0), 0, 20, new TSStatus[20]);
+
+    memTable.recalculateMemSizeFromTVLists();
+    Assert.assertEquals(400, memTable.memSize());
+
+    String[] binaryValues = {"a", "bb", "ccc"};
+    memTable.insertAlignedTablet(
+        genAlignedBinaryTablet(binaryValues), 0, binaryValues.length, null);
+    memTable.recalculateMemSizeFromTVLists();
+    Assert.assertEquals(
+        400 + binaryValues.length * (Long.BYTES + Integer.BYTES) + binaryColumnSize(binaryValues),
+        memTable.memSize());
+  }
+
+  // Recalculating a non-aligned memtable after recovery counts each stored timestamp and value.
+  @Test
+  public void nonAlignedRecoveryRecalculatesMemSizeFromNonNullValues()
+      throws IllegalPathException, WriteProcessException {
+    IMemTable memTable = new PrimitiveMemTable(database, "0");
+    InsertTabletNode tablet = genSingleMeasurementTablet(3, false);
+    memTable.insertTablet(tablet, 0, 3);
+
+    memTable.recalculateMemSizeFromTVLists();
+
+    Assert.assertEquals(3 * (Long.BYTES + Integer.BYTES), memTable.memSize());
+  }
+
+  // A non-aligned Binary Tablet with a bitmap null must update MemTable accounting during the
+  // chunk group's row scan while preserving the group's physical Binary-size estimate.
+  @Test
+  public void nonAlignedTabletSharesItsMemSizeScanWithChunkAccounting()
+      throws IllegalPathException, WriteProcessException {
+    IMemTable memTable = new PrimitiveMemTable(database, "0");
+    String measurement = "sText";
+    long[] times = {0, 1, 2};
+    Binary[] values = {
+      new Binary("first".getBytes(StandardCharsets.UTF_8)),
+      new Binary("ignored".getBytes(StandardCharsets.UTF_8)),
+      new Binary("last".getBytes(StandardCharsets.UTF_8))
+    };
+    BitMap nulls = new BitMap(times.length);
+    nulls.mark(1);
+    InsertTabletNode tablet =
+        new InsertTabletNode(
+            new QueryId("non_aligned_accounting").genPlanNodeId(),
+            new PartialPath(deviceId),
+            false,
+            new String[] {measurement},
+            new TSDataType[] {TSDataType.TEXT},
+            new MeasurementSchema[] {new MeasurementSchema(measurement, TSDataType.TEXT, encoding)},
+            times,
+            new BitMap[] {nulls},
+            new Object[] {values},
+            times.length);
+
+    memTable.insertTablet(tablet, 0, times.length);
+
+    Assert.assertEquals(2L * (Long.BYTES + TSDataType.TEXT.getDataTypeSize()), memTable.memSize());
+    IWritableMemChunkGroup group =
+        ((AbstractMemTable) memTable)
+            .getWritableMemChunkGroup(IDeviceID.Factory.DEFAULT_FACTORY.create(deviceId));
+    Assert.assertEquals(group.calculateActualMemSizeFromTVLists(), group.getMemSize());
+  }
+
+  // Deleting aligned values removes their fixed-width charge while retained timestamp and index
+  // rows remain charged after every value column has been deleted.
+  @Test
+  public void alignedDeleteReleasesColumnValuesAndRetainsRowAccounting()
+      throws IllegalPathException, WriteProcessException {
+    PrimitiveMemTable memTable = new PrimitiveMemTable(database, "0");
+    memTable.insertAlignedTablet(genAlignedTablet(new String[] {"s0", "s1"}, 4, 0), 0, 4, null);
+    Assert.assertEquals(
+        4 * (Long.BYTES + Integer.BYTES) + 4 * Integer.BYTES + 4 * Integer.BYTES,
+        memTable.memSize());
+
+    memTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 1, 2),
+        false);
+    Assert.assertEquals(
+        4 * (Long.BYTES + Integer.BYTES) + 2 * Integer.BYTES + 4 * Integer.BYTES,
+        memTable.memSize());
+
+    memTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s1", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(4 * (Long.BYTES + Integer.BYTES) + 2 * Integer.BYTES, memTable.memSize());
+
+    memTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(4 * (Long.BYTES + Integer.BYTES), memTable.memSize());
+  }
+
+  // Bitmap-compacted non-aligned rows disappear on deletion. Binary deletion removes charged
+  // payloads, and a subsequent overwrite reclaims physical payloads while subtracting only payloads
+  // still present in memSize.
+  @Test
+  public void nonAlignedAndBinaryDeletesReleaseMemSize()
+      throws IllegalPathException, WriteProcessException {
+    PrimitiveMemTable bitmapNullMemTable = new PrimitiveMemTable(database, "0");
+    InsertTabletNode bitmapNullTablet = genSingleMeasurementTablet(4, false);
+    BitMap bitmapNullValues = new BitMap(4);
+    bitmapNullValues.mark(1);
+    bitmapNullTablet.setBitMaps(new BitMap[] {bitmapNullValues});
+    bitmapNullMemTable.insertTablet(bitmapNullTablet, 0, 4);
+    Assert.assertEquals(3 * (Long.BYTES + Integer.BYTES), bitmapNullMemTable.memSize());
+    bitmapNullMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(0, bitmapNullMemTable.memSize());
+
+    PrimitiveMemTable nonAlignedMemTable = new PrimitiveMemTable(database, "0");
+    nonAlignedMemTable.insertTablet(genSingleMeasurementTablet(4, false), 0, 4);
+    Assert.assertEquals(4 * (Long.BYTES + Integer.BYTES), nonAlignedMemTable.memSize());
+    nonAlignedMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 1, 2),
+        false);
+    Assert.assertEquals(4 * Long.BYTES + 2 * Integer.BYTES, nonAlignedMemTable.memSize());
+    nonAlignedMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".s0", TSDataType.INT32), 0, 3),
+        false);
+    Assert.assertEquals(0, nonAlignedMemTable.memSize());
+
+    PrimitiveMemTable alignedBinaryMemTable = new PrimitiveMemTable(database, "0");
+    String[] binaryValues = {"a", "bb", "ccc"};
+    alignedBinaryMemTable.insertAlignedTablet(
+        genAlignedBinaryTablet(binaryValues), 0, binaryValues.length, null);
+    alignedBinaryMemTable.addTextDataSize(binaryColumnSize(binaryValues));
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES) + binaryColumnSize(binaryValues),
+        alignedBinaryMemTable.memSize());
+    alignedBinaryMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".sText", TSDataType.TEXT), 1, 1),
+        false);
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES)
+            + binaryColumnSize(new String[] {"a", "ccc"}),
+        alignedBinaryMemTable.memSize());
+
+    String[] replacementBinaryValues = {"replacement-a", "replacement-b", "replacement-c"};
+    IWritableMemChunkGroup.MemSizeWriteResult overwriteResult =
+        alignedBinaryMemTable.insertAlignedTabletWithMemoryDelta(
+            genAlignedBinaryTablet(replacementBinaryValues),
+            0,
+            replacementBinaryValues.length,
+            null);
+    Assert.assertEquals(
+        binaryColumnSize(binaryValues), overwriteResult.reclaimedPhysicalTextPayloadBytes());
+    Assert.assertEquals(
+        binaryColumnSize(new String[] {"a", "ccc"}),
+        overwriteResult.reclaimedMemSizeTextPayloadBytes());
+    alignedBinaryMemTable.addTextDataSize(binaryColumnSize(replacementBinaryValues));
+    alignedBinaryMemTable.releaseTextDataSize(overwriteResult.reclaimedMemSizeTextPayloadBytes());
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES)
+            + binaryColumnSize(replacementBinaryValues),
+        alignedBinaryMemTable.memSize());
+    IWritableMemChunkGroup alignedBinaryChunkGroup =
+        alignedBinaryMemTable.getWritableMemChunkGroup(
+            IDeviceID.Factory.DEFAULT_FACTORY.create(deviceId));
+    Assert.assertEquals(
+        alignedBinaryChunkGroup.calculateActualMemSizeFromTVLists(),
+        alignedBinaryChunkGroup.getMemSize());
+
+    alignedBinaryMemTable.delete(
+        new TreeDeletionEntry(new MeasurementPath(deviceId + ".sText", TSDataType.TEXT), 0, 2),
+        false);
+    Assert.assertEquals(
+        binaryValues.length * (Long.BYTES + Integer.BYTES), alignedBinaryMemTable.memSize());
+  }
+
   @Test
   public void alignedRowOnlyChargesMaterializedPrimitiveArrays()
       throws MetadataException, WriteProcessException, IOException, IllegalPathException {
@@ -1017,6 +1389,129 @@ public class TsFileProcessorTest {
   }
 
   @Test
+  public void alignedStructureMemoryAccountingSurvivesRepeatedSortAndOutOfOrderWrites()
+      throws ExecutionException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".sort-structure-accounting");
+    insertAlignedRow(processor, deviceId, 100L, false);
+    insertAlignedRow(processor, deviceId, 50L, false);
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+
+    for (int i = 1; i <= 10; i++) {
+      AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+      list.sort();
+      Assert.assertNotNull(list.getSegmentMovedMap());
+
+      insertAlignedRow(processor, deviceId, 50L - i, false);
+      Assert.assertNull(list.getSegmentMovedMap());
+      assertAlignedTvListRamCostMatchesActual(deviceId);
+    }
+
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    list.sort();
+    Assert.assertNotNull(list.getSegmentMovedMap());
+
+    // In-order write retains segmentMovedMap, charging its bytes into structureMemoryBlock.
+    insertAlignedRow(processor, deviceId, 200L, false);
+    Assert.assertNotNull(list.getSegmentMovedMap());
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+
+    // Next out-of-order write clears segmentMovedMap and releases only the accounted bytes.
+    insertAlignedRow(processor, deviceId, 1L, false);
+    Assert.assertNull(list.getSegmentMovedMap());
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+
+    processor.syncClose();
+    assertEquals(0, databaseInfo.getMemCost());
+  }
+
+  @Test
+  public void alignedStructureMemoryAccountingSurvivesMultiDeviceSortAndOutOfOrderBatch()
+      throws ExecutionException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".multi-device-sort-accounting");
+    String[] devices = {
+      "root.vehicle.sort_d0", "root.vehicle.sort_d1", "root.vehicle.sort_d2", "root.vehicle.sort_d3"
+    };
+
+    for (String targetDevice : devices) {
+      insertAlignedRow(processor, targetDevice, 100L, false);
+      insertAlignedRow(processor, targetDevice, 50L, false);
+    }
+    for (String targetDevice : devices) {
+      AlignedTVList list = getAlignedMemChunk(targetDevice).getWorkingTVList();
+      list.sort();
+      Assert.assertNotNull(list.getSegmentMovedMap());
+    }
+
+    InsertRowsNode batch = new InsertRowsNode(new PlanNodeId("multi-device-sort"));
+    for (int i = 0; i < devices.length; i++) {
+      TSRecord record = new TSRecord(devices[i], 10L);
+      record.addTuple(DataPoint.getDataPoint(dataType, measurementId, "10"));
+      InsertRowNode row = buildInsertRowNodeByTSRecord(record);
+      row.setAligned(true);
+      batch.addOneInsertRowNode(row, i);
+    }
+    processor.insertRows(batch, new long[5]);
+
+    long expectedArrayBytes = 0;
+    long expectedStructureBytes = 0;
+    long expectedTotalBytes = 0;
+    for (String targetDevice : devices) {
+      AlignedTVList list = getAlignedMemChunk(targetDevice).getWorkingTVList();
+      Assert.assertNull(list.getSegmentMovedMap());
+      expectedArrayBytes += list.getArrayRamSize();
+      expectedStructureBytes += list.getStructureRamSize();
+      expectedTotalBytes += list.calculateRamSize().getRamSize();
+    }
+    IMemTable table = processor.getWorkMemTable();
+    Assert.assertEquals(expectedArrayBytes, table.getArrayMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(
+        expectedStructureBytes, table.getStructureMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(expectedTotalBytes, table.getTVListsRamCost());
+
+    processor.syncClose();
+    assertEquals(0, databaseInfo.getMemCost());
+  }
+
+  @Test
+  public void alignedStructureMemoryAccountingSurvivesCloneAndPartialCloneReplacement()
+      throws ExecutionException, WriteProcessException, IOException, IllegalPathException {
+    processor = newTestProcessor(filePath + ".clone-sort-structure-accounting");
+    insertAlignedRow(processor, deviceId, 100L, false);
+    insertAlignedRow(processor, deviceId, 50L, false);
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+
+    // Simulate query-side clone-on-write replacing the working TVList, followed by query sort and
+    // an out-of-order write that clears segmentMovedMap.
+    AlignedWritableMemChunk memChunk = getAlignedMemChunk(deviceId);
+    AlignedTVList original = memChunk.getWorkingTVList();
+    AlignedTVList fullClone = original.clone();
+    memChunk.setWorkingTVList(fullClone);
+    fullClone.sort();
+    Assert.assertNotNull(fullClone.getSegmentMovedMap());
+
+    insertAlignedRow(processor, deviceId, 40L, false);
+    Assert.assertNull(fullClone.getSegmentMovedMap());
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+
+    // Repeat for partial clone replacement.
+    AlignedTVList.PartialClonePlan plan = fullClone.preparePartialClone(Collections.singleton(0));
+    plan.commit();
+    AlignedTVList partialClone = plan.getCloneList();
+    memChunk.setWorkingTVList(partialClone);
+    partialClone.sort();
+    Assert.assertNotNull(partialClone.getSegmentMovedMap());
+
+    insertAlignedRow(processor, deviceId, 30L, false);
+    Assert.assertNull(partialClone.getSegmentMovedMap());
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+
+    original.clear();
+    fullClone.clear();
+    processor.syncClose();
+    assertEquals(0, databaseInfo.getMemCost());
+  }
+
+  @Test
   public void alignedTabletRamCostSnapshotUsesSingleDeviceFastPath() {
     IMemTable memTable = new PrimitiveMemTable("root.snapshot", "0");
     IDeviceID firstDevice = IDeviceID.Factory.DEFAULT_FACTORY.create("root.snapshot.d0");
@@ -1069,6 +1564,933 @@ public class TsFileProcessorTest {
     Assert.assertEquals(1, relationalSplitCalls[0]);
   }
 
+  // Adding s1 to an existing device must charge one metadata entry on either write path.
+  // Repeating the same write must reuse the entry.
+  @Test
+  public void alignedRowsChargeNewMeasurementsOnce() throws Exception {
+    processor = newTestProcessor(filePath);
+    long entryBytes =
+        ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
+    insertAlignedRow(processor, deviceId, 0, false);
+    long before = getTsFileMetadataBytes();
+    insertAlignedRow(processor, deviceId, 1, true);
+    assertEquals(entryBytes, getTsFileMetadataBytes() - before);
+    insertAlignedRow(processor, deviceId, 2, true);
+    assertEquals(entryBytes, getTsFileMetadataBytes() - before);
+
+    String otherDevice = "root.vehicle.d1";
+    insertAlignedRow(processor, otherDevice, 0, false);
+    before = getTsFileMetadataBytes();
+    InsertRowsNode rows = new InsertRowsNode(new PlanNodeId("metadata"));
+    rows.setAligned(true);
+    for (int i = 0; i < 2; i++) {
+      TSRecord record = new TSRecord(otherDevice, i + 1);
+      record.addTuple(DataPoint.getDataPoint(dataType, measurementId, "1"));
+      record.addTuple(DataPoint.getDataPoint(dataType, "s1", "2"));
+      InsertRowNode row = buildInsertRowNodeByTSRecord(record);
+      row.setAligned(true);
+      rows.addOneInsertRowNode(row, i);
+    }
+    processor.insertRows(rows, new long[5]);
+    assertEquals(entryBytes, getTsFileMetadataBytes() - before);
+  }
+
+  // A deleted column between live fields must stay absent after recovery, even when some
+  // handed-over lists predate the column. A later Tablet can reuse its name with a new type.
+  @Test
+  public void alignedSnapshotAllowsRecreatingDeletedColumnWithNewType() throws Exception {
+    for (boolean handover : new boolean[] {false, true}) {
+      IMemTable table = new PrimitiveMemTable(database, "0");
+      InsertTabletNode first = genAlignedTablet(new String[] {"s0"}, 2, 0);
+      table.insertAlignedTablet(first, 0, 2, null);
+      IDeviceID device = first.getDeviceID(0);
+      AlignedWritableMemChunk chunk =
+          (AlignedWritableMemChunk)
+              table.getWritableMemChunk(device, AlignedPath.VECTOR_PLACEHOLDER);
+      if (handover) {
+        chunk.handoverAlignedTvList();
+      }
+      InsertTabletNode text = genAlignedBinaryTablet(new String[] {"a", "b"});
+      text.getTimes()[0] = 2;
+      text.getTimes()[1] = 3;
+      table.insertAlignedTablet(text, 0, 2, null);
+      InsertTabletNode fields = genAlignedTablet(new String[] {"s2", "empty"}, 2, 2);
+      BitMap empty = new BitMap(2);
+      empty.markAll();
+      fields.setBitMaps(new BitMap[] {null, empty});
+      table.insertAlignedTablet(fields, 0, 2, null);
+      assertEquals(
+          2,
+          table.delete(
+              new TreeDeletionEntry(
+                  new MeasurementPath(device, "sText"), Long.MIN_VALUE, Long.MAX_VALUE),
+              true));
+      assertFalse(chunk.containsMeasurement("sText"));
+
+      IMemTable restored = roundTripAlignedMemTable(table);
+      AlignedWritableMemChunk recovered =
+          (AlignedWritableMemChunk)
+              restored.getWritableMemChunk(device, AlignedPath.VECTOR_PLACEHOLDER);
+      assertFalse(recovered.containsMeasurement("sText"));
+      assertTrue(recovered.containsMeasurement("empty"));
+      assertEquals(1, recovered.getMeasurementIndex("s2"));
+      AlignedTVList list = recovered.getWorkingTVList();
+      assertEquals(1, list.getIntByValueIndex(list.rowCount() - 1, 1));
+      if (handover) {
+        assertEquals(1, recovered.getSortedList().get(0).getTsDataTypes().size());
+      }
+      InsertTabletNode replacement = genAlignedTablet(new String[] {"sText"}, 1, 3);
+      ((int[]) replacement.getColumns()[0])[0] = 99;
+      restored.checkDataType(replacement);
+      assertEquals(1, restored.insertAlignedTablet(replacement, 0, 1, null));
+      assertEquals(
+          99, list.getIntByValueIndex(list.rowCount() - 1, recovered.getMeasurementIndex("sText")));
+      assertEquals(4, recovered.rowCount());
+      restored.recalculateMemSizeFromTVLists();
+      assertEquals(4L * (Long.BYTES + Integer.BYTES) + 5L * Integer.BYTES, restored.memSize());
+    }
+  }
+
+  private IMemTable roundTripAlignedMemTable(IMemTable table) throws IOException {
+    WALByteBufferForTest buffer =
+        new WALByteBufferForTest(ByteBuffer.allocate(table.serializedSize()));
+    table.serializeToWAL(buffer);
+    assertEquals(table.serializedSize(), buffer.getBuffer().position());
+    DataInputStream input =
+        new DataInputStream(new ByteArrayInputStream(buffer.getBuffer().array()));
+    IMemTable restored = AbstractMemTable.Factory.create(input);
+    assertEquals(-1, input.read());
+    return restored;
+  }
+
+  // Only the historical block receives a value. Closing the untouched open block must leave
+  // the new column's array and null bitmap absent.
+  @Test
+  public void alignedOverwriteOfClosedBlockKeepsOpenBlockLazy() throws Exception {
+    processor = newTestProcessor(filePath);
+    int size = PrimitiveArrayManager.ARRAY_SIZE;
+    List<int[]> ranges = Collections.singletonList(new int[] {0, 2 * size});
+    insertAndMeasureArrayReservation(genAlignedTablet(new String[] {"s0"}, 2 * size, 0), ranges);
+    InsertTabletNode historical = genAlignedTablet(new String[] {"s1"}, 2 * size, 0);
+    BitMap nulls = new BitMap(2 * size);
+    nulls.markRange(size, size);
+    historical.setBitMaps(new BitMap[] {nulls});
+    insertAndMeasureArrayReservation(historical, ranges);
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    assertEquals(2 * size, list.rowCount());
+    assertEquals(size - 1, list.getIntByValueIndex(size - 1, 1));
+    Assert.assertNull(list.getValues().get(1).get(1));
+    long before = list.getArrayRamSize();
+    long reserved =
+        insertAndMeasureArrayReservation(
+            genAlignedTablet(new String[] {"s0"}, 1, 2L * size),
+            Collections.singletonList(new int[] {0, 1}));
+    assertTrue(reserved >= list.getArrayRamSize() - before);
+    Assert.assertNull(list.getBitMaps());
+    assertTrue(list.isNullValue(size, 1));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // Sorting creates a physical row index, so a matching Tablet appends a duplicate timestamp.
+  // The appended value must remain visible to device and series scans filtered to that timestamp.
+  @Test
+  public void alignedIndexedWriteAppendsRowsVisibleToRegionScans() throws Exception {
+    IMemTable table = new PrimitiveMemTable(database, "0");
+    try {
+      InsertTabletNode initial = genAlignedTablet(new String[] {"s0"}, 3, 0);
+      initial.getTimes()[0] = 2;
+      initial.getTimes()[2] = 0;
+      BitMap nulls = new BitMap(3);
+      nulls.mark(0);
+      nulls.mark(2);
+      initial.setBitMaps(new BitMap[] {nulls});
+      table.insertAlignedTablet(initial, 0, 3, null);
+      IDeviceID device = initial.getDeviceID(0);
+      AlignedWritableMemChunk chunk =
+          (AlignedWritableMemChunk)
+              table.getWritableMemChunk(device, AlignedPath.VECTOR_PLACEHOLDER);
+      AlignedTVList list = chunk.getWorkingTVList();
+      list.sort();
+      InsertTabletNode suffix = genAlignedTablet(new String[] {"s1"}, 1, 2);
+      ((int[]) suffix.getColumns()[0])[0] = 99;
+      table.insertAlignedTablet(suffix, 0, 1, null);
+      assertEquals(4, list.rowCount());
+      assertEquals(99, list.getIntByValueIndex(list.getValueIndex(3), 1));
+
+      Map<String, List<IChunkHandle>> handles = new HashMap<>();
+      table.queryForDeviceRegionScan(
+          device, true, Long.MIN_VALUE, new HashMap<>(), handles, null, TimeFilterApi.eq(2));
+      assertTrue(handles.containsKey("s1"));
+      Assert.assertArrayEquals(new long[] {2, 2}, handles.get("s1").get(0).getPageStatisticsTime());
+      handles.clear();
+      table.queryForSeriesRegionScan(
+          new AlignedFullPath(device, Arrays.asList("s0", "s1"), chunk.getSchemaList()),
+          Long.MIN_VALUE,
+          new HashMap<>(),
+          handles,
+          null,
+          TimeFilterApi.eq(2));
+      assertTrue(handles.containsKey("s1"));
+      Assert.assertArrayEquals(new long[] {2, 2}, handles.get("s1").get(0).getPageStatisticsTime());
+
+      List<IMeasurementSchema> physicalSchemas = chunk.getSchemaList();
+      List<List<IMeasurementSchema>> querySchemas =
+          Arrays.asList(
+              Collections.singletonList(physicalSchemas.get(1)),
+              Arrays.asList(physicalSchemas.get(1), physicalSchemas.get(0)));
+      List<List<String>> queryMeasurements =
+          Arrays.asList(Collections.singletonList("s1"), Arrays.asList("s1", "s0"));
+      for (int queryIndex = 0; queryIndex < querySchemas.size(); queryIndex++) {
+        handles.clear();
+        table.queryForSeriesRegionScan(
+            new AlignedFullPath(
+                device, queryMeasurements.get(queryIndex), querySchemas.get(queryIndex)),
+            Long.MIN_VALUE,
+            new HashMap<>(),
+            handles,
+            Collections.emptyList(),
+            TimeFilterApi.eq(2));
+        assertTrue(handles.containsKey("s1"));
+        Assert.assertArrayEquals(
+            new long[] {2, 2}, handles.get("s1").get(0).getPageStatisticsTime());
+        Assert.assertArrayEquals(new long[] {2}, handles.get("s1").get(0).getDataTime());
+      }
+    } finally {
+      table.release();
+    }
+  }
+
+  // An unsorted dense list must reserve only the arrays needed by its append path. Admission
+  // previously charged one array and bitmap for every input row as a possible indexed overwrite.
+  @Test
+  public void alignedUnsortedDenseListDoesNotOverreserveOverwriteArrays() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    config.setTVListSortThreshold(0);
+    try {
+      processor = newTestProcessor(filePath);
+      int blockSize = PrimitiveArrayManager.ARRAY_SIZE;
+      int rows = 64 * blockSize;
+      String[] fields = new String[16];
+      for (int column = 0; column < fields.length; column++) {
+        fields[column] = "s" + column;
+      }
+      InsertTabletNode initial = genAlignedTablet(fields, rows, 0);
+      initial.getTimes()[0] = 1;
+      initial.getTimes()[1] = 0;
+      insertAndMeasureArrayReservation(initial, Collections.singletonList(new int[] {0, rows}));
+      AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+      assertFalse(list.isSorted());
+      long before = list.getArrayRamSize();
+
+      long reserved =
+          insertAndMeasureArrayReservation(
+              genAlignedTablet(fields, blockSize / 2, rows - blockSize / 2),
+              Collections.singletonList(new int[] {0, blockSize / 2}));
+
+      long actualGrowth = list.getArrayRamSize() - before;
+      long oneBlockBytes =
+          AlignedTVList.alignedTvListArrayMemCost(
+              genAlignedTablet(fields, 1, rows).getDataTypes(), null);
+      assertEquals(rows + blockSize / 2, list.rowCount());
+      assertTrue(reserved >= actualGrowth);
+      assertTrue(reserved <= oneBlockBytes);
+      assertAlignedTvListRamCostMatchesActual(deviceId);
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // The matching maximum timestamp on an unsorted list is not a physical suffix. It must not
+  // mark later Tablet ranges as position-uncertain or reserve arrays that their append won't use.
+  @Test
+  public void alignedUnsortedListDoesNotTriggerOverwriteReservationForLaterRanges()
+      throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    config.setTVListSortThreshold(0);
+    try {
+      processor = newTestProcessor(filePath);
+      String[] fields = {"s0", "s1"};
+      InsertTabletNode initial = genAlignedTablet(fields, 4, 0);
+      initial.getTimes()[1] = 2;
+      initial.getTimes()[2] = 1;
+      insertAndMeasureArrayReservation(initial, Collections.singletonList(new int[] {0, 4}));
+      AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+      assertFalse(list.isSorted());
+      long before = list.getArrayRamSize();
+
+      InsertTabletNode append = genAlignedTablet(fields, 3, 3);
+      append.getTimes()[0] = 3;
+      append.getTimes()[1] = 4;
+      append.getTimes()[2] = 5;
+      long reserved =
+          insertAndMeasureArrayReservation(
+              append, Arrays.asList(new int[] {0, 1}, new int[] {1, 3}));
+
+      assertEquals(7, list.rowCount());
+      assertEquals(0, list.getArrayRamSize() - before);
+      assertEquals(0, reserved);
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // A sorted TVList with an index cannot be overwritten in place. Appending its matching suffix
+  // allocates the next block, including a sort-index array.
+  @Test
+  public void alignedIndexedWriteReservesAnAppendedBlock() throws Exception {
+    processor = newTestProcessor(filePath);
+    int size = PrimitiveArrayManager.ARRAY_SIZE;
+    int rows = 8 * size;
+    String[] fields = {"s0", "s1"};
+    InsertTabletNode initial = genAlignedTablet(fields, rows, 0);
+    for (int row = 0; row < rows; row++) {
+      initial.getTimes()[row] = rows - row - 1;
+    }
+    insertAndMeasureArrayReservation(initial, Collections.singletonList(new int[] {0, rows}));
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    list.sort();
+    Assert.assertNotNull(list.getIndices());
+    long before = list.getArrayRamSize();
+    long reserved =
+        insertAndMeasureArrayReservation(
+            genAlignedTablet(fields, size, rows - size),
+            Collections.singletonList(new int[] {0, size}));
+    assertEquals(list.alignedTvListArrayMemCost(), reserved);
+    assertTrue(reserved >= list.getArrayRamSize() - before);
+    assertEquals(rows + size, list.rowCount());
+    assertEquals(0, list.getIntByValueIndex(list.getValueIndex(rows - 1), 1));
+    assertEquals(size - 1, list.getIntByValueIndex(list.getValueIndex(rows + size - 1), 1));
+  }
+
+  // A matching range on an indexed TVList appends. Null and failed cells stay null while the
+  // newly populated column reserves only the appended block's value array and bitmap.
+  @Test
+  public void alignedIndexedWriteReservesAnAppendedSparseColumnBlock() throws Exception {
+    processor = newTestProcessor(filePath);
+    int size = PrimitiveArrayManager.ARRAY_SIZE;
+    int rows = 6 * size;
+    InsertTabletNode initial = genAlignedTablet(new String[] {"s0"}, rows, 0);
+    for (int row = 0; row < rows; row++) {
+      initial.getTimes()[row] = 6L * (row % size) + row / size;
+    }
+    insertAndMeasureArrayReservation(initial, Collections.singletonList(new int[] {0, rows}));
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    list.sort();
+    InsertTabletNode suffix = genAlignedTablet(new String[] {"s1"}, 12, rows - 12);
+    BitMap nulls = new BitMap(12);
+    nulls.mark(1);
+    nulls.mark(7);
+    suffix.setBitMaps(new BitMap[] {nulls});
+    TSStatus[] results = new TSStatus[12];
+    results[2] = results[8] = new TSStatus(TSStatusCode.OUT_OF_TTL.getStatusCode());
+    long before = list.getArrayRamSize();
+    long reserved =
+        measureArrayReservation(
+            () ->
+                processor.insertTablet(
+                    suffix,
+                    Collections.singletonList(new int[] {0, 12}),
+                    results,
+                    false,
+                    new long[5]));
+    assertTrue(reserved >= list.getArrayRamSize() - before);
+    assertEquals(rows + 12, list.rowCount());
+    Assert.assertNull(list.getValues().get(1).get(1));
+    Assert.assertNull(list.getValues().get(1).get(2));
+    assertTrue(list.isNullValue(list.getValueIndex(rows + 1), 1));
+    assertTrue(list.isNullValue(list.getValueIndex(rows + 2), 1));
+    assertEquals(11, list.getIntByValueIndex(list.getValueIndex(rows + 11), 1));
+  }
+
+  // A deleted suffix in a WAL snapshot must stay deleted when a later Tablet rewrites its time.
+  // The newly written row must still be visible after replay.
+  @Test
+  public void alignedTabletReinsertsDeletedTimeAfterSnapshot() throws Exception {
+    IMemTable memTable = new PrimitiveMemTable(database, "0");
+    InsertTabletNode original = genAlignedTablet(new String[] {measurementId}, 2, 1);
+    memTable.insertAlignedTablet(original, 0, 2, null);
+    IDeviceID device = original.getDeviceID(0);
+    assertEquals(
+        1, memTable.delete(new TreeDeletionEntry(new MeasurementPath(device, "*"), 2, 2), true));
+    IMemTable restored = roundTripAlignedMemTable(memTable);
+
+    InsertTabletNode rewrite = genAlignedTablet(new String[] {measurementId}, 1, 2);
+    ((int[]) rewrite.getColumns()[0])[0] = 99;
+    restored.insertAlignedTablet(rewrite, 0, 1, null);
+    restored.recalculateMemSizeFromTVLists();
+    AlignedWritableMemChunk chunk =
+        (AlignedWritableMemChunk)
+            restored.getWritableMemChunk(device, AlignedPath.VECTOR_PLACEHOLDER);
+    TsBlock block =
+        chunk
+            .getWorkingTVList()
+            .buildTsBlock(2, Collections.singletonList(encoding), null, null, true);
+    assertEquals(2, block.getPositionCount());
+    assertEquals(2, block.getTimeByIndex(1));
+    assertEquals(99, block.getColumn(0).getInt(1));
+    assertEquals(3L * (Long.BYTES + Integer.BYTES) + 2L * Integer.BYTES, restored.memSize());
+  }
+
+  // The first null in an existing dense block allocates a bitmap even if the value array exists.
+  // Splitting the same Tablet must not charge it twice, and an all-null new field stays lazy.
+  @Test
+  public void alignedTabletReservesExplicitNullBitmapsOnce() throws Exception {
+    processor = newTestProcessor(filePath);
+    String[] columns = {"s0", "s1"};
+    insertAndMeasureArrayReservation(
+        genAlignedTablet(columns, 10, 0), Collections.singletonList(new int[] {0, 10}));
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long before = list.getArrayRamSize();
+    InsertTabletNode tablet = genAlignedTablet(new String[] {"s0", "s1", "s2"}, 4, 10);
+    BitMap someNulls = new BitMap(4);
+    someNulls.mark(1);
+    someNulls.mark(3);
+    BitMap allNulls = new BitMap(4);
+    allNulls.markAll();
+    tablet.setBitMaps(new BitMap[] {someNulls, allNulls, allNulls});
+    long reserved =
+        insertAndMeasureArrayReservation(tablet, Arrays.asList(new int[] {0, 2}, new int[] {2, 4}));
+    assertEquals(2 * AlignedTVList.bitmapRamCost(), reserved);
+    assertEquals(reserved, list.getArrayRamSize() - before);
+    assertTrue(list.isNullValue(11, 0));
+    assertTrue(list.isNullValue(10, 1));
+    Assert.assertNull(list.getValues().get(2).get(0));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // One failed row needs a bitmap in both an existing dense column and a newly populated block.
+  @Test
+  public void alignedTabletReservesFailedRowBitmaps() throws Exception {
+    processor = newTestProcessor(filePath);
+    int blockSize = PrimitiveArrayManager.ARRAY_SIZE;
+    String[] columns = {"s0"};
+    insertAndMeasureArrayReservation(
+        genAlignedTablet(columns, blockSize - 2, 0),
+        Collections.singletonList(new int[] {0, blockSize - 2}));
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long before = list.getArrayRamSize();
+    InsertTabletNode tablet = genAlignedTablet(columns, 4, blockSize - 2);
+    TSStatus failure = new TSStatus(TSStatusCode.OUT_OF_TTL.getStatusCode());
+    TSStatus[] results = {null, failure, failure, null};
+    long reserved =
+        measureArrayReservation(
+            () ->
+                processor.insertTablet(
+                    tablet,
+                    Collections.singletonList(new int[] {0, 4}),
+                    results,
+                    false,
+                    new long[5]));
+    assertEquals(
+        AlignedTVList.NEW_BLOCK_BASE_BYTES
+            + AlignedTVList.valueListArrayMemCost(dataType)
+            + 2 * AlignedTVList.bitmapRamCost(),
+        reserved);
+    assertTrue(reserved >= list.getArrayRamSize() - before);
+    assertTrue(list.isNullValue(blockSize - 1, 0));
+    assertTrue(list.isNullValue(blockSize, 0));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // A sparse Tablet ending exactly on a block boundary leaves the next single row to close it.
+  @Test
+  public void alignedRowReservesOmittedTabletTails() throws Exception {
+    checkSparseTabletFollowedByRows(false);
+  }
+
+  // The first row in a batch must reserve the previous Tablet's tails exactly once.
+  @Test
+  public void alignedRowsReserveOmittedTabletTails() throws Exception {
+    checkSparseTabletFollowedByRows(true);
+  }
+
+  private void checkSparseTabletFollowedByRows(boolean batch) throws Exception {
+    processor = newTestProcessor(filePath);
+    int blockSize = PrimitiveArrayManager.ARRAY_SIZE;
+    insertAndMeasureArrayReservation(
+        genAlignedTablet(new String[] {"s0", "s1", "s2"}, 1, 0),
+        Collections.singletonList(new int[] {0, 1}));
+    insertAndMeasureArrayReservation(
+        genAlignedTablet(new String[] {"s0"}, blockSize - 1, 1),
+        Collections.singletonList(new int[] {0, blockSize - 1}));
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long before = list.getArrayRamSize();
+    long reserved =
+        batch
+            ? measureArrayReservation(() -> insertAlignedRows(blockSize, 2))
+            : measureArrayReservation(
+                () -> insertAlignedRow(processor, deviceId, blockSize, false));
+    assertEquals(
+        AlignedTVList.NEW_BLOCK_BASE_BYTES
+            + AlignedTVList.valueListArrayMemCost(dataType)
+            + 2 * AlignedTVList.bitmapRamCost(),
+        reserved);
+    assertTrue(reserved >= list.getArrayRamSize() - before);
+    assertTrue(list.isNullValue(blockSize - 1, 1));
+    assertTrue(list.isNullValue(blockSize - 1, 2));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // Adjacent devices can repeat the same sorted time range. Both must reuse it on the second field.
+  @Test
+  public void alignedTabletChecksOrderingWithinEachDevice() throws Exception {
+    IMemTable table = new PrimitiveMemTable(database, "0");
+    Binary first = new Binary("d1".getBytes(StandardCharsets.UTF_8));
+    Binary second = new Binary("d2".getBytes(StandardCharsets.UTF_8));
+    for (String field : Arrays.asList("s0", "s1")) {
+      RelationalInsertTabletNode tablet =
+          new RelationalInsertTabletNode(
+              new PlanNodeId("multi-device"),
+              new PartialPath("table1", false),
+              true,
+              new String[] {"id", field},
+              new TSDataType[] {TSDataType.STRING, TSDataType.INT32},
+              new MeasurementSchema[] {
+                new MeasurementSchema("id", TSDataType.STRING),
+                new MeasurementSchema(field, TSDataType.INT32)
+              },
+              new long[] {1, 2, 1, 2},
+              null,
+              new Object[] {new Binary[] {first, first, second, second}, new int[] {1, 2, 3, 4}},
+              4,
+              new TsTableColumnCategory[] {TsTableColumnCategory.TAG, TsTableColumnCategory.FIELD});
+      table.insertAlignedTablet(tablet, 0, 4, null);
+    }
+    assertEquals(2, table.getMemTableMap().size());
+    for (IWritableMemChunkGroup group : table.getMemTableMap().values()) {
+      TVList list = group.getWritableMemChunk(AlignedPath.VECTOR_PLACEHOLDER).getWorkingTVList();
+      assertTrue(list.isSorted());
+      assertEquals(2, list.rowCount());
+    }
+    assertEquals(4L * (Long.BYTES + 3 * Integer.BYTES), table.memSize());
+  }
+
+  // Omitted columns remain implicit until a later write fills a gap or closes the block.
+  @Test
+  public void alignedTabletSparseAppendKeepsOmittedColumnsLazy() throws Exception {
+    processor = newTestProcessor(filePath);
+    String[] columns = new String[256];
+    for (int i = 0; i < columns.length; i++) {
+      columns[i] = "s" + i;
+    }
+    insertAndMeasureArrayReservation(
+        genAlignedTablet(columns, 10, 0), Collections.singletonList(new int[] {0, 10}));
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long before = list.getArrayRamSize();
+    long reserved =
+        insertAndMeasureArrayReservation(
+            genAlignedTablet(new String[] {"s0"}, 1, 10),
+            Collections.singletonList(new int[] {0, 1}));
+
+    assertEquals(0, reserved);
+    assertEquals(before, list.getArrayRamSize());
+    assertEquals(11, list.rowCount());
+    Assert.assertFalse(list.isNullValue(10, 0));
+    for (int column = 1; column < columns.length; column++) {
+      assertEquals(9, list.getIntByValueIndex(9, column));
+      assertTrue(list.isNullValue(10, column));
+    }
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+
+    reserved =
+        insertAndMeasureArrayReservation(
+            genAlignedTablet(new String[] {"s1"}, 1, 11),
+            Collections.singletonList(new int[] {0, 1}));
+    assertEquals(AlignedTVList.bitmapRamCost(), reserved);
+    assertEquals(reserved, list.getArrayRamSize() - before);
+    assertTrue(list.isNullValue(10, 1));
+    Assert.assertFalse(list.isNullValue(11, 1));
+
+    before = list.getArrayRamSize();
+    int remaining = PrimitiveArrayManager.ARRAY_SIZE - 12 + 1;
+    reserved =
+        insertAndMeasureArrayReservation(
+            genAlignedTablet(new String[] {"s1"}, remaining, 12),
+            Collections.singletonList(new int[] {0, remaining}));
+    assertTrue(reserved >= list.getArrayRamSize() - before);
+    assertTrue(list.isNullValue(11, 0));
+    assertTrue(list.isNullValue(PrimitiveArrayManager.ARRAY_SIZE - 1, columns.length - 1));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // An append would fit in the open s0 block. The matching suffix also needs the absent s0
+  // array and a null bitmap in the previous block, both before the WAL entry is submitted.
+  @Test
+  public void alignedTabletReservesMissingSuffixBlock() throws Exception {
+    processor = newTestProcessor(filePath);
+    int size = PrimitiveArrayManager.ARRAY_SIZE;
+    insertAndMeasureArrayReservation(
+        genAlignedTablet(new String[] {"s1"}, size, 0),
+        Collections.singletonList(new int[] {0, size}));
+    insertAndMeasureArrayReservation(
+        genAlignedTablet(new String[] {measurementId}, 10, size),
+        Collections.singletonList(new int[] {0, 10}));
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    long before = list.getArrayRamSize();
+    long reserved =
+        insertAndMeasureArrayReservation(
+            genAlignedTablet(new String[] {measurementId}, 15, size - 5),
+            Collections.singletonList(new int[] {0, 15}));
+    assertEquals(size + 10, list.rowCount());
+    assertTrue(list.getArrayRamSize() > before);
+    assertTrue(reserved >= list.getArrayRamSize() - before);
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // An out-of-order last row triggers the first sort. Even the partially filled last block
+  // needs an index array before the list is handed over.
+  @Test
+  public void alignedTabletReservesFirstSortIndicesAtHandover() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    int blockSize = PrimitiveArrayManager.ARRAY_SIZE;
+    int threshold = 2 * blockSize + 2;
+    config.setTVListSortThreshold(threshold);
+    try {
+      processor = newTestProcessor(filePath);
+      String[] fields = {measurementId};
+      insertAndMeasureArrayReservation(
+          genAlignedTablet(fields, threshold - 1, 1),
+          Collections.singletonList(new int[] {0, threshold - 1}));
+      AlignedWritableMemChunk chunk = getAlignedMemChunk(deviceId);
+      AlignedTVList list = chunk.getWorkingTVList();
+      long before = list.getArrayRamSize();
+      long reserved =
+          insertAndMeasureArrayReservation(
+              genAlignedTablet(fields, 1, 0), Collections.singletonList(new int[] {0, 1}));
+      assertEquals(1, chunk.getSortedList().size());
+      assertEquals(3L * blockSize * Integer.BYTES, reserved);
+      assertEquals(list.getArrayRamSize() - before, reserved);
+      assertAlignedTvListRamCostMatchesActual(deviceId);
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // The first pending row breaks ordering, the second triggers handover, and the next two
+  // start a fresh list. The index reservation belongs only to the first list.
+  @Test
+  public void alignedRowsReserveFirstSortIndicesOnce() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    config.setTVListSortThreshold(4);
+    try {
+      processor = newTestProcessor(filePath);
+      insertAlignedRows(10, 2);
+      long reserved = measureArrayReservation(() -> insertAlignedRows(0, 4));
+      long blockBytes = AlignedTVList.alignedTvListArrayMemCost(new TSDataType[] {dataType}, null);
+      assertEquals(blockBytes + (long) PrimitiveArrayManager.ARRAY_SIZE * Integer.BYTES, reserved);
+      assertEquals(1, getAlignedMemChunk(deviceId).getSortedList().size());
+      assertAlignedTvListRamCostMatchesActual(deviceId);
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // Matching the last timestamp makes the first range a possible overwrite, but its first
+  // timestamp forces an append. Later ranges must not each reserve the old list's indices again.
+  @Test
+  public void alignedSplitTabletReservesExistingSortBlocksOnce() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    int blockSize = PrimitiveArrayManager.ARRAY_SIZE;
+    int threshold = 32 * blockSize;
+    config.setTVListSortThreshold(threshold);
+    try {
+      processor = newTestProcessor(filePath);
+      String[] fields = {measurementId};
+      insertAndMeasureArrayReservation(
+          genAlignedTablet(fields, threshold - 1, 0),
+          Collections.singletonList(new int[] {0, threshold - 1}));
+      AlignedWritableMemChunk chunk = getAlignedMemChunk(deviceId);
+      AlignedTVList initial = chunk.getWorkingTVList();
+      long before = initial.getArrayRamSize();
+      InsertTabletNode tablet = genAlignedTablet(fields, 4, threshold - 3);
+      tablet.getTimes()[0]--;
+      long reserved =
+          insertAndMeasureArrayReservation(
+              tablet, Arrays.asList(new int[] {0, 2}, new int[] {2, 3}, new int[] {3, 4}));
+      assertEquals(1, chunk.getSortedList().size());
+      assertEquals(2, chunk.getWorkingTVList().rowCount());
+      long growth = initial.getArrayRamSize() - before + chunk.getWorkingTVList().getArrayRamSize();
+      assertTrue(reserved >= growth);
+      assertTrue(reserved < 2L * threshold * Integer.BYTES);
+      assertAlignedTvListRamCostMatchesActual(deviceId);
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // An inversion inside an earlier Tablet range persists until a later range triggers sorting.
+  // Once a query has already sorted a list, its existing index arrays must not be reserved again.
+  @Test
+  public void alignedTabletTracksSortIndicesAcrossRanges() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    config.setTVListSortThreshold(4);
+    try {
+      processor = newTestProcessor(filePath);
+      String[] fields = {measurementId};
+      InsertTabletNode tablet = genAlignedTablet(fields, 4, 0);
+      tablet.getTimes()[0] = 1;
+      tablet.getTimes()[1] = 0;
+      long reserved =
+          insertAndMeasureArrayReservation(
+              tablet, Arrays.asList(new int[] {0, 2}, new int[] {2, 4}));
+      assertEquals(
+          getAlignedMemChunk(deviceId).getSortedList().get(0).alignedTvListArrayMemCost(),
+          reserved);
+
+      insertAndMeasureArrayReservation(tablet, Collections.singletonList(new int[] {0, 2}));
+      AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+      list.sort();
+      Assert.assertNotNull(list.getIndices());
+      assertEquals(
+          0,
+          insertAndMeasureArrayReservation(
+              genAlignedTablet(fields, 2, -2), Collections.singletonList(new int[] {0, 2})));
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // A handover leaves no working arrays. Check the first single row and a batch spanning
+  // two more handovers at WAL submission, before reconciliation can mask missing reservations.
+  @Test
+  public void alignedRowsReserveWorkingBlocksAcrossHandovers() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    config.setTVListSortThreshold(2);
+    try {
+      processor = newTestProcessor(filePath);
+      insertAlignedRow(processor, deviceId, 0, false);
+      insertAlignedRow(processor, deviceId, 1, false);
+      long blockBytes = AlignedTVList.alignedTvListArrayMemCost(new TSDataType[] {dataType}, null);
+      assertEquals(
+          blockBytes,
+          measureArrayReservation(() -> insertAlignedRow(processor, deviceId, 2, false)));
+      assertEquals(2 * blockBytes, measureArrayReservation(() -> insertAlignedRows(3, 4)));
+      assertEquals(3, getAlignedMemChunk(deviceId).getSortedList().size());
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // At the split, s0 ends with a null and s1 starts with a null prefix in the same block.
+  // Reserve both bitmaps along with the four value arrays.
+  @Test
+  public void alignedTabletReservesSparseArraysAcrossRanges() throws Exception {
+    processor = newTestProcessor(filePath);
+    int rowsPerRange = PrimitiveArrayManager.ARRAY_SIZE - 1;
+    int rowCount = 2 * rowsPerRange + 1;
+    String[] measurements = {"s0", "s1"};
+    TSDataType[] dataTypes = {TSDataType.INT64, TSDataType.BOOLEAN};
+    MeasurementSchema[] schemas = {
+      new MeasurementSchema(measurements[0], dataTypes[0], encoding),
+      new MeasurementSchema(measurements[1], dataTypes[1], encoding)
+    };
+    long[] times = new long[rowCount];
+    long[] longValues = new long[rowCount];
+    boolean[] booleanValues = new boolean[rowCount];
+    for (int row = 0; row < rowCount; row++) {
+      times[row] = row;
+      longValues[row] = row;
+      booleanValues[row] = (row & 1) == 0;
+    }
+    InsertTabletNode tablet =
+        new InsertTabletNode(
+            new QueryId("test_write").genPlanNodeId(),
+            new PartialPath(deviceId),
+            true,
+            measurements,
+            dataTypes,
+            schemas,
+            times,
+            null,
+            new Object[] {longValues, booleanValues},
+            rowCount);
+    BitMap firstColumnNulls = new BitMap(rowCount);
+    BitMap secondColumnNulls = new BitMap(rowCount);
+    firstColumnNulls.markRange(rowsPerRange, 2);
+    secondColumnNulls.markRange(0, rowsPerRange + 1);
+    tablet.setBitMaps(new BitMap[] {firstColumnNulls, secondColumnNulls});
+
+    // Skip one input row. The first value of s1 fills the last slot of block 0.
+    List<int[]> ranges =
+        Arrays.asList(new int[] {0, rowsPerRange}, new int[] {rowsPerRange + 1, rowCount});
+    long reserved = insertAndMeasureArrayReservation(tablet, ranges);
+    long blockBytes =
+        AlignedTVList.alignedTvListArrayMemCostWithoutPrimitiveArrays(tablet.getDataTypes(), null);
+    assertEquals(
+        2 * blockBytes
+            + 2 * AlignedTVList.valueListArrayMemCost(TSDataType.INT64)
+            + 2 * AlignedTVList.valueListArrayMemCost(TSDataType.BOOLEAN)
+            + 2 * AlignedTVList.bitmapRamCost(),
+        reserved);
+    assertEquals(
+        2L * ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR),
+        databaseInfo.getMemCost() - processor.getWorkMemTable().getTVListsRamCost());
+    AlignedTVList list = getAlignedMemChunk(deviceId).getWorkingTVList();
+    assertEquals(2 * rowsPerRange, list.rowCount());
+    Assert.assertNotNull(list.getValues().get(1).get(0));
+    Assert.assertNotNull(list.getValues().get(1).get(1));
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // Two ranges share the new s1 array, its null-prefix bitmap and its metadata charge.
+  @Test
+  public void alignedTabletReservesSharedValueBlockOnlyOnce() throws Exception {
+    processor = newTestProcessor(filePath);
+    insertAlignedRow(processor, deviceId, 0, false);
+    InsertTabletNode tablet = genAlignedTablet(new String[] {"s0", "s1"}, 4, 1);
+    long metadataBytesBefore = getTsFileMetadataBytes();
+    long reserved =
+        insertAndMeasureArrayReservation(tablet, Arrays.asList(new int[] {0, 2}, new int[] {2, 4}));
+    // The open block already contains s0. Both ranges populate the same new s1 array.
+    assertEquals(
+        AlignedTVList.valueListArrayMemCost(dataType) + AlignedTVList.bitmapRamCost(), reserved);
+    assertEquals(
+        metadataBytesBefore
+            + ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR),
+        getTsFileMetadataBytes());
+    assertEquals(5, getAlignedMemChunk(deviceId).getWorkingTVList().rowCount());
+    assertAlignedTvListRamCostMatchesActual(deviceId);
+  }
+
+  // Two rows have already moved to the sorted list. The next Tablet must reserve the first
+  // timestamp and value arrays of the empty working list before WAL submission.
+  @Test
+  public void alignedTabletReservesWorkingBlockAfterSortedListHandover() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    config.setTVListSortThreshold(2);
+    try {
+      processor = newTestProcessor(filePath + ".sorted-list-reservation");
+      insertAlignedRow(processor, deviceId, 0, false);
+      insertAlignedRow(processor, deviceId, 1, false);
+
+      AlignedWritableMemChunk alignedMemChunk = getAlignedMemChunk(deviceId);
+      assertEquals(2, alignedMemChunk.getSortedList().get(0).rowCount());
+      assertEquals(0, alignedMemChunk.getWorkingTVList().rowCount());
+
+      long reserved =
+          insertAndMeasureArrayReservation(
+              genAlignedTablet(new String[] {measurementId}, 1, 2),
+              Collections.singletonList(new int[] {0, 1}));
+      long blockBytes =
+          AlignedTVList.alignedTvListArrayMemCostWithoutPrimitiveArrays(
+              new TSDataType[] {dataType}, null);
+      assertEquals(blockBytes + AlignedTVList.valueListArrayMemCost(dataType), reserved);
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  // A range that reaches the sort threshold hands off its block. Even block zero of the next
+  // range needs fresh arrays, both for a new device and for an initially populated working list.
+  @Test
+  public void alignedTabletReservesFreshArraysAcrossRangeHandovers() throws Exception {
+    int originalThreshold = config.getTvListSortThreshold();
+    config.setTVListSortThreshold(2);
+    try {
+      processor = newTestProcessor(filePath);
+      long blockBytes = AlignedTVList.alignedTvListArrayMemCost(new TSDataType[] {dataType}, null);
+      long reserved =
+          insertAndMeasureArrayReservation(
+              genAlignedTablet(new String[] {measurementId}, 3, 0),
+              Arrays.asList(new int[] {0, 2}, new int[] {2, 3}));
+      AlignedWritableMemChunk chunk = getAlignedMemChunk(deviceId);
+      assertEquals(1, chunk.getSortedList().size());
+      assertEquals(1, chunk.getWorkingTVList().rowCount());
+      assertEquals(2 * blockBytes, reserved);
+
+      // The first range now fills an existing block. Only the second needs new arrays.
+      long metadataBytes = getTsFileMetadataBytes();
+      reserved =
+          insertAndMeasureArrayReservation(
+              genAlignedTablet(new String[] {measurementId}, 2, 3),
+              Arrays.asList(new int[] {0, 1}, new int[] {1, 2}));
+      assertEquals(2, chunk.getSortedList().size());
+      assertEquals(1, chunk.getWorkingTVList().rowCount());
+      assertEquals(blockBytes, reserved);
+      assertEquals(metadataBytes, getTsFileMetadataBytes());
+    } finally {
+      config.setTVListSortThreshold(originalThreshold);
+    }
+  }
+
+  private long getTsFileMetadataBytes() {
+    return databaseInfo.getWriteMemoryManager().getMemoryBlocks().stream()
+        .filter(block -> block.getCategory() == WriteMemoryBlock.Category.TSFILE_METADATA)
+        .mapToLong(WriteMemoryBlock::getUsedMemoryInBytes)
+        .sum();
+  }
+
+  private void insertAlignedRows(long start, int count) throws Exception {
+    InsertRowsNode rows = new InsertRowsNode(new PlanNodeId("rows"));
+    rows.setAligned(true);
+    for (int i = 0; i < count; i++) {
+      TSRecord record = new TSRecord(deviceId, start + i);
+      record.addTuple(DataPoint.getDataPoint(dataType, measurementId, "1"));
+      InsertRowNode row = buildInsertRowNodeByTSRecord(record);
+      row.setAligned(true);
+      rows.addOneInsertRowNode(row, i);
+    }
+    processor.insertRows(rows, new long[5]);
+  }
+
+  private long insertAndMeasureArrayReservation(InsertTabletNode tablet, List<int[]> ranges)
+      throws Exception {
+    return measureArrayReservation(
+        () ->
+            processor.insertTablet(
+                tablet, ranges, new TSStatus[tablet.getRowCount()], true, new long[5]));
+  }
+
+  @FunctionalInterface
+  private interface WriteAction {
+    void run() throws Exception;
+  }
+
+  private long measureArrayReservation(WriteAction write) throws Exception {
+    Field field = TsFileProcessor.class.getDeclaredField("walNode");
+    field.setAccessible(true);
+    Object originalWal = field.get(processor);
+    AtomicLong arrayBytes = new AtomicLong();
+    field.set(
+        processor,
+        new WALFakeNode(AbstractResultListener.Status.SUCCESS, null) {
+          @Override
+          public WALFlushListener log(long memTableId, InsertRowNode node) {
+            arrayBytes.set(
+                processor.getWorkMemTable().getArrayMemoryBlock().getUsedMemoryInBytes());
+            return super.log(memTableId, node);
+          }
+
+          @Override
+          public WALFlushListener log(long memTableId, InsertRowsNode node) {
+            arrayBytes.set(
+                processor.getWorkMemTable().getArrayMemoryBlock().getUsedMemoryInBytes());
+            return super.log(memTableId, node);
+          }
+
+          @Override
+          public WALFlushListener log(
+              long memTableId, InsertTabletNode node, List<int[]> rangeList) {
+            // Admission has completed, but the post-write correction has not run yet.
+            arrayBytes.set(
+                processor.getWorkMemTable().getArrayMemoryBlock().getUsedMemoryInBytes());
+            return super.log(memTableId, node, rangeList);
+          }
+        });
+    try {
+      long before =
+          processor.getWorkMemTable() == null
+              ? 0
+              : processor.getWorkMemTable().getArrayMemoryBlock().getUsedMemoryInBytes();
+      write.run();
+      return arrayBytes.get() - before;
+    } finally {
+      field.set(processor, originalWal);
+    }
+  }
+
+  // Disjoint Tablet columns first populate identical timestamps, then later time ranges. In-place
+  // writes must charge newly introduced fields while reusing each row's time/index charge.
   @Test
   public void alignedTabletReusesDeviceRangesAcrossWriteStages()
       throws IOException, WriteProcessException, IllegalPathException {
@@ -1088,21 +2510,23 @@ public class TsFileProcessorTest {
     Assert.assertEquals(rangeList.size(), splitCalls.get());
   }
 
+  // Alternating column groups fill the same suffix without materializing temporary null tails.
+  // Once both groups have values, later rounds must reuse the arrays and their containers.
   @Test
   public void alignedTvListRamCostTest2()
       throws MetadataException, WriteProcessException, IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     // Test Tablet
     processor.insertTablet(
         genInsertTableNode(0, true),
@@ -1119,68 +2543,43 @@ public class TsFileProcessorTest {
         new TSStatus[10],
         true,
         new long[5]);
-    Assert.assertEquals(4225584, memTable.getTVListsRamCost());
-    processor.insertTablet(
-        genInsertTableNode(100, true),
-        Collections.singletonList(new int[] {0, 10}),
-        new TSStatus[10],
-        true,
-        new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
-    processor.insertTablet(
-        genInsertTableNodeFors3000ToS6000(100, true),
-        Collections.singletonList(new int[] {0, 10}),
-        new TSStatus[10],
-        true,
-        new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
-    processor.insertTablet(
-        genInsertTableNode(200, true),
-        Collections.singletonList(new int[] {0, 10}),
-        new TSStatus[10],
-        true,
-        new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
-    processor.insertTablet(
-        genInsertTableNodeFors3000ToS6000(200, true),
-        Collections.singletonList(new int[] {0, 10}),
-        new TSStatus[10],
-        true,
-        new long[5]);
-    Assert.assertEquals(4609584, memTable.getTVListsRamCost());
-    processor.insertTablet(
-        genInsertTableNode(300, true),
-        Collections.singletonList(new int[] {0, 10}),
-        new TSStatus[10],
-        true,
-        new long[5]);
-    Assert.assertEquals(6194136, memTable.getTVListsRamCost());
-    processor.insertTablet(
-        genInsertTableNodeFors3000ToS6000(300, true),
-        Collections.singletonList(new int[] {0, 10}),
-        new TSStatus[10],
-        true,
-        new long[5]);
-    Assert.assertEquals(7922136, memTable.getTVListsRamCost());
+    long bothGroupsRamCost = 3817544;
+    Assert.assertEquals(bothGroupsRamCost, memTable.getTVListsRamCost());
+    for (int startTime = 100; startTime <= 300; startTime += 100) {
+      processor.insertTablet(
+          genInsertTableNode(startTime, true),
+          Collections.singletonList(new int[] {0, 10}),
+          new TSStatus[10],
+          true,
+          new long[5]);
+      Assert.assertEquals(bothGroupsRamCost, memTable.getTVListsRamCost());
+      processor.insertTablet(
+          genInsertTableNodeFors3000ToS6000(startTime, true),
+          Collections.singletonList(new int[] {0, 10}),
+          new TSStatus[10],
+          true,
+          new long[5]);
+      Assert.assertEquals(bothGroupsRamCost, memTable.getTVListsRamCost());
+    }
 
     Assert.assertEquals(240000, memTable.getTotalPointsNum());
-    Assert.assertEquals(1920960, memTable.memSize());
+    Assert.assertEquals(1920480, memTable.memSize());
     // Test records
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
       record.addTuple(DataPoint.getDataPoint(dataType, measurementId, String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7923752, memTable.getTVListsRamCost());
+    Assert.assertEquals(bothGroupsRamCost + 1616, memTable.getTVListsRamCost());
     // Test records
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
       record.addTuple(DataPoint.getDataPoint(dataType, "s1", String.valueOf(i)));
       processor.insert(buildInsertRowNodeByTSRecord(record), new long[5]);
     }
-    Assert.assertEquals(7925368, memTable.getTVListsRamCost());
+    Assert.assertEquals(bothGroupsRamCost + 2 * 1616, memTable.getTVListsRamCost());
     Assert.assertEquals(240200, memTable.getTotalPointsNum());
-    Assert.assertEquals(1923360, memTable.memSize());
+    Assert.assertEquals(1922880, memTable.memSize());
   }
 
   @Test
@@ -1188,16 +2587,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     // Test tablet
     processor.insertTablet(
         genInsertTableNode(0, false),
@@ -1239,16 +2638,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
@@ -1259,16 +2658,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     // insert 100 rows by insertRows
     for (int i = 1; i <= 100; i++) {
@@ -1332,16 +2731,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(deviceId, i);
@@ -1354,16 +2753,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     insertRowsNode.setAligned(true);
     // insert 100 rows by insertRows
@@ -1463,16 +2862,16 @@ public class TsFileProcessorTest {
       throws IllegalPathException, WriteProcessException, IOException {
     TsFileProcessor relationalProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(databaseInfo);
     relationalProcessor.setTsFileProcessorInfo(relationalInfo);
-    this.sgInfo.initTsFileProcessorInfo(relationalProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, relationalProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(relationalProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, relationalProcessor);
 
     RelationalInsertRowNode relationalNode =
         new RelationalInsertRowNode(
@@ -1505,16 +2904,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor fieldOnlyProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(databaseInfo);
     fieldOnlyProcessor.setTsFileProcessorInfo(fieldOnlyInfo);
-    this.sgInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, fieldOnlyProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, fieldOnlyProcessor);
 
     InsertRowNode fieldOnlyNode =
         new InsertRowNode(
@@ -1547,16 +2946,16 @@ public class TsFileProcessorTest {
       throws IllegalPathException, WriteProcessException, IOException {
     TsFileProcessor relationalProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo relationalInfo = new TsFileProcessorInfo(databaseInfo);
     relationalProcessor.setTsFileProcessorInfo(relationalInfo);
-    this.sgInfo.initTsFileProcessorInfo(relationalProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, relationalProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(relationalProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, relationalProcessor);
 
     RelationalInsertRowNode relationalNode =
         new RelationalInsertRowNode(
@@ -1589,16 +2988,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor fieldOnlyProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo fieldOnlyInfo = new TsFileProcessorInfo(databaseInfo);
     fieldOnlyProcessor.setTsFileProcessorInfo(fieldOnlyInfo);
-    this.sgInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, fieldOnlyProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(fieldOnlyProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, fieldOnlyProcessor);
 
     InsertRowNode fieldOnlyNode =
         new InsertRowNode(
@@ -1631,16 +3030,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(i <= 50 ? deviceId : "root.vehicle.d2", i);
@@ -1655,16 +3054,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     insertRowsNode.setAligned(true);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRows
@@ -1691,16 +3090,16 @@ public class TsFileProcessorTest {
       throws MetadataException, WriteProcessException, IOException {
     TsFileProcessor processor1 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo1 = new TsFileProcessorInfo(databaseInfo);
     processor1.setTsFileProcessorInfo(tsFileProcessorInfo1);
-    this.sgInfo.initTsFileProcessorInfo(processor1);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor1);
+    this.databaseInfo.initTsFileProcessorInfo(processor1);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor1);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRow
     for (int i = 1; i <= 100; i++) {
       TSRecord record = new TSRecord(i <= 50 ? deviceId : "root.vehicle.d2", i);
@@ -1716,16 +3115,16 @@ public class TsFileProcessorTest {
 
     TsFileProcessor processor2 =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo2 = new TsFileProcessorInfo(databaseInfo);
     processor2.setTsFileProcessorInfo(tsFileProcessorInfo2);
-    this.sgInfo.initTsFileProcessorInfo(processor2);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor2);
+    this.databaseInfo.initTsFileProcessorInfo(processor2);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor2);
     InsertRowsNode insertRowsNode = new InsertRowsNode(new PlanNodeId(""));
     insertRowsNode.setAligned(true);
     // insert 100 rows (50 aligned, 50 non-aligned) by insertRows
@@ -1753,17 +3152,17 @@ public class TsFileProcessorTest {
       throws IOException, WriteProcessException, MetadataException, ExecutionException {
     processor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(filePath),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
 
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     processor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(processor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, processor);
+    this.databaseInfo.initTsFileProcessorInfo(processor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, processor);
     List<TsFileResource> tsfileResourcesForQuery = new ArrayList<>();
 
     NonAlignedFullPath fullPath =
@@ -1812,15 +3211,15 @@ public class TsFileProcessorTest {
     assertTrue(memTable.getArrayMemoryBlock().getUsedMemoryInBytes() > 0);
     assertTrue(memTable.getBinaryMemoryBlock().getUsedMemoryInBytes() > 0);
     long metadataBytes =
-        sgInfo.getWriteMemoryManager().getMemoryBlocks().stream()
+        databaseInfo.getWriteMemoryManager().getMemoryBlocks().stream()
             .filter(b -> b.getCategory() == WriteMemoryBlock.Category.TSFILE_METADATA)
             .mapToLong(WriteMemoryBlock::getUsedMemoryInBytes)
             .sum();
     assertTrue(metadataBytes > 0);
-    assertEquals(memTable.getTVListsRamCost() + metadataBytes, sgInfo.getMemCost());
+    assertEquals(memTable.getTVListsRamCost() + metadataBytes, databaseInfo.getMemCost());
     processor.syncClose();
-    assertEquals(0, sgInfo.getMemCost());
-    assertTrue(sgInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
+    assertEquals(0, databaseInfo.getMemCost());
+    assertTrue(databaseInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
   }
 
   @Test
@@ -1828,7 +3227,7 @@ public class TsFileProcessorTest {
     processor = newTestProcessor(filePath);
     insertAlignedRow(processor, deviceId, 0, false);
     IMemTable memTable = processor.getWorkMemTable();
-    long regionBefore = sgInfo.getMemCost();
+    long regionBefore = databaseInfo.getMemCost();
     long ramBefore = memTable.getTVListsRamCost();
     long logicalBefore = memTable.memSize();
     long structureBefore = memTable.getStructureMemoryBlock().getUsedMemoryInBytes();
@@ -1884,14 +3283,14 @@ public class TsFileProcessorTest {
     int originalWait = config.getMaxWaitingTimeWhenInsertBlocked();
     int originalPeriod = config.getCheckPeriodWhenInsertBlocked();
     // Keep selection empty so rejection cannot launch an asynchronous flush in this test.
-    sgInfo.getAllReportedTsp().clear();
+    databaseInfo.getAllReportedTsp().clear();
     try (WriteMemoryBlock pressure =
-        sgInfo
+        databaseInfo
             .getWriteMemoryManager()
             .createBlock("pressure", WriteMemoryBlock.Category.TSFILE_METADATA)) {
       pressure.add((long) SystemInfo.getInstance().getRejectThreshold() + 1);
-      long before = sgInfo.getMemCost();
-      sgInfo.setNeedToReportToSystem(true);
+      long before = databaseInfo.getMemCost();
+      databaseInfo.setNeedToReportToSystem(true);
       config.setMaxWaitingTimeWhenInsertBlocked(0);
       config.setCheckPeriodWhenInsertBlocked(1);
       TSRecord record = new TSRecord(deviceId, 1);
@@ -1904,11 +3303,11 @@ public class TsFileProcessorTest {
     } finally {
       config.setMaxWaitingTimeWhenInsertBlocked(originalWait);
       config.setCheckPeriodWhenInsertBlocked(originalPeriod);
-      SystemInfo.getInstance().resetStorageGroupStatus(sgInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(databaseInfo);
       processor.putMemTableBackAndClose();
     }
-    assertEquals(0, sgInfo.getMemCost());
-    assertTrue(sgInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
+    assertEquals(0, databaseInfo.getMemCost());
+    assertTrue(databaseInfo.getWriteMemoryManager().getMemoryBlocks().isEmpty());
   }
 
   @Test
@@ -1922,14 +3321,14 @@ public class TsFileProcessorTest {
     long logicalBefore = memTable.memSize();
     int originalWait = config.getMaxWaitingTimeWhenInsertBlocked();
     int originalPeriod = config.getCheckPeriodWhenInsertBlocked();
-    sgInfo.getAllReportedTsp().clear();
+    databaseInfo.getAllReportedTsp().clear();
     try (WriteMemoryBlock pressure =
-        sgInfo
+        databaseInfo
             .getWriteMemoryManager()
             .createBlock("pressure", WriteMemoryBlock.Category.TSFILE_METADATA)) {
       pressure.add((long) SystemInfo.getInstance().getRejectThreshold() + 1);
-      long before = sgInfo.getMemCost();
-      sgInfo.setNeedToReportToSystem(true);
+      long before = databaseInfo.getMemCost();
+      databaseInfo.setNeedToReportToSystem(true);
       config.setMaxWaitingTimeWhenInsertBlocked(0);
       config.setCheckPeriodWhenInsertBlocked(1);
       // The next numeric row reuses both its value/timestamp arrays and its metadata.
@@ -1943,17 +3342,17 @@ public class TsFileProcessorTest {
     } finally {
       config.setMaxWaitingTimeWhenInsertBlocked(originalWait);
       config.setCheckPeriodWhenInsertBlocked(originalPeriod);
-      SystemInfo.getInstance().resetStorageGroupStatus(sgInfo);
+      SystemInfo.getInstance().resetDatabaseStatus(databaseInfo);
       processor.putMemTableBackAndClose();
     }
-    assertEquals(0, sgInfo.getMemCost());
+    assertEquals(0, databaseInfo.getMemCost());
   }
 
   private void assertMemoryUnchanged(long regionBytes, long ramBytes, long logicalBytes) {
-    assertEquals(regionBytes, sgInfo.getMemCost());
+    assertEquals(regionBytes, databaseInfo.getMemCost());
     assertEquals(ramBytes, processor.getWorkMemTable().getTVListsRamCost());
     assertEquals(logicalBytes, processor.getWorkMemTable().memSize());
-    for (WriteMemoryBlock block : sgInfo.getWriteMemoryManager().getMemoryBlocks()) {
+    for (WriteMemoryBlock block : databaseInfo.getWriteMemoryManager().getMemoryBlocks()) {
       assertEquals(0, block.getReservedMemoryInBytes());
     }
   }
@@ -1976,16 +3375,16 @@ public class TsFileProcessorTest {
   private TsFileProcessor newTestProcessor(String path) throws IOException, WriteProcessException {
     TsFileProcessor newProcessor =
         new TsFileProcessor(
-            storageGroup,
+            database,
             SystemFileFactory.INSTANCE.getFile(path),
-            sgInfo,
+            databaseInfo,
             this::closeTsFileProcessor,
             (tsFileProcessor, updateMap, systemFlushTime) -> {},
             true);
-    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(sgInfo);
+    TsFileProcessorInfo tsFileProcessorInfo = new TsFileProcessorInfo(databaseInfo);
     newProcessor.setTsFileProcessorInfo(tsFileProcessorInfo);
-    this.sgInfo.initTsFileProcessorInfo(newProcessor);
-    SystemInfo.getInstance().reportStorageGroupStatus(sgInfo, newProcessor);
+    this.databaseInfo.initTsFileProcessorInfo(newProcessor);
+    SystemInfo.getInstance().reportDatabaseStatus(databaseInfo, newProcessor);
     return newProcessor;
   }
 
@@ -2017,12 +3416,18 @@ public class TsFileProcessorTest {
   }
 
   private void assertAlignedTvListRamCostMatchesActual(String targetDevice) {
-    AlignedTVList list = getAlignedMemChunk(targetDevice).getWorkingTVList();
+    AlignedWritableMemChunk chunk = getAlignedMemChunk(targetDevice);
+    AlignedTVList list = chunk.getWorkingTVList();
+    long arrayBytes = list.getArrayRamSize();
+    long structureBytes = list.getStructureRamSize();
+    for (AlignedTVList sorted : chunk.getSortedList()) {
+      arrayBytes += sorted.getArrayRamSize();
+      structureBytes += sorted.getStructureRamSize();
+    }
     IMemTable table = processor.getWorkMemTable();
-    Assert.assertEquals(list.calculateRamSize().getRamSize(), table.getTVListsRamCost());
-    Assert.assertEquals(list.getArrayRamSize(), table.getArrayMemoryBlock().getUsedMemoryInBytes());
-    Assert.assertEquals(
-        list.getStructureRamSize(), table.getStructureMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(arrayBytes + structureBytes, table.getTVListsRamCost());
+    Assert.assertEquals(arrayBytes, table.getArrayMemoryBlock().getUsedMemoryInBytes());
+    Assert.assertEquals(structureBytes, table.getStructureMemoryBlock().getUsedMemoryInBytes());
     assertTrue(table.getStructureMemoryBlock().getUsedMemoryInBytes() > 0);
   }
 
@@ -2051,6 +3456,41 @@ public class TsFileProcessorTest {
         null,
         columns,
         rowCount);
+  }
+
+  private long binaryColumnSize(String[] values) {
+    return binaryColumnSize(values, null);
+  }
+
+  private long binaryColumnSize(String[] values, BitMap nullValues) {
+    long size = 0;
+    for (int index = 0; index < values.length; index++) {
+      if (nullValues == null || !nullValues.isMarked(index)) {
+        size += MemUtils.getBinarySize(new Binary(values[index].getBytes(StandardCharsets.UTF_8)));
+      }
+    }
+    return size;
+  }
+
+  private InsertTabletNode genAlignedBinaryTablet(String[] values) throws IllegalPathException {
+    long[] times = new long[values.length];
+    Binary[] binaryValues = new Binary[values.length];
+    for (int rowIndex = 0; rowIndex < values.length; rowIndex++) {
+      times[rowIndex] = rowIndex;
+      binaryValues[rowIndex] = new Binary(values[rowIndex].getBytes(StandardCharsets.UTF_8));
+    }
+    MeasurementSchema schema = new MeasurementSchema("sText", TSDataType.TEXT, TSEncoding.PLAIN);
+    return new InsertTabletNode(
+        new QueryId("test_write").genPlanNodeId(),
+        new PartialPath(deviceId),
+        true,
+        new String[] {"sText"},
+        new TSDataType[] {TSDataType.TEXT},
+        new MeasurementSchema[] {schema},
+        times,
+        null,
+        new Object[] {binaryValues},
+        values.length);
   }
 
   private InsertTabletNode genAlignedTablet(String[] measurements, int rowCount, long startTime)

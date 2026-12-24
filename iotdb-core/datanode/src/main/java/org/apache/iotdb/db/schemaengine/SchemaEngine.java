@@ -144,23 +144,23 @@ public class SchemaEngine {
 
   public static Map<String, List<SchemaRegionId>> getLocalSchemaRegionInfo() {
     final File schemaDir = new File(config.getSchemaDir());
-    final File[] sgDirList = schemaDir.listFiles();
+    final File[] databaseDirList = schemaDir.listFiles();
     final Map<String, List<SchemaRegionId>> localSchemaPartitionTable = new HashMap<>();
-    if (sgDirList == null) {
+    if (databaseDirList == null) {
       return localSchemaPartitionTable;
     }
-    for (File file : sgDirList) {
+    for (File file : databaseDirList) {
       if (!file.isDirectory()) {
         continue;
       }
 
-      final File sgDir = new File(config.getSchemaDir(), file.getName());
+      final File databaseDir = new File(config.getSchemaDir(), file.getName());
 
-      if (!sgDir.exists()) {
+      if (!databaseDir.exists()) {
         continue;
       }
 
-      final File[] schemaRegionDirs = sgDir.listFiles();
+      final File[] schemaRegionDirs = databaseDir.listFiles();
       if (schemaRegionDirs == null) {
         continue;
       }
@@ -309,40 +309,46 @@ public class SchemaEngine {
     }
   }
 
-  public synchronized void createSchemaRegion(
-      final String storageGroup, final SchemaRegionId schemaRegionId) throws MetadataException {
+  public void createSchemaRegion(final String database, final SchemaRegionId schemaRegionId)
+      throws MetadataException {
+    createSchemaRegionAndReportNew(database, schemaRegionId);
+  }
+
+  public synchronized boolean createSchemaRegionAndReportNew(
+      final String database, final SchemaRegionId schemaRegionId) throws MetadataException {
     if (this.schemaRegionMap == null) {
       throw new MetadataException(DataNodeSchemaMessages.PEER_IS_SHUTTING_DOWN);
     }
     final ISchemaRegion schemaRegion = this.schemaRegionMap.get(schemaRegionId);
     if (schemaRegion != null) {
-      if (schemaRegion.getDatabaseFullPath().equals(storageGroup)) {
-        return;
+      if (schemaRegion.getDatabaseFullPath().equals(database)) {
+        return false;
       } else {
         throw new MetadataException(
             String.format(
                 DataNodeSchemaMessages.SCHEMA_REGION_DUPLICATED,
                 schemaRegionId,
                 schemaRegion.getDatabaseFullPath(),
-                storageGroup));
+                database));
       }
     }
     this.schemaRegionMap.put(
-        schemaRegionId, createSchemaRegionWithoutExistenceCheck(storageGroup, schemaRegionId));
+        schemaRegionId, createSchemaRegionWithoutExistenceCheck(database, schemaRegionId));
+    return true;
   }
 
   private Callable<ISchemaRegion> recoverSchemaRegionTask(
-      final String storageGroup, final SchemaRegionId schemaRegionId) {
+      final String database, final SchemaRegionId schemaRegionId) {
     // this method is called for concurrent recovery of schema regions
     return () -> {
       long timeRecord = System.currentTimeMillis();
       try {
         ISchemaRegion schemaRegion =
-            createSchemaRegionWithoutExistenceCheck(storageGroup, schemaRegionId);
+            createSchemaRegionWithoutExistenceCheck(database, schemaRegionId);
         timeRecord = System.currentTimeMillis() - timeRecord;
         logger.info(
             DataNodeSchemaMessages.RECOVER_SPEND,
-            storageGroup + TsFileConstant.PATH_SEPARATOR + schemaRegionId.toString(),
+            database + TsFileConstant.PATH_SEPARATOR + schemaRegionId.toString(),
             timeRecord);
         return schemaRegion;
       } catch (final MetadataException e) {
@@ -350,7 +356,7 @@ public class SchemaEngine {
             String.format(
                 DataNodeSchemaMessages.SCHEMA_REGION_FAILED_TO_RECOVER,
                 schemaRegionId.getId(),
-                storageGroup),
+                database),
             e);
       }
     };
@@ -361,8 +367,26 @@ public class SchemaEngine {
     final ISchemaRegionParams schemaRegionParams =
         new SchemaRegionParams(database, schemaRegionId, schemaEngineStatistics);
     final ISchemaRegion schemaRegion = schemaRegionLoader.createSchemaRegion(schemaRegionParams);
-    schemaMetricManager.addSchemaRegionMetric(
-        schemaRegionId.getId(), schemaRegion.getSchemaRegionMetric());
+    try {
+      schemaMetricManager.addSchemaRegionMetric(
+          schemaRegionId.getId(), schemaRegion.getSchemaRegionMetric());
+    } catch (RuntimeException | Error e) {
+      try {
+        schemaMetricManager.removeSchemaRegionMetric(schemaRegionId.getId());
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      try {
+        schemaRegion.clearAndReleaseResources();
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      throw e;
+    }
     return schemaRegion;
   }
 
@@ -378,9 +402,9 @@ public class SchemaEngine {
     schemaRegionMap.remove(schemaRegionId);
 
     // check whether the sg dir is empty
-    File sgDir = new File(config.getSchemaDir(), schemaRegion.getDatabaseFullPath());
+    File databaseDir = new File(config.getSchemaDir(), schemaRegion.getDatabaseFullPath());
     File[] regionDirList =
-        sgDir.listFiles(
+        databaseDir.listFiles(
             (dir, name) -> {
               try {
                 Integer.parseInt(name);
@@ -391,8 +415,8 @@ public class SchemaEngine {
             });
     // remove the empty sg dir
     if (regionDirList == null || regionDirList.length == 0) {
-      if (sgDir.exists()) {
-        FileUtils.deleteFileOrDirectory(sgDir);
+      if (databaseDir.exists()) {
+        FileUtils.deleteFileOrDirectory(databaseDir);
       }
     }
     return true;

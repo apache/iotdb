@@ -30,10 +30,17 @@ public final class StorageEngineMessages {
       "文件加密策略不支持预计算 Chunk 暂存";
   public static final String EXCEPTION_MULTIPLE_FILE_ENCRYPTION_PARAMETER_PROVIDERS_ARE_CONFIGURED_5E7DDA5B =
       "配置了多个文件加密参数 Provider";
+  public static final String EXCEPTION_CANNOT_RECOVER_WAL_FILE_ARG_BECAUSE_A_CHECKPOINT_VERSION_GAP_LEAVES_THE_FLUSH_STATUS_OF_MEMTABLE_ARG_UNKNOWN_ECC37DA9 =
+      "无法恢复 WAL 文件 %s，checkpoint 版本不连续，无法确定 memtable %d 是否已刷盘";
+  public static final String EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385 =
+      "无法检查 %s 中是否存在受 checkpoint 版本缺失影响的 WAL 记录";
   public static final String EXCEPTION_UNSUPPORTED_OR_UNAVAILABLE_WAL_FORMAT_4629CFE4 =
       "WAL 格式不支持或对应实现不可用";
   public static final String EXCEPTION_MULTIPLE_WAL_FORMAT_PROVIDERS_ARE_CONFIGURED_DD78877D =
       "配置了多个 WAL 格式 Provider";
+  public static final String
+      EXCEPTION_THE_CURRENT_ALIGNED_OUTPUT_PAGE_HAS_NO_REMAINING_POINTS_0B41EFF8 =
+          "当前对齐输出页没有剩余数据点";
   public static final String EXCEPTION_INVALID_WAL_LOGICAL_POSITION_8CF34AFE =
       "WAL 逻辑位置无效";
 
@@ -65,6 +72,11 @@ public final class StorageEngineMessages {
           "设备 %s 的测量值 %s 查询回退点数不匹配：预期 %d 个点，但恢复了 %d 个点。";
   public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3 =
       "加载 TsFile 时迭代 tablet 失败。";
+  public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_ARG_5DB691BC =
+      "加载 TsFile 时迭代 tablet 失败：%s。";
+  public static final String
+      EXCEPTION_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_IN_TSFILE_ARG_EXPECTED_ARG_POINTS_BUT_FOUND_ARG_29CEF09B =
+          "设备 %s 的测点 %s 在 TsFile %s 中的点数不匹配：预期 %d 个点，实际发现 %d 个点。";
   public static final String EXCEPTION_USAGE_WALPRINTTOOL_FILE_11D2FB79 = "用法：WALPrintTool <file>";
   public static final String MESSAGE_ARG_ARG_GET_FLUSHQUERYLOCK_WRITE_LOCK_687C85BC =
       "{}：{} 获取 flushQueryLock 写锁";
@@ -1330,6 +1342,8 @@ public final class StorageEngineMessages {
       "下一个 WAL entry 的 search index 应为 {}，实际为 {}";
   public static final String STORAGE_LOG_SKIP_FROM_TO_IT_S_A_DANGEROUS_OPERATION_BECAUSE_INSERT_PLAN_9283DC91 =
       "跳过从 {} 到 {}，这是危险操作，原因：insert plan {} 可能已丢失。";
+  public static final String LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230 =
+      "跳过无法读取的 WAL 文件 {}。当前正在收集搜索索引 {} 的分片，将继续同步已有分片，可能遗漏数据。";
   public static final String STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079 =
       "无法从 wal 文件 {} 读取 WAL，跳过该文件。";
   public static final String STORAGE_LOG_FAIL_TO_TRIGGER_ROLLING_WAL_NODE_S_WAL_FILE_LOG_WRITER_D1E595DC =

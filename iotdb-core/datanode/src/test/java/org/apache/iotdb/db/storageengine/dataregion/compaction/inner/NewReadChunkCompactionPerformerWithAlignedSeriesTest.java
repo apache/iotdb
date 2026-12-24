@@ -20,9 +20,11 @@
 package org.apache.iotdb.db.storageengine.dataregion.compaction.inner;
 
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.path.IFullPath;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
+import org.apache.iotdb.db.queryengine.plan.analyze.cache.schema.DataNodeTTLCache;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
@@ -39,6 +41,7 @@ import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.exception.write.WriteProcessException;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.read.common.TimeRange;
 import org.junit.After;
 import org.junit.Assert;
@@ -50,6 +53,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends AbstractCompactionTest {
 
@@ -291,6 +295,96 @@ public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends Abstra
   }
 
   @Test
+  public void testDeleteColumnWithNullFirstChunk() throws Exception {
+    TsFileResource seqResource = createEmptyFileAndResource(true);
+    try (CompactionTestFileWriter writer = new CompactionTestFileWriter(seqResource)) {
+      writer.startChunkGroup("d0");
+      writer.generateSimpleAlignedSeriesToCurrentDeviceWithNullValue(
+          Arrays.asList("s1", "s2"),
+          new TimeRange[] {new TimeRange(1000, 2000)},
+          TSEncoding.PLAIN,
+          CompressionType.LZ4,
+          Arrays.asList(false, true));
+      writer.generateSimpleAlignedSeriesToCurrentDeviceWithNullValue(
+          Arrays.asList("s1", "s2"),
+          new TimeRange[] {new TimeRange(3000, 4000)},
+          TSEncoding.PLAIN,
+          CompressionType.LZ4,
+          Arrays.asList(false, false));
+      writer.endChunkGroup();
+      writer.endFile();
+    }
+    seqResource
+        .getModFileForWrite()
+        .write(new TreeDeletionEntry(new MeasurementPath("root.testsg.d0", "s2"), 3500, 3500));
+    seqResource.getModFileForWrite().close();
+    seqResources.add(seqResource);
+
+    CompactionTaskSummary summary = new CompactionTaskSummary();
+    TsFileResource targetResource = performCompaction(summary);
+
+    TsFileResourceUtils.validateTsFileDataCorrectness(targetResource);
+    Assert.assertTrue(
+        CompactionCheckerUtils.compareSourceDataAndTargetData(
+            CompactionCheckerUtils.getAllDataByQuery(seqResources, unseqResources),
+            CompactionCheckerUtils.getAllDataByQuery(
+                Collections.singletonList(targetResource), Collections.emptyList())));
+  }
+
+  @Test
+  public void testTreeTtlExpiredFirstPageIsNotRetainedAfterCompaction() throws Exception {
+    long now = System.currentTimeMillis();
+    long page1Start = now - 1_000_000L;
+    long page2Start = now - 100_000L;
+    long ttl = 500_000L;
+
+    TsFileResource seqResource = createEmptyFileAndResource(true);
+    try (CompactionTestFileWriter writer = new CompactionTestFileWriter(seqResource)) {
+      writer.startChunkGroup("d0");
+      writer.generateSimpleAlignedSeriesToCurrentDevice(
+          Arrays.asList("s1", "s2"),
+          new TimeRange[][] {
+            new TimeRange[] {
+              new TimeRange(page1Start, page1Start + 9), new TimeRange(page2Start, page2Start + 9)
+            }
+          },
+          TSEncoding.PLAIN,
+          CompressionType.LZ4);
+      writer.endChunkGroup();
+      writer.endFile();
+    }
+    seqResources.add(seqResource);
+
+    CompactionTaskSummary summary = new CompactionTaskSummary();
+    TsFileResource targetResource;
+    int maxNumberOfPointsInPage =
+        TSFileDescriptor.getInstance().getConfig().getMaxNumberOfPointsInPage();
+    DataNodeTTLCache.getInstance().clearAllTTLForTree();
+    try {
+      // Each source page contains 10 points, so both pages are full for the flush check.
+      TSFileDescriptor.getInstance().getConfig().setMaxNumberOfPointsInPage(10);
+      DataNodeTTLCache.getInstance().setTTLForTree("root.testsg.d0", ttl);
+      targetResource = performCompaction(summary);
+    } finally {
+      TSFileDescriptor.getInstance()
+          .getConfig()
+          .setMaxNumberOfPointsInPage(maxNumberOfPointsInPage);
+      DataNodeTTLCache.getInstance().clearAllTTLForTree();
+    }
+
+    Assert.assertTrue(summary.getDirectlyFlushPageCount() > 0);
+    TsFileResourceUtils.validateTsFileDataCorrectness(targetResource);
+    Map<IFullPath, List<TimeValuePair>> targetData =
+        CompactionCheckerUtils.getAllDataByQuery(
+            Collections.singletonList(targetResource), Collections.emptyList());
+    Assert.assertEquals(1, targetData.size());
+    List<TimeValuePair> targetRows = targetData.values().iterator().next();
+    Assert.assertEquals(10, targetRows.size());
+    Assert.assertEquals(page2Start, targetRows.get(0).getTimestamp());
+    Assert.assertEquals(page2Start + 9, targetRows.get(targetRows.size() - 1).getTimestamp());
+  }
+
+  @Test
   public void testSimpleCompactionWithPartialDeletedColumnByFlushChunk() throws Exception {
     TsFileResource seqResource1 =
         generateSingleAlignedSeriesFile(
@@ -419,6 +513,39 @@ public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends Abstra
             CompactionCheckerUtils.getAllDataByQuery(seqResources, unseqResources),
             CompactionCheckerUtils.getAllDataByQuery(
                 Collections.singletonList(targetResource), Collections.emptyList())));
+  }
+
+  // Both columns lose the first eight values, then only s1 survives for two more timestamps.
+  // The rewrite count includes exactly the rows that still have a value after decoding.
+  @Test
+  public void testPartialValueDeletionsDropOnlyAllNullRows() throws Exception {
+    TsFileResource source =
+        generateSingleAlignedSeriesFile(
+            "d0",
+            Arrays.asList("s0", "s1"),
+            new TimeRange[] {new TimeRange(10, 25)},
+            TSEncoding.PLAIN,
+            CompressionType.LZ4,
+            Arrays.asList(false, false),
+            true);
+    seqResources.add(source);
+    source
+        .getModFileForWrite()
+        .write(new TreeDeletionEntry(new MeasurementPath("root.testsg.d0", "s0"), 19));
+    source
+        .getModFileForWrite()
+        .write(new TreeDeletionEntry(new MeasurementPath("root.testsg.d0", "s1"), 17));
+    source.getModFileForWrite().close();
+
+    CompactionTaskSummary summary = new CompactionTaskSummary();
+    TsFileResource target = performCompaction(summary);
+    Assert.assertEquals(8L * 2, summary.getRewritePointNum());
+    TsFileResourceUtils.validateTsFileDataCorrectness(target);
+    Assert.assertTrue(
+        CompactionCheckerUtils.compareSourceDataAndTargetData(
+            CompactionCheckerUtils.getAllDataByQuery(seqResources, unseqResources),
+            CompactionCheckerUtils.getAllDataByQuery(
+                Collections.singletonList(target), Collections.emptyList())));
   }
 
   @Test
@@ -718,7 +845,7 @@ public class NewReadChunkCompactionPerformerWithAlignedSeriesTest extends Abstra
     CompactionUtils.moveTargetFile(
         Collections.singletonList(targetResource),
         CompactionTaskType.INNER_SEQ,
-        COMPACTION_TEST_SG);
+        COMPACTION_TEST_DB);
     return targetResource;
   }
 }

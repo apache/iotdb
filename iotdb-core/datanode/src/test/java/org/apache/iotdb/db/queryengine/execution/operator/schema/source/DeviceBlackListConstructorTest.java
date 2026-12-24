@@ -25,7 +25,7 @@ import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.db.schemaengine.metric.SchemaRegionMemMetric;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaRegionStatistics;
-import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowSGMemoryImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowDatabaseMemoryImpl;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.column.BooleanColumn;
@@ -53,8 +53,8 @@ public class DeviceBlackListConstructorTest {
   private void checkRetryAndRollback(final boolean filtered) throws Exception {
     final MemSchemaRegionStatistics statistics =
         new MemSchemaRegionStatistics(0, new MemSchemaEngineStatistics());
-    final MTreeBelowSGMemoryImpl tree =
-        new MTreeBelowSGMemoryImpl(
+    final MTreeBelowDatabaseMemoryImpl tree =
+        new MTreeBelowDatabaseMemoryImpl(
             PartialPath.getQualifiedDatabasePartialPath("root.db"),
             node -> Collections.emptyMap(),
             node -> Collections.emptyMap(),

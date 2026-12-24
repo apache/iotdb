@@ -33,6 +33,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullIfExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
@@ -80,7 +81,8 @@ public class PredicateCombineIntoTableScanChecker extends PredicateVisitor<Boole
     if (node.getValueList() instanceof InListExpression) {
       List<Expression> values = ((InListExpression) node.getValueList()).getValues();
       for (Expression value : values) {
-        if (!(value instanceof Literal)) {
+        // Time and value filters require concrete values. Keep nullable IN lists as expressions.
+        if (!(value instanceof Literal) || value instanceof NullLiteral) {
           return Boolean.FALSE;
         }
       }

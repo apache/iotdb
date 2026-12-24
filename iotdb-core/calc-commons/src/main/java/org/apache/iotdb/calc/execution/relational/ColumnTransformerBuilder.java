@@ -46,6 +46,7 @@ import org.apache.iotdb.calc.transformation.dag.column.multi.CoalesceColumnTrans
 import org.apache.iotdb.calc.transformation.dag.column.multi.InMultiColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.multi.LogicalAndMultiColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.multi.LogicalOrMultiColumnTransformer;
+import org.apache.iotdb.calc.transformation.dag.column.multi.RowInColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.BetweenColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.Like3ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.LpadColumnTransformer;
@@ -183,6 +184,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullIfExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
@@ -1511,6 +1513,9 @@ public class ColumnTransformerBuilder
     if (!context.cache.containsKey(node)) {
       if (context.hasSeen.containsKey(node)) {
         appendIdentityColumnTransformer(node, BOOLEAN, TSDataType.BOOLEAN, context);
+      } else if (node.getValue() instanceof Row columns) {
+        context.cache.put(
+            node, constructRowIn(columns, (InListExpression) node.getValueList(), context));
       } else {
         ColumnTransformer childColumnTransformer = process(node.getValue(), context);
         Type childType = childColumnTransformer.getType();
@@ -1520,8 +1525,9 @@ public class ColumnTransformerBuilder
         List<ColumnTransformer> valueColumnTransformerList = new ArrayList<>();
         valueColumnTransformerList.add(childColumnTransformer);
         for (Expression expression : expressionList) {
-          if (expression instanceof Literal) {
-            values.add((Literal) expression);
+          // Evaluate NULL as a null column so it does not enter the typed constant set.
+          if (expression instanceof Literal literal && !(literal instanceof NullLiteral)) {
+            values.add(literal);
           } else {
             valueColumnTransformerList.add(process(expression, context));
           }
@@ -1532,6 +1538,24 @@ public class ColumnTransformerBuilder
     }
 
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
+  }
+
+  private RowInColumnTransformer constructRowIn(
+      Row columns, InListExpression list, Context context) {
+    List<ColumnTransformer> inputs = new ArrayList<>(columns.getItems().size());
+    for (Expression item : columns.getItems()) {
+      inputs.add(process(item, context));
+    }
+    List<List<Binary>> tuples = new ArrayList<>(list.getValues().size());
+    for (Expression value : list.getValues()) {
+      List<Binary> tuple = new ArrayList<>(inputs.size());
+      for (Expression item : ((Row) value).getItems()) {
+        tuple.add(
+            item instanceof NullLiteral ? null : (Binary) ((StringLiteral) item).getTsValue());
+      }
+      tuples.add(tuple);
+    }
+    return new RowInColumnTransformer(inputs, tuples);
   }
 
   private static InMultiColumnTransformer constructInColumnTransformer(

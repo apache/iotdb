@@ -1005,8 +1005,6 @@ public final class DataNodePipeMessages {
       "LeaderCacheManager.allocatedMemoryBlock has expanded from {} to {}.";
   public static final String LEADERCACHEMANAGER_ALLOCATEDMEMORYBLOCK_HAS_SHRUNK_FROM_TO =
       "LeaderCacheManager.allocatedMemoryBlock has shrunk from {} to {}.";
-  public static final String OPC_DA_SINK_MUST_RUN_ON_WINDOWS =
-      "opc-da-sink must run on windows system.";
   public static final String PIPETABLEMODETSFILEBUILDERV2_DOES_NOT_SUPPORT_TREE_MODEL_TABLET =
       "PipeTableModeTsFileBuilderV2 does not support tree model tablet to build TSFile";
   public static final String PIPETABLEMODETSFILEBUILDER_DOES_NOT_SUPPORT_TREE_MODEL_TABLET =
@@ -1074,26 +1072,6 @@ public final class DataNodePipeMessages {
       "The schema region air gap connector does not support transferring single file piece bytes.";
   public static final String THE_SCHEMA_REGION_CONNECTOR_DOES_NOT_SUPPORT =
       "The schema region connector does not support transferring single file piece req.";
-  public static final String THE_TABLET_OF_COMMITID_CAN_T_BE =
-      "The tablet of commitId: {} can't be parsed by client, it will be retried later.";
-  public static final String THE_TRANSFER_THREAD_IS_INTERRUPTED =
-      "The transfer thread is interrupted.";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_CLIENT_HAS_BEEN =
-      "The websocket connection from client has been closed!The code is {}. The reason is {}. "
-          + "Is it closed by remote? {}";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_CLIENT_HAS_BEEN_1 =
-      "The websocket connection from client {}:{} has been closed! The code is {}. The reason "
-          + "is {}. Is it closed by remote? {}";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_CLIENT_HAS_BEEN_2 =
-      "The websocket connection from client {}:{} has been opened!";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_HAS_BEEN_CLOSED =
-      "The websocket connection from {}:{} has been closed, but the ack message of commitId: "
-          + "{} is received.";
-  public static final String THE_WEBSOCKET_CONNECTION_FROM_HAS_BEEN_CLOSED_1 =
-      "The websocket connection from {}:{} has been closed, but the error message of commitId: "
-          + "{} is received.";
-  public static final String THE_WEBSOCKET_SERVER_HAS_BEEN_STARTED =
-      "The websocket server {}:{} has been started!";
   public static final String THE_WRITTEN_TABLET_TIME_MAY_OVERLAP_OR =
       "The written Tablet time may overlap or the Schema may be incorrect";
   public static final String THIS_CONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLET =
@@ -1123,14 +1101,6 @@ public final class DataNodePipeMessages {
       "Unsupported event {} type {} when building transfer request";
   public static final String WAIT_FOR_RESOURCE_ENOUGH_FOR_SLICING_TSFILE =
       "Wait for resource enough for slicing tsfile {} for {} seconds.";
-  public static final String WEBSOCKETCONNECTOR_FAILED_TO_INCREASE_THE_REFERENCE_COUNT =
-      "WebsocketConnector failed to increase the reference count of the event. Ignore it. "
-          + "Current event: {}.";
-  public static final String WEBSOCKETCONNECTOR_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTA =
-      "WebsocketConnector only support PipeInsertNodeTabletInsertionEvent and "
-          + "PipeRawTabletInsertionEvent. Current event: {}.";
-  public static final String WEBSOCKETCONNECTOR_ONLY_SUPPORT_PIPETSFILEINSERTIONEVENT_CURRENT_EVENT =
-      "WebsocketConnector only support PipeTsFileInsertionEvent. Current event: {}.";
   public static final String WRITEBACKSINK_ONLY_SUPPORT_PIPEINSERTNODETABLETINSERTIONEVENT_AND_PIPERAWTABLETI =
       "WriteBackSink only support PipeInsertNodeTabletInsertionEvent and "
           + "PipeRawTabletInsertionEvent. Ignore {}.";
@@ -1837,9 +1807,6 @@ public final class DataNodePipeMessages {
       "omit the remaining %s event(s)...";
   public static final String MESSAGE_ONE_OF_ARG_ARG_ARG_AND_ARG_MUST_BE_SPECIFIED_3362153D =
       "One of '%s', '%s', '%s' and '%s' must be specified";
-  public static final String
-      MESSAGE_ONLY_IOTDB_THRIFT_SSL_SINK_SUPPORTS_SSL_TRANSMISSION_CURRENTLY_DFA6F0AD =
-          "Only 'iotdb-thrift-ssl-sink' supports SSL transmission currently.";
   public static final String
       MESSAGE_OUTDATED_POLL_REQUEST_AFTER_COMMIT_CONSUMER_ID_ARG_COMMIT_CONTEXT_ARG_OFFSET_ARG_PREFETCHING_QUEUE_ARG_AF34C3B9 =
           "outdated poll request after commit, consumer id: %s, commit context: %s, offset: %s,"
@@ -2764,6 +2731,9 @@ public final class DataNodePipeMessages {
       "ConsensusPrefetchingQueue %s: cannot seekAfterRegionProgress %s: %s";
   public static final String PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_IS_CLOSING_WHILE_APPLYING_SEEK_2BB2B431 =
       "ConsensusPrefetchingQueue %s is closing while applying seek";
+  public static final String
+      EXCEPTION_QUEUE_ARG_WAS_SUPERSEDED_DURING_SEEK_9928593D =
+          "Queue %s was superseded during seek";
   public static final String PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_RUNTIME_STOPPED_BEFORE_SEEK_7BCB4F4B =
       "ConsensusPrefetchingQueue %s runtime stopped before seek(%s) was applied";
   public static final String PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_IS_CLOSING_BEFORE_SEEK_APPLIES_F893BB02 =
@@ -2841,9 +2811,6 @@ public final class DataNodePipeMessages {
       "data type %s is not supported when convert data at client";
   public static final String PIPE_EXCEPTION_HANDSHAKE_ERROR_WITH_RECEIVER_S_S_CODE_D_MESSAGE_S_4ED82649 =
       "Handshake error with receiver %s:%s, code: %d, message: %s.";
-  public static final String PIPE_EXCEPTION_THE_WEBSOCKET_SERVER_HAS_ALREADY_BEEN_CREATED_WITH_PORT_FFC420AE =
-      "The websocket server has already been created with port = %d. Please set the option "
-          + "cdc.port = %d.";
   public static final String PIPE_EXCEPTION_NETWORK_ERROR_WHEN_TRANSFER_TSFILE_INSERTION_EVENT_S_703A2E9E =
       "Network error when transfer tsFile insertion event: %s.";
   public static final String PIPE_EXCEPTION_CANNOT_SEND_PIPE_DATA_TO_RECEIVER_S_S_BECAUSE_S_25143D54 =

@@ -49,18 +49,18 @@ public class CompactionRecoverTask {
       LoggerFactory.getLogger(IoTDBConstant.COMPACTION_LOGGER_NAME);
   private final File compactionLogFile;
   private final boolean isInnerSpace;
-  private final String fullStorageGroupName;
+  private final String fullDatabaseName;
   private final TsFileManager tsFileManager;
 
   public CompactionRecoverTask(
-      String logicalStorageGroupName,
-      String virtualStorageGroupName,
+      String logicalDatabaseName,
+      String virtualDatabaseName,
       TsFileManager tsFileManager,
       File logFile,
       boolean isInnerSpace) {
     this.compactionLogFile = logFile;
     this.isInnerSpace = isInnerSpace;
-    this.fullStorageGroupName = logicalStorageGroupName + "-" + virtualStorageGroupName;
+    this.fullDatabaseName = logicalDatabaseName + "-" + virtualDatabaseName;
     this.tsFileManager = tsFileManager;
   }
 
@@ -69,14 +69,14 @@ public class CompactionRecoverTask {
     boolean recoverSuccess = true;
     LOGGER.info(
         StorageEngineMessages.STORAGE_LOG_COMPACTION_RECOVER_COMPACTION_LOG_IS_0C57C7DA,
-        fullStorageGroupName,
+        fullDatabaseName,
         compactionLogFile);
     try {
       if (compactionLogFile.exists()) {
         LOGGER.info(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_RECOVER_COMPACTION_LOG_FILE_EXISTS_START_TO_RECOVER_74836930,
-            fullStorageGroupName,
+            fullDatabaseName,
             compactionLogFile);
         CompactionLogAnalyzer logAnalyzer = new CompactionLogAnalyzer(compactionLogFile);
         logAnalyzer.analyze();
@@ -90,7 +90,7 @@ public class CompactionRecoverTask {
           LOGGER.info(
               StorageEngineMessages
                   .STORAGE_LOG_COMPACTION_RECOVER_INCOMPLETE_LOG_FILE_ABORT_RECOVER_46472E7C,
-              fullStorageGroupName);
+              fullDatabaseName);
           return;
         }
 
@@ -118,21 +118,21 @@ public class CompactionRecoverTask {
       LOGGER.error(StorageEngineMessages.RECOVER_COMPACTION_ERROR, e);
     } finally {
       if (!recoverSuccess) {
-        LOGGER.error(StorageEngineMessages.COMPACTION_RECOVER_FAILED, fullStorageGroupName);
+        LOGGER.error(StorageEngineMessages.COMPACTION_RECOVER_FAILED, fullDatabaseName);
       } else {
         if (compactionLogFile.exists()) {
           try {
             LOGGER.info(
                 StorageEngineMessages
                     .STORAGE_LOG_COMPACTION_RECOVER_RECOVER_COMPACTION_SUCCESSFULLY_DELETE_8451AEFB,
-                fullStorageGroupName,
+                fullDatabaseName,
                 compactionLogFile);
             FileUtils.delete(compactionLogFile);
           } catch (IOException e) {
             LOGGER.error(
                 StorageEngineMessages
                     .STORAGE_LOG_COMPACTION_RECOVER_EXCEPTION_OCCURS_WHILE_DELETING_LOG_FILE_49A24E1D,
-                fullStorageGroupName,
+                fullDatabaseName,
                 compactionLogFile,
                 e);
           }
@@ -150,7 +150,7 @@ public class CompactionRecoverTask {
     LOGGER.info(
         StorageEngineMessages
             .STORAGE_LOG_COMPACTION_RECOVER_ALL_SOURCE_FILES_EXISTS_DELETE_ALL_TARGET_79954E60,
-        fullStorageGroupName);
+        fullDatabaseName);
 
     // remove tmp target files and target files
     for (TsFileIdentifier targetFileIdentifier : targetFileIdentifiers) {
@@ -179,7 +179,7 @@ public class CompactionRecoverTask {
         LOGGER.error(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_RECOVER_FAILED_TO_REMOVE_TARGET_FILE_35A1E718,
-            fullStorageGroupName,
+            fullDatabaseName,
             targetResource);
         return false;
       }
@@ -196,7 +196,7 @@ public class CompactionRecoverTask {
       LOGGER.error(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_RECOVER_EXCEPTION_OCCURS_WHILE_DELETING_COMPACTION_218A56FB,
-          fullStorageGroupName,
+          fullDatabaseName,
           e);
       return false;
     }
@@ -270,7 +270,7 @@ public class CompactionRecoverTask {
         LOGGER.error(
             StorageEngineMessages
                 .STORAGE_LOG_COMPACTION_EXCEPTIONHANDLER_TARGET_FILE_IS_NOT_COMPLETE_865ADA73,
-            fullStorageGroupName,
+            fullDatabaseName,
             targetFileIdentifier.getFilePath());
         return false;
       }
@@ -346,7 +346,7 @@ public class CompactionRecoverTask {
       LOGGER.error(
           StorageEngineMessages
               .STORAGE_LOG_COMPACTION_RECOVER_FAILED_TO_REMOVE_FILE_EXCEPTION_67CEA8E7,
-          fullStorageGroupName,
+          fullDatabaseName,
           file,
           e);
       return false;

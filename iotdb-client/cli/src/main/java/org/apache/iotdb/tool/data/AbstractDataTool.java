@@ -95,7 +95,7 @@ public abstract class AbstractDataTool {
           switch (type.getTypeEnum()) {
             case TEXT, STRING ->
                 value -> {
-                  if (value.startsWith("\"") && value.endsWith("\"")) {
+                  if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
                     return value.substring(1, value.length() - 1);
                   }
                   return value;

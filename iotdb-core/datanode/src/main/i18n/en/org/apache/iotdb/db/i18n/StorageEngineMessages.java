@@ -30,10 +30,17 @@ public final class StorageEngineMessages {
       "Precalculated chunk staging is not supported by the file encryption policy";
   public static final String EXCEPTION_MULTIPLE_FILE_ENCRYPTION_PARAMETER_PROVIDERS_ARE_CONFIGURED_5E7DDA5B =
       "Multiple file encryption parameter providers are configured";
+  public static final String EXCEPTION_CANNOT_RECOVER_WAL_FILE_ARG_BECAUSE_A_CHECKPOINT_VERSION_GAP_LEAVES_THE_FLUSH_STATUS_OF_MEMTABLE_ARG_UNKNOWN_ECC37DA9 =
+      "Cannot recover WAL file %s because a checkpoint version gap leaves the flush status of memtable %d unknown";
+  public static final String EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385 =
+      "Cannot check %s for WAL records affected by a checkpoint version gap";
   public static final String EXCEPTION_UNSUPPORTED_OR_UNAVAILABLE_WAL_FORMAT_4629CFE4 =
       "Unsupported or unavailable WAL format";
   public static final String EXCEPTION_MULTIPLE_WAL_FORMAT_PROVIDERS_ARE_CONFIGURED_DD78877D =
       "Multiple WAL format providers are configured";
+  public static final String
+      EXCEPTION_THE_CURRENT_ALIGNED_OUTPUT_PAGE_HAS_NO_REMAINING_POINTS_0B41EFF8 =
+          "The current aligned output page has no remaining points";
   public static final String EXCEPTION_INVALID_WAL_LOGICAL_POSITION_8CF34AFE =
       "Invalid WAL logical position";
 
@@ -62,6 +69,11 @@ public final class StorageEngineMessages {
 
   public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3 =
       "Failed to iterate tablets while loading TsFile.";
+  public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_ARG_5DB691BC =
+      "Failed to iterate tablets while loading TsFile: %s.";
+  public static final String
+      EXCEPTION_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_IN_TSFILE_ARG_EXPECTED_ARG_POINTS_BUT_FOUND_ARG_29CEF09B =
+          "Point-count mismatch for device %s, measurement %s in TsFile %s: expected %d points but found %d.";
   public static final String
       EXCEPTION_QUERY_FALLBACK_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_POINTS_BUT_RECOVERED_ARG_POINTS_0BEC4004 =
           "Query fallback point count mismatch for device %s, measurement %s: expected %d points, but recovered %d points.";
@@ -1391,6 +1403,8 @@ public final class StorageEngineMessages {
       "The search index of next WAL entry should be {}, but actually it's {}";
   public static final String STORAGE_LOG_SKIP_FROM_TO_IT_S_A_DANGEROUS_OPERATION_BECAUSE_INSERT_PLAN_9283DC91 =
       "Skip from {} to {}, it's a dangerous operation because insert plan {} may have been lost.";
+  public static final String LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230 =
+      "Skipping unreadable WAL file {} while collecting search index {}. Replication will continue with the available fragments and may omit data.";
   public static final String STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079 =
       "Fail to read wal from wal file {}, skip this file.";
   public static final String STORAGE_LOG_FAIL_TO_TRIGGER_ROLLING_WAL_NODE_S_WAL_FILE_LOG_WRITER_D1E595DC =

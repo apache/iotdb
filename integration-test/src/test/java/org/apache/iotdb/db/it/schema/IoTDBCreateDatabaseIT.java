@@ -110,6 +110,46 @@ public class IoTDBCreateDatabaseIT extends AbstractSchemaIT {
     Assert.assertEquals(Databases[2], resultList.get(2));
   }
 
+  @Test
+  public void testShowCreateDatabase() throws SQLException {
+    final String database = "root.show_create_db";
+    final String showSql = "SHOW CREATE DATABASE " + database;
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute(
+          "CREATE DATABASE "
+              + database
+              + " WITH TTL=300, TIME_PARTITION_INTERVAL=100000, NEED_LAST_CACHE=false");
+
+      final String createSql;
+      try (ResultSet resultSet = statement.executeQuery(showSql)) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(database, resultSet.getString("Database"));
+        createSql = resultSet.getString("Create Database");
+        Assert.assertTrue(
+            createSql, createSql.startsWith("CREATE DATABASE root.`show_create_db` WITH "));
+        Assert.assertTrue(createSql, createSql.contains("TTL=300"));
+        Assert.assertTrue(createSql, createSql.contains("TIME_PARTITION_INTERVAL=100000"));
+        Assert.assertTrue(createSql, createSql.contains("NEED_LAST_CACHE=false"));
+        Assert.assertFalse(resultSet.next());
+      }
+
+      statement.execute("DELETE DATABASE " + database);
+      final SQLException missing =
+          Assert.assertThrows(SQLException.class, () -> statement.executeQuery(showSql));
+      Assert.assertTrue(
+          missing.getMessage(),
+          missing.getMessage().startsWith(TSStatusCode.DATABASE_NOT_EXIST.getStatusCode() + ":"));
+
+      statement.execute(createSql);
+      try (ResultSet resultSet = statement.executeQuery(showSql)) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(createSql, resultSet.getString("Create Database"));
+        Assert.assertFalse(resultSet.next());
+      }
+    }
+  }
+
   /** Test creating a database that path is an existence database */
   @Test
   public void testCreateExistDatabase1() throws Exception {

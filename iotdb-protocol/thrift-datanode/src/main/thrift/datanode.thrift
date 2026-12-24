@@ -958,6 +958,26 @@ struct TFetchDeviceEntrySegmentResp {
   2: optional binary payload
 }
 
+struct TPinQueryReadReq {
+  1: required common.TConsensusGroupId regionId
+  2: required string pinId
+  3: required i64 waitMs
+  4: required i64 ttlMs
+}
+
+struct TPinQueryReadResp {
+  1: required common.TSStatus status
+}
+
+struct TUnpinQueryReadReq {
+  1: required common.TConsensusGroupId regionId
+  2: required string pinId
+}
+
+struct TUnpinQueryReadResp {
+  1: required common.TSStatus status
+}
+
 /**
 * END: Used for EXPLAIN ANALYZE
 **/
@@ -973,6 +993,10 @@ service IDataNodeRPCService {
   TQueryAdmissionToken fetchQueryAdmissionToken(1: i64 validityMs);
 
   TSendFragmentInstanceResp sendFragmentInstance(TSendFragmentInstanceReq req);
+
+  TPinQueryReadResp pinQueryRead(TPinQueryReadReq req);
+
+  TUnpinQueryReadResp unpinQueryRead(TUnpinQueryReadReq req);
 
   /**
   * dispatch PlanNodes in batches to remote node for write request in order to save resource

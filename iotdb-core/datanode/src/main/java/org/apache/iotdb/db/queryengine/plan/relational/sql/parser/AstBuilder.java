@@ -95,6 +95,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternQuant
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternRecognitionRelation.RowsPerMatch;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PatternVariable;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.PivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ProcessingMode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QuantifiedComparisonExpression;
@@ -129,6 +130,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Trim;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TypeParameter;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Tz;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Union;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.UnpivotRelation;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Values;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.VariableDefinition;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
@@ -225,9 +227,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCluster;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfigNodes;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -919,6 +925,24 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitShowCreateFunctionStatement(
+      RelationalSqlParser.ShowCreateFunctionStatementContext ctx) {
+    return new ShowCreateFunction(((Identifier) visit(ctx.udfName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateTriggerStatement(
+      RelationalSqlParser.ShowCreateTriggerStatementContext ctx) {
+    return new ShowCreateTrigger(((Identifier) visit(ctx.triggerName)).getValue());
+  }
+
+  @Override
+  public Node visitShowCreateContinuousQueryStatement(
+      RelationalSqlParser.ShowCreateContinuousQueryStatementContext ctx) {
+    return new ShowCreateContinuousQuery(((Identifier) visit(ctx.cqId)).getValue());
+  }
+
+  @Override
   public Node visitCreateServiceStatement(RelationalSqlParser.CreateServiceStatementContext ctx) {
     throw new UnsupportedOperationException(SERVICE_MANAGEMENT_NOT_SUPPORTED);
   }
@@ -1146,13 +1170,19 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   }
 
   @Override
+  public Node visitShowCreatePipePluginStatement(
+      RelationalSqlParser.ShowCreatePipePluginStatementContext ctx) {
+    return new ShowCreatePipePlugin(((Identifier) visit(ctx.pluginName)).getValue());
+  }
+
+  @Override
   public Node visitCreatePipePluginStatement(
       RelationalSqlParser.CreatePipePluginStatementContext ctx) {
     final String pluginName = ((Identifier) visit(ctx.identifier())).getValue();
     final boolean hasIfNotExistsCondition =
         ctx.IF() != null && ctx.NOT() != null && ctx.EXISTS() != null;
     final String className = ((StringLiteral) visit(ctx.className)).getValue();
-    final String uriString = parseAndValidateURI(ctx.uriClause());
+    final String uriString = ctx.uriClause() == null ? null : parseAndValidateURI(ctx.uriClause());
     return new CreatePipePlugin(pluginName, hasIfNotExistsCondition, className, uriString);
   }
 
@@ -2720,6 +2750,109 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
     return result;
   }
 
+  // PIVOT and UNPIVOT use the same relation AST in both query-body and FROM forms.
+  private PivotRelation.Value pivotValue(RelationalSqlParser.PivotValueContext ctx) {
+    return new PivotRelation.Value(
+        (Expression) visit(ctx.valueExpression()),
+        Optional.ofNullable(ctx.identifier()).map(identifier -> (Identifier) visit(identifier)));
+  }
+
+  private PivotRelation.OnItem pivotOnItem(RelationalSqlParser.PivotOnItemContext ctx) {
+    return new PivotRelation.OnItem(
+        (Expression) visit(ctx.valueExpression()),
+        ctx.IN() == null
+            ? Optional.empty()
+            : Optional.of(ctx.pivotValue().stream().map(this::pivotValue).collect(toList())));
+  }
+
+  private PivotRelation.OnItem pivotOnItem(RelationalSqlParser.PivotStaticOnItemContext ctx) {
+    return new PivotRelation.OnItem(
+        (Expression) visit(ctx.valueExpression()),
+        Optional.of(ctx.pivotValue().stream().map(this::pivotValue).collect(toList())));
+  }
+
+  private PivotRelation.UsingItem pivotUsingItem(RelationalSqlParser.PivotUsingItemContext ctx) {
+    return new PivotRelation.UsingItem(
+        (Expression) visit(ctx.valueExpression()),
+        Optional.ofNullable(ctx.identifier()).map(identifier -> (Identifier) visit(identifier)));
+  }
+
+  private Optional<List<Expression>> pivotGroupBy(
+      List<RelationalSqlParser.PivotGroupItemContext> items) {
+    return items.isEmpty()
+        ? Optional.empty()
+        : Optional.of(
+            items.stream().map(item -> (Expression) visit(item.expression())).collect(toList()));
+  }
+
+  @Override
+  public Node visitPivotQueryBody(RelationalSqlParser.PivotQueryBodyContext ctx) {
+    return new PivotRelation(
+        getLocation(ctx),
+        (Relation) visit(ctx.aliasedRelation()),
+        ctx.pivotOnItem().stream().map(this::pivotOnItem).collect(toList()),
+        ctx.pivotUsingItem().stream().map(this::pivotUsingItem).collect(toList()),
+        pivotGroupBy(ctx.pivotGroupItem()),
+        true);
+  }
+
+  @Override
+  public Node visitPivotClauseRelation(RelationalSqlParser.PivotClauseRelationContext ctx) {
+    PivotRelation pivot =
+        new PivotRelation(
+            getLocation(ctx),
+            (Relation) visit(ctx.left),
+            ctx.pivotStaticOnItem().stream().map(this::pivotOnItem).collect(toList()),
+            ctx.pivotUsingItem().stream().map(this::pivotUsingItem).collect(toList()),
+            pivotGroupBy(ctx.pivotGroupItem()),
+            false);
+    return aliasRelation(pivot, ctx.alias, ctx.columnAliases());
+  }
+
+  private UnpivotRelation.Item unpivotItem(RelationalSqlParser.UnpivotItemContext ctx) {
+    Optional<List<Identifier>> excluded = Optional.empty();
+    if (ctx.unpivotColumnsSelector() != null) {
+      excluded = Optional.of(visit(ctx.unpivotColumnsSelector().identifier(), Identifier.class));
+    }
+    List<Expression> expressions = visit(ctx.expression(), Expression.class);
+    return new UnpivotRelation.Item(
+        expressions,
+        excluded,
+        Optional.ofNullable(ctx.identifier()).map(identifier -> (Identifier) visit(identifier)));
+  }
+
+  @Override
+  public Node visitUnpivotQueryBody(RelationalSqlParser.UnpivotQueryBodyContext ctx) {
+    List<Identifier> columns = visit(ctx.identifier(), Identifier.class);
+    boolean explicitInto = ctx.INTO() != null;
+    return new UnpivotRelation(
+        getLocation(ctx),
+        (Relation) visit(ctx.aliasedRelation()),
+        explicitInto
+            ? columns.subList(1, columns.size())
+            : ImmutableList.of(new Identifier("value")),
+        explicitInto ? columns.get(0) : new Identifier("name"),
+        ctx.unpivotItem().stream().map(this::unpivotItem).collect(toList()),
+        ctx.INCLUDE() != null,
+        true,
+        explicitInto);
+  }
+
+  @Override
+  public Node visitUnpivotClauseRelation(RelationalSqlParser.UnpivotClauseRelationContext ctx) {
+    UnpivotRelation unpivot =
+        new UnpivotRelation(
+            getLocation(ctx),
+            (Relation) visit(ctx.left),
+            visit(ctx.unpivotValueSpec().identifier(), Identifier.class),
+            (Identifier) visit(ctx.identifier(0)),
+            ctx.unpivotItem().stream().map(this::unpivotItem).collect(toList()),
+            ctx.INCLUDE() != null,
+            false,
+            true);
+    return aliasRelation(unpivot, ctx.alias, ctx.columnAliases());
+  }
+
   // *************** from clause *****************
   @Override
   public Node visitJoinRelation(RelationalSqlParser.JoinRelationContext ctx) {
@@ -2896,19 +3029,22 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
 
   @Override
   public Node visitAliasedRelation(RelationalSqlParser.AliasedRelationContext ctx) {
-    Relation child = (Relation) visit(ctx.relationPrimary());
+    return aliasRelation(
+        (Relation) visit(ctx.relationPrimary()), ctx.identifier(), ctx.columnAliases());
+  }
 
-    if (ctx.identifier() == null) {
+  private Relation aliasRelation(
+      Relation child,
+      RelationalSqlParser.IdentifierContext alias,
+      RelationalSqlParser.ColumnAliasesContext columns) {
+    if (alias == null) {
       return child;
     }
-
-    List<Identifier> aliases = null;
-    if (ctx.columnAliases() != null) {
-      aliases = visit(ctx.columnAliases().identifier(), Identifier.class);
-    }
-
     return new AliasedRelation(
-        getLocation(ctx), child, (Identifier) visit(ctx.identifier()), aliases);
+        getLocation(alias.getParent()),
+        child,
+        (Identifier) visit(alias),
+        columns == null ? null : visit(columns.identifier(), Identifier.class));
   }
 
   @Override
@@ -4066,7 +4202,11 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   @Override
   public Node visitPrepareStatement(RelationalSqlParser.PrepareStatementContext ctx) {
     Identifier statementName = lowerIdentifier((Identifier) visit(ctx.statementName));
-    Statement sql = (Statement) visit(ctx.sql);
+    if (!(ctx.sql.queryStatement() instanceof RelationalSqlParser.StatementDefaultContext)) {
+      throw new SemanticException(
+          DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
+    }
+    Query sql = (Query) visit(ctx.sql);
     return new Prepare(getLocation(ctx), statementName, sql);
   }
 

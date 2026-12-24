@@ -19,9 +19,11 @@
 import ipaddress
 import logging
 import random
+import re
 import struct
 import sys
 import warnings
+from datetime import datetime
 
 from iotdb.utils.SessionDataSet import SessionDataSet
 from iotdb.utils.SessionUtils import filter_null_columns
@@ -628,18 +630,11 @@ class Session(object):
             string_values = [string_values]
         if type(measurements) == str:
             measurements = [measurements]
-        if self.__has_none_value(string_values):
-            filtered_measurements, filtered_values = zip(
-                *[(m, v) for m, v in zip(measurements, string_values) if v is not None]
-            )
-            measurements = list(filtered_measurements)
-            values = list(filtered_values)
-            if len(measurements) == 0 or len(values) == 0:
-                logger.info("All inserting values are none!")
-                return
         request = self.gen_insert_str_record_req(
             device_id, timestamp, measurements, string_values
         )
+        if request is None:
+            return
         try:
             connection = self.get_connection(device_id)
             request.sessionId = connection.session_id
@@ -668,18 +663,11 @@ class Session(object):
             string_values = [string_values]
         if type(measurements) == str:
             measurements = [measurements]
-        if self.__has_none_value(string_values):
-            filtered_measurements, filtered_values = zip(
-                *[(m, v) for m, v in zip(measurements, string_values) if v is not None]
-            )
-            measurements = list(filtered_measurements)
-            values = list(filtered_values)
-            if len(measurements) == 0 or len(values) == 0:
-                logger.info("All inserting values are none!")
-                return
         request = self.gen_insert_str_record_req(
             device_id, timestamp, measurements, string_values, True
         )
+        if request is None:
+            return
         try:
             connection = self.get_connection(device_id)
             request.sessionId = connection.session_id
@@ -1040,6 +1028,16 @@ class Session(object):
             raise RuntimeError(
                 "length of measurements does not equal to length of values!"
             )
+        if self.__has_none_value(values):
+            filtered_row = [
+                (m, v) for m, v in zip(measurements, values) if v is not None
+            ]
+            if not filtered_row:
+                logger.info("All inserting values are none!")
+                return None
+            filtered_measurements, filtered_values = zip(*filtered_row)
+            measurements = list(filtered_measurements)
+            values = list(filtered_values)
         return TSInsertStringRecordReq(
             self.__session_id, device_id, measurements, values, timestamp, is_aligned
         )
@@ -1602,6 +1600,18 @@ class Session(object):
             is_aligned,
         )
 
+    def _query_time_zone(self, zone_id):
+        if not zone_id:
+            return self.__zone_id
+        # Java ZoneId can return "Z" or a prefixed offset that pandas cannot
+        # resolve as a zone name. Parse fixed offsets once per result.
+        if zone_id in ("Z", "UT"):
+            return "UTC"
+        offset = re.fullmatch(r"(?:UTC|GMT|UT)?([+-][\d:]+)", zone_id)
+        if offset:
+            return datetime.strptime(offset.group(1).replace(":", ""), "%z").tzinfo
+        return zone_id
+
     def execute_query_statement(self, sql, timeout=0):
         """
         execute query sql statement and returns SessionDataSet
@@ -1640,7 +1650,7 @@ class Session(object):
             time_out=timeout,
             more_data=resp.moreData,
             fetch_size=self.__fetch_size,
-            zone_id=self.__zone_id,
+            zone_id=self._query_time_zone(resp.timeZoneInSql),
             time_precision=self.__time_precision,
             column_index_2_tsblock_column_index_list=resp.columnIndex2TsBlockColumnIndexList,
         )
@@ -1711,7 +1721,7 @@ class Session(object):
                 time_out=timeout,
                 more_data=resp.moreData,
                 fetch_size=self.__fetch_size,
-                zone_id=self.__zone_id,
+                zone_id=self._query_time_zone(resp.timeZoneInSql),
                 time_precision=self.__time_precision,
                 column_index_2_tsblock_column_index_list=resp.columnIndex2TsBlockColumnIndexList,
             )

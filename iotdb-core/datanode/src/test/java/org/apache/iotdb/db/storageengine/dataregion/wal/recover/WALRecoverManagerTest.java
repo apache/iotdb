@@ -94,6 +94,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils.getTsFileRelativePath;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -104,16 +105,16 @@ import static org.junit.Assert.fail;
 public class WALRecoverManagerTest {
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
   private static final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
-  private static final String SG_NAME = "root.recover_sg";
+  private static final String DB_NAME = "root.recover_sg";
   private static final String DATA_REGION_ID = "1";
   private static final IDeviceID DEVICE1_NAME =
-      IDeviceID.Factory.DEFAULT_FACTORY.create(SG_NAME.concat(".d1"));
+      IDeviceID.Factory.DEFAULT_FACTORY.create(DB_NAME.concat(".d1"));
   private static final IDeviceID DEVICE2_NAME =
-      IDeviceID.Factory.DEFAULT_FACTORY.create(SG_NAME.concat(".d2"));
+      IDeviceID.Factory.DEFAULT_FACTORY.create(DB_NAME.concat(".d2"));
   private static final String FILE_WITH_WAL_NAME =
-      TsFileUtilsForRecoverTest.getTestTsFilePath(SG_NAME, 0, 0, 1);
+      TsFileUtilsForRecoverTest.getTestTsFilePath(DB_NAME, 0, 0, 1);
   private static final String FILE_WITHOUT_WAL_NAME =
-      TsFileUtilsForRecoverTest.getTestTsFilePath(SG_NAME, 0, 1, 1);
+      TsFileUtilsForRecoverTest.getTestTsFilePath(DB_NAME, 0, 1, 1);
   private static final String WAL_NODE_IDENTIFIER = String.valueOf(Integer.MAX_VALUE);
   private static final String WAL_NODE_FOLDER =
       commonConfig.getWalDirs()[0].concat(File.separator + WAL_NODE_IDENTIFIER);
@@ -183,7 +184,7 @@ public class WALRecoverManagerTest {
           executor.submit(
               () -> {
                 DataRegion region =
-                    new DummyDataRegion(TestConstant.OUTPUT_DATA_DIR + "info", SG_NAME);
+                    new DummyDataRegion(TestConstant.OUTPUT_DATA_DIR + "info", DB_NAME);
                 try {
                   for (int partition = 0; partition < expectedFiles.size(); partition++) {
                     List<TsFileResource> registered =
@@ -205,7 +206,8 @@ public class WALRecoverManagerTest {
                 () -> {
                   scanned.await();
                   UnsealedTsFileRecoverPerformer performer =
-                      recoverManager.removeRecoverPerformer(file);
+                      recoverManager.removeRecoverPerformer(
+                          getTsFileRelativePath(file.getCanonicalPath()));
                   assertNotNull("No recovery submitted for " + file, performer);
                   try (performer) {
                     performer.startRecovery();
@@ -240,7 +242,7 @@ public class WALRecoverManagerTest {
     File file =
         Paths.get(
                 sequenceDir,
-                SG_NAME,
+                DB_NAME,
                 "0",
                 String.valueOf(partition),
                 (partition + 1) + "-1-0-0.tsfile")
@@ -259,14 +261,18 @@ public class WALRecoverManagerTest {
   }
 
   private void prepareCheckpointAndWALFileForNormal()
-      throws MetadataException, ExecutionException, InterruptedException, QueryProcessException {
+      throws MetadataException,
+          ExecutionException,
+          InterruptedException,
+          QueryProcessException,
+          IOException {
     // write useless .wal files, start write threads to write concurrently
     int threadsNum = 5;
     ExecutorService executorService = Executors.newFixedThreadPool(threadsNum);
     List<Future<Void>> futures = new ArrayList<>();
     long firstWALVersionId = walBuffer.getCurrentWALFileVersion();
     for (int i = 0; i < threadsNum; ++i) {
-      IMemTable fakeMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+      IMemTable fakeMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
       long memTableId = fakeMemTable.getMemTableId();
       Callable<Void> writeTask =
           () -> {
@@ -277,7 +283,7 @@ public class WALRecoverManagerTest {
               while (walBuffer.getCurrentWALFileVersion() - firstWALVersionId < 2) {
                 WALEntry walEntry =
                     new WALInfoEntry(
-                        memTableId, getInsertTabletNode(SG_NAME.concat("test_d" + memTableId)));
+                        memTableId, getInsertTabletNode(DB_NAME.concat("test_d" + memTableId)));
                 walBuffer.write(walEntry);
               }
             } catch (IllegalPathException e) {
@@ -298,7 +304,7 @@ public class WALRecoverManagerTest {
     Awaitility.await().until(() -> walBuffer.isAllWALEntriesConsumed());
     // write normal .wal files
     long firstValidVersionId = walBuffer.getCurrentWALFileVersion();
-    IMemTable targetMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+    IMemTable targetMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
     WALEntry walEntry =
         new WALInfoEntry(
             targetMemTable.getMemTableId(), getInsertRowNode(DEVICE2_NAME.toString(), 4L), true);
@@ -327,14 +333,18 @@ public class WALRecoverManagerTest {
   }
 
   private void prepareCheckpointAndWALFileForSnapshot()
-      throws MetadataException, ExecutionException, InterruptedException, QueryProcessException {
+      throws MetadataException,
+          ExecutionException,
+          InterruptedException,
+          QueryProcessException,
+          IOException {
     // write useless .wal files, start write threads to write concurrently
     int threadsNum = 5;
     ExecutorService executorService = Executors.newFixedThreadPool(threadsNum);
     List<Future<Void>> futures = new ArrayList<>();
     long firstWALVersionId = walBuffer.getCurrentWALFileVersion();
     for (int i = 0; i < threadsNum; ++i) {
-      IMemTable fakeMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+      IMemTable fakeMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
       long memTableId = fakeMemTable.getMemTableId();
       Callable<Void> writeTask =
           () -> {
@@ -345,7 +355,7 @@ public class WALRecoverManagerTest {
               while (walBuffer.getCurrentWALFileVersion() - firstWALVersionId < 2) {
                 WALEntry walEntry =
                     new WALInfoEntry(
-                        memTableId, getInsertTabletNode(SG_NAME.concat("test_d" + memTableId)));
+                        memTableId, getInsertTabletNode(DB_NAME.concat("test_d" + memTableId)));
                 walBuffer.write(walEntry);
               }
             } catch (IllegalPathException e) {
@@ -366,7 +376,7 @@ public class WALRecoverManagerTest {
     Awaitility.await().until(() -> walBuffer.isAllWALEntriesConsumed());
     // write normal .wal files
     long firstValidVersionId = walBuffer.getCurrentWALFileVersion();
-    IMemTable targetMemTable = new PrimitiveMemTable(SG_NAME, DATA_REGION_ID);
+    IMemTable targetMemTable = new PrimitiveMemTable(DB_NAME, DATA_REGION_ID);
     InsertRowNode insertRowNode = getInsertRowNode(DEVICE2_NAME.toString(), 4L);
     targetMemTable.insert(insertRowNode);
 

@@ -101,7 +101,7 @@ public class CompactionUtilsTest extends AbstractCompactionTest {
       try (ModificationFile modificationFile = seqResources.get(i).getModFileForWrite()) {
         modificationFile.write(
             new TreeDeletionEntry(
-                new MeasurementPath(new String[] {COMPACTION_TEST_SG, "d0", "s0"}),
+                new MeasurementPath(new String[] {COMPACTION_TEST_DB, "d0", "s0"}),
                 Long.MIN_VALUE,
                 i + 10));
         totalModFileSize += modificationFile.getFileLength();

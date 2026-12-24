@@ -51,6 +51,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -62,12 +63,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.apache.iotdb.consensus.iot.log.ConsensusReqReader.DEFAULT_SEARCH_INDEX;
+import static org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils.getTsFileRelativePath;
 
 /** This task is responsible for the recovery of one wal node. */
 public class WALNodeRecoverTask implements Runnable {
   private static final Logger logger = LoggerFactory.getLogger(WALNodeRecoverTask.class);
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
-  private static final WALRecoverManager walRecoverManger = WALRecoverManager.getInstance();
+  private static final WALRecoverManager walRecoverManager = WALRecoverManager.getInstance();
 
   // this directory store one wal node's .wal and .checkpoint files
   private final File logDirectory;
@@ -76,8 +78,11 @@ public class WALNodeRecoverTask implements Runnable {
   // version id of first valid .wal file
   private long firstValidVersionId = Long.MAX_VALUE;
   private Map<Long, MemTableInfo> memTableId2Info;
-  private Map<Long, UnsealedTsFileRecoverPerformer> memTableId2RecoverPerformer = new HashMap<>();
-  private final Set<Long> failedMemTables = new HashSet<>();
+  private final Map<Long, UnsealedTsFileRecoverPerformer> memTableId2RecoverPerformer =
+      new HashMap<>();
+  private final Map<String, UnsealedTsFileRecoverPerformer> tsFilePath2RecoverPerformer =
+      new HashMap<>();
+  private final Set<UnsealedTsFileRecoverPerformer> failedRecoverPerformers = new HashSet<>();
   private boolean recoveryFailed;
 
   public WALNodeRecoverTask(File logDirectory, CountDownLatch allNodesRecoveredLatch) {
@@ -115,25 +120,25 @@ public class WALNodeRecoverTask implements Runnable {
   private void recoverNode() {
     logger.info(StorageEngineMessages.START_RECOVERING_WAL_NODE_IN_DIR, logDirectory);
 
-    // recover version id and search index
-    long[] indexInfo = readLastFileInfoAndRepairIt();
-    long lastVersionId = indexInfo[0];
-    long lastSearchIndex = indexInfo[1];
-
+    long[] indexInfo;
     try {
       recoverInfoFromCheckpoints();
+      indexInfo = readLastFileInfoAndRepairIt();
       recoverTsFiles();
     } catch (Exception e) {
       recoveryFailed = true;
       WALManager.getInstance().markRecoveryFailed(logDirectory.getName(), e);
-      for (UnsealedTsFileRecoverPerformer recoverPerformer : memTableId2RecoverPerformer.values()) {
-        recoverPerformer.getRecoverListener().fail(e);
+      for (UnsealedTsFileRecoverPerformer recoverPerformer : tsFilePath2RecoverPerformer.values()) {
+        if (failedRecoverPerformers.add(recoverPerformer)) {
+          recoverPerformer.getRecoverListener().fail(e);
+        }
       }
       if (WALFormatException.isFatal(e)) {
         throw new IllegalStateException(e);
       }
+      return;
     } finally {
-      for (UnsealedTsFileRecoverPerformer recoverPerformer : memTableId2RecoverPerformer.values()) {
+      for (UnsealedTsFileRecoverPerformer recoverPerformer : tsFilePath2RecoverPerformer.values()) {
         try {
           if (recoveryFailed || !recoverPerformer.canWrite()) {
             recoverPerformer.close();
@@ -142,25 +147,23 @@ public class WALNodeRecoverTask implements Runnable {
           // continue
         }
       }
+      if (recoveryFailed) {
+        logger.warn(
+            StorageEngineMessages
+                .LOG_WAL_NODE_RECOVERY_IN_ARG_WAS_INCOMPLETE_RETAINING_WAL_AND_CHECKPOINT_FILES_FOR_RETRY_48C1F7BF,
+            logDirectory);
+      }
     }
 
     if (recoveryFailed) {
-      logger.warn(
-          StorageEngineMessages
-              .LOG_WAL_NODE_RECOVERY_IN_ARG_WAS_INCOMPLETE_RETAINING_WAL_AND_CHECKPOINT_FILES_FOR_RETRY_48C1F7BF,
-          logDirectory);
       return;
     }
+    long lastVersionId = indexInfo[0];
+    long lastSearchIndex = indexInfo[1];
+    deleteRecoveredCheckpoints(CheckpointFileUtils.listCheckpointCandidates(logDirectory));
     if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.IOT_CONSENSUS)) {
       // delete checkpoint info to avoid repeated recover
-      File[] checkpointFiles = CheckpointFileUtils.listAllCheckpointFiles(logDirectory);
-      for (File checkpointFile : checkpointFiles) {
-        try {
-          Files.delete(checkpointFile.toPath());
-        } catch (IOException e) {
-          logger.error(StorageEngineMessages.ERROR_DELETE_CHECKPOINT_FILE, checkpointFile, e);
-        }
-      }
+      deleteRecoveredCheckpoints(CheckpointFileUtils.listAllCheckpointFiles(logDirectory));
       // register wal node
       WALManager.getInstance()
           .registerWALNode(
@@ -194,6 +197,19 @@ public class WALNodeRecoverTask implements Runnable {
           StorageEngineMessages
               .STORAGE_LOG_SUCCESSFULLY_RECOVER_WAL_NODE_IN_THE_DIRECTORY_ADD_THIS_FA6ADE22,
           logDirectory);
+    }
+  }
+
+  private static void deleteRecoveredCheckpoints(File[] checkpointFiles) {
+    if (checkpointFiles == null) {
+      return;
+    }
+    for (File checkpointFile : checkpointFiles) {
+      try {
+        Files.deleteIfExists(checkpointFile.toPath());
+      } catch (IOException e) {
+        logger.error(StorageEngineMessages.ERROR_DELETE_CHECKPOINT_FILE, checkpointFile, e);
+      }
     }
   }
 
@@ -293,10 +309,13 @@ public class WALNodeRecoverTask implements Runnable {
     }
   }
 
-  private void recoverInfoFromCheckpoints() {
+  private void recoverInfoFromCheckpoints() throws WALFormatException {
     // parse memTables information
     CheckpointRecoverUtils.CheckpointInfo info =
         CheckpointRecoverUtils.recoverMemTableInfo(logDirectory);
+    if (!info.getUnresolvedMemTableIds().isEmpty()) {
+      validateCheckpointGap(info.getUnresolvedMemTableIds());
+    }
     memTableId2Info = info.getMemTableId2Info();
     // update init memTable id
     long maxMemTableId = info.getMaxMemTableId();
@@ -307,33 +326,90 @@ public class WALNodeRecoverTask implements Runnable {
         oldVal = memTableIdCounter.get();
       }
     }
-    // update firstValidVersionId and get recover performer from WALRecoverManager
-    memTableId2RecoverPerformer = new HashMap<>();
+    // Claim each TsFile's performer once and route all of its active memTables to it.
     for (MemTableInfo memTableInfo : memTableId2Info.values()) {
       firstValidVersionId = Math.min(firstValidVersionId, memTableInfo.getFirstFileVersionId());
 
-      UnsealedTsFileRecoverPerformer recoverPerformer =
-          walRecoverManger.removeRecoverPerformer(new File(memTableInfo.getTsFilePath()));
-      if (recoverPerformer != null) {
-        memTableId2RecoverPerformer.put(memTableInfo.getMemTableId(), recoverPerformer);
+      File tsFile = new File(memTableInfo.getTsFilePath());
+      try {
+        String relativePath = getTsFileRelativePath(tsFile.getCanonicalPath());
+        UnsealedTsFileRecoverPerformer recoverPerformer =
+            tsFilePath2RecoverPerformer.computeIfAbsent(
+                relativePath, walRecoverManager::removeRecoverPerformer);
+        if (recoverPerformer != null) {
+          memTableId2RecoverPerformer.put(memTableInfo.getMemTableId(), recoverPerformer);
+        }
+      } catch (IOException e) {
+        logger.error(StorageEngineMessages.FAIL_TO_REMOVE_RECOVER_PERFORMER, tsFile, e);
+      }
+    }
+  }
+
+  // Check all WALs before repair or replay. An unresolved memtable can predate firstValidVersionId.
+  private void validateCheckpointGap(Set<Long> unresolvedMemTableIds) throws WALFormatException {
+    File[] walFiles = WALFileUtils.listAllWALFiles(logDirectory);
+    if (walFiles == null) {
+      throw new WALFormatException(
+          String.format(
+              StorageEngineMessages
+                  .EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385,
+              logDirectory));
+    }
+    for (File walFile : walFiles) {
+      Set<Long> ids;
+      try {
+        ids = readMemTableIds(walFile);
+      } catch (IOException | RuntimeException e) {
+        throw new WALFormatException(
+            String.format(
+                StorageEngineMessages
+                    .EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385,
+                walFile),
+            e);
+      }
+      for (long id : ids) {
+        if (unresolvedMemTableIds.contains(id)) {
+          throw new WALFormatException(
+              String.format(
+                  StorageEngineMessages
+                      .EXCEPTION_CANNOT_RECOVER_WAL_FILE_ARG_BECAUSE_A_CHECKPOINT_VERSION_GAP_LEAVES_THE_FLUSH_STATUS_OF_MEMTABLE_ARG_UNKNOWN_ECC37DA9,
+                  walFile,
+                  id));
+        }
+      }
+    }
+  }
+
+  private static Set<Long> readMemTableIds(File walFile) throws IOException {
+    try (FileChannel channel = FileChannel.open(walFile.toPath())) {
+      return WALMetaData.readFromWALFileWithoutRecovery(walFile, channel).getMemTablesId();
+    } catch (BrokenWALFileException missingFooter) {
+      // An active WAL may lack a footer. Inspect the entries without repairing or quarantining it.
+      try (WALReader reader = new WALReader(walFile, true)) {
+        Set<Long> ids = new HashSet<>();
+        while (reader.hasNext()) {
+          ids.add(reader.next().getMemTableId());
+        }
+        if (reader.isFileCorrupted()) {
+          throw missingFooter;
+        }
+        return ids;
       }
     }
   }
 
   private void recoverTsFiles() {
-    if (memTableId2RecoverPerformer.isEmpty()) {
+    if (tsFilePath2RecoverPerformer.isEmpty()) {
       return;
     }
     // make preparation for recovery
-    for (Map.Entry<Long, UnsealedTsFileRecoverPerformer> entry :
-        memTableId2RecoverPerformer.entrySet()) {
-      UnsealedTsFileRecoverPerformer recoverPerformer = entry.getValue();
+    for (UnsealedTsFileRecoverPerformer recoverPerformer : tsFilePath2RecoverPerformer.values()) {
       try {
         recoverPerformer.startRecovery();
       } catch (Exception e) {
         recoveryFailed = true;
         WALManager.getInstance().markRecoveryFailed(logDirectory.getName(), e);
-        failedMemTables.add(entry.getKey());
+        failedRecoverPerformers.add(recoverPerformer);
         recoverPerformer.getRecoverListener().fail(e);
         if (WALFormatException.isFatal(e)) {
           throw new IllegalStateException(e);
@@ -364,14 +440,15 @@ public class WALNodeRecoverTask implements Runnable {
           // see WALInfoEntry#serialize, entry type
           buffer.position(Byte.BYTES);
           long memTableId = buffer.getLong();
-          if (!memTableId2Info.containsKey(memTableId) || failedMemTables.contains(memTableId)) {
+          UnsealedTsFileRecoverPerformer recoverPerformer =
+              memTableId2RecoverPerformer.get(memTableId);
+          if (!memTableId2Info.containsKey(memTableId)
+              || failedRecoverPerformers.contains(recoverPerformer)) {
             continue;
           }
           buffer.clear();
           WALEntry walEntry =
               WALEntry.deserialize(new DataInputStream(new ByteArrayInputStream(buffer.array())));
-          UnsealedTsFileRecoverPerformer recoverPerformer =
-              memTableId2RecoverPerformer.get(walEntry.getMemTableId());
           if (recoverPerformer != null) {
             recoverPerformer.redoLog(walEntry);
           } else {
@@ -409,19 +486,17 @@ public class WALNodeRecoverTask implements Runnable {
 
   private void endRecovery() {
     // end recovering all recover performers
-    for (Map.Entry<Long, UnsealedTsFileRecoverPerformer> entry :
-        memTableId2RecoverPerformer.entrySet()) {
-      if (failedMemTables.contains(entry.getKey())) {
+    for (UnsealedTsFileRecoverPerformer recoverPerformer : tsFilePath2RecoverPerformer.values()) {
+      if (failedRecoverPerformers.contains(recoverPerformer)) {
         continue;
       }
-      UnsealedTsFileRecoverPerformer recoverPerformer = entry.getValue();
       try {
         recoverPerformer.endRecovery();
         recoverPerformer.getRecoverListener().succeed();
       } catch (Exception e) {
         recoveryFailed = true;
         WALManager.getInstance().markRecoveryFailed(logDirectory.getName(), e);
-        failedMemTables.add(entry.getKey());
+        failedRecoverPerformers.add(recoverPerformer);
         recoverPerformer.getRecoverListener().fail(e);
         if (WALFormatException.isFatal(e)) {
           throw new IllegalStateException(e);

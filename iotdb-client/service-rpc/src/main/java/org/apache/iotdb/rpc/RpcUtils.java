@@ -40,6 +40,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -318,7 +319,6 @@ public class RpcUtils {
 
   public static String formatDatetime(
       String timeFormat, String timePrecision, long timestamp, ZoneId zoneId) {
-    ZonedDateTime dateTime;
     switch (timeFormat) {
       case "long":
       case "number":
@@ -328,8 +328,15 @@ public class RpcUtils {
         return parseLongToDateWithPrecision(
             DateTimeFormatter.ISO_OFFSET_DATE_TIME, timestamp, zoneId, timePrecision);
       default:
-        dateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(timestamp), zoneId);
-        return dateTime.format(DateTimeFormatter.ofPattern(timeFormat));
+        Instant instant;
+        if (MICROSECOND.equals(timePrecision)) {
+          instant = Instant.EPOCH.plus(timestamp, ChronoUnit.MICROS);
+        } else if (NANOSECOND.equals(timePrecision)) {
+          instant = Instant.EPOCH.plusNanos(timestamp);
+        } else {
+          instant = Instant.ofEpochMilli(timestamp);
+        }
+        return instant.atZone(zoneId).format(DateTimeFormatter.ofPattern(timeFormat));
     }
   }
 
