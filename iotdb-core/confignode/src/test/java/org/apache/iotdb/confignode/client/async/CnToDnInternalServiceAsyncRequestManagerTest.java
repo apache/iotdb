@@ -48,7 +48,10 @@ import static org.mockito.Mockito.when;
 public class CnToDnInternalServiceAsyncRequestManagerTest {
 
   private static final int DEFAULT_TIMEOUT_MS = 1_000;
-  private static final CnToDnAsyncRequestType[] DELETION_REQUEST_TYPES = {
+  private static final CnToDnAsyncRequestType[] NO_TIMEOUT_REQUEST_TYPES = {
+    CnToDnAsyncRequestType.INVALIDATE_MATCHED_SCHEMA_CACHE,
+    CnToDnAsyncRequestType.PRE_DELETE_TABLE,
+    CnToDnAsyncRequestType.INVALIDATE_COLUMN_CACHE,
     CnToDnAsyncRequestType.CONSTRUCT_SCHEMA_BLACK_LIST,
     CnToDnAsyncRequestType.ROLLBACK_SCHEMA_BLACK_LIST,
     CnToDnAsyncRequestType.DELETE_DATA_FOR_DELETE_SCHEMA,
@@ -85,8 +88,8 @@ public class CnToDnInternalServiceAsyncRequestManagerTest {
   }
 
   @Test
-  public void deletionDisablesDeadlineAndRestoresTimeoutOnCompletion() {
-    for (final CnToDnAsyncRequestType requestType : DELETION_REQUEST_TYPES) {
+  public void noTimeoutRequestsDisableDeadlineAndRestoreTimeoutOnCompletion() {
+    for (final CnToDnAsyncRequestType requestType : NO_TIMEOUT_REQUEST_TYPES) {
       for (final Long timeoutInMs : new Long[] {null, 5_000L}) {
         requestManager.adjustClientTimeoutIfNecessary(requestType, client, timeoutInMs);
         assertFalse(client.hasTimeout());
@@ -96,12 +99,13 @@ public class CnToDnInternalServiceAsyncRequestManagerTest {
         assertEquals(DEFAULT_TIMEOUT_MS, client.getTimeout());
       }
     }
-    verify(clientManager, times(DELETION_REQUEST_TYPES.length * 2)).returnClient(endpoint, client);
+    verify(clientManager, times(NO_TIMEOUT_REQUEST_TYPES.length * 2))
+        .returnClient(endpoint, client);
   }
 
   @Test
-  public void deletionRestoresTimeoutOnError() {
-    for (final CnToDnAsyncRequestType requestType : DELETION_REQUEST_TYPES) {
+  public void noTimeoutRequestsRestoreTimeoutOnError() {
+    for (final CnToDnAsyncRequestType requestType : NO_TIMEOUT_REQUEST_TYPES) {
       requestManager.adjustClientTimeoutIfNecessary(requestType, client, null);
       assertFalse(client.hasTimeout());
 
@@ -109,7 +113,7 @@ public class CnToDnInternalServiceAsyncRequestManagerTest {
       assertTrue(client.hasTimeout());
       assertEquals(DEFAULT_TIMEOUT_MS, client.getTimeout());
     }
-    verify(clientManager, times(DELETION_REQUEST_TYPES.length)).returnClient(endpoint, client);
+    verify(clientManager, times(NO_TIMEOUT_REQUEST_TYPES.length)).returnClient(endpoint, client);
   }
 
   @Test
@@ -147,12 +151,12 @@ public class CnToDnInternalServiceAsyncRequestManagerTest {
   }
 
   @Test
-  public void cacheInvalidationKeepsDefaultAndExplicitTimeouts() {
+  public void ordinaryCacheInvalidationKeepsDefaultAndExplicitTimeouts() {
     for (final CnToDnAsyncRequestType requestType :
         new CnToDnAsyncRequestType[] {
-          CnToDnAsyncRequestType.INVALIDATE_MATCHED_SCHEMA_CACHE,
-          CnToDnAsyncRequestType.INVALIDATE_COLUMN_CACHE,
-          CnToDnAsyncRequestType.PRE_DELETE_TABLE
+          CnToDnAsyncRequestType.INVALIDATE_SCHEMA_CACHE,
+          CnToDnAsyncRequestType.INVALIDATE_PARTITION_CACHE,
+          CnToDnAsyncRequestType.INVALIDATE_MATCHED_TABLE_DEVICE_CACHE
         }) {
       requestManager.adjustClientTimeoutIfNecessary(requestType, client, null);
       assertTrue(client.hasTimeout());
