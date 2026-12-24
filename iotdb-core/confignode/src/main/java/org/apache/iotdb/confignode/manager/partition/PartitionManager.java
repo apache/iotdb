@@ -141,6 +141,11 @@ public class PartitionManager {
   private final IManager configManager;
   private final PartitionInfo partitionInfo;
 
+  // Serialize partition creation without holding a monitor while a region creation procedure is
+  // waiting for DataNode RPCs.
+  private final Object partitionCreationMonitor = new Object();
+  private boolean partitionCreationInProgress;
+
   private SeriesPartitionExecutor executor;
 
   private static final String CONSENSUS_READ_ERROR =
@@ -253,7 +258,8 @@ public class PartitionManager {
     // Because the number of SchemaPartitions per database is limited
     // by the number of SeriesPartitionSlots,
     // the number of serialized CreateSchemaPartitionReqs is acceptable.
-    synchronized (this) {
+    acquirePartitionCreation();
+    try {
       // Here we should check again if the SchemaPartition
       // has been created by other threads to improve concurrent performance
       resp = getSchemaPartition(req);
@@ -327,6 +333,8 @@ public class PartitionManager {
         resp.setStatus(status);
         return resp;
       }
+    } finally {
+      releasePartitionCreation();
     }
 
     resp = getSchemaPartition(req);
@@ -402,7 +410,8 @@ public class PartitionManager {
     // Because the number of DataPartitions per database is limited
     // by the number of SeriesPartitionSlots,
     // the number of serialized CreateDataPartitionReqs is acceptable.
-    synchronized (this) {
+    acquirePartitionCreation();
+    try {
       // Here we should check again if the DataPartition
       // has been created by other threads to improve concurrent performance
       resp = getDataPartition(req);
@@ -488,6 +497,8 @@ public class PartitionManager {
         resp.setStatus(status);
         return resp;
       }
+    } finally {
+      releasePartitionCreation();
     }
 
     resp = getDataPartition(req);
@@ -533,6 +544,30 @@ public class PartitionManager {
       return resp;
     }
     return resp;
+  }
+
+  private void acquirePartitionCreation() {
+    boolean interrupted = false;
+    synchronized (partitionCreationMonitor) {
+      while (partitionCreationInProgress) {
+        try {
+          partitionCreationMonitor.wait();
+        } catch (InterruptedException e) {
+          interrupted = true;
+        }
+      }
+      partitionCreationInProgress = true;
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
+  private void releasePartitionCreation() {
+    synchronized (partitionCreationMonitor) {
+      partitionCreationInProgress = false;
+      partitionCreationMonitor.notifyAll();
+    }
   }
 
   /** Used to repair the lost data partition table */

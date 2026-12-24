@@ -62,10 +62,15 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -634,6 +639,43 @@ public class PartitionManagerProactiveExtensionTest {
     doReturn(failure).when(procedureManager).createRegionGroups(eq(type), any());
     assertEquals(failure, extend(DATABASE, slots(0)));
     assertEquals(0, partitionInfo.getRegionGroupCount(DATABASE, type));
+  }
+
+  @Test
+  public void testRegionCreationDoesNotHoldPartitionManagerMonitor() throws Exception {
+    assumeTrue(type == TConsensusGroupType.DataRegion);
+    configureDataPartitionConsensusAndAllocation();
+
+    CountDownLatch callbackAcquiredMonitor = new CountDownLatch(1);
+    AtomicBoolean acquiredBeforeProcedureReturned = new AtomicBoolean();
+    AtomicReference<Thread> callbackThread = new AtomicReference<>();
+    doAnswer(
+            invocation -> {
+              Thread callback =
+                  new Thread(
+                      () -> {
+                        synchronized (partitionManager) {
+                          callbackAcquiredMonitor.countDown();
+                        }
+                      });
+              callbackThread.set(callback);
+              callback.start();
+              acquiredBeforeProcedureReturned.set(
+                  callbackAcquiredMonitor.await(1, TimeUnit.SECONDS));
+              partitionInfo.createRegionGroups(invocation.getArgument(1));
+              return RpcUtils.SUCCESS_STATUS;
+            })
+        .when(procedureManager)
+        .createRegionGroups(eq(type), any());
+
+    assertSuccess(
+        partitionManager
+            .getOrCreateDataPartition(
+                new GetOrCreateDataPartitionPlan(
+                    Collections.singletonMap(DATABASE, dataRequest(0, 0))))
+            .getStatus());
+    callbackThread.get().join(1000);
+    assertTrue(acquiredBeforeProcedureReturned.get());
   }
 
   @Test
