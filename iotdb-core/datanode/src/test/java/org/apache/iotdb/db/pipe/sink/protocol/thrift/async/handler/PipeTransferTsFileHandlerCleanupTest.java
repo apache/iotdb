@@ -95,11 +95,19 @@ public class PipeTransferTsFileHandlerCleanupTest {
       Assert.assertEquals(Level.INFO, logEvent.getLevel());
       Assert.assertFalse(logEvent.getFormattedMessage().contains("\n\tat "));
       Assert.assertNull(logEvent.getThrowableProxy());
-      Assert.assertTrue(
-          logEvent.getFormattedMessage().contains("target endpoint had no idle client"));
-      Assert.assertTrue(logEvent.getFormattedMessage().contains("TRANSFER_TS_FILE_SEAL=32"));
-      Assert.assertTrue(
-          logEvent.getFormattedMessage().contains("active counts can be lower than borrowed"));
+      Assert.assertEquals(
+          "TsFileInsertionEvent "
+              + file
+              + " could not borrow a client: java.util.NoSuchElementException: Timeout "
+              + "waiting for idle object, borrowMaxWaitMillis=30000. The target endpoint "
+              + "had no idle client, usually because its client limit was reached and all "
+              + "clients were borrowed. In-flight Pipe RPC counts by type across the "
+              + "shared pool are TRANSFER_TS_FILE_SEAL=32. Clients may stay borrowed "
+              + "between requests while a TsFile is processed, so active counts can be "
+              + "lower than borrowed client counts. Large historical TsFiles can prolong "
+              + "client use. This temporary shortage does not indicate synchronization "
+              + "failure. The event will be retried.",
+          logEvent.getFormattedMessage());
     } finally {
       Files.deleteIfExists(file.toPath());
     }
