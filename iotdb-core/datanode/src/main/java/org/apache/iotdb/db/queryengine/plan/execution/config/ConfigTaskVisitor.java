@@ -540,7 +540,8 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
       if (alterPipeStatement.isReplaceAllExtractorAttributes()) {
         checkAndEnrichSourceUser(alterPipeStatement.getPipeName(), sourceAttributes, context, true);
       } else {
-        markSourceAuthenticationAsExplicitIfNecessary(sourceAttributes, context);
+        markSourceAuthenticationAsExplicitIfNecessary(
+            alterPipeStatement.getPipeName(), sourceAttributes, context);
       }
     }
     return new AlterPipeTask(alterPipeStatement);
@@ -609,27 +610,82 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
   }
 
   private static void markSourceAuthenticationAsExplicitIfNecessary(
-      final Map<String, String> sourceAttributes, final MPPQueryContext context) {
+      final String pipeName,
+      final Map<String, String> sourceAttributes,
+      final MPPQueryContext context) {
     final PipeParameters sourceParameters = new PipeParameters(sourceAttributes);
-    if (sourceParameters.hasAnyAttributes(
-        PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
-        PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
-        PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
-        PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
-        PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
-        PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY)) {
-      sourceAttributes.put(
-          SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString());
-      sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_ID, "-1");
-      sourceAttributes.put(
-          PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, context.getClientHostName());
-    } else {
-      sourceAttributes.remove(PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID);
-      sourceAttributes.remove(PipeSourceConstant.SOURCE_IOTDB_USER_ID);
-      sourceAttributes.remove(PipeSourceConstant.EXTRACTOR_IOTDB_CLI_HOSTNAME);
-      sourceAttributes.remove(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME);
-      sourceAttributes.remove(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY);
+    final boolean hasUsername =
+        sourceParameters.hasAnyAttributes(
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY);
+    final boolean hasPassword =
+        sourceParameters.hasAnyAttributes(
+            PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY);
+    if (hasUsername && !hasPassword) {
+      throw new SemanticException(
+          String.format(
+              DataNodePipeMessages
+                  .EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_PASSWORD_MUST_BE_SET_WHEN_SOURCE_USERNAME_IS_SPECIFIED_890ACF8B,
+              "alter",
+              pipeName));
     }
+    if (!hasUsername && hasPassword) {
+      throw new SemanticException(
+          String.format(
+              DataNodePipeMessages
+                  .EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_USERNAME_MUST_BE_SET_WHEN_SOURCE_PASSWORD_IS_SPECIFIED_B4E5EEFF,
+              "alter",
+              pipeName));
+    }
+    if (hasUsername) {
+      final String username =
+          sourceParameters.getStringByKeys(
+              PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
+              PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
+              PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
+              PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY);
+      final String password =
+          sourceParameters.getStringByKeys(
+              PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
+              PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY);
+      bindExplicitSourceAuthentication(
+          sourceAttributes, username, password, context.getClientHostName());
+    } else {
+      if (context.getSession() == null || context.getSession().getUserName() == null) {
+        throw new SemanticException(
+            DataNodePipeMessages.EXCEPTION_PIPE_SOURCE_CREATOR_IDENTITY_IS_UNAVAILABLE_DE842934);
+      }
+      bindSourceAuthenticationToUser(
+          sourceAttributes, context.getSession().getUserName(), context.getClientHostName());
+    }
+  }
+
+  static void bindSourceAuthenticationToUser(
+      final Map<String, String> sourceAttributes, final String username, final String cliHostname) {
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_KEY, username);
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, username);
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_ID, "-1");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, cliHostname);
+    sourceAttributes.put(
+        SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString());
+  }
+
+  static void bindExplicitSourceAuthentication(
+      final Map<String, String> sourceAttributes,
+      final String username,
+      final String password,
+      final String cliHostname) {
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_KEY, username);
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, username);
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, password);
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_ID, "-1");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, cliHostname);
+    sourceAttributes.put(
+        SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString());
   }
 
   @Override

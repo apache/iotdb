@@ -33,6 +33,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TAuthizedPatternTreeResp;
 import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesResp;
 import org.apache.iotdb.confignode.service.ConfigNode;
 import org.apache.iotdb.db.schemaengine.template.Template;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
@@ -49,6 +50,23 @@ import java.util.List;
 import java.util.Map;
 
 public class PipeConfigTreePrivilegeParseVisitorTest {
+
+  @Test
+  public void testPermissionLookupStatusDistinguishesDenialFromFailure() {
+    Assert.assertTrue(
+        PipeConfigTreePrivilegeParseVisitor.hasPermission(
+            new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode())));
+    Assert.assertFalse(
+        PipeConfigTreePrivilegeParseVisitor.hasPermission(
+            new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode())));
+    Assert.assertThrows(
+        PipeException.class,
+        () ->
+            PipeConfigTreePrivilegeParseVisitor.hasPermission(
+                new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode())));
+    Assert.assertThrows(
+        PipeException.class, () -> PipeConfigTreePrivilegeParseVisitor.hasPermission(null));
+  }
 
   @Test
   public void testPartialTTLAuthorizationProducesSeparatePlans() throws Exception {

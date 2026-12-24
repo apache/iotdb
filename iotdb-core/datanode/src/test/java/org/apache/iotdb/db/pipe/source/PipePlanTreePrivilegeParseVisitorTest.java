@@ -105,6 +105,21 @@ public class PipePlanTreePrivilegeParseVisitorTest {
   }
 
   @Test
+  public void testPermissionLookupFailureIsPropagated() {
+    final IAuthorityFetcher authorityFetcher = mock(IAuthorityFetcher.class);
+    when(authorityFetcher.checkUserPathPrivileges(any(), any(), anyInt()))
+        .thenThrow(
+            new org.apache.iotdb.commons.exception.IoTDBRuntimeException(
+                "ConfigNode is unavailable.",
+                TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode()));
+    Whitebox.setInternalState(authorityFetcherSupplier, "value", authorityFetcher);
+
+    Assert.assertThrows(
+        org.apache.iotdb.commons.exception.IoTDBRuntimeException.class,
+        () -> new PipePlanTreePrivilegeParseVisitor(true).process(createTimeSeriesPlan(), "user"));
+  }
+
+  @Test
   public void testSuperUserCanTransferSchemaPlan() throws Exception {
     final PlanNode planNode = createTimeSeriesPlan();
 

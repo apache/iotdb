@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
@@ -487,19 +488,36 @@ public class ClusterAuthorityFetcher implements IAuthorityFetcher {
       permissionInfoResp.setStatus(
           RpcUtils.getStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR, CONNECTERROR));
     }
-    if (permissionInfoResp == null
-        || permissionInfoResp.getStatus() == null
-        || permissionInfoResp.getStatus().getCode()
-            != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      return IntStream.range(0, allPath.size()).boxed().collect(Collectors.toList());
-    }
-    if (acceptCache) {
+    if (permissionInfoResp != null
+        && permissionInfoResp.getStatus() != null
+        && permissionInfoResp.getStatus().getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
+        && acceptCache) {
       iAuthorCache.putUserCache(username, cacheUser(permissionInfoResp));
     }
+    return getDeniedPathIndexes(permissionInfoResp, allPath.size());
+  }
+
+  static List<Integer> getDeniedPathIndexes(
+      final TPermissionInfoResp permissionInfoResp, final int pathCount) {
+    if (permissionInfoResp == null || permissionInfoResp.getStatus() == null) {
+      throw new IoTDBRuntimeException(
+          "ConfigNode returned no status while checking path privileges.",
+          TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+    }
+    final int statusCode = permissionInfoResp.getStatus().getCode();
+    if (statusCode == TSStatusCode.NO_PERMISSION.getStatusCode()) {
+      return IntStream.range(0, pathCount).boxed().collect(Collectors.toList());
+    }
+    if (statusCode != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      throw new IoTDBRuntimeException(permissionInfoResp.getStatus());
+    }
     final List<Integer> failPos = permissionInfoResp.getFailPos();
-    return failPos == null
-        ? IntStream.range(0, allPath.size()).boxed().collect(Collectors.toList())
-        : failPos;
+    if (failPos == null) {
+      throw new IoTDBRuntimeException(
+          "ConfigNode returned no denied-path list while checking path privileges.",
+          TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
+    }
+    return failPos;
   }
 
   private boolean checkRoleFromConfigNode(String username, String rolename) {

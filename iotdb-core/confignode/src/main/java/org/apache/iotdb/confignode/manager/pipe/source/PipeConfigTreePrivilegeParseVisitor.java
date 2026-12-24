@@ -18,6 +18,7 @@
 
 package org.apache.iotdb.confignode.manager.pipe.source;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.IllegalPathException;
@@ -383,7 +384,7 @@ public class PipeConfigTreePrivilegeParseVisitor
         ConfigNode.getInstance()
             .getConfigManager()
             .fetchAuthizedPatternTree(username, PrivilegeType.READ_SCHEMA.ordinal());
-    if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+    if (!hasPermission(response == null ? null : response.getStatus())) {
       if (skipIfNoPrivileges) {
         return emptyTree;
       }
@@ -408,10 +409,11 @@ public class PipeConfigTreePrivilegeParseVisitor
               .getConfigManager()
               .getClusterSchemaManager()
               .getPathsSetTemplate(templateName, SchemaConstant.ALL_MATCH_SCOPE);
-      if (response == null
-          || response.getStatus() == null
-          || response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          || response.getPathList() == null) {
+      if (response == null || response.getStatus() == null || response.getPathList() == null) {
+        throw new PipeException(
+            "Failed to retrieve schema template paths while checking source privileges.");
+      }
+      if (!hasPermission(response.getStatus())) {
         return false;
       }
       if (response.getPathList().isEmpty()) {
@@ -420,7 +422,8 @@ public class PipeConfigTreePrivilegeParseVisitor
       return response.getPathList().stream()
           .anyMatch(path -> hasReadPrivilege(username, path, true));
     } catch (final Exception e) {
-      return false;
+      throw new PipeException(
+          "Failed to check schema template privileges for " + templateName + ".", e);
     }
   }
 
@@ -437,15 +440,14 @@ public class PipeConfigTreePrivilegeParseVisitor
       if (withWildcard) {
         partialPath = partialPath.concatNode(MULTI_LEVEL_PATH_WILDCARD);
       }
-      return ConfigNode.getInstance()
+      final org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp response =
+          ConfigNode.getInstance()
               .getConfigManager()
               .checkUserPrivileges(
                   username,
                   Collections.singletonList(partialPath),
-                  PrivilegeType.READ_SCHEMA.ordinal())
-              .getStatus()
-              .getCode()
-          == TSStatusCode.SUCCESS_STATUS.getStatusCode();
+                  PrivilegeType.READ_SCHEMA.ordinal());
+      return hasPermission(response == null ? null : response.getStatus());
     } catch (final IllegalPathException e) {
       return false;
     }
@@ -455,13 +457,28 @@ public class PipeConfigTreePrivilegeParseVisitor
     if (isAdmin(username)) {
       return true;
     }
-    return username != null
-        && ConfigNode.getInstance()
-                .getConfigManager()
-                .checkUserPrivileges(username, Collections.emptyList(), privilegeType.ordinal())
-                .getStatus()
-                .getCode()
-            == TSStatusCode.SUCCESS_STATUS.getStatusCode();
+    if (username == null) {
+      return false;
+    }
+    final org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp response =
+        ConfigNode.getInstance()
+            .getConfigManager()
+            .checkUserPrivileges(username, Collections.emptyList(), privilegeType.ordinal());
+    return hasPermission(response == null ? null : response.getStatus());
+  }
+
+  static boolean hasPermission(final TSStatus status) {
+    if (status == null) {
+      throw new PipeException("ConfigNode returned no status while checking source privileges.");
+    }
+    if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return true;
+    }
+    if (status.getCode() == TSStatusCode.NO_PERMISSION.getStatusCode()) {
+      return false;
+    }
+    throw new PipeException(
+        "Failed to check source privileges. ConfigNode returned status " + status + ".");
   }
 
   private boolean canReadUserPlan(final AuthorPlan plan, final String username) {
@@ -470,14 +487,14 @@ public class PipeConfigTreePrivilegeParseVisitor
   }
 
   private boolean canReadRolePlan(final AuthorPlan plan, final String username) {
-    return username != null
-            && ConfigNode.getInstance()
-                    .getConfigManager()
-                    .checkRoleOfUser(username, plan.getRoleName())
-                    .getStatus()
-                    .getCode()
-                == TSStatusCode.SUCCESS_STATUS.getStatusCode()
-        || hasGlobalPrivilege(username, PrivilegeType.MANAGE_ROLE);
+    if (username != null) {
+      final org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp response =
+          ConfigNode.getInstance().getConfigManager().checkRoleOfUser(username, plan.getRoleName());
+      if (hasPermission(response == null ? null : response.getStatus())) {
+        return true;
+      }
+    }
+    return hasGlobalPrivilege(username, PrivilegeType.MANAGE_ROLE);
   }
 
   private Optional<ConfigPhysicalPlan> visitUserPlan(final AuthorPlan plan, final String username) {
