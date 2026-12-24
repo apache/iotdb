@@ -87,8 +87,6 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       new PriorityQueue<>(
           Comparator.comparingLong(cursor -> cursor.metadata.getOffsetOfChunkHeader()));
   private DirectQueryChunk pendingChunk;
-  private DirectQueryChunk.InvolvedPages pendingWindow;
-  private boolean pendingWindowResolved;
   private Chunk pendingBody;
   private long pendingBodyMemory;
   private SeriesChunkDirectTabletReader currentReader;
@@ -316,17 +314,7 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
       if (pendingChunk == null) {
         pendingChunk = new DirectQueryChunk(dataReader, entry.metadata);
       }
-      if (!pendingWindowResolved) {
-        pendingWindow = pendingChunk.window(dataReader, startTime, endTime, null);
-        pendingWindowResolved = true;
-      }
-      if (pendingWindow != null && pendingWindow.isEmpty()) {
-        clearPendingChunk();
-        chunkBlock.forceResize(0L);
-        advanceHeap(entry);
-        continue;
-      }
-      openChunk(entry, pendingWindow);
+      openChunk(entry);
       clearPendingChunk();
       advanceHeap(entry);
       return true;
@@ -336,8 +324,6 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
 
   private void clearPendingChunk() {
     pendingChunk = null;
-    pendingWindow = null;
-    pendingWindowResolved = false;
     if (pendingBody != null) {
       pendingBody.close();
       pendingBody = null;
@@ -352,16 +338,15 @@ final class DirectNonalignedQueryTabletIterator implements Iterator<Tablet>, Aut
     }
   }
 
-  private void openChunk(final SeriesCursor entry, final DirectQueryChunk.InvolvedPages window)
-      throws IOException {
+  private void openChunk(final SeriesCursor entry) throws IOException {
     currentSchemaList = singleColumnSchemas.get(entry.field);
     currentDataTypeList = singleColumnDataTypes.get(entry.field);
     currentDataType = dataTypes.get(entry.field);
     try {
       if (pendingBody == null) {
-        pendingBodyMemory = pendingChunk.bodySize(window);
+        pendingBodyMemory = pendingChunk.bodySize();
         chunkBlock.forceResize(pendingBodyMemory);
-        pendingBody = pendingChunk.readBody(dataReader, window);
+        pendingBody = pendingChunk.readBody(dataReader);
       }
       final long chunkMemory = PipeMemoryWeightUtil.calculateChunkRamBytesUsed(pendingBody);
       if (chunkBlock.getMemoryUsageInBytes() != chunkMemory) {

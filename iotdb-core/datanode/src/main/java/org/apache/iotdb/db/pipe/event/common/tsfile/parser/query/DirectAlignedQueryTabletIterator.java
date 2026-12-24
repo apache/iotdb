@@ -87,7 +87,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
   private int nextChunkMetadataIndex;
   private DirectQueryChunk[] pendingChunks;
   private long[] globalChunkHeaderOffsets = new long[0];
-  private DirectQueryChunk.InvolvedPages[] pendingWindows;
   private Chunk sharedTimeChunk;
   private Chunk deferredValue;
   private List<Integer> selectedFields;
@@ -461,14 +460,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           ++nextChunkMetadataIndex;
           continue;
         }
-        pendingWindows =
-            sequential ? null : DirectQueryChunk.windows(dataReader, chunks, startTime, endTime);
-        if (pendingWindows != null && pendingWindows[0].isEmpty()) {
-          pendingWindows = null;
-          Arrays.fill(chunks, null);
-          ++nextChunkMetadataIndex;
-          continue;
-        }
         pendingChunks = chunks;
         nextField = 0;
       }
@@ -477,17 +468,16 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
       final List<Chunk> valueChunks = new ArrayList<>();
       try {
         final long budget = PipeConfig.getInstance().getPipeMaxReaderChunkSize();
-        final DirectQueryChunk.InvolvedPages timeWindow = windowAt(0);
         final int first = nextField + 1;
         final long timeBytes =
             sharedTimeChunk == null
-                ? pendingChunks[0].bodySize(timeWindow)
+                ? pendingChunks[0].bodySize()
                 : PipeMemoryWeightUtil.calculateChunkRamBytesUsed(sharedTimeChunk);
         if (deferredValue == null) {
-          resizeChunkBlock(timeBytes + pendingChunks[first].bodySize(windowAt(first)));
+          resizeChunkBlock(timeBytes + pendingChunks[first].bodySize());
         }
         if (sharedTimeChunk == null) {
-          sharedTimeChunk = pendingChunks[0].readBody(dataReader, timeWindow);
+          sharedTimeChunk = pendingChunks[0].readBody(dataReader);
         }
         timeChunk =
             new Chunk(
@@ -504,9 +494,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           final int chunkIndex = fieldOrdinal + 1;
           if (fieldOrdinal > nextField) {
             final long reservation =
-                chunkBytes
-                    + retainedChunkOverhead
-                    + pendingChunks[chunkIndex].bodySize(windowAt(chunkIndex));
+                chunkBytes + retainedChunkOverhead + pendingChunks[chunkIndex].bodySize();
             if (budget > 0 && (reservation > budget || pageBytes >= budget)) {
               break;
             }
@@ -523,7 +511,7 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
           }
           final Chunk value =
               deferredValue == null
-                  ? pendingChunks[chunkIndex].readBody(dataReader, windowAt(chunkIndex))
+                  ? pendingChunks[chunkIndex].readBody(dataReader)
                   : deferredValue;
           deferredValue = null;
           valueChunks.add(value);
@@ -582,7 +570,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         nextField += valueChunks.size();
         if (nextField == selectedFields.size()) {
           pendingChunks = null;
-          pendingWindows = null;
           ++nextChunkMetadataIndex;
         }
         return;
@@ -689,10 +676,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
         - 1;
   }
 
-  private DirectQueryChunk.InvolvedPages windowAt(int index) {
-    return pendingWindows == null ? DirectQueryChunk.InvolvedPages.FULL : pendingWindows[index];
-  }
-
   private void closeCurrentReader() {
     if (currentReader != null) {
       currentReader.close();
@@ -732,7 +715,6 @@ final class DirectAlignedQueryTabletIterator implements Iterator<Tablet>, AutoCl
     }
     selectedFields = null;
     pendingChunks = null;
-    pendingWindows = null;
     chunkMetadataList = Collections.emptyList();
     fieldIndexes.clear();
     fieldModsCache.clear();
