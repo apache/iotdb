@@ -34,7 +34,14 @@ import java.util.concurrent.TimeUnit;
 import static org.apache.iotdb.library.table.Arguments.require;
 
 public final class SignalFunctions {
-  private SignalFunctions() {}
+  private static final String RESULT = "RESULT";
+  private static final String LAYER = "LAYER";
+  private static final String FREQUENCY = "FREQUENCY";
+  private static final String AMPLIFICATION = "AMPLIFICATION";
+
+  private SignalFunctions() {
+    throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
+  }
 
   private abstract static class Polynomial extends SeriesTableFunction {
     Polynomial() {
@@ -85,17 +92,17 @@ public final class SignalFunctions {
 
   public static final class Deconv extends Polynomial {
     public Deconv() {
-      parameter("RESULT", Type.STRING, "quotient");
+      parameter(RESULT, Type.STRING, "quotient");
     }
 
     @Override
     void validate(Options o) {
-      o.choice("RESULT", "quotient", "quotinent", "remainder");
+      o.choice(RESULT, "quotient", "quotinent", "remainder");
     }
 
     @Override
     double[] calculate(double[] a, double[] b, Options o) {
-      boolean remainder = "remainder".equalsIgnoreCase(o.text("RESULT"));
+      boolean remainder = "remainder".equalsIgnoreCase(o.text(RESULT));
       int degree = b.length - 1;
       require(b[degree] != 0, LibraryUdfMessages.DIVIDED_BY_ZERO);
       if (b.length > a.length) {
@@ -114,23 +121,27 @@ public final class SignalFunctions {
   }
 
   private abstract static class Wavelet extends SeriesTableFunction {
-    Wavelet() {
-      parameter("METHOD", Type.STRING, "haar");
-      parameter("LAYER", Type.INT32, 1);
+    private final boolean inverse;
+
+    Wavelet(boolean inverse) {
+      this.inverse = inverse;
+      parameter(METHOD, Type.STRING, "haar");
+      parameter(LAYER, Type.INT32, 1);
       parameter("COEF", Type.STRING, "");
     }
 
     @Override
     void validate(Options o) {
-      o.positive("LAYER", 16);
-      o.choice("METHOD", "haar", "db2", "db4", "db6", "db8");
+      o.positive(LAYER, 16);
+      o.choice(METHOD, "haar", "db2", "db4", "db6", "db8");
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      int n = points.size(), layers = o.integer("LAYER");
-      String coefficients = o.text("COEF"),
-          method = o.choice("METHOD", "haar", "db2", "db4", "db6", "db8");
+      int n = points.size();
+      int layers = o.integer(LAYER);
+      String coefficients = o.text("COEF");
+      String method = o.choice(METHOD, "haar", "db2", "db4", "db6", "db8");
       int taps = "haar".equals(method) ? 2 : Integer.parseInt(method.substring(2));
       if (!coefficients.isEmpty()) {
         method = "";
@@ -145,9 +156,9 @@ public final class SignalFunctions {
       List<Double> x = new ArrayList<>(points.stream().map(SeriesPoint::value).toList());
       // Apply a single level to the approximation prefix. Inverse levels grow in reverse order.
       for (int i = 0; i < layers; i++) {
-        int length = n >> (this instanceof Idwt ? layers - 1 - i : i);
+        int length = n >> (inverse ? layers - 1 - i : i);
         DWTUtil transform = new DWTUtil(method, coefficients, 1, x.subList(0, length));
-        if (this instanceof Idwt) {
+        if (inverse) {
           transform.inverse();
         } else {
           transform.waveletTransform();
@@ -163,15 +174,23 @@ public final class SignalFunctions {
     }
   }
 
-  public static final class Dwt extends Wavelet {}
+  public static final class Dwt extends Wavelet {
+    public Dwt() {
+      super(false);
+    }
+  }
 
-  public static final class Idwt extends Wavelet {}
+  public static final class Idwt extends Wavelet {
+    public Idwt() {
+      super(true);
+    }
+  }
 
   public static final class Ifft extends SeriesTableFunction {
     public Ifft() {
       super(2, 2, MAX_ROWS);
       parameter("N", Type.INT32, 0);
-      parameter("START_TIME", Type.INT64, 0L);
+      parameter(START_TIME, Type.INT64, 0L);
       parameter(
           "STEP", Type.INT64, TimestampPrecisionUtils.currPrecision.convert(1, TimeUnit.SECONDS));
     }
@@ -205,7 +224,7 @@ public final class SignalFunctions {
       new DoubleFFT_1D(n).complexInverse(spectrum, true);
       for (int i = 0; i < n; i++) {
         out.emit(
-            Math.addExact(o.ticks("START_TIME"), Math.multiplyExact(i, o.ticks("STEP"))),
+            Math.addExact(o.ticks(START_TIME), Math.multiplyExact(i, o.ticks("STEP"))),
             spectrum[2 * i]);
       }
     }
@@ -213,14 +232,14 @@ public final class SignalFunctions {
 
   public static final class Envelope extends SeriesTableFunction {
     public Envelope() {
-      parameter("FREQUENCY", Type.DOUBLE, 0.0);
-      parameter("AMPLIFICATION", Type.INT32, 1);
+      parameter(FREQUENCY, Type.DOUBLE, 0.0);
+      parameter(AMPLIFICATION, Type.INT32, 1);
     }
 
     @Override
     void validate(Options o) {
-      o.check(o.number("FREQUENCY") >= 0, "FREQUENCY");
-      o.check(o.integer("AMPLIFICATION") > 0, "AMPLIFICATION");
+      o.check(o.number(FREQUENCY) >= 0, FREQUENCY);
+      o.check(o.integer(AMPLIFICATION) > 0, AMPLIFICATION);
     }
 
     @Override
@@ -235,7 +254,7 @@ public final class SignalFunctions {
           LibraryUdfMessages.EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3,
           name,
           2);
-      double frequency = o.number("FREQUENCY");
+      double frequency = o.number(FREQUENCY);
       if (frequency == 0) {
         frequency =
             TimestampPrecisionUtils.currPrecision.convert(1, TimeUnit.SECONDS)
@@ -244,7 +263,7 @@ public final class SignalFunctions {
       double[] values =
           new UDFEnvelopeAnalysis()
               .envelopeAnalyze(points.stream().mapToDouble(SeriesPoint::value).toArray());
-      double step = frequency * o.integer("AMPLIFICATION") / points.size();
+      double step = frequency * o.integer(AMPLIFICATION) / points.size();
       for (int i = 0; i < values.length; i++) {
         out.emit(i * step, values[i]);
       }

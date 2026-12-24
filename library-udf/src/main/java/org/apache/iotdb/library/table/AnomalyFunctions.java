@@ -33,7 +33,12 @@ import java.util.concurrent.TimeUnit;
 import static org.apache.iotdb.library.table.Arguments.limit;
 
 public final class AnomalyFunctions {
-  private AnomalyFunctions() {}
+  private static final String MINLEN = "MINLEN";
+  private static final String EMBEDDING = "EMBEDDING";
+
+  private AnomalyFunctions() {
+    throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
+  }
 
   public static final class Iqr extends SeriesTableFunction {
     public Iqr() {
@@ -51,7 +56,8 @@ public final class AnomalyFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      double a = o.number("Q1"), b = o.number("Q3");
+      double a = o.number("Q1");
+      double b = o.number("Q3");
       if (Double.isNaN(a)) {
         double[] x = points.stream().mapToDouble(SeriesPoint::value).toArray();
         a = Quantiles.quartiles().index(1).compute(x);
@@ -68,21 +74,22 @@ public final class AnomalyFunctions {
 
   public static final class KSigma extends SeriesTableFunction {
     public KSigma() {
-      parameter("WINDOW_SIZE", Type.INT32, 10000);
+      parameter(WINDOW_SIZE, Type.INT32, 10000);
       parameter("K", Type.DOUBLE, 3.0);
     }
 
     @Override
     void validate(Options o) {
-      o.check(o.positive("WINDOW_SIZE", MAX_ROWS) > 1, "WINDOW_SIZE");
+      o.check(o.positive(WINDOW_SIZE, MAX_ROWS) > 1, WINDOW_SIZE);
       o.check(o.number("K") > 0, "K");
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      int window = Math.min(points.size(), o.integer("WINDOW_SIZE"));
+      int window = Math.min(points.size(), o.integer(WINDOW_SIZE));
       // Score the entire first window, then only the newest sample of each subsequent one.
-      double mean = 0, m2 = 0;
+      double mean = 0;
+      double m2 = 0;
       for (int i = 0; i < points.size(); i++) {
         if (i >= window) {
           double old = points.get(i - window).value();
@@ -110,7 +117,7 @@ public final class AnomalyFunctions {
 
   public static final class MissDetect extends SeriesTableFunction {
     public MissDetect() {
-      parameter("MINLEN", Type.INT32, 10);
+      parameter(MINLEN, Type.INT32, 10);
     }
 
     @Override
@@ -120,12 +127,12 @@ public final class AnomalyFunctions {
 
     @Override
     void validate(Options o) {
-      o.check(o.positive("MINLEN", MAX_ROWS) >= 10, "MINLEN");
+      o.check(o.positive(MINLEN, MAX_ROWS) >= 10, MINLEN);
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      StreamMissDetector detector = new StreamMissDetector(o.integer("MINLEN"));
+      StreamMissDetector detector = new StreamMissDetector(o.integer(MINLEN));
       for (SeriesPoint point : points) {
         detector.insert(point.time(), point.value());
         drain(detector, out);
@@ -145,23 +152,24 @@ public final class AnomalyFunctions {
   public static final class TwoSidedFilter extends SeriesTableFunction {
     public TwoSidedFilter() {
       parameter("LEN", Type.INT32, 5);
-      parameter("THRESHOLD", Type.DOUBLE, 0.4);
+      parameter(THRESHOLD, Type.DOUBLE, 0.4);
     }
 
     @Override
     void validate(Options o) {
       o.positive("LEN", QUADRATIC_ROWS);
-      o.check(o.number("THRESHOLD") >= 0, "THRESHOLD");
+      o.check(o.number(THRESHOLD) >= 0, THRESHOLD);
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
       int len = o.integer("LEN");
       long horizon = TimestampPrecisionUtils.currPrecision.convert(len, TimeUnit.SECONDS);
-      double threshold = o.number("THRESHOLD");
+      double threshold = o.number(THRESHOLD);
       for (int i = 0; i < points.size(); i++) {
         SeriesPoint p = points.get(i);
-        double left = 0, right = 0;
+        double left = 0;
+        double right = 0;
         for (int j = Math.max(0, i - len); j <= Math.min(points.size() - 1, i + len); j++) {
           SeriesPoint q = points.get(j);
           if (Math.abs(Math.subtractExact(q.time(), p.time())) > horizon) {
@@ -204,7 +212,9 @@ public final class AnomalyFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      int window = o.integer("W"), step = o.integer("S"), k = o.integer("K");
+      int window = o.integer("W");
+      int step = o.integer("S");
+      int k = o.integer("K");
       double radius = o.number("R");
       boolean[] found = new boolean[points.size()];
       // Like the tree UDF, an arriving point triggers inspection of the preceding window.
@@ -237,7 +247,8 @@ public final class AnomalyFunctions {
     }
 
     private int bound(double[] a, double target, boolean upper) {
-      int lo = 0, hi = a.length;
+      int lo = 0;
+      int hi = a.length;
       while (lo < hi) {
         int mid = (lo + hi) >>> 1;
         if (a[mid] < target || upper && a[mid] == target) {
@@ -254,66 +265,78 @@ public final class AnomalyFunctions {
     public Lof() {
       super(1, 64, QUADRATIC_ROWS);
       parameter("K", Type.INT32, 3);
-      parameter("METHOD", Type.STRING, "default");
-      parameter("WINDOW_SIZE", Type.INT32, 10000);
-      parameter("EMBEDDING", Type.INT32, 5);
+      parameter(METHOD, Type.STRING, "default");
+      parameter(WINDOW_SIZE, Type.INT32, 10000);
+      parameter(EMBEDDING, Type.INT32, 5);
     }
 
     @Override
     void validate(Options o) {
-      o.choice("METHOD", "default", "series");
+      o.choice(METHOD, "default", "series");
       o.positive("K", QUADRATIC_ROWS);
-      o.positive("WINDOW_SIZE", MAX_ROWS);
-      o.positive("EMBEDDING", QUADRATIC_ROWS);
+      o.positive(WINDOW_SIZE, MAX_ROWS);
+      o.positive(EMBEDDING, QUADRATIC_ROWS);
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      boolean series = "series".equalsIgnoreCase(o.text("METHOD"));
+      boolean series = "series".equalsIgnoreCase(o.text(METHOD));
       o.check(!series || points.get(0).size() == 1, "DATA");
-      int k = o.integer("K"), width = o.integer("WINDOW_SIZE");
-      int dims = series ? o.integer("EMBEDDING") : points.get(0).size();
+      int k = o.integer("K");
+      int width = o.integer(WINDOW_SIZE);
+      int dims = series ? o.integer(EMBEDDING) : points.get(0).size();
       for (int start = 0; start < points.size(); start += width) {
         int n = Math.min(width, points.size() - start) - (series ? dims - 1 : 0);
         if (n <= k) {
           continue;
         }
         limit((long) n * n * dims, 64_000_000, name, LibraryUdfMessages.EXCEPTION_CELLS_5C203840);
-        double[][] x = new double[n][];
-        for (int i = 0; i < n; i++) {
-          if (series) {
-            x[i] = new double[dims];
-            for (int j = 0; j < dims; j++) {
-              x[i][j] = points.get(start + i + j).value();
-            }
-          } else {
-            x[i] = points.get(start + i).values();
-          }
-        }
-        // The library sums reach distances across the window, including the point itself.
-        // Compute each local score once instead of recomputing it for each pair.
-        double[] density = new double[n], distances = new double[n];
+        double[][] samples = samples(points, start, n, dims, series);
+        double[] density = new double[n];
+        double[] distances = new double[n];
         double total = 0;
         for (int i = 0; i < n; i++) {
-          for (int j = 0; j < n; j++) {
-            double sum = 0;
-            for (int d = 0; d < dims; d++) {
-              double delta = x[i][d] - x[j][d];
-              sum += delta * delta;
-            }
-            distances[j] = Math.sqrt(sum);
-          }
-          Arrays.sort(distances);
-          for (double distance : distances) {
-            density[i] += Math.max(distance, distances[k]);
-          }
-          density[i] /= k;
+          density[i] = localDensity(samples, samples[i], distances, k);
           total += density[i];
         }
         for (int i = 0; i < n; i++) {
           out.emit(points.get(start + i).time(), total / density[i] / k);
         }
       }
+    }
+
+    private double[][] samples(
+        List<SeriesPoint> points, int start, int n, int dims, boolean series) {
+      double[][] samples = new double[n][];
+      for (int i = 0; i < n; i++) {
+        if (series) {
+          samples[i] = new double[dims];
+          for (int j = 0; j < dims; j++) {
+            samples[i][j] = points.get(start + i + j).value();
+          }
+        } else {
+          samples[i] = points.get(start + i).values();
+        }
+      }
+      return samples;
+    }
+
+    private double localDensity(double[][] samples, double[] sample, double[] distances, int k) {
+      for (int i = 0; i < samples.length; i++) {
+        double sum = 0;
+        for (int j = 0; j < sample.length; j++) {
+          double delta = sample[j] - samples[i][j];
+          sum += delta * delta;
+        }
+        distances[i] = Math.sqrt(sum);
+      }
+      // The tree library includes the point itself at distance zero in each window.
+      Arrays.sort(distances);
+      double density = 0;
+      for (double distance : distances) {
+        density += Math.max(distance, distances[k]);
+      }
+      return density / k;
     }
   }
 }

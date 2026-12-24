@@ -34,19 +34,29 @@ import static org.apache.iotdb.library.table.Arguments.limit;
 import static org.apache.iotdb.library.table.Arguments.require;
 
 public final class RepairFunctions {
-  private RepairFunctions() {}
+  private static final String INTERVAL_SIZE = "INTERVAL_SIZE";
+  private static final String MEDIAN = "median";
+  private static final String CLUSTER = "cluster";
+  private static final String SCREEN = "screen";
+  private static final String MIN_SPEED = "MIN_SPEED";
+  private static final String MAX_SPEED = "MAX_SPEED";
+  private static final String SIGMA = "SIGMA";
+
+  private RepairFunctions() {
+    throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
+  }
 
   public static final class Timestamps extends SeriesTableFunction {
     public Timestamps() {
       super(QUADRATIC_ROWS);
-      parameter("INTERVAL_SIZE", Type.INT64, 0L);
-      parameter("METHOD", Type.STRING, "median");
+      parameter(INTERVAL_SIZE, Type.INT64, 0L);
+      parameter(METHOD, Type.STRING, MEDIAN);
     }
 
     @Override
     void validate(Options o) {
-      o.check(o.ticks("INTERVAL_SIZE") >= 0, "INTERVAL_SIZE");
-      o.choice("METHOD", "median", "mode", "cluster");
+      o.check(o.ticks(INTERVAL_SIZE) >= 0, INTERVAL_SIZE);
+      o.choice(METHOD, MEDIAN, "mode", CLUSTER);
     }
 
     @Override
@@ -60,20 +70,15 @@ public final class RepairFunctions {
       }
       long[] times = points.stream().mapToLong(SeriesPoint::time).toArray();
       long span = Math.subtractExact(times[n - 1], times[0]);
-      long interval = o.ticks("INTERVAL_SIZE");
+      long interval = o.ticks(INTERVAL_SIZE);
       if (interval == 0) {
-        interval =
-            switch (o.choice("METHOD", "median", "mode", "cluster")) {
-              case "mode" -> SequenceFunctions.interval(points, n);
-              case "cluster" -> new TimestampInterval(times, new double[n]).getInterval(-3);
-              default -> medianInterval(times);
-            };
+        interval = inferInterval(o, points, times);
       }
       o.check(
           interval > 0
               && times[0] >= Long.MIN_VALUE + interval
               && times[n - 1] <= Long.MAX_VALUE - interval,
-          "INTERVAL_SIZE");
+          INTERVAL_SIZE);
       // The mode-aligned origin may precede the first sample by up to one interval.
       limit(span / interval, MAX_ROWS - 3, name, LibraryUdfMessages.EXCEPTION_OUTPUT_ROWS_1F73947F);
       limit(
@@ -90,13 +95,22 @@ public final class RepairFunctions {
       }
     }
 
+    private long inferInterval(Options o, List<SeriesPoint> points, long[] times) {
+      return switch (o.choice(METHOD, MEDIAN, "mode", CLUSTER)) {
+        case "mode" -> SequenceFunctions.interval(points, times.length);
+        case CLUSTER -> new TimestampInterval(times, new double[times.length]).getInterval(-3);
+        default -> medianInterval(times);
+      };
+    }
+
     private long medianInterval(long[] t) {
       long[] intervals = new long[t.length - 1];
       for (int i = 0; i < intervals.length; i++) {
         intervals[i] = t[i + 1] - t[i];
       }
       Arrays.sort(intervals);
-      long lo = intervals[(intervals.length - 1) / 2], hi = intervals[intervals.length / 2];
+      long lo = intervals[(intervals.length - 1) / 2];
+      long hi = intervals[intervals.length / 2];
       return lo + (hi - lo) / 2;
     }
   }
@@ -104,18 +118,22 @@ public final class RepairFunctions {
   public static final class Values extends SeriesTableFunction {
     public Values() {
       super(QUADRATIC_ROWS);
-      parameter("METHOD", Type.STRING, "screen");
-      parameter("MIN_SPEED", Type.DOUBLE, Double.NaN);
-      parameter("MAX_SPEED", Type.DOUBLE, Double.NaN);
+      parameter(METHOD, Type.STRING, SCREEN);
+      parameter(MIN_SPEED, Type.DOUBLE, Double.NaN);
+      parameter(MAX_SPEED, Type.DOUBLE, Double.NaN);
       parameter("CENTER", Type.DOUBLE, 0.0);
-      parameter("SIGMA", Type.DOUBLE, Double.NaN);
+      parameter(SIGMA, Type.DOUBLE, Double.NaN);
     }
 
     @Override
     void validate(Options o) {
-      o.choice("METHOD", "screen", "lsgreedy");
-      o.check(!(o.number("MIN_SPEED") >= o.number("MAX_SPEED")), "MIN_SPEED/MAX_SPEED");
-      o.check(Double.isNaN(o.number("SIGMA")) || o.number("SIGMA") > 0, "SIGMA");
+      o.choice(METHOD, SCREEN, "lsgreedy");
+      double minSpeed = o.number(MIN_SPEED);
+      double maxSpeed = o.number(MAX_SPEED);
+      o.check(
+          Double.isNaN(minSpeed) || Double.isNaN(maxSpeed) || minSpeed < maxSpeed,
+          "MIN_SPEED/MAX_SPEED");
+      o.check(Double.isNaN(o.number(SIGMA)) || o.number(SIGMA) > 0, SIGMA);
     }
 
     @Override
@@ -131,20 +149,20 @@ public final class RepairFunctions {
           name,
           3);
       ValueRepair repair;
-      if ("screen".equalsIgnoreCase(o.text("METHOD"))) {
+      if (SCREEN.equalsIgnoreCase(o.text(METHOD))) {
         Screen screen = new Screen(SeriesPoint.iterator(points));
-        if (!Double.isNaN(o.number("MIN_SPEED"))) {
-          screen.setSmin(o.number("MIN_SPEED"));
+        if (!Double.isNaN(o.number(MIN_SPEED))) {
+          screen.setSmin(o.number(MIN_SPEED));
         }
-        if (!Double.isNaN(o.number("MAX_SPEED"))) {
-          screen.setSmax(o.number("MAX_SPEED"));
+        if (!Double.isNaN(o.number(MAX_SPEED))) {
+          screen.setSmax(o.number(MAX_SPEED));
         }
         screen.repair();
         repair = screen;
       } else {
         LsGreedy greedy = new LsGreedy(SeriesPoint.iterator(points));
-        if (!Double.isNaN(o.number("SIGMA"))) {
-          greedy.setSigma(o.number("SIGMA"));
+        if (!Double.isNaN(o.number(SIGMA))) {
+          greedy.setSigma(o.number(SIGMA));
         }
         greedy.setCenter(o.number("CENTER"));
         greedy.repair(100_000);

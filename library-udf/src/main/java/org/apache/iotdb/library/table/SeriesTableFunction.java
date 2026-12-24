@@ -55,6 +55,12 @@ import static org.apache.iotdb.library.table.Arguments.require;
  * proper output columns of a user-defined table function.
  */
 abstract class SeriesTableFunction implements TableFunction {
+  static final String METHOD = "METHOD";
+  static final String WINDOW_SIZE = "WINDOW_SIZE";
+  static final String OUTPUT = "OUTPUT";
+  static final String THRESHOLD = "THRESHOLD";
+  static final String START_TIME = "START_TIME";
+
   static final int MAX_ROWS = 65536;
   static final int QUADRATIC_ROWS = 4096;
   static final String DATA = "DATA";
@@ -67,7 +73,9 @@ abstract class SeriesTableFunction implements TableFunction {
   static final Field INDEX = new Field("idx", Type.INT64);
   static final Field VALUE = new Field("value", Type.DOUBLE);
   private final List<ParameterSpecification> specs = new ArrayList<>();
-  private final int minColumns, maxColumns, maxRows;
+  private final int minColumns;
+  private final int maxColumns;
+  private final int maxRows;
 
   SeriesTableFunction() {
     this(1, 1, MAX_ROWS);
@@ -103,7 +111,9 @@ abstract class SeriesTableFunction implements TableFunction {
     return List.of(TIME, VALUE);
   }
 
-  void validate(Options options) {}
+  void validate(Options options) {
+    // Functions with scalar parameters validate them before the handle is sent to workers.
+  }
 
   boolean keepMissing() {
     return false;
@@ -241,8 +251,11 @@ abstract class SeriesTableFunction implements TableFunction {
       double[] values = new double[width];
       for (int i = 0; i < width; i++) {
         int col = 1 + i;
-        values[i] =
-            presenceOnly() ? (input.isNull(col) ? Double.NaN : 1.0) : Arguments.number(input, col);
+        if (presenceOnly()) {
+          values[i] = input.isNull(col) ? Double.NaN : 1.0;
+        } else {
+          values[i] = Arguments.number(input, col);
+        }
         if (!keepMissing() && !Double.isFinite(values[i])) {
           return;
         }

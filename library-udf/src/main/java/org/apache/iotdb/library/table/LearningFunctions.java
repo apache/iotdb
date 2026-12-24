@@ -32,7 +32,16 @@ import static org.apache.iotdb.library.table.Arguments.limit;
 import static org.apache.iotdb.library.table.Arguments.require;
 
 public final class LearningFunctions {
-  private LearningFunctions() {}
+  private static final String MAXITER = "MAXITER";
+  private static final String SAMPLE_RATE = "SAMPLE_RATE";
+  private static final String KMEANS = "kmeans";
+  private static final String LABEL = "label";
+  private static final String KSHAPE = "kshape";
+  private static final String MEDOIDSHAPE = "medoidshape";
+
+  private LearningFunctions() {
+    throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
+  }
 
   public static final class Ar extends SeriesTableFunction {
     public Ar() {
@@ -62,7 +71,8 @@ public final class LearningFunctions {
       x[0] = points.get(0).value();
       int n = 1;
       for (int i = 1; i < points.size(); i++) {
-        SeriesPoint prev = points.get(i - 1), cur = points.get(i);
+        SeriesPoint prev = points.get(i - 1);
+        SeriesPoint cur = points.get(i);
         long steps = Math.max(1, Math.subtractExact(cur.time(), prev.time()) / interval);
         limit(steps, MAX_ROWS - n, name, LibraryUdfMessages.EXCEPTION_SAMPLES_6EF9161B);
         if (n + steps > x.length) {
@@ -108,17 +118,17 @@ public final class LearningFunctions {
       super(QUADRATIC_ROWS);
       parameter("L", Type.INT32, null);
       parameter("K", Type.INT32, null);
-      parameter("METHOD", Type.STRING, "kmeans");
+      parameter(METHOD, Type.STRING, KMEANS);
       parameter("NORM", Type.BOOLEAN, true);
-      parameter("MAXITER", Type.INT32, 200);
-      parameter("SAMPLE_RATE", Type.DOUBLE, 0.3);
-      parameter("OUTPUT", Type.STRING, "label");
+      parameter(MAXITER, Type.INT32, 200);
+      parameter(SAMPLE_RATE, Type.DOUBLE, 0.3);
+      parameter(OUTPUT, Type.STRING, LABEL);
     }
 
     @Override
     List<Field> fields(Options o) {
-      return "label".equalsIgnoreCase(o.text("OUTPUT"))
-          ? List.of(TIME, new Field("label", Type.INT32))
+      return LABEL.equalsIgnoreCase(o.text(OUTPUT))
+          ? List.of(TIME, new Field(LABEL, Type.INT32))
           : List.of(new Field("cluster_id", Type.INT32), INDEX, VALUE);
     }
 
@@ -126,15 +136,17 @@ public final class LearningFunctions {
     void validate(Options o) {
       o.positive("L", QUADRATIC_ROWS);
       o.check(o.positive("K", 64) >= 2, "K");
-      o.positive("MAXITER", 1000);
-      o.check(o.number("SAMPLE_RATE") > 0 && o.number("SAMPLE_RATE") <= 1, "SAMPLE_RATE");
-      o.choice("METHOD", "kmeans", "kshape", "medoidshape");
-      o.choice("OUTPUT", "label", "centroid");
+      o.positive(MAXITER, 1000);
+      o.check(o.number(SAMPLE_RATE) > 0 && o.number(SAMPLE_RATE) <= 1, SAMPLE_RATE);
+      o.choice(METHOD, KMEANS, KSHAPE, MEDOIDSHAPE);
+      o.choice(OUTPUT, LABEL, "centroid");
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      int l = o.integer("L"), k = o.integer("K"), iterations = o.integer("MAXITER");
+      int l = o.integer("L");
+      int k = o.integer("K");
+      int iterations = o.integer(MAXITER);
       int count = points.size() / l;
       require(
           count >= k,
@@ -150,18 +162,18 @@ public final class LearningFunctions {
       }
       double[][] centers;
       int[] labels;
-      switch (o.choice("METHOD", "kmeans", "kshape", "medoidshape")) {
-        case "kshape":
+      switch (o.choice(METHOD, KMEANS, KSHAPE, MEDOIDSHAPE)) {
+        case KSHAPE:
           o.check(l <= 256, "L");
           KShape ks = new KShape();
           ks.fit(windows, k, norm, iterations);
           centers = ks.getCentroids();
           labels = ks.getLabels();
           break;
-        case "medoidshape":
+        case MEDOIDSHAPE:
           limit(count, 512, name, LibraryUdfMessages.EXCEPTION_SAMPLES_6EF9161B);
           MedoidShape ms = new MedoidShape();
-          ms.setSampleRate(o.number("SAMPLE_RATE"));
+          ms.setSampleRate(o.number(SAMPLE_RATE));
           ms.fit(windows, k, norm, iterations);
           centers = ms.getCentroids();
           labels = ms.getLabels();
@@ -172,7 +184,7 @@ public final class LearningFunctions {
           centers = km.getCentroids();
           labels = km.getLabels();
       }
-      if ("label".equalsIgnoreCase(o.text("OUTPUT"))) {
+      if (LABEL.equalsIgnoreCase(o.text(OUTPUT))) {
         for (int i = 0; i < count; i++) {
           out.emit(points.get(i * l).time(), labels[i]);
         }

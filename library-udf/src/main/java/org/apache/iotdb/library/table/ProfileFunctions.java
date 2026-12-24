@@ -36,11 +36,17 @@ import java.util.List;
 import static org.apache.iotdb.library.table.Arguments.require;
 
 public final class ProfileFunctions {
-  private ProfileFunctions() {}
+  private static final String COUNT = "COUNT";
+  private static final String POINTS = "POINTS";
+  private static final String ERROR = "ERROR";
+
+  private ProfileFunctions() {
+    throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
+  }
 
   public static final class Histogram extends SeriesTableFunction {
     public Histogram() {
-      parameter("COUNT", Type.INT32, 1);
+      parameter(COUNT, Type.INT32, 1);
       parameter("MIN", Type.DOUBLE, Double.NaN);
       parameter("MAX", Type.DOUBLE, Double.NaN);
     }
@@ -52,13 +58,14 @@ public final class ProfileFunctions {
 
     @Override
     void validate(Options o) {
-      o.positive("COUNT", MAX_ROWS);
+      o.positive(COUNT, MAX_ROWS);
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      int[] counts = new int[o.integer("COUNT")];
-      double lo = o.number("MIN"), hi = o.number("MAX");
+      final int[] counts = new int[o.integer(COUNT)];
+      double lo = o.number("MIN");
+      double hi = o.number("MAX");
       if (Double.isNaN(lo)) {
         lo = points.stream().mapToDouble(SeriesPoint::value).min().getAsDouble();
       }
@@ -95,7 +102,8 @@ public final class ProfileFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      double avg = o.number("AVG"), sd = o.number("SD");
+      double avg = o.number("AVG");
+      double sd = o.number("SD");
       if (Double.isNaN(sd)) {
         double[] values = points.stream().mapToDouble(SeriesPoint::value).toArray();
         avg = StatUtils.mean(values);
@@ -188,7 +196,8 @@ public final class ProfileFunctions {
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) {
-      int n = points.size(), lag = o.integer("LAG");
+      int n = points.size();
+      int lag = o.integer("LAG");
       if (lag == 0 || lag >= n) {
         lag = n - 2;
       }
@@ -208,12 +217,12 @@ public final class ProfileFunctions {
 
   public static final class Spline extends SeriesTableFunction {
     public Spline() {
-      parameter("POINTS", Type.INT32, null);
+      parameter(POINTS, Type.INT32, null);
     }
 
     @Override
     void validate(Options o) {
-      o.check(o.positive("POINTS", MAX_ROWS) >= 2, "POINTS");
+      o.check(o.positive(POINTS, MAX_ROWS) >= 2, POINTS);
     }
 
     @Override
@@ -223,16 +232,16 @@ public final class ProfileFunctions {
           LibraryUdfMessages.EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3,
           name,
           5);
-      int n = o.integer("POINTS");
+      int n = o.integer(POINTS);
       long first = points.get(0).time();
       long span = Math.subtractExact(points.get(points.size() - 1).time(), first);
-      o.check(n - 1 <= span, "POINTS");
+      o.check(n - 1 <= span, POINTS);
       double[] times = points.stream().mapToDouble(p -> p.time() - first).toArray();
       double[] values = points.stream().mapToDouble(SeriesPoint::value).toArray();
       PolynomialSplineFunction curve = new AkimaSplineInterpolator().interpolate(times, values);
       for (int i = 0; i < n; i++) {
         long offset = Math.round((double) span * i / (n - 1));
-        out.emit(first + offset, curve.value(offset));
+        out.emit(first + offset, curve.value((double) offset));
       }
     }
   }
@@ -240,30 +249,30 @@ public final class ProfileFunctions {
   public static final class Segments extends SeriesTableFunction {
     public Segments() {
       super(QUADRATIC_ROWS);
-      parameter("METHOD", Type.STRING, "bottom-up");
-      parameter("ERROR", Type.DOUBLE, 0.1);
-      parameter("WINDOW_SIZE", Type.INT32, 10);
-      parameter("OUTPUT", Type.STRING, "first");
+      parameter(METHOD, Type.STRING, "bottom-up");
+      parameter(ERROR, Type.DOUBLE, 0.1);
+      parameter(WINDOW_SIZE, Type.INT32, 10);
+      parameter(OUTPUT, Type.STRING, "first");
     }
 
     @Override
     void validate(Options o) {
-      o.choice("METHOD", "bottom-up", "swab");
-      o.choice("OUTPUT", "first", "all");
-      o.check(o.number("ERROR") >= 0, "ERROR");
-      o.check(o.positive("WINDOW_SIZE", QUADRATIC_ROWS) >= 2, "WINDOW_SIZE");
+      o.choice(METHOD, "bottom-up", "swab");
+      o.choice(OUTPUT, "first", "all");
+      o.check(o.number(ERROR) >= 0, ERROR);
+      o.check(o.positive(WINDOW_SIZE, QUADRATIC_ROWS) >= 2, WINDOW_SIZE);
     }
 
     @Override
     void evaluate(List<SeriesPoint> points, Options o, Output out) throws Exception {
       double[] x = points.stream().mapToDouble(SeriesPoint::value).toArray();
-      boolean swab = "swab".equalsIgnoreCase(o.text("METHOD"));
-      boolean all = "all".equalsIgnoreCase(o.text("OUTPUT"));
+      boolean swab = "swab".equalsIgnoreCase(o.text(METHOD));
+      boolean all = "all".equalsIgnoreCase(o.text(OUTPUT));
       int start = 0;
       while (start < x.length) {
-        int end = swab ? Math.min(start + o.integer("WINDOW_SIZE"), x.length) : x.length;
+        int end = swab ? Math.min(start + o.integer(WINDOW_SIZE), x.length) : x.length;
         List<double[]> segments =
-            Segment.bottomUp(Arrays.copyOfRange(x, start, end), o.number("ERROR"));
+            Segment.bottomUp(Arrays.copyOfRange(x, start, end), o.number(ERROR));
         for (double[] segment : segments) {
           double[] fit = Segment.approximatedSegment(segment);
           for (int j = 0; j < (all ? fit.length : 1); j++) {

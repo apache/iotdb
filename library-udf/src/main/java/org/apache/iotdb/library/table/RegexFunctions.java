@@ -42,7 +42,9 @@ import static org.apache.iotdb.library.table.Arguments.stringType;
  * Scalar expressions accept patterns from literals or columns. Keep only the last compiled pattern.
  */
 public final class RegexFunctions {
-  private RegexFunctions() {}
+  private RegexFunctions() {
+    throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
+  }
 
   private abstract static class Regex implements ScalarFunction {
     private Pattern previous;

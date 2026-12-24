@@ -94,15 +94,16 @@ public abstract class SeriesAggregates implements AggregateFunction {
           name);
       s.setDowntime(input.getBoolean(2));
     }
-    limit(s.points.size() + 1, maxRows, name, LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
+    limit(s.points.size() + 1L, maxRows, name, LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
     s.points.add(new SeriesPoint(input.getLong(0), values));
   }
 
   @Override
   public void combineState(State state, State rhs) {
-    Samples target = (Samples) state, other = (Samples) rhs;
+    Samples target = (Samples) state;
+    Samples other = (Samples) rhs;
     limit(
-        target.points.size() + other.points.size(),
+        (long) target.points.size() + other.points.size(),
         maxRows,
         name,
         LibraryUdfMessages.EXCEPTION_ROWS_DF347A37);
@@ -181,7 +182,11 @@ public abstract class SeriesAggregates implements AggregateFunction {
     @Override
     public byte[] serialize() {
       ByteBuffer out = ByteBuffer.allocate(1 + stride() * points.size());
-      out.put((byte) (downtime == null ? 0 : Boolean.TRUE.equals(downtime) ? 1 : 2));
+      byte flag = 0;
+      if (downtime != null) {
+        flag = (byte) (downtime ? 1 : 2);
+      }
+      out.put(flag);
       for (SeriesPoint point : points) {
         out.putLong(point.time());
         for (double v : point.values()) {

@@ -48,7 +48,11 @@ public class LsGreedy extends ValueRepair {
     repair(0);
   }
 
-  /** Bound iterative refinement for table partitions. Zero preserves the tree-model behavior. */
+  /**
+   * Bound iterative refinement for table partitions. Zero preserves the tree-model behavior.
+   *
+   * @throws UDFException if the specified update limit is reached before convergence
+   */
   public void repair(int maxUpdates) {
     int updates = 0;
     repaired = original.clone();

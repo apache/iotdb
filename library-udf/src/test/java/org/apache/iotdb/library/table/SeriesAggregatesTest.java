@@ -20,49 +20,26 @@
 package org.apache.iotdb.library.table;
 
 import org.apache.iotdb.udf.api.State;
+import org.apache.iotdb.udf.api.customizer.parameter.FunctionArguments;
 import org.apache.iotdb.udf.api.exception.UDFArgumentNotValidException;
-import org.apache.iotdb.udf.api.relational.access.Record;
+import org.apache.iotdb.udf.api.exception.UDFException;
 import org.apache.iotdb.udf.api.type.Type;
 import org.apache.iotdb.udf.api.utils.ResultValue;
 
 import org.apache.tsfile.read.common.block.column.DoubleColumnBuilder;
+import org.apache.tsfile.read.common.block.column.IntColumnBuilder;
 import org.junit.Test;
 
-import java.lang.reflect.Proxy;
 import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
 
+import static org.apache.iotdb.library.table.TableUdfTestSupport.record;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class SeriesAggregatesTest {
-  private static Record row(long time, Object... values) {
-    return (Record)
-        Proxy.newProxyInstance(
-            Record.class.getClassLoader(),
-            new Class<?>[] {Record.class},
-            (proxy, method, args) -> {
-              int i = args == null ? 0 : (Integer) args[0];
-              switch (method.getName()) {
-                case "size":
-                  return values.length + 1;
-                case "isNull":
-                  return i > 0 && values[i - 1] == null;
-                case "getDataType":
-                  return i == 0
-                      ? Type.TIMESTAMP
-                      : values[i - 1] instanceof Boolean ? Type.BOOLEAN : Type.DOUBLE;
-                case "getLong":
-                  return time;
-                case "getBoolean":
-                case "getDouble":
-                  return values[i - 1];
-                default:
-                  throw new AssertionError(method);
-              }
-            });
-  }
-
   private static DoubleColumnBuilder result(SeriesAggregates function, State state) {
     DoubleColumnBuilder out = new DoubleColumnBuilder(null, 1);
     function.outputFinal(state, new ResultValue(out));
@@ -74,11 +51,11 @@ public class SeriesAggregatesTest {
     SeriesAggregates fn = new SeriesAggregates.Dtw();
     State left = fn.createState();
     State right = fn.createState();
-    fn.addInput(left, row(3, 3.0, 3.0));
-    fn.addInput(left, row(1, 1.0, 2.0));
-    fn.addInput(right, row(4, 10.0, 1.0));
-    fn.addInput(right, row(2, 2.0, 4.0));
-    fn.addInput(right, row(5, null, 1.0));
+    fn.addInput(left, record(3L, 3.0, 3.0));
+    fn.addInput(left, record(1L, 1.0, 2.0));
+    fn.addInput(right, record(4L, 10.0, 1.0));
+    fn.addInput(right, record(2L, 2.0, 4.0));
+    fn.addInput(right, record(5L, null, 1.0));
     byte[] serialized = right.serialize();
     right.reset();
     right.deserialize(serialized);
@@ -95,10 +72,11 @@ public class SeriesAggregatesTest {
   @Test
   public void qualityAtNanosecondPrecision() {
     SeriesAggregates fn = new SeriesAggregates.Completeness();
-    State a = fn.createState(), b = fn.createState();
+    State a = fn.createState();
+    State b = fn.createState();
     long origin = 1700000000000000000L;
     for (int i = 0; i < 12; i++) {
-      fn.addInput(i % 2 == 0 ? a : b, row(origin + i, i == 5 ? null : 1.0, false));
+      fn.addInput(i % 2 == 0 ? a : b, record(origin + i, i == 5 ? null : 1.0, false));
     }
     assertTrue(result(fn, a).build().isNull(0));
     State copy = fn.createState();
@@ -106,7 +84,8 @@ public class SeriesAggregatesTest {
     fn.combineState(a, copy);
     assertEquals(11.0 / 12.0, result(fn, a).build().getDouble(0), 1e-12);
     assertThrows(
-        UDFArgumentNotValidException.class, () -> fn.addInput(copy, row(origin + 14, 1.0, true)));
+        UDFArgumentNotValidException.class,
+        () -> fn.addInput(copy, record(origin + 14, 1.0, true)));
     fn.combineState(a, b);
     assertThrows(UDFArgumentNotValidException.class, () -> result(fn, a));
   }
@@ -116,10 +95,84 @@ public class SeriesAggregatesTest {
     SeriesAggregates fn = new SeriesAggregates.Period();
     State s = fn.createState();
     for (int i = 0; i < 2049; i++) {
-      fn.addInput(s, row(i, 1.0));
+      fn.addInput(s, record((long) i, 1.0));
     }
     State t = fn.createState();
     t.deserialize(s.serialize());
     assertThrows(UDFArgumentNotValidException.class, () -> fn.combineState(s, t));
+  }
+
+  @Test
+  public void analyzeTimeAndValueTypes() {
+    SeriesAggregates fn = new SeriesAggregates.Completeness();
+    assertEquals(
+        Type.DOUBLE,
+        fn.analyze(
+                new FunctionArguments(List.of(Type.TIMESTAMP, Type.INT32, Type.BOOLEAN), Map.of()))
+            .getOutputDataType());
+    assertThrows(
+        UDFArgumentNotValidException.class,
+        () -> fn.analyze(new FunctionArguments(List.of(Type.DOUBLE, Type.DOUBLE), Map.of())));
+    assertThrows(
+        UDFArgumentNotValidException.class,
+        () -> fn.analyze(new FunctionArguments(List.of(Type.INT64, Type.TEXT), Map.of())));
+    assertEquals(
+        Type.INT32,
+        new SeriesAggregates.Period()
+            .analyze(new FunctionArguments(List.of(Type.INT64, Type.FLOAT), Map.of()))
+            .getOutputDataType());
+  }
+
+  @Test
+  public void qualityMetricsAndPeriod() {
+    double[] x = {1, 2, 3, 10, 1, 2, 3, 10, 1, 2, 3, 10};
+    assertEquals(1.0, score(new SeriesAggregates.Consistency(), x), 0.0);
+    assertEquals(1.0, score(new SeriesAggregates.Timeliness(), x), 0.0);
+    assertEquals(0.6875, score(new SeriesAggregates.Validity(), x), 0.0);
+    SeriesAggregates.Period period = new SeriesAggregates.Period();
+    State state = period.createState();
+    for (int i = x.length - 1; i >= 0; i--) {
+      period.addInput(state, record((long) i, (float) x[i]));
+    }
+    IntColumnBuilder out = new IntColumnBuilder(null, 1);
+    period.outputFinal(state, new ResultValue(out));
+    assertEquals(4, out.build().getInt(0));
+  }
+
+  private double score(SeriesAggregates fn, double[] x) {
+    State state = fn.createState();
+    for (int i = 0; i < x.length; i++) {
+      fn.addInput(state, record((long) i, x[i]));
+    }
+    return result(fn, state).build().getDouble(0);
+  }
+
+  @Test
+  public void preserveFlagsAndIgnoreMissingTimes() {
+    SeriesAggregates fn = new SeriesAggregates.Completeness();
+    State a = fn.createState();
+    State b = fn.createState();
+    fn.addInput(a, record(null, 1.0, false));
+    fn.addInput(a, record(1L, 1.0, true));
+    b.deserialize(a.serialize());
+    assertThrows(UDFArgumentNotValidException.class, () -> fn.addInput(b, record(2L, 2.0, false)));
+    b.reset();
+    fn.addInput(b, record(2L, 2.0, false));
+    assertThrows(UDFArgumentNotValidException.class, () -> fn.combineState(a, b));
+    assertThrows(UDFArgumentNotValidException.class, () -> a.deserialize(new byte[] {3}));
+  }
+
+  @Test
+  public void handleUndefinedQualityAndTimestampOverflow() {
+    SeriesAggregates fn = new SeriesAggregates.Validity();
+    State state = fn.createState();
+    for (long i = 0; i < 11; i++) {
+      fn.addInput(state, record(i, null));
+    }
+    assertTrue(result(fn, state).build().isNull(0));
+    fn.addInput(state, record(Long.MIN_VALUE, 1.0));
+    fn.addInput(state, record(Long.MAX_VALUE, 2.0));
+    UDFException error = assertThrows(UDFException.class, () -> result(fn, state));
+    assertTrue(error.getCause() instanceof ArithmeticException);
   }
 }

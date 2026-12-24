@@ -25,7 +25,9 @@ import org.apache.iotdb.udf.api.relational.access.Record;
 import org.apache.iotdb.udf.api.type.Type;
 
 final class Arguments {
-  private Arguments() {}
+  private Arguments() {
+    throw new IllegalStateException(LibraryUdfMessages.UTILITY_CLASS);
+  }
 
   static void require(boolean condition, String message, Object... args) {
     if (!condition) {

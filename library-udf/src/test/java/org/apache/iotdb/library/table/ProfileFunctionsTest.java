@@ -1,0 +1,102 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.iotdb.library.table;
+
+import org.apache.iotdb.udf.api.exception.UDFArgumentNotValidException;
+
+import org.apache.tsfile.block.column.Column;
+import org.junit.Test;
+
+import java.util.Map;
+
+import static org.apache.iotdb.library.table.TableUdfTestSupport.counts;
+import static org.apache.iotdb.library.table.TableUdfTestSupport.keys;
+import static org.apache.iotdb.library.table.TableUdfTestSupport.run;
+import static org.apache.iotdb.library.table.TableUdfTestSupport.series;
+import static org.apache.iotdb.library.table.TableUdfTestSupport.values;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+public class ProfileFunctionsTest {
+  @Test
+  public void histogramKeepsEmptyBinsAndClampsOutliers() {
+    Column[] hist =
+        run(
+            new ProfileFunctions.Histogram(),
+            series(-1, 0, 1, 3, 8, 9, Double.NaN),
+            Map.of("COUNT", 4, "MIN", 0.0, "MAX", 8.0));
+    keys(hist[0], 0, 1, 2, 3);
+    counts(hist[1], 3, 1, 0, 2);
+    counts(run(new ProfileFunctions.Histogram(), series(2, 2, 2), Map.of("COUNT", 3))[1], 3, 0, 0);
+    assertThrows(
+        UDFArgumentNotValidException.class,
+        () -> run(new ProfileFunctions.Histogram(), series(2), Map.of("COUNT", 0)));
+  }
+
+  @Test
+  public void standardizeWithPopulationAndProvidedParameters() {
+    ProfileFunctions.ZScore z = new ProfileFunctions.ZScore();
+    Column[] data = run(z, series(1, Double.NaN, 3));
+    keys(data[0], 1000, 3000);
+    values(data[1], -1, 1);
+    assertTrue(run(z, series(2, 2))[1].isNull(0));
+    values(run(z, series(1, 3), Map.of("AVG", 2.0, "SD", 0.5))[1], -2, 2);
+    assertThrows(UDFArgumentNotValidException.class, () -> run(z, series(2), Map.of("SD", 1.0)));
+  }
+
+  @Test
+  public void lagIndicesAndCorrelationConventions() {
+    Object[][] signal = series(1, 2, 3, 10);
+    Column[] acf = run(new ProfileFunctions.Acf(), signal);
+    keys(acf[0], -3, -2, -1, 0, 1, 2, 3);
+    values(acf[1], 10, 11.5, 38.0 / 3, 28.5, 9.5, 5.75, 2.5);
+    Column[] pacf = run(new ProfileFunctions.Pacf(), signal, Map.of("LAG", 2));
+    keys(pacf[0], 0, 1, 2);
+    values(pacf[1], 1, 0.05333333333333333, -0.3638794794080942);
+    keys(run(new ProfileFunctions.Pacf(), series(1, 2, 3))[0], 0, 1, 2);
+    Column[] qlb = run(new ProfileFunctions.Qlb(), signal);
+    keys(qlb[0], 1, 2);
+    values(qlb[1], 9.5, 5.75);
+    values(qlb[2], 0, 0);
+    values(run(new ProfileFunctions.Qlb(), series(0, 0, 0, 0), Map.of("LAG", 1))[2], 1);
+  }
+
+  @Test
+  public void splineIncludesBothEndpoints() {
+    ProfileFunctions.Spline spline = new ProfileFunctions.Spline();
+    Column[] rows = run(spline, series(1, 2, 3, 4, 5), Map.of("POINTS", 3));
+    keys(rows[0], 1000, 3000, 5000);
+    values(rows[1], 1, 3, 5);
+    assertThrows(
+        UDFArgumentNotValidException.class, () -> run(spline, series(1, 2), Map.of("POINTS", 3)));
+  }
+
+  @Test
+  public void segmentsEmitStartOrEveryPoint() {
+    Object[][] signal = series(1, 2, 3, 10);
+    ProfileFunctions.Segments fn = new ProfileFunctions.Segments();
+    Column[] start = run(fn, signal);
+    keys(start[0], 1000, 3000);
+    values(start[1], 1, 3);
+    Column[] all = run(fn, signal, Map.of("METHOD", "swab", "WINDOW_SIZE", 2, "OUTPUT", "all"));
+    keys(all[0], 1000, 2000, 3000, 4000);
+    values(all[1], 1, 2, 3, 10);
+  }
+}

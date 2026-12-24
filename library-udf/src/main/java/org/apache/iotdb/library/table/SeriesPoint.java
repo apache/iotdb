@@ -24,12 +24,30 @@ import org.apache.iotdb.udf.api.access.RowIterator;
 import org.apache.iotdb.udf.api.type.Binary;
 import org.apache.iotdb.udf.api.type.Type;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
  * Numeric snapshot. A processor may receive a reusable Record, so never retain the Record itself.
  */
 record SeriesPoint(long time, double... values) implements Row {
+  @Override
+  public boolean equals(Object other) {
+    return other instanceof SeriesPoint point
+        && time == point.time
+        && Arrays.equals(values, point.values);
+  }
+
+  @Override
+  public int hashCode() {
+    return 31 * Long.hashCode(time) + Arrays.hashCode(values);
+  }
+
+  @Override
+  public String toString() {
+    return "SeriesPoint[time=" + time + ", values=" + Arrays.toString(values) + "]";
+  }
+
   @Override
   public long getTime() {
     return time;
