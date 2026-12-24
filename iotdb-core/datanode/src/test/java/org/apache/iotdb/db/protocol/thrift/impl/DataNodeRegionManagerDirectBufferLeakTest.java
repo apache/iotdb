@@ -67,10 +67,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -239,26 +241,70 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
   }
 
   @Test
-  public void releasesSchemaRegionEvenWhenConsensusPeerCleanupFails() throws ConsensusException {
-    final SchemaRegionId regionId = new SchemaRegionId(SCHEMA_REGION_ID);
-    final IConsensus consensus = mock(IConsensus.class);
-    doThrow(new ConsensusException("injected creation failure"))
-        .when(consensus)
-        .createLocalPeer(eq(regionId), anyList());
-    doThrow(new ConsensusException("injected cleanup failure"))
-        .when(consensus)
-        .deleteLocalPeer(regionId);
-    SchemaRegionConsensusImpl.setInstance(consensus);
-    final long baseline = SystemInfo.getInstance().getDirectBufferMemoryCost();
+  public void preservesRegionsWhenConsensusPeerCleanupFails() throws Exception {
+    final SchemaRegionId schemaRegionId = new SchemaRegionId(SCHEMA_REGION_ID);
+    final IConsensus schemaConsensus = mock(IConsensus.class);
+    final CountDownLatch releasePeerCreation = new CountDownLatch(1);
+    final CountDownLatch peerCreationFinished = new CountDownLatch(1);
+    final AtomicBoolean peerCreated = new AtomicBoolean();
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    doAnswer(
+            invocation -> {
+              executor.submit(
+                  () -> {
+                    try {
+                      releasePeerCreation.await();
+                      peerCreated.set(true);
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    } finally {
+                      peerCreationFinished.countDown();
+                    }
+                  });
+              throw new ConsensusException("injected interrupted peer creation");
+            })
+        .when(schemaConsensus)
+        .createLocalPeer(eq(schemaRegionId), anyList());
+    doThrow(new ConsensusException("injected peer cleanup failure"))
+        .when(schemaConsensus)
+        .deleteLocalPeer(schemaRegionId);
+    SchemaRegionConsensusImpl.setInstance(schemaConsensus);
 
-    assertEquals(
-        TSStatusCode.CREATE_REGION_ERROR.getStatusCode(),
-        REGION_MANAGER.createSchemaRegion(schemaRegionReplicaSet(), DATABASE).getCode());
+    final DataRegionId dataRegionId = new DataRegionId(DATA_REGION_ID);
+    final IConsensus dataConsensus = mock(IConsensus.class);
+    doThrow(new ConsensusException("injected peer creation failure"))
+        .when(dataConsensus)
+        .createLocalPeer(eq(dataRegionId), anyList());
+    doThrow(new ConsensusException("injected peer cleanup failure"))
+        .when(dataConsensus)
+        .deleteLocalPeer(dataRegionId);
+    DataRegionConsensusImpl.setInstance(dataConsensus);
 
-    assertNull(SchemaEngine.getInstance().getSchemaRegion(regionId));
-    assertNull(REGION_MANAGER.getRegionLock(regionId));
-    assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
-    verify(consensus).deleteLocalPeer(regionId);
+    try {
+      assertEquals(
+          TSStatusCode.CREATE_REGION_ERROR.getStatusCode(),
+          REGION_MANAGER.createSchemaRegion(schemaRegionReplicaSet(), DATABASE).getCode());
+      assertNotNull(SchemaEngine.getInstance().getSchemaRegion(schemaRegionId));
+      assertNotNull(REGION_MANAGER.getRegionLock(schemaRegionId));
+      assertFalse(peerCreated.get());
+
+      releasePeerCreation.countDown();
+      assertTrue(peerCreationFinished.await(10, TimeUnit.SECONDS));
+      assertTrue(peerCreated.get());
+      assertNotNull(SchemaEngine.getInstance().getSchemaRegion(schemaRegionId));
+
+      assertEquals(
+          TSStatusCode.CREATE_REGION_ERROR.getStatusCode(),
+          REGION_MANAGER.createDataRegion(dataRegionReplicaSet(), DATABASE).getCode());
+      assertNotNull(StorageEngine.getInstance().getDataRegion(dataRegionId));
+      assertNotNull(REGION_MANAGER.getRegionLock(dataRegionId));
+      verify(schemaConsensus).deleteLocalPeer(schemaRegionId);
+      verify(dataConsensus).deleteLocalPeer(dataRegionId);
+    } finally {
+      releasePeerCreation.countDown();
+      executor.shutdownNow();
+      assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
   }
 
   @Test
