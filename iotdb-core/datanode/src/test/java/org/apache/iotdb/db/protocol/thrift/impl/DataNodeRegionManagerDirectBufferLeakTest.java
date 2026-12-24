@@ -22,10 +22,12 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.consensus.SchemaRegionId;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.schema.SchemaConstant;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.exception.ConsensusException;
@@ -36,13 +38,19 @@ import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
 import org.apache.iotdb.db.exception.DataRegionException;
 import org.apache.iotdb.db.exception.metadata.SchemaDirCreationFailureException;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
+import org.apache.iotdb.db.schemaengine.SchemaEngineMode;
 import org.apache.iotdb.db.schemaengine.metric.SchemaMetricManager;
 import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaEngineStatistics;
+import org.apache.iotdb.db.schemaengine.rescon.ISchemaEngineStatistics;
+import org.apache.iotdb.db.schemaengine.rescon.SchemaResourceManager;
+import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionLoader;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionParams;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.impl.SchemaRegionPBTreeImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowDatabaseMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.memory.ReleaseFlushMonitor;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.schemafile.SchemaFile;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.schemafile.SchemaFileConfig;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
@@ -514,28 +522,49 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
     final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
     final String originalConsensus = config.getSchemaRegionConsensusProtocolClass();
     final String originalSchemaDir = config.getSchemaDir();
+    final String originalSchemaFolder = SchemaFileConfig.SCHEMA_FOLDER;
+    final String originalSchemaEngineMode =
+        CommonDescriptor.getInstance().getConfig().getSchemaEngineMode();
     final Path schemaRoot = Files.createTempDirectory("schema-region-recovery-metrics-test");
     final SchemaRegionId schemaRegionId = new SchemaRegionId(9112);
     final Path existingSchemaFile =
         schemaRoot
             .resolve(DATABASE)
             .resolve(String.valueOf(schemaRegionId.getId()))
-            .resolve("existing-schema-file");
-    final byte[] existingSchemaContents = new byte[] {1, 2, 3};
-    Files.createDirectories(existingSchemaFile.getParent());
-    Files.write(existingSchemaFile, existingSchemaContents);
+            .resolve(SchemaConstant.PBTREE_FILE_NAME);
 
     final SchemaEngine schemaEngine = SchemaEngine.getInstance();
+    final Field schemaEngineStatisticsField =
+        SchemaEngine.class.getDeclaredField("schemaEngineStatistics");
+    schemaEngineStatisticsField.setAccessible(true);
+    final ISchemaEngineStatistics originalSchemaEngineStatistics =
+        (ISchemaEngineStatistics) schemaEngineStatisticsField.get(schemaEngine);
+    final Field schemaRegionLoaderField = SchemaEngine.class.getDeclaredField("schemaRegionLoader");
+    schemaRegionLoaderField.setAccessible(true);
+    final SchemaRegionLoader schemaRegionLoader =
+        (SchemaRegionLoader) schemaRegionLoaderField.get(schemaEngine);
     final Field metricManagerField = SchemaEngine.class.getDeclaredField("schemaMetricManager");
     metricManagerField.setAccessible(true);
     final SchemaMetricManager originalMetricManager =
         (SchemaMetricManager) metricManagerField.get(schemaEngine);
     final SchemaMetricManager failingMetricManager = spy(originalMetricManager);
+    final CachedSchemaEngineStatistics cachedSchemaEngineStatistics =
+        new CachedSchemaEngineStatistics();
     final IllegalStateException failure =
         new IllegalStateException("injected recovered schema region metric failure");
     config.setSchemaRegionConsensusProtocolClass(ConsensusFactory.SIMPLE_CONSENSUS);
     config.setSchemaDir(schemaRoot.toString());
+    SchemaFileConfig.SCHEMA_FOLDER = schemaRoot.toString();
+    CommonDescriptor.getInstance()
+        .getConfig()
+        .setSchemaEngineMode(SchemaEngineMode.PBTree.toString());
+    schemaEngineStatisticsField.set(schemaEngine, cachedSchemaEngineStatistics);
+    schemaRegionLoader.init(SchemaEngineMode.PBTree.toString());
+    SchemaResourceManager.initSchemaResource(cachedSchemaEngineStatistics);
     metricManagerField.set(schemaEngine, failingMetricManager);
+    final SchemaFile schemaFile = SchemaFile.initSchemaFile(DATABASE, schemaRegionId.getId());
+    schemaFile.close();
+    final byte[] existingSchemaContents = Files.readAllBytes(existingSchemaFile);
     doAnswer(
             invocation -> {
               invocation.callRealMethod();
@@ -566,8 +595,16 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
       verify(failingMetricManager).removeSchemaRegionMetric(schemaRegionId.getId());
     } finally {
       metricManagerField.set(schemaEngine, originalMetricManager);
+      SchemaResourceManager.clearSchemaResource();
+      CommonDescriptor.getInstance().getConfig().setSchemaEngineMode(originalSchemaEngineMode);
+      schemaEngineStatisticsField.set(schemaEngine, originalSchemaEngineStatistics);
+      schemaRegionLoader.init(originalSchemaEngineMode);
+      if (originalSchemaEngineMode.equals(SchemaEngineMode.PBTree.toString())) {
+        SchemaResourceManager.initSchemaResource(originalSchemaEngineStatistics);
+      }
       config.setSchemaRegionConsensusProtocolClass(originalConsensus);
       config.setSchemaDir(originalSchemaDir);
+      SchemaFileConfig.SCHEMA_FOLDER = originalSchemaFolder;
       EnvironmentUtils.recursiveDeleteFolder(schemaRoot.toString());
     }
   }

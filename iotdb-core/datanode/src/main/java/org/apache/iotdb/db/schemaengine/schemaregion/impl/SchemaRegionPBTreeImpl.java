@@ -493,8 +493,32 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
 
   @Override
   public synchronized void clearAndReleaseResources() {
-    clear();
-    releaseRatisLogAppenderBuffer();
+    isClearing = true;
+    try {
+      if (mtree != null) {
+        mtree.releaseResources();
+      }
+      regionStatistics.clear();
+      if (logWriter != null) {
+        logWriter.close();
+        logWriter = null;
+      }
+      if (logDescriptionWriter != null) {
+        logDescriptionWriter.close();
+        logDescriptionWriter = null;
+      }
+      if (tagManager != null) {
+        tagManager.clear();
+      }
+
+      isRecovering = true;
+      initialized = false;
+    } catch (IOException e) {
+      logger.error("Cannot close metadata log writer, because:", e);
+    } finally {
+      isClearing = false;
+      releaseRatisLogAppenderBuffer();
+    }
   }
 
   // endregion
