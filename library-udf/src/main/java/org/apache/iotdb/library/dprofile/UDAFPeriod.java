@@ -65,14 +65,19 @@ public class UDAFPeriod implements UDTF {
         value.add(value.getLast());
       }
     }
-    double[] corr = autoCorrelation(value.toArray());
+    collector.putInt(0, estimatePeriod(value.toArray()));
+  }
+
+  /** Estimate a period in samples from values in timestamp order. */
+  public int estimatePeriod(double[] values) {
+    double[] corr = autoCorrelation(values);
     int[] peeks = findPeeks(corr).toArray();
     int period = 0;
     if (peeks.length > 1) {
       int[] gap = Util.variation(peeks);
       period = (int) new IntArrayList(gap).median();
     }
-    collector.putInt(0, period);
+    return period;
   }
 
   private IntArrayList findPeeks(double[] x) {

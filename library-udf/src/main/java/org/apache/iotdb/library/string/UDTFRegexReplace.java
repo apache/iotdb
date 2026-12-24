@@ -122,6 +122,18 @@ public class UDTFRegexReplace implements UDTF {
     }
   }
 
+  /** Apply the same replacement and capture rules to a scalar expression in the table model. */
+  public static String replace(
+      String origin, Pattern pattern, String replacement, int limit, int offset, boolean reverse) {
+    UDTFRegexReplace operation = new UDTFRegexReplace();
+    operation.replace = replacement;
+    operation.hasReplacementMeta = replacement.indexOf('$') >= 0 || replacement.indexOf('\\') >= 0;
+    operation.limit = limit;
+    operation.offset = offset;
+    operation.reverse = reverse;
+    return operation.getResult(origin, RegexUtils.matcher(pattern, origin));
+  }
+
   private String getResult(String origin, Matcher matcher) {
     if (limit == 0) {
       return origin;

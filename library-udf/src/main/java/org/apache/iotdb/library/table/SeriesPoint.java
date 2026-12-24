@@ -1,0 +1,112 @@
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+package org.apache.iotdb.library.table;
+
+import org.apache.iotdb.udf.api.access.Row;
+import org.apache.iotdb.udf.api.access.RowIterator;
+import org.apache.iotdb.udf.api.type.Binary;
+import org.apache.iotdb.udf.api.type.Type;
+
+import java.util.List;
+
+/**
+ * Numeric snapshot. A processor may receive a reusable Record, so never retain the Record itself.
+ */
+record SeriesPoint(long time, double... values) implements Row {
+  @Override
+  public long getTime() {
+    return time;
+  }
+
+  @Override
+  public int size() {
+    return values.length;
+  }
+
+  @Override
+  public Type getDataType(int i) {
+    return Type.DOUBLE;
+  }
+
+  @Override
+  public boolean isNull(int i) {
+    return !Double.isFinite(values[i]);
+  }
+
+  @Override
+  public double getDouble(int i) {
+    return values[i];
+  }
+
+  @Override
+  public float getFloat(int i) {
+    return (float) values[i];
+  }
+
+  @Override
+  public int getInt(int i) {
+    return (int) values[i];
+  }
+
+  @Override
+  public long getLong(int i) {
+    return (long) values[i];
+  }
+
+  @Override
+  public boolean getBoolean(int i) {
+    return values[i] != 0;
+  }
+
+  @Override
+  public String getString(int i) {
+    return Double.toString(values[i]);
+  }
+
+  @Override
+  public Binary getBinary(int i) {
+    return new Binary(getString(i));
+  }
+
+  double value() {
+    return values[0];
+  }
+
+  static RowIterator iterator(List<SeriesPoint> points) {
+    return new RowIterator() {
+      private int pos;
+
+      @Override
+      public boolean hasNextRow() {
+        return pos < points.size();
+      }
+
+      @Override
+      public Row next() {
+        return points.get(pos++);
+      }
+
+      @Override
+      public void reset() {
+        pos = 0;
+      }
+    };
+  }
+}

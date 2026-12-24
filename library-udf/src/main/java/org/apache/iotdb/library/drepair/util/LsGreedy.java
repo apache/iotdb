@@ -19,8 +19,10 @@
 
 package org.apache.iotdb.library.drepair.util;
 
+import org.apache.iotdb.library.i18n.LibraryUdfMessages;
 import org.apache.iotdb.library.util.Util;
 import org.apache.iotdb.udf.api.access.RowIterator;
+import org.apache.iotdb.udf.api.exception.UDFException;
 
 import java.util.PriorityQueue;
 
@@ -43,6 +45,12 @@ public class LsGreedy extends ValueRepair {
 
   @Override
   public void repair() {
+    repair(0);
+  }
+
+  /** Bound iterative refinement for table partitions. Zero preserves the tree-model behavior. */
+  public void repair(int maxUpdates) {
+    int updates = 0;
     repaired = original.clone();
     RepairNode[] table = new RepairNode[n];
     PriorityQueue<RepairNode> heap = new PriorityQueue<>();
@@ -58,6 +66,13 @@ public class LsGreedy extends ValueRepair {
       if (top == null || Math.abs(top.getU() - center) < Math.max(EPSILON, 3 * sigma)) {
         break;
       } // stop greedy algorithm when the heap is empty or all speed changes locate in center±3sigma
+      if (maxUpdates > 0 && updates++ >= maxUpdates) {
+        throw new UDFException(
+            String.format(
+                LibraryUdfMessages
+                    .EXCEPTION_LSGREEDY_DID_NOT_CONVERGE_WITHIN_ARG_UPDATES_CHECK_CENTER_AND_SIGMA_OR_REDUCE_THE_INPUT_RANGE_EDC9089E,
+                maxUpdates));
+      }
       top.modify();
       for (int i = Math.max(1, top.getIndex() - 1); i <= Math.min(n - 2, top.getIndex() + 1); i++) {
         heap.remove(table[i]);
