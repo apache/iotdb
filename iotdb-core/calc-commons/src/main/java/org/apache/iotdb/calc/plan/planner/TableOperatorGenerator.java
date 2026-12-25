@@ -1345,7 +1345,7 @@ public abstract class TableOperatorGenerator<
    * through the INT64 getters). first/last/mode keep the raw VARIANT value; max_by/min_by keep the
    * returned value (argument 0) raw but compare the key (argument 1) through the superType.
    */
-  private List<TSDataType> resolveAggregationArgumentTypes(
+  static List<TSDataType> resolveAggregationArgumentTypes(
       AggregationNode.Aggregation aggregation, ITableTypeProvider typeProvider) {
     List<Type> signatureTypes = aggregation.getResolvedFunction().getSignature().getArgumentTypes();
     List<Expression> arguments = aggregation.getArguments();
@@ -1376,8 +1376,7 @@ public abstract class TableOperatorGenerator<
    * max_by/min_by (argument 1) is compared like min/max, so it keeps the refined superType;
    * count/count_if never read the argument type unless DISTINCT hashes it.
    */
-  private static boolean isRefinableVariantArgument(
-      AggregationNode.Aggregation aggregation, int position) {
+  static boolean isRefinableVariantArgument(AggregationNode.Aggregation aggregation, int position) {
     if (aggregation.isDistinct()) {
       // DISTINCT hashes the argument by its type, like GROUP BY keys
       return true;
