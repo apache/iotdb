@@ -50,6 +50,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.io.ProgressWALReader;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALMetaData;
 import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils;
+import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
 import org.apache.iotdb.db.subscription.columnfilter.ColumnFilterMatcher;
 import org.apache.iotdb.db.subscription.event.SubscriptionEvent;
@@ -443,6 +444,7 @@ public class ConsensusPrefetchingQueue {
   // converting or retaining their Tablets, so a long writer prefix cannot exhaust the memory
   // needed to find an older record from another writer.
   private final Map<Integer, WriterReplayState> orderedWriterReplay = new ConcurrentHashMap<>();
+  private volatile long lastOrderedWriterWalRollNanos = Long.MIN_VALUE;
   private Map<Integer, SafeFrontier> safeFrontierSnapshot;
   private long safeFrontierSnapshotVersion = Long.MIN_VALUE;
   private long orderedReplayStartSearchIndex = Long.MIN_VALUE;
@@ -1848,6 +1850,11 @@ public class ConsensusPrefetchingQueue {
 
   private static final long WAL_GAP_RETRY_SLEEP_MS = 10L;
   private static final long WRITER_BARRIER_RETRY_SLEEP_MS = 100L;
+  private static final long MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS =
+      TimeUnit.SECONDS.toNanos(1L);
+  private static final long MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS =
+      TimeUnit.SECONDS.toNanos(8L);
+  private static final int MAX_ORDERED_WRITER_WAL_ROLL_ATTEMPTS = 3;
   private static final long MEMORY_RETRY_SLEEP_MS = 100L;
   // Yield long WAL scans to other regions without closing readers or splitting writer requests.
   private static final long WAL_SCAN_TIME_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(50L);
@@ -2265,6 +2272,16 @@ public class ConsensusPrefetchingQueue {
           final SafeFrontier safe = safeFrontiers.get(writerNodeId);
           final boolean hasUnreadAppliedProgress =
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
+          if (!hasUnreadAppliedProgress
+              && state.caughtUp
+              && isLeaderOnlyHandoffWriter(writerNodeId)
+              && ((Objects.isNull(safe) && hasMissingSafeFrontierRetirementDelayElapsed(state))
+                  || (Objects.nonNull(safe)
+                      && !safe.isLocallyReplayable()
+                      && !safe.hasPendingSafeTimeBarrier()))
+              && retireLeaderOnlyHandoffWriter(writerNodeId)) {
+            return PrefetchRoundResult.rescheduleNow();
+          }
           if (!isWriterRuntimeActive(replayActiveWriterNodeIds, writerNodeId)
               && state.caughtUp
               && !hasUnreadAppliedProgress) {
@@ -2281,8 +2298,7 @@ public class ConsensusPrefetchingQueue {
       if (releasedRetiredWriter
           && safeFrontierSnapshotVersion
               != serverImpl.getWriterSafeFrontierTracker().getSafeFrontierVersion()) {
-        refreshSafeFrontierSnapshot();
-        continue;
+        return PrefetchRoundResult.rescheduleNow();
       }
       final WriterFrontier next = frontiers.peek();
       if (Objects.isNull(next) || next.isBarrier) {
@@ -2484,10 +2500,21 @@ public class ConsensusPrefetchingQueue {
           if (walScanBudget.hasYielded()) {
             return true;
           }
-          reportOrderedUnreadableWal(state.iterator);
-          state.caughtUp =
-              !state.iterator.hasReadError() && !state.iterator.isWaitingForReadableWal();
-          return true;
+          if (forceOrderedWriterWalRollIfNeeded(writerNodeId, state, walScanBudget)
+              && state.iterator.hasNext(walScanBudget)) {
+            // The roll made the live WAL visible. Continue with the same writer before building
+            // any barrier, otherwise a stale applied-progress snapshot can block newer writers.
+          } else {
+            if (walScanBudget.hasYielded()) {
+              return true;
+            }
+            reportOrderedUnreadableWal(state.iterator);
+            state.caughtUp =
+                !state.iterator.hasReadError()
+                    && !state.iterator.isWaitingForReadableWal()
+                    && !state.iterator.hasPendingRequestFragments();
+            return true;
+          }
         }
       }
       reportOrderedUnreadableWal(state.iterator);
@@ -2545,6 +2572,122 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
+  private boolean forceOrderedWriterWalRollIfNeeded(
+      final int writerNodeId,
+      final WriterReplayState state,
+      final ProgressWALIterator.ScanBudget walScanBudget) {
+    if (!(consensusReqReader instanceof WALNode)) {
+      return false;
+    }
+    final WALNode walNode = (WALNode) consensusReqReader;
+    final SafeFrontier safe = refreshSafeFrontierSnapshot().get(writerNodeId);
+    if (Objects.isNull(safe) || state.consumedLocalSeq >= safe.getLocalSeq()) {
+      resetOrderedWriterWalRollRetry(state);
+      return false;
+    }
+    final long nowNanos = System.nanoTime();
+    final long initialRetryDelayNanos = getOrderedWriterWalRollRetryDelayNanos();
+    // Keep this retry episode until the reader catches the current applied frontier. Consuming an
+    // older frontier while new writes arrive must not reset the budget and force another roll.
+    if (!state.walRollRetryInitialized) {
+      state.walRollRetryInitialized = true;
+      state.walRollRetryDelayNanos = initialRetryDelayNanos;
+      state.walRollRetryAfterNanos = nowNanos + initialRetryDelayNanos;
+    }
+
+    if (state.walRollAttempts >= MAX_ORDERED_WRITER_WAL_ROLL_ATTEMPTS) {
+      return false;
+    }
+
+    if (state.walRollRetryAfterNanos != 0L && nowNanos - state.walRollRetryAfterNanos < 0L) {
+      return false;
+    }
+    final long lastRollNanos = lastOrderedWriterWalRollNanos;
+    if (lastRollNanos != Long.MIN_VALUE
+        && nowNanos - lastRollNanos < getOrderedWriterWalRollRetryDelayNanos()) {
+      return false;
+    }
+
+    // The metadata snapshot is synchronized with WAL writes and can contain the whole live-file
+    // footer. Probe it only when a roll retry is due, rather than on every barrier retry round.
+    if (liveWalCoversWriterProgress(walNode, writerNodeId, safe.getLocalSeq())) {
+      state.iterator.refresh();
+      state.walRollRetryAfterNanos = nowNanos + state.walRollRetryDelayNanos;
+      return !walScanBudget.hasYielded();
+    }
+
+    walNode.rollWALFile();
+    final long rollCompletedNanos = System.nanoTime();
+    lastOrderedWriterWalRollNanos = rollCompletedNanos;
+    state.iterator.refresh();
+    state.walRollAttempts++;
+    final long retryDelayNanos = state.walRollRetryDelayNanos;
+    state.walRollRetryAfterNanos = rollCompletedNanos + retryDelayNanos;
+    state.walRollRetryDelayNanos =
+        Math.min(
+            retryDelayNanos * 2L,
+            Math.max(
+                retryDelayNanos,
+                Math.max(
+                    MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS,
+                    getOrderedWriterWalRollRetryDelayNanos())));
+    return !walScanBudget.hasYielded();
+  }
+
+  private long getOrderedWriterWalRollRetryDelayNanos() {
+    final long asyncFlushDelayNanos =
+        IoTDBDescriptor.getInstance().getConfig().getWalMode() == WALMode.ASYNC
+            ? TimeUnit.MILLISECONDS.toNanos(
+                Math.max(
+                    0L, IoTDBDescriptor.getInstance().getConfig().getWalAsyncModeFsyncDelayInMs()))
+            : 0L;
+    return Math.max(MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS, asyncFlushDelayNanos);
+  }
+
+  private boolean hasMissingSafeFrontierRetirementDelayElapsed(final WriterReplayState state) {
+    final long nowNanos = System.nanoTime();
+    if (!state.missingSafeFrontierRetirementDelayInitialized) {
+      state.missingSafeFrontierRetirementDelayInitialized = true;
+      state.missingSafeFrontierRetirementAfterNanos =
+          nowNanos + getOrderedWriterWalRollRetryDelayNanos();
+      return false;
+    }
+    return nowNanos - state.missingSafeFrontierRetirementAfterNanos >= 0L;
+  }
+
+  private boolean liveWalCoversWriterProgress(
+      final WALNode walNode, final int writerNodeId, final long targetLocalSeq) {
+    final WALMetaData metadata = walNode.getCurrentWALMetaDataSnapshot();
+    if (Objects.isNull(metadata)) {
+      return false;
+    }
+    final List<Long> physicalTimes = metadata.getPhysicalTimes();
+    final List<Short> nodeIds = metadata.getNodeIds();
+    final List<Long> localSeqs = metadata.getLocalSeqs();
+    if (Objects.isNull(physicalTimes) || Objects.isNull(nodeIds) || Objects.isNull(localSeqs)) {
+      return false;
+    }
+    final int size = Math.min(Math.min(physicalTimes.size(), nodeIds.size()), localSeqs.size());
+    for (int index = 0; index < size; index++) {
+      // The effective safe physical time may advance independently of the writer-local sequence
+      // when a pending safe-time barrier is observed. Visibility of the applied frontier therefore
+      // depends on the writer-local sequence here, rather than on the safe-time timestamp.
+      if (nodeIds.get(index) == writerNodeId
+          && localSeqs.get(index) >= 0L
+          && localSeqs.get(index) >= targetLocalSeq) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private void resetOrderedWriterWalRollRetry(final WriterReplayState state) {
+    state.walRollRetryInitialized = false;
+    state.walRollAttempts = 0;
+    state.walRollRetryAfterNanos = 0L;
+    state.walRollRetryDelayNanos = MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS;
+  }
+
   private void releaseOrderedWriterHead(final WriterReplayState state) {
     if (Objects.nonNull(state.head) && !state.fromPending) {
       orderedRequestBytes.addAndGet(-state.head.getRetainedMemorySize());
@@ -2580,6 +2723,12 @@ public class ConsensusPrefetchingQueue {
     private IndexedConsensusRequest head;
     private boolean fromPending;
     private boolean caughtUp;
+    private boolean missingSafeFrontierRetirementDelayInitialized;
+    private boolean walRollRetryInitialized;
+    private int walRollAttempts;
+    private long missingSafeFrontierRetirementAfterNanos;
+    private long walRollRetryAfterNanos;
+    private long walRollRetryDelayNanos = MIN_ORDERED_WRITER_WAL_ROLL_INTERVAL_NANOS;
 
     private WriterReplayState(final ProgressWALIterator iterator, final long consumedLocalSeq) {
       this.iterator = iterator;
@@ -6255,6 +6404,27 @@ public class ConsensusPrefetchingQueue {
 
   private boolean isWriterRuntimeActive(final int writerNodeId) {
     return isWriterRuntimeActive(activeWriterNodeIds, writerNodeId);
+  }
+
+  private boolean isLeaderOnlyHandoffWriter(final int writerNodeId) {
+    synchronized (runtimeWriterStateLock) {
+      return TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)
+          && writerNodeId != preferredWriterNodeId
+          && handoffWriterNodeIds.contains(writerNodeId)
+          && runtimeActiveWriterNodeIds.contains(writerNodeId);
+    }
+  }
+
+  private boolean retireLeaderOnlyHandoffWriter(final int writerNodeId) {
+    synchronized (runtimeWriterStateLock) {
+      if (!TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)
+          || writerNodeId == preferredWriterNodeId
+          || !handoffWriterNodeIds.remove(writerNodeId)) {
+        return false;
+      }
+      refreshEffectiveActiveWriterNodeIds();
+      return true;
+    }
   }
 
   private static boolean isWriterRuntimeActive(
