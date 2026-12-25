@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
@@ -173,6 +174,11 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
 
   private static final SessionManager SESSION_MANAGER = SessionManager.getInstance();
 
+  // Bound recursive re-entry through compressed requests and slice reassembly.
+  static final int MAX_NESTED_REQUEST_DEPTH = 16;
+
+  private boolean configNodePipeHandshakeSucceeded;
+
   private PipeMemoryBlock allocatedMemoryBlock;
   private final Set<String> autoCreatedTreeDatabases = ConcurrentHashMap.newKeySet();
   private final Set<String> conflictedTreeDatabases = ConcurrentHashMap.newKeySet();
@@ -201,17 +207,45 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
 
   @Override
   public synchronized TPipeTransferResp receive(final TPipeTransferReq req) {
+    return receive(req, 0, 0);
+  }
+
+  private TPipeTransferResp receive(
+      final TPipeTransferReq req, final int nestedRequestDepth, final int nestedCompressionDepth) {
     try {
       final long startTime = System.nanoTime();
       final short rawRequestType = req.getType();
       if (PipeRequestType.isValidatedRequestType(rawRequestType)) {
         final PipeRequestType requestType = PipeRequestType.valueOf(rawRequestType);
-        if (requestType != PipeRequestType.TRANSFER_SLICE) {
+        final boolean isAirGapRequest = req instanceof AirGapPseudoTPipeTransferRequest;
+        if (requestType != PipeRequestType.TRANSFER_SLICE
+            && !(isStrictUnidirectionalRequest(req)
+                && requestType == PipeRequestType.TRANSFER_COMPRESSED)) {
           clearSliceReqHandler();
         }
-        final TPipeTransferResp authResp = checkPipeTransferAuthenticated(requestType);
+        final TPipeTransferResp authResp =
+            checkPipeTransferAuthenticated(requestType, isAirGapRequest);
         if (Objects.nonNull(authResp)) {
           return authResp;
+        }
+        if (requestType == PipeRequestType.TRANSFER_COMPRESSED
+            && isAirGapRequest
+            && !hasPipeHandshakeCredential
+            && !configNodePipeHandshakeSucceeded
+            && !isLoggedInSession(SESSION_MANAGER.getCurrSession())) {
+          final int maxDecompressedLengthInBytes =
+              PipeConfig.getInstance()
+                  .getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
+          if (PipeTransferCompressedReq.getMaxDecompressedLengthInBytes(req)
+              > maxDecompressedLengthInBytes) {
+            return new TPipeTransferResp(
+                RpcUtils.getStatus(
+                    TSStatusCode.PIPE_TYPE_ERROR,
+                    String.format(
+                        DataNodePipeMessages
+                            .MESSAGE_UNAUTHENTICATED_COMPRESSED_PIPE_TRANSFER_REQUEST_EXCEEDS_THE_CONFIGURED_LIMIT_OF_ARG_BYTES_B79A943F,
+                        maxDecompressedLengthInBytes)));
+          }
         }
         if (PipeDataNodeAgent.isRatisConsensus() && isDataInsertionRequest(requestType)) {
           return pipeDataInsertionDisabledResponse();
@@ -385,9 +419,21 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
           case TRANSFER_CONFIG_SNAPSHOT_SEAL:
             {
               try {
+                final boolean isConfigNodeHandshake =
+                    requestType == PipeRequestType.HANDSHAKE_CONFIGNODE_V1
+                        || requestType == PipeRequestType.HANDSHAKE_CONFIGNODE_V2;
+                if (isConfigNodeHandshake) {
+                  configNodePipeHandshakeSucceeded = false;
+                }
                 // Config requests will first be received by the DataNode receiver,
                 // then transferred to ConfigNode receiver to execute.
-                return handleTransferConfigPlan(req);
+                final TPipeTransferResp response = handleTransferConfigPlan(req);
+                if (isConfigNodeHandshake
+                    && response.getStatus().getCode()
+                        == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+                  configNodePipeHandshakeSucceeded = true;
+                }
+                return response;
               } finally {
                 PipeDataNodeReceiverMetrics.getInstance()
                     .recordTransferConfigPlanTimer(System.nanoTime() - startTime);
@@ -396,7 +442,24 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
           case TRANSFER_SLICE:
             {
               try {
-                return handleTransferSlice(PipeTransferSliceReq.fromTPipeTransferReq(req));
+                if (nestedRequestDepth >= MAX_NESTED_REQUEST_DEPTH) {
+                  return nestedRequestDepthExceededResponse();
+                }
+                final PipeTransferSliceReq sliceReq =
+                    PipeTransferSliceReq.fromTPipeTransferReq(req);
+                if (PipeTransferCompressedReq.isNestedCompressedRequest(
+                    sliceReq.getOriginReqType(), nestedCompressionDepth)) {
+                  return new TPipeTransferResp(
+                      RpcUtils.getStatus(
+                          TSStatusCode.PIPE_TYPE_ERROR,
+                          UtilMessages
+                              .MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889));
+                }
+                return handleTransferSlice(
+                    sliceReq,
+                    isStrictUnidirectionalRequest(req),
+                    nestedRequestDepth,
+                    nestedCompressionDepth);
               } finally {
                 PipeDataNodeReceiverMetrics.getInstance()
                     .recordTransferSliceTimer(System.nanoTime() - startTime);
@@ -406,11 +469,25 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
             {
               long requestedMemorySizeInBytes = 0;
               try {
+                if (PipeTransferCompressedReq.isNestedCompressedRequest(
+                    rawRequestType, nestedCompressionDepth)) {
+                  return new TPipeTransferResp(
+                      RpcUtils.getStatus(
+                          TSStatusCode.PIPE_TYPE_ERROR,
+                          UtilMessages
+                              .MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889));
+                }
                 requestedMemorySizeInBytes =
                     PipeTransferCompressedReq.getMaxAdditionalDecompressedLengthInBytes(req);
                 try (final PipeMemoryBlock ignored =
                     tryAllocateReceiverMemory(requestedMemorySizeInBytes)) {
-                  return receive(PipeTransferCompressedReq.fromTPipeTransferReq(req));
+                  final TPipeTransferReq decompressedReq =
+                      PipeTransferCompressedReq.fromTPipeTransferReq(req);
+                  return receiveNestedRequest(
+                      decompressedReq,
+                      isStrictUnidirectionalRequest(req),
+                      nestedRequestDepth + 1,
+                      nestedCompressionDepth + 1);
                 }
               } catch (final PipeRuntimeOutOfMemoryCriticalException e) {
                 return new TPipeTransferResp(
@@ -525,8 +602,12 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     return IoTDBDescriptor.getInstance().getConfig().getClusterId();
   }
 
-  private TPipeTransferResp checkPipeTransferAuthenticated(final PipeRequestType requestType) {
-    if (!requiresAuthentication(requestType)) {
+  private TPipeTransferResp checkPipeTransferAuthenticated(
+      final PipeRequestType requestType, final boolean isAirGapRequest) {
+    if (!requiresAuthentication(requestType)
+        || (isAirGapRequest && requestType == PipeRequestType.TRANSFER_COMPRESSED)
+        || (requestType == PipeRequestType.TRANSFER_COMPRESSED
+            && configNodePipeHandshakeSucceeded)) {
       return null;
     }
 
@@ -539,6 +620,10 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     }
 
     return new TPipeTransferResp(getNotLoggedInStatus());
+  }
+
+  private static boolean isLoggedInSession(final IClientSession clientSession) {
+    return Objects.nonNull(clientSession) && clientSession.isLogin();
   }
 
   private static boolean requiresAuthentication(final PipeRequestType requestType) {
@@ -554,6 +639,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       case TRANSFER_SCHEMA_PLAN:
       case TRANSFER_SCHEMA_SNAPSHOT_PIECE:
       case TRANSFER_SCHEMA_SNAPSHOT_SEAL:
+      case TRANSFER_COMPRESSED:
         return true;
       default:
         return false;
@@ -1036,7 +1122,35 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     return configReceiverId.get();
   }
 
-  private TPipeTransferResp handleTransferSlice(final PipeTransferSliceReq pipeTransferSliceReq) {
+  private boolean isStrictUnidirectionalRequest(final TPipeTransferReq req) {
+    return req instanceof AirGapPseudoTPipeTransferRequest
+        && ((AirGapPseudoTPipeTransferRequest) req).isStrictUnidirectional();
+  }
+
+  private TPipeTransferResp receiveNestedRequest(
+      final TPipeTransferReq req,
+      final boolean strictUnidirectional,
+      final int nestedRequestDepth,
+      final int nestedCompressionDepth) {
+    if (!strictUnidirectional) {
+      return receive(req, nestedRequestDepth, nestedCompressionDepth);
+    }
+    final AirGapPseudoTPipeTransferRequest airGapRequest =
+        new AirGapPseudoTPipeTransferRequest().setStrictUnidirectional(true);
+    airGapRequest.setVersion(req.version);
+    airGapRequest.setType(req.type);
+    airGapRequest.setBody(req.body);
+    if (req.isSetCrc32()) {
+      airGapRequest.setCrc32(req.getCrc32());
+    }
+    return receive(airGapRequest, nestedRequestDepth, nestedCompressionDepth);
+  }
+
+  private TPipeTransferResp handleTransferSlice(
+      final PipeTransferSliceReq pipeTransferSliceReq,
+      final boolean strictUnidirectional,
+      final int nestedRequestDepth,
+      final int nestedCompressionDepth) {
     final long sliceBodySizeInBytes = getSliceBodySizeInBytes(pipeTransferSliceReq);
     long requestedMemorySizeInBytes = sliceBodySizeInBytes;
     String memoryAction = "buffering sliced pipe transfer request";
@@ -1075,7 +1189,8 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
                   "Slice received, waiting for more slices to complete the request."));
         }
         clearSliceReqHandler();
-        return receive(req.get());
+        return receiveNestedRequest(
+            req.get(), strictUnidirectional, nestedRequestDepth + 1, nestedCompressionDepth);
       }
     } catch (final PipeRuntimeOutOfMemoryCriticalException e) {
       closeMemoryBlock(sliceMemoryBlock);
@@ -1087,6 +1202,13 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       clearSliceReqHandler();
       throw e;
     }
+  }
+
+  private static TPipeTransferResp nestedRequestDepthExceededResponse() {
+    return new TPipeTransferResp(
+        RpcUtils.getStatus(
+            TSStatusCode.PIPE_TYPE_ERROR,
+            UtilMessages.MESSAGE_NESTED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_BD9FE947));
   }
 
   private long getSliceBodySizeInBytes(final PipeTransferSliceReq pipeTransferSliceReq) {
@@ -1466,6 +1588,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
 
   @Override
   public synchronized void handleExit() {
+    configNodePipeHandshakeSucceeded = false;
     clearSliceReqHandler();
     if (Objects.nonNull(configReceiverId.get())) {
       try {

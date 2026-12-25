@@ -38,6 +38,13 @@ import java.util.List;
 
 public class PipeTransferCompressedReq extends TPipeTransferReq {
 
+  /** Whether this compressed request is nested inside a previously accepted compressed request. */
+  public static boolean isNestedCompressedRequest(
+      final short requestType, final int nestedCompressionDepth) {
+    return requestType == PipeRequestType.TRANSFER_COMPRESSED.getType()
+        && nestedCompressionDepth > 0;
+  }
+
   /** Generate a compressed req with provided compressors. */
   public static TPipeTransferReq toTPipeTransferReq(
       final TPipeTransferReq originalReq, final List<PipeCompressor> compressors)

@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBPipePattern;
@@ -114,6 +115,10 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
 
   @Override
   public TPipeTransferResp receive(final TPipeTransferReq req) {
+    return receive(req, 0);
+  }
+
+  private TPipeTransferResp receive(final TPipeTransferReq req, final int nestedCompressionDepth) {
     try {
       final short rawRequestType = req.getType();
       if (PipeRequestType.isValidatedRequestType(rawRequestType)) {
@@ -132,10 +137,17 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
         final long startTime = System.nanoTime();
         switch (type) {
           case HANDSHAKE_CONFIGNODE_V1:
-            resp = new TPipeTransferResp(getUnsupportedHandshakeV1Status());
-            PipeConfigNodeReceiverMetrics.getInstance()
-                .recordHandshakeConfigNodeV1Timer(System.nanoTime() - startTime);
-            return resp;
+            try {
+              return new TPipeTransferResp(getUnsupportedHandshakeV1Status());
+            } finally {
+              // Do not retain a prior session's credentials after a rejected retry.
+              hasPipeHandshakeCredential = false;
+              username = null;
+              password = null;
+              userEntity = null;
+              PipeConfigNodeReceiverMetrics.getInstance()
+                  .recordHandshakeConfigNodeV1Timer(System.nanoTime() - startTime);
+            }
           case HANDSHAKE_CONFIGNODE_V2:
             resp =
                 handleTransferHandshakeV2(
@@ -172,11 +184,20 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
                 .recordTransferConfigSnapshotSealTimer(System.nanoTime() - startTime);
             return resp;
           case TRANSFER_COMPRESSED:
+            if (PipeTransferCompressedReq.isNestedCompressedRequest(
+                rawRequestType, nestedCompressionDepth)) {
+              return new TPipeTransferResp(
+                  RpcUtils.getStatus(
+                      TSStatusCode.PIPE_TYPE_ERROR,
+                      UtilMessages
+                          .MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889));
+            }
             try (final AutoCloseable ignored =
                 PipeConfigNodeResourceManager.memory()
                     .tryAllocateReceiverMemory(
                         PipeTransferCompressedReq.getMaxAdditionalDecompressedLengthInBytes(req))) {
-              return receive(PipeTransferCompressedReq.fromTPipeTransferReq(req));
+              return receive(
+                  PipeTransferCompressedReq.fromTPipeTransferReq(req), nestedCompressionDepth + 1);
             } catch (final PipeRuntimeOutOfMemoryCriticalException e) {
               return getReceiverTemporaryUnavailableResp(e);
             }
