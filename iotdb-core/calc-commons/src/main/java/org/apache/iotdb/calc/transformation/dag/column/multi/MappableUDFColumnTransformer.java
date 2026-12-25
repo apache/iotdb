@@ -26,6 +26,8 @@ import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 
+import java.util.function.Consumer;
+
 public class MappableUDFColumnTransformer extends ColumnTransformer {
 
   private final ColumnTransformer[] inputColumnTransformers;
@@ -41,35 +43,33 @@ public class MappableUDFColumnTransformer extends ColumnTransformer {
 
   @Override
   public void evaluate() {
-    // pull columns from previous transformers
-    for (ColumnTransformer inputColumnTransformer : inputColumnTransformers) {
-      inputColumnTransformer.tryEvaluate();
+    // Retain each column before a later argument can clear its shared input's cache.
+    Column[] columns = new Column[inputColumnTransformers.length];
+    for (int i = 0; i < columns.length; i++) {
+      ColumnTransformer input = inputColumnTransformers[i];
+      input.tryEvaluate();
+      columns[i] = input.getColumn();
     }
-    doTransform();
+    doTransform(columns);
   }
 
   @Override
   public void evaluateWithSelection(boolean[] selection) {
-    for (ColumnTransformer inputColumnTransformer : inputColumnTransformers) {
-      inputColumnTransformer.evaluateWithSelection(selection);
+    Column[] columns = new Column[inputColumnTransformers.length];
+    for (int i = 0; i < columns.length; i++) {
+      ColumnTransformer input = inputColumnTransformers[i];
+      input.evaluateWithSelection(selection);
+      columns[i] = input.getColumn();
     }
-    doTransform();
+    doTransform(columns);
     // clear cache
     for (ColumnTransformer inputColumnTransformer : inputColumnTransformers) {
       inputColumnTransformer.clearCache();
     }
   }
 
-  private void doTransform() {
-    int size = inputColumnTransformers.length;
-    Column[] columns = new Column[size];
-    for (int i = 0; i < size; i++) {
-      columns[i] = inputColumnTransformers[i].getColumn();
-    }
-    // construct input TsBlock with columns
-    int positionCount = columns[0].getPositionCount();
-    ColumnBuilder builder = returnType.createColumnBuilder(positionCount);
-    // executor UDF and cache result
+  private void doTransform(Column[] columns) {
+    ColumnBuilder builder = returnType.createColumnBuilder(columns[0].getPositionCount());
     executor.execute(columns, builder);
     initializeColumnCache(builder.build());
   }
@@ -98,6 +98,13 @@ public class MappableUDFColumnTransformer extends ColumnTransformer {
     super.clearCache();
     for (ColumnTransformer columnTransformer : inputColumnTransformers) {
       columnTransformer.clearCache();
+    }
+  }
+
+  @Override
+  protected void forEachChild(Consumer<ColumnTransformer> action) {
+    for (ColumnTransformer columnTransformer : inputColumnTransformers) {
+      action.accept(columnTransformer);
     }
   }
 }
