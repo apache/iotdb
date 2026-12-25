@@ -178,29 +178,34 @@ public class AnalyzeUtils {
         insertBaseStatement.captureSchemaValidationState();
     validateSchema(analysis, insertBaseStatement, schemaValidation);
 
-    InsertBaseStatement realStatement =
+    final InsertBaseStatement[] realStatementHolder = new InsertBaseStatement[1];
+    realStatementHolder[0] =
         removeLogicalView
             ? removeLogicalView(analysis, insertBaseStatement, context)
             : insertBaseStatement;
     if (analysis.isFinishQueryAfterAnalyze()) {
-      return realStatement;
+      return realStatementHolder[0];
     }
-    analysis.setRealStatement(realStatement);
+    analysis.setRealStatement(realStatementHolder[0]);
 
     analyzeDataPartition(
         analysis,
-        partitionQueryParamComputation.compute(realStatement, context),
+        partitionQueryParamComputation.compute(realStatementHolder[0], context),
         context.getSession().getUserName(),
         partitionFetcher,
         context,
         () -> insertBaseStatement.restoreSchemaValidationState(schemaValidationState),
         () -> {
           validateSchema(analysis, insertBaseStatement, schemaValidation);
+          realStatementHolder[0] =
+              removeLogicalView
+                  ? removeLogicalView(analysis, insertBaseStatement, context)
+                  : insertBaseStatement;
           return analysis.isFinishQueryAfterAnalyze()
               ? Collections.emptyList()
-              : partitionQueryParamComputation.compute(realStatement, context);
+              : partitionQueryParamComputation.compute(realStatementHolder[0], context);
         });
-    return realStatement;
+    return realStatementHolder[0];
   }
 
   public static String getDatabaseName(
