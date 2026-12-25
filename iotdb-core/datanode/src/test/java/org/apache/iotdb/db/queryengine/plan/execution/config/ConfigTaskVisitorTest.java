@@ -21,6 +21,8 @@ package org.apache.iotdb.db.queryengine.plan.execution.config;
 
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.AlterPipeStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
 import org.junit.Assert;
@@ -30,6 +32,17 @@ import java.util.HashMap;
 import java.util.Map;
 
 public class ConfigTaskVisitorTest {
+
+  @Test
+  public void testEmptyExtractorAlterDoesNotRebindSourceAuthentication() {
+    final AlterPipeStatement statement = new AlterPipeStatement(StatementType.ALTER_PIPE);
+    statement.setPipeName("pipe");
+    statement.setExtractorAttributes(new HashMap<>());
+
+    new ConfigTaskVisitor().visitAlterPipe(statement, null);
+
+    Assert.assertTrue(statement.getExtractorAttributes().isEmpty());
+  }
 
   @Test
   public void testPartialSourceAlterRebindsInjectedIdentityToCurrentUser() {

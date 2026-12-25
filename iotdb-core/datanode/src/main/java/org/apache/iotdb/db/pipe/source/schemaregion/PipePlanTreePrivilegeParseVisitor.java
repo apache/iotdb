@@ -259,9 +259,6 @@ public class PipePlanTreePrivilegeParseVisitor
                   node.getDeleteStartTime(),
                   node.getDeleteEndTime()));
     } catch (final AuthException e) {
-      if (skipIfNoPrivileges) {
-        return Optional.empty();
-      }
       throw new PipeException(
           DataNodePipeMessages
               .EXCEPTION_FAILED_TO_CHECK_READ_DATA_PRIVILEGE_FOR_SCHEMA_EVENT_E98DE143,

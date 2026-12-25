@@ -19,6 +19,7 @@
 package org.apache.iotdb.db.pipe.source;
 
 import org.apache.iotdb.commons.audit.UserEntity;
+import org.apache.iotdb.commons.auth.AuthException;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.path.MeasurementPath;
@@ -117,6 +118,26 @@ public class PipePlanTreePrivilegeParseVisitorTest {
     Assert.assertThrows(
         org.apache.iotdb.commons.exception.IoTDBRuntimeException.class,
         () -> new PipePlanTreePrivilegeParseVisitor(true).process(createTimeSeriesPlan(), "user"));
+  }
+
+  @Test
+  public void testDeleteDataPermissionLookupFailureIsPropagated() throws Exception {
+    final IAuthorityFetcher authorityFetcher = mock(IAuthorityFetcher.class);
+    when(authorityFetcher.getAuthorizedPatternTree(any(), anyInt()))
+        .thenThrow(
+            new AuthException(TSStatusCode.EXECUTE_STATEMENT_ERROR, "ConfigNode is unavailable."));
+    Whitebox.setInternalState(authorityFetcherSupplier, "value", authorityFetcher);
+
+    final DeleteDataNode deleteDataNode =
+        new DeleteDataNode(
+            new PlanNodeId("delete"),
+            Collections.singletonList(new PartialPath("root.sg.d.s")),
+            Long.MIN_VALUE,
+            Long.MAX_VALUE);
+
+    Assert.assertThrows(
+        PipeException.class,
+        () -> new PipePlanTreePrivilegeParseVisitor(true).process(deleteDataNode, "user"));
   }
 
   @Test

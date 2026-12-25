@@ -177,6 +177,17 @@ public final class ConfigNodeMessages {
   public static final String
       MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F =
           "Pipe receiver 连接身份与已登录 session 不匹配。";
+  public static final String
+      EXCEPTION_FAILED_TO_RETRIEVE_SCHEMA_TEMPLATE_PATHS_WHILE_CHECKING_SOURCE_PRIVILEGES_80D3825D =
+          "检查源权限时获取 schema template 路径失败。";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SCHEMA_TEMPLATE_PRIVILEGES_FOR_ARG_827EB0A2 =
+      "检查 schema template %s 的权限失败。";
+  public static final String
+      EXCEPTION_CONFIG_NODE_RETURNED_NO_STATUS_WHILE_CHECKING_SOURCE_PRIVILEGES_276D5DDB =
+          "检查源权限时 ConfigNode 未返回状态。";
+  public static final String
+      EXCEPTION_FAILED_TO_CHECK_SOURCE_PRIVILEGES_CONFIG_NODE_RETURNED_STATUS_ARG_C318A847 =
+          "检查源权限失败。ConfigNode 返回的状态为 %s。";
 
   private ConfigNodeMessages() {}
 }

@@ -147,7 +147,8 @@ public class PipeEventCollector implements EventCollector {
       return;
     }
 
-    if (skipParsing || !forceTabletFormat && canSkipParsing4TsFileEvent(sourceEvent)) {
+    if (!sourceEvent.shouldParse4Privilege()
+        && (skipParsing || !forceTabletFormat && canSkipParsing4TsFileEvent(sourceEvent))) {
       collectEvent(sourceEvent);
       if (sourceEvent.isGeneratedByHistoricalExtractor()) {
         PipeTerminateEvent.markHistoricalTsFileUnsplit(

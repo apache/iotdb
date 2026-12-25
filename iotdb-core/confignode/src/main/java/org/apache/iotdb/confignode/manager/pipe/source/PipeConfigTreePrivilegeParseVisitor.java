@@ -411,7 +411,8 @@ public class PipeConfigTreePrivilegeParseVisitor
               .getPathsSetTemplate(templateName, SchemaConstant.ALL_MATCH_SCOPE);
       if (response == null || response.getStatus() == null || response.getPathList() == null) {
         throw new PipeException(
-            "Failed to retrieve schema template paths while checking source privileges.");
+            ConfigNodeMessages
+                .EXCEPTION_FAILED_TO_RETRIEVE_SCHEMA_TEMPLATE_PATHS_WHILE_CHECKING_SOURCE_PRIVILEGES_80D3825D);
       }
       if (!hasPermission(response.getStatus())) {
         return false;
@@ -421,9 +422,15 @@ public class PipeConfigTreePrivilegeParseVisitor
       }
       return response.getPathList().stream()
           .anyMatch(path -> hasReadPrivilege(username, path, true));
+    } catch (final PipeException e) {
+      throw e;
     } catch (final Exception e) {
       throw new PipeException(
-          "Failed to check schema template privileges for " + templateName + ".", e);
+          String.format(
+              ConfigNodeMessages
+                  .EXCEPTION_FAILED_TO_CHECK_SCHEMA_TEMPLATE_PRIVILEGES_FOR_ARG_827EB0A2,
+              templateName),
+          e);
     }
   }
 
@@ -469,7 +476,9 @@ public class PipeConfigTreePrivilegeParseVisitor
 
   static boolean hasPermission(final TSStatus status) {
     if (status == null) {
-      throw new PipeException("ConfigNode returned no status while checking source privileges.");
+      throw new PipeException(
+          ConfigNodeMessages
+              .EXCEPTION_CONFIG_NODE_RETURNED_NO_STATUS_WHILE_CHECKING_SOURCE_PRIVILEGES_276D5DDB);
     }
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return true;
@@ -478,7 +487,10 @@ public class PipeConfigTreePrivilegeParseVisitor
       return false;
     }
     throw new PipeException(
-        "Failed to check source privileges. ConfigNode returned status " + status + ".");
+        String.format(
+            ConfigNodeMessages
+                .EXCEPTION_FAILED_TO_CHECK_SOURCE_PRIVILEGES_CONFIG_NODE_RETURNED_STATUS_ARG_C318A847,
+            status));
   }
 
   private boolean canReadUserPlan(final AuthorPlan plan, final String username) {

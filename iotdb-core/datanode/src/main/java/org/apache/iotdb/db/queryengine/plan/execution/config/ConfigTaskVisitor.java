@@ -536,7 +536,7 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
   public IConfigTask visitAlterPipe(
       AlterPipeStatement alterPipeStatement, MPPQueryContext context) {
     final Map<String, String> sourceAttributes = alterPipeStatement.getExtractorAttributes();
-    if (sourceAttributes != null) {
+    if (sourceAttributes != null && !sourceAttributes.isEmpty()) {
       if (alterPipeStatement.isReplaceAllExtractorAttributes()) {
         checkAndEnrichSourceUser(alterPipeStatement.getPipeName(), sourceAttributes, context, true);
       } else {

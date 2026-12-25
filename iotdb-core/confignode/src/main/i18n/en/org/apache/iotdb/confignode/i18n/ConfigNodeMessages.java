@@ -178,6 +178,17 @@ public final class ConfigNodeMessages {
   public static final String
       MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F =
           "Pipe receiver connection identity does not match the logged-in session.";
+  public static final String
+      EXCEPTION_FAILED_TO_RETRIEVE_SCHEMA_TEMPLATE_PATHS_WHILE_CHECKING_SOURCE_PRIVILEGES_80D3825D =
+          "Failed to retrieve schema template paths while checking source privileges.";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SCHEMA_TEMPLATE_PRIVILEGES_FOR_ARG_827EB0A2 =
+      "Failed to check schema template privileges for %s.";
+  public static final String
+      EXCEPTION_CONFIG_NODE_RETURNED_NO_STATUS_WHILE_CHECKING_SOURCE_PRIVILEGES_276D5DDB =
+          "ConfigNode returned no status while checking source privileges.";
+  public static final String
+      EXCEPTION_FAILED_TO_CHECK_SOURCE_PRIVILEGES_CONFIG_NODE_RETURNED_STATUS_ARG_C318A847 =
+          "Failed to check source privileges. ConfigNode returned status %s.";
 
   private ConfigNodeMessages() {}
 }
