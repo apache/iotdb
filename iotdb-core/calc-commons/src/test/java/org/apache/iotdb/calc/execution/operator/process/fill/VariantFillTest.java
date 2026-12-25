@@ -20,7 +20,7 @@
 package org.apache.iotdb.calc.execution.operator.process.fill;
 
 import org.apache.iotdb.calc.execution.operator.process.fill.constant.VariantConstantFill;
-import org.apache.iotdb.calc.execution.operator.process.fill.identity.IdentityLinearFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.linear.VariantLinearFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.next.VariantNextFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.VariantPreviousFill;
 import org.apache.iotdb.calc.utils.TypeServices;
@@ -158,10 +158,123 @@ public class VariantFillTest {
   }
 
   @Test
-  public void testLinearFillIsIdentityForVariant() {
+  public void testLinearFillInterpolatesNumericPairWithDerivedType() {
     ILinearFill fill = TypeServices.LINEAR_FILL_SERVICE.call(VARIANT_TYPE).get();
-    assertTrue(fill instanceof IdentityLinearFill);
-    Column values = buildVariantColumn();
-    assertTrue(fill.fill(null, values, 0) == values);
+    assertTrue(fill instanceof VariantLinearFill);
+
+    // t=0 INT32 10, t=10 null, t=20 INT64 20 -> INT32+INT64 widens to INT64
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
+    builder.writeInt(10).appendNull().writeLong(20L);
+    Column values = builder.build();
+    Column times = new LongColumn(3, Optional.empty(), new long[] {0, 10, 20});
+
+    Column result = fill.fill(times, values, 0);
+    assertEquals(TSDataType.INT32, result.getTsPrimitiveType(0).getDataType());
+    assertEquals(10, result.getInt(0));
+    assertEquals(TSDataType.INT64, result.getTsPrimitiveType(1).getDataType());
+    assertEquals(15L, result.getLong(1));
+    assertEquals(TSDataType.INT64, result.getTsPrimitiveType(2).getDataType());
+    assertEquals(20L, result.getLong(2));
+  }
+
+  @Test
+  public void testLinearFillWideningRules() {
+    // INT32 + INT32 -> INT32
+    VariantColumnBuilder same = new VariantColumnBuilder(null, 3);
+    same.writeInt(10).appendNull().writeInt(20);
+    Column sameResult =
+        freshLinearFill()
+            .fill(new LongColumn(3, Optional.empty(), new long[] {0, 10, 20}), same.build(), 0);
+    assertEquals(TSDataType.INT32, sameResult.getTsPrimitiveType(1).getDataType());
+    assertEquals(15, sameResult.getInt(1));
+
+    // INT32 + DOUBLE -> DOUBLE
+    VariantColumnBuilder dbl = new VariantColumnBuilder(null, 3);
+    dbl.writeInt(10).appendNull().writeDouble(20.0);
+    Column dblResult =
+        freshLinearFill()
+            .fill(new LongColumn(3, Optional.empty(), new long[] {0, 10, 20}), dbl.build(), 0);
+    assertEquals(TSDataType.DOUBLE, dblResult.getTsPrimitiveType(1).getDataType());
+    assertEquals(15.0, dblResult.getDouble(1), 0.0);
+
+    // FLOAT + INT32 -> FLOAT
+    VariantColumnBuilder flt = new VariantColumnBuilder(null, 3);
+    flt.writeFloat(10.0f).appendNull().writeInt(20);
+    Column fltResult =
+        freshLinearFill()
+            .fill(new LongColumn(3, Optional.empty(), new long[] {0, 10, 20}), flt.build(), 0);
+    assertEquals(TSDataType.FLOAT, fltResult.getTsPrimitiveType(1).getDataType());
+    assertEquals(15.0f, fltResult.getFloat(1), 0.0f);
+
+    // INT64 + FLOAT -> FLOAT: the INT64 operand is read as a float (no getFloat on TsLong)
+    VariantColumnBuilder longFlt = new VariantColumnBuilder(null, 3);
+    longFlt.writeLong(10L).appendNull().writeFloat(20.0f);
+    Column longFltResult =
+        freshLinearFill()
+            .fill(new LongColumn(3, Optional.empty(), new long[] {0, 10, 20}), longFlt.build(), 0);
+    assertEquals(TSDataType.FLOAT, longFltResult.getTsPrimitiveType(1).getDataType());
+    assertEquals(15.0f, longFltResult.getFloat(1), 0.0f);
+  }
+
+  @Test
+  public void testLinearFillInt64MatchesTypedFormula() {
+    // The INT64 branch computes (long) (p + (n - p) * factor) with the difference in long
+    // arithmetic, exactly like LongLinearFill.
+    long previous = (1L << 53) + 1;
+    long next = (1L << 53) + 5;
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
+    builder.writeLong(previous).appendNull().writeLong(next);
+    Column times = new LongColumn(3, Optional.empty(), new long[] {0, 10, 20});
+
+    Column result = freshLinearFill().fill(times, builder.build(), 0);
+    long expected = (long) (previous + (next - previous) * 0.5);
+    assertEquals(TSDataType.INT64, result.getTsPrimitiveType(1).getDataType());
+    assertEquals(expected, result.getLong(1));
+  }
+
+  @Test
+  public void testLinearFillSkipsNonNumericPair() {
+    // t=0 TEXT 'a', t=10 null, t=20 INT32 20: one side is not numeric, no interpolation
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
+    builder.writeBinary(TSDataType.TEXT, new Binary("a", StandardCharsets.UTF_8)).appendNull();
+    builder.writeInt(20);
+    Column values = builder.build();
+    Column times = new LongColumn(3, Optional.empty(), new long[] {0, 10, 20});
+
+    Column result = freshLinearFill().fill(times, values, 0);
+    assertTrue(result.isNull(1));
+    assertEquals(TSDataType.INT32, result.getTsPrimitiveType(2).getDataType());
+    assertEquals(20, result.getInt(2));
+  }
+
+  @Test
+  public void testLinearFillAcrossBlocks() {
+    ILinearFill fill = freshLinearFill();
+    // block 1: t=0 INT32 10 (no null, registered as previous)
+    VariantColumnBuilder first = new VariantColumnBuilder(null, 1);
+    first.writeInt(10);
+    fill.fill(new LongColumn(1, Optional.empty(), new long[] {0}), first.build(), 0);
+
+    // block 3 (prepared as next): t=30 INT64 20
+    VariantColumnBuilder next = new VariantColumnBuilder(null, 1);
+    next.writeLong(20L);
+    Column nextTimes = new LongColumn(1, Optional.empty(), new long[] {30});
+    assertTrue(fill.prepareForNext(3, 2, nextTimes, next.build()));
+
+    // block 2: t=10, 20 all null (RLE null block), startRowIndex = 1
+    VariantColumnBuilder allNull = new VariantColumnBuilder(null, 2);
+    allNull.appendNull().appendNull();
+    Column times = new LongColumn(2, Optional.empty(), new long[] {10, 20});
+    Column result = fill.fill(times, allNull.build(), 1);
+
+    // INT32 + INT64 -> INT64; 10 + 10/3 and 10 + 20/3
+    assertEquals(TSDataType.INT64, result.getTsPrimitiveType(0).getDataType());
+    assertEquals(13L, result.getLong(0));
+    assertEquals(TSDataType.INT64, result.getTsPrimitiveType(1).getDataType());
+    assertEquals(16L, result.getLong(1));
+  }
+
+  private static ILinearFill freshLinearFill() {
+    return TypeServices.LINEAR_FILL_SERVICE.call(VARIANT_TYPE).get();
   }
 }

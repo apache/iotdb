@@ -35,6 +35,7 @@ import org.apache.iotdb.calc.execution.operator.process.fill.linear.DoubleLinear
 import org.apache.iotdb.calc.execution.operator.process.fill.linear.FloatLinearFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.linear.IntLinearFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.linear.LongLinearFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.linear.VariantLinearFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.next.BinaryNextFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.next.BooleanNextFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.next.DoubleNextFill;
@@ -203,7 +204,8 @@ public class TypeServices {
             case INT64, TIMESTAMP -> LongLinearFill::new;
             case FLOAT -> FloatLinearFill::new;
             case DOUBLE -> DoubleLinearFill::new;
-            case BOOLEAN, TEXT, STRING, BLOB, OBJECT, VARIANT -> () -> IDENTITY_LINEAR_FILL;
+            case VARIANT -> VariantLinearFill::new;
+            case BOOLEAN, TEXT, STRING, BLOB, OBJECT -> () -> IDENTITY_LINEAR_FILL;
             case ROW, UNKNOWN, VECTOR ->
                 () -> {
                   throw unsupportedDataType(type);
