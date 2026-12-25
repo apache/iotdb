@@ -116,8 +116,6 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
           dataTypes[columnIndex],
           dataType);
     }
-    // TODO: SchemaRegion currently provides one type per table field. Once it stores per-device
-    // types, resolve the target type for each row's device before converting the tablet column.
     if (dataType == TSDataType.VARIANT) {
       return convertToVariantColumn(columnIndex);
     }
