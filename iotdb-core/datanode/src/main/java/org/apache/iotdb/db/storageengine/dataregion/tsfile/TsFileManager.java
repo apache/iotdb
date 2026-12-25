@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -52,6 +53,14 @@ public class TsFileManager {
   private final ReadWriteLock resourceListLock = new ReentrantReadWriteLock();
 
   private final ReadWriteLock tsFileLifecycleLock = new ReentrantReadWriteLock();
+
+  /**
+   * Changes to the sealed TsFile set that can invalidate a historical extraction snapshot. Adding a
+   * new resource does not invalidate an existing snapshot because the realtime source observes it
+   * separately. The version is read after the snapshot is pinned and is used to trigger a bounded
+   * refresh instead of holding {@code tsFileLifecycleLock} while every file is processed.
+   */
+  private final AtomicLong tsFileLifecycleVersion = new AtomicLong();
 
   private String writeLockHolder;
   // time partition -> double linked list of tsfiles
@@ -233,6 +242,7 @@ public class TsFileManager {
     TsFileResourceList tsFileResources = selectedMap.get(tsFileResource.getTimePartition());
     if (tsFileResources != null && tsFileResources.remove(tsFileResource)) {
       TsFileResourceManager.getInstance().removeTsFileResource(tsFileResource);
+      tsFileLifecycleVersion.incrementAndGet();
     }
   }
 
@@ -352,6 +362,7 @@ public class TsFileManager {
           }
         }
       }
+      tsFileLifecycleVersion.incrementAndGet();
     } finally {
       writeUnlock();
     }
@@ -385,6 +396,7 @@ public class TsFileManager {
     try {
       sequenceFiles.clear();
       unsequenceFiles.clear();
+      tsFileLifecycleVersion.incrementAndGet();
     } finally {
       writeUnlock();
     }
@@ -442,6 +454,8 @@ public class TsFileManager {
   }
 
   public void lockForHistoricalTsFileExtraction() {
+    // Historical extraction only holds this exclusive barrier while it flushes and captures the
+    // resource list. Pinning and sorting happen after the barrier is released.
     tsFileLifecycleLock.writeLock().lock();
   }
 
@@ -463,6 +477,10 @@ public class TsFileManager {
 
   public void unlockForDirectTsFileDeletion() {
     tsFileLifecycleLock.readLock().unlock();
+  }
+
+  public long getTsFileLifecycleVersion() {
+    return tsFileLifecycleVersion.get();
   }
 
   public String getDatabaseName() {
