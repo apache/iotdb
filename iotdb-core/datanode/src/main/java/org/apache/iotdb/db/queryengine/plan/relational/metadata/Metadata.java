@@ -38,6 +38,7 @@ import org.apache.iotdb.commons.schema.table.InsertNodeMeasurementInfo;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinWindowFunction;
 import org.apache.iotdb.db.exception.load.LoadAnalyzeTableColumnDisorderException;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableHeaderSchemaValidator;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSetResult;
@@ -166,6 +167,27 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
   default DataPartition getOrCreateDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
     throw new UnsupportedOperationException();
+  }
+
+  default DataPartition getCachedDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+    return null;
+  }
+
+  default AnalyzeUtils.DataPartitionQueryFunc getOrCreateDataPartitionQueryFunc() {
+    return new AnalyzeUtils.DataPartitionQueryFunc() {
+      @Override
+      public DataPartition queryDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return Metadata.this.getOrCreateDataPartition(dataPartitionQueryParams, userName);
+      }
+
+      @Override
+      public DataPartition getCachedDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return Metadata.this.getCachedDataPartition(dataPartitionQueryParams, userName);
+      }
+    };
   }
 
   // ======================== Table Model Schema Partition Interface ========================

@@ -1761,6 +1761,12 @@ public class TableMetadataImpl implements Metadata {
   }
 
   @Override
+  public DataPartition getCachedDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+    return partitionFetcher.getCachedDataPartition(dataPartitionQueryParams, userName);
+  }
+
+  @Override
   public SchemaPartition getOrCreateSchemaPartition(
       final String database, final List<IDeviceID> deviceIDList, final String userName) {
     return partitionFetcher.getOrCreateSchemaPartition(database, deviceIDList, userName);

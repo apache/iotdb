@@ -54,6 +54,8 @@ import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.ir.ExpressionRewriter;
@@ -94,6 +96,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.DATABASE_NOT_SPECIFIED;
@@ -185,7 +188,14 @@ public class AnalyzeUtils {
         analysis,
         partitionQueryParamComputation.compute(realStatement, context),
         context.getSession().getUserName(),
-        partitionFetcher);
+        partitionFetcher,
+        context,
+        () -> {
+          validateSchema(analysis, insertBaseStatement, schemaValidation);
+          return analysis.isFinishQueryAfterAnalyze()
+              ? Collections.emptyList()
+              : partitionQueryParamComputation.compute(realStatement, context);
+        });
     return realStatement;
   }
 
@@ -409,9 +419,75 @@ public class AnalyzeUtils {
       final List<DataPartitionQueryParam> dataPartitionQueryParams,
       final String userName,
       final DataPartitionQueryFunc partitionQueryFunc) {
+    setDataPartition(
+        analysis, partitionQueryFunc.queryDataPartition(dataPartitionQueryParams, userName));
+  }
 
-    final DataPartition dataPartition =
-        partitionQueryFunc.queryDataPartition(dataPartitionQueryParams, userName);
+  public static void analyzeDataPartition(
+      final IAnalysis analysis,
+      final List<DataPartitionQueryParam> dataPartitionQueryParams,
+      final String userName,
+      final DataPartitionQueryFunc partitionQueryFunc,
+      final MPPQueryContext context,
+      final Supplier<List<DataPartitionQueryParam>> schemaRevalidation) {
+    List<DataPartitionQueryParam> currentQueryParams = dataPartitionQueryParams;
+    DataPartition dataPartition =
+        partitionQueryFunc.getCachedDataPartition(dataPartitionQueryParams, userName);
+    while (dataPartition == null) {
+      // A partition-creation RPC can synchronously trigger a ConfigNode procedure that invalidates
+      // the schema cache on this DataNode. Do not hold the validation read lock across that RPC,
+      // otherwise the procedure can wait for the schema write lock while this insert waits for CN.
+      final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+      final boolean treeLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      final boolean tableLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      try {
+        dataPartition = partitionQueryFunc.queryDataPartition(currentQueryParams, userName);
+      } finally {
+        if (treeLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+        }
+        if (tableLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+        }
+      }
+      if (treeLockReleased || tableLockReleased) {
+        final List<DataPartitionQueryParam> validatedQueryParams = schemaRevalidation.get();
+        if (analysis.isFinishQueryAfterAnalyze()) {
+          return;
+        }
+        if (!sameDataPartitionQueryParams(currentQueryParams, validatedQueryParams)) {
+          currentQueryParams = validatedQueryParams;
+          dataPartition = partitionQueryFunc.getCachedDataPartition(currentQueryParams, userName);
+          continue;
+        }
+      }
+    }
+    setDataPartition(analysis, dataPartition);
+  }
+
+  private static boolean sameDataPartitionQueryParams(
+      final List<DataPartitionQueryParam> left, final List<DataPartitionQueryParam> right) {
+    if (left.size() != right.size()) {
+      return false;
+    }
+    for (int i = 0; i < left.size(); i++) {
+      final DataPartitionQueryParam leftParam = left.get(i);
+      final DataPartitionQueryParam rightParam = right.get(i);
+      if (!Objects.equals(leftParam.getDatabaseName(), rightParam.getDatabaseName())
+          || !Objects.equals(leftParam.getDeviceID(), rightParam.getDeviceID())
+          || !leftParam.getTimePartitionSlotList().equals(rightParam.getTimePartitionSlotList())
+          || leftParam.isNeedLeftAll() != rightParam.isNeedLeftAll()
+          || leftParam.isNeedRightAll() != rightParam.isNeedRightAll()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private static void setDataPartition(
+      final IAnalysis analysis, final DataPartition dataPartition) {
     if (dataPartition.isEmpty()) {
       analysis.setFinishQueryAfterAnalyze(true);
       analysis.setFailStatus(
@@ -1017,6 +1093,11 @@ public class AnalyzeUtils {
 
     DataPartition queryDataPartition(
         final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName);
+
+    default DataPartition getCachedDataPartition(
+        final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+      return null;
+    }
   }
 
   public interface DataPartitionQueryParamComputation {

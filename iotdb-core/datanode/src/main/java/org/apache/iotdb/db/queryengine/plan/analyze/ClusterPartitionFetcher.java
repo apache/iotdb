@@ -390,6 +390,29 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
   }
 
   @Override
+  public DataPartition getCachedDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+    final List<IDeviceID> deviceIDs =
+        dataPartitionQueryParams.stream()
+            .map(DataPartitionQueryParam::getDeviceID)
+            .collect(Collectors.toList());
+    final Map<IDeviceID, String> deviceToDatabase =
+        partitionCache.getDeviceToDatabase(deviceIDs, false, false, userName);
+    final Map<String, List<DataPartitionQueryParam>> databaseToQueryParams = new HashMap<>();
+    for (final DataPartitionQueryParam param : dataPartitionQueryParams) {
+      final String database =
+          param.getDatabaseName() == null
+              ? deviceToDatabase.get(param.getDeviceID())
+              : param.getDatabaseName();
+      if (database == null) {
+        return null;
+      }
+      databaseToQueryParams.computeIfAbsent(database, key -> new ArrayList<>()).add(param);
+    }
+    return partitionCache.getCachedDataPartition(databaseToQueryParams);
+  }
+
+  @Override
   public boolean updateRegionCache(final TRegionRouteReq req) {
     return partitionCache.updateGroupIdToReplicaSetMap(req.getTimestamp(), req.getRegionRouteMap());
   }

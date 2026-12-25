@@ -25,6 +25,7 @@ import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.partition.DataPartition;
+import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
@@ -42,6 +43,8 @@ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.QueryId;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Delete;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
@@ -64,6 +67,8 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.Assert.assertEquals;
@@ -204,6 +209,66 @@ public class AnalyzeUtilsTest {
     assertFalse(analysis.isFinishQueryAfterAnalyze());
     assertEquals(TSStatusCode.METADATA_ERROR.getStatusCode(), analysis.getFailStatus().getCode());
     assertSame(partition, analysis.getDataPartitionInfo());
+  }
+
+  @Test
+  public void testMissingPartitionLookupReleasesAndReacquiresSchemaReadLock() throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("partition_lock_release"));
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final SchemaLockType lockType = SchemaLockType.VALIDATE_VS_DELETION_TREE;
+    final CountDownLatch writeLockAcquired = new CountDownLatch(1);
+    final AtomicBoolean schemaRevalidated = new AtomicBoolean();
+    final DataPartition partition = Mockito.mock(DataPartition.class);
+    final AnalyzeUtils.DataPartitionQueryFunc partitionQueryFunc =
+        new AnalyzeUtils.DataPartitionQueryFunc() {
+          @Override
+          public DataPartition queryDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            final Thread cacheInvalidationThread =
+                new Thread(
+                    () -> {
+                      lockManager.takeWriteLock(lockType);
+                      try {
+                        writeLockAcquired.countDown();
+                      } finally {
+                        lockManager.releaseWriteLock(lockType);
+                      }
+                    });
+            cacheInvalidationThread.setDaemon(true);
+            cacheInvalidationThread.start();
+            try {
+              assertTrue(writeLockAcquired.await(5, TimeUnit.SECONDS));
+              cacheInvalidationThread.join(5000);
+              assertFalse(cacheInvalidationThread.isAlive());
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new AssertionError(e);
+            }
+            return partition;
+          }
+        };
+    final Analysis analysis = new Analysis();
+
+    lockManager.takeReadLock(context, lockType);
+    try {
+      AnalyzeUtils.analyzeDataPartition(
+          analysis,
+          Collections.emptyList(),
+          "user",
+          partitionQueryFunc,
+          context,
+          () -> {
+            schemaRevalidated.set(true);
+            return Collections.emptyList();
+          });
+
+      assertEquals(0, writeLockAcquired.getCount());
+      assertTrue(schemaRevalidated.get());
+      assertTrue(context.getAcquiredLocks().contains(lockType));
+      assertSame(partition, analysis.getDataPartitionInfo());
+    } finally {
+      lockManager.releaseReadLock(context);
+    }
   }
 
   private static InsertRowsStatement createRowsWithRejectedFields(int rejectedRows)
