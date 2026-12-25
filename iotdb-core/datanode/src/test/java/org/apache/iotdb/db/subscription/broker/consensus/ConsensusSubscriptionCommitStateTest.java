@@ -42,6 +42,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -303,6 +304,80 @@ public class ConsensusSubscriptionCommitStateTest {
     assertEquals(
         new WriterProgress(200L, 20L),
         state.getCommittedRegionProgress().getWriterPositions().get(writerId));
+  }
+
+  @Test(timeout = 10_000)
+  public void testExplicitSeekUsesBroadcastLockOrder() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    try {
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              temporaryFolder.newFolder("broadcastSeekLockOrder"),
+              (consumerGroupId, topicName, regionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      final DataRegionId regionId = new DataRegionId(9);
+      final ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState state =
+          manager.getOrCreateState("cg", "topic", regionId);
+      final Field broadcastLockField = state.getClass().getDeclaredField("broadcastLifecycleLock");
+      broadcastLockField.setAccessible(true);
+      final Object broadcastLifecycleLock = broadcastLockField.get(state);
+      final CountDownLatch broadcastLockAcquired = new CountDownLatch(1);
+      final CountDownLatch allowBroadcastToReadState = new CountDownLatch(1);
+      final CountDownLatch broadcastReadFinished = new CountDownLatch(1);
+      final CountDownLatch seekFinished = new CountDownLatch(1);
+      final AtomicReference<Throwable> failure = new AtomicReference<>();
+      final Thread broadcastThread =
+          new Thread(
+              () -> {
+                synchronized (broadcastLifecycleLock) {
+                  broadcastLockAcquired.countDown();
+                  try {
+                    if (allowBroadcastToReadState.await(5, TimeUnit.SECONDS)) {
+                      state.getCommittedRegionProgress();
+                    }
+                  } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    failure.compareAndSet(null, e);
+                  } finally {
+                    broadcastReadFinished.countDown();
+                  }
+                }
+              },
+              "subscription-test-progress-broadcast");
+      broadcastThread.setDaemon(true);
+      final Thread seekThread =
+          new Thread(
+              () -> {
+                try {
+                  manager.resetState(
+                      "cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+                } catch (final Throwable t) {
+                  failure.compareAndSet(null, t);
+                } finally {
+                  seekFinished.countDown();
+                }
+              },
+              "subscription-test-explicit-seek");
+      seekThread.setDaemon(true);
+
+      broadcastThread.start();
+      assertTrue(broadcastLockAcquired.await(5, TimeUnit.SECONDS));
+      seekThread.start();
+      await()
+          .atMost(5, TimeUnit.SECONDS)
+          .until(() -> seekThread.getState() == Thread.State.BLOCKED);
+      allowBroadcastToReadState.countDown();
+
+      assertTrue(seekFinished.await(5, TimeUnit.SECONDS));
+      assertTrue(broadcastReadFinished.await(5, TimeUnit.SECONDS));
+      assertTrue(failure.get() == null);
+      broadcastThread.join(5_000L);
+      seekThread.join(5_000L);
+      assertFalse(broadcastThread.isAlive());
+      assertFalse(seekThread.isAlive());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
   }
 
   @Test

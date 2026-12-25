@@ -1263,35 +1263,57 @@ public class ConsensusSubscriptionCommitManager {
         return resetProgress;
       }
       RegionProgress resetProgress;
-      synchronized (state) {
-        if (state.isSupersededTransientOwner(owner)) {
-          return null;
-        }
-        if (Objects.nonNull(owner)) {
-          state.claimTransientInFlightState(owner);
-        }
-        // Activation applies its seek asynchronously, after the authoritative refresh. Preserve
-        // committed progress received since that refresh; only a user seek may rewind it.
-        resetProgress =
-            explicitSeek
-                ? copyRegionProgress(regionProgress)
-                : mergeRegionProgress(state.getCommittedRegionProgress(), regionProgress);
-        state.resetForSeek(resetProgress);
-        if (explicitSeek) {
-          state.getProgress().advanceSeekEpoch();
-          pendingInitialBroadcastProgress.remove(stateKey.encodedStateKey);
-          synchronized (state.broadcastLifecycleLock) {
-            synchronized (lastBroadcastTime) {
-              clearBroadcastStateUnderLock(stateKey.encodedStateKey);
-            }
+      if (explicitSeek) {
+        // Broadcast tasks acquire these locks in this order before reading state. Keep the same
+        // order here so a seek cannot deadlock with a task that is already preparing a broadcast.
+        synchronized (state.broadcastLifecycleLock) {
+          synchronized (lastBroadcastTime) {
+            resetProgress =
+                resetStateUnderLock(stateKey, state, regionProgress, true, afterReset, owner);
           }
-          setExplicitSeekReset(stateKey.encodedStateKey, state, true);
-          state.setEmptyReplayStartMode(true);
         }
-        resetProgress = resetProgress.withSeekEpoch(state.getProgress().getSeekEpoch());
-        afterReset.accept(resetProgress);
+      } else {
+        resetProgress =
+            resetStateUnderLock(stateKey, state, regionProgress, false, afterReset, owner);
+      }
+      if (Objects.isNull(resetProgress)) {
+        return null;
       }
       persistRegionProgress(stateKey, state);
+      return resetProgress;
+    }
+  }
+
+  private RegionProgress resetStateUnderLock(
+      final CommitStateKey stateKey,
+      final ConsensusSubscriptionCommitState state,
+      final RegionProgress regionProgress,
+      final boolean explicitSeek,
+      final Consumer<RegionProgress> afterReset,
+      final Object owner) {
+    synchronized (state) {
+      if (state.isSupersededTransientOwner(owner)) {
+        return null;
+      }
+      if (Objects.nonNull(owner)) {
+        state.claimTransientInFlightState(owner);
+      }
+      // Activation applies its seek asynchronously, after the authoritative refresh. Preserve
+      // committed progress received since that refresh; only a user seek may rewind it.
+      RegionProgress resetProgress =
+          explicitSeek
+              ? copyRegionProgress(regionProgress)
+              : mergeRegionProgress(state.getCommittedRegionProgress(), regionProgress);
+      state.resetForSeek(resetProgress);
+      if (explicitSeek) {
+        state.getProgress().advanceSeekEpoch();
+        pendingInitialBroadcastProgress.remove(stateKey.encodedStateKey);
+        clearBroadcastStateUnderLock(stateKey.encodedStateKey);
+        setExplicitSeekReset(stateKey.encodedStateKey, state, true);
+        state.setEmptyReplayStartMode(true);
+      }
+      resetProgress = resetProgress.withSeekEpoch(state.getProgress().getSeekEpoch());
+      afterReset.accept(resetProgress);
       return resetProgress;
     }
   }
