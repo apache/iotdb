@@ -53,6 +53,7 @@ public class LoadTsFileParserMemoryManager implements TsFileInsertionEventParser
 
     private LoadTsFileMemoryBlock delegate;
     private long memoryUsageInBytes;
+    private long peakMemoryUsageInBytes;
     private boolean isClosed;
 
     private LoadParserMemoryBlock(final long sizeInBytes) {
@@ -61,11 +62,17 @@ public class LoadTsFileParserMemoryManager implements TsFileInsertionEventParser
         delegate = LOAD_MEMORY_MANAGER.allocateMemoryBlock(sizeInBytes);
       }
       memoryUsageInBytes = sizeInBytes;
+      peakMemoryUsageInBytes = sizeInBytes;
     }
 
     @Override
     public synchronized long getMemoryUsageInBytes() {
       return memoryUsageInBytes;
+    }
+
+    @Override
+    public synchronized long getPeakMemoryUsageInBytes() {
+      return peakMemoryUsageInBytes;
     }
 
     @Override
@@ -77,6 +84,7 @@ public class LoadTsFileParserMemoryManager implements TsFileInsertionEventParser
 
       resizeDelegate(newSizeInBytes);
       memoryUsageInBytes = newSizeInBytes;
+      peakMemoryUsageInBytes = Math.max(peakMemoryUsageInBytes, newSizeInBytes);
     }
 
     private void resizeDelegate(final long newSizeInBytes) {
