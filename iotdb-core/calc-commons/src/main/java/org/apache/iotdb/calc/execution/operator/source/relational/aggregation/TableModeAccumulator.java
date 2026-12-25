@@ -167,8 +167,10 @@ public class TableModeAccumulator implements TableAccumulator {
   // haveNull | nullCount (optional) | countMap
   private byte[] serializeCountMap() {
     int offset = 1 + (nullCount == 0 ? 0 : Long.BYTES);
+    // VARIANT keys are serialized with their own type tag and payload, so they are variable-width
+    boolean variableWidth = seriesDataType.isBinary() || seriesDataType == TSDataType.VARIANT;
     int valueSize =
-        seriesDataType.isBinary()
+        variableWidth
             ? countMap.keySet().stream().mapToInt(valueService::calcTypeSize).sum()
             : countMap.size() * seriesDataType.getDataTypeSize();
     byte[] bytes = new byte[offset + Integer.BYTES + valueSize + Long.BYTES * countMap.size()];

@@ -22,6 +22,8 @@ package org.apache.iotdb.calc.plan.planner;
 import org.apache.iotdb.calc.execution.operator.process.fill.IFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.IFillFilter;
 import org.apache.iotdb.calc.execution.operator.process.fill.ILinearFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.VariantAwareFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.VariantAwareLinearFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.filter.FixedIntervalFillFilter;
 import org.apache.iotdb.calc.execution.operator.process.fill.filter.MonthIntervalMSFillFilter;
 import org.apache.iotdb.calc.execution.operator.process.fill.filter.MonthIntervalNSFillFilter;
@@ -42,6 +44,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils.TIMESTAMP_PRECISION;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class CommonOperatorUtils {
   public static final IdentityLinearFill IDENTITY_LINEAR_FILL = new IdentityLinearFill();
@@ -58,7 +61,11 @@ public class CommonOperatorUtils {
     ILinearFill[] linearFill = new ILinearFill[inputColumns];
     for (int i = 0; i < inputColumns; i++) {
       linearFill[i] =
-          TypeServices.LINEAR_FILL_SERVICE.call(Type.fromTsDataType(inputDataTypes.get(i))).get();
+          new VariantAwareLinearFill(
+              TypeServices.LINEAR_FILL_SERVICE
+                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
+                  .get(),
+              TypeServices.LINEAR_FILL_SERVICE.call(VARIANT).get());
     }
     return linearFill;
   }
@@ -73,9 +80,11 @@ public class CommonOperatorUtils {
     IFill[] previousFill = new IFill[inputColumns];
     for (int i = 0; i < inputColumns; i++) {
       previousFill[i] =
-          TypeServices.PREVIOUS_FILL_SERVICE
-              .call(Type.fromTsDataType(inputDataTypes.get(i)))
-              .apply(filter);
+          new VariantAwareFill(
+              TypeServices.PREVIOUS_FILL_SERVICE
+                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
+                  .apply(filter),
+              TypeServices.PREVIOUS_FILL_SERVICE.call(VARIANT).apply(filter));
     }
     return previousFill;
   }
@@ -90,9 +99,11 @@ public class CommonOperatorUtils {
     ILinearFill[] nextFill = new ILinearFill[inputColumns];
     for (int i = 0; i < inputColumns; i++) {
       nextFill[i] =
-          TypeServices.NEXT_FILL_SERVICE
-              .call(Type.fromTsDataType(inputDataTypes.get(i)))
-              .apply(filter);
+          new VariantAwareLinearFill(
+              TypeServices.NEXT_FILL_SERVICE
+                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
+                  .apply(filter),
+              TypeServices.NEXT_FILL_SERVICE.call(VARIANT).apply(filter));
     }
     return nextFill;
   }

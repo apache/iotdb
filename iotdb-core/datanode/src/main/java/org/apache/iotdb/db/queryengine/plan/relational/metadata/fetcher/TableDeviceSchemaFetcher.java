@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.QueryTimeoutException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
@@ -270,6 +271,7 @@ public class TableDeviceSchemaFetcher {
       final String table,
       final List<Expression> expressionList,
       final List<String> attributeColumns,
+      final List<String> variantColumns,
       final MPPQueryContext queryContext,
       final PlanNodeId planNodeId) {
     final TsTable tableInstance = DataNodeTableCache.getInstance().getTable(database, table);
@@ -304,10 +306,18 @@ public class TableDeviceSchemaFetcher {
       DeviceEntryDataSet dataSet;
       dataSet = materializer.finish();
 
+      // while devices are materialized (needs device-level type resolution from tsfile). A device
+      // whose type cannot be resolved must be fed as TSDataType.UNKNOWN: UNKNOWN combines with any
+      // type to that type, and a column with only UNKNOWN types stays unresolved so consumers
+      // defer validation to execution. Until then summaries stay empty (superType = unknown).
+      final List<VariantColumnSummary> variantColumnSummaries =
+          variantColumns.isEmpty() ? List.of() : List.of();
+
       return new DeviceEntryDataSetResult(
           deviceEntryMap.isEmpty() ? null : deviceEntryMap.keySet().iterator().next(),
           dataSet,
-          fetchContext.containsNonAlignedDevice());
+          fetchContext.containsNonAlignedDevice(),
+          variantColumnSummaries);
     } catch (IOException e) {
       failure = e;
       throw new UncheckedIOException(e);

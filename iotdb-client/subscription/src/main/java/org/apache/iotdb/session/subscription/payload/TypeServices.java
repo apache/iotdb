@@ -56,7 +56,7 @@ final class TypeServices {
             case DOUBLE ->
                 (record, measurement, values, rowIndex) ->
                     record.addPoint(measurement, ((double[]) values)[rowIndex]);
-            case TEXT, STRING, BLOB, OBJECT ->
+            case TEXT, STRING, BLOB, OBJECT, VARIANT ->
                 (record, measurement, values, rowIndex) -> {
                   Binary binary = ((Binary[]) values)[rowIndex];
                   if (Objects.nonNull(binary)) {
@@ -82,7 +82,7 @@ final class TypeServices {
                 (field, values, index) -> field.setLongV(((long[]) values)[index]);
             case FLOAT -> (field, values, index) -> field.setFloatV(((float[]) values)[index]);
             case DOUBLE -> (field, values, index) -> field.setDoubleV(((double[]) values)[index]);
-            case TEXT, STRING, BLOB, OBJECT ->
+            case TEXT, STRING, BLOB, OBJECT, VARIANT ->
                 (field, values, index) ->
                     field.setBinaryV(new Binary(((Binary[]) values)[index].getValues()));
             case ROW, UNKNOWN, VECTOR ->

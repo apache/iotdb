@@ -113,6 +113,16 @@ public class SymbolAllocator {
     return TypeProvider.viewOf(symbolMap);
   }
 
+  /** Overwrites the type of an existing symbol, e.g. when VariantTypeRefiner re-infers it. */
+  public void setType(Symbol symbol, Type type) {
+    requireNonNull(symbol, DataNodeQueryMessages.EXCEPTION_SYMBOLHINT_IS_NULL_CE874C40);
+    requireNonNull(type, DataNodeQueryMessages.EXCEPTION_TYPE_IS_NULL_16A3D3EB);
+    checkArgument(
+        symbolMap.containsKey(symbol),
+        DataNodeQueryMessages.EXCEPTION_SYMBOLHINT_NOT_IN_SYMBOLS_MAP_B0D67E43);
+    symbolMap.put(symbol, type);
+  }
+
   private int nextId() {
     return nextId++;
   }

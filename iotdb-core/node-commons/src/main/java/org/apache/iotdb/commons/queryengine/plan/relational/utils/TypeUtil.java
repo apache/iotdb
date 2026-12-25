@@ -35,6 +35,7 @@ import org.apache.tsfile.read.common.type.TimestampType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeEnum;
 import org.apache.tsfile.read.common.type.UnknownType;
+import org.apache.tsfile.read.common.type.VariantType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
@@ -121,6 +122,8 @@ public class TypeUtil {
         return ObjectType.OBJECT;
       case ROW:
         return RowType.anonymous(subTypes);
+      case VARIANT:
+        return VariantType.VARIANT;
       default:
         return UnknownType.UNKNOWN;
     }

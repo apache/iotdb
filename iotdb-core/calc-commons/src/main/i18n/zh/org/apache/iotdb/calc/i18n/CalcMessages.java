@@ -619,4 +619,24 @@ public final class CalcMessages {
 
   public static final String EXCEPTION_SCALAR_SUB_QUERY_DOES_NOT_HAVE_OUTPUT_E64DBE29 =
       "标量子查询没有输出。";
+
+  public static final String
+      EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_D0677F86 =
+          "聚合函数 %s 要求使用数值类型的参数，但 VARIANT 列的超类型为 %s。";
+
+  public static final String
+      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_AF849851 =
+          "标量函数 %s 要求使用数值类型的参数，但 VARIANT 列的超类型为 %s。";
+
+  public static final String
+      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_STRING_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_986CD18C =
+          "标量函数 %s 要求使用字符串类型的参数，但 VARIANT 列的超类型为 %s。";
+
+  public static final String
+      EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465 =
+          "VARIANT 列不能用作 %s 的键，因为它没有超类型。";
+
+  public static final String
+      EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_AN_ORDERABLE_ARGUMENT_BUT_THE_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_17746E73 =
+          "聚合函数 %s 要求可排序的参数，但 VARIANT 列没有超类型。";
 }

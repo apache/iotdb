@@ -44,6 +44,7 @@ import org.apache.iotdb.calc.execution.operator.process.UnpivotOperator;
 import org.apache.iotdb.calc.execution.operator.process.ValuesOperator;
 import org.apache.iotdb.calc.execution.operator.process.fill.IFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.ILinearFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.VariantAwareFill;
 import org.apache.iotdb.calc.execution.operator.process.function.TableFunctionLeafOperator;
 import org.apache.iotdb.calc.execution.operator.process.function.TableFunctionOperator;
 import org.apache.iotdb.calc.execution.operator.process.gapfill.GapFillWGroupWMoOperator;
@@ -92,6 +93,7 @@ import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.gr
 import org.apache.iotdb.calc.execution.relational.ColumnTransformerBuilder;
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
+import org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils;
 import org.apache.iotdb.calc.plan.relational.metadata.ITypeMetadata;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.leaf.LeafColumnTransformer;
@@ -182,6 +184,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -221,11 +224,26 @@ import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.ge
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 /** This Visitor is responsible for transferring Table PlanNode Tree to Table Operator Tree. */
 public abstract class TableOperatorGenerator<
         C extends ITableOperatorGeneratorContext, M extends ITypeMetadata & ITableFunctionFactory>
     implements ICoreQueryPlanVisitor<Operator, C> {
+
+  /**
+   * Aggregates whose arguments are carried raw as VARIANT values instead of being built with the
+   * column superType: first/last/mode/*_by return the raw value, count/count_if never read the
+   * value through its type.
+   */
+  private static final Set<String> VARIANT_UNREFINED_AGGREGATES =
+      Set.of("first", "last", "mode", "first_by", "last_by", "count", "count_all", "count_if");
+
+  /**
+   * Aggregates carrying their returned value (argument 0) raw but comparing their key (argument 1),
+   * which is therefore built with the refined superType like min/max.
+   */
+  private static final Set<String> VARIANT_RAW_VALUE_KEY_AGGREGATES = Set.of("max_by", "min_by");
 
   protected final M metadata;
 
@@ -443,10 +461,16 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitGapFill(GapFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int timeColumnIndex = getColumnIndex(node.getGapFillColumn(), node.getChild());
+    Set<Integer> groupingKeysIndexSet = new HashSet<>();
+    Comparator<SortKey> groupKeyComparator =
+        node.getGapFillGroupingKeys().isEmpty()
+            ? null
+            : genFillGroupKeyComparator(
+                node.getGapFillGroupingKeys(), node, inputDataTypes, groupingKeysIndexSet);
+    Operator child = node.getChild().accept(this, context);
     if (node.getGapFillGroupingKeys().isEmpty()) { // without group keys
       if (node.getMonthDuration() == 0) { // without month interval
         CommonOperatorContext operatorContext =
@@ -481,10 +505,6 @@ public abstract class TableOperatorGenerator<
       }
 
     } else { // with group keys
-      Set<Integer> groupingKeysIndexSet = new HashSet<>();
-      Comparator<SortKey> groupKeyComparator =
-          genFillGroupKeyComparator(
-              node.getGapFillGroupingKeys(), node, inputDataTypes, groupingKeysIndexSet);
       if (node.getMonthDuration() == 0) { // without month interval
         CommonOperatorContext operatorContext =
             addOperatorContext(
@@ -525,8 +545,6 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitPreviousFill(PreviousFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
-
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int inputColumnCount = inputDataTypes.size();
@@ -540,19 +558,18 @@ public abstract class TableOperatorGenerator<
             inputDataTypes,
             node.getTimeBound().orElse(null),
             context.getZoneId());
+    Comparator<SortKey> groupKeyComparator =
+        node.getGroupingKeys()
+            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .orElse(null);
+    Operator child = node.getChild().accept(this, context);
 
-    if (node.getGroupingKeys().isPresent()) {
+    if (groupKeyComparator != null) {
       CommonOperatorContext operatorContext =
           addOperatorContext(
               context, node.getPlanNodeId(), PreviousFillWithGroupOperator.class.getSimpleName());
       return new PreviousFillWithGroupOperator(
-          operatorContext,
-          fillArray,
-          child,
-          helperColumnIndex,
-          genFillGroupKeyComparator(
-              node.getGroupingKeys().get(), node, inputDataTypes, new HashSet<>()),
-          inputDataTypes);
+          operatorContext, fillArray, child, helperColumnIndex, groupKeyComparator, inputDataTypes);
     } else {
       CommonOperatorContext operatorContext =
           addOperatorContext(
@@ -578,6 +595,11 @@ public abstract class TableOperatorGenerator<
       // QueryPlanner.fillGroup
       sortOrderList.add(ASC_NULLS_LAST);
       int index = columnIndex.get(symbol);
+      // The keys are sorted by the inner SortNode below the fill node, so an unresolved VARIANT
+      // key cannot be ordered; validated here (before the child is built) so the error names
+      // FILL_GROUP instead of that internal ORDER BY.
+      VariantOperatorValidator.validateKey(
+          Type.fromTsDataType(inputDataTypes.get(index)), "FILL_GROUP");
       groupItemIndexList.add(index);
       groupItemDataTypeList.add(inputDataTypes.get(index));
     }
@@ -604,28 +626,25 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitLinearFill(LinearFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
-
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int inputColumnCount = inputDataTypes.size();
     int helperColumnIndex = getColumnIndex(node.getHelperColumn(), node.getChild());
     ILinearFill[] fillArray = getLinearFill(inputColumnCount, inputDataTypes);
+    Comparator<SortKey> groupKeyComparator =
+        node.getGroupingKeys()
+            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .orElse(null);
+    Operator child = node.getChild().accept(this, context);
 
-    if (node.getGroupingKeys().isPresent()) {
+    if (groupKeyComparator != null) {
       CommonOperatorContext operatorContext =
           addOperatorContext(
               context,
               node.getPlanNodeId(),
               TableLinearFillWithGroupOperator.class.getSimpleName());
       return new TableLinearFillWithGroupOperator(
-          operatorContext,
-          fillArray,
-          child,
-          helperColumnIndex,
-          genFillGroupKeyComparator(
-              node.getGroupingKeys().get(), node, inputDataTypes, new HashSet<>()),
-          inputDataTypes);
+          operatorContext, fillArray, child, helperColumnIndex, groupKeyComparator, inputDataTypes);
     } else {
       CommonOperatorContext operatorContext =
           addOperatorContext(
@@ -636,8 +655,6 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitNextFill(NextFillNode node, C context) {
-    Operator child = node.getChild().accept(this, context);
-
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
     int inputColumnCount = inputDataTypes.size();
@@ -651,8 +668,13 @@ public abstract class TableOperatorGenerator<
             inputDataTypes,
             node.getTimeBound().orElse(null),
             context.getZoneId());
+    Comparator<SortKey> groupKeyComparator =
+        node.getGroupingKeys()
+            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .orElse(null);
+    Operator child = node.getChild().accept(this, context);
 
-    if (node.getGroupingKeys().isPresent()) {
+    if (groupKeyComparator != null) {
       CommonOperatorContext operatorContext =
           addOperatorContext(
               context, node.getPlanNodeId(), TableNextFillWithGroupOperator.class.getSimpleName());
@@ -662,8 +684,7 @@ public abstract class TableOperatorGenerator<
           child,
           helperColumnIndex,
           node.getTimeBound().isPresent(),
-          genFillGroupKeyComparator(
-              node.getGroupingKeys().get(), node, inputDataTypes, new HashSet<>()),
+          groupKeyComparator,
           inputDataTypes);
     } else {
       CommonOperatorContext operatorContext =
@@ -695,9 +716,13 @@ public abstract class TableOperatorGenerator<
     IFill[] constantFill = new IFill[inputColumnCount];
     for (int i = 0; i < inputColumnCount; i++) {
       constantFill[i] =
-          TypeServices.VALUE_FILL_SERVICE
-              .call(Type.fromTsDataType(inputDataTypes.get(i)))
-              .create(filledValue, context.getZoneId());
+          new VariantAwareFill(
+              TypeServices.VALUE_FILL_SERVICE
+                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
+                  .create(filledValue, context.getZoneId()),
+              TypeServices.VALUE_FILL_SERVICE
+                  .call(VARIANT)
+                  .create(filledValue, context.getZoneId()));
     }
     return constantFill;
   }
@@ -901,7 +926,9 @@ public abstract class TableOperatorGenerator<
                         sortItem));
               }
               sortItemIndexList.add(i);
-              sortItemDataTypeList.add(getTSDataType(typeProvider.getTableModelType(sortItem)));
+              Type sortItemType = typeProvider.getTableModelType(sortItem);
+              VariantOperatorValidator.validateKey(sortItemType, "ORDER BY");
+              sortItemDataTypeList.add(getTSDataType(sortItemType));
             });
   }
 
@@ -1036,9 +1063,11 @@ public abstract class TableOperatorGenerator<
 
       Type leftJoinKeyType =
           context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getLeft());
-      checkIfJoinKeyTypeMatches(
-          leftJoinKeyType,
-          context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getRight()));
+      Type rightJoinKeyType =
+          context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getRight());
+      VariantOperatorValidator.validateKey(leftJoinKeyType, "JOIN");
+      VariantOperatorValidator.validateKey(rightJoinKeyType, "JOIN");
+      checkIfJoinKeyTypeMatches(leftJoinKeyType, rightJoinKeyType);
       joinKeyTypes.add(leftJoinKeyType);
     }
 
@@ -1219,10 +1248,11 @@ public abstract class TableOperatorGenerator<
 
     Type sourceJoinKeyType =
         context.getTableTypeProvider().getTableModelType(node.getSourceJoinSymbol());
-
-    checkIfJoinKeyTypeMatches(
-        sourceJoinKeyType,
-        context.getTableTypeProvider().getTableModelType(node.getFilteringSourceJoinSymbol()));
+    Type filteringSourceJoinKeyType =
+        context.getTableTypeProvider().getTableModelType(node.getFilteringSourceJoinSymbol());
+    VariantOperatorValidator.validateKey(sourceJoinKeyType, "JOIN");
+    VariantOperatorValidator.validateKey(filteringSourceJoinKeyType, "JOIN");
+    checkIfJoinKeyTypeMatches(sourceJoinKeyType, filteringSourceJoinKeyType);
 
     CommonOperatorContext operatorContext =
         addOperatorContext(
@@ -1272,12 +1302,91 @@ public abstract class TableOperatorGenerator<
   public Operator visitAggregation(AggregationNode node, C context) {
 
     Operator child = node.getChild().accept(this, context);
+    validateVariantAggregation(node, context.getTableTypeProvider());
 
     if (node.getGroupingKeys().isEmpty()) {
       return planGlobalAggregation(node, child, context.getTableTypeProvider(), context);
     }
 
     return planGroupByAggregation(node, child, context.getTableTypeProvider(), context);
+  }
+
+  private void validateVariantAggregation(AggregationNode node, ITableTypeProvider typeProvider) {
+    for (AggregationNode.Aggregation aggregation : node.getAggregations().values()) {
+      List<Type> argumentTypes = new ArrayList<>(aggregation.getArguments().size());
+      for (Expression argument : aggregation.getArguments()) {
+        Symbol argumentSymbol = Symbol.from(argument);
+        argumentTypes.add(
+            typeProvider.isSymbolExist(argumentSymbol)
+                ? typeProvider.getTableModelType(argumentSymbol)
+                : null);
+      }
+      String functionName = aggregation.getResolvedFunction().getSignature().getName();
+      VariantOperatorValidator.validateAggregate(functionName, argumentTypes);
+      // DISTINCT aggregation keys and approx_count_distinct values are hashed by type, like GROUP
+      // BY keys.
+      if (aggregation.isDistinct() || "approx_count_distinct".equalsIgnoreCase(functionName)) {
+        List<Type> hashKeyTypes =
+            aggregation.isDistinct() ? argumentTypes : argumentTypes.subList(0, 1);
+        for (Type keyType : hashKeyTypes) {
+          VariantOperatorValidator.validateKey(keyType, "DISTINCT");
+        }
+      }
+    }
+    for (Symbol groupingKey : node.getGroupingKeys()) {
+      VariantOperatorValidator.validateKey(typeProvider.getTableModelType(groupingKey), "GROUP BY");
+    }
+  }
+
+  /**
+   * The aggregation signature carries the analyze-time VARIANT placeholder for VARIANT arguments;
+   * the FE VariantTypeRefiner replaced the refined symbol type with the column superType, so the
+   * accumulator must be built with the superType (e.g. MIN/MAX of a numeric VARIANT column read
+   * through the INT64 getters). first/last/mode keep the raw VARIANT value; max_by/min_by keep the
+   * returned value (argument 0) raw but compare the key (argument 1) through the superType.
+   */
+  static List<TSDataType> resolveAggregationArgumentTypes(
+      AggregationNode.Aggregation aggregation, ITableTypeProvider typeProvider) {
+    List<Type> signatureTypes = aggregation.getResolvedFunction().getSignature().getArgumentTypes();
+    List<Expression> arguments = aggregation.getArguments();
+    List<TSDataType> argumentTypes = new ArrayList<>(signatureTypes.size());
+    for (int i = 0; i < signatureTypes.size(); i++) {
+      TSDataType signatureType = InternalTypeManager.getTSDataType(signatureTypes.get(i));
+      if (isRefinableVariantArgument(aggregation, i)
+          && signatureType == TSDataType.VARIANT
+          && i < arguments.size()
+          && arguments.get(i) instanceof SymbolReference) {
+        Symbol argumentSymbol = Symbol.from(arguments.get(i));
+        if (typeProvider.isSymbolExist(argumentSymbol)) {
+          Type refinedType = typeProvider.getTableModelType(argumentSymbol);
+          if (refinedType != null && !CommonMetadataUtils.isVariantType(refinedType)) {
+            argumentTypes.add(InternalTypeManager.getTSDataType(refinedType));
+            continue;
+          }
+        }
+      }
+      argumentTypes.add(signatureType);
+    }
+    return argumentTypes;
+  }
+
+  /**
+   * Whether a VARIANT argument of the aggregate is built with the refined superType. The value an
+   * aggregate returns (first/last/mode/*_by argument 0) is carried raw; the comparison key of
+   * max_by/min_by (argument 1) is compared like min/max, so it keeps the refined superType;
+   * count/count_if never read the argument type unless DISTINCT hashes it.
+   */
+  static boolean isRefinableVariantArgument(AggregationNode.Aggregation aggregation, int position) {
+    if (aggregation.isDistinct()) {
+      // DISTINCT hashes the argument by its type, like GROUP BY keys
+      return true;
+    }
+    String name =
+        aggregation.getResolvedFunction().getSignature().getName().toLowerCase(Locale.ENGLISH);
+    if (VARIANT_RAW_VALUE_KEY_AGGREGATES.contains(name)) {
+      return position == 1;
+    }
+    return !VARIANT_UNREFINED_AGGREGATES.contains(name);
   }
 
   protected AggregationOperator planGlobalAggregation(
@@ -1330,9 +1439,7 @@ public abstract class TableOperatorGenerator<
 
     String functionName = aggregation.getResolvedFunction().getSignature().getName();
     List<TSDataType> originalArgumentTypes =
-        aggregation.getResolvedFunction().getSignature().getArgumentTypes().stream()
-            .map(InternalTypeManager::getTSDataType)
-            .collect(Collectors.toList());
+        resolveAggregationArgumentTypes(aggregation, typeProvider);
     IoTDBLocal ioTDBLocal =
         getAggregationTypeByFuncName(functionName) == TAggregationType.UDAF
             ? createIoTDBLocal(context)
@@ -1618,9 +1725,7 @@ public abstract class TableOperatorGenerator<
 
     String functionName = aggregation.getResolvedFunction().getSignature().getName();
     List<TSDataType> originalArgumentTypes =
-        aggregation.getResolvedFunction().getSignature().getArgumentTypes().stream()
-            .map(InternalTypeManager::getTSDataType)
-            .collect(Collectors.toList());
+        resolveAggregationArgumentTypes(aggregation, typeProvider);
     IoTDBLocal ioTDBLocal =
         getAggregationTypeByFuncName(functionName) == TAggregationType.UDAF
             ? createIoTDBLocal(context)
@@ -2134,6 +2239,10 @@ public abstract class TableOperatorGenerator<
     ITableTypeProvider typeProvider = context.getTableTypeProvider();
     Map<Symbol, Integer> childLayout =
         makeLayoutFromOutputSymbols(node.getChild().getOutputSymbols());
+    for (Symbol distinctSymbol : node.getDistinctSymbols()) {
+      VariantOperatorValidator.validateKey(
+          typeProvider.getTableModelType(distinctSymbol), "DISTINCT");
+    }
 
     return new MarkDistinctOperator(
         operatorContext,

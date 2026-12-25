@@ -149,6 +149,7 @@ import static org.apache.iotdb.db.queryengine.plan.relational.planner.optimizati
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
 import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap.toImmutableMap;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 /**
  * <b>Optimization phase:</b> Logical plan planning.
@@ -777,6 +778,7 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
         final DeviceTableScanNode tableScanNode, final List<Expression> metadataExpressions) {
 
       final List<String> attributeColumns = new ArrayList<>();
+      final List<String> variantColumns = new ArrayList<>();
       int attributeIndex = 0;
       for (final Map.Entry<Symbol, ColumnSchema> entry :
           tableScanNode.getAssignments().entrySet()) {
@@ -785,6 +787,9 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
         if (ATTRIBUTE.equals(columnSchema.getColumnCategory())) {
           attributeColumns.add(columnSchema.getName());
           tableScanNode.getTagAndAttributeIndexMap().put(columnSymbol, attributeIndex++);
+        } else if (FIELD.equals(columnSchema.getColumnCategory())
+            && VARIANT.equals(columnSchema.getType())) {
+          variantColumns.add(columnSchema.getName());
         }
       }
 
@@ -799,9 +804,10 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
                               expression, tableScanNode.getAssignments()))
                   .collect(Collectors.toList()),
               attributeColumns,
-              Collections.emptyList(),
+              variantColumns,
               queryContext,
               tableScanNode.getPlanNodeId());
+      tableScanNode.setVariantColumnSummaries(deviceEntryDataSetResult.getVariantColumnSummaries());
       final DeviceEntryDataSet deviceEntryDataSet = deviceEntryDataSetResult.getDataSet();
       boolean dataSetTransferred = false;
       try {

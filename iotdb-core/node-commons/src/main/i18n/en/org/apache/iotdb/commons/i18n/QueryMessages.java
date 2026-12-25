@@ -625,4 +625,7 @@ public final class QueryMessages {
           "Input array length must be at least 2 * FFT length.";
 
   public static final String EXCEPTION_LINE_ARG_ARG_ARG_B222E08B = "line %s:%s: %s";
+
+  public static final String EXCEPTION_UNEXPECTED_VARIANT_TYPE_HERE_D3510288 =
+      "Unexpected variant type here.";
 }

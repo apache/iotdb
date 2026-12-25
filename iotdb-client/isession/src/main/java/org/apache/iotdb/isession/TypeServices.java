@@ -42,7 +42,7 @@ final class TypeServices {
                 (dataSet, columnIndex, field) -> field.setFloatV(dataSet.getFloat(columnIndex));
             case DOUBLE ->
                 (dataSet, columnIndex, field) -> field.setDoubleV(dataSet.getDouble(columnIndex));
-            case TEXT, BLOB, STRING, OBJECT ->
+            case TEXT, BLOB, STRING, OBJECT, VARIANT ->
                 (dataSet, columnIndex, field) -> field.setBinaryV(dataSet.getBinary(columnIndex));
             case ROW, UNKNOWN, VECTOR ->
                 (dataSet, columnIndex, field) -> {

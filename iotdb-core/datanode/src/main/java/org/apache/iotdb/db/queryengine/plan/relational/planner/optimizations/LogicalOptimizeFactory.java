@@ -361,6 +361,9 @@ public class LogicalOptimizeFactory {
         // Currently, we inline symbols but do not simplify them in predicate push down.
         // So we have to add extra simplifyOptimizer here
         simplifyOptimizer,
+        // Re-infer VARIANT placeholder expression types from the superType recorded by
+        // PushPredicateIntoTableScan's fetchSchema; no-op when the plan has no VARIANT column.
+        new VariantTypeRefiner(plannerContext, typeAnalyzer),
         new IterativeOptimizer(
             plannerContext,
             ruleStats,

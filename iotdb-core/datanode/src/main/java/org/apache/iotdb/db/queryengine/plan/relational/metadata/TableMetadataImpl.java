@@ -97,6 +97,7 @@ import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.UnknownType.UNKNOWN;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class TableMetadataImpl implements Metadata {
 
@@ -155,6 +156,22 @@ public class TableMetadataImpl implements Metadata {
   @Override
   public Type getOperatorReturnType(OperatorType operatorType, List<? extends Type> argumentTypes)
       throws OperatorNotFoundException {
+
+    // VARIANT participates without validation at analyze time: comparison yields BOOLEAN, any
+    // other operator yields a VARIANT placeholder that VariantTypeRefiner re-infers from the
+    // column superType; the family check happens when BE builds the operator.
+    if (argumentTypes.contains(VARIANT)) {
+      return switch (operatorType) {
+        case EQUAL,
+            LESS_THAN,
+            LESS_THAN_OR_EQUAL,
+            IS_DISTINCT_FROM,
+            COMPARISON_UNORDERED_LAST,
+            COMPARISON_UNORDERED_FIRST ->
+            BOOLEAN;
+        default -> VARIANT;
+      };
+    }
 
     switch (operatorType) {
       case ADD:
@@ -234,6 +251,44 @@ public class TableMetadataImpl implements Metadata {
   }
 
   public static Type getFunctionType(String functionName, List<? extends Type> argumentTypes) {
+
+    // VARIANT participates without validation at analyze time. Functions with a statically known
+    // output type keep it (e.g. count is always INT64); the rest yields a VARIANT placeholder that
+    // VariantTypeRefiner re-infers from the column superType.
+    if (argumentTypes.contains(VARIANT)) {
+      switch (functionName.toLowerCase(Locale.ENGLISH)) {
+        case SqlConstant.COUNT:
+        case SqlConstant.COUNT_ALL:
+        case SqlConstant.COUNT_IF:
+        case SqlConstant.APPROX_COUNT_DISTINCT:
+          return INT64;
+        case SqlConstant.AVG:
+        case SqlConstant.SUM:
+        case SqlConstant.STDDEV:
+        case SqlConstant.STDDEV_POP:
+        case SqlConstant.STDDEV_SAMP:
+        case SqlConstant.VARIANCE:
+        case SqlConstant.VAR_POP:
+        case SqlConstant.VAR_SAMP:
+        case SqlConstant.CORR:
+        case SqlConstant.COVAR_POP:
+        case SqlConstant.COVAR_SAMP:
+        case SqlConstant.REGR_SLOPE:
+        case SqlConstant.REGR_INTERCEPT:
+        case SqlConstant.SKEWNESS:
+        case SqlConstant.KURTOSIS:
+        case SqlConstant.RATE:
+        case SqlConstant.INCREASE:
+        case SqlConstant.IRATE:
+        case SqlConstant.DELTA:
+        case SqlConstant.INTEGRAL:
+          return DOUBLE;
+        case SqlConstant.APPROX_MOST_FREQUENT:
+          return STRING;
+        default:
+          return VARIANT;
+      }
+    }
 
     // builtin scalar function
     if (TableBuiltinScalarFunction.DIFF.getFunctionName().equalsIgnoreCase(functionName)) {
@@ -1708,6 +1763,7 @@ public class TableMetadataImpl implements Metadata {
             tableName.getObjectName(),
             expressionList,
             attributeColumns,
+            variantColumns,
             context,
             planNodeId);
   }
