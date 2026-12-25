@@ -192,8 +192,10 @@ public abstract class WrappedInsertStatement extends WrappedStatement
     }
 
     if (existingColumn.getDataType() == TSDataType.VARIANT
-        && this instanceof InsertRows rows
-        && rows.getInnerTreeStatement().isUniformTargets()) {
+        && ((this instanceof InsertRows rows && rows.getInnerTreeStatement().isUniformTargets())
+            || (this instanceof InsertTablet
+                && dataType == TSDataType.VARIANT
+                && columnCategory == TsTableColumnCategory.FIELD))) {
       // Defer physical type resolution until TAGs are ordered and the device is known.
       innerTreeStatement.setColumnCategory(existingColumn.getColumnCategory(), index);
       innerTreeStatement.setMeasurementSchema(

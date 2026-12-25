@@ -82,7 +82,7 @@ public class IoTDBVariantInsertValuesIT {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
-  private record Point(String device, long time, TSDataType type, Object value) {}
+  record Point(String device, long time, TSDataType type, Object value) {}
 
   @Test
   public void testStoredValuesAndTableSchema() throws Exception {
@@ -209,10 +209,15 @@ public class IoTDBVariantInsertValuesIT {
 
   private static Set<Point> readPoints(String table, String column, TSDataType declaredType)
       throws IOException {
+    return readPoints(DATABASE, table, column, declaredType);
+  }
+
+  static Set<Point> readPoints(
+      String database, String table, String column, TSDataType declaredType) throws IOException {
     // Read physical chunks directly so the assertions do not depend on VARIANT query support.
     Set<Point> points = new HashSet<>();
     for (boolean sequence : new boolean[] {true, false}) {
-      for (Path file : DeletionTestUtils.getClosedTsFiles(DATABASE, sequence)) {
+      for (Path file : DeletionTestUtils.getClosedTsFiles(database, sequence)) {
         readPoints(file, table, column, declaredType, points);
       }
     }
