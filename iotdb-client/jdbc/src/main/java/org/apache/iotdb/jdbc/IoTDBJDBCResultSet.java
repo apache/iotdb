@@ -662,6 +662,9 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public float getFloat(int columnIndex) throws SQLException {
     checkOpen();
     try {
+      if (TSDataType.DOUBLE == ioTDBRpcDataSet.getDataType(columnIndex)) {
+        return (float) ioTDBRpcDataSet.getDouble(columnIndex);
+      }
       return ioTDBRpcDataSet.getFloat(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
@@ -672,6 +675,9 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public float getFloat(String columnName) throws SQLException {
     checkOpen();
     try {
+      if (TSDataType.DOUBLE == ioTDBRpcDataSet.getDataType(columnName)) {
+        return (float) ioTDBRpcDataSet.getDouble(columnName);
+      }
       return ioTDBRpcDataSet.getFloat(columnName);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
