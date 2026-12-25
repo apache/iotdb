@@ -207,6 +207,7 @@ public class InsertRows extends WrappedInsertStatement {
     private List<Integer> variantColumns = Collections.emptyList();
     private List<String> variantColumnNames = Collections.emptyList();
     private Map<IDeviceID, TSDataType[]> variantTypes = Collections.emptyMap();
+    private List<TSDataType[]> variantTypesByIndex = Collections.emptyList();
 
     private CoalescedDeviceSchemaValidation(final String database, final String tableName) {
       this.database = database;
@@ -220,7 +221,12 @@ public class InsertRows extends WrappedInsertStatement {
 
     @Override
     public List<TSDataType[]> getVariantColumnTypeList() {
-      return new ArrayList<>(variantTypes.values());
+      return variantTypesByIndex;
+    }
+
+    @Override
+    public void setDataType4Device(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+      variantTypesByIndex.get(deviceIndex)[variantColumnIndex] = boundType;
     }
 
     private void collectVariantTypes() {
@@ -251,6 +257,7 @@ public class InsertRows extends WrappedInsertStatement {
           }
         }
       }
+      variantTypesByIndex = List.copyOf(variantTypes.values());
     }
 
     @Override

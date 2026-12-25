@@ -73,18 +73,25 @@ public interface ITableDeviceSchemaValidation {
   }
 
   /**
-   * One array per device in getDeviceIdList() order, indexed by getVariantColumnNameList(). Each
-   * entry starts as the first non-null input type, or null if all inputs are null. Device
-   * validation can replace entries in place with the types bound by SchemaRegion. Only all-null
-   * inputs may remain unbound after validation.
+   * Candidate types in {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()} order.
+   * Each entry starts with the first non-null input type, or null for all-null inputs. Treat the
+   * arrays as read-only and use {@link #setDataType4Device} to apply existing bindings.
    */
   default List<TSDataType[]> getVariantColumnTypeList() {
     return Collections.emptyList();
   }
 
   /**
+   * Apply a SchemaRegion binding before {@link #validateVariantValues()}. The indices refer to
+   * {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()}, respectively.
+   */
+  default void setDataType4Device(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+    throw new UnsupportedOperationException();
+  }
+
+  /**
    * Validate values after applying existing bindings and before creating devices, updating
-   * attributes or registering new types.
+   * attributes or registering new types. Only all-null inputs may remain unbound.
    */
   default void validateVariantValues() {}
 }

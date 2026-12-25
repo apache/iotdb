@@ -158,7 +158,7 @@ public class InsertValuesTest {
             assertEquals(TSDataType.INT32, types.get(0)[0]);
             assertEquals(TSDataType.DOUBLE, types.get(1)[0]);
             // The first device already has an INT64 binding.
-            types.get(0)[0] = TSDataType.INT64;
+            request.setDataType4Device(0, 0, TSDataType.INT64);
             request.validateVariantValues();
           }
         },
@@ -209,7 +209,7 @@ public class InsertValuesTest {
               ITableDeviceSchemaValidation request, MPPQueryContext context) {
             TSDataType[] types = request.getVariantColumnTypeList().get(0);
             assertEquals(TSDataType.INT32, types[0]);
-            types[0] = TSDataType.DOUBLE;
+            request.setDataType4Device(0, 0, TSDataType.DOUBLE);
             request.validateVariantValues();
           }
         },
@@ -233,7 +233,7 @@ public class InsertValuesTest {
               ITableDeviceSchemaValidation request, MPPQueryContext context) {
             List<TSDataType[]> types = request.getVariantColumnTypeList();
             assertEquals(TSDataType.STRING, types.get(0)[0]);
-            types.get(0)[0] = TSDataType.INT64;
+            request.setDataType4Device(0, 0, TSDataType.INT64);
             request.validateVariantValues();
           }
         },
@@ -258,7 +258,7 @@ public class InsertValuesTest {
                 new FieldColumnSchema("v1", TSDataType.VARIANT),
                 new FieldColumnSchema("v2", TSDataType.VARIANT))));
     InsertValues insert =
-        parse(" VALUES (1,'a',1,2.5), (2,'a','bad',3), (3,'a',4,'bad'), (4,'a','bad','bad')");
+        parse(" VALUES (1,'a',1,2), (2,'a','bad',3), (3,'a',4,'bad'), (4,'a','bad','bad')");
     insert.materialize(plannerContext, session);
     insert.updateAfterSchemaValidation(null);
     insert.validateDeviceSchema(
@@ -267,6 +267,7 @@ public class InsertValuesTest {
           public void validateDeviceSchema(
               ITableDeviceSchemaValidation request, MPPQueryContext context) {
             assertEquals(List.of("v1", "v2"), request.getVariantColumnNameList());
+            request.setDataType4Device(0, 1, TSDataType.DOUBLE);
             request.validateVariantValues();
           }
         },
