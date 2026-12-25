@@ -60,6 +60,16 @@ if [ -z "$JAVA" ]; then
     exit 1
 fi
 
+java_version=$("$JAVA" -version 2>&1)
+if [[ ! $java_version =~ version[[:space:]]+\"([0-9]+) ]]; then
+    echo "Failed to determine Java version. Please check your Java installation." >&2
+    exit 1
+fi
+if [ "${BASH_REMATCH[1]}" -lt 17 ]; then
+    echo "IoTDB requires Java 17 or later." >&2
+    exit 1
+fi
+
 illegal_access_params=""
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.util.concurrent=ALL-UNNAMED"
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.lang=ALL-UNNAMED"
