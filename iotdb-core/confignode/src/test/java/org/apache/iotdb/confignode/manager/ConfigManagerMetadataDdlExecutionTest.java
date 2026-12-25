@@ -35,7 +35,6 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -57,10 +56,6 @@ public class ConfigManagerMetadataDdlExecutionTest {
                   .markSubmitted();
               return success;
             });
-    doCallRealMethod()
-        .when(manager)
-        .executeAlterOrDropTable(
-            eq(request), any(ProcedureManager.ProcedureSubmissionTracker.class));
     when(manager.executeMetadataAlterOrDropTable(request)).thenCallRealMethod();
 
     final MetadataDdlExecutionResult result = manager.executeMetadataAlterOrDropTable(request);
@@ -84,10 +79,6 @@ public class ConfigManagerMetadataDdlExecutionTest {
                   .markSubmitted();
               throw new IllegalStateException("boom");
             });
-    doCallRealMethod()
-        .when(manager)
-        .executeAlterOrDropTable(
-            eq(request), any(ProcedureManager.ProcedureSubmissionTracker.class));
     when(manager.executeMetadataAlterOrDropTable(request)).thenCallRealMethod();
 
     final MetadataDdlExecutionResult result = manager.executeMetadataAlterOrDropTable(request);
@@ -110,10 +101,6 @@ public class ConfigManagerMetadataDdlExecutionTest {
     when(procedureManager.alterTableAddColumn(
             eq(request), any(ProcedureManager.ProcedureSubmissionTracker.class)))
         .thenThrow(new IllegalArgumentException("bad request"));
-    doCallRealMethod()
-        .when(manager)
-        .executeAlterOrDropTable(
-            eq(request), any(ProcedureManager.ProcedureSubmissionTracker.class));
     when(manager.executeMetadataAlterOrDropTable(request)).thenCallRealMethod();
 
     final MetadataDdlExecutionResult result = manager.executeMetadataAlterOrDropTable(request);

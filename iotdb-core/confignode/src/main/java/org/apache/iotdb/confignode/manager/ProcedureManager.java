@@ -225,14 +225,14 @@ import java.util.stream.Stream;
 public class ProcedureManager {
 
   /** Tracks whether a metadata DDL operation actually created, found, or reused a procedure. */
-  public static final class ProcedureSubmissionTracker {
+  static final class ProcedureSubmissionTracker {
     private boolean submitted;
 
-    public void markSubmitted() {
+    void markSubmitted() {
       submitted = true;
     }
 
-    public boolean isSubmitted() {
+    boolean isSubmitted() {
       return submitted;
     }
   }
@@ -2578,7 +2578,7 @@ public class ProcedureManager {
     return alterTableAddColumn(req, null);
   }
 
-  public TSStatus alterTableAddColumn(
+  TSStatus alterTableAddColumn(
       final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     return executeWithoutDuplicate(
@@ -2770,7 +2770,7 @@ public class ProcedureManager {
     return alterTableSetProperties(req, null);
   }
 
-  public TSStatus alterTableSetProperties(
+  TSStatus alterTableSetProperties(
       final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     return executeWithoutDuplicate(
@@ -2803,7 +2803,7 @@ public class ProcedureManager {
     return alterTableSetColumnProperties(req, null);
   }
 
-  public TSStatus alterTableSetColumnProperties(
+  TSStatus alterTableSetColumnProperties(
       final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final String columnName = ReadWriteIOUtils.readString(req.updateInfo);
     final SetTableColumnPropertiesProcedure procedure =
@@ -2830,7 +2830,7 @@ public class ProcedureManager {
     return alterTableRenameColumn(req, null);
   }
 
-  public TSStatus alterTableRenameColumn(
+  TSStatus alterTableRenameColumn(
       final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     return executeWithoutDuplicate(
@@ -2947,7 +2947,7 @@ public class ProcedureManager {
     return alterTableDropColumn(req, null);
   }
 
-  public TSStatus alterTableDropColumn(
+  TSStatus alterTableDropColumn(
       final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final String columnName = ReadWriteIOUtils.readString(req.updateInfo);
     if (req.isSetIsView() && req.isIsView()) {
@@ -3034,7 +3034,7 @@ public class ProcedureManager {
     return alterTableColumnDataType(req, null);
   }
 
-  public TSStatus alterTableColumnDataType(
+  TSStatus alterTableColumnDataType(
       TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     return executeWithoutDuplicate(
         req.database,
@@ -3058,7 +3058,7 @@ public class ProcedureManager {
     return dropTable(req, null);
   }
 
-  public TSStatus dropTable(
+  TSStatus dropTable(
       final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     if (isView) {
@@ -3143,7 +3143,7 @@ public class ProcedureManager {
     return renameTable(req, null);
   }
 
-  public TSStatus renameTable(
+  TSStatus renameTable(
       final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     final String newName = ReadWriteIOUtils.readString(req.updateInfo);

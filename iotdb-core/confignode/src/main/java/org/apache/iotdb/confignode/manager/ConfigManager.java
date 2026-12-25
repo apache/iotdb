@@ -3502,11 +3502,11 @@ public class ConfigManager implements IManager {
   }
 
   /**
-   * Executes the alter/drop table operation after leadership has been confirmed. Subclasses may
-   * override to customize metadata DDL routing; procedure-backed branches must pass the tracker so
-   * callers of {@link #executeMetadataAlterOrDropTable} observe submission accurately.
+   * Executes the alter/drop table operation after leadership has been confirmed. Procedure-backed
+   * branches pass the tracker so callers of {@link #executeMetadataAlterOrDropTable} observe
+   * submission accurately.
    */
-  protected TSStatus executeAlterOrDropTable(
+  private TSStatus executeAlterOrDropTable(
       final TAlterOrDropTableReq req,
       final @Nullable ProcedureManager.ProcedureSubmissionTracker tracker) {
     switch (AlterOrDropTableOperationType.getType(req.operationType)) {
