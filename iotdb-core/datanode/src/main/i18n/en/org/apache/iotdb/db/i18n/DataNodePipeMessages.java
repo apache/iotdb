@@ -22,6 +22,20 @@ package org.apache.iotdb.db.i18n;
 public final class DataNodePipeMessages {
 
   public static final String
+      LOG_FAILED_TO_DISCARD_RECEIVER_RUNTIME_SESSIONS_OF_PIPE_ARG_IN_CONNECTOR_SUBTASK_ARG_7C172003 =
+          "Failed to discard receiver runtime sessions of pipe {} in connector subtask {}.";
+
+  public static final String LOG_FAILED_TO_ABORT_ASYNC_TRANSFER_FOR_CLIENT_ARG_ARG_F71254AF =
+      "Failed to abort async transfer for client {}:{}.";
+
+  public static final String EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373 =
+      "IoTDB async client manager has been closed";
+  public static final String FAILED_TO_CLOSE_OR_INVALIDATE_CLIENT_WHEN =
+      "Failed to close or invalidate client when connector is closed. Client: {}, Exception: {}";
+  public static final String TIMED_OUT_WHEN_WAITING_FOR_CLIENT_HANDSHAKE =
+      "Timed out when waiting for client handshake finish.";
+
+  public static final String
       EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_ARG_CONTAINS_A_MISSING_TSFILE_DURING_HISTORICAL_EXTRACTION_129A5982 =
           "Pipe %s@%s: time partition %s contains a missing TsFile during historical extraction";
 
@@ -119,4 +133,12 @@ public final class DataNodePipeMessages {
           "Persisting pipe progress indexes before shutdown with timeout {} ms.";
   public static final String LOG_PIPE_PROGRESS_INDEXES_WERE_NOT_CONFIRMED_DURING_SHUTDOWN_8BDF83A8 =
       "Pipe progress indexes were not confirmed during shutdown.";
+  public static final String PIPE_SINK_SUBTASK_CLOSE_OPERATION_STILL_RUNNING = "is still running";
+  public static final String
+      PIPE_SINK_SUBTASK_CLOSE_OPERATION_WILL_RUN_AFTER_CURRENT_CONNECTOR_OPERATION =
+          "will run after the current connector operation finishes or when a cleanup thread becomes available";
+  public static final String PIPE_SINK_SUBTASK_CLOSE_TIMED_OUT =
+      "Timed out after {} ms when closing pipe connector subtask {}. Continue dropping it. The close operation {}.";
+  public static final String EXCEPTION_OCCURRED_WHEN_CLOSING_PIPE_CONNECTOR_SUBTASK =
+      "Exception occurred when closing pipe connector subtask {}, root cause: {}";
 }

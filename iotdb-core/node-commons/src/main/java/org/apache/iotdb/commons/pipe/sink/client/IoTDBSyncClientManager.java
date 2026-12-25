@@ -61,6 +61,7 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
   private final Map<TEndPoint, String> endPoint2HandshakeErrorMessage = new ConcurrentHashMap<>();
 
   private volatile long lastCheckClientStatusTimestamp = 0L;
+  private volatile boolean transfersAborted;
 
   private final LoadBalancer loadBalancer;
 
@@ -189,20 +190,12 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
 
   private boolean initClientAndStatus(
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus, final TEndPoint endPoint) {
+    if (transfersAborted) {
+      return false;
+    }
+    final IoTDBSyncClient client;
     try {
-      clientAndStatus.setLeft(
-          new IoTDBSyncClient(
-              new ThriftClientProperty.Builder()
-                  .setConnectionTimeoutMs(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs())
-                  .setRpcThriftCompressionEnabled(
-                      PIPE_CONFIG.isPipeSinkRPCThriftCompressionEnabled())
-                  .build(),
-              endPoint.getIp(),
-              endPoint.getPort(),
-              useSSL,
-              trustStorePath,
-              trustStorePwd));
-      return true;
+      client = openClient(endPoint);
     } catch (Exception e) {
       endPoint2HandshakeErrorMessage.put(endPoint, e.getMessage());
       PipeLogger.log(
@@ -214,6 +207,31 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
           e.getMessage());
       return false;
     }
+    synchronized (clientAndStatus) {
+      if (!transfersAborted) {
+        clientAndStatus.setLeft(client);
+        return true;
+      }
+    }
+    try {
+      client.close();
+    } catch (final Exception ignored) {
+      // Best effort cleanup after the manager has been closed.
+    }
+    return false;
+  }
+
+  private IoTDBSyncClient openClient(final TEndPoint endPoint) throws Exception {
+    return new IoTDBSyncClient(
+        new ThriftClientProperty.Builder()
+            .setConnectionTimeoutMs(PIPE_CONFIG.getPipeSinkHandshakeTimeoutMs())
+            .setRpcThriftCompressionEnabled(PIPE_CONFIG.isPipeSinkRPCThriftCompressionEnabled())
+            .build(),
+        endPoint.getIp(),
+        endPoint.getPort(),
+        useSSL,
+        trustStorePath,
+        trustStorePwd);
   }
 
   public void sendHandshakeReq(final Pair<IoTDBSyncClient, Boolean> clientAndStatus) {
@@ -295,8 +313,25 @@ public abstract class IoTDBSyncClientManager extends IoTDBClientManager implemen
     return loadBalancer.getClient();
   }
 
+  public void abortTransfers() {
+    transfersAborted = true;
+    for (final Map.Entry<TEndPoint, Pair<IoTDBSyncClient, Boolean>> entry :
+        endPoint2ClientAndStatus.entrySet()) {
+      final IoTDBSyncClient client = entry.getValue().getLeft();
+      if (client == null) {
+        continue;
+      }
+      try {
+        client.abortTransfer();
+      } catch (final Exception ignored) {
+        // Best effort interruption of an in-flight transfer.
+      }
+    }
+  }
+
   @Override
   public void close() {
+    transfersAborted = true;
     for (final Map.Entry<TEndPoint, Pair<IoTDBSyncClient, Boolean>> entry :
         endPoint2ClientAndStatus.entrySet()) {
       final TEndPoint endPoint = entry.getKey();
