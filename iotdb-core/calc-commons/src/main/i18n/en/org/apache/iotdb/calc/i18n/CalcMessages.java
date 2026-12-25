@@ -662,4 +662,8 @@ public final class CalcMessages {
   public static final String
       EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465 =
           "VARIANT column cannot be used as %s key because it has no super type.";
+
+  public static final String
+      EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_AN_ORDERABLE_ARGUMENT_BUT_THE_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_17746E73 =
+          "Aggregate function %s requires an orderable argument, but the VARIANT column has no super type.";
 }

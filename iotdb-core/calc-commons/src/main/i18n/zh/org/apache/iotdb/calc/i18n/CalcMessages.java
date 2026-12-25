@@ -635,4 +635,8 @@ public final class CalcMessages {
   public static final String
       EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465 =
           "VARIANT 列不能用作 %s 的键，因为它没有超类型。";
+
+  public static final String
+      EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_AN_ORDERABLE_ARGUMENT_BUT_THE_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_17746E73 =
+          "聚合函数 %s 要求可排序的参数，但 VARIANT 列没有超类型。";
 }

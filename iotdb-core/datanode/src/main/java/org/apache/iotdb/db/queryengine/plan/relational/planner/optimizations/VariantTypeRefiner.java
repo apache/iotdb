@@ -47,6 +47,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -69,8 +70,9 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
  *       superType getters;
  *   <li>re-infers placeholder-typed project expressions bottom-up from the refined inputs and
  *       writes the refined output types into the TypeProvider ({@link SymbolAllocator});
- *   <li>refines MIN/MAX aggregation outputs to the argument superType (first/last/mode keep the raw
- *       VARIANT value and stay VARIANT);
+ *   <li>refines the output of value-type aggregations (MIN/MAX/EXTREME/PERCENTILE/
+ *       APPROX_PERCENTILE) to the argument superType (first/last/mode/*_by keep the raw VARIANT
+ *       value and stay VARIANT);
  *   <li>updates the response dataset header of refined output columns.
  * </ol>
  *
@@ -79,6 +81,18 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
  * through untouched, so pure scalar queries keep their plan byte-for-byte.
  */
 public class VariantTypeRefiner implements PlanOptimizer {
+
+  /**
+   * Aggregates whose result is a value of the input column type (argument 0), so the output symbol
+   * type follows the refined superType of that argument.
+   */
+  private static final Set<String> VALUE_TYPE_AGGREGATES =
+      Set.of(
+          SqlConstant.MIN,
+          SqlConstant.MAX,
+          SqlConstant.EXTREME,
+          SqlConstant.PERCENTILE,
+          SqlConstant.APPROX_PERCENTILE);
 
   private final PlannerContext plannerContext;
   private final IrTypeAnalyzer typeAnalyzer;
@@ -226,8 +240,10 @@ public class VariantTypeRefiner implements PlanOptimizer {
     }
 
     /**
-     * MIN/MAX output the superType of the input column, so a placeholder VARIANT output is replaced
-     * by the refined argument type. first/last/mode keep the raw VARIANT value and stay VARIANT.
+     * Aggregates whose result is a value of the input column's type (MIN/MAX/EXTREME/PERCENTILE/
+     * APPROX_PERCENTILE) output the superType of the input column, so a placeholder VARIANT output
+     * is replaced by the refined argument type. first/last/mode/*_by keep the raw VARIANT value and
+     * stay VARIANT.
      */
     private void refineAggregation(AggregationNode aggregationNode) {
       for (Map.Entry<Symbol, AggregationNode.Aggregation> entry :
@@ -239,14 +255,14 @@ public class VariantTypeRefiner implements PlanOptimizer {
         }
         AggregationNode.Aggregation aggregation = entry.getValue();
         String functionName = aggregation.getResolvedFunction().getSignature().getName();
-        if (!SqlConstant.MIN.equals(functionName) && !SqlConstant.MAX.equals(functionName)) {
+        if (!VALUE_TYPE_AGGREGATES.contains(functionName.toLowerCase(Locale.ENGLISH))) {
           continue;
         }
-        List<Expression> arguments = aggregation.getArguments();
-        if (arguments.size() != 1 || !(arguments.get(0) instanceof SymbolReference)) {
+        Expression argument = aggregation.getArguments().get(0);
+        if (!(argument instanceof SymbolReference)) {
           continue;
         }
-        Type argumentType = symbolType(Symbol.from((SymbolReference) arguments.get(0)));
+        Type argumentType = symbolType(Symbol.from(argument));
         if (argumentType == null || VARIANT.equals(argumentType)) {
           continue;
         }

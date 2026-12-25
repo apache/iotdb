@@ -26,6 +26,7 @@ import org.apache.tsfile.read.common.type.Type;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isCharType;
@@ -39,9 +40,10 @@ import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils
  * VariantTypeRefiner} replaces the VARIANT placeholder of a scan column with its superType, so a
  * non-VARIANT argument type here is the superType and is validated as such. A leftover VARIANT
  * placeholder (or no type at all) means the superType is unresolved — no device type reported, or
- * mixed families. Keys (GROUP BY / ORDER BY / DISTINCT / JOIN) are rejected in that case because no
- * hash or comparator can be built; aggregate and scalar arguments are let through and execution
- * fails on the per-value mismatch.
+ * mixed families. Keys (GROUP BY / ORDER BY / DISTINCT / JOIN) and orderable aggregate arguments
+ * (min/max/extreme, *_by order key) are rejected in that case because no hash or comparator can be
+ * built; other aggregate and scalar arguments are let through and execution fails on the per-value
+ * mismatch.
  */
 public final class VariantOperatorValidator {
 
@@ -94,10 +96,18 @@ public final class VariantOperatorValidator {
           "concat",
           "strcmp");
 
+  /** Orderable aggregate argument positions: min/max/extreme value, max_by/min_by order key. */
+  private static final Map<String, Integer> ORDERABLE_ARGUMENT_POSITIONS =
+      Map.of("min", 0, "max", 0, "extreme", 0, "max_by", 1, "min_by", 1);
+
   private VariantOperatorValidator() {}
 
   public static void validateAggregate(String functionName, List<Type> argumentTypes) {
     String name = functionName.toLowerCase(Locale.ENGLISH);
+    Integer orderablePosition = ORDERABLE_ARGUMENT_POSITIONS.get(name);
+    if (orderablePosition != null) {
+      checkOrderableArgument(functionName, argumentTypes, orderablePosition);
+    }
     if (MATH_NUMERIC_AGGREGATES.contains(name)) {
       checkNumericArgument(
           CalcMessages
@@ -171,6 +181,22 @@ public final class VariantOperatorValidator {
           checkCharArgument(functionName, argumentTypes, i);
         }
       }
+    }
+  }
+
+  /**
+   * An orderable aggregation argument on an unresolved VARIANT column fails the build with a clear
+   * message instead of a datatype error at execution: without a superType the values have no common
+   * order.
+   */
+  private static void checkOrderableArgument(
+      String functionName, List<Type> argumentTypes, int position) {
+    if (position < argumentTypes.size() && isVariantType(argumentTypes.get(position))) {
+      throw new SemanticException(
+          String.format(
+              CalcMessages
+                  .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_AN_ORDERABLE_ARGUMENT_BUT_THE_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_17746E73,
+              functionName));
     }
   }
 

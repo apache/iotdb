@@ -44,6 +44,7 @@ import org.apache.iotdb.calc.execution.operator.process.UnpivotOperator;
 import org.apache.iotdb.calc.execution.operator.process.ValuesOperator;
 import org.apache.iotdb.calc.execution.operator.process.fill.IFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.ILinearFill;
+import org.apache.iotdb.calc.execution.operator.process.fill.VariantAwareFill;
 import org.apache.iotdb.calc.execution.operator.process.function.TableFunctionLeafOperator;
 import org.apache.iotdb.calc.execution.operator.process.function.TableFunctionOperator;
 import org.apache.iotdb.calc.execution.operator.process.gapfill.GapFillWGroupWMoOperator;
@@ -223,6 +224,7 @@ import static org.apache.ratis.thirdparty.com.google.common.collect.Iterables.ge
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 /** This Visitor is responsible for transferring Table PlanNode Tree to Table Operator Tree. */
 public abstract class TableOperatorGenerator<
@@ -230,10 +232,18 @@ public abstract class TableOperatorGenerator<
     implements ICoreQueryPlanVisitor<Operator, C> {
 
   /**
-   * Aggregates that keep the raw VARIANT value instead of being built with the column superType.
+   * Aggregates whose arguments are carried raw as VARIANT values instead of being built with the
+   * column superType: first/last/mode/*_by return the raw value, count/count_if never read the
+   * value through its type.
    */
-  private static final Set<String> VARIANT_RAW_AGGREGATES =
-      Set.of("first", "last", "mode", "first_by", "last_by", "max_by", "min_by");
+  private static final Set<String> VARIANT_UNREFINED_AGGREGATES =
+      Set.of("first", "last", "mode", "first_by", "last_by", "count", "count_all", "count_if");
+
+  /**
+   * Aggregates carrying their returned value (argument 0) raw but comparing their key (argument 1),
+   * which is therefore built with the refined superType like min/max.
+   */
+  private static final Set<String> VARIANT_RAW_VALUE_KEY_AGGREGATES = Set.of("max_by", "min_by");
 
   protected final M metadata;
 
@@ -706,9 +716,13 @@ public abstract class TableOperatorGenerator<
     IFill[] constantFill = new IFill[inputColumnCount];
     for (int i = 0; i < inputColumnCount; i++) {
       constantFill[i] =
-          TypeServices.VALUE_FILL_SERVICE
-              .call(Type.fromTsDataType(inputDataTypes.get(i)))
-              .create(filledValue, context.getZoneId());
+          new VariantAwareFill(
+              TypeServices.VALUE_FILL_SERVICE
+                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
+                  .create(filledValue, context.getZoneId()),
+              TypeServices.VALUE_FILL_SERVICE
+                  .call(VARIANT)
+                  .create(filledValue, context.getZoneId()));
     }
     return constantFill;
   }
@@ -1307,8 +1321,17 @@ public abstract class TableOperatorGenerator<
                 ? typeProvider.getTableModelType(argumentSymbol)
                 : null);
       }
-      VariantOperatorValidator.validateAggregate(
-          aggregation.getResolvedFunction().getSignature().getName(), argumentTypes);
+      String functionName = aggregation.getResolvedFunction().getSignature().getName();
+      VariantOperatorValidator.validateAggregate(functionName, argumentTypes);
+      // DISTINCT aggregation keys and approx_count_distinct values are hashed by type, like GROUP
+      // BY keys.
+      if (aggregation.isDistinct() || "approx_count_distinct".equalsIgnoreCase(functionName)) {
+        List<Type> hashKeyTypes =
+            aggregation.isDistinct() ? argumentTypes : argumentTypes.subList(0, 1);
+        for (Type keyType : hashKeyTypes) {
+          VariantOperatorValidator.validateKey(keyType, "DISTINCT");
+        }
+      }
     }
     for (Symbol groupingKey : node.getGroupingKeys()) {
       VariantOperatorValidator.validateKey(typeProvider.getTableModelType(groupingKey), "GROUP BY");
@@ -1319,19 +1342,17 @@ public abstract class TableOperatorGenerator<
    * The aggregation signature carries the analyze-time VARIANT placeholder for VARIANT arguments;
    * the FE VariantTypeRefiner replaced the refined symbol type with the column superType, so the
    * accumulator must be built with the superType (e.g. MIN/MAX of a numeric VARIANT column read
-   * through the INT64 getters). first/last/mode keep the raw VARIANT value.
+   * through the INT64 getters). first/last/mode keep the raw VARIANT value; max_by/min_by keep the
+   * returned value (argument 0) raw but compare the key (argument 1) through the superType.
    */
   private List<TSDataType> resolveAggregationArgumentTypes(
       AggregationNode.Aggregation aggregation, ITableTypeProvider typeProvider) {
-    String functionName = aggregation.getResolvedFunction().getSignature().getName();
-    boolean keepRawVariant =
-        VARIANT_RAW_AGGREGATES.contains(functionName.toLowerCase(Locale.ENGLISH));
     List<Type> signatureTypes = aggregation.getResolvedFunction().getSignature().getArgumentTypes();
     List<Expression> arguments = aggregation.getArguments();
     List<TSDataType> argumentTypes = new ArrayList<>(signatureTypes.size());
     for (int i = 0; i < signatureTypes.size(); i++) {
       TSDataType signatureType = InternalTypeManager.getTSDataType(signatureTypes.get(i));
-      if (!keepRawVariant
+      if (isRefinableVariantArgument(aggregation, i)
           && signatureType == TSDataType.VARIANT
           && i < arguments.size()
           && arguments.get(i) instanceof SymbolReference) {
@@ -1347,6 +1368,26 @@ public abstract class TableOperatorGenerator<
       argumentTypes.add(signatureType);
     }
     return argumentTypes;
+  }
+
+  /**
+   * Whether a VARIANT argument of the aggregate is built with the refined superType. The value an
+   * aggregate returns (first/last/mode/*_by argument 0) is carried raw; the comparison key of
+   * max_by/min_by (argument 1) is compared like min/max, so it keeps the refined superType;
+   * count/count_if never read the argument type unless DISTINCT hashes it.
+   */
+  private static boolean isRefinableVariantArgument(
+      AggregationNode.Aggregation aggregation, int position) {
+    if (aggregation.isDistinct()) {
+      // DISTINCT hashes the argument by its type, like GROUP BY keys
+      return true;
+    }
+    String name =
+        aggregation.getResolvedFunction().getSignature().getName().toLowerCase(Locale.ENGLISH);
+    if (VARIANT_RAW_VALUE_KEY_AGGREGATES.contains(name)) {
+      return position == 1;
+    }
+    return !VARIANT_UNREFINED_AGGREGATES.contains(name);
   }
 
   protected AggregationOperator planGlobalAggregation(

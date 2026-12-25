@@ -75,10 +75,26 @@ public class VariantOperatorValidatorTest {
 
   @Test
   public void testPassThroughAggregates() {
-    for (String functionName : Arrays.asList("min", "max", "first", "last", "mode", "count")) {
+    for (String functionName : Arrays.asList("first", "last", "mode", "count")) {
       VariantOperatorValidator.validateAggregate(functionName, List.of(TEXT));
       VariantOperatorValidator.validateAggregate(functionName, List.of(VARIANT));
     }
+    // min/max require an orderable argument: a resolved superType passes, unresolved is rejected
+    for (String functionName : Arrays.asList("min", "max")) {
+      VariantOperatorValidator.validateAggregate(functionName, List.of(TEXT));
+      VariantOperatorValidator.validateAggregate(functionName, List.of(INT64));
+      assertRejected(
+          () -> VariantOperatorValidator.validateAggregate(functionName, List.of(VARIANT)));
+    }
+    // extreme also requires numeric: resolved non-numeric fails the numeric check, unresolved has
+    // no superType; max_by/min_by order key (arg 1) must be orderable
+    VariantOperatorValidator.validateAggregate("extreme", List.of(DOUBLE));
+    assertRejected(() -> VariantOperatorValidator.validateAggregate("extreme", List.of(VARIANT)));
+    VariantOperatorValidator.validateAggregate("max_by", List.of(VARIANT, INT64));
+    assertRejected(
+        () -> VariantOperatorValidator.validateAggregate("max_by", List.of(INT64, VARIANT)));
+    assertRejected(
+        () -> VariantOperatorValidator.validateAggregate("min_by", List.of(INT64, VARIANT)));
   }
 
   @Test

@@ -23,6 +23,7 @@ import org.apache.iotdb.calc.execution.operator.process.fill.constant.VariantCon
 import org.apache.iotdb.calc.execution.operator.process.fill.linear.VariantLinearFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.next.VariantNextFill;
 import org.apache.iotdb.calc.execution.operator.process.fill.previous.VariantPreviousFill;
+import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
 import org.apache.iotdb.calc.utils.TypeServices;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BinaryLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
@@ -38,6 +39,7 @@ import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.time.ZoneId;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -272,6 +274,58 @@ public class VariantFillTest {
     assertEquals(13L, result.getLong(0));
     assertEquals(TSDataType.INT64, result.getTsPrimitiveType(1).getDataType());
     assertEquals(16L, result.getLong(1));
+  }
+
+  @Test
+  public void testRefinedVariantColumnKeepsVariantColumnThroughFill() {
+    // The FE refiner refines the symbol type to the superType (INT64), while the physical column
+    // is still a VariantColumn carrying per-row logical types.
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
+    builder.writeInt(10).appendNull().writeLong(20L);
+    Column values = builder.build();
+    Column times = new LongColumn(3, Optional.empty(), new long[] {1, 2, 3});
+
+    IFill[] fills =
+        CommonOperatorUtils.getPreviousFill(
+            1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+    assertTrue(fills[0] instanceof VariantAwareFill);
+    Column result = fills[0].fill(times, values);
+
+    // the fill keeps the row-level type: the filled row is INT32 like its previous value
+    assertEquals(TSDataType.INT32, result.getTsPrimitiveType(0).getDataType());
+    assertEquals(TSDataType.INT32, result.getTsPrimitiveType(1).getDataType());
+    assertEquals(10, result.getInt(1));
+    assertEquals(TSDataType.INT64, result.getTsPrimitiveType(2).getDataType());
+  }
+
+  @Test
+  public void testTypedColumnStillUsesTypedFillUnderVariantAwareWrapper() {
+    Column values =
+        new LongColumn(
+            3, Optional.of(new boolean[] {false, true, false}), new long[] {10L, 0L, 20L});
+    Column times = new LongColumn(3, Optional.empty(), new long[] {1, 2, 3});
+
+    IFill[] fills =
+        CommonOperatorUtils.getPreviousFill(
+            1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+    Column result = fills[0].fill(times, values);
+    assertEquals(TSDataType.INT64, result.getDataType());
+    assertEquals(10L, result.getLong(1));
+  }
+
+  @Test
+  public void testRefinedVariantColumnLinearFillKeepsVariantColumn() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
+    builder.writeInt(10).appendNull().writeInt(20);
+    Column times = new LongColumn(3, Optional.empty(), new long[] {0, 10, 20});
+
+    ILinearFill[] fills = CommonOperatorUtils.getLinearFill(1, List.of(TSDataType.INT64));
+    assertTrue(fills[0] instanceof VariantAwareLinearFill);
+    Column result = fills[0].fill(times, builder.build(), 0);
+
+    // interpolated between two INT32 rows stays INT32 (no INT64 materialization)
+    assertEquals(TSDataType.INT32, result.getTsPrimitiveType(1).getDataType());
+    assertEquals(15, result.getInt(1));
   }
 
   private static ILinearFill freshLinearFill() {
