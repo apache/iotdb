@@ -104,11 +104,11 @@ public enum TableBuiltinTableFunction {
   }
 
   public static boolean isBuiltInTableFunction(String functionName) {
-    return BUILT_IN_TABLE_FUNCTION_NAME.contains(functionName.toLowerCase());
+    return BUILT_IN_TABLE_FUNCTION_NAME.contains(functionName.toLowerCase(Locale.ROOT));
   }
 
   public static TableFunction getBuiltinTableFunction(String functionName) {
-    switch (functionName.toLowerCase()) {
+    switch (functionName.toLowerCase(Locale.ROOT)) {
       case "tumble":
         return new TumbleTableFunction();
       case "hop":
