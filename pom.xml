@@ -1340,9 +1340,11 @@
                     Add argLine for Java 17 and above, due to
                     [JEP 260: Encapsulate Most Internal APIs],
                     [JEP 396: Strongly Encapsulate JDK Internals by Default],
-                    [JEP 403: Strongly Encapsulate JDK Internals]
+                    [JEP 403: Strongly Encapsulate JDK Internals],
+                    [JEP 472: Prepare to Restrict the Use of JNI]
                 -->
                 <argLine><![CDATA[
+                        --enable-native-access=ALL-UNNAMED
                         --add-opens=java.base/java.lang=ALL-UNNAMED
                         --add-opens=java.base/java.lang.reflect=ALL-UNNAMED
                         --add-opens=java.base/java.util=ALL-UNNAMED

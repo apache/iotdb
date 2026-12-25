@@ -148,6 +148,7 @@ illegal_access_params="$illegal_access_params --add-opens=java.base/java.util=AL
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.nio=ALL-UNNAMED"
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.io=ALL-UNNAMED"
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.net=ALL-UNNAMED"
+illegal_access_params="$illegal_access_params --enable-native-access=ALL-UNNAMED"
 
 
 # ConfigNode: suggest 30% of system memory (3/10), cap at 8 GB.
