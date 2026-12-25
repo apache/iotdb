@@ -75,7 +75,7 @@ public class ExportDataTable extends AbstractExportData {
             case BLOB -> SessionDataSet.DataIterator::getBlob;
             case BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TEXT, STRING, OBJECT ->
                 SessionDataSet.DataIterator::getObject;
-            case ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR, VARIANT ->
                 throw new UnSupportedDataTypeException(
                     String.format(
                         CliMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_B411C29E,

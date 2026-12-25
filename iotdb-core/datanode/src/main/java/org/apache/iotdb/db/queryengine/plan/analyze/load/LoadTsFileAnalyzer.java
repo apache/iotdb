@@ -841,8 +841,9 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
           IoTDBDescriptor.getInstance().getConfig().isCacheLastValuesForLoad());
       getOrCreateTableSchemaCache().setCurrentTimeIndex(tsFileResource.getTimeIndex());
 
-      for (IDeviceID deviceId : device2TimeseriesMetadata.keySet()) {
-        getOrCreateTableSchemaCache().autoCreateAndVerify(deviceId);
+      for (final Map.Entry<IDeviceID, List<TimeseriesMetadata>> entry :
+          device2TimeseriesMetadata.entrySet()) {
+        getOrCreateTableSchemaCache().autoCreateAndVerify(entry.getKey(), entry.getValue());
       }
 
       writePointCount += getWritePointCount(device2TimeseriesMetadata);

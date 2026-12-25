@@ -31,6 +31,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTe
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
@@ -641,7 +642,33 @@ public class InsertTabletNodeSerdeTest {
         hashTestNode(TSDataType.FLOAT, new float[] {0.0f}));
   }
 
+  @Test
+  public void testVariantRowsDetermineHashCode() throws IllegalPathException {
+    final VariantArray leftValues = new VariantArray(2);
+    leftValues.setInt(0, 7);
+    leftValues.setDouble(1, 2.5);
+
+    final VariantArray rightValues = new VariantArray(4);
+    rightValues.setInt(0, 7);
+    rightValues.setDouble(1, 2.5);
+    rightValues.setBoolean(2, true);
+
+    final InsertTabletNode left = hashTestNode(TSDataType.VARIANT, leftValues, 2);
+    final InsertTabletNode right = hashTestNode(TSDataType.VARIANT, rightValues, 2);
+    Assert.assertEquals(left, right);
+    Assert.assertEquals(left.hashCode(), right.hashCode());
+
+    final Set<InsertTabletNode> nodes = new HashSet<>();
+    nodes.add(left);
+    Assert.assertTrue(nodes.contains(right));
+  }
+
   private InsertTabletNode hashTestNode(TSDataType type, Object values)
+      throws IllegalPathException {
+    return hashTestNode(type, values, 1);
+  }
+
+  private InsertTabletNode hashTestNode(TSDataType type, Object values, int rowCount)
       throws IllegalPathException {
     return new InsertTabletNode(
         new PlanNodeId("hash"),
@@ -649,9 +676,9 @@ public class InsertTabletNodeSerdeTest {
         false,
         new String[] {"s"},
         new TSDataType[] {type},
-        new long[] {1},
+        rowCount == 1 ? new long[] {1} : new long[] {1, 2},
         null,
         new Object[] {values},
-        1);
+        rowCount);
   }
 }

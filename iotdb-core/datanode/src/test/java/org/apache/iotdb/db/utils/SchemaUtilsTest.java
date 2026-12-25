@@ -93,7 +93,8 @@ public class SchemaUtilsTest {
       for (TSDataType tsDataType : TSDataType.values()) {
         if (tsDataType == TSDataType.UNKNOWN
             || tsDataType == TSDataType.VECTOR
-            || tsDataType == TSDataType.OBJECT) {
+            || tsDataType == TSDataType.OBJECT
+            || tsDataType == TSDataType.VARIANT) {
           continue;
         }
         List<IChunkMetadata> valueChunkMetadatas = new ArrayList<>(1);

@@ -60,8 +60,11 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.file.metadata.TimeseriesMetadata;
 import org.apache.tsfile.read.TsFileSequenceReader;
+import org.apache.tsfile.read.common.type.TypeEnum;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.RamUsageEstimator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,7 +74,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -107,12 +110,16 @@ public class LoadTsFileTableSchemaCache {
   /** Tables whose schema has already been created and verified for the file being analyzed. */
   private final Set<String> verifiedTables = new HashSet<>();
 
+  // Preserve the same field order for every device in a table.
+  private final Map<String, Map<String, Integer>> tableVariantColumnIndices = new HashMap<>();
+
   private final Metadata metadata;
   private final MPPQueryContext context;
   private final boolean shouldVerifyDataType;
   private final boolean allowAutoCreateSchema;
 
   private Map<String, Set<IDeviceID>> currentBatchTable2Devices;
+  private final Map<IDeviceID, TSDataType[]> currentBatchDeviceColumnTypes = new HashMap<>();
 
   // tableName -> Pair<device column count, device column mapping>
   private Map<String, Pair<Integer, Map<Integer, Integer>>> tableTagColumnMapper = new HashMap<>();
@@ -169,13 +176,20 @@ public class LoadTsFileTableSchemaCache {
       final Map<String, org.apache.tsfile.file.metadata.TableSchema> tableSchemaMap) {
     this.tableSchemaMap = tableSchemaMap;
     this.verifiedTables.clear();
+    this.tableVariantColumnIndices.clear();
   }
 
-  public void autoCreateAndVerify(final IDeviceID device) throws LoadAnalyzeException {
+  public void autoCreateAndVerify(
+      final IDeviceID device, final List<TimeseriesMetadata> measurements)
+      throws LoadAnalyzeException {
     if (isDeviceDeletedByMods(device)) {
       return;
     }
 
+    // A device may span metadata batches. Wait for the next device to flush the complete row.
+    if (shouldFlushDevices() && !currentBatchDeviceColumnTypes.containsKey(device)) {
+      flush();
+    }
     try {
       createTableAndDatabaseIfNecessary(device.getTableName());
     } catch (final Exception e) {
@@ -189,9 +203,8 @@ public class LoadTsFileTableSchemaCache {
       }
     }
 
-    // TODO: add permission check and record auth cost
-    addDevice(device);
-    if (shouldFlushDevices()) {
+    addDevice(device, measurements);
+    if (!tableVariantColumnIndices.containsKey(device.getTableName()) && shouldFlushDevices()) {
       flush();
     }
   }
@@ -210,7 +223,7 @@ public class LoadTsFileTableSchemaCache {
     }
   }
 
-  private void addDevice(final IDeviceID device) {
+  private void addDevice(final IDeviceID device, final List<TimeseriesMetadata> measurements) {
     final String tableName = device.getTableName();
     long memoryUsageSizeInBytes = 0;
     if (!currentBatchTable2Devices.containsKey(tableName)) {
@@ -219,6 +232,28 @@ public class LoadTsFileTableSchemaCache {
     if (currentBatchTable2Devices.computeIfAbsent(tableName, k -> new HashSet<>()).add(device)) {
       memoryUsageSizeInBytes += device.ramBytesUsed();
       currentBatchDevicesCount++;
+    }
+
+    final Map<String, Integer> indices = tableVariantColumnIndices.get(tableName);
+    if (indices != null) {
+      TSDataType[] types = currentBatchDeviceColumnTypes.get(device);
+      if (types == null) {
+        types = new TSDataType[indices.size()];
+        currentBatchDeviceColumnTypes.put(device, types);
+        // Account for both the source row and its mutable copy during validation.
+        memoryUsageSizeInBytes += 2L * RamUsageEstimator.shallowSizeOf(types);
+      }
+      for (final TimeseriesMetadata measurement : measurements) {
+        final Integer index = indices.get(measurement.getMeasurementId());
+        if (index == null || measurement.getStatistics().getCount() == 0) {
+          continue;
+        }
+        // The table declares VARIANT, but the device's series stores the physical chunk type.
+        final TSDataType type = measurement.getTsDataType();
+        if (!isUnknownVariantType(type)) {
+          types[index] = type;
+        }
+      }
     }
 
     if (memoryUsageSizeInBytes > 0) {
@@ -231,19 +266,27 @@ public class LoadTsFileTableSchemaCache {
     return !block.hasEnoughMemory() || currentBatchDevicesCount >= BATCH_FLUSH_TABLE_DEVICE_NUMBER;
   }
 
-  public void flush() {
+  public void flush() throws LoadAnalyzeException {
     doAutoCreateAndVerify();
     clearDevices();
   }
 
-  private void doAutoCreateAndVerify() throws SemanticException {
+  private void doAutoCreateAndVerify() throws SemanticException, LoadAnalyzeException {
     if (currentBatchTable2Devices.isEmpty()) {
       return;
     }
 
     try {
-      getTableSchemaValidationIterator()
-          .forEachRemaining(o -> metadata.validateDeviceSchema(o, context));
+      for (final Map.Entry<String, Set<IDeviceID>> entry : currentBatchTable2Devices.entrySet()) {
+        final String tableName = entry.getKey();
+        final List<IDeviceID> devices = new ArrayList<>(entry.getValue());
+        final ITableDeviceSchemaValidation request =
+            createTableSchemaValidation(tableName, devices);
+        metadata.validateDeviceSchema(request, context);
+        validateVariantColumnTypes(devices, request);
+      }
+    } catch (LoadAnalyzeTypeMismatchException e) {
+      throw e;
     } catch (Exception e) {
       // Preserve region unavailability so Active LOAD can retry while schema regions recover.
       Throwable current = e;
@@ -270,13 +313,63 @@ public class LoadTsFileTableSchemaCache {
     }
   }
 
-  private Iterator<ITableDeviceSchemaValidation> getTableSchemaValidationIterator() {
-    return currentBatchTable2Devices.keySet().stream()
-        .map(this::createTableSchemaValidation)
-        .iterator();
+  private void validateVariantColumnTypes(
+      final List<IDeviceID> devices, final ITableDeviceSchemaValidation request)
+      throws LoadAnalyzeTypeMismatchException {
+    final List<String> columns = request.getVariantColumnNameList();
+    final List<TSDataType[]> confirmedTypes = request.getVariantColumnTypeList();
+    for (int row = 0; row < confirmedTypes.size(); row++) {
+      final IDeviceID device = devices.get(row);
+      final TSDataType[] sourceTypes = currentBatchDeviceColumnTypes.get(device);
+      final TSDataType[] targetTypes = confirmedTypes.get(row);
+      for (int i = 0; i < columns.size(); i++) {
+        final TSDataType sourceType = sourceTypes[i];
+        final TSDataType targetType = targetTypes[i];
+        if (sourceType == null
+            || isUnknownVariantType(targetType)
+            || targetType.isCompatible(sourceType)) {
+          continue;
+        }
+        final String message =
+            String.format(
+                DataNodeQueryMessages
+                    .MESSAGE_VARIANT_DATA_TYPE_MISMATCH_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_SOURCE_TYPE_ARG_TARGET_TYPE_ARG_FA2F8E06,
+                device,
+                request.getTableName(),
+                columns.get(i),
+                sourceType,
+                targetType);
+        if (shouldVerifyDataType) {
+          throw new LoadAnalyzeTypeMismatchException(message);
+        }
+        if (LOGGER.isDebugEnabled()) {
+          LOGGER.debug(message);
+        }
+      }
+    }
   }
 
-  private ITableDeviceSchemaValidation createTableSchemaValidation(String tableName) {
+  private static boolean isUnknownVariantType(final TSDataType dataType) {
+    return Objects.isNull(dataType)
+        || dataType == TSDataType.UNKNOWN
+        || dataType == TSDataType.VARIANT;
+  }
+
+  private ITableDeviceSchemaValidation createTableSchemaValidation(
+      final String tableName, final List<IDeviceID> sourceDevices) {
+    final Map<String, Integer> indices = tableVariantColumnIndices.get(tableName);
+    final List<String> columns =
+        indices == null ? Collections.emptyList() : List.copyOf(indices.keySet());
+    final List<TSDataType[]> types;
+    if (columns.isEmpty()) {
+      types = Collections.emptyList();
+    } else {
+      // validateDeviceSchema fills existing bindings in place. Keep the file types for comparison.
+      types = new ArrayList<>(sourceDevices.size());
+      for (final IDeviceID device : sourceDevices) {
+        types.add(currentBatchDeviceColumnTypes.get(device).clone());
+      }
+    }
     return new ITableDeviceSchemaValidation() {
 
       @Override
@@ -299,7 +392,7 @@ public class LoadTsFileTableSchemaCache {
           LOGGER.warn(DataNodeQueryMessages.FAILED_TO_FIND_TAG_COLUMN_MAPPING_FOR_TABLE, tableName);
         }
 
-        for (final IDeviceID device : currentBatchTable2Devices.get(tableName)) {
+        for (final IDeviceID device : sourceDevices) {
           if (Objects.isNull(tagColumnCountAndMapper)) {
             devices.add(Arrays.copyOfRange(device.getSegments(), 1, device.getSegments().length));
             continue;
@@ -327,7 +420,17 @@ public class LoadTsFileTableSchemaCache {
 
       @Override
       public List<Object[]> getAttributeValueList() {
-        return Collections.nCopies(currentBatchTable2Devices.get(tableName).size(), new Object[0]);
+        return Collections.nCopies(sourceDevices.size(), new Object[0]);
+      }
+
+      @Override
+      public List<String> getVariantColumnNameList() {
+        return columns;
+      }
+
+      @Override
+      public List<TSDataType[]> getVariantColumnTypeList() {
+        return types;
       }
     };
   }
@@ -485,6 +588,12 @@ public class LoadTsFileTableSchemaCache {
     for (ColumnSchema column : realSchema.getColumns()) {
       if (column.getColumnCategory() == TsTableColumnCategory.FIELD) {
         fieldColumnNameToSchema.put(column.getName(), column);
+        if (column.getType().getTypeEnum() == TypeEnum.VARIANT) {
+          final Map<String, Integer> indices =
+              tableVariantColumnIndices.computeIfAbsent(
+                  realSchema.getTableName(), key -> new LinkedHashMap<>());
+          indices.put(column.getName(), indices.size());
+        }
       }
     }
 
@@ -509,7 +618,11 @@ public class LoadTsFileTableSchemaCache {
               TSDataType.valueOf(realColumn.getType().getTypeEnum().name());
           final TSDataType fileDataType =
               TSDataType.valueOf(fileColumn.getType().getTypeEnum().name());
-          if (!realDataType.isCompatible(fileDataType)) {
+          // VARIANT conversion is validated per value during tablet conversion. A column-level
+          // comparison cannot reject a compatible physical type before that conversion runs.
+          if (realDataType != TSDataType.VARIANT
+              && fileDataType != TSDataType.VARIANT
+              && !realDataType.isCompatible(fileDataType)) {
             final String message =
                 String.format(
                     DataNodeQueryMessages
@@ -604,6 +717,7 @@ public class LoadTsFileTableSchemaCache {
 
   private void clearDevices() {
     currentBatchTable2Devices.clear();
+    currentBatchDeviceColumnTypes.clear();
     block.reduceMemoryUsage(batchTable2DevicesMemoryUsageSizeInBytes);
     batchTable2DevicesMemoryUsageSizeInBytes = 0;
     currentBatchDevicesCount = 0;

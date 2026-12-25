@@ -221,7 +221,7 @@ public class PipeMemoryWeightUtil {
       if (i < deviceIdSize) {
         // A device id column holds the same reference in every row of the tablet
         totalSizeInBytes += 8;
-      } else if (dataType.isBinary()) {
+      } else if (dataType.isBinary() || dataType == TSDataType.VARIANT) {
         // The size of a variable length value is unknown before it is decoded, so the average size
         // of the page is used. A page may hold nulls, hence the floor of one reference.
         ++binaryColumnCount;

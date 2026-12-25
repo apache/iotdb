@@ -74,7 +74,7 @@ public class PrimitiveArrayManager {
   private static final double POOLED_ARRAYS_MEMORY_THRESHOLD =
       POOLED_ARRAYS_MEMORY_BLOCK.getTotalMemorySizeInBytes() / AMPLIFICATION_FACTOR;
 
-  /** TSDataType#serialize() -> ArrayDeque<Array>, VECTOR and UNKNOWN are ignored */
+  /** TSDataType#serialize() -> ArrayDeque<Array>, VECTOR, UNKNOWN and VARIANT are ignored */
   private static final ArrayDeque[] POOLED_ARRAYS = new ArrayDeque[TSDataType.values().length];
 
   // Indexed by TSDataType#serialize(), like POOLED_ARRAYS. Resolve the array type once at startup.
@@ -102,13 +102,15 @@ public class PrimitiveArrayManager {
   // Each entry is guarded by the corresponding queue's monitor.
   private static final long[] POOLED_ARRAY_BYTES = new long[TSDataType.values().length];
 
-  /** TSDataType#serialize() -> max size of ArrayDeque<Array>, VECTOR and UNKNOWN are ignored */
+  /**
+   * TSDataType#serialize() -> max size of ArrayDeque<Array>, VECTOR, UNKNOWN and VARIANT ignored
+   */
   private static final int[] LIMITS = new int[TSDataType.values().length];
 
   /** LIMITS should be updated if (TOTAL_ALLOCATION_REQUEST_COUNT.get() > limitUpdateThreshold) */
   private static long limitUpdateThreshold;
 
-  /** TSDataType#serialize() -> count of allocation requests, VECTOR is ignored */
+  /** TSDataType#serialize() -> count of allocation requests, unsupported types are ignored */
   private static final AtomicLong[] ALLOCATION_REQUEST_COUNTS =
       new AtomicLong[TSDataType.values().length];
 
@@ -133,8 +135,10 @@ public class PrimitiveArrayManager {
     // => LIMITS[i] = POOLED_ARRAYS_MEMORY_THRESHOLD / ARRAY_SIZE / ∑(datatype[i].getDataTypeSize())
     int totalDataTypeSize = 0;
     for (TSDataType dataType : TSDataType.values()) {
-      // VECTOR and UNKNOWN are ignored
-      if (dataType.equals(TSDataType.VECTOR) || dataType.equals(TSDataType.UNKNOWN)) {
+      // VECTOR, UNKNOWN, and VARIANT are not primitive arrays
+      if (dataType.equals(TSDataType.VECTOR)
+          || dataType.equals(TSDataType.UNKNOWN)
+          || dataType.equals(TSDataType.VARIANT)) {
         continue;
       }
       totalDataTypeSize += dataType.getDataTypeSize();
@@ -144,7 +148,7 @@ public class PrimitiveArrayManager {
     Arrays.fill(LIMITS, (int) limit);
 
     // limitUpdateThreshold = ∑(LIMITS[i])
-    limitUpdateThreshold = (long) ((TSDataType.values().length - 2) * limit);
+    limitUpdateThreshold = (long) ((TSDataType.values().length - 3) * limit);
 
     for (int i = 0; i < POOLED_ARRAYS.length; ++i) {
       if (POOLED_ARRAYS[i] == null) {
@@ -174,7 +178,9 @@ public class PrimitiveArrayManager {
    * @return an array
    */
   public static Object allocate(TSDataType dataType) {
-    if (dataType.equals(TSDataType.VECTOR) || dataType.equals(TSDataType.UNKNOWN)) {
+    if (dataType.equals(TSDataType.VECTOR)
+        || dataType.equals(TSDataType.UNKNOWN)
+        || dataType.equals(TSDataType.VARIANT)) {
       throw new UnSupportedDataTypeException(dataType.name());
     }
 
@@ -226,8 +232,10 @@ public class PrimitiveArrayManager {
     //     / ∑(datatype[i].getDataTypeSize() * ratios[i])
     double weightedSumOfRatios = 0;
     for (TSDataType dataType : TSDataType.values()) {
-      // VECTOR and UNKNOWN are ignored
-      if (dataType.equals(TSDataType.VECTOR) || dataType.equals(TSDataType.UNKNOWN)) {
+      // VECTOR, UNKNOWN, and VARIANT are not primitive arrays
+      if (dataType.equals(TSDataType.VECTOR)
+          || dataType.equals(TSDataType.UNKNOWN)
+          || dataType.equals(TSDataType.VARIANT)) {
         continue;
       }
       weightedSumOfRatios += dataType.getDataTypeSize() * ratios[dataType.serialize()];
