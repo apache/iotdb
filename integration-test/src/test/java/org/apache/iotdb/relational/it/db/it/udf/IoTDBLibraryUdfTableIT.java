@@ -209,7 +209,7 @@ public class IoTDBLibraryUdfTableIT {
     check("histogram", POINTS, ", \"COUNT\"=>4, \"MIN\"=>0.0, \"MAX\"=>12.0", 2, 1, 0, 1);
     check("zscore", POINTS, "", -0.848528137, -0.565685425, -0.282842712, 1.697056275);
     check("acf", POINTS, "", 10, 11.5, 38.0 / 3, 28.5, 38.0 / 3, 11.5, 10);
-    check("pacf", POINTS, ", \"LAG\"=>2", 1, 0.053333333, -0.363879479);
+    check("pacf", POINTS, ", \"LAG\"=>2", 1, 0.04, -227.0 / 1248);
     check("qlb", POINTS, ", \"LAG\"=>2", 0.04, -0.18);
     check("segment", POINTS, "", 1, 3);
     check("spline", SERIES, ", POINTS=>5", 1, 8.8125, 2.5, 1.25, 10);
@@ -327,6 +327,30 @@ public class IoTDBLibraryUdfTableIT {
         new String[] {"value"},
         new String[] {"1.0,", "1.4,", "1.8,", "2.2,", "2.6,", "3.0,"},
         DB);
+  }
+
+  @Test
+  public void waveletsOnlySkipUnsuitableDevices() {
+    for (String function : new String[] {"dwt", "idwt"}) {
+      String query = "SELECT device_id,count(value) AS n FROM " + function + "(DATA=>";
+      String group = " GROUP BY device_id ORDER BY device_id";
+      // After dropping NULLs, device a has four samples and b has three.
+      tableResultSetEqualTest(
+          query + "(SELECT time,device_id,x FROM samples)" + ORDER + ")" + group,
+          new String[] {"device_id", "n"},
+          new String[] {"a,4,"},
+          DB);
+      // Both lengths are powers of two, but only device b has enough samples for three levels.
+      tableResultSetEqualTest(
+          query
+              + "(SELECT time,device_id,d FROM ramps WHERE time<4000 OR (device_id='b' AND time<8000))"
+              + ORDER
+              + ",LAYER=>3)"
+              + group,
+          new String[] {"device_id", "n"},
+          new String[] {"b,8,"},
+          DB);
+    }
   }
 
   @Test

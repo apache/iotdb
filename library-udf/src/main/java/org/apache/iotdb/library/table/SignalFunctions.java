@@ -158,7 +158,10 @@ public final class SignalFunctions {
           o.check(Double.isFinite(Double.parseDouble(part)), "COEF");
         }
       }
-      o.check(DWTUtil.isPower2(n) && (n >> (layers - 1)) >= taps, "DATA/LAYER");
+      // The usable length can vary by device, even when the transform parameters are valid.
+      if (!DWTUtil.isPower2(n) || (n >> (layers - 1)) < taps) {
+        return;
+      }
       List<Double> x = new ArrayList<>(points.stream().map(SeriesPoint::value).toList());
       // Apply a single level to the approximation prefix. Inverse levels grow in reverse order.
       for (int i = 0; i < layers; i++) {

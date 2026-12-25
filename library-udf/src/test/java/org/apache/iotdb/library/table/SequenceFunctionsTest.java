@@ -136,6 +136,16 @@ public class SequenceFunctionsTest {
   }
 
   @Test
+  public void offGridSingletonsNeedInterpolationEvenInNonemptyBuckets() {
+    Object[][] rows = {{0L, 10}, {1200L, 11}, {2000L, 12}, {2500L, 14}, {3400L, 15}};
+    SequenceFunctions.Resample fn = new SequenceFunctions.Resample();
+    Column[] output = run(fn, rows, Map.of(EVERY, 1000L));
+    keys(output[0], 0, 1000, 2000, 3000);
+    values(output[1], 10, Double.NaN, 13, Double.NaN);
+    values(run(fn, rows, Map.of(EVERY, 1000L, INTERP, "bfill"))[1], 10, 11, 13, 15);
+  }
+
+  @Test
   public void continuousRunsSpanPrefixAndBufferedPartitionLimits() {
     Object[][] data = series(new double[140000]);
     Column[] runs = run(new SequenceFunctions.ConsecutiveSequences(), data);

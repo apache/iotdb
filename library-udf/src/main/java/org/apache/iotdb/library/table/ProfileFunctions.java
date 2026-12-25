@@ -198,8 +198,9 @@ public final class ProfileFunctions {
       }
       out.emit(0L, 1.0);
       YuleWalker solver = new YuleWalker();
+      // Divide every lag product sum by n to keep the covariance matrix positive semidefinite.
       for (int i = 1; i <= lag; i++) {
-        out.emit((long) i, solver.yuleWalker(x, i, "adjusted", x.length));
+        out.emit((long) i, solver.yuleWalker(x, i, "mle", x.length));
       }
     }
   }

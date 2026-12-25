@@ -81,10 +81,22 @@ public class SignalFunctionsTest {
         13 * scale,
         -scale,
         -7 * scale);
-    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, samples, Map.of(LAYER, 3)));
-    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, series(1, 2, 3)));
+    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, samples, Map.of(LAYER, 0)));
+    assertThrows(UDFArgumentNotValidException.class, () -> run(fn, samples, Map.of(LAYER, 17)));
     assertThrows(
         UDFArgumentNotValidException.class, () -> run(fn, samples, Map.of("COEF", "1,2,3")));
+  }
+
+  @Test
+  public void waveletsSkipPartitionsThatCannotSupportTheTransform() {
+    for (SeriesTableFunction fn : List.of(new SignalFunctions.Dwt(), new SignalFunctions.Idwt())) {
+      assertEquals(0, run(fn, series(1, 2, 3))[0].getPositionCount());
+      assertEquals(0, run(fn, series(1, 2, 3, 4), Map.of(LAYER, 3))[0].getPositionCount());
+      assertEquals(
+          0, run(fn, series(1, 2, 3, 4), Map.of(METHOD, "db4", LAYER, 2))[0].getPositionCount());
+      assertEquals(0, run(fn, series(new double[63]))[0].getPositionCount());
+      assertEquals(64, run(fn, series(new double[64]), Map.of(LAYER, 6))[0].getPositionCount());
+    }
   }
 
   @Test

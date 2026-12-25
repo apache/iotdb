@@ -134,10 +134,16 @@ non-finite values. The continuity functions accept any value type and break at N
 and filling leading gaps with the first observation. `acf` skips invalid products
 without shifting the lags. `conv` and `deconv` compact each column independently.
 
-A partition with too few points for `spline`, `ar`, `cluster`, `envelope` or
-`valuerepair` produces no rows. This also applies to singular AR inputs, a zero
-leading divisor coefficient in `deconv`, and a one-sided histogram bound that
-excludes the entire partition. Invalid parameters still fail the query.
+A partition with too few points for `spline`, `ar`, `cluster`, `envelope`,
+`valuerepair`, `dwt` or `idwt` produces no rows. This also applies to singular AR
+inputs, a zero leading divisor coefficient in `deconv`, and a one-sided histogram
+bound that excludes the entire partition. Invalid parameters still fail the query.
+
+For `dwt` and `idwt`, the number of finite samples must be a power of two, and the
+last level must have at least as many samples as the filter has coefficients.
+With 64 samples for one device and 63 for another, the default transform returns
+64 rows for the first device only. A query with just the second device returns
+no rows. A `LAYER` outside 1 to 16 is an error regardless of partition length.
 
 `valuerepair` interpolates missing positions before estimating speeds. Both methods
 allow for rounding at the original FLOAT or DOUBLE precision. For a steady ramp,
@@ -171,6 +177,9 @@ in units per timestamp tick. For example, a range of 0 to 0.01 allows a step fro
 
 - `re_sample` interpolates using the actual timestamp of a singleton observation.
   Only a bucket containing multiple values assigns its aggregate to the bucket start.
+  With the default `INTERP => 'nan'`, a bucket whose only sample falls after the
+  bucket start returns NaN. Choose `bfill` for the next observation, `ffill` for
+  the previous one or `linear` when both neighbors are available.
 - `consecutivesequences` emits maximal non-null runs with at least two samples.
   `consecutivewindows` emits each complete inclusive window once. Four one-second
   readings with a two-second span yield two windows of three points each.
@@ -178,9 +187,9 @@ in units per timestamp tick. For example, a range of 0 to 0.01 allows a step fro
   only the approximation prefix at each level, and `idwt` reverses the levels.
   `envelope` preserves fractional frequencies in a DOUBLE column.
 - `acf` uses the same overlap divisor for both lag signs. `qlb` divides centered
-  lag products by the lag-zero sum of squares. `ar` centers the observations and
-  divides all lag products by the same sample count when estimating the Yule–Walker
-  coefficients. These conventions differ from the original tree library.
+  lag products by the lag-zero sum of squares. Both `pacf` and `ar` center the
+  observations and use the full sample count as the divisor at every lag in the
+  Yule–Walker equations. The tree-model `pacf` uses the overlap count at each lag.
 - `lof` uses the local reachability densities of the nearest neighbors, including
   ties at the K-th distance. Identical neighborhoods score 1. `twosidedfilter`
   averages only available neighbors and retains isolated points.

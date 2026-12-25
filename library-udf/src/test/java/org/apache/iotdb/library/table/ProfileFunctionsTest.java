@@ -71,13 +71,28 @@ public class ProfileFunctionsTest {
     values(acf[1], 10, 11.5, 38.0 / 3, 28.5, 38.0 / 3, 11.5, 10);
     Column[] pacf = run(new ProfileFunctions.Pacf(), signal, Map.of("LAG", 2));
     keys(pacf[0], 0, 1, 2);
-    values(pacf[1], 1, 0.05333333333333333, -0.3638794794080942);
+    values(pacf[1], 1, 0.04, -227.0 / 1248);
     keys(run(new ProfileFunctions.Pacf(), series(1, 2, 3))[0], 0, 1, 2);
     Column[] qlb = run(new ProfileFunctions.Qlb(), signal);
     keys(qlb[0], 1, 2);
     values(qlb[1], 0.04, -0.18);
     values(qlb[2], 0.9099218741589818, 0.8180760303995094);
     values(run(new ProfileFunctions.Qlb(), series(0, 0, 0, 0), Map.of("LAG", 1))[2], 1);
+  }
+
+  @Test
+  public void partialAutocorrelationsStayBoundedForADailyCycle() {
+    double[] hourly = new double[72];
+    for (int i = 0; i < hourly.length; i++) {
+      hourly[i] = Math.round(10 * (20 + 5 * Math.sin(2 * Math.PI * i / 24))) / 10.0;
+    }
+    Column result = run(new ProfileFunctions.Pacf(), series(hourly))[1];
+    assertEquals(19, result.getPositionCount());
+    assertEquals(0.9659121530584748, result.getDouble(1), 1e-10);
+    assertEquals(-0.9711789686804059, result.getDouble(2), 1e-10);
+    for (int lag = 1; lag < result.getPositionCount(); lag++) {
+      assertTrue("lag " + lag, Math.abs(result.getDouble(lag)) <= 1);
+    }
   }
 
   @Test
