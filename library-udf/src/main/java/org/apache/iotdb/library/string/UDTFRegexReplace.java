@@ -37,7 +37,11 @@ import org.eclipse.collections.impl.list.mutable.primitive.IntArrayList;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -47,6 +51,8 @@ public class UDTFRegexReplace implements UDTF {
   private Pattern pattern;
   private String replace;
   private boolean hasReplacementMeta;
+  private List<ReplacementToken> replacementTokens;
+  private List<String> namedGroupNames;
   private int limit;
   private int offset;
   private boolean reverse;
@@ -78,6 +84,13 @@ public class UDTFRegexReplace implements UDTF {
     pattern = Pattern.compile(udfParameters.getString("regex"));
     replace = udfParameters.getString("replace");
     hasReplacementMeta = replace.indexOf('$') >= 0 || replace.indexOf('\\') >= 0;
+    if (hasReplacementMeta) {
+      List<ReplacementToken> tokens = new ArrayList<>();
+      Set<String> names = new LinkedHashSet<>();
+      parseReplacement(replace, pattern.matcher("").groupCount(), tokens, names);
+      replacementTokens = tokens;
+      namedGroupNames = new ArrayList<>(names);
+    }
     limit = udfParameters.getIntOrDefault("limit", -1);
     offset = udfParameters.getIntOrDefault("offset", 0);
     reverse = udfParameters.getBooleanOrDefault("reverse", false);
@@ -132,14 +145,12 @@ public class UDTFRegexReplace implements UDTF {
   private String replaceReverse(String origin, Matcher matcher) {
     IntArrayList startIndexList = new IntArrayList();
     IntArrayList endIndexList = new IntArrayList();
-    List<String> expandedReplacements = hasReplacementMeta ? new ArrayList<>() : null;
+    List<MatchSnapshot> snapshots = hasReplacementMeta ? new ArrayList<>() : null;
     while (matcher.find()) {
       startIndexList.add(matcher.start());
       endIndexList.add(matcher.end());
       if (hasReplacementMeta) {
-        StringBuilder expanded = new StringBuilder();
-        appendExpandedReplacement(expanded, matcher, origin, replace);
-        expandedReplacements.add(expanded.toString());
+        snapshots.add(MatchSnapshot.capture(matcher, namedGroupNames));
       }
     }
     int totalMatches = startIndexList.size();
@@ -153,7 +164,11 @@ public class UDTFRegexReplace implements UDTF {
     for (int i = fromMatch; i < toMatch; i++) {
       // Copy slices from the raw String so output construction does not charge BoundedCharSequence
       result.append(origin, cursor, startIndexList.get(i));
-      result.append(hasReplacementMeta ? expandedReplacements.get(i) : replace);
+      if (hasReplacementMeta) {
+        appendExpandedReplacement(result, origin, snapshots.get(i));
+      } else {
+        result.append(replace);
+      }
       cursor = endIndexList.get(i);
     }
     result.append(origin, cursor, origin.length());
@@ -165,13 +180,18 @@ public class UDTFRegexReplace implements UDTF {
     int cursor = 0;
     int matchIndex = 0;
     int replacedCount = 0;
+    GroupSpanSource spans = hasReplacementMeta ? new MatcherGroupSpanSource(matcher) : null;
     while ((limit == -1 || replacedCount < limit) && matcher.find()) {
       if (matchIndex++ >= offset) {
         if (result == null) {
           result = new StringBuilder(origin.length());
         }
         result.append(origin, cursor, matcher.start());
-        appendReplacement(result, matcher, origin);
+        if (hasReplacementMeta) {
+          appendExpandedReplacement(result, origin, spans);
+        } else {
+          result.append(replace);
+        }
         cursor = matcher.end();
         replacedCount++;
       }
@@ -183,79 +203,89 @@ public class UDTFRegexReplace implements UDTF {
     return result.toString();
   }
 
-  private void appendReplacement(StringBuilder result, Matcher matcher, String origin) {
-    if (hasReplacementMeta) {
-      appendExpandedReplacement(result, matcher, origin, replace);
-    } else {
-      result.append(replace);
-    }
-  }
-
-  private static void appendExpandedReplacement(
-      StringBuilder result, Matcher matcher, String origin, String replacement) {
-    int cursor = 0;
-    while (cursor < replacement.length()) {
-      char nextChar = replacement.charAt(cursor);
-      if (nextChar == '\\') {
-        cursor = appendEscapedChar(result, replacement, cursor);
-      } else if (nextChar == '$') {
-        cursor = appendGroupReference(result, matcher, origin, replacement, cursor);
+  private void appendExpandedReplacement(
+      StringBuilder result, String origin, GroupSpanSource spans) {
+    for (ReplacementToken token : replacementTokens) {
+      if (token.type == ReplacementToken.LITERAL) {
+        result.append(token.text);
+      } else if (token.type == ReplacementToken.NUMBERED_GROUP) {
+        if (token.group > spans.groupCount()) {
+          throw new IllegalArgumentException(
+              LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
+        }
+        appendGroupSpan(result, origin, spans.groupStart(token.group), spans.groupEnd(token.group));
       } else {
-        result.append(nextChar);
-        cursor++;
+        int groupStart;
+        int groupEnd;
+        try {
+          groupStart = spans.groupStart(token.text);
+          groupEnd = spans.groupEnd(token.text);
+        } catch (IllegalArgumentException e) {
+          throw new IllegalArgumentException(
+              LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE, e);
+        }
+        appendGroupSpan(result, origin, groupStart, groupEnd);
       }
     }
   }
 
-  private static int appendEscapedChar(
-      StringBuilder result, String replacement, int backslashIndex) {
-    int nextIndex = backslashIndex + 1;
-    if (nextIndex == replacement.length()) {
-      throw new IllegalArgumentException(
-          LibraryUdfMessages.EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB);
+  private static void parseReplacement(
+      String replacement,
+      int groupCount,
+      List<ReplacementToken> tokens,
+      Set<String> namedGroupNames) {
+    StringBuilder literal = new StringBuilder();
+    int cursor = 0;
+    while (cursor < replacement.length()) {
+      char nextChar = replacement.charAt(cursor);
+      if (nextChar == '\\') {
+        int escapedIndex = cursor + 1;
+        if (escapedIndex == replacement.length()) {
+          throw new IllegalArgumentException(
+              LibraryUdfMessages.EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB);
+        }
+        literal.append(replacement.charAt(escapedIndex));
+        cursor = escapedIndex + 1;
+      } else if (nextChar == '$') {
+        flushLiteral(tokens, literal);
+        cursor = parseGroupReference(replacement, groupCount, cursor, tokens, namedGroupNames);
+      } else {
+        literal.append(nextChar);
+        cursor++;
+      }
     }
-    result.append(replacement.charAt(nextIndex));
-    return nextIndex + 1;
+    flushLiteral(tokens, literal);
   }
 
-  private static int appendGroupReference(
-      StringBuilder result, Matcher matcher, String origin, String replacement, int dollarIndex) {
+  private static int parseGroupReference(
+      String replacement,
+      int groupCount,
+      int dollarIndex,
+      List<ReplacementToken> tokens,
+      Set<String> namedGroupNames) {
     int nextIndex = dollarIndex + 1;
     if (nextIndex == replacement.length()) {
       throw new IllegalArgumentException(
           LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
     }
     if (replacement.charAt(nextIndex) == '{') {
-      return appendNamedGroup(result, matcher, origin, replacement, nextIndex + 1);
+      int nameStart = nextIndex + 1;
+      int closingBrace = replacement.indexOf('}', nameStart);
+      if (closingBrace < 0) {
+        throw new IllegalArgumentException(
+            LibraryUdfMessages.EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA);
+      }
+      String name = replacement.substring(nameStart, closingBrace);
+      tokens.add(ReplacementToken.namedGroup(name));
+      namedGroupNames.add(name);
+      return closingBrace + 1;
     }
-    return appendNumberedGroup(result, matcher, origin, replacement, nextIndex);
-  }
-
-  private static int appendNamedGroup(
-      StringBuilder result, Matcher matcher, String origin, String replacement, int nameStart) {
-    int closingBrace = replacement.indexOf('}', nameStart);
-    if (closingBrace < 0) {
-      throw new IllegalArgumentException(
-          LibraryUdfMessages.EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA);
-    }
-    String name = replacement.substring(nameStart, closingBrace);
-    appendGroupSpan(result, origin, matcher.start(name), matcher.end(name));
-    return closingBrace + 1;
-  }
-
-  private static int appendNumberedGroup(
-      StringBuilder result,
-      Matcher matcher,
-      String origin,
-      String replacement,
-      int firstDigitIndex) {
-    int refNum = replacement.charAt(firstDigitIndex) - '0';
+    int refNum = replacement.charAt(nextIndex) - '0';
     if (refNum < 0 || refNum > 9) {
       throw new IllegalArgumentException(
           LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
     }
-    int cursor = firstDigitIndex + 1;
-    int groupCount = matcher.groupCount();
+    int cursor = nextIndex + 1;
     while (cursor < replacement.length()) {
       int nextDigit = replacement.charAt(cursor) - '0';
       if (nextDigit < 0 || nextDigit > 9 || refNum * 10 + nextDigit > groupCount) {
@@ -264,14 +294,184 @@ public class UDTFRegexReplace implements UDTF {
       refNum = refNum * 10 + nextDigit;
       cursor++;
     }
-    appendGroupSpan(result, origin, matcher.start(refNum), matcher.end(refNum));
+    tokens.add(ReplacementToken.numberedGroup(refNum));
     return cursor;
+  }
+
+  private static void flushLiteral(List<ReplacementToken> tokens, StringBuilder literal) {
+    if (literal.length() > 0) {
+      tokens.add(ReplacementToken.literal(literal.toString()));
+      literal.setLength(0);
+    }
   }
 
   private static void appendGroupSpan(
       StringBuilder result, String origin, int groupStart, int groupEnd) {
     if (groupStart != -1 && groupEnd != -1) {
       result.append(origin, groupStart, groupEnd);
+    }
+  }
+
+  private interface GroupSpanSource {
+
+    int groupCount();
+
+    int groupStart(int group);
+
+    int groupEnd(int group);
+
+    int groupStart(String name);
+
+    int groupEnd(String name);
+  }
+
+  private static final class MatcherGroupSpanSource implements GroupSpanSource {
+
+    private final Matcher matcher;
+
+    private MatcherGroupSpanSource(Matcher matcher) {
+      this.matcher = matcher;
+    }
+
+    @Override
+    public int groupCount() {
+      return matcher.groupCount();
+    }
+
+    @Override
+    public int groupStart(int group) {
+      return matcher.start(group);
+    }
+
+    @Override
+    public int groupEnd(int group) {
+      return matcher.end(group);
+    }
+
+    @Override
+    public int groupStart(String name) {
+      return matcher.start(name);
+    }
+
+    @Override
+    public int groupEnd(String name) {
+      return matcher.end(name);
+    }
+  }
+
+  private static final class MatchSnapshot implements GroupSpanSource {
+
+    private final int[] groupStarts;
+    private final int[] groupEnds;
+    private final Map<String, int[]> namedSpans;
+    private final Map<String, IllegalArgumentException> namedErrors;
+
+    private MatchSnapshot(
+        int[] groupStarts,
+        int[] groupEnds,
+        Map<String, int[]> namedSpans,
+        Map<String, IllegalArgumentException> namedErrors) {
+      this.groupStarts = groupStarts;
+      this.groupEnds = groupEnds;
+      this.namedSpans = namedSpans;
+      this.namedErrors = namedErrors;
+    }
+
+    private static MatchSnapshot capture(Matcher matcher, List<String> namedGroupNames) {
+      int groupCount = matcher.groupCount();
+      int[] groupStarts = new int[groupCount + 1];
+      int[] groupEnds = new int[groupCount + 1];
+      for (int group = 0; group <= groupCount; group++) {
+        groupStarts[group] = matcher.start(group);
+        groupEnds[group] = matcher.end(group);
+      }
+      Map<String, int[]> namedSpans = null;
+      Map<String, IllegalArgumentException> namedErrors = null;
+      for (String name : namedGroupNames) {
+        try {
+          int groupStart = matcher.start(name);
+          int groupEnd = matcher.end(name);
+          if (namedSpans == null) {
+            namedSpans = new HashMap<>();
+          }
+          namedSpans.put(name, new int[] {groupStart, groupEnd});
+        } catch (IllegalArgumentException e) {
+          if (namedErrors == null) {
+            namedErrors = new HashMap<>();
+          }
+          namedErrors.put(name, e);
+        }
+      }
+      return new MatchSnapshot(groupStarts, groupEnds, namedSpans, namedErrors);
+    }
+
+    @Override
+    public int groupCount() {
+      return groupStarts.length - 1;
+    }
+
+    @Override
+    public int groupStart(int group) {
+      return groupStarts[group];
+    }
+
+    @Override
+    public int groupEnd(int group) {
+      return groupEnds[group];
+    }
+
+    @Override
+    public int groupStart(String name) {
+      return getNamedSpan(name)[0];
+    }
+
+    @Override
+    public int groupEnd(String name) {
+      return getNamedSpan(name)[1];
+    }
+
+    private int[] getNamedSpan(String name) {
+      if (namedErrors != null) {
+        IllegalArgumentException error = namedErrors.get(name);
+        if (error != null) {
+          throw error;
+        }
+      }
+      int[] span = namedSpans == null ? null : namedSpans.get(name);
+      if (span == null) {
+        throw new IllegalArgumentException(
+            LibraryUdfMessages.EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE);
+      }
+      return span;
+    }
+  }
+
+  private static final class ReplacementToken {
+
+    private static final int LITERAL = 0;
+    private static final int NUMBERED_GROUP = 1;
+    private static final int NAMED_GROUP = 2;
+
+    private final int type;
+    private final String text;
+    private final int group;
+
+    private ReplacementToken(int type, String text, int group) {
+      this.type = type;
+      this.text = text;
+      this.group = group;
+    }
+
+    private static ReplacementToken literal(String text) {
+      return new ReplacementToken(LITERAL, text, -1);
+    }
+
+    private static ReplacementToken numberedGroup(int group) {
+      return new ReplacementToken(NUMBERED_GROUP, null, group);
+    }
+
+    private static ReplacementToken namedGroup(String name) {
+      return new ReplacementToken(NAMED_GROUP, name, -1);
     }
   }
 }
