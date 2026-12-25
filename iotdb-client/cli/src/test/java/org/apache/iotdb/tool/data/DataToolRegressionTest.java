@@ -55,6 +55,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -781,6 +782,112 @@ public class DataToolRegressionTest extends AbstractDataTool {
     set(ImportDataTable.class, "sessionPool", tablePool);
     ImportDataScanTool.putToQueue(failedTableSql.toString());
     assertFalse(AbstractImportData.init(new ImportDataTable()));
+  }
+
+  @Test
+  public void testTableSqlChecksDatabaseOnlyInInsertTarget() throws Exception {
+    database = "my\"db";
+    String unqualified = "insert into \"t\"(\"time\",\"v\") values(1,'into\nother.t')";
+    String qualified = "INSERT /* into other.t */ INTO \"MY\"\"DB\".\"t\"(time,v) values(2,'ok')";
+    String wrongDb = "insert into /* target */ other.t(time,v) values(3,'into mydb.t')";
+    Path source = directory.resolve("inserts.sql");
+    Files.writeString(source, unqualified + ";\n" + qualified + ";\n" + wrongDb + ";\n");
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    ImportDataScanTool.putToQueue(source.toString());
+
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    verify(session).executeNonQueryStatement(unqualified);
+    verify(session).executeNonQueryStatement(qualified);
+    verify(session, never()).executeNonQueryStatement(wrongDb);
+    assertEquals(wrongDb + "\n", Files.readString(directory.resolve("inserts.sql.failed")));
+  }
+
+  @Test
+  public void testTableSqlFailedFilePreservesUnsubmittedTail() throws Exception {
+    String rejected = "insert into t(time,v) values(1,'caf\u00e9')";
+    String accepted = "insert into t(time,v) values(2,'\uD83D\uDE80\r\nnext')";
+    String malformed = "insert into t(time,v) values(3,'\u672a\u5b8c";
+    String unsubmitted = "insert into t(time,v) values(4,44);";
+    String tail = malformed + "\r\n" + unsubmitted;
+    Path source = directory.resolve("partial.sql");
+    Files.writeString(source, rejected + ";\r\n" + accepted + "\r\n" + tail);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    doThrow(new StatementExecutionException("rejected"))
+        .when(session)
+        .executeNonQueryStatement(rejected);
+    set(ImportDataTable.class, "sessionPool", pool);
+    ImportDataScanTool.putToQueue(source.toString());
+
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    verify(session).executeNonQueryStatement(rejected);
+    verify(session).executeNonQueryStatement(accepted);
+    verify(session, times(2)).executeNonQueryStatement(anyString());
+    assertEquals(rejected + "\n" + tail, Files.readString(directory.resolve("partial.sql.failed")));
+  }
+
+  @Test
+  public void testSqlRetryOffsetHandlesShortAndZeroSkips() throws IOException {
+    String prefix = "SELECT 1;\r\n";
+    String tail = "  /* unfinished";
+    for (int maxSkip : List.of(2, 0)) {
+      StringReader source =
+          new StringReader(prefix + tail) {
+            @Override
+            public long skip(long count) throws IOException {
+              return super.skip(Math.min(count, maxSkip));
+            }
+          };
+      AbstractImportData.skipToRetryOffset(source, new File("input.sql"), prefix.length());
+      StringWriter remaining = new StringWriter();
+      source.transferTo(remaining);
+      assertEquals(tail, remaining.toString());
+    }
+  }
+
+  @Test
+  public void testSqlRetryOffsetReportsActualEndOfFile() {
+    File file = new File("input.sql");
+    IOException error =
+        assertThrows(
+            IOException.class,
+            () -> AbstractImportData.skipToRetryOffset(new StringReader("abc"), file, 5));
+    assertEquals(
+        String.format(
+            CliMessages
+                .EXCEPTION_CANNOT_RESUME_READING_ARG_AT_CHARACTER_ARG_REACHED_EOF_AT_CHARACTER_ARG_BF590775,
+            file,
+            5,
+            3),
+        error.getMessage());
+  }
+
+  @Test
+  public void testTableSqlFirstParseFailureCreatesNestedRetryFile() throws Exception {
+    Path root = Files.createDirectory(directory.resolve("source"));
+    Path source = Files.createDirectory(root.resolve("nested")).resolve("incomplete.sql");
+    Path failed = directory.resolve("failed");
+    targetPath = root.toString();
+    failedFileDirectory = failed.toString();
+    String complete = "insert into t(time,v) values(1,1)";
+    String tail = "  /* unfinished;\r\ninsert into t(time,v) values(2,2)";
+    Files.writeString(source, complete + ";" + tail);
+    ITableSessionPool pool = mock(ITableSessionPool.class);
+    ITableSession session = mock(ITableSession.class);
+    when(pool.getSession()).thenReturn(session);
+    set(ImportDataTable.class, "sessionPool", pool);
+    ImportDataScanTool.putToQueue(source.toString());
+
+    assertFalse(AbstractImportData.init(new ImportDataTable()));
+    assertEquals(1, loadFileFailedNum.sum());
+    assertEquals(0, loadFileSuccessfulNum.sum());
+    verify(session).executeNonQueryStatement(complete);
+    verify(session, times(1)).executeNonQueryStatement(anyString());
+    assertEquals(tail, Files.readString(failed.resolve("nested/incomplete.sql.failed")));
   }
 
   @Test
