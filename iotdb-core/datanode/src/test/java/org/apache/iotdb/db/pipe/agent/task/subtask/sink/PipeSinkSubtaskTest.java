@@ -54,7 +54,6 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -330,7 +329,7 @@ public class PipeSinkSubtaskTest {
   }
 
   @Test
-  public void testBuiltinSinkDiscardEventsOfPipeWaitsForConnectionRetry() throws Exception {
+  public void testBuiltinSinkDiscardEventsOfPipeDoesNotWaitForConnectionRetry() throws Exception {
     final CountDownLatch handshakeEntered = new CountDownLatch(1);
     final CountDownLatch releaseHandshake = new CountDownLatch(1);
     final CountDownLatch discardEntered = new CountDownLatch(1);
@@ -376,13 +375,7 @@ public class PipeSinkSubtaskTest {
       Assert.assertTrue(handshakeEntered.await(30, TimeUnit.SECONDS));
 
       discardThread.start();
-      await()
-          .atMost(30, TimeUnit.SECONDS)
-          .until(
-              () ->
-                  discardThread.getState() == Thread.State.WAITING
-                      || discardReturned.getCount() == 0);
-      Assert.assertEquals(1L, discardReturned.getCount());
+      Assert.assertTrue(discardReturned.await(5, TimeUnit.SECONDS));
       Assert.assertEquals(1L, discardEntered.getCount());
       Assert.assertFalse(discardDuringHandshake.get());
 
