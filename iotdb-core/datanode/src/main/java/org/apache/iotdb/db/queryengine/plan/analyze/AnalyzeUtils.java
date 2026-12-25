@@ -174,6 +174,8 @@ public class AnalyzeUtils {
       boolean removeLogicalView) {
     context.setQueryType(QueryType.WRITE);
     insertBaseStatement.semanticCheck();
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertBaseStatement.captureSchemaValidationState();
     validateSchema(analysis, insertBaseStatement, schemaValidation);
 
     InsertBaseStatement realStatement =
@@ -191,6 +193,7 @@ public class AnalyzeUtils {
         context.getSession().getUserName(),
         partitionFetcher,
         context,
+        () -> insertBaseStatement.restoreSchemaValidationState(schemaValidationState),
         () -> {
           validateSchema(analysis, insertBaseStatement, schemaValidation);
           return analysis.isFinishQueryAfterAnalyze()
@@ -465,6 +468,24 @@ public class AnalyzeUtils {
       final DataPartitionQueryFunc partitionQueryFunc,
       final MPPQueryContext context,
       final Supplier<List<DataPartitionQueryParam>> schemaRevalidation) {
+    analyzeDataPartition(
+        analysis,
+        dataPartitionQueryParams,
+        userName,
+        partitionQueryFunc,
+        context,
+        null,
+        schemaRevalidation);
+  }
+
+  public static void analyzeDataPartition(
+      final IAnalysis analysis,
+      final List<DataPartitionQueryParam> dataPartitionQueryParams,
+      final String userName,
+      final DataPartitionQueryFunc partitionQueryFunc,
+      final MPPQueryContext context,
+      final Runnable restoreSchemaValidationState,
+      final Supplier<List<DataPartitionQueryParam>> schemaRevalidation) {
     List<DataPartitionQueryParam> currentQueryParams = dataPartitionQueryParams;
     DataPartition dataPartition =
         partitionQueryFunc.getCachedDataPartition(dataPartitionQueryParams, userName);
@@ -488,6 +509,9 @@ public class AnalyzeUtils {
         }
       }
       if (treeLockReleased || tableLockReleased) {
+        if (restoreSchemaValidationState != null) {
+          restoreSchemaValidationState.run();
+        }
         final List<DataPartitionQueryParam> validatedQueryParams = schemaRevalidation.get();
         if (analysis.isFinishQueryAfterAnalyze()) {
           return;

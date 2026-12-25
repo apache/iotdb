@@ -2925,6 +2925,8 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertRowStatement.semanticCheck();
     Analysis analysis = new Analysis();
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertRowStatement.captureSchemaValidationState();
     final Runnable schemaValidation =
         () -> SchemaValidator.validate(schemaFetcher, insertRowStatement, context);
     validateSchema(analysis, insertRowStatement, schemaValidation);
@@ -2951,6 +2953,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
               : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
           context,
+          () -> insertRowStatement.restoreSchemaValidationState(schemaValidationState),
           () -> {
             validateSchema(analysis, insertRowStatement, schemaValidation);
             return AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context);
@@ -2964,6 +2967,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
               : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
           context,
+          () -> insertRowStatement.restoreSchemaValidationState(schemaValidationState),
           () -> {
             validateSchema(analysis, insertRowStatement, schemaValidation);
             return AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context);
@@ -2978,6 +2982,8 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertRowsStatement.semanticCheck();
     Analysis analysis = new Analysis();
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertRowsStatement.captureSchemaValidationState();
     final Runnable schemaValidation =
         () -> SchemaValidator.validate(schemaFetcher, insertRowsStatement, context);
     validateSchema(analysis, insertRowsStatement, schemaValidation);
@@ -2996,6 +3002,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
             ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
             : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
         context,
+        () -> insertRowsStatement.restoreSchemaValidationState(schemaValidationState),
         () -> {
           validateSchema(analysis, insertRowsStatement, schemaValidation);
           return AnalyzeUtils.computeTreeDataPartitionParams(realInsertRowsStatement, context);
@@ -3009,6 +3016,8 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertMultiTabletsStatement.semanticCheck();
     Analysis analysis = new Analysis();
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertMultiTabletsStatement.captureSchemaValidationState();
     final Runnable schemaValidation =
         () -> SchemaValidator.validate(schemaFetcher, insertMultiTabletsStatement, context);
     validateSchema(analysis, insertMultiTabletsStatement, schemaValidation);
@@ -3028,6 +3037,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
             ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
             : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
         context,
+        () -> insertMultiTabletsStatement.restoreSchemaValidationState(schemaValidationState),
         () -> {
           validateSchema(analysis, insertMultiTabletsStatement, schemaValidation);
           return AnalyzeUtils.computeTreeDataPartitionParams(realStatement, context);
@@ -3041,6 +3051,8 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertRowsOfOneDeviceStatement.semanticCheck();
     Analysis analysis = new Analysis();
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertRowsOfOneDeviceStatement.captureSchemaValidationState();
     final Runnable schemaValidation =
         () -> SchemaValidator.validate(schemaFetcher, insertRowsOfOneDeviceStatement, context);
     validateSchema(analysis, insertRowsOfOneDeviceStatement, schemaValidation);
@@ -3066,6 +3078,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
               : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
           context,
+          () -> insertRowsOfOneDeviceStatement.restoreSchemaValidationState(schemaValidationState),
           () -> {
             validateSchema(analysis, insertRowsOfOneDeviceStatement, schemaValidation);
             return AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context);
@@ -3079,6 +3092,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
               : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
           context,
+          () -> insertRowsOfOneDeviceStatement.restoreSchemaValidationState(schemaValidationState),
           () -> {
             validateSchema(analysis, insertRowsOfOneDeviceStatement, schemaValidation);
             return AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context);

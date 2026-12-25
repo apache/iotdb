@@ -213,6 +213,65 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
     deviceIDs = null;
   }
 
+  @Override
+  protected Object captureSchemaValidationStateAdditional() {
+    return new SchemaValidationStateAdditional(
+        times == null ? null : times.clone(),
+        nullBitMaps == null ? null : nullBitMaps.clone(),
+        columns == null ? null : columns.clone(),
+        deviceIDs == null ? null : deviceIDs.clone(),
+        measurementIsAligned == null ? null : measurementIsAligned.clone(),
+        singleDevice,
+        rowCount,
+        tableModelAuthorizedBeforeDecoding);
+  }
+
+  @Override
+  protected void restoreSchemaValidationStateAdditional(final Object state) {
+    final SchemaValidationStateAdditional additionalState = (SchemaValidationStateAdditional) state;
+    times = additionalState.times == null ? null : additionalState.times.clone();
+    nullBitMaps = additionalState.nullBitMaps == null ? null : additionalState.nullBitMaps.clone();
+    columns = additionalState.columns == null ? null : additionalState.columns.clone();
+    deviceIDs = additionalState.deviceIDs == null ? null : additionalState.deviceIDs.clone();
+    measurementIsAligned =
+        additionalState.measurementIsAligned == null
+            ? null
+            : additionalState.measurementIsAligned.clone();
+    singleDevice = additionalState.singleDevice;
+    rowCount = additionalState.rowCount;
+    tableModelAuthorizedBeforeDecoding = additionalState.tableModelAuthorizedBeforeDecoding;
+  }
+
+  private static final class SchemaValidationStateAdditional {
+    private final long[] times;
+    private final BitMap[] nullBitMaps;
+    private final Object[] columns;
+    private final IDeviceID[] deviceIDs;
+    private final boolean[] measurementIsAligned;
+    private final boolean singleDevice;
+    private final int rowCount;
+    private final boolean tableModelAuthorizedBeforeDecoding;
+
+    private SchemaValidationStateAdditional(
+        final long[] times,
+        final BitMap[] nullBitMaps,
+        final Object[] columns,
+        final IDeviceID[] deviceIDs,
+        final boolean[] measurementIsAligned,
+        final boolean singleDevice,
+        final int rowCount,
+        final boolean tableModelAuthorizedBeforeDecoding) {
+      this.times = times;
+      this.nullBitMaps = nullBitMaps;
+      this.columns = columns;
+      this.deviceIDs = deviceIDs;
+      this.measurementIsAligned = measurementIsAligned;
+      this.singleDevice = singleDevice;
+      this.rowCount = rowCount;
+      this.tableModelAuthorizedBeforeDecoding = tableModelAuthorizedBeforeDecoding;
+    }
+  }
+
   public BitMap[] getBitMaps() {
     return nullBitMaps;
   }
