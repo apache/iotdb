@@ -38,6 +38,7 @@ import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -192,6 +193,39 @@ public class IoTDBConsensusSubscriptionColumnFilterClusterIT extends AbstractSub
                       "tag1", "s1", "s2", "s3", "s4")));
     } finally {
       ConsensusSubscriptionTableITSupport.cleanup(ownerConsumer, ids.getTopic(), database);
+    }
+  }
+
+  @Test
+  public void testStreamTopicReplaysLazyRegionCreatedWhileUnsubscribedOnThreeDataNodes()
+      throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers("stream_lazy_region_restart_cluster");
+    final String topic = TopicConstant.STREAM_NODE_TOPIC_NAME_PREFIX + ids.getTopic();
+    final String database = ids.getDatabase();
+    SubscriptionTablePullConsumer consumer = null;
+
+    try {
+      ConsensusSubscriptionTableITSupport.createDatabaseAndTable(
+          database, "t1", ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      ConsensusSubscriptionTableITSupport.createConsensusTopic(topic, database, "t1");
+      consumer =
+          ConsensusSubscriptionTableITSupport.createConsumer(
+              ids.getConsumerId(), ids.getConsumerGroupId());
+      consumer.subscribe(topic);
+      consumer.unsubscribe(topic);
+
+      final Set<String> offlineRows =
+          ConsensusSubscriptionTableITSupport.insertRows(database, "t1", 500L, 8, true);
+      consumer.subscribe(topic);
+
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(
+          offlineRows,
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumer, offlineRows.size(), 60));
+      ConsensusSubscriptionTableITSupport.assertNoMoreMessages(consumer, 3, Duration.ofMillis(500));
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanup(consumer, topic, database);
     }
   }
 
