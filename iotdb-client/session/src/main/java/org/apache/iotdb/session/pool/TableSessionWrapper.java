@@ -31,6 +31,8 @@ import org.apache.tsfile.write.record.Tablet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /** Adapts a pooled session to the table-session API and releases it back to the pool on close. */
@@ -42,6 +44,7 @@ public class TableSessionWrapper implements ITableSession {
 
   private final SessionPool sessionPool;
 
+  private final List<SessionDataSet> cursors = new ArrayList<>();
   private boolean closed;
 
   protected TableSessionWrapper(Session session, SessionPool sessionPool) {
@@ -82,7 +85,7 @@ public class TableSessionWrapper implements ITableSession {
       throws StatementExecutionException, IoTDBConnectionException {
     Session currentSession = getOpenSession();
     try {
-      return currentSession.executeQueryStatement(sql);
+      return track(currentSession.executeQueryStatement(sql));
     } catch (IoTDBConnectionException e) {
       throw releaseOnConnectionFailure(e);
     }
@@ -93,9 +96,39 @@ public class TableSessionWrapper implements ITableSession {
       throws StatementExecutionException, IoTDBConnectionException {
     Session currentSession = getOpenSession();
     try {
-      return currentSession.executeQueryStatement(sql, timeoutInMs);
+      return track(currentSession.executeQueryStatement(sql, timeoutInMs));
     } catch (IoTDBConnectionException e) {
       throw releaseOnConnectionFailure(e);
+    }
+  }
+
+  private SessionDataSet track(SessionDataSet cursor) {
+    cursors.add(cursor);
+    return cursor;
+  }
+
+  private boolean hasFailedCursor() {
+    for (SessionDataSet cursor : cursors) {
+      if (cursor.hasFailed()) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private boolean closeCursors() {
+    try {
+      if (hasFailedCursor()) {
+        return false;
+      }
+      for (SessionDataSet cursor : cursors) {
+        cursor.close();
+      }
+      return true;
+    } catch (IoTDBConnectionException | StatementExecutionException e) {
+      return false;
+    } finally {
+      cursors.clear();
     }
   }
 
@@ -120,13 +153,15 @@ public class TableSessionWrapper implements ITableSession {
     session = null;
 
     if (sessionPool.isPoolClosed()) {
+      cursors.clear();
       sessionPool.releaseSession(sessionToRelease, false);
       return;
     }
 
-    boolean reusable = true;
+    boolean reusable;
     try {
-      if (!Objects.equals(sessionToRelease.getSqlDialect(), sessionPool.sqlDialect)) {
+      reusable = closeCursors();
+      if (reusable && !Objects.equals(sessionToRelease.getSqlDialect(), sessionPool.sqlDialect)) {
         try {
           sessionToRelease.executeNonQueryStatement("set sql_dialect=" + sessionPool.sqlDialect);
         } catch (StatementExecutionException e) {
@@ -164,11 +199,20 @@ public class TableSessionWrapper implements ITableSession {
     if (closed || session == null) {
       throw new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN);
     }
+    if (!cursors.isEmpty()) {
+      if (hasFailedCursor()) {
+        throw releaseOnConnectionFailure(
+            new IoTDBConnectionException(SessionMessages.SESSION_NOT_OPEN));
+      }
+      // Only forget closed queries after checking for earlier transport errors.
+      cursors.removeIf(SessionDataSet::isClosed);
+    }
     return session;
   }
 
   private IoTDBConnectionException releaseOnConnectionFailure(IoTDBConnectionException exception) {
     closed = true;
+    cursors.clear();
     final Session failedSession = session;
     session = null;
     if (failedSession != null) {

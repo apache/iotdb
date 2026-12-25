@@ -1817,6 +1817,58 @@ public class SessionPoolTest {
     }
   }
 
+  @Test(timeout = 10000)
+  public void testTableSessionReplacedAfterIteratorDisconnect() throws Exception {
+    Session replacement = Mockito.mock(Session.class);
+    SessionPool pool = new MockReplacementSessionPool(replacement);
+    try {
+      pool.putBack(session);
+      Whitebox.setInternalState(pool, "size", 1);
+      String sql = "select s2, s1, s0 from sensors";
+      SessionDataSet cursor =
+          new SessionDataSet(
+              sql,
+              Arrays.asList("s2", "s1", "s0"),
+              Arrays.asList("FLOAT", "INT64", "INT32"),
+              null,
+              queryId,
+              statementId,
+              client,
+              0,
+              execResp.queryResult,
+              true,
+              true,
+              ZoneId.systemDefault(),
+              1000,
+              true,
+              null);
+      Mockito.when(session.executeQueryStatement(sql)).thenReturn(cursor);
+      Mockito.when(client.fetchResultsV2(any())).thenThrow(new TException("disconnected"));
+
+      try (ITableSession borrowed = pool.getPooledTableSession();
+          SessionDataSet result = borrowed.executeQueryStatement(sql)) {
+        SessionDataSet.DataIterator rows = result.iterator();
+        assertTrue(rows.next());
+        assertThrows(
+            IoTDBConnectionException.class,
+            () -> {
+              while (rows.next()) {
+                // Drain the buffered rows until the next fetch fails.
+              }
+            });
+      }
+
+      Mockito.verify(client).fetchResultsV2(any());
+      Mockito.verify(session).close();
+      try (ITableSession next = pool.getPooledTableSession()) {
+        next.executeNonQueryStatement("flush");
+        Mockito.verify(replacement).executeNonQueryStatement("flush");
+      }
+    } finally {
+      pool.close();
+    }
+  }
+
   @Test(timeout = 10_000)
   public void testTreeQueryDoesNotEnterOccupiedAfterPoolClose() throws Exception {
     SessionPool concreteSessionPool = (SessionPool) sessionPool;

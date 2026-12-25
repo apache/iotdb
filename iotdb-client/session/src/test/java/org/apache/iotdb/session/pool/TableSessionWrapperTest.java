@@ -20,13 +20,22 @@
 package org.apache.iotdb.session.pool;
 
 import org.apache.iotdb.isession.ITableSession;
+import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
+import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.StatementExecutionException;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
 import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
 import org.apache.iotdb.session.Session;
 
+import org.apache.thrift.TException;
 import org.apache.tsfile.write.record.Tablet;
 import org.junit.Test;
+import org.mockito.InOrder;
+
+import java.time.ZoneId;
+import java.util.Collections;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
@@ -34,11 +43,134 @@ import static org.junit.Assert.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class TableSessionWrapperTest {
+  private static final String QUERY = "select * from sensors";
+
+  private final Session querySession = mock(Session.class);
+  private final SessionPool queryPool = mock(SessionPool.class);
+  private final IClientRPCService.Iface client = mock(IClientRPCService.Iface.class);
+
+  private SessionDataSet newCursor(long queryId) {
+    return new SessionDataSet(
+        QUERY,
+        Collections.singletonList("temperature"),
+        Collections.singletonList("DOUBLE"),
+        null,
+        queryId,
+        1L,
+        client,
+        2L,
+        Collections.emptyList(),
+        true,
+        true,
+        ZoneId.systemDefault(),
+        1000,
+        true,
+        null);
+  }
+
+  @Test
+  public void testFailedFetchDiscardsSessionEvenIfCursorClosesSuccessfully() throws Exception {
+    when(querySession.executeQueryStatement(QUERY, 1000L)).thenReturn(newCursor(1L));
+    when(client.fetchResultsV2(any())).thenThrow(new TException("disconnected"));
+    when(client.closeOperation(any())).thenReturn(RpcUtils.SUCCESS_STATUS);
+
+    try (ITableSession session = new TableSessionWrapper(querySession, queryPool);
+        SessionDataSet dataSet = session.executeQueryStatement(QUERY, 1000L)) {
+      assertThrows(IoTDBConnectionException.class, dataSet::hasNext);
+    }
+
+    verify(client).closeOperation(any());
+    verify(queryPool).releaseSession(querySession, false);
+    verify(queryPool, never()).releaseSession(querySession, true);
+  }
+
+  @Test
+  public void testFailedCursorPreventsFurtherRequestsOnTheSameSession() throws Exception {
+    when(querySession.executeQueryStatement(QUERY)).thenReturn(newCursor(1L));
+    when(client.fetchResultsV2(any())).thenThrow(new TException("disconnected"));
+    when(client.closeOperation(any())).thenReturn(RpcUtils.SUCCESS_STATUS);
+
+    try (ITableSession session = new TableSessionWrapper(querySession, queryPool)) {
+      try (SessionDataSet dataSet = session.executeQueryStatement(QUERY)) {
+        assertThrows(IoTDBConnectionException.class, dataSet::next);
+      }
+      assertThrows(IoTDBConnectionException.class, () -> session.executeNonQueryStatement("flush"));
+    }
+
+    verify(querySession, never()).executeNonQueryStatement(any());
+    verify(queryPool).releaseSession(querySession, false);
+    verify(queryPool, never()).releaseSession(querySession, true);
+  }
+
+  @Test
+  public void testCloseOutstandingCursorsBeforeReturningSession() throws Exception {
+    when(querySession.executeQueryStatement(QUERY)).thenReturn(newCursor(1L), newCursor(2L));
+    when(client.closeOperation(any())).thenReturn(RpcUtils.SUCCESS_STATUS);
+
+    try (ITableSession session = new TableSessionWrapper(querySession, queryPool)) {
+      session.executeQueryStatement(QUERY);
+      session.executeQueryStatement(QUERY);
+    }
+
+    InOrder order = inOrder(client, queryPool);
+    order.verify(client, times(2)).closeOperation(any());
+    order.verify(queryPool).releaseSession(querySession, true);
+  }
+
+  @Test
+  public void testFailedCursorCloseDiscardsSessionWithoutRetrying() throws Exception {
+    when(querySession.executeQueryStatement(QUERY)).thenReturn(newCursor(1L));
+    when(client.closeOperation(any())).thenThrow(new TException("disconnected"));
+
+    try (ITableSession session = new TableSessionWrapper(querySession, queryPool)) {
+      SessionDataSet dataSet = session.executeQueryStatement(QUERY);
+      assertThrows(IoTDBConnectionException.class, dataSet::close);
+    }
+
+    verify(client).closeOperation(any());
+    verify(queryPool).releaseSession(querySession, false);
+    verify(queryPool, never()).releaseSession(querySession, true);
+  }
+
+  @Test
+  public void testFailedCleanupPreventsReuse() throws Exception {
+    when(querySession.executeQueryStatement(QUERY)).thenReturn(newCursor(1L));
+    when(client.closeOperation(any()))
+        .thenReturn(RpcUtils.getStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR));
+
+    try (ITableSession session = new TableSessionWrapper(querySession, queryPool)) {
+      session.executeQueryStatement(QUERY);
+    }
+
+    verify(client).closeOperation(any());
+    verify(queryPool).releaseSession(querySession, false);
+    verify(queryPool, never()).releaseSession(querySession, true);
+  }
+
+  @Test
+  public void testReadingClosedCursorDoesNotDiscardHealthySession() throws Exception {
+    when(querySession.executeQueryStatement(QUERY)).thenReturn(newCursor(1L));
+    when(client.closeOperation(any())).thenReturn(RpcUtils.SUCCESS_STATUS);
+
+    try (ITableSession session = new TableSessionWrapper(querySession, queryPool)) {
+      SessionDataSet dataSet = session.executeQueryStatement(QUERY);
+      dataSet.close();
+      assertThrows(IoTDBConnectionException.class, dataSet::hasNext);
+      session.executeNonQueryStatement("flush");
+    }
+
+    verify(client).closeOperation(any());
+    verify(queryPool).releaseSession(querySession, true);
+  }
+
   @Test
   public void testDefaultAndExplicitStagesReturnConnectionOnlyOnce() throws Exception {
     Session delegate = mock(Session.class);

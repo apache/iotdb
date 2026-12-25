@@ -217,6 +217,16 @@ public class SessionDataSet implements ISessionDataSet {
         0);
   }
 
+  /** Whether the underlying query was closed explicitly or by exhausting the results. */
+  public boolean isClosed() {
+    return ioTDBRpcDataSet.isClosed();
+  }
+
+  /** Whether a fetch lost the connection or the server cursor could not be closed. */
+  public boolean hasFailed() {
+    return ioTDBRpcDataSet.hasFailed();
+  }
+
   public int getFetchSize() {
     return ioTDBRpcDataSet.getFetchSize();
   }
