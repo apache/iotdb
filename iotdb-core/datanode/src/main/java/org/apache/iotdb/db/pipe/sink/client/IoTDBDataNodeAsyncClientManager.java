@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.client.async.PipeTransferRequestTypeCounter;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
@@ -242,7 +243,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     }
 
     try {
-      final AsyncPipeDataTransferServiceClient client = endPoint2Client.borrowClient(endPoint);
+      final AsyncPipeDataTransferServiceClient client = borrowClientForEndPoint(endPoint);
       if (handshakeIfNecessary(endPoint, client)) {
         return client;
       }
@@ -433,6 +434,15 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     return false;
   }
 
+  private AsyncPipeDataTransferServiceClient borrowClientForEndPoint(final TEndPoint endPoint)
+      throws ClientManagerException {
+    try {
+      return endPoint2Client.borrowClient(endPoint);
+    } catch (final ClientManagerException e) {
+      throw new ClientPoolBorrowException(endPoint, e);
+    }
+  }
+
   private void waitHandshakeFinished(final AtomicBoolean isHandshakeFinished) {
     try {
       while (!isHandshakeFinished.get()) {
@@ -548,8 +558,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
           continue;
         }
 
-        final AsyncPipeDataTransferServiceClient client =
-            endPoint2Client.borrowClient(targetNodeUrl);
+        final AsyncPipeDataTransferServiceClient client = borrowClientForEndPoint(targetNodeUrl);
         if (handshakeIfNecessary(targetNodeUrl, client)) {
           return client;
         }
@@ -570,8 +579,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
           continue;
         }
 
-        final AsyncPipeDataTransferServiceClient client =
-            endPoint2Client.borrowClient(targetNodeUrl);
+        final AsyncPipeDataTransferServiceClient client = borrowClientForEndPoint(targetNodeUrl);
         if (handshakeIfNecessary(targetNodeUrl, client)) {
           return client;
         }
@@ -591,8 +599,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             continue;
           }
 
-          final AsyncPipeDataTransferServiceClient client =
-              endPoint2Client.borrowClient(targetNodeUrl);
+          final AsyncPipeDataTransferServiceClient client = borrowClientForEndPoint(targetNodeUrl);
           if (handshakeIfNecessary(targetNodeUrl, client)) {
             return client;
           }
@@ -632,5 +639,20 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             .distinct()
             .sorted()
             .collect(Collectors.joining(",", "[", "]")));
+  }
+
+  public static final class ClientPoolBorrowException extends ClientManagerException {
+
+    private final TEndPoint endPoint;
+
+    public ClientPoolBorrowException(
+        final TEndPoint endPoint, final ClientManagerException exception) {
+      super(exception);
+      this.endPoint = endPoint;
+    }
+
+    public TEndPoint getEndPoint() {
+      return endPoint;
+    }
   }
 }
