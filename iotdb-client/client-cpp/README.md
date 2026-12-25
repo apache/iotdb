@@ -318,6 +318,7 @@ iotdb-session-cpp-<version>-<classifier>/
 |-- VERSION
 |-- cmake/
 |-- pkgconfig/
+|-- examples/
 |-- include/
 |   |-- Session.h
 |   |-- SessionC.h
@@ -330,6 +331,22 @@ iotdb-session-cpp-<version>-<classifier>/
 
 Thrift is embedded inside `iotdb_session` on all platforms; it is not shipped
 as a separate install artifact.
+
+## Build the packaged tree model examples
+
+From the extracted SDK root, run:
+
+```sh
+cmake -S examples -B build -DCMAKE_BUILD_TYPE=Release -DIOTDB_EXAMPLES_REGISTER_TESTS=ON
+cmake --build build --config Release
+```
+
+Use a disposable standalone IoTDB instance on `127.0.0.1:6667` with the default
+credentials. The examples create and delete data. Run
+`ctest --test-dir build -C Release --output-on-failure` to execute
+`SessionExample`, `AlignedTimeseriesSessionExample` and `tree_example` in order.
+The separate `MultiSvrNodeClient` example expects multiple server endpoints.
+CMake detects the SDK root above `examples/` and defaults to x64 for Visual Studio.
 
 ## Using the C++ client
 

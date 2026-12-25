@@ -343,6 +343,10 @@ jobs:
             ${{ steps.pkg.outputs.path }}
             ${{ steps.pkg.outputs.sha512_path }}
           if-no-files-found: error
+      - name: Verify packaged examples
+        timeout-minutes: 40
+        shell: bash
+        run: bash .github/scripts/package-client-cpp-examples.sh "${{ steps.pkg.outputs.path }}"
 
   package-windows:
     name: Package (${{ matrix.name }})
@@ -452,3 +456,9 @@ jobs:
             ${{ steps.pkg.outputs.path }}
             ${{ steps.pkg.outputs.sha512_path }}
           if-no-files-found: error
+      - name: Verify packaged examples
+        timeout-minutes: 40
+        shell: bash
+        env:
+          CMAKE_GENERATOR: ${{ matrix.cmake_generator }}
+        run: bash .github/scripts/package-client-cpp-examples.sh "${{ steps.pkg.outputs.path }}"
