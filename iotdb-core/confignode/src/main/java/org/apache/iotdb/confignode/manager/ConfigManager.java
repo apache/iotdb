@@ -289,6 +289,8 @@ import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
+
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -3460,47 +3462,90 @@ public class ConfigManager implements IManager {
     }
   }
 
+  /** Result of executing a metadata DDL plus whether a procedure was actually submitted. */
+  public record MetadataDdlExecutionResult(TSStatus status, boolean procedureSubmitted) {}
+
   @Override
   public TSStatus alterOrDropTable(final TAlterOrDropTableReq req) {
     final TSStatus status = confirmLeader();
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      switch (AlterOrDropTableOperationType.getType(req.operationType)) {
-        case ADD_COLUMN:
-          return procedureManager.alterTableAddColumn(req);
-        case SET_PROPERTIES:
-          return procedureManager.alterTableSetProperties(req);
-        case SET_COLUMN_PROPERTIES:
-          return procedureManager.alterTableSetColumnProperties(req);
-        case RENAME_COLUMN:
-          return procedureManager.alterTableRenameColumn(req);
-        case DROP_COLUMN:
-          return procedureManager.alterTableDropColumn(req);
-        case DROP_TABLE:
-          return procedureManager.dropTable(req);
-        case ALTER_COLUMN_DATA_TYPE:
-          return procedureManager.alterTableColumnDataType(req);
-        case COMMENT_TABLE:
-          return clusterSchemaManager.setTableComment(
-              req.getDatabase(),
-              req.getTableName(),
-              ReadWriteIOUtils.readString(req.updateInfo),
-              req.isSetIsView() && req.isIsView(),
-              false);
-        case COMMENT_COLUMN:
-          return clusterSchemaManager.setTableColumnComment(
-              req.getDatabase(),
-              req.getTableName(),
-              ReadWriteIOUtils.readString(req.updateInfo),
-              ReadWriteIOUtils.readString(req.updateInfo),
-              false);
-        case RENAME_TABLE:
-          return procedureManager.renameTable(req);
-        default:
-          throw new IllegalArgumentException(
-              AlterOrDropTableOperationType.getType(req.operationType).toString());
-      }
-    } else {
-      return status;
+      return executeAlterOrDropTable(req, null);
+    }
+    return status;
+  }
+
+  /**
+   * Executes an alter/drop table operation directly, without confirming leadership, and reports
+   * whether the operation submitted or reused a procedure. Any runtime failure is converted into an
+   * {@link TSStatusCode#EXECUTE_STATEMENT_ERROR} status; the returned flag still reflects whether a
+   * procedure had been submitted before the failure.
+   */
+  public MetadataDdlExecutionResult executeMetadataAlterOrDropTable(
+      final TAlterOrDropTableReq req) {
+    final ProcedureManager.ProcedureSubmissionTracker tracker =
+        new ProcedureManager.ProcedureSubmissionTracker();
+    try {
+      return new MetadataDdlExecutionResult(
+          executeAlterOrDropTable(req, tracker), tracker.isSubmitted());
+    } catch (final RuntimeException e) {
+      LOGGER.error(
+          ManagerMessages
+              .LOG_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_PROCEDURESUBMITTED_ARG_BB51ABBA,
+          req.getQueryId(),
+          tracker.isSubmitted(),
+          e);
+      return new MetadataDdlExecutionResult(
+          RpcUtils.getStatus(
+              TSStatusCode.EXECUTE_STATEMENT_ERROR,
+              String.format(
+                  ManagerMessages.EXCEPTION_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_E4E7C88D,
+                  req.getQueryId())),
+          tracker.isSubmitted());
+    }
+  }
+
+  /**
+   * Executes the alter/drop table operation after leadership has been confirmed. Procedure-backed
+   * branches pass the tracker so callers of {@link #executeMetadataAlterOrDropTable} observe
+   * submission accurately.
+   */
+  private TSStatus executeAlterOrDropTable(
+      final TAlterOrDropTableReq req,
+      final @Nullable ProcedureManager.ProcedureSubmissionTracker tracker) {
+    switch (AlterOrDropTableOperationType.getType(req.operationType)) {
+      case ADD_COLUMN:
+        return procedureManager.alterTableAddColumn(req, tracker);
+      case SET_PROPERTIES:
+        return procedureManager.alterTableSetProperties(req, tracker);
+      case SET_COLUMN_PROPERTIES:
+        return procedureManager.alterTableSetColumnProperties(req, tracker);
+      case RENAME_COLUMN:
+        return procedureManager.alterTableRenameColumn(req, tracker);
+      case DROP_COLUMN:
+        return procedureManager.alterTableDropColumn(req, tracker);
+      case DROP_TABLE:
+        return procedureManager.dropTable(req, tracker);
+      case ALTER_COLUMN_DATA_TYPE:
+        return procedureManager.alterTableColumnDataType(req, tracker);
+      case COMMENT_TABLE:
+        return clusterSchemaManager.setTableComment(
+            req.getDatabase(),
+            req.getTableName(),
+            ReadWriteIOUtils.readString(req.updateInfo),
+            req.isSetIsView() && req.isIsView(),
+            false);
+      case COMMENT_COLUMN:
+        return clusterSchemaManager.setTableColumnComment(
+            req.getDatabase(),
+            req.getTableName(),
+            ReadWriteIOUtils.readString(req.updateInfo),
+            ReadWriteIOUtils.readString(req.updateInfo),
+            false);
+      case RENAME_TABLE:
+        return procedureManager.renameTable(req, tracker);
+      default:
+        throw new IllegalArgumentException(
+            AlterOrDropTableOperationType.getType(req.operationType).toString());
     }
   }
 
