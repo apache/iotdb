@@ -44,6 +44,7 @@ import org.apache.ratis.thirdparty.com.google.common.graph.Traverser;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 import org.apache.tsfile.utils.Binary;
 
 import javax.annotation.Nullable;
@@ -163,10 +164,12 @@ public final class AstUtil {
 
   private static Object variantValue(
       Expression expression, Type type, Object value, TSDataType[] dataTypes, int index) {
-    TSDataType dataType = InternalTypeManager.getTSDataType(type);
-    if (dataType == TSDataType.VARIANT || dataType == TSDataType.OBJECT) {
+    // Check the SQL type before ROW is mapped to BLOB, even if the value folded to null.
+    TypeEnum sqlType = type.getTypeEnum();
+    if (sqlType == TypeEnum.ROW || sqlType == TypeEnum.VARIANT || sqlType == TypeEnum.OBJECT) {
       throw new SemanticException(DataNodeQueryMessages.UNSUPPORTED_EXPRESSION + expression);
     }
+    TSDataType dataType = InternalTypeManager.getTSDataType(type);
     dataTypes[index] = value == null ? null : dataType;
     // Constant folding can return the selected branch's Java type instead of the SQL result type.
     if (dataType == TSDataType.INT32 && value instanceof Long number) {

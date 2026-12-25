@@ -485,12 +485,8 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
         && props.containsKey(IoTDBConstant.COLUMN_TIMESERIES_DATATYPE.toLowerCase())) {
       String datatypeString =
           props.get(IoTDBConstant.COLUMN_TIMESERIES_DATATYPE.toLowerCase()).toUpperCase();
-      try {
-        createTimeSeriesStatement.setDataType(TSDataType.valueOf(datatypeString));
-        props.remove(IoTDBConstant.COLUMN_TIMESERIES_DATATYPE.toLowerCase());
-      } catch (Exception e) {
-        throw new SemanticException(String.format(UNSUPPORTED_DATATYPE_MSG, datatypeString));
-      }
+      createTimeSeriesStatement.setDataType(parseTimeSeriesDataType(datatypeString));
+      props.remove(IoTDBConstant.COLUMN_TIMESERIES_DATATYPE.toLowerCase());
     }
     if (createTimeSeriesStatement.getDataType() == null) {
       throw new SemanticException(DataNodeQueryMessages.DATATYPE_MUST_BE_DECLARED);
@@ -727,10 +723,15 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
       throw new SemanticException(INCORRECT_DATA_TYPE_MSG);
     }
 
-    dataTypeString = dataTypeString.trim().toUpperCase();
+    return parseTimeSeriesDataType(dataTypeString.trim().toUpperCase());
+  }
+
+  private static TSDataType parseTimeSeriesDataType(String dataTypeString) {
     try {
       TSDataType dataType = TSDataType.valueOf(dataTypeString);
-      if (TSDataType.UNKNOWN.equals(dataType) || TSDataType.VECTOR.equals(dataType)) {
+      if (dataType == TSDataType.UNKNOWN
+          || dataType == TSDataType.VECTOR
+          || dataType == TSDataType.VARIANT) {
         throw new SemanticException(String.format(UNSUPPORTED_DATATYPE_MSG, dataTypeString));
       }
       return dataType;
@@ -4272,14 +4273,8 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
         throw new SemanticException(DataNodeQueryMessages.EXPECTING_DATATYPE);
       }
       String dataTypeString = ctx.dataType.getText().toUpperCase();
-      try {
-        dataType = TSDataType.valueOf(dataTypeString);
-        if (TSDataType.UNKNOWN.equals(dataType)
-            || TSDataType.VECTOR.equals(dataType)
-            || TSDataType.OBJECT.equals(dataType)) {
-          throw new SemanticException(String.format(UNSUPPORTED_DATATYPE_MSG, dataTypeString));
-        }
-      } catch (Exception e) {
+      dataType = parseTimeSeriesDataType(dataTypeString);
+      if (dataType == TSDataType.OBJECT) {
         throw new SemanticException(String.format(UNSUPPORTED_DATATYPE_MSG, dataTypeString));
       }
     }

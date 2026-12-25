@@ -177,7 +177,8 @@ public class TypeServices {
                           type.estimateValueSize() + RamUsageEstimator.NUM_BYTES_OBJECT_HEADER);
               case TEXT, BLOB, STRING ->
                   value -> Objects.nonNull(value) ? ((Binary) value).ramBytesUsed() : 0L;
-              case OBJECT, ROW, VARIANT, UNKNOWN, VECTOR -> value -> 0L;
+              case VARIANT -> RamUsageEstimator::sizeOfObject;
+              case OBJECT, ROW, UNKNOWN, VECTOR -> value -> 0L;
             };
 
     static {

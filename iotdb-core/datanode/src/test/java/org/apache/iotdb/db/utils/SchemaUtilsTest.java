@@ -90,12 +90,7 @@ public class SchemaUtilsTest {
   @Test
   public void rewriteAlignedChunkMetadataStatistics() {
     for (TSDataType targetDataType : Arrays.asList(TSDataType.STRING, TSDataType.TEXT)) {
-      for (TSDataType tsDataType : TSDataType.values()) {
-        if (tsDataType == TSDataType.UNKNOWN
-            || tsDataType == TSDataType.VECTOR
-            || tsDataType == TSDataType.OBJECT) {
-          continue;
-        }
+      for (TSDataType tsDataType : TSDataTypeTestUtils.getSupportedTypes()) {
         List<IChunkMetadata> valueChunkMetadatas = new ArrayList<>(1);
         valueChunkMetadatas.add(
             new ChunkMetadata(

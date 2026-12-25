@@ -213,29 +213,40 @@ public class InsertRowStatement extends InsertBaseStatement implements ISchemaVa
     return false;
   }
 
-  /** Apply the resolved device type before the device metadata is updated. */
+  @TableModel
+  public boolean validateVariantType(int index, TSDataType type) {
+    if (values[index] == null
+        || type == dataTypes[index]
+        || (type != null && type.isCompatible(dataTypes[index]))) {
+      return true;
+    }
+    if (!IoTDBDescriptor.getInstance().getConfig().isEnablePartialInsert()) {
+      throw variantTypeMismatch(index, type);
+    }
+    return false;
+  }
+
+  private SemanticException variantTypeMismatch(int index, TSDataType type) {
+    return new SemanticException(
+        String.format(
+            DataNodeQueryMessages.INCOMPATIBLE_DATA_TYPE_OF_COLUMN_S_S_S,
+            getTableDeviceID() + "." + measurements[index],
+            dataTypes[index],
+            type),
+        TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode());
+  }
+
+  /** Apply only the binding confirmed by SchemaRegion. */
   @TableModel
   public void bindVariantType(int index, TSDataType type) {
     if (values[index] == null) {
       if (type == null || type == TSDataType.UNKNOWN) {
-        // Keep the timestamp without creating a field for an unbound null.
         measurementSchemas[index] = null;
         return;
       }
       dataTypes[index] = type;
     } else if (dataTypes[index] != type && (type == null || !checkAndCastDataType(index, type))) {
-      SemanticException mismatch =
-          new SemanticException(
-              String.format(
-                  DataNodeQueryMessages.INCOMPATIBLE_DATA_TYPE_OF_COLUMN_S_S_S,
-                  getTableDeviceID() + "." + measurements[index],
-                  dataTypes[index],
-                  type),
-              TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode());
-      if (!IoTDBDescriptor.getInstance().getConfig().isEnablePartialInsert()) {
-        throw mismatch;
-      }
-      markFailedMeasurement(index, mismatch);
+      markFailedMeasurement(index, variantTypeMismatch(index, type));
       return;
     }
     measurementSchemas[index] =

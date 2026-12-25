@@ -20,8 +20,11 @@
 package org.apache.iotdb.db.queryengine.plan.relational.sql.ast;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IAstVisitor;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
@@ -29,6 +32,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaValidator;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -136,7 +140,19 @@ public class InsertRows extends WrappedInsertStatement {
               if (getInnerTreeStatement().isUniformTargets()) {
                 validation.collectVariantTypes();
               }
-              metadata.validateDeviceSchema(validation, context);
+              try {
+                metadata.validateDeviceSchema(validation, context);
+              } catch (IoTDBRuntimeException e) {
+                if (validation.variantColumns.isEmpty()
+                    || e.getErrorCode() != TSStatusCode.VARIANT_BINDING_CONFLICT.getStatusCode()) {
+                  throw e;
+                }
+                // Retry once, before planning any data writes. Preserve evaluated values and times.
+                validation.retryBinding = true;
+                validation.collectVariantTypes();
+                metadata.validateDeviceSchema(validation, context);
+              }
+              validation.bindVariantValues();
             });
   }
 
@@ -201,6 +217,13 @@ public class InsertRows extends WrappedInsertStatement {
     private final List<String> attributeColumnNameList = new ArrayList<>();
     private final Map<String, Integer> attributeColumnIndexMap = new LinkedHashMap<>();
 
+    private boolean retryBinding;
+
+    @Override
+    public boolean isVariantBindingRetry() {
+      return retryBinding;
+    }
+
     private List<Integer> variantColumns = Collections.emptyList();
     private List<String> variantColumnNames = Collections.emptyList();
     private Map<IDeviceID, TSDataType[]> variantTypes = Collections.emptyMap();
@@ -255,6 +278,46 @@ public class InsertRows extends WrappedInsertStatement {
       if (variantColumns.isEmpty()) {
         return;
       }
+      // Do not cast, mark failures or remove rows until the metadata write succeeds. A different
+      // winning type can make a previously rejected value valid, including its row's attributes.
+      if (!attributeColumnNameList.isEmpty()) {
+        deviceAttributeValueMap.values().forEach(Map::clear);
+      }
+      boolean anyValidRow = false;
+      for (InsertRowStatement row : getInnerTreeStatement().getInsertRowStatementList()) {
+        TSDataType[] types = variantTypes.get(row.getTableDeviceID());
+        boolean valid = false;
+        for (int c = 0; c < variantColumns.size(); c++) {
+          valid |= row.validateVariantType(variantColumns.get(c), types[c]);
+        }
+        if (valid || hasOtherField(row)) {
+          anyValidRow = true;
+          if (!attributeColumnNameList.isEmpty()) {
+            add(createTableSchemaValidation(row));
+          }
+        }
+      }
+      if (!anyValidRow) {
+        throw new SemanticException(
+            DataNodeQueryMessages.NO_COLUMN_OTHER_THAN_TIME_PRESENT_PLEASE_CHECK);
+      }
+    }
+
+    private boolean hasOtherField(InsertRowStatement row) {
+      for (int i = 0; i < row.getMeasurements().length; i++) {
+        if (row.isColumnPresent(i)
+            && row.getColumnCategories()[i] == TsTableColumnCategory.FIELD
+            && !variantColumns.contains(i)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private void bindVariantValues() {
+      if (variantColumns.isEmpty()) {
+        return;
+      }
       InsertRowsStatement values = getInnerTreeStatement();
       List<InsertRowStatement> rows = values.getInsertRowStatementList();
       boolean hasFailures = false;
@@ -268,18 +331,7 @@ public class InsertRows extends WrappedInsertStatement {
         hasFailures |= row.hasFailedMeasurements();
       }
       if (hasFailures) {
-        // Drop rows where every FIELD failed. An explicit NULL still keeps the timestamp.
-        // Filtering replaces the statement's list, so rows still refers to the original batch.
         values.removeRowsWithoutValidFields();
-        if (!attributeColumnNameList.isEmpty()
-            && rows.size() != values.getInsertRowStatementList().size()) {
-          // A dropped row may have supplied the last non-null attribute value for a device.
-          // Clear only the values so device indices still match the metadata lookup results.
-          deviceAttributeValueMap.values().forEach(Map::clear);
-          for (InsertRowStatement row : values.getInsertRowStatementList()) {
-            add(createTableSchemaValidation(row));
-          }
-        }
       }
     }
 

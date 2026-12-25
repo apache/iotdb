@@ -83,9 +83,14 @@ public interface ITableDeviceSchemaValidation {
   }
 
   /**
-   * Called once after existing bindings have replaced first-write candidates in {@link
+   * Called once per attempt after existing bindings have replaced first-write candidates in {@link
    * #getVariantColumnTypeList()}, before creating devices, updating attributes or binding new
    * types.
    */
   default void validateVariantValues() {}
+
+  /** A concurrent first write won. Read the current bindings from SchemaRegion, bypassing cache. */
+  default boolean isVariantBindingRetry() {
+    return false;
+  }
 }

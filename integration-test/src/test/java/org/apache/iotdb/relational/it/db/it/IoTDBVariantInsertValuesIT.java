@@ -94,7 +94,9 @@ public class IoTDBVariantInsertValuesIT {
           "INSERT INTO readings(time,d,v) VALUES "
               + "(1,'a',100),(2,'b',NULL),(3,'c','100'),(4,'b',36.5),"
               + "(5,'d',CAST(1.0 AS FLOAT)),(6,'b',37),(7,'e',NULL)");
-      statement.execute("INSERT INTO readings VALUES (8,'f',2147483648),(9,'g',true)");
+      statement.execute(
+          "INSERT INTO readings VALUES (8,'f',2147483648),(9,'g',true),"
+              + "(10,'h',X'CAFE'),(11,'i','CAFE')");
       statement.execute("FLUSH");
     }
     assertEquals(
@@ -107,7 +109,9 @@ public class IoTDBVariantInsertValuesIT {
             new Point("b", 6, TSDataType.DOUBLE, 37.0d),
             new Point("e", 7, null, null),
             new Point("f", 8, TSDataType.INT64, 2147483648L),
-            new Point("g", 9, TSDataType.BOOLEAN, true)),
+            new Point("g", 9, TSDataType.BOOLEAN, true),
+            new Point("h", 10, TSDataType.BLOB, new Binary(new byte[] {(byte) 0xCA, (byte) 0xFE})),
+            new Point("i", 11, TSDataType.STRING, new Binary("CAFE", StandardCharsets.UTF_8))),
         readPoints("readings", "v"));
   }
 
@@ -171,6 +175,13 @@ public class IoTDBVariantInsertValuesIT {
     try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
         Statement statement = connection.createStatement()) {
       statement.execute("USE " + DATABASE);
+      // Without a TAG or a bound FIELD, only the timestamp survives serialization.
+      statement.execute("CREATE TABLE tagless (v VARIANT FIELD)");
+      statement.execute("INSERT INTO tagless VALUES (4001, NULL)");
+      statement.execute("FLUSH");
+      statement.execute("INSERT INTO tagless VALUES (5001, NULL)");
+      assertEquals(Set.of(new Point(null, 4001, null, null)), readPoints("tagless", "v"));
+
       statement.execute("CREATE TABLE recovered (d STRING TAG, v VARIANT FIELD)");
       // Keep the time-only MemTable in its own partition so recovery has no value series to flush.
       statement.execute("INSERT INTO recovered VALUES (1001,'a',NULL),(1002,'b',NULL)");
@@ -180,6 +191,9 @@ public class IoTDBVariantInsertValuesIT {
 
     TestUtils.stopForciblyAndRestartDataNodes();
     TestUtils.awaitAllRegionsRunning(EnvFactory.getEnv());
+    assertEquals(
+        Set.of(new Point(null, 4001, null, null), new Point(null, 5001, null, null)),
+        readPoints("tagless", "v"));
     assertEquals(
         Set.of(
             new Point("a", 1001, null, null),
@@ -215,7 +229,7 @@ public class IoTDBVariantInsertValuesIT {
         }
         assertEquals(
             declaredType, reader.getTableSchemaMap().get(table).findColumnSchema(column).getType());
-        String tag = device.segment(1).toString();
+        String tag = device.segmentNum() == 1 ? null : device.segment(1).toString();
         List<ChunkMetadata> times = reader.getChunkMetadataList(device, "", false);
         List<ChunkMetadata> values = reader.getChunkMetadataList(device, column, true);
         if (values.isEmpty()) {
