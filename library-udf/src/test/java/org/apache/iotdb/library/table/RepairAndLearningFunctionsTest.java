@@ -273,6 +273,32 @@ public class RepairAndLearningFunctionsTest {
   }
 
   @Test
+  public void oneSidedSpeedLimitsPreserveSteadyFloatRamps() {
+    RepairFunctions.Values fn = new RepairFunctions.Values();
+    for (int start : new int[] {1000, 100000}) {
+      Object[][] ramp = new Object[1000][2];
+      for (int i = 0; i < ramp.length; i++) {
+        ramp[i] = new Object[] {1000L * i, (float) (start + i / 10.0)};
+      }
+      for (String bound : List.of("MIN_SPEED", "MAX_SPEED")) {
+        Column result = run(fn, ramp, Map.of(bound, "MIN_SPEED".equals(bound) ? 0.0 : 0.001))[1];
+        assertEquals(ramp.length, result.getPositionCount());
+        for (int i = 0; i < ramp.length; i++) {
+          assertEquals(bound + " at row " + i, (float) ramp[i][1], result.getDouble(i), 0.0);
+        }
+      }
+    }
+  }
+
+  @Test
+  public void oneSidedSpeedLimitsStillConstrainSteadyRamps() {
+    RepairFunctions.Values fn = new RepairFunctions.Values();
+    Object[][] ramp = series(0, 1, 2, 3, 4);
+    values(run(fn, ramp, Map.of("MAX_SPEED", 0.0005))[1], 1, 1.5, 2, 2.5, 3);
+    values(run(fn, ramp, Map.of("MIN_SPEED", 0.002))[1], -2, 0, 2, 4, 6);
+  }
+
+  @Test
   public void honorSuppliedParametersOnDecimalData() {
     RepairFunctions.Values fn = new RepairFunctions.Values();
     double[] plateau = {0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.6, 0.6, 0.6};

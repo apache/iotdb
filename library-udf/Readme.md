@@ -140,10 +140,16 @@ leading divisor coefficient in `deconv`, and a one-sided histogram bound that
 excludes the entire partition. Invalid parameters still fail the query.
 
 `valuerepair` interpolates missing positions before estimating speeds. Both methods
-allow for rounding at the original FLOAT or DOUBLE precision. With default settings,
-a steady ramp such as 20.0, 20.1, ..., 20.9 keeps its values. When a ramp levels off,
-the speed may change even though its median absolute deviation (MAD) is within
-rounding error. In this case, `screen` requires both `MIN_SPEED` and `MAX_SPEED`
+allow for rounding at the original FLOAT or DOUBLE precision. For a steady ramp,
+`screen` preserves the readings if the median speed is within the final bounds,
+including when only `MIN_SPEED` or only `MAX_SPEED` is supplied. For example,
+with millisecond timestamps, FLOAT readings of 100000.0, 100000.1, ... one second
+apart stay unchanged with `MAX_SPEED => 0.001`. If a supplied bound conflicts
+with the inferred opposite bound, the supplied bound takes precedence.
+
+When a ramp levels off, the speed may change even though its median absolute
+deviation (MAD) is within rounding error. In this case, `screen` requires both
+`MIN_SPEED` and `MAX_SPEED`
 in units per timestamp tick. For example, a range of 0 to 0.01 allows a step from
 20 to 25 over 1,000 ticks followed by a plateau. For `lsgreedy`, specify a positive
 `SIGMA` if speed changes deviate from `CENTER` but their MAD is within rounding error.

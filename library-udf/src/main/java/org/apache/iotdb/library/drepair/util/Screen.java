@@ -33,6 +33,7 @@ public class Screen extends ValueRepair {
 
   private double smin;
   private double smax;
+  private double medianSpeed;
   private double w;
   private boolean ambiguousSpeed;
   private boolean steady;
@@ -46,16 +47,16 @@ public class Screen extends ValueRepair {
     // set the default speed threshold
     double[] speed = Util.speed(original, time);
     Median median = new Median();
-    double mid = median.evaluate(speed);
+    medianSpeed = median.evaluate(speed);
     double sigma = Util.mad(speed);
     double[] interval = Util.variation(time);
     RoundingTolerance tolerance = speedTolerance(interval);
     if (3 * sigma <= tolerance.median()) {
-      steady = tolerance.allWithin(speed, mid);
+      steady = tolerance.allWithin(speed, medianSpeed);
       ambiguousSpeed = !steady;
     }
-    smax = mid + 3 * sigma;
-    smin = mid - 3 * sigma;
+    smax = medianSpeed + 3 * sigma;
+    smin = medianSpeed - 3 * sigma;
     // set the default window size
     w = 5 * median.evaluate(interval);
   }
@@ -70,7 +71,8 @@ public class Screen extends ValueRepair {
 
   @Override
   public void repair() {
-    if (steady) {
+    // Clamping individual rounded steps to an inferred bound can accumulate drift.
+    if (steady && smin <= medianSpeed && medianSpeed <= smax) {
       repaired = original.clone();
       return;
     }
@@ -141,14 +143,16 @@ public class Screen extends ValueRepair {
     }
   }
 
+  // Callers validate explicit bounds together. A single supplied bound takes
+  // precedence if it crosses the inferred bound on the other side.
   public void setSmin(double smin) {
-    steady = false;
     this.smin = smin;
+    smax = Math.max(smax, smin);
   }
 
   public void setSmax(double smax) {
-    steady = false;
     this.smax = smax;
+    smin = Math.min(smin, smax);
   }
 
   public void setW(int w) {

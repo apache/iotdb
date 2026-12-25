@@ -375,6 +375,22 @@ public class IoTDBLibraryUdfTableIT {
   }
 
   @Test
+  public void oneSidedSpeedLimitsKeepFloatReadings() throws SQLException {
+    for (int start : new int[] {1000, 100000}) {
+      String ramp =
+          "(SELECT time,device_id,CAST("
+              + start
+              + ".0 + (CAST(time AS INT64) - 1000) / 10000.0 AS FLOAT) AS v FROM signal WHERE time <= 10000)";
+      double[] expected = new double[10];
+      for (int i = 0; i < expected.length; i++) {
+        expected[i] = (float) (start + i / 10.0);
+      }
+      check("valuerepair", ramp, ", MIN_SPEED => 0.0", expected);
+      check("valuerepair", ramp, ", MAX_SPEED => 0.001", expected);
+    }
+  }
+
+  @Test
   public void validation() {
     tableAssertTestFail(
         "select * from valuerepair(DATA=>(SELECT time,x from signal) ORDER BY time)",
