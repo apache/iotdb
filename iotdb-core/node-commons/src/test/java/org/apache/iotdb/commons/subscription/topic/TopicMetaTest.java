@@ -192,6 +192,43 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testSourceDatabaseNameAliasesOverrideAndAlterGeneratedAttributes() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                SystemConstant.SQL_DIALECT_KEY,
+                SystemConstant.SQL_DIALECT_TABLE_VALUE,
+                "extractor.database-name",
+                "override_db",
+                "source.table-name",
+                "override_table"));
+
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(original.generateExtractorAttributes("user")));
+    Assert.assertEquals("override_db", sourceParameters.getString("source.database"));
+    Assert.assertEquals("override_table", sourceParameters.getString("source.table"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of(
+                TopicConstant.DATABASE_KEY,
+                "updated_db",
+                TopicConstant.TABLE_KEY,
+                "updated_table"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("extractor.database-name"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("source.table-name"));
+
+    final PipeParameters updatedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(updated.generateExtractorAttributes("user")));
+    Assert.assertEquals("updated_db", updatedSourceParameters.getString("source.database"));
+    Assert.assertEquals("updated_table", updatedSourceParameters.getString("source.table"));
+  }
+
+  @Test
   public void testAlterLooseRangeRemovesHistoryAndRealtimeAliases() {
     final TopicMeta original =
         new TopicMeta(

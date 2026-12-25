@@ -578,7 +578,7 @@ public class TopicMeta {
         .forEach(
             (key, value) -> {
               if (!SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key))) {
-                sourceBackdoorAttributes.put(key, value);
+                sourceBackdoorAttributes.put(normalizeSourceBackdoorAttributeKey(key), value);
               }
             });
     putAllWithEquivalentKeys(extractorAttributes, sourceBackdoorAttributes);
@@ -616,9 +616,36 @@ public class TopicMeta {
   }
 
   private static String reducePipeAttributeKey(final String key) {
-    return key == null
-        ? null
-        : PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
+    if (key == null) {
+      return null;
+    }
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    final String reducedKey = PipeParameters.KeyReducer.reduce(normalizedKey);
+    return normalizedKey.startsWith("source.") || normalizedKey.startsWith("extractor.")
+        ? canonicalizeSourceAttributeAlias(reducedKey)
+        : reducedKey;
+  }
+
+  private static String normalizeSourceBackdoorAttributeKey(final String key) {
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    final String reducedKey = PipeParameters.KeyReducer.reduce(normalizedKey);
+    if ("database-name".equals(reducedKey)) {
+      return "source.database";
+    }
+    if ("table-name".equals(reducedKey)) {
+      return "source.table";
+    }
+    return key;
+  }
+
+  private static String canonicalizeSourceAttributeAlias(final String key) {
+    if ("database-name".equals(key)) {
+      return "database";
+    }
+    if ("table-name".equals(key)) {
+      return "table";
+    }
+    return key;
   }
 
   /////////////////////////////////  Tree & Table Isolation  /////////////////////////////////

@@ -109,4 +109,14 @@ public class PipeParametersTest {
     Assert.assertEquals("original", cloned.getString("MyKey"));
     Assert.assertEquals("lowercase", cloned.getString("mykey"));
   }
+
+  @Test
+  public void inPlaceMergePreservesCaseSensitiveCustomPluginKeys() {
+    final PipeParameters updated =
+        new PipeParameters(new HashMap<>(Map.of("MyKey", "original", "mykey", "lowercase")))
+            .addOrReplaceEquivalentAttributes(new PipeParameters(Map.of("MyKey", "updated")));
+
+    Assert.assertEquals("updated", updated.getString("MyKey"));
+    Assert.assertEquals("lowercase", updated.getString("mykey"));
+  }
 }

@@ -624,9 +624,16 @@ public class SubscriptionTopicAgent {
   }
 
   static TablePattern getTableTopicReadPermissionPattern(final TopicMeta topicMeta) {
+    final PipeParameters rawSourceParameters =
+        topicMeta.getConfig().isIncrementalMode()
+            ? new PipeParameters(
+                    new HashMap<>(
+                        topicMeta.getConfig().getAttributesWithSourceDatabaseAndTableName()))
+                .addOrReplaceEquivalentAttributes(
+                    new PipeParameters(topicMeta.getConfig().getAttributesWithSourcePrefix()))
+            : new PipeParameters(topicMeta.generateExtractorAttributes(null));
     final PipeParameters sourceParameters =
-        PipePluginAgent.normalizeSourceParameters(
-            new PipeParameters(topicMeta.generateExtractorAttributes(null)));
+        PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
     return TablePattern.parsePipePatternFromSourceParameters(sourceParameters);
   }
 

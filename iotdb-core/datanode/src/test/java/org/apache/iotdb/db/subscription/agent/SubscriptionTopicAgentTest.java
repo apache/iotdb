@@ -198,6 +198,8 @@ public class SubscriptionTopicAgentTest {
             Map.of(
                 SystemConstant.SQL_DIALECT_KEY,
                 SystemConstant.SQL_DIALECT_TABLE_VALUE,
+                TopicConstant.MODE_KEY,
+                TopicConstant.MODE_INCREMENTAL_VALUE,
                 TopicConstant.DATABASE_KEY,
                 "user_db",
                 TopicConstant.TABLE_KEY,

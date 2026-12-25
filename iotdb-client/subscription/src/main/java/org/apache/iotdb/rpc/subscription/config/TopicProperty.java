@@ -214,7 +214,14 @@ public enum TopicProperty {
         return stage;
       }
       if (prefix.endsWith(".") && normalizedKey.startsWith(prefix)) {
-        return stage + normalizedKey.substring(prefix.length());
+        final String identity = stage + normalizedKey.substring(prefix.length());
+        if ("source.database-name".equals(identity)) {
+          return "source.database";
+        }
+        if ("source.table-name".equals(identity)) {
+          return "source.table";
+        }
+        return identity;
       }
     }
     return null;

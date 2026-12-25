@@ -343,15 +343,14 @@ public class PipeParameters {
         that.attributes.entrySet().stream()
             .collect(
                 Collectors.toMap(
-                    entry -> reduceEquivalentAttributeKey(entry.getKey()),
+                    entry -> reduceCloneAttributeKey(entry.getKey()),
                     entry -> entry,
                     PipeParameters::preferCanonicalEntry));
     thatMap.forEach(
         (key, entry) -> {
           this.attributes
               .keySet()
-              .removeIf(
-                  attributeKey -> Objects.equals(key, reduceEquivalentAttributeKey(attributeKey)));
+              .removeIf(attributeKey -> Objects.equals(key, reduceCloneAttributeKey(attributeKey)));
           this.attributes.put(entry.getKey(), entry.getValue());
         });
     return this;
@@ -400,10 +399,6 @@ public class PipeParameters {
     return "user-id".equalsIgnoreCase(reducedKey) || "userid".equalsIgnoreCase(reducedKey)
         ? reducedKey.toLowerCase(Locale.ROOT)
         : reducedKey;
-  }
-
-  private static String reduceEquivalentAttributeKey(final String key) {
-    return key == null ? null : KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
   }
 
   private static Entry<String, String> preferCanonicalEntry(

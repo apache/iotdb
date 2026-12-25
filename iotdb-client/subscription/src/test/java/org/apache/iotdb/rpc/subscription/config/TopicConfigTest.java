@@ -368,6 +368,14 @@ public class TopicConfigTest {
             Map.of("source.capture.tree", "true", "extractor.capture.tree", "false")));
   }
 
+  @Test
+  public void testDatabaseNameAndDatabaseAliasesAreRejectedAsDuplicates() {
+    Assert.assertEquals(
+        "source.database",
+        TopicProperty.getDuplicatePipeAttributeKey(
+            Map.of("source.database", "db1", "extractor.database-name", "db2")));
+  }
+
   private static TopicConfig topicConfigWithMode(final String mode) {
     return new TopicConfig(Collections.singletonMap(TopicConstant.MODE_KEY, mode));
   }
