@@ -21,6 +21,7 @@ package org.apache.iotdb.db.subscription.agent;
 
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
@@ -174,6 +175,43 @@ public class SubscriptionTopicAgentTest {
     Assert.assertEquals(
         List.of(new PartialPath("root.effective.**")),
         SubscriptionTopicAgent.getTopicReadPermissionPaths(new TopicMeta("topic", 1L, attributes)));
+  }
+
+  @Test
+  public void testReadPermissionPathsIgnoreTreeExclusionAliases() throws Exception {
+    Assert.assertEquals(
+        List.of(new PartialPath("root.user.**")),
+        SubscriptionTopicAgent.getTopicReadPermissionPaths(
+            new TopicMeta(
+                "topic",
+                1L,
+                Map.of(
+                    "path", "root.user.**", "extractor.path.exclusion", "root.user.secret.**"))));
+  }
+
+  @Test
+  public void testTableTopicReadPermissionUsesEffectiveSourceBackdoor() {
+    final TopicMeta topicMeta =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                SystemConstant.SQL_DIALECT_KEY,
+                SystemConstant.SQL_DIALECT_TABLE_VALUE,
+                TopicConstant.DATABASE_KEY,
+                "user_db",
+                TopicConstant.TABLE_KEY,
+                "t1",
+                "source.database",
+                "other_db",
+                "source.table",
+                "t2"));
+
+    final TablePattern tablePattern =
+        SubscriptionTopicAgent.getTableTopicReadPermissionPattern(topicMeta);
+
+    Assert.assertEquals("other_db", tablePattern.getDatabasePattern());
+    Assert.assertEquals("t2", tablePattern.getTablePattern());
   }
 
   @Test

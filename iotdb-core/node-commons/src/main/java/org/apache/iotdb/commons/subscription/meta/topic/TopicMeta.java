@@ -125,9 +125,10 @@ public class TopicMeta {
           copiedAttributes
               .keySet()
               .removeIf(
-                  key ->
-                      updatedPipeAttributeIdentities.contains(
-                          TopicProperty.getPipeAttributeIdentity(key)));
+                  key -> {
+                    final String identity = TopicProperty.getPipeAttributeIdentity(key);
+                    return identity != null && updatedPipeAttributeIdentities.contains(identity);
+                  });
         }
       }
 

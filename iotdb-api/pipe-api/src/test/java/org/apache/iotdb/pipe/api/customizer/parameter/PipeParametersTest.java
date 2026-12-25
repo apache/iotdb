@@ -98,4 +98,15 @@ public class PipeParametersTest {
                 new PipeParameters(Map.of("sink.user-id", "new")));
     Assert.assertEquals(Map.of("sink.user-id", "new"), cloned.getAttribute());
   }
+
+  @Test
+  public void cloneMergePreservesCaseSensitiveCustomPluginKeys() {
+    final PipeParameters cloned =
+        new PipeParameters(Map.of("MyKey", "original", "mykey", "lowercase"))
+            .addOrReplaceEquivalentAttributesWithClone(
+                new PipeParameters(Map.of("processor", "custom-processor")));
+
+    Assert.assertEquals("original", cloned.getString("MyKey"));
+    Assert.assertEquals("lowercase", cloned.getString("mykey"));
+  }
 }

@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.subscription.topic;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
@@ -171,6 +172,45 @@ public class TopicMetaTest {
             new PipeParameters(updated.generateConnectorAttributes("group")));
     Assert.assertEquals("root.new.**", sourceParameters.getString("source.path"));
     Assert.assertEquals("tablet", sinkParameters.getString("sink.format"));
+  }
+
+  @Test
+  public void testGeneratedSinkIdentityCannotBeOverriddenByBackdoorAttributes() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of("connector.topic", "other", "connector.consumer-group", "other-group"));
+
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(topic.generateConnectorAttributes("group")));
+
+    Assert.assertEquals("topic", sinkParameters.getString(PipeSinkConstant.SINK_TOPIC_KEY));
+    Assert.assertEquals(
+        "group", sinkParameters.getString(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY));
+  }
+
+  @Test
+  public void testAlterLooseRangeRemovesHistoryAndRealtimeAliases() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of("source.history.loose-range", "all", "extractor.realtime.loose-range", "all"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(Map.of(TopicConstant.LOOSE_RANGE_KEY, "false"));
+
+    Assert.assertFalse(
+        updated.getConfig().getAttribute().containsKey("source.history.loose-range"));
+    Assert.assertFalse(
+        updated.getConfig().getAttribute().containsKey("extractor.realtime.loose-range"));
+    Assert.assertEquals(
+        "false",
+        PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(updated.generateExtractorAttributes("user")))
+            .getString("source.history.loose-range"));
   }
 
   @Test

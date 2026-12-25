@@ -601,11 +601,7 @@ public class SubscriptionTopicAgent {
     if (AuthorityChecker.SUPER_USER.equals(username)) {
       return RpcUtils.SUCCESS_STATUS;
     }
-    final PipeParameters sourceParameters =
-        PipePluginAgent.normalizeSourceParameters(
-            new PipeParameters(topicMeta.generateExtractorAttributes(null)));
-    final TablePattern tablePattern =
-        TablePattern.parsePipePatternFromSourceParameters(sourceParameters);
+    final TablePattern tablePattern = getTableTopicReadPermissionPattern(topicMeta);
     final String database = tablePattern.getDatabasePattern();
     final String table = tablePattern.getTablePattern();
 
@@ -613,18 +609,25 @@ public class SubscriptionTopicAgent {
     // database/table is a regular expression, only an any-scope SELECT grant is broad enough to
     // cover every object matched by the topic.
     final boolean databasePattern = isRegexPattern(database);
-    final boolean tablePattern = isRegexPattern(table);
+    final boolean tablePatternMatchesRegex = isRegexPattern(table);
     final boolean allowed =
         (databasePattern
             ? AuthorityChecker.checkDBPermission(
                 username, AuthorityChecker.ANY_SCOPE, PrivilegeType.SELECT)
             : AuthorityChecker.checkDBPermission(username, database, PrivilegeType.SELECT)
-                || (!tablePattern
+                || (!tablePatternMatchesRegex
                     && AuthorityChecker.checkTablePermission(
                         username, database, table, PrivilegeType.SELECT)));
     return allowed
         ? RpcUtils.SUCCESS_STATUS
         : AuthorityChecker.getTSStatus(false, PrivilegeType.SELECT, database, table);
+  }
+
+  static TablePattern getTableTopicReadPermissionPattern(final TopicMeta topicMeta) {
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(topicMeta.generateExtractorAttributes(null)));
+    return TablePattern.parsePipePatternFromSourceParameters(sourceParameters);
   }
 
   private static boolean isTreeExclusionAttribute(final String key) {

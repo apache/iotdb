@@ -236,6 +236,14 @@ public class SubscriptionInfoTopicValidationTest {
     assertCreateRejected(
         subscriptionInfo, treeSourcePathOverrideAttributes, "only to the __audit database");
 
+    final Map<String, String> treeExtractorPathExclusionAttributes = new HashMap<>();
+    treeExtractorPathExclusionAttributes.put(TopicConstant.PATH_KEY, "root.user.**");
+    treeExtractorPathExclusionAttributes.put("extractor.path.exclusion", "root.user.secret.**");
+    assertCreateAccepted(
+        subscriptionInfo,
+        "tree_extractor_path_exclusion_topic",
+        treeExtractorPathExclusionAttributes);
+
     treeAttributes.put(TopicConstant.PATH_KEY, "root.__audit_data.**");
     assertCreateAccepted(subscriptionInfo, "tree_similar_name_topic", treeAttributes);
 

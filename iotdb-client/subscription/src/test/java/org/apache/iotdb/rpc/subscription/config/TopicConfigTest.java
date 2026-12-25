@@ -360,6 +360,14 @@ public class TopicConfigTest {
         Map.of(" SINK.Topic ", " MixedTopic "), topicConfig.getAttributesWithSinkPrefix());
   }
 
+  @Test
+  public void testDuplicateCaptureTreeAliasesAreRejected() {
+    Assert.assertEquals(
+        "source.capture.tree",
+        TopicProperty.getDuplicatePipeAttributeKey(
+            Map.of("source.capture.tree", "true", "extractor.capture.tree", "false")));
+  }
+
   private static TopicConfig topicConfigWithMode(final String mode) {
     return new TopicConfig(Collections.singletonMap(TopicConstant.MODE_KEY, mode));
   }
