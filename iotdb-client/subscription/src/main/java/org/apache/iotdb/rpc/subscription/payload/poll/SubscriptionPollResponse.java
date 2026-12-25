@@ -39,6 +39,8 @@ public class SubscriptionPollResponse {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(SubscriptionPollResponse.class);
 
+  private static final int SEEK_EPOCH_EXTENSION_MAGIC = 0x5345454B;
+
   private final short responseType;
 
   private final SubscriptionPollPayload payload;
@@ -48,6 +50,8 @@ public class SubscriptionPollResponse {
   private final boolean timeSelected;
 
   private final Map<String, Map<String, Boolean>> timeSelectedByTable;
+
+  private final long seekEpoch;
 
   public SubscriptionPollResponse(
       final short responseType,
@@ -70,11 +74,32 @@ public class SubscriptionPollResponse {
       final SubscriptionCommitContext commitContext,
       final boolean timeSelected,
       final Map<String, Map<String, Boolean>> timeSelectedByTable) {
+    this(
+        responseType,
+        payload,
+        commitContext,
+        timeSelected,
+        timeSelectedByTable,
+        RegionProgress.UNKNOWN_SEEK_EPOCH);
+  }
+
+  public SubscriptionPollResponse(
+      final short responseType,
+      final SubscriptionPollPayload payload,
+      final SubscriptionCommitContext commitContext,
+      final boolean timeSelected,
+      final Map<String, Map<String, Boolean>> timeSelectedByTable,
+      final long seekEpoch) {
     this.responseType = responseType;
     this.payload = payload;
     this.commitContext = commitContext;
     this.timeSelected = timeSelected;
     this.timeSelectedByTable = copyTimeSelectedByTable(timeSelectedByTable);
+    this.seekEpoch = seekEpoch;
+  }
+
+  public long getSeekEpoch() {
+    return seekEpoch;
   }
 
   public short getResponseType() {
@@ -113,6 +138,10 @@ public class SubscriptionPollResponse {
     commitContext.serialize(stream);
     ReadWriteIOUtils.write(timeSelected, stream);
     serializeTimeSelectedByTable(stream);
+    if (seekEpoch != RegionProgress.UNKNOWN_SEEK_EPOCH) {
+      ReadWriteIOUtils.write(SEEK_EPOCH_EXTENSION_MAGIC, stream);
+      ReadWriteIOUtils.write(seekEpoch, stream);
+    }
   }
 
   public static SubscriptionPollResponse deserialize(final ByteBuffer buffer) {
@@ -153,8 +182,18 @@ public class SubscriptionPollResponse {
     final boolean timeSelected = buffer.hasRemaining() ? ReadWriteIOUtils.readBool(buffer) : true;
     final Map<String, Map<String, Boolean>> timeSelectedByTable =
         buffer.hasRemaining() ? deserializeTimeSelectedByTable(buffer) : Collections.emptyMap();
+    final long seekEpoch =
+        buffer.remaining() >= Integer.BYTES + Long.BYTES
+                && buffer.getInt(buffer.position()) == SEEK_EPOCH_EXTENSION_MAGIC
+            ? readSeekEpoch(buffer)
+            : RegionProgress.UNKNOWN_SEEK_EPOCH;
     return new SubscriptionPollResponse(
-        responseType, payload, commitContext, timeSelected, timeSelectedByTable);
+        responseType, payload, commitContext, timeSelected, timeSelectedByTable, seekEpoch);
+  }
+
+  private static long readSeekEpoch(final ByteBuffer buffer) {
+    ReadWriteIOUtils.readInt(buffer);
+    return ReadWriteIOUtils.readLong(buffer);
   }
 
   private void serializeTimeSelectedByTable(final DataOutputStream stream) throws IOException {

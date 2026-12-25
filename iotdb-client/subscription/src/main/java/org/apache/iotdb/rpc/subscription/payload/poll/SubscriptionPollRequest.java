@@ -52,12 +52,18 @@ public class SubscriptionPollRequest {
    */
   private final transient Map<String, TopicProgress> progressByTopic;
 
+  /**
+   * Per-topic progress confirmed by successful commit responses. Unlike {@link #progressByTopic},
+   * this map never includes positions that were only delivered to the consumer.
+   */
+  private final transient Map<String, TopicProgress> committedProgressByTopic;
+
   public SubscriptionPollRequest(
       final short requestType,
       final SubscriptionPollPayload payload,
       final long timeoutMs,
       final long maxBytes) {
-    this(requestType, payload, timeoutMs, maxBytes, Collections.emptyMap());
+    this(requestType, payload, timeoutMs, maxBytes, Collections.emptyMap(), Collections.emptyMap());
   }
 
   public SubscriptionPollRequest(
@@ -66,11 +72,23 @@ public class SubscriptionPollRequest {
       final long timeoutMs,
       final long maxBytes,
       final Map<String, TopicProgress> progressByTopic) {
+    this(requestType, payload, timeoutMs, maxBytes, progressByTopic, Collections.emptyMap());
+  }
+
+  public SubscriptionPollRequest(
+      final short requestType,
+      final SubscriptionPollPayload payload,
+      final long timeoutMs,
+      final long maxBytes,
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic) {
     this.requestType = requestType;
     this.payload = payload;
     this.timeoutMs = timeoutMs;
     this.maxBytes = maxBytes;
     this.progressByTopic = progressByTopic != null ? progressByTopic : Collections.emptyMap();
+    this.committedProgressByTopic =
+        committedProgressByTopic != null ? committedProgressByTopic : Collections.emptyMap();
   }
 
   public short getRequestType() {
@@ -93,6 +111,10 @@ public class SubscriptionPollRequest {
     return progressByTopic;
   }
 
+  public Map<String, TopicProgress> getCommittedProgressByTopic() {
+    return committedProgressByTopic;
+  }
+
   //////////////////////////// serialization ////////////////////////////
 
   public static ByteBuffer serialize(final SubscriptionPollRequest request) throws IOException {
@@ -113,6 +135,7 @@ public class SubscriptionPollRequest {
       ReadWriteIOUtils.write(entry.getKey(), stream);
       entry.getValue().serialize(stream);
     }
+    TopicProgress.serializeCheckpoints(committedProgressByTopic, stream);
   }
 
   public static SubscriptionPollRequest deserialize(final ByteBuffer buffer) {
@@ -152,7 +175,13 @@ public class SubscriptionPollRequest {
       }
     }
 
-    return new SubscriptionPollRequest(requestType, payload, timeoutMs, maxBytes, progressByTopic);
+    final Map<String, TopicProgress> committedProgressByTopic =
+        buffer.hasRemaining()
+            ? TopicProgress.deserializeCheckpoints(buffer)
+            : Collections.emptyMap();
+
+    return new SubscriptionPollRequest(
+        requestType, payload, timeoutMs, maxBytes, progressByTopic, committedProgressByTopic);
   }
 
   /////////////////////////////// object ///////////////////////////////
@@ -169,6 +198,8 @@ public class SubscriptionPollRequest {
         + maxBytes
         + ", progressByTopic.size="
         + progressByTopic.size()
+        + ", committedProgressByTopic.size="
+        + committedProgressByTopic.size()
         + "}";
   }
 }

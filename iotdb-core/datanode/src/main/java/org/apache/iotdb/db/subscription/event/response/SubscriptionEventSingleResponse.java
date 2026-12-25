@@ -113,13 +113,7 @@ public class SubscriptionEventSingleResponse
     final CachedSubscriptionPollResponse previous = response;
     SubscriptionPollResponseCache.getInstance().invalidate(previous);
     previous.closeMemoryBlock();
-    response =
-        new CachedSubscriptionPollResponse(
-            previous.getResponseType(),
-            payload,
-            previous.getCommitContext(),
-            previous.isTimeSelected(),
-            previous.getTimeSelectedByTable());
+    response = new CachedSubscriptionPollResponse(previous, payload);
   }
 
   @Override

@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -45,12 +46,14 @@ public class SubscriptionPollResponseTest {
             new TabletsPayload(Collections.emptyMap(), 0),
             new SubscriptionCommitContext(1, 2, "topic", "group", 3L),
             false,
-            timeSelectedByTable);
+            timeSelectedByTable,
+            7L);
 
     final SubscriptionPollResponse parsed =
         SubscriptionPollResponse.deserialize(SubscriptionPollResponse.serialize(response));
 
     assertFalse(parsed.isTimeSelected());
+    assertEquals(7L, parsed.getSeekEpoch());
     assertFalse(parsed.getTimeSelectedByTable().get("root.sg").get("table1"));
   }
 
@@ -65,6 +68,7 @@ public class SubscriptionPollResponseTest {
     final SubscriptionPollResponse parsed = SubscriptionPollResponse.deserialize(buffer);
 
     assertTrue(parsed.isTimeSelected());
+    assertEquals(RegionProgress.UNKNOWN_SEEK_EPOCH, parsed.getSeekEpoch());
     assertTrue(parsed.getTimeSelectedByTable().isEmpty());
   }
 

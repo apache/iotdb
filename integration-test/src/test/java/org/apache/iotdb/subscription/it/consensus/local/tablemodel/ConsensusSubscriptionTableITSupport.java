@@ -22,6 +22,9 @@ package org.apache.iotdb.subscription.it.consensus.local.tablemodel;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionCommitContext;
+import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
+import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
 import org.apache.iotdb.session.subscription.ISubscriptionTableSession;
 import org.apache.iotdb.session.subscription.SubscriptionTableSessionBuilder;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumer;
@@ -597,6 +600,10 @@ final class ConsensusSubscriptionTableITSupport {
       throws Exception {
     final ConsumedRecords consumed = new ConsumedRecords();
     for (final SubscriptionMessage message : messages) {
+      final SubscriptionCommitContext commitContext = message.getCommitContext();
+      if (commitContext != null) {
+        consumed.addWriterProgress(commitContext.getWriterId(), commitContext.getWriterProgress());
+      }
       for (final ResultSet resultSet : message.getResultSets()) {
         final SubscriptionRecordHandler.SubscriptionResultSet subscriptionResultSet =
             (SubscriptionRecordHandler.SubscriptionResultSet) resultSet;
@@ -811,6 +818,9 @@ final class ConsensusSubscriptionTableITSupport {
 
     private final Set<String> rowKeys = new LinkedHashSet<>();
     private final Set<String> duplicateRowKeys = new LinkedHashSet<>();
+    private final Set<WriterId> outOfOrderWriters = new LinkedHashSet<>();
+    private final Map<WriterId, WriterProgress> firstWriterProgress = new LinkedHashMap<>();
+    private final Map<WriterId, WriterProgress> lastWriterProgress = new LinkedHashMap<>();
     private final Set<String> seenColumns = new LinkedHashSet<>();
     private final Set<String> seenColumnSignatures = new LinkedHashSet<>();
     private final Map<String, Integer> rowsPerTable = new LinkedHashMap<>();
@@ -827,8 +837,29 @@ final class ConsensusSubscriptionTableITSupport {
       rowsPerDatabase.merge(databaseName, 1, Integer::sum);
     }
 
+    void addWriterProgress(final WriterId writerId, final WriterProgress writerProgress) {
+      if (writerId == null || writerProgress == null) {
+        return;
+      }
+      firstWriterProgress.putIfAbsent(writerId, writerProgress);
+      final WriterProgress previousProgress = lastWriterProgress.put(writerId, writerProgress);
+      if (previousProgress != null && compareWriterProgress(writerProgress, previousProgress) < 0) {
+        outOfOrderWriters.add(writerId);
+      }
+    }
+
     void merge(final ConsumedRecords other) {
       rowCount += other.rowCount;
+      outOfOrderWriters.addAll(other.outOfOrderWriters);
+      other.firstWriterProgress.forEach(
+          (writerId, progress) -> {
+            final WriterProgress previousProgress = lastWriterProgress.get(writerId);
+            if (previousProgress != null && compareWriterProgress(progress, previousProgress) < 0) {
+              outOfOrderWriters.add(writerId);
+            }
+            firstWriterProgress.putIfAbsent(writerId, progress);
+          });
+      lastWriterProgress.putAll(other.lastWriterProgress);
       for (final String rowKey : other.rowKeys) {
         if (!rowKeys.add(rowKey)) {
           duplicateRowKeys.add(rowKey);
@@ -842,12 +873,25 @@ final class ConsensusSubscriptionTableITSupport {
           (database, count) -> rowsPerDatabase.merge(database, count, Integer::sum));
     }
 
+    private static int compareWriterProgress(
+        final WriterProgress left, final WriterProgress right) {
+      final int physicalTimeComparison =
+          Long.compare(left.getPhysicalTime(), right.getPhysicalTime());
+      return physicalTimeComparison != 0
+          ? physicalTimeComparison
+          : Long.compare(left.getLocalSeq(), right.getLocalSeq());
+    }
+
     Set<String> getRowKeys() {
       return rowKeys;
     }
 
     Set<String> getDuplicateRowKeys() {
       return duplicateRowKeys;
+    }
+
+    Set<WriterId> getOutOfOrderWriters() {
+      return outOfOrderWriters;
     }
 
     Set<String> getSeenColumns() {

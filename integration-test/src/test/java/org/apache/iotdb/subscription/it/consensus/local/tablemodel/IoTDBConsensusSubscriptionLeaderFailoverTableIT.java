@@ -128,7 +128,9 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
       final Set<String> baselineRows =
           ConsensusSubscriptionTableITSupport.insertRows(
               ids.getDatabase(), tableName, 1_000L, 16, true);
-      ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(consumer, baselineRows, 90);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumedBaseline =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
+              consumer, baselineRows, 90);
 
       final Set<String> rowsBeforeFailover =
           ConsensusSubscriptionTableITSupport.insertRows(
@@ -142,11 +144,10 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
       final DataNodeWrapper oldLeader = targetRegionLeader.getValue();
       awaitRegionReplicationOnSurvivingReplicas(oldLeader, targetRegionId);
       final Set<String> rowsBeforeRuntimeRefresh = new LinkedHashSet<>(rowsBeforeFailover);
-      final Set<String> consumedRowsBeforeFailover =
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumedBeforeFailover =
           ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
-                  consumer, rowsBeforeRuntimeRefresh, 120)
-              .getRowKeys();
-      Assert.assertTrue(consumedRowsBeforeFailover.containsAll(rowsBeforeRuntimeRefresh));
+              consumer, rowsBeforeRuntimeRefresh, 120);
+      Assert.assertTrue(consumedBeforeFailover.getRowKeys().containsAll(rowsBeforeRuntimeRefresh));
       final Set<String> rowsAfterLeaderWrites =
           insertRows(oldLeader, ids.getDatabase(), tableName, 3_000L, 32);
       rowsBeforeRuntimeRefresh.addAll(rowsAfterLeaderWrites);
@@ -265,11 +266,94 @@ public class IoTDBConsensusSubscriptionLeaderFailoverTableIT extends AbstractSub
       expectedRows.addAll(rowsAfterRuntimeRefresh);
       expectedRows.addAll(rowsAfterFailover);
       final Set<String> consumedRows = new LinkedHashSet<>(baselineRows);
-      consumedRows.addAll(consumedRowsBeforeFailover);
+      consumedRows.addAll(consumedBeforeFailover.getRowKeys());
       consumedRows.addAll(consumedBeforeRuntimeRefresh.getRowKeys());
       consumedRows.addAll(consumedAfterRuntimeRefresh.getRowKeys());
       consumedRows.addAll(consumedAfterSecondFailover.getRowKeys());
       Assert.assertTrue(consumedRows.containsAll(expectedRows));
+
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords allConsumed =
+          new ConsensusSubscriptionTableITSupport.ConsumedRecords();
+      allConsumed.merge(consumedBaseline);
+      allConsumed.merge(consumedBeforeFailover);
+      allConsumed.merge(consumedBeforeRuntimeRefresh);
+      allConsumed.merge(consumedAfterRuntimeRefresh);
+      allConsumed.merge(consumedAfterSecondFailover);
+      Assert.assertEquals(
+          "consume_count must equal source_count", expectedRows.size(), allConsumed.getRowCount());
+      Assert.assertEquals(expectedRows.size(), allConsumed.getUniqueRowCount());
+      Assert.assertEquals(0, allConsumed.getDuplicateRowKeys().size());
+      Assert.assertTrue(
+          "Writer progress moved backward after kill -9: " + allConsumed.getOutOfOrderWriters(),
+          allConsumed.getOutOfOrderWriters().isEmpty());
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanup(consumer, ids.getTopic(), ids.getDatabase());
+    }
+  }
+
+  @Test
+  public void testSubscriptionContinuesAfterGracefulCurrentLeaderStopWithoutDuplicates()
+      throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers("leader_graceful_stop");
+    final String tableName = "t1";
+    SubscriptionTablePullConsumer consumer = null;
+
+    try {
+      ConsensusSubscriptionTableITSupport.bootstrapDatabaseAndTable(
+          ids.getDatabase(), tableName, ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      ConsensusSubscriptionTableITSupport.createConsensusTopic(ids.getTopic(), ".*", ".*");
+      consumer = createConsumer(ids);
+      consumer.subscribe(ids.getTopic());
+
+      final Set<String> sourceRows =
+          ConsensusSubscriptionTableITSupport.insertRows(
+              ids.getDatabase(), tableName, 10_000L, 32, true);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumedBeforeStop =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(consumer, sourceRows, 120);
+      final Map<Integer, DataNodeWrapper> regionLeaders =
+          awaitDataRegionLeaders(
+              ids.getDatabase(), EnvFactory.getEnv().getDataNodeWrapperList().get(0));
+      final Map.Entry<Integer, DataNodeWrapper> targetRegionLeader =
+          regionLeaders.entrySet().iterator().next();
+      final int targetRegionId = targetRegionLeader.getKey();
+      final DataNodeWrapper oldLeader = targetRegionLeader.getValue();
+      final int oldLeaderIndex = EnvFactory.getEnv().getDataNodeWrapperList().indexOf(oldLeader);
+      Assert.assertTrue(
+          "The leader is not registered in the test environment", oldLeaderIndex >= 0);
+
+      final Set<String> rowsBeforeGracefulStop =
+          insertRows(oldLeader, ids.getDatabase(), tableName, 11_000L, 32);
+      EnvFactory.getEnv().shutdownDataNode(oldLeaderIndex);
+      Awaitility.await()
+          .pollInSameThread()
+          .atMost(Duration.ofSeconds(60))
+          .until(() -> !oldLeader.isAlive());
+      final DataNodeWrapper survivingNode =
+          EnvFactory.getEnv().getDataNodeWrapperList().stream()
+              .filter(DataNodeWrapper::isAlive)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("No DataNode survived graceful stop"));
+      awaitRegionLeaderAfterFailover(ids.getDatabase(), survivingNode, targetRegionId, oldLeader);
+
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumedAfterStop =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(
+              consumer, rowsBeforeGracefulStop, 120);
+      Assert.assertTrue(consumedAfterStop.getRowKeys().containsAll(rowsBeforeGracefulStop));
+
+      final Set<String> expectedRows = new LinkedHashSet<>(sourceRows);
+      expectedRows.addAll(rowsBeforeGracefulStop);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords allConsumed =
+          new ConsensusSubscriptionTableITSupport.ConsumedRecords();
+      allConsumed.merge(consumedBeforeStop);
+      allConsumed.merge(consumedAfterStop);
+      Assert.assertEquals(expectedRows.size(), allConsumed.getRowCount());
+      Assert.assertEquals(expectedRows.size(), allConsumed.getUniqueRowCount());
+      Assert.assertEquals(0, allConsumed.getDuplicateRowKeys().size());
+      Assert.assertTrue(
+          "Writer progress moved backward after graceful stop: "
+              + allConsumed.getOutOfOrderWriters(),
+          allConsumed.getOutOfOrderWriters().isEmpty());
     } finally {
       ConsensusSubscriptionTableITSupport.cleanup(consumer, ids.getTopic(), ids.getDatabase());
     }

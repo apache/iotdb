@@ -2995,27 +2995,26 @@ public class ConfigManager implements IManager {
       final String topicName,
       final int regionId) {
     final String regionIdString = new DataRegionId(regionId).toString();
-    final Map<WriterId, WriterProgress> mergedWriterPositions = new LinkedHashMap<>();
-    final boolean hasVersionedProgress =
+    PrefixMergeResult versionedProgress =
         mergeCommitProgressForPrefix(
             allRegionProgress,
             CommitProgressKeeper.generateRegionKeyPrefix(
-                consumerGroupId, topicName, regionIdString),
-            mergedWriterPositions);
+                consumerGroupId, topicName, regionIdString));
+    RegionProgress mergedProgress = versionedProgress.regionProgress;
+    final boolean hasVersionedProgress = versionedProgress.hasMatchingProgress;
     boolean hasMatchingProgress = hasVersionedProgress;
     if (!hasVersionedProgress
         || CommitProgressKeeper.isLegacyKeyUnambiguous(
             consumerGroupId, topicName, regionIdString)) {
-      final boolean hasLegacyProgress =
+      final PrefixMergeResult legacyProgress =
           mergeCommitProgressForPrefix(
               allRegionProgress,
               CommitProgressKeeper.generateLegacyRegionKeyPrefix(
-                  consumerGroupId, topicName, regionIdString),
-              mergedWriterPositions);
-      hasMatchingProgress = hasMatchingProgress || hasLegacyProgress;
+                  consumerGroupId, topicName, regionIdString));
+      mergedProgress = mergeRegionProgress(mergedProgress, legacyProgress.regionProgress);
+      hasMatchingProgress = hasMatchingProgress || legacyProgress.hasMatchingProgress;
     }
-    return new CommitProgressMergeResult(
-        new RegionProgress(mergedWriterPositions), hasMatchingProgress);
+    return new CommitProgressMergeResult(mergedProgress, hasMatchingProgress);
   }
 
   private static final class CommitProgressMergeResult {
@@ -3030,11 +3029,10 @@ public class ConfigManager implements IManager {
     }
   }
 
-  private static boolean mergeCommitProgressForPrefix(
-      final Map<String, ByteBuffer> allRegionProgress,
-      final String keyPrefix,
-      final Map<WriterId, WriterProgress> mergedWriterPositions) {
+  private static PrefixMergeResult mergeCommitProgressForPrefix(
+      final Map<String, ByteBuffer> allRegionProgress, final String keyPrefix) {
     boolean hasMatchingProgress = false;
+    RegionProgress mergedProgress = new RegionProgress(Collections.emptyMap());
     for (final Map.Entry<String, ByteBuffer> entry : allRegionProgress.entrySet()) {
       if (!CommitProgressKeeper.isValidDataNodeProgressKey(entry.getKey(), keyPrefix)) {
         continue;
@@ -3044,16 +3042,46 @@ public class ConfigManager implements IManager {
       if (Objects.isNull(regionProgress)) {
         continue;
       }
-      for (final Map.Entry<WriterId, WriterProgress> writerEntry :
-          regionProgress.getWriterPositions().entrySet()) {
-        mergedWriterPositions.merge(
-            writerEntry.getKey(),
-            writerEntry.getValue(),
-            (oldProgress, newProgress) ->
-                compareWriterProgress(newProgress, oldProgress) > 0 ? newProgress : oldProgress);
-      }
+      mergedProgress = mergeRegionProgress(mergedProgress, regionProgress);
     }
-    return hasMatchingProgress;
+    return new PrefixMergeResult(mergedProgress, hasMatchingProgress);
+  }
+
+  private static final class PrefixMergeResult {
+
+    private final RegionProgress regionProgress;
+    private final boolean hasMatchingProgress;
+
+    private PrefixMergeResult(
+        final RegionProgress regionProgress, final boolean hasMatchingProgress) {
+      this.regionProgress = regionProgress;
+      this.hasMatchingProgress = hasMatchingProgress;
+    }
+  }
+
+  private static RegionProgress mergeRegionProgress(
+      final RegionProgress left, final RegionProgress right) {
+    final long leftEpoch = RegionProgress.normalizeSeekEpoch(left.getSeekEpoch());
+    final long rightEpoch = RegionProgress.normalizeSeekEpoch(right.getSeekEpoch());
+    if (rightEpoch > leftEpoch) {
+      return right;
+    }
+    if (leftEpoch > rightEpoch) {
+      return left;
+    }
+    final Map<WriterId, WriterProgress> merged = new LinkedHashMap<>(left.getWriterPositions());
+    for (final Map.Entry<WriterId, WriterProgress> entry : right.getWriterPositions().entrySet()) {
+      merged.merge(
+          entry.getKey(),
+          entry.getValue(),
+          (oldProgress, newProgress) ->
+              compareWriterProgress(newProgress, oldProgress) > 0 ? newProgress : oldProgress);
+    }
+    final long seekEpoch =
+        left.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH
+            ? left.getSeekEpoch()
+            : right.getSeekEpoch();
+    return new RegionProgress(merged).withSeekEpoch(seekEpoch);
   }
 
   private static RegionProgress deserializeRegionProgress(final ByteBuffer buffer) {
