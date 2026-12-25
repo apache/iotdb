@@ -97,6 +97,11 @@ public class RemoteDataNodeConfig implements DataNodeConfig {
   }
 
   @Override
+  public DataNodeConfig setMqttTsFileTopicPrefix(String mqttTsFileTopicPrefix) {
+    return this;
+  }
+
+  @Override
   public DataNodeConfig setMqttHandlerPoolSize(int mqttHandlerPoolSize) {
     return this;
   }

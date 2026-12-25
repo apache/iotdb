@@ -103,28 +103,25 @@ public final class UnpivotOperator implements ProcessOperator {
     output.reset();
     long startTime = System.nanoTime();
     long maxRuntime = context.getMaxRunTime().roundTo(TimeUnit.NANOSECONDS);
+    if (input == null || row >= input.getPositionCount()) {
+      input = null;
+      if (!child.hasNextWithTimer()) {
+        return null;
+      }
+      input = child.nextWithTimer();
+      row = 0;
+      source = 0;
+      if (input == null || input.isEmpty()) {
+        input = null;
+        return null;
+      }
+    }
     boolean processed = false;
-    while (!output.isFull()) {
+    while (!output.isFull() && row < input.getPositionCount()) {
       if (processed && System.nanoTime() - startTime >= maxRuntime) {
         break;
       }
       processed = true;
-      if (input == null || row >= input.getPositionCount()) {
-        input = null;
-        if (!child.hasNextWithTimer()) {
-          break;
-        }
-        input = child.nextWithTimer();
-        row = 0;
-        source = 0;
-        if (input == null) {
-          break;
-        }
-        if (input.isEmpty()) {
-          input = null;
-          break;
-        }
-      }
       boolean valid = true;
       if (!includeNulls) {
         for (int channel : sources[source]) {

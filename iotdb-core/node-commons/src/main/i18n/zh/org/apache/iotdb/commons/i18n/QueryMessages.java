@@ -36,6 +36,10 @@ public final class QueryMessages {
   public static final String TWO_CHILD_NODE_EXCEEDS_LIMIT =
       "该节点不支持两个以上的子节点";
 
+  public static final String
+      EXCEPTION_LOGICAL_PLAN_NODE_ARG_MUST_BE_REWRITTEN_AS_ARG_BEFORE_SERIALIZATION_F8C080FA =
+          "%s 仅用作逻辑计划节点，序列化前必须改写为 %s。";
+
   // ======================== CommonPlanNodeDeserializer ========================
 
   public static final String NOT_SUPPORTED_FOR_COMMON_DESERIALIZER =
@@ -46,6 +50,11 @@ public final class QueryMessages {
 
   public static final String MULTIPLE_PLAN_NODE_DESERIALIZER_PROVIDER =
       "发现多个 IPlanNodeDeserializerProvider";
+  public static final String
+      EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_RESERVED_BY_BUILT_IN_NODE_TYPES_A736D4EC =
+          "Plan 节点类型 ID %d 已被内置节点类型保留。";
+  public static final String EXCEPTION_PLAN_NODE_TYPE_ID_ARG_IS_ALREADY_REGISTERED_2C6B2D77 =
+      "Plan 节点类型 ID %d 已被注册。";
 
   // ======================== Row Pattern ========================
 

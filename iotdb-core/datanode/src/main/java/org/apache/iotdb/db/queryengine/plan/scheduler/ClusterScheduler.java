@@ -60,7 +60,7 @@ public class ClusterScheduler extends AbstractQueryScheduler {
         asyncInternalServiceClientManager);
   }
 
-  ClusterScheduler(
+  protected ClusterScheduler(
       QueryStateMachine stateMachine,
       IFragInstanceDispatcher dispatcher,
       IFragInstanceStateTracker stateTracker,

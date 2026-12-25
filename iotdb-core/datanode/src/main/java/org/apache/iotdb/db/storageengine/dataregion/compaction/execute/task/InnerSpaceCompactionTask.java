@@ -334,7 +334,7 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
 
     processTargets(compactionLogger);
 
-    taskAdaptor.retireSources(recoverMemoryStatus);
+    retireSources();
 
     updateTableSizeCache();
 
@@ -564,9 +564,22 @@ public class InnerSpaceCompactionTask extends AbstractCompactionTask {
         }
       }
     }
-    if (!taskAdaptor.retireSources(recoverMemoryStatus)) {
+    if (!retireSources()) {
       throw new CompactionRecoverException(StorageEngineMessages.SOURCE_FILES_CANNOT_BE_DELETED);
     }
+  }
+
+  private boolean retireSources() throws IOException {
+    if (filesView.isHoldingWriteLock == null) {
+      filesView.isHoldingWriteLock = new boolean[filesView.sourceFilesInLog.size()];
+    }
+    for (int i = 0; i < filesView.sourceFilesInLog.size(); ++i) {
+      if (!filesView.isHoldingWriteLock[i]) {
+        filesView.sourceFilesInLog.get(i).writeLock();
+        filesView.isHoldingWriteLock[i] = true;
+      }
+    }
+    return taskAdaptor.retireForInnerCompaction(recoverMemoryStatus);
   }
 
   protected boolean shouldRollback() {

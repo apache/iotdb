@@ -348,8 +348,6 @@ public final class DataNodeQueryMessages {
       "部分指定的标签列在查询数据集中不存在。";
   public static final String NUMBER_OF_FIELD_COLUMNS_SHOULD_BE_LARGER_THAN =
       "字段列的数量应大于 0。";
-  public static final String ALL_CHILD_SHOULD_HAVE_SAME_TIME_COLUMN_RESULT =
-      "所有子节点应具有相同的时间列结果！";
   public static final String LAST_READ_RESULT_SHOULD_ONLY_HAVE_ONE_RECORD =
       "Last 读取结果应只有一条记录";
 
@@ -3668,9 +3666,6 @@ public final class DataNodeQueryMessages {
   public static final String QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC =
 
       "客户端转换数据时不支持数据类型 %s";
-  public static final String QUERY_EXCEPTION_CHILD_SIZE_OF_INNERTIMEJOINOPERATOR_SHOULD_BE_LARGER_THAN_4E7CF105 =
-
-      "InnerTimeJoinOperator 的子节点数量应大于 1。";
   public static final String QUERY_EXCEPTION_THE_OPERATOR_CANNOT_CONTINUE_UNTIL_THE_FORECAST_EXECUTION_AF8A3145 =
 
       "forecast 执行完成前，operator 不能继续。";
@@ -5840,4 +5835,17 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
       "EXECUTE IMMEDIATE 仅支持查询语句";
+
+  public static final String EXCEPTION_QUERY_DISPATCH_EXTENSION_IS_ALREADY_REGISTERED_B35169AD =
+      "查询派发扩展已注册。";
+
+  public static final String EXCEPTION_QUERY_READ_LEASE_HANDLER_IS_ALREADY_REGISTERED_74A744D8 =
+      "查询读租约处理器已注册。";
+
+  public static final String EXCEPTION_QUERY_READ_LEASE_IS_NOT_ENABLED_ON_THIS_DATANODE_39385D6D =
+      "当前 DataNode 未启用查询读租约。";
+
+  public static final String
+      EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B =
+          "区域 %d（pin %s）的查询读租约超时。";
 }

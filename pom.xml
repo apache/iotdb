@@ -60,6 +60,7 @@
         <awaitility.version>4.2.0</awaitility.version>
         <boost.include.dir/>
         <cglib.version>3.3.0</cglib.version>
+        <classgraph.version>4.8.201</classgraph.version>
         <cmake.build.type>Release</cmake.build.type>
         <commons-cli.version>1.5.0</commons-cli.version>
         <commons-codec.version>1.23.0</commons-codec.version>
@@ -107,15 +108,12 @@
         <!-- It seems that powermock is having issues with the newest mockito versions -->
         <mockito.version>2.23.4</mockito.version>
         <!--mockito.version>4.11.0</mockito.version-->
-        <moquette.version>0.18.0</moquette.version>
+        <moquette.version>v0.18.1</moquette.version>
         <netty.version>4.1.142.Final</netty.version>
         <openapi.generator.version>7.10.0</openapi.generator.version>
         <powermock.version>2.0.9</powermock.version>
-        <ratis-thirdparty-misc.version>1.1.0</ratis-thirdparty-misc.version>
+        <ratis-thirdparty-misc.version>1.1.2</ratis-thirdparty-misc.version>
         <ratis.version>3.3.1</ratis.version>
-        <reactive-streams.version>1.0.4</reactive-streams.version>
-        <reactor-netty.version>1.2.18</reactor-netty.version>
-        <reactor.version>3.7.19</reactor.version>
         <reflections.version>0.10.2</reflections.version>
         <slf4j.version>2.0.20</slf4j.version>
         <snappy-java.version>1.1.10.12</snappy-java.version>
@@ -407,6 +405,12 @@
                 <artifactId>swagger-integration-jakarta</artifactId>
                 <version>${swagger.version}</version>
             </dependency>
+            <!-- Override Swagger's transitive ClassGraph dependency for CVE-2026-145564. -->
+            <dependency>
+                <groupId>io.github.classgraph</groupId>
+                <artifactId>classgraph</artifactId>
+                <version>${classgraph.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.fusesource.mqtt-client</groupId>
                 <artifactId>mqtt-client</artifactId>
@@ -502,26 +506,6 @@
                 <groupId>org.awaitility</groupId>
                 <artifactId>awaitility</artifactId>
                 <version>${awaitility.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.projectreactor.netty</groupId>
-                <artifactId>reactor-netty-http</artifactId>
-                <version>${reactor-netty.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.projectreactor.netty</groupId>
-                <artifactId>reactor-netty-core</artifactId>
-                <version>${reactor-netty.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>io.projectreactor</groupId>
-                <artifactId>reactor-core</artifactId>
-                <version>${reactor.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.reactivestreams</groupId>
-                <artifactId>reactive-streams</artifactId>
-                <version>${reactive-streams.version}</version>
             </dependency>
             <dependency>
                 <groupId>ch.qos.logback</groupId>

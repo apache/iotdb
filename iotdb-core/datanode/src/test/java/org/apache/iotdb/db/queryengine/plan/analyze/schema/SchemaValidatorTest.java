@@ -29,9 +29,12 @@ import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRows;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertTablet;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.InOrder;
@@ -88,6 +91,67 @@ public class SchemaValidatorTest {
     verify(accessControl, times(1)).checkCanInsertIntoTable(eq(USER), eq(table1), same(context));
     verifyNoMoreInteractions(accessControl);
     verifyZeroInteractions(metadata);
+  }
+
+  // A tablet authorized by the RPC handler must skip the repeated table check during analysis.
+  @Test
+  public void testPreDecodedTabletSkipsTableAuthorization() {
+    final MPPQueryContext context = createContext("pre_decoded_tablet");
+    final InsertTabletStatement innerStatement = createInsertTabletStatement();
+    innerStatement.setTableModelAuthorizedBeforeDecoding(true);
+    final InsertTablet insertTablet = Mockito.spy(new InsertTablet(innerStatement, context));
+    Mockito.doReturn("db1").when(insertTablet).getDatabase();
+    Mockito.doReturn("table1").when(insertTablet).getTableName();
+    Mockito.doNothing().when(insertTablet).validateTableSchema(Mockito.any(), same(context));
+    Mockito.doNothing().when(insertTablet).validateDeviceSchema(Mockito.any(), same(context));
+
+    final AccessControl accessControl = Mockito.mock(AccessControl.class);
+    SchemaValidator.validate(Mockito.mock(Metadata.class), insertTablet, context, accessControl);
+
+    verifyNoMoreInteractions(accessControl);
+  }
+
+  // A tablet without the pre-decode authorization marker must still be checked during analysis.
+  @Test
+  public void testNonPreDecodedTabletStillRequiresTableAuthorization() {
+    final MPPQueryContext context = createContext("non_pre_decoded_tablet");
+    final InsertTabletStatement innerStatement = createInsertTabletStatement();
+    final InsertTablet insertTablet = Mockito.spy(new InsertTablet(innerStatement, context));
+    Mockito.doReturn("db1").when(insertTablet).getDatabase();
+    Mockito.doReturn("table1").when(insertTablet).getTableName();
+    final AccessControl accessControl = Mockito.mock(AccessControl.class);
+    Mockito.doThrow(new AccessDeniedException("denied"))
+        .when(accessControl)
+        .checkCanInsertIntoTable(
+            eq(USER), eq(new QualifiedObjectName("db1", "table1")), same(context));
+
+    Assert.assertThrows(
+        AccessDeniedException.class,
+        () ->
+            SchemaValidator.validate(
+                Mockito.mock(Metadata.class), insertTablet, context, accessControl));
+    verify(accessControl)
+        .checkCanInsertIntoTable(
+            eq(USER), eq(new QualifiedObjectName("db1", "table1")), same(context));
+  }
+
+  private static MPPQueryContext createContext(String queryId) {
+    return new MPPQueryContext(
+        "",
+        new QueryId(queryId),
+        new SessionInfo(1L, USER, ZoneId.systemDefault(), "db1", SqlDialect.TABLE),
+        null,
+        null);
+  }
+
+  private static InsertTabletStatement createInsertTabletStatement() {
+    final InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setWriteToTable(true);
+    statement.setDatabaseName("db1");
+    statement.setDevicePath(new PartialPath("table1", false));
+    statement.setMeasurements(new String[] {"s1"});
+    statement.setDataTypes(new TSDataType[] {TSDataType.INT64});
+    return statement;
   }
 
   private static InsertRowStatement createInsertRowStatement(

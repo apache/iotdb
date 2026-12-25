@@ -75,6 +75,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -82,6 +83,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import java.util.function.Supplier;
 
 /**
  * This class is used to record the context of a query including QueryId, query statement, session
@@ -212,6 +214,9 @@ public class MPPQueryContext implements IAuditEntity {
   // Tracks the materialization time cost (in nanoseconds) for each CTE to help optimize query
   // planning
   private final Map<NodeRef<Table>, Long> cteMaterializationCosts = new HashMap<>();
+
+  // Lazily allocated, typed state slots for optional query execution extensions.
+  private volatile ConcurrentHashMap<Class<?>, Object> extensionStates;
 
   // Indicates whether this query context is for a sub-query triggered by the main query.
   // Sub-queries are independent queries spawned from the main query (e.g., CTE sub-queries).
@@ -1427,6 +1432,51 @@ public class MPPQueryContext implements IAuditEntity {
   public IAuditEntity setSqlString(String sqlString) {
     this.auditSqlString = sqlString;
     return this;
+  }
+
+  // ================= Query Extension State =========================
+
+  /**
+   * Returns the extension state stored under {@code stateType}, or {@code null} if no state has
+   * been created for this query context.
+   */
+  public <T> T getExtensionState(Class<T> stateType) {
+    Objects.requireNonNull(stateType);
+    ConcurrentHashMap<Class<?>, Object> states = extensionStates;
+    return states == null ? null : stateType.cast(states.get(stateType));
+  }
+
+  /**
+   * Returns the extension state stored under {@code stateType}, creating it through {@code
+   * supplier} if absent. The supplier is invoked at most once per state type for this context and
+   * must return a non-null value.
+   */
+  public <T> T getOrCreateExtensionState(Class<T> stateType, Supplier<T> supplier) {
+    Objects.requireNonNull(stateType);
+    Objects.requireNonNull(supplier);
+    ConcurrentHashMap<Class<?>, Object> states = extensionStates;
+    if (states == null) {
+      synchronized (this) {
+        states = extensionStates;
+        if (states == null) {
+          states = new ConcurrentHashMap<>();
+          extensionStates = states;
+        }
+      }
+    }
+    Object existing = states.get(stateType);
+    if (existing != null) {
+      return stateType.cast(existing);
+    }
+    synchronized (states) {
+      existing = states.get(stateType);
+      if (existing != null) {
+        return stateType.cast(existing);
+      }
+      T created = Objects.requireNonNull(supplier.get());
+      states.put(stateType, created);
+      return created;
+    }
   }
 
   // ================= Authentication Interfaces =========================

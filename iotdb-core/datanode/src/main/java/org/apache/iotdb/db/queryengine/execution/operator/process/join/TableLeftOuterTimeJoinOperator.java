@@ -31,7 +31,8 @@ import java.util.Map;
 
 public class TableLeftOuterTimeJoinOperator extends LeftOuterTimeJoinOperator {
 
-  private final Map<InputLocation, Integer> outputColumnMap;
+  private final int[] leftOutputColumnIndexes;
+  private final int[] rightOutputColumnIndexes;
 
   public TableLeftOuterTimeJoinOperator(
       OperatorContext operatorContext,
@@ -42,14 +43,21 @@ public class TableLeftOuterTimeJoinOperator extends LeftOuterTimeJoinOperator {
       List<TSDataType> dataTypes,
       TimeComparator comparator) {
     super(operatorContext, leftChild, leftColumnCount, rightChild, dataTypes, comparator);
-    this.outputColumnMap = outputColumnMap;
+    this.leftOutputColumnIndexes = new int[leftColumnCount];
+    for (int i = 0; i < leftColumnCount; i++) {
+      this.leftOutputColumnIndexes[i] = outputColumnMap.get(new InputLocation(0, i));
+    }
+    int rightColumnCount = dataTypes.size() - leftColumnCount;
+    this.rightOutputColumnIndexes = new int[rightColumnCount];
+    for (int i = 0; i < rightColumnCount; i++) {
+      this.rightOutputColumnIndexes[i] = outputColumnMap.get(new InputLocation(1, i));
+    }
   }
 
   @Override
   protected int getOutputColumnIndex(int inputColumnIndex, boolean isLeftTable) {
-    return outputColumnMap.get(
-        isLeftTable
-            ? new InputLocation(0, inputColumnIndex)
-            : new InputLocation(1, inputColumnIndex - leftColumnCount));
+    return isLeftTable
+        ? leftOutputColumnIndexes[inputColumnIndex]
+        : rightOutputColumnIndexes[inputColumnIndex - leftColumnCount];
   }
 }

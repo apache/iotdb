@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.i18n.ClientMessages;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferSliceReqBuilder;
 import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 import org.apache.iotdb.rpc.DeepCopyRpcTransportFactory;
+import org.apache.iotdb.rpc.TElasticFramedTransport;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.TimeoutChangeableTransport;
 import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
@@ -164,7 +165,12 @@ public class IoTDBSyncClient extends IClientRPCService.Client
 
   @Override
   public void close() throws Exception {
-    invalidate();
+    getInputProtocol().getTransport().close();
+  }
+
+  void abortTransfer() {
+    // Leave the framing buffers alone until the interrupted transport operation has returned.
+    ((TElasticFramedTransport) getInputProtocol().getTransport()).getSocket().close();
   }
 
   @Override

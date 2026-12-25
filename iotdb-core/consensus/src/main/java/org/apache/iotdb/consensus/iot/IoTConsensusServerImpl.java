@@ -1126,7 +1126,8 @@ public class IoTConsensusServerImpl {
 
   public void recordRemoteAppliedWriterProgress(
       final long physicalTime, final int writerNodeId, final long appliedLocalSeq) {
-    writerSafeFrontierTracker.recordAppliedProgress(physicalTime, writerNodeId, appliedLocalSeq);
+    writerSafeFrontierTracker.recordRemoteAppliedProgress(
+        physicalTime, writerNodeId, appliedLocalSeq);
   }
 
   public long getEffectiveSafePhysicalTime(final int writerNodeId) {

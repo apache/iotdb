@@ -37,6 +37,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.Collections;
 import java.util.List;
 
 /** Performs task-level inner-space compaction operations with local file semantics. */
@@ -123,47 +124,34 @@ public class LocalInnerSpaceCompactionTaskAdaptor implements IInnerSpaceCompacti
   public void publishTargets() throws IOException {}
 
   @Override
-  public boolean retireSource(TsFileResource sourceFile) {
-    sourceFile.writeLock();
-    try {
-      return fileOperationAdaptor.remove(sourceFile);
-    } finally {
-      sourceFile.writeUnlock();
-    }
+  public boolean retireForInnerCompaction(boolean updateFileMetrics) throws IOException {
+    return retireLockedSources(filesView.sourceFilesInLog, updateFileMetrics)
+        == filesView.sourceFilesInLog.size();
   }
 
   @Override
-  public void retireSourcesWithoutTargets() throws IOException {}
+  public int retireForSettleFullyDirty(List<TsFileResource> sources, boolean updateFileMetrics)
+      throws IOException {
+    return retireLockedSources(sources, updateFileMetrics);
+  }
 
-  @Override
-  public boolean retireSources(boolean updateFileMetrics) throws IOException {
-    if (filesView.isHoldingWriteLock == null) {
-      filesView.isHoldingWriteLock = new boolean[filesView.sourceFilesInLog.size()];
-    }
-    for (int i = 0; i < filesView.sourceFilesInLog.size(); ++i) {
-      if (filesView.isHoldingWriteLock[i]) {
-        continue;
-      }
-      filesView.sourceFilesInLog.get(i).writeLock();
-      filesView.isHoldingWriteLock[i] = true;
-    }
-
-    boolean allDeleted = true;
-    for (TsFileResource sourceFile : filesView.sourceFilesInLog) {
-      if (fileOperationAdaptor.remove(sourceFile)) {
+  protected int retireLockedSources(List<TsFileResource> sources, boolean updateFileMetrics) {
+    int deletedSourceCount = 0;
+    for (TsFileResource source : sources) {
+      if (fileOperationAdaptor.remove(source)) {
+        deletedSourceCount++;
         LOGGER.info(
-            StorageEngineMessages.COMPACTION_DELETE_FILE, sourceFile.getTsFile().getAbsolutePath());
+            StorageEngineMessages.COMPACTION_DELETE_FILE, source.getTsFile().getAbsolutePath());
+        if (updateFileMetrics) {
+          FileMetrics.getInstance().deleteTsFile(Collections.singletonList(source));
+        }
       } else {
-        allDeleted = false;
         LOGGER.warn(
             StorageEngineMessages.STORAGE_LOG_COMPACTION_DELETE_FILE_FAILED_FILE_PATH_IS_6E1D2670,
-            sourceFile.getTsFile().getAbsolutePath());
+            source.getTsFile().getAbsolutePath());
       }
     }
-    if (updateFileMetrics) {
-      FileMetrics.getInstance().deleteTsFile(filesView.sourceFilesInLog);
-    }
-    return allDeleted;
+    return deletedSourceCount;
   }
 
   @Override
