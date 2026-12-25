@@ -233,6 +233,22 @@ public abstract class IoTDBFilterTableViewBase {
         "select s1 from sg1 where s1 = null", new String[] {"s1"}, new String[] {}, DATABASE_NAME);
   }
 
+  // Checks COUNT DEVICES with a function on a TAG for view prefixes of two and three levels, since
+  // the position of the TAG in the device path depends on the depth of the prefix.
+  @Test
+  public void testViewCountDevicesWithFunctionOnTag() {
+    tableResultSetEqualTest(
+        "count devices from sg1 where upper(device) = 'D1'",
+        new String[] {"count(devices)"},
+        new String[] {"1,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "count devices from testNaN where upper(device) = 'D1'",
+        new String[] {"count(devices)"},
+        new String[] {"1,"},
+        DATABASE_NAME);
+  }
+
   // Checks arithmetic with NULL view values propagates NULL in the result.
   @Test
   public void testViewCalculateWithNull() {
