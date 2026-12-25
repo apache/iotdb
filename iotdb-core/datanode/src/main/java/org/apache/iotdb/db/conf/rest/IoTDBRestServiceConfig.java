@@ -50,9 +50,6 @@ public class IoTDBRestServiceConfig {
   /** SSL protocol. */
   private String sslProtocol = "";
 
-  /** ssl timeout. */
-  private int idleTimeoutInSeconds = 50000;
-
   /** Session expiration time. */
   private int cacheExpireInSeconds = 28800;
 
@@ -105,14 +102,6 @@ public class IoTDBRestServiceConfig {
 
   public void setSslProtocol(String sslProtocol) {
     this.sslProtocol = sslProtocol;
-  }
-
-  public int getIdleTimeoutInSeconds() {
-    return idleTimeoutInSeconds;
-  }
-
-  public void setIdleTimeoutInSeconds(int idleTimeoutInSeconds) {
-    this.idleTimeoutInSeconds = idleTimeoutInSeconds;
   }
 
   public boolean isEnableSwagger() {
