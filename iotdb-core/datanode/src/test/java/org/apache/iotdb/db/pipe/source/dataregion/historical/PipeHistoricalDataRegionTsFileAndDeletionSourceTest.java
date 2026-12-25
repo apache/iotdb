@@ -90,7 +90,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
@@ -556,7 +555,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  public void testCompactionWaitsForHistoricalExtraction() throws Exception {
+  public void testCompactionRunsAfterHistoricalSnapshotAndRefreshesIt() throws Exception {
     final File tempDir = Files.createTempDirectory("pipeHistoricalCompaction").toFile();
     final File partitionDir = new File(tempDir, "sequence/db/2147483645/0");
     Assert.assertTrue(partitionDir.mkdirs());
@@ -660,11 +659,11 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
                 }
               });
       Assert.assertTrue(replacementStarted.await(10, TimeUnit.SECONDS));
-      Assert.assertThrows(
-          TimeoutException.class, () -> replacement.get(100, TimeUnit.MILLISECONDS));
+      // The lifecycle barrier is released after the snapshot. Compaction no longer waits for the
+      // potentially slow per-file pin operation.
+      replacement.get(10, TimeUnit.SECONDS);
       allowReadLock.countDown();
       extraction.get(10, TimeUnit.SECONDS);
-      replacement.get(10, TimeUnit.SECONDS);
 
       final File originalTsFile =
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
@@ -685,20 +684,20 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
           PipeTsFileResourceManager.getHardlinkOrCopiedFileInPipeDir(
               currentResource.getExclusiveModFile().getFile(), resourcePipeName);
       Assert.assertEquals(
-          Arrays.asList(originalResource, blockingResource),
+          Arrays.asList(currentResource),
           new ArrayList<>((ArrayDeque<?>) getPrivateField(source, "pendingQueue")));
       Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(originalTsFile, resourcePipeName));
+          0, resourceManager.getFileReferenceCount(originalTsFile, resourcePipeName));
       Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(originalModFile, resourcePipeName));
+          0, resourceManager.getFileReferenceCount(originalModFile, resourcePipeName));
       Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(blockedTsFile, resourcePipeName));
+          0, resourceManager.getFileReferenceCount(blockedTsFile, resourcePipeName));
       Assert.assertEquals(
-          1, resourceManager.getFileReferenceCount(blockedModFile, resourcePipeName));
+          0, resourceManager.getFileReferenceCount(blockedModFile, resourcePipeName));
       Assert.assertEquals(
-          0, resourceManager.getFileReferenceCount(currentTsFile, resourcePipeName));
+          1, resourceManager.getFileReferenceCount(currentTsFile, resourcePipeName));
       Assert.assertEquals(
-          0, resourceManager.getFileReferenceCount(currentModFile, resourcePipeName));
+          1, resourceManager.getFileReferenceCount(currentModFile, resourcePipeName));
     } finally {
       allowSnapshot.countDown();
       allowReadLock.countDown();

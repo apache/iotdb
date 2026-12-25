@@ -53,6 +53,13 @@ public class TsFileManager {
 
   private final ReadWriteLock tsFileLifecycleLock = new ReentrantReadWriteLock();
 
+  /**
+   * Changes to the sealed TsFile set that can invalidate a historical extraction snapshot. The
+   * version is read after the snapshot is pinned and is used to trigger a bounded refresh instead
+   * of holding {@code tsFileLifecycleLock} while every file is processed.
+   */
+  private volatile long tsFileLifecycleVersion;
+
   private String writeLockHolder;
   // time partition -> double linked list of tsfiles
   private final TreeMap<Long, TsFileResourceList> sequenceFiles = new TreeMap<>();
@@ -233,6 +240,7 @@ public class TsFileManager {
     TsFileResourceList tsFileResources = selectedMap.get(tsFileResource.getTimePartition());
     if (tsFileResources != null && tsFileResources.remove(tsFileResource)) {
       TsFileResourceManager.getInstance().removeTsFileResource(tsFileResource);
+      ++tsFileLifecycleVersion;
     }
   }
 
@@ -254,6 +262,7 @@ public class TsFileManager {
             modFileManagementMap.computeIfAbsent(
                 timePartition, t -> new PartitionLevelModFileManager()));
       }
+      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }
@@ -272,6 +281,7 @@ public class TsFileManager {
             modFileManagementMap.computeIfAbsent(
                 tsFileResource.getTimePartition(), t -> new PartitionLevelModFileManager()));
       }
+      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }
@@ -290,6 +300,7 @@ public class TsFileManager {
             modFileManagementMap.computeIfAbsent(
                 tsFileResource.getTimePartition(), t -> new PartitionLevelModFileManager()));
       }
+      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }
@@ -352,6 +363,7 @@ public class TsFileManager {
           }
         }
       }
+      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }
@@ -385,6 +397,7 @@ public class TsFileManager {
     try {
       sequenceFiles.clear();
       unsequenceFiles.clear();
+      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }
@@ -442,6 +455,8 @@ public class TsFileManager {
   }
 
   public void lockForHistoricalTsFileExtraction() {
+    // Historical extraction only holds this exclusive barrier while it flushes and captures the
+    // resource list. Pinning and sorting happen after the barrier is released.
     tsFileLifecycleLock.writeLock().lock();
   }
 
@@ -463,6 +478,10 @@ public class TsFileManager {
 
   public void unlockForDirectTsFileDeletion() {
     tsFileLifecycleLock.readLock().unlock();
+  }
+
+  public long getTsFileLifecycleVersion() {
+    return tsFileLifecycleVersion;
   }
 
   public String getDatabaseName() {

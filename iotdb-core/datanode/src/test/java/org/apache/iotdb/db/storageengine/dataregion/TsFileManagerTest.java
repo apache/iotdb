@@ -173,6 +173,26 @@ public class TsFileManagerTest {
     }
   }
 
+  @Test
+  public void testHistoricalSnapshotVersionTracksSealedFileSetChanges() throws Exception {
+    long version = tsFileManager.getTsFileLifecycleVersion();
+
+    tsFileManager.add(seqResources.get(0), true);
+    assertTrue(tsFileManager.getTsFileLifecycleVersion() > version);
+    version = tsFileManager.getTsFileLifecycleVersion();
+
+    tsFileManager.keepOrderInsert(seqResources.get(1), true);
+    assertTrue(tsFileManager.getTsFileLifecycleVersion() > version);
+    version = tsFileManager.getTsFileLifecycleVersion();
+
+    tsFileManager.remove(seqResources.get(0), true);
+    assertTrue(tsFileManager.getTsFileLifecycleVersion() > version);
+    version = tsFileManager.getTsFileLifecycleVersion();
+
+    tsFileManager.clear();
+    assertTrue(tsFileManager.getTsFileLifecycleVersion() > version);
+  }
+
   /** just compaction once */
   @Test
   public void testAddRemoveAndIterator() {
