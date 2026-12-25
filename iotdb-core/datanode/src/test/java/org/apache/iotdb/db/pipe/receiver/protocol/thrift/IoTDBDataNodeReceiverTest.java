@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressor;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressorFactory;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapPseudoTPipeTransferRequest;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferCompressedReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSliceReq;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
@@ -255,7 +256,7 @@ public class IoTDBDataNodeReceiverTest {
     Assert.assertEquals(
         TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode(), response.getStatus().getCode());
     Assert.assertTrue(PipeTransferIntegrityUtils.isCrcMismatch(response.getStatus().getMessage()));
-    Assert.assertEquals(1, receiver.loginAttempts);
+    Assert.assertEquals(0, receiver.loginAttempts);
   }
 
   private List<PlanNode> insertionPlans() throws Exception {
@@ -329,7 +330,7 @@ public class IoTDBDataNodeReceiverTest {
             1, sliced.getType(), 1, 2, body, midpoint, body.limit());
     PipeTransferIntegrityUtils.setCrc32(secondSlice);
     Assert.assertEquals(expectedCode, receiver.receive(secondSlice).getStatus().getCode());
-    Assert.assertEquals(rejected ? 7 : 11, receiver.loginAttempts);
+    Assert.assertEquals(rejected ? 6 : 10, receiver.loginAttempts);
   }
 
   @Test
@@ -585,6 +586,13 @@ public class IoTDBDataNodeReceiverTest {
             .setMessage(PipeTransferIntegrityUtils.STRUCTURE_CORRUPTION_MARKER);
     Assert.assertFalse(
         IoTDBDataNodeReceiver.shouldTakeOverToAsyncLoad(structureFailure, false, true, true, true));
+  }
+
+  @Test
+  public void testCompressedRequestsAreAuthenticatedAfterDecompression() {
+    Assert.assertFalse(
+        IoTDBDataNodeReceiver.requiresAuthentication(PipeRequestType.TRANSFER_COMPRESSED));
+    Assert.assertTrue(IoTDBDataNodeReceiver.requiresAuthentication(PipeRequestType.TRANSFER_SLICE));
   }
 
   @Test

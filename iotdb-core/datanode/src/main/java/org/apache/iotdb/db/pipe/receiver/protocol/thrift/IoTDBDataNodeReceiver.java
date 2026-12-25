@@ -592,7 +592,7 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
     return null;
   }
 
-  private static boolean requiresAuthentication(final PipeRequestType requestType) {
+  static boolean requiresAuthentication(final PipeRequestType requestType) {
     switch (requestType) {
       case TRANSFER_TABLET_INSERT_NODE:
       case TRANSFER_TABLET_RAW:
@@ -605,7 +605,6 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       case TRANSFER_SCHEMA_PLAN:
       case TRANSFER_SCHEMA_SNAPSHOT_PIECE:
       case TRANSFER_SCHEMA_SNAPSHOT_SEAL:
-      case TRANSFER_COMPRESSED:
       case TRANSFER_SLICE:
         return true;
       default:

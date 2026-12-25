@@ -59,6 +59,9 @@ public class PipeConfigTreePrivilegeParseVisitorTest {
     Assert.assertFalse(
         PipeConfigTreePrivilegeParseVisitor.hasPermission(
             new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode())));
+    Assert.assertFalse(
+        PipeConfigTreePrivilegeParseVisitor.hasPermission(
+            new TSStatus(TSStatusCode.USER_NOT_HAS_ROLE.getStatusCode())));
     Assert.assertThrows(
         PipeException.class,
         () ->

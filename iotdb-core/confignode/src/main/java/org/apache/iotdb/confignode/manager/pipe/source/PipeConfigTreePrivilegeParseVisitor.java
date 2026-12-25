@@ -483,7 +483,8 @@ public class PipeConfigTreePrivilegeParseVisitor
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return true;
     }
-    if (status.getCode() == TSStatusCode.NO_PERMISSION.getStatusCode()) {
+    if (status.getCode() == TSStatusCode.NO_PERMISSION.getStatusCode()
+        || status.getCode() == TSStatusCode.USER_NOT_HAS_ROLE.getStatusCode()) {
       return false;
     }
     throw new PipeException(
