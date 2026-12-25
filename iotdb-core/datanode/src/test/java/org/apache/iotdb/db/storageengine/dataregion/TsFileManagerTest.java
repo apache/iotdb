@@ -174,16 +174,14 @@ public class TsFileManagerTest {
   }
 
   @Test
-  public void testHistoricalSnapshotVersionTracksSealedFileSetChanges() throws Exception {
+  public void testHistoricalSnapshotVersionTracksInvalidatingFileSetChanges() throws Exception {
     long version = tsFileManager.getTsFileLifecycleVersion();
 
     tsFileManager.add(seqResources.get(0), true);
-    assertTrue(tsFileManager.getTsFileLifecycleVersion() > version);
-    version = tsFileManager.getTsFileLifecycleVersion();
+    assertEquals(version, tsFileManager.getTsFileLifecycleVersion());
 
     tsFileManager.keepOrderInsert(seqResources.get(1), true);
-    assertTrue(tsFileManager.getTsFileLifecycleVersion() > version);
-    version = tsFileManager.getTsFileLifecycleVersion();
+    assertEquals(version, tsFileManager.getTsFileLifecycleVersion());
 
     tsFileManager.remove(seqResources.get(0), true);
     assertTrue(tsFileManager.getTsFileLifecycleVersion() > version);

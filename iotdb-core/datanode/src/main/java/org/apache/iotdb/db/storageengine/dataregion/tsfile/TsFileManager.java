@@ -54,9 +54,10 @@ public class TsFileManager {
   private final ReadWriteLock tsFileLifecycleLock = new ReentrantReadWriteLock();
 
   /**
-   * Changes to the sealed TsFile set that can invalidate a historical extraction snapshot. The
-   * version is read after the snapshot is pinned and is used to trigger a bounded refresh instead
-   * of holding {@code tsFileLifecycleLock} while every file is processed.
+   * Changes to the sealed TsFile set that can invalidate a historical extraction snapshot. Adding a
+   * new resource does not invalidate an existing snapshot because the realtime source observes it
+   * separately. The version is read after the snapshot is pinned and is used to trigger a bounded
+   * refresh instead of holding {@code tsFileLifecycleLock} while every file is processed.
    */
   private volatile long tsFileLifecycleVersion;
 
@@ -262,7 +263,6 @@ public class TsFileManager {
             modFileManagementMap.computeIfAbsent(
                 timePartition, t -> new PartitionLevelModFileManager()));
       }
-      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }
@@ -281,7 +281,6 @@ public class TsFileManager {
             modFileManagementMap.computeIfAbsent(
                 tsFileResource.getTimePartition(), t -> new PartitionLevelModFileManager()));
       }
-      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }
@@ -300,7 +299,6 @@ public class TsFileManager {
             modFileManagementMap.computeIfAbsent(
                 tsFileResource.getTimePartition(), t -> new PartitionLevelModFileManager()));
       }
-      ++tsFileLifecycleVersion;
     } finally {
       writeUnlock();
     }

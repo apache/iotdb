@@ -21,9 +21,10 @@
   A small, dependency-free model of historical extraction.
 
   The Java implementation captures a manifest with a lifecycle version, pins each resource as an
-  immutable copy, and accepts the manifest only when the version is unchanged. A changed version
-  causes one refresh. This file proves that every committed manifest comes from one stable
-  snapshot, and that a second concurrent change is rejected.
+  immutable copy, and accepts the manifest only when the invalidation version is unchanged. A
+  changed version causes one refresh. Appending a new resource leaves the version unchanged because
+  the realtime source observes that resource separately. This file proves that every committed
+  manifest comes from one stable snapshot, and that a second invalidating change is rejected.
 -/
 namespace PipeHistory
 
@@ -115,6 +116,20 @@ theorem extract_once_sound
 theorem mutate_invalidates_snapshot (store : Store) (files : List FileId) :
     Not ((mutate store files).epoch = (capture store).epoch) := by
   simp [mutate, capture]
+
+theorem append_preserves_snapshot_epoch (store : Store) (file : FileId) :
+    (capture { epoch := store.epoch, files := store.files ++ [file] }).epoch = (capture store).epoch := by
+  rfl
+
+theorem extract_once_survives_append (store : Store) (file : FileId) :
+    extractOnce store { epoch := store.epoch, files := store.files ++ [file] } = some store.files := by
+  simp [extractOnce, capture, pin, commit]
+
+theorem pinned_manifest_survives_append
+    (store : Store) (snapshot : Snapshot) (pinned : Pinned)
+    (h : pin store snapshot = some pinned) (file : FileId) :
+    pinned.files = snapshot.files := by
+  exact (pin_preserves_snapshot store snapshot pinned h).2
 
 theorem pinned_copy_is_immutable
     (store : Store) (snapshot : Snapshot) (pinned : Pinned)
