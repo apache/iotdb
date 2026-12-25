@@ -1714,8 +1714,10 @@ public class ProcedureManager {
    * @return {@link TSStatusCode#SUCCESS_STATUS} if the trigger has been dropped successfully,
    *     {@link TSStatusCode#DROP_TRIGGER_ERROR} otherwise
    */
-  public TSStatus dropTrigger(String triggerName, boolean isGeneratedByPipe) {
-    DropTriggerProcedure procedure = new DropTriggerProcedure(triggerName, isGeneratedByPipe);
+  public TSStatus dropTrigger(
+      String triggerName, boolean isGeneratedByPipe, boolean isSetIfExistsCondition) {
+    DropTriggerProcedure procedure =
+        new DropTriggerProcedure(triggerName, isGeneratedByPipe, isSetIfExistsCondition);
     executor.submitProcedure(procedure);
     TSStatus status = waitingProcedureFinished(procedure);
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {

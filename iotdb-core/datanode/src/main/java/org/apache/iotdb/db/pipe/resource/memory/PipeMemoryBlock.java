@@ -65,8 +65,10 @@ public class PipeMemoryBlock implements AutoCloseable {
   private volatile PipeOwner pipeOwner;
 
   private final AtomicLong memoryUsageInBytes = new AtomicLong(0);
+  private final AtomicLong unaccountedMemoryUsageInBytes = new AtomicLong(0);
   private final long maxMemorySizeInBytes;
   private final AtomicLong peakMemorySizeInBytes = new AtomicLong(0);
+  private final AtomicLong peakUnaccountedMemorySizeInBytes = new AtomicLong(0);
 
   private final AtomicReference<LongUnaryOperator> shrinkMethod = new AtomicReference<>();
   private final AtomicReference<BiConsumer<Long, Long>> shrinkCallback = new AtomicReference<>();
@@ -321,6 +323,24 @@ public class PipeMemoryBlock implements AutoCloseable {
 
   public long getMemoryUsageInBytes() {
     return memoryUsageInBytes.get();
+  }
+
+  /**
+   * Sets memory shown in diagnostics that is already accounted by another mechanism, such as
+   * floating memory. It does not change the memory reserved from the Pipe memory pool.
+   */
+  public void setUnaccountedMemoryUsageInBytes(final long memoryUsageInBytes) {
+    final long normalizedMemoryUsageInBytes = Math.max(0, memoryUsageInBytes);
+    this.unaccountedMemoryUsageInBytes.set(normalizedMemoryUsageInBytes);
+    peakUnaccountedMemorySizeInBytes.accumulateAndGet(normalizedMemoryUsageInBytes, Math::max);
+  }
+
+  public long getUnaccountedMemoryUsageInBytes() {
+    return unaccountedMemoryUsageInBytes.get();
+  }
+
+  public long getPeakUnaccountedMemorySizeInBytes() {
+    return peakUnaccountedMemorySizeInBytes.get();
   }
 
   public void setMemoryUsageInBytes(final long memoryUsageInBytes) {

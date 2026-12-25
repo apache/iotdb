@@ -56,6 +56,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.CreateTimeSeriesS
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DatabaseSchemaStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteTimeSeriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetRegionIdStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.AlterTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.BatchActivateTemplateStatement;
@@ -779,6 +781,23 @@ public class StatementGeneratorTest {
     DeleteDatabaseStatement statement =
         StatementGenerator.createStatement(Collections.singletonList("root.db"));
     assertEquals(Collections.singletonList("root.db"), statement.getPrefixPath());
+  }
+
+  @Test
+  public void testIfExistsForFunctionAndTriggerCleanup() {
+    DropFunctionStatement dropFunction =
+        (DropFunctionStatement)
+            StatementGenerator.createStatement(
+                "DROP FUNCTION IF EXISTS test_function", ZoneId.systemDefault());
+    assertEquals("test_function", dropFunction.getUdfName());
+    assertTrue(dropFunction.hasIfExistsCondition());
+
+    DropTriggerStatement dropTrigger =
+        (DropTriggerStatement)
+            StatementGenerator.createStatement(
+                "DROP TRIGGER IF EXISTS test_trigger", ZoneId.systemDefault());
+    assertEquals("test_trigger", dropTrigger.getTriggerName());
+    assertTrue(dropTrigger.hasIfExistsCondition());
   }
 
   @Test
