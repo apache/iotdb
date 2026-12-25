@@ -217,11 +217,27 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class ProcedureManager {
+
+  /** Tracks whether a metadata DDL operation actually created, found, or reused a procedure. */
+  public static final class ProcedureSubmissionTracker {
+    private boolean submitted;
+
+    public void markSubmitted() {
+      submitted = true;
+    }
+
+    public boolean isSubmitted() {
+      return submitted;
+    }
+  }
+
+  private static final Predicate<Procedure<?>> RETAIN_NONE = procedure -> false;
   private static final Logger LOGGER = LoggerFactory.getLogger(ProcedureManager.class);
 
   private static final ConfigNodeConfig CONFIG_NODE_CONFIG =
@@ -280,7 +296,8 @@ public class ProcedureManager {
       executor.init(CONFIG_NODE_CONFIG.getProcedureCoreWorkerThreadsCount());
       executor.startCompletedCleaner(
           CONFIG_NODE_CONFIG.getProcedureCompletedCleanInterval(),
-          CONFIG_NODE_CONFIG.getProcedureCompletedEvictTTL());
+          CONFIG_NODE_CONFIG.getProcedureCompletedEvictTTL(),
+          getCompletedProcedureRetentionPredicate());
       executor.addInternalProcedure(partitionTableCleaner);
       store.start();
       if (beforeStartingWorkers != null) {
@@ -313,8 +330,19 @@ public class ProcedureManager {
     if (executor.isRunning()) {
       executor.restartCompletedCleaner(
           CONFIG_NODE_CONFIG.getProcedureCompletedCleanInterval(),
-          CONFIG_NODE_CONFIG.getProcedureCompletedEvictTTL());
+          CONFIG_NODE_CONFIG.getProcedureCompletedEvictTTL(),
+          getCompletedProcedureRetentionPredicate());
     }
+  }
+
+  /**
+   * Returns the retention predicate passed to the completed-procedure cleaner. Expired completed
+   * procedures for which the predicate returns {@code true} are retained instead of evicted.
+   * Subclasses may override to keep procedure results still referenced by external state. The
+   * predicate is invoked on the cleaner thread and must be thread-safe and must not throw.
+   */
+  protected Predicate<Procedure<?>> getCompletedProcedureRetentionPredicate() {
+    return RETAIN_NONE;
   }
 
   public void updateTimeseriesDeletionExecutionIntervalMs(long intervalMs) {
@@ -2547,11 +2575,17 @@ public class ProcedureManager {
   }
 
   public TSStatus alterTableAddColumn(final TAlterOrDropTableReq req) {
+    return alterTableAddColumn(req, null);
+  }
+
+  public TSStatus alterTableAddColumn(
+      final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     return executeWithoutDuplicate(
         req.database,
         null,
         req.tableName,
+        null,
         req.queryId,
         isView ? ProcedureType.ADD_VIEW_COLUMN_PROCEDURE : ProcedureType.ADD_TABLE_COLUMN_PROCEDURE,
         isView
@@ -2566,7 +2600,9 @@ public class ProcedureManager {
                 req.tableName,
                 req.queryId,
                 TsTableColumnSchemaUtil.deserializeColumnSchemaList(req.updateInfo),
-                false));
+                false),
+        null,
+        tracker);
   }
 
   public TAutoSyncViewColumnsResp autoSyncViewColumns(TAutoSyncViewColumnsReq req) {
@@ -2731,11 +2767,17 @@ public class ProcedureManager {
   }
 
   public TSStatus alterTableSetProperties(final TAlterOrDropTableReq req) {
+    return alterTableSetProperties(req, null);
+  }
+
+  public TSStatus alterTableSetProperties(
+      final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     return executeWithoutDuplicate(
         req.database,
         null,
         req.tableName,
+        null,
         req.queryId,
         isView
             ? ProcedureType.SET_VIEW_PROPERTIES_PROCEDURE
@@ -2752,10 +2794,17 @@ public class ProcedureManager {
                 req.tableName,
                 req.queryId,
                 ReadWriteIOUtils.readMap(req.updateInfo),
-                false));
+                false),
+        null,
+        tracker);
   }
 
   public TSStatus alterTableSetColumnProperties(final TAlterOrDropTableReq req) {
+    return alterTableSetColumnProperties(req, null);
+  }
+
+  public TSStatus alterTableSetColumnProperties(
+      final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final String columnName = ReadWriteIOUtils.readString(req.updateInfo);
     final SetTableColumnPropertiesProcedure procedure =
         new SetTableColumnPropertiesProcedure(
@@ -2769,17 +2818,26 @@ public class ProcedureManager {
         req.database,
         null,
         req.tableName,
+        null,
         req.queryId,
         ProcedureType.SET_TABLE_COLUMN_PROPERTIES_PROCEDURE,
-        procedure);
+        procedure,
+        null,
+        tracker);
   }
 
   public TSStatus alterTableRenameColumn(final TAlterOrDropTableReq req) {
+    return alterTableRenameColumn(req, null);
+  }
+
+  public TSStatus alterTableRenameColumn(
+      final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     return executeWithoutDuplicate(
         req.database,
         null,
         req.tableName,
+        null,
         req.queryId,
         isView
             ? ProcedureType.RENAME_VIEW_COLUMN_PROCEDURE
@@ -2798,7 +2856,9 @@ public class ProcedureManager {
                 req.queryId,
                 ReadWriteIOUtils.readString(req.updateInfo),
                 ReadWriteIOUtils.readString(req.updateInfo),
-                false));
+                false),
+        null,
+        tracker);
   }
 
   private List<Procedure<?>> snapshotProcedures() {
@@ -2884,6 +2944,11 @@ public class ProcedureManager {
   }
 
   public TSStatus alterTableDropColumn(final TAlterOrDropTableReq req) {
+    return alterTableDropColumn(req, null);
+  }
+
+  public TSStatus alterTableDropColumn(
+      final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final String columnName = ReadWriteIOUtils.readString(req.updateInfo);
     if (req.isSetIsView() && req.isIsView()) {
       return executeWithoutDuplicate(
@@ -2894,7 +2959,8 @@ public class ProcedureManager {
           req.queryId,
           ProcedureType.DROP_VIEW_COLUMN_PROCEDURE,
           new DropViewColumnProcedure(req.database, req.tableName, req.queryId, columnName, false),
-          () -> checkTableColumnDeletionTarget(req.database, req.tableName, columnName, true));
+          () -> checkTableColumnDeletionTarget(req.database, req.tableName, columnName, true),
+          tracker);
     }
     Procedure<?> procedureToWait = null;
     TSStatus asynchronousStatus = StatusUtils.OK;
@@ -2906,6 +2972,7 @@ public class ProcedureManager {
           tableProcedure(req.queryId, DropTableColumnProcedure.class);
       if (completedProcedure != null) {
         procedureToWait = completedProcedure;
+        markSubmitted(tracker);
         asynchronousStatus =
             RpcUtils.getStatus(
                 TSStatusCode.SUCCESS_STATUS,
@@ -2924,6 +2991,7 @@ public class ProcedureManager {
                 ProcedureType.DROP_TABLE_COLUMN_PROCEDURE);
         if (duplicate.getLeft() != null) {
           procedureToWait = duplicate.getLeft();
+          markSubmitted(tracker);
           asynchronousStatus =
               RpcUtils.getStatus(
                   TSStatusCode.SUCCESS_STATUS,
@@ -2944,6 +3012,7 @@ public class ProcedureManager {
                   req.database, req.tableName, req.queryId, columnName, false);
           try {
             executor.submitProcedureAndPersist(procedure);
+            markSubmitted(tracker);
             procedureToWait = procedure;
             asynchronousStatus =
                 RpcUtils.getStatus(
@@ -2962,10 +3031,16 @@ public class ProcedureManager {
   }
 
   public TSStatus alterTableColumnDataType(TAlterOrDropTableReq req) {
+    return alterTableColumnDataType(req, null);
+  }
+
+  public TSStatus alterTableColumnDataType(
+      TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     return executeWithoutDuplicate(
         req.database,
         null,
         req.tableName,
+        null,
         req.queryId,
         ProcedureType.ALTER_TABLE_COLUMN_DATATYPE_PROCEDURE,
         new AlterTableColumnDataTypeProcedure(
@@ -2974,10 +3049,17 @@ public class ProcedureManager {
             req.queryId,
             ReadWriteIOUtils.readVarIntString(req.updateInfo),
             TSDataType.deserialize(req.updateInfo.get()),
-            false));
+            false),
+        null,
+        tracker);
   }
 
   public TSStatus dropTable(final TAlterOrDropTableReq req) {
+    return dropTable(req, null);
+  }
+
+  public TSStatus dropTable(
+      final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     if (isView) {
       return executeWithoutDuplicate(
@@ -2988,7 +3070,8 @@ public class ProcedureManager {
           req.queryId,
           ProcedureType.DROP_VIEW_PROCEDURE,
           new DropViewProcedure(req.database, req.tableName, req.queryId, false),
-          () -> checkTableDeletionTarget(req.database, req.tableName, true));
+          () -> checkTableDeletionTarget(req.database, req.tableName, true),
+          tracker);
     }
     Procedure<?> procedureToWait = null;
     TSStatus asynchronousStatus = StatusUtils.OK;
@@ -2999,6 +3082,7 @@ public class ProcedureManager {
       final Procedure<?> completedProcedure = tableProcedure(req.queryId, DropTableProcedure.class);
       if (completedProcedure != null) {
         procedureToWait = completedProcedure;
+        markSubmitted(tracker);
         asynchronousStatus =
             RpcUtils.getStatus(
                 TSStatusCode.SUCCESS_STATUS,
@@ -3017,6 +3101,7 @@ public class ProcedureManager {
                 ProcedureType.DROP_TABLE_PROCEDURE);
         if (duplicate.getLeft() != null) {
           procedureToWait = duplicate.getLeft();
+          markSubmitted(tracker);
           asynchronousStatus =
               RpcUtils.getStatus(
                   TSStatusCode.SUCCESS_STATUS,
@@ -3036,6 +3121,7 @@ public class ProcedureManager {
               new DropTableProcedure(req.database, req.tableName, req.queryId, false);
           try {
             executor.submitProcedureAndPersist(procedure);
+            markSubmitted(tracker);
             procedureToWait = procedure;
             asynchronousStatus =
                 RpcUtils.getStatus(
@@ -3054,6 +3140,11 @@ public class ProcedureManager {
   }
 
   public TSStatus renameTable(final TAlterOrDropTableReq req) {
+    return renameTable(req, null);
+  }
+
+  public TSStatus renameTable(
+      final TAlterOrDropTableReq req, final @Nullable ProcedureSubmissionTracker tracker) {
     final boolean isView = req.isSetIsView() && req.isIsView();
     final String newName = ReadWriteIOUtils.readString(req.updateInfo);
     return executeWithoutDuplicate(
@@ -3065,7 +3156,15 @@ public class ProcedureManager {
         isView ? ProcedureType.RENAME_VIEW_PROCEDURE : ProcedureType.RENAME_TABLE_PROCEDURE,
         isView
             ? new RenameViewProcedure(req.database, req.tableName, req.queryId, newName, false)
-            : new RenameTableProcedure(req.database, req.tableName, req.queryId, newName, false));
+            : new RenameTableProcedure(req.database, req.tableName, req.queryId, newName, false),
+        null,
+        tracker);
+  }
+
+  private static void markSubmitted(final @Nullable ProcedureSubmissionTracker tracker) {
+    if (tracker != null) {
+      tracker.markSubmitted();
+    }
   }
 
   public TDeleteTableDeviceResp deleteDevices(
@@ -3259,7 +3358,7 @@ public class ProcedureManager {
       final ProcedureType thisType,
       final Procedure<ConfigNodeProcedureEnv> procedure) {
     return executeWithoutDuplicate(
-        database, table, tableName, newName, queryId, thisType, procedure, null);
+        database, table, tableName, newName, queryId, thisType, procedure, null, null);
   }
 
   private TSStatus executeWithoutDuplicate(
@@ -3270,7 +3369,8 @@ public class ProcedureManager {
       final String queryId,
       final ProcedureType thisType,
       final Procedure<ConfigNodeProcedureEnv> procedure,
-      final Supplier<TSStatus> preEnqueueCheck) {
+      final @Nullable Supplier<TSStatus> preEnqueueCheck,
+      final @Nullable ProcedureSubmissionTracker tracker) {
     final Procedure<?> procedureToWait;
     synchronized (this) {
       final Pair<Long, Boolean> procedureIdDuplicatePair =
@@ -3290,9 +3390,11 @@ public class ProcedureManager {
           }
         }
         this.executor.submitProcedure(procedure);
+        markSubmitted(tracker);
         procedureToWait = procedure;
       } else {
         procedureToWait = executor.getProcedures().get(procedureId);
+        markSubmitted(tracker);
       }
     }
     return waitingProcedureFinished(procedureToWait);
