@@ -20,7 +20,6 @@
 package org.apache.iotdb.db.queryengine.plan.relational.sql.ast;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
-import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IAstVisitor;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
@@ -32,7 +31,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceSchemaValidator;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
-import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -140,18 +138,7 @@ public class InsertRows extends WrappedInsertStatement {
               if (getInnerTreeStatement().isUniformTargets()) {
                 validation.collectVariantTypes();
               }
-              try {
-                metadata.validateDeviceSchema(validation, context);
-              } catch (IoTDBRuntimeException e) {
-                if (validation.variantColumns.isEmpty()
-                    || e.getErrorCode() != TSStatusCode.VARIANT_BINDING_CONFLICT.getStatusCode()) {
-                  throw e;
-                }
-                // Retry once, before planning any data writes. Preserve evaluated values and times.
-                validation.retryBinding = true;
-                validation.collectVariantTypes();
-                metadata.validateDeviceSchema(validation, context);
-              }
+              metadata.validateDeviceSchema(validation, context);
               validation.bindVariantValues();
             });
   }
@@ -217,13 +204,6 @@ public class InsertRows extends WrappedInsertStatement {
     private final List<String> attributeColumnNameList = new ArrayList<>();
     private final Map<String, Integer> attributeColumnIndexMap = new LinkedHashMap<>();
 
-    private boolean retryBinding;
-
-    @Override
-    public boolean isVariantBindingRetry() {
-      return retryBinding;
-    }
-
     private List<Integer> variantColumns = Collections.emptyList();
     private List<String> variantColumnNames = Collections.emptyList();
     private Map<IDeviceID, TSDataType[]> variantTypes = Collections.emptyMap();
@@ -278,8 +258,7 @@ public class InsertRows extends WrappedInsertStatement {
       if (variantColumns.isEmpty()) {
         return;
       }
-      // Do not cast, mark failures or remove rows until the metadata write succeeds. A different
-      // winning type can make a previously rejected value valid, including its row's attributes.
+      // Only rows with a valid field may update device attributes.
       if (!attributeColumnNameList.isEmpty()) {
         deviceAttributeValueMap.values().forEach(Map::clear);
       }

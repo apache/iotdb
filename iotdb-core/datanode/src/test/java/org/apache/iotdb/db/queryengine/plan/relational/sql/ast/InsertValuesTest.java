@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.sql.ast;
 
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
@@ -38,6 +39,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
@@ -166,6 +168,33 @@ public class InsertValuesTest {
     assertEquals(TSDataType.INT64, rows.get(0).getDataTypes()[1]);
     assertEquals(7L, rows.get(2).getValues()[1]);
     assertEquals(8.0, rows.get(3).getValues()[1]);
+  }
+
+  @Test
+  public void testVariantRegistrationConflictIsNotRetried() {
+    cacheVariantTable();
+    InsertValues insert = parse(" VALUES (1,'a',1)");
+    insert.materialize(plannerContext, session);
+    IoTDBRuntimeException conflict =
+        new IoTDBRuntimeException(
+            "conflict", TSStatusCode.VARIANT_BINDING_CONFLICT.getStatusCode());
+    var metadata =
+        new TableMetadataImpl() {
+          private int calls;
+
+          @Override
+          public void validateDeviceSchema(
+              ITableDeviceSchemaValidation request, MPPQueryContext context) {
+            calls++;
+            request.validateVariantValues();
+            throw conflict;
+          }
+        };
+    assertSame(
+        conflict,
+        assertThrows(
+            IoTDBRuntimeException.class, () -> insert.validateDeviceSchema(metadata, null)));
+    assertEquals(1, metadata.calls);
   }
 
   @Test

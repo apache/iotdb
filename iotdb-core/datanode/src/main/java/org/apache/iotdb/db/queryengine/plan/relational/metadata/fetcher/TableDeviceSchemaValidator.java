@@ -92,13 +92,11 @@ public class TableDeviceSchemaValidator {
         attributeKeyList.isEmpty() ? Collections.emptyList() : new ArrayList<>(deviceIdList.size());
     for (int i = 0; i < deviceIdList.size(); i++) {
       Map<String, Binary> attributes =
-          schemaValidation.isVariantBindingRetry()
-              ? null
-              : cache.getDeviceAttribute(
-                  schemaValidation.getDatabase(),
-                  convertTagValuesToDeviceID(
-                      schemaValidation.getTableName(), (String[]) deviceIdList.get(i)),
-                  tableHasAttributeColumns);
+          cache.getDeviceAttribute(
+              schemaValidation.getDatabase(),
+              convertTagValuesToDeviceID(
+                  schemaValidation.getTableName(), (String[]) deviceIdList.get(i)),
+              tableHasAttributeColumns);
       if (attributes == null) {
         validateResult.missingDeviceIndexList.add(i);
       }
