@@ -19,12 +19,14 @@
 
 package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.limiter.TsFileSendRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
@@ -65,6 +67,7 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.stream.Collectors;
 
 public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
@@ -72,6 +75,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTransferTsFileHandler.class);
   private static final String CLIENT_POOL_BORROW_TIMEOUT_DEDUPLICATION_KEY =
       "pipe-client-pool-borrow-timeout";
+  private static final int DROPPED_PIPE_READ_LENGTH = -2;
 
   // Used to rate limit the transfer
   private final Map<Pair<String, Long>, Double> pipeName2WeightMap;
@@ -109,6 +113,16 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
   private final AtomicBoolean isSealSignalSent;
 
   private IoTDBDataNodeAsyncClientManager clientManager;
+
+  @Override
+  protected boolean arePipeGenerationsAlive() {
+    for (final Pair<String, Long> pipe : pipeName2WeightMap.keySet()) {
+      if (!PipeEndPointRateLimiter.isPipeAlive(pipe.getLeft(), pipe.getRight())) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   public PipeTransferTsFileHandler(
       final IoTDBDataRegionAsyncSink connector,
@@ -203,7 +217,6 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
       final AsyncPipeDataTransferServiceClient client)
       throws TException, IOException {
     this.clientManager = clientManager;
-    this.client = client;
 
     if (client == null) {
       PipeLogger.log(
@@ -219,6 +232,8 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
           new PipeConnectionException(DataNodePipeMessages.CLIENT_HAS_BEEN_RETURNED_TO_THE_POOL));
       return;
     }
+
+    bindClient(client);
 
     // Delay creation of resources to avoid OOM or too many open files
     if (readBuffer == null) {
@@ -240,6 +255,11 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     client.setTimeoutDynamically(clientManager.getConnectionTimeout());
 
     final int readLength = readNextFilePiece(reader, readBuffer);
+
+    if (readLength == DROPPED_PIPE_READ_LENGTH) {
+      discardBeforeTransfer(client);
+      return;
+    }
 
     if (readLength == -1) {
       reader.close();
@@ -272,13 +292,15 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         }
         final TPipeTransferReq req = sink.compressIfNeeded(uncompressedReq);
 
-        pipeName2WeightMap.forEach(
-            (pipePair, weight) ->
-                sink.rateLimitIfNeeded(
-                    pipePair.getLeft(),
-                    pipePair.getRight(),
-                    client.getEndPoint(),
-                    (long) (req.getBody().length * weight)));
+        for (final Map.Entry<Pair<String, Long>, Double> entry : pipeName2WeightMap.entrySet()) {
+          if (!rateLimitIfPipeAlive(
+              entry.getKey(),
+              client.getEndPoint(),
+              (long) (req.getBody().length * entry.getValue()))) {
+            discardBeforeTransfer(client);
+            return;
+          }
+        }
 
         if (!tryTransfer(client, req)) {
           return;
@@ -302,13 +324,13 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     }
     final TPipeTransferReq req = sink.compressIfNeeded(uncompressedReq);
 
-    pipeName2WeightMap.forEach(
-        (pipePair, weight) ->
-            sink.rateLimitIfNeeded(
-                pipePair.getLeft(),
-                pipePair.getRight(),
-                client.getEndPoint(),
-                (long) (req.getBody().length * weight)));
+    for (final Map.Entry<Pair<String, Long>, Double> entry : pipeName2WeightMap.entrySet()) {
+      if (!rateLimitIfPipeAlive(
+          entry.getKey(), client.getEndPoint(), (long) (req.getBody().length * entry.getValue()))) {
+        discardBeforeTransfer(client);
+        return;
+      }
+    }
 
     if (!tryTransfer(client, req)) {
       return;
@@ -317,11 +339,20 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     position += readLength;
   }
 
+  private boolean rateLimitIfPipeAlive(
+      final Pair<String, Long> pipe, final TEndPoint endPoint, final long bytesLength) {
+    if (!PipeEndPointRateLimiter.isPipeAlive(pipe.getLeft(), pipe.getRight())) {
+      return false;
+    }
+    sink.rateLimitIfNeeded(pipe.getLeft(), pipe.getRight(), endPoint, bytesLength);
+    return PipeEndPointRateLimiter.isPipeAlive(pipe.getLeft(), pipe.getRight());
+  }
+
   protected int readNextFilePiece(final RandomAccessFile reader, final byte[] readBuffer)
       throws IOException {
     final int readLength = reader.read(readBuffer);
-    if (readLength != -1) {
-      mayLimitRateAndRecordIO(readLength);
+    if (readLength != -1 && !mayLimitRateAndRecordIO(readLength, this::arePipeGenerationsAlive)) {
+      return DROPPED_PIPE_READ_LENGTH;
     }
     return readLength;
   }
@@ -331,6 +362,20 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     if (sink.isEnableSendTsFileLimit()) {
       TsFileSendRateLimiter.getInstance().acquire(requiredBytes);
     }
+  }
+
+  private boolean mayLimitRateAndRecordIO(
+      final long requiredBytes, final BooleanSupplier canContinue) {
+    if (!canContinue.getAsBoolean()) {
+      return false;
+    }
+    if (sink.isEnableSendTsFileLimit()) {
+      PipeResourceMetrics.getInstance().recordDiskIO(requiredBytes);
+      return TsFileSendRateLimiter.getInstance().acquire(requiredBytes, canContinue);
+    }
+    // When TsFile rate limiting is disabled, this records disk I/O without acquiring permits.
+    mayLimitRateAndRecordIO(requiredBytes);
+    return canContinue.getAsBoolean();
   }
 
   @Override
@@ -580,10 +625,12 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
     if (sink.isClosed()) {
       closeClient();
+      return;
     }
 
     client.setShouldReturnSelf(true);
     client.returnSelf(
+        clientBorrowId,
         (e) -> {
           if (e instanceof IllegalStateException) {
             PipeLogger.log(

@@ -23,9 +23,11 @@ import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
+import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.receiver.PipeReceiverStatusHandler;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeAsyncClientManager;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncSink;
@@ -55,6 +57,9 @@ import java.util.Collections;
 import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 
 public class PipeTransferTsFileHandlerCleanupTest {
 
@@ -91,20 +96,15 @@ public class PipeTransferTsFileHandlerCleanupTest {
       Assert.assertFalse(logEvent.getFormattedMessage().contains("\n\tat "));
       Assert.assertNull(logEvent.getThrowableProxy());
       Assert.assertEquals(
-          "TsFileInsertionEvent "
-              + file
-              + " could not borrow a client: "
-              + ClientManagerException.class.getName()
-              + ": java.util.NoSuchElementException: Timeout "
-              + "waiting for idle object, borrowMaxWaitMillis=30000. The target endpoint "
-              + UrlUtils.convertTEndPointIpv4AndIpv6Url(endPoint)
-              + " had no idle client, usually because its client limit was reached and all "
-              + "clients were borrowed. In-flight Pipe RPC counts by type across the "
-              + "shared pool are TRANSFER_TS_FILE_SEAL=32. Clients may stay borrowed "
-              + "between requests while a TsFile is processed, so active counts can be "
-              + "lower than borrowed client counts. Large historical TsFiles can prolong "
-              + "client use. This temporary shortage does not indicate synchronization "
-              + "failure. The event will be retried.",
+          LoggerPeriodicalLogReducer.formatMessage(
+              DataNodePipeMessages
+                  .LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_A_CLIENT_ARG_THE_TARGET_ENDPOINT_ARG_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ITS_CLIENT_LIMIT_WAS_REACHED_AND_ALL_CLIENTS_WERE_BORROWED_IN_FLIGHT_PIPE_RPC_COUNTS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARE_ARG_CLIENTS_MAY_STAY_BORROWED_BETWEEN_REQUESTS_WHILE_A_TSFILE_IS_PROCESSED_SO_ACTIVE_COUNTS_CAN_BE_LOWER_THAN_BORROWED_CLIENT_COUNTS_LARGE_HISTORICAL_TSFILES_CAN_PROLONG_CLIENT_USE_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_6977850E,
+              file,
+              ClientManagerException.class.getName()
+                  + ": java.util.NoSuchElementException: Timeout waiting for idle object, "
+                  + "borrowMaxWaitMillis=30000",
+              UrlUtils.convertTEndPointIpv4AndIpv6Url(endPoint),
+              "TRANSFER_TS_FILE_SEAL=32"),
           logEvent.getFormattedMessage());
     } finally {
       Files.deleteIfExists(file.toPath());
@@ -205,6 +205,30 @@ public class PipeTransferTsFileHandlerCleanupTest {
 
     Mockito.verify(reader, Mockito.atLeastOnce()).close();
     Assert.assertFalse(file.exists());
+  }
+
+  @Test
+  public void testDiscardBeforeTransferCleansGeneratedFileAndReturnsClient() throws Exception {
+    final File file = Files.createTempFile("pipe-transfer-discard", ".tsfile").toFile();
+    final EnrichedEvent event = Mockito.mock(EnrichedEvent.class);
+    final IoTDBDataRegionAsyncSink sink = new IoTDBDataRegionAsyncSink();
+    final AsyncPipeDataTransferServiceClient client =
+        Mockito.mock(AsyncPipeDataTransferServiceClient.class);
+    final PipeTransferTsFileHandler handler = createHandler(file, event, sink);
+
+    try {
+      handler.discardBeforeTransfer(client);
+
+      Assert.assertFalse(file.exists());
+      Assert.assertFalse(sink.hasPendingHandlers());
+      Mockito.verify(event).clearReferenceCount(PipeTransferTsFileHandler.class.getName());
+      Mockito.verify(client).setShouldReturnSelf(true);
+      Mockito.verify(client).returnSelf(anyLong(), any());
+    } finally {
+      if (file.exists()) {
+        Assert.assertTrue(file.delete());
+      }
+    }
   }
 
   @Test
@@ -469,8 +493,14 @@ public class PipeTransferTsFileHandlerCleanupTest {
 
   private PipeTransferTsFileHandler createHandler(final File file, final EnrichedEvent event)
       throws Exception {
+    return createHandler(file, event, Mockito.mock(IoTDBDataRegionAsyncSink.class));
+  }
+
+  private PipeTransferTsFileHandler createHandler(
+      final File file, final EnrichedEvent event, final IoTDBDataRegionAsyncSink sink)
+      throws Exception {
     return new PipeTransferTsFileHandler(
-        Mockito.mock(IoTDBDataRegionAsyncSink.class),
+        sink,
         Collections.emptyMap(),
         Collections.singletonList(event),
         new AtomicInteger(1),

@@ -46,6 +46,7 @@ import javax.net.ssl.SSLContext;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncClient
@@ -67,6 +68,8 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
   private final AtomicBoolean shouldReturnSelf = new AtomicBoolean(true);
 
   private final AtomicBoolean isHandshakeFinished = new AtomicBoolean(false);
+
+  private BiConsumer<AsyncPipeDataTransferServiceClient, Long> borrowReleaseListener;
 
   public AsyncPipeDataTransferServiceClient(
       final ThriftClientProperty property,
@@ -118,18 +121,19 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
 
   @Override
   public void onComplete() {
-    finishActiveRequest();
+    final long completedBorrowId = finishActiveRequest();
     super.onComplete();
-    returnSelf();
+    returnSelf(completedBorrowId);
   }
 
   @Override
   public void onError(final Exception e) {
-    finishActiveRequest();
+    final long failedBorrowId = finishActiveRequest();
     super.onError(e);
     ThriftClient.resolveException(e, this);
     setPrintLogWhenEncounterException(false);
     returnSelf(
+        failedBorrowId,
         (i) ->
             i instanceof IllegalStateException
                 && ClientMessages.EXCEPTION_CLIENT_HAS_AN_ERROR_50E34F89.equals(i.getMessage()));
@@ -137,47 +141,63 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
 
   @Override
   public void pipeTransfer(
-      final TPipeTransferReq req, final AsyncMethodCallback<TPipeTransferResp> resultHandler)
+      final TPipeTransferReq req, final AsyncMethodCallback<TPipeTransferResp> callback)
       throws TException {
     final ActiveRequest request = startRequest(req.getType());
     try {
-      super.pipeTransfer(req, resultHandler);
+      super.pipeTransfer(req, callback);
     } catch (final TException | RuntimeException e) {
       finishRequest(request);
       throw e;
     }
   }
 
+  public void invokePipeTransfer(
+      final TPipeTransferReq req, final AsyncMethodCallback<TPipeTransferResp> callback)
+      throws TException {
+    pipeTransfer(req, callback);
+  }
+
   private synchronized ActiveRequest startRequest(final short requestType) {
-    if (inFlightRequestTypeCounter == null || activeRequest != null) {
+    if (activeRequest != null) {
       return null;
     }
-    final ActiveRequest request = new ActiveRequest(requestType);
+    final ActiveRequest request = new ActiveRequest(requestType, getBorrowId());
     activeRequest = request;
-    inFlightRequestTypeCounter.requestStarted(requestType);
+    if (inFlightRequestTypeCounter != null) {
+      inFlightRequestTypeCounter.requestStarted(requestType);
+    }
     return request;
   }
 
   private synchronized void finishRequest(final ActiveRequest request) {
     if (request != null && activeRequest == request) {
       activeRequest = null;
-      inFlightRequestTypeCounter.requestFinished(request.requestType);
+      if (inFlightRequestTypeCounter != null) {
+        inFlightRequestTypeCounter.requestFinished(request.requestType);
+      }
     }
   }
 
-  private synchronized void finishActiveRequest() {
+  private synchronized long finishActiveRequest() {
     if (activeRequest != null) {
       final ActiveRequest request = activeRequest;
       activeRequest = null;
-      inFlightRequestTypeCounter.requestFinished(request.requestType);
+      if (inFlightRequestTypeCounter != null) {
+        inFlightRequestTypeCounter.requestFinished(request.requestType);
+      }
+      return request.borrowId;
     }
+    return -1L;
   }
 
   private static class ActiveRequest {
     private final short requestType;
+    private final long borrowId;
 
-    private ActiveRequest(final short requestType) {
+    private ActiveRequest(final short requestType, final long borrowId) {
       this.requestType = requestType;
+      this.borrowId = borrowId;
     }
   }
 
@@ -207,8 +227,18 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
    * RPC is finished.
    */
   public void returnSelf() {
-    if (shouldReturnSelf.get()) {
-      clientManager.returnClient(endpoint, this);
+    returnSelf(getBorrowId());
+  }
+
+  public void returnSelf(final long expectedBorrowId) {
+    returnSelf(expectedBorrowId, ignored -> false);
+  }
+
+  public void returnSelf(
+      final long expectedBorrowId, final Function<Exception, Boolean> ignoreError) {
+    if (shouldReturnSelf.get() && releaseBorrow(expectedBorrowId)) {
+      notifyBorrowRelease(expectedBorrowId);
+      clientManager.returnClient(endpoint, this, ignoreError);
     }
   }
 
@@ -217,9 +247,56 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
    * RPC is finished.
    */
   public void returnSelf(Function<Exception, Boolean> ignoreError) {
-    if (shouldReturnSelf.get()) {
-      clientManager.returnClient(endpoint, this, ignoreError);
+    returnSelf(getBorrowId(), ignoreError);
+  }
+
+  private long borrowId;
+  private boolean borrowed;
+
+  private synchronized void startBorrow() {
+    borrowed = true;
+    ++borrowId;
+    borrowReleaseListener = null;
+  }
+
+  public synchronized long getBorrowId() {
+    return borrowId;
+  }
+
+  public synchronized boolean isBorrowed() {
+    return borrowed;
+  }
+
+  private synchronized boolean releaseBorrow(final long expectedBorrowId) {
+    if (!borrowed || borrowId != expectedBorrowId) {
+      return false;
     }
+    borrowed = false;
+    return true;
+  }
+
+  /** Cancels the request only if its client has not been returned or borrowed again. */
+  public void cancelBorrow(final long expectedBorrowId) throws Exception {
+    if (releaseBorrow(expectedBorrowId)) {
+      notifyBorrowRelease(expectedBorrowId);
+      clientManager.invalidateClient(endpoint, this);
+    }
+  }
+
+  private void notifyBorrowRelease(final long borrowId) {
+    final BiConsumer<AsyncPipeDataTransferServiceClient, Long> listener;
+    synchronized (this) {
+      listener = borrowReleaseListener;
+      borrowReleaseListener = null;
+    }
+    if (listener != null) {
+      listener.accept(this, borrowId);
+    }
+  }
+
+  public synchronized void setBorrowReleaseListener(
+      final BiConsumer<AsyncPipeDataTransferServiceClient, Long> listener) {
+    borrowReleaseListener = listener;
   }
 
   public void setShouldReturnSelf(final boolean shouldReturnSelf) {
@@ -332,6 +409,13 @@ public class AsyncPipeDataTransferServiceClient extends IClientRPCService.AsyncC
       super(clientManager, thriftClientProperty, threadName);
       this.sslContext = sslContext;
       this.inFlightRequestTypeCounter = inFlightRequestTypeCounter;
+    }
+
+    @Override
+    public void activateObject(
+        final TEndPoint endPoint,
+        final PooledObject<AsyncPipeDataTransferServiceClient> pooledObject) {
+      pooledObject.getObject().startBorrow();
     }
 
     @Override
