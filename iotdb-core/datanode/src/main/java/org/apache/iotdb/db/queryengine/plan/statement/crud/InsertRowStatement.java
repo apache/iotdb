@@ -41,6 +41,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.InsertRow;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementVisitor;
 import org.apache.iotdb.db.utils.CommonUtils;
+import org.apache.iotdb.db.utils.EncodingInferenceUtils;
 import org.apache.iotdb.db.utils.TypeInferenceUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -212,6 +213,47 @@ public class InsertRowStatement extends InsertBaseStatement implements ISchemaVa
     return false;
   }
 
+  @TableModel
+  public boolean validateVariantType(int index, TSDataType type) {
+    if (values[index] == null
+        || type == dataTypes[index]
+        || (type != null && type.isCompatible(dataTypes[index]))) {
+      return true;
+    }
+    if (!IoTDBDescriptor.getInstance().getConfig().isEnablePartialInsert()) {
+      throw variantTypeMismatch(index, type);
+    }
+    return false;
+  }
+
+  private SemanticException variantTypeMismatch(int index, TSDataType type) {
+    return new SemanticException(
+        String.format(
+            DataNodeQueryMessages.INCOMPATIBLE_DATA_TYPE_OF_COLUMN_S_S_S,
+            getTableDeviceID() + "." + measurements[index],
+            dataTypes[index],
+            type),
+        TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode());
+  }
+
+  /** Apply only the binding confirmed by SchemaRegion. */
+  @TableModel
+  public void bindVariantType(int index, TSDataType type) {
+    if (values[index] == null) {
+      if (type == null || type == TSDataType.UNKNOWN) {
+        measurementSchemas[index] = null;
+        return;
+      }
+      dataTypes[index] = type;
+    } else if (dataTypes[index] != type && (type == null || !checkAndCastDataType(index, type))) {
+      markFailedMeasurement(index, variantTypeMismatch(index, type));
+      return;
+    }
+    measurementSchemas[index] =
+        new MeasurementSchema(
+            measurements[index], type, EncodingInferenceUtils.getDefaultEncoding(type));
+  }
+
   /**
    * transfer String[] values to specific data types when isNeedInferType is true. <br>
    * Notice: measurementSchemas must be initialized before calling this method
@@ -248,6 +290,10 @@ public class InsertRowStatement extends InsertBaseStatement implements ISchemaVa
         continue;
       }
       // parse string value to specific type
+      if (measurementSchemas[i].getType() == TSDataType.VARIANT) {
+        // Device validation resolves the physical type of the evaluated SQL value.
+        continue;
+      }
       dataTypes[i] = measurementSchemas[i].getType();
       try {
         // if the type is binary and the value is already binary, do not convert

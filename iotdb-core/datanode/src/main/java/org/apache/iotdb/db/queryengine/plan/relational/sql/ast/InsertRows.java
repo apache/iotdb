@@ -20,8 +20,10 @@
 package org.apache.iotdb.db.queryengine.plan.relational.sql.ast;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IAstVisitor;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
@@ -31,8 +33,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Constants;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -125,14 +129,18 @@ public class InsertRows extends WrappedInsertStatement {
               rowValidation.getTableName(),
               tableName ->
                   new CoalescedDeviceSchemaValidation(rowValidation.getDatabase(), tableName))
-          .add(
-              rowValidation.getDeviceIdList().get(0),
-              rowValidation.getAttributeColumnNameList(),
-              rowValidation.getAttributeValueList().get(0));
+          .add(rowValidation);
     }
     validationMap.values().stream()
         .flatMap(tableValidationMap -> tableValidationMap.values().stream())
-        .forEach(validation -> metadata.validateDeviceSchema(validation, context));
+        .forEach(
+            validation -> {
+              if (getInnerTreeStatement().isUniformTargets()) {
+                validation.collectVariantTypes();
+              }
+              metadata.validateDeviceSchema(validation, context);
+              validation.bindVariantValues();
+            });
   }
 
   protected ITableDeviceSchemaValidation createTableSchemaValidation(
@@ -187,7 +195,7 @@ public class InsertRows extends WrappedInsertStatement {
     };
   }
 
-  private static class CoalescedDeviceSchemaValidation implements ITableDeviceSchemaValidation {
+  private class CoalescedDeviceSchemaValidation implements ITableDeviceSchemaValidation {
 
     private final String database;
     private final String tableName;
@@ -196,15 +204,127 @@ public class InsertRows extends WrappedInsertStatement {
     private final List<String> attributeColumnNameList = new ArrayList<>();
     private final Map<String, Integer> attributeColumnIndexMap = new LinkedHashMap<>();
 
+    private List<Integer> variantColumns = Collections.emptyList();
+    private List<String> variantColumnNames = Collections.emptyList();
+    private Map<IDeviceID, TSDataType[]> variantTypes = Collections.emptyMap();
+    private List<TSDataType[]> variantTypesByIndex = Collections.emptyList();
+
     private CoalescedDeviceSchemaValidation(final String database, final String tableName) {
       this.database = database;
       this.tableName = tableName;
     }
 
-    private void add(
-        final Object[] deviceId,
-        final List<String> attributeColumnNames,
-        final Object[] attributeValues) {
+    @Override
+    public List<String> getVariantColumnNameList() {
+      return variantColumnNames;
+    }
+
+    @Override
+    public List<TSDataType[]> getVariantColumnTypeList() {
+      return variantTypesByIndex;
+    }
+
+    @Override
+    public void setDataType4Device(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+      variantTypesByIndex.get(deviceIndex)[variantColumnIndex] = boundType;
+    }
+
+    private void collectVariantTypes() {
+      List<InsertRowStatement> rows = getInnerTreeStatement().getInsertRowStatementList();
+      // VALUES rows share the same targets after TAG expansion and reordering.
+      MeasurementSchema[] schemas = rows.get(0).getMeasurementSchemas();
+      List<Integer> columns = new ArrayList<>();
+      for (int i = 0; i < schemas.length; i++) {
+        if (schemas[i] != null && schemas[i].getType() == TSDataType.VARIANT) {
+          columns.add(i);
+        }
+      }
+      if (columns.isEmpty()) {
+        return;
+      }
+
+      variantColumns = columns;
+      variantColumnNames = columns.stream().map(i -> schemas[i].getMeasurementName()).toList();
+      variantTypes = new LinkedHashMap<>();
+      for (InsertRowStatement row : rows) {
+        TSDataType[] types =
+            variantTypes.computeIfAbsent(
+                row.getTableDeviceID(), device -> new TSDataType[columns.size()]);
+        for (int c = 0; c < columns.size(); c++) {
+          int index = columns.get(c);
+          if (types[c] == null && row.getValues()[index] != null) {
+            types[c] = row.getDataTypes()[index];
+          }
+        }
+      }
+      variantTypesByIndex = List.copyOf(variantTypes.values());
+    }
+
+    @Override
+    public void validateVariantValues() {
+      if (variantColumns.isEmpty()) {
+        return;
+      }
+      // Only rows with a valid field may update device attributes.
+      if (!attributeColumnNameList.isEmpty()) {
+        deviceAttributeValueMap.values().forEach(Map::clear);
+      }
+      boolean anyValidRow = false;
+      for (InsertRowStatement row : getInnerTreeStatement().getInsertRowStatementList()) {
+        TSDataType[] types = variantTypes.get(row.getTableDeviceID());
+        boolean valid = false;
+        for (int c = 0; c < variantColumns.size(); c++) {
+          valid |= row.validateVariantType(variantColumns.get(c), types[c]);
+        }
+        if (valid || hasOtherField(row)) {
+          anyValidRow = true;
+          if (!attributeColumnNameList.isEmpty()) {
+            add(createTableSchemaValidation(row));
+          }
+        }
+      }
+      if (!anyValidRow) {
+        throw new SemanticException(
+            DataNodeQueryMessages.NO_COLUMN_OTHER_THAN_TIME_PRESENT_PLEASE_CHECK);
+      }
+    }
+
+    private boolean hasOtherField(InsertRowStatement row) {
+      for (int i = 0; i < row.getMeasurements().length; i++) {
+        if (row.isColumnPresent(i)
+            && row.getColumnCategories()[i] == TsTableColumnCategory.FIELD
+            && !variantColumns.contains(i)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private void bindVariantValues() {
+      if (variantColumns.isEmpty()) {
+        return;
+      }
+      InsertRowsStatement values = getInnerTreeStatement();
+      List<InsertRowStatement> rows = values.getInsertRowStatementList();
+      boolean hasFailures = false;
+      for (InsertRowStatement row : rows) {
+        // Each device can have a different type for the same VARIANT field.
+        TSDataType[] types = variantTypes.get(row.getTableDeviceID());
+        for (int c = 0; c < variantColumns.size(); c++) {
+          // c indexes only VARIANT fields. Map it back to the column index in the full row.
+          row.bindVariantType(variantColumns.get(c), types[c]);
+        }
+        hasFailures |= row.hasFailedMeasurements();
+      }
+      if (hasFailures) {
+        values.removeRowsWithoutValidFields();
+      }
+    }
+
+    private void add(ITableDeviceSchemaValidation row) {
+      final Object[] deviceId = row.getDeviceIdList().get(0);
+      final List<String> attributeColumnNames = row.getAttributeColumnNameList();
+      final Object[] attributeValues = row.getAttributeValueList().get(0);
       final Map<Integer, Object> attributeValueMap =
           deviceAttributeValueMap.computeIfAbsent(
               new DeviceIdKey(deviceId), key -> new HashMap<>());

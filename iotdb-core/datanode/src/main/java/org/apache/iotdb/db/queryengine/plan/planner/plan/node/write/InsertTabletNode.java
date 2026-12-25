@@ -59,11 +59,13 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -876,6 +878,11 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
       if (!shouldSerializeMeasurementToWAL(i)) {
         continue;
       }
+      if (columns[i] instanceof VariantArray values) {
+        BitMap mask = getBitMapIfPresent(i);
+        size += values.serializedSize(rangeList, row -> mask != null && mask.isMarked(row));
+        continue;
+      }
       for (int[] range : rangeList) {
         size += getColumnSize(dataTypes[i], columns[i], range[0], range[1]);
       }
@@ -987,6 +994,16 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
     for (int i = 0; measurements != null && i < measurements.length; i++) {
       // ignore failed partial insert and null columns
       if (!shouldSerializeMeasurementToWAL(i)) {
+        continue;
+      }
+      if (columns[i] instanceof VariantArray values) {
+        try {
+          BitMap mask = getBitMapIfPresent(i);
+          values.serialize(
+              rangeList, row -> mask != null && mask.isMarked(row), new DataOutputStream(buffer));
+        } catch (IOException e) {
+          throw new UncheckedIOException(e);
+        }
         continue;
       }
       for (int[] startEnd : rangeList) {
@@ -1299,7 +1316,7 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
         && isWritableFieldMeasurement(measurementIndex);
   }
 
-  private BitMap getBitMapIfPresent(final int measurementIndex) {
+  public BitMap getBitMapIfPresent(final int measurementIndex) {
     return bitMaps != null && measurementIndex >= 0 && measurementIndex < bitMaps.length
         ? bitMaps[measurementIndex]
         : null;

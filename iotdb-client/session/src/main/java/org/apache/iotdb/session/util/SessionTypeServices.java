@@ -31,10 +31,12 @@ import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.time.LocalDate;
@@ -54,7 +56,7 @@ final class SessionTypeServices {
             case DOUBLE -> value -> Double.BYTES;
             case TEXT, STRING, OBJECT -> value -> Integer.BYTES + getTextBytes(value).length;
             case BLOB -> value -> Integer.BYTES + ((Binary) value).getValues().length;
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 value -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };
@@ -86,7 +88,7 @@ final class SessionTypeServices {
                   buffer.put(bytes);
                 };
             // OBJECT was accepted by length calculation historically, but not by value writing.
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (value, buffer) -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };
@@ -96,15 +98,15 @@ final class SessionTypeServices {
       TABLET_COLUMN_OCCUPATION_CALCULATOR_SERVICE =
           type ->
               switch (type.getTypeEnum()) {
-                case BOOLEAN -> (values, columnIndex, rowSize) -> rowSize;
+                case BOOLEAN -> (tablet, columnIndex, rowSize) -> rowSize;
                 case INT32, FLOAT, DATE ->
-                    (values, columnIndex, rowSize) -> rowSize * Integer.BYTES;
+                    (tablet, columnIndex, rowSize) -> rowSize * Integer.BYTES;
                 case INT64, DOUBLE, TIMESTAMP ->
-                    (values, columnIndex, rowSize) -> rowSize * Long.BYTES;
+                    (tablet, columnIndex, rowSize) -> rowSize * Long.BYTES;
                 case TEXT, BLOB, STRING, OBJECT ->
-                    (values, columnIndex, rowSize) -> {
+                    (tablet, columnIndex, rowSize) -> {
                       int occupation = rowSize * Integer.BYTES;
-                      Binary[] binaries = (Binary[]) values[columnIndex];
+                      Binary[] binaries = (Binary[]) tablet.getValues()[columnIndex];
                       for (int rowIndex = 0; rowIndex < rowSize; rowIndex++) {
                         occupation +=
                             binaries[rowIndex] != null
@@ -113,8 +115,12 @@ final class SessionTypeServices {
                       }
                       return occupation;
                     };
+                case VARIANT ->
+                    (tablet, columnIndex, rowSize) ->
+                        ((VariantArray) tablet.getValues()[columnIndex])
+                            .serializedSize(0, rowSize, row -> tablet.isNull(row, columnIndex));
                 case ROW, UNKNOWN, VECTOR ->
-                    (values, columnIndex, rowSize) -> {
+                    (tablet, columnIndex, rowSize) -> {
                       throw unsupportedTabletDataType(type.getTypeEnum());
                     };
               };
@@ -184,6 +190,14 @@ final class SessionTypeServices {
                             : EMPTY_DATE_INT);
                   }
                 };
+            case VARIANT ->
+                (tablet, columnIndex, valueBuffer) ->
+                    ((VariantArray) tablet.getValues()[columnIndex])
+                        .serialize(
+                            0,
+                            tablet.getRowSize(),
+                            row -> tablet.isNull(row, columnIndex),
+                            valueBuffer);
             case ROW, UNKNOWN, VECTOR ->
                 (tablet, columnIndex, valueBuffer) -> {
                   throw unsupportedTabletDataType(type.getTypeEnum());
@@ -271,7 +285,7 @@ final class SessionTypeServices {
                     encoder.encode(lastNonNullValue, outputStream);
                   }
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (tablet, columnIndex, encoder, outputStream) -> {
                   throw unsupportedTabletDataType(type.getTypeEnum());
                 };
@@ -376,6 +390,19 @@ final class SessionTypeServices {
                     throw new IllegalStateException(e);
                   }
                 };
+            case VARIANT ->
+                (tablet, columnIndex, outputStream) -> {
+                  VariantArray values = (VariantArray) tablet.getValues()[columnIndex];
+                  try {
+                    values.serialize(
+                        0,
+                        tablet.getRowSize(),
+                        row -> tablet.isNull(row, columnIndex),
+                        new DataOutputStream(outputStream));
+                  } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                  }
+                };
             case ROW, UNKNOWN, VECTOR ->
                 (tablet, columnIndex, outputStream) -> {
                   throw unsupportedTabletDataType(type.getTypeEnum());
@@ -394,7 +421,8 @@ final class SessionTypeServices {
             case INT32, FLOAT, DATE -> Integer.BYTES;
             case INT64, DOUBLE, TIMESTAMP -> Long.BYTES;
             case TEXT, STRING, BLOB, OBJECT -> Integer.BYTES;
-            // the writer refuses these types
+            // One type code per row. The remaining payload depends on the actual types.
+            case VARIANT -> Byte.BYTES;
             case ROW, UNKNOWN, VECTOR -> 0;
           };
 
@@ -463,6 +491,14 @@ final class SessionTypeServices {
                     sortedValues[i] = values[index[i]];
                   }
                   return sortedValues;
+                };
+            case VARIANT ->
+                (valueList, index) -> {
+                  VariantArray values = (VariantArray) valueList;
+                  VariantArray sorted = values.copyPositions(index);
+                  // The caller may reuse a partially filled Tablet after sorting.
+                  sorted.ensureCapacity(values.capacity());
+                  return sorted;
                 };
             case ROW, UNKNOWN, VECTOR ->
                 (valueList, index) -> {
@@ -551,7 +587,7 @@ final class SessionTypeServices {
 
   @FunctionalInterface
   interface TabletColumnOccupationCalculator {
-    int calculate(Object[] values, int columnIndex, int rowSize);
+    int calculate(Tablet tablet, int columnIndex, int rowSize);
   }
 
   @FunctionalInterface
