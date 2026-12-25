@@ -241,11 +241,19 @@ public class ConsensusSubscriptionCommitStateTest {
 
       manager.initializeStateFromTailProposal("cg", "topic", regionId, tailProposal);
 
-      assertTrue(manager.hasPersistedState("cg", "topic", regionId));
+      assertFalse(manager.hasPersistedState("cg", "topic", regionId));
       assertTrue(manager.isInitialProgressPending("cg", "topic", regionId));
       assertEquals(tailProposal, manager.getCommittedRegionProgress("cg", "topic", regionId));
       assertFalse(
           manager
+              .collectAllRegionProgress(11)
+              .containsKey(
+                  CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 11)));
+      final ConsensusSubscriptionCommitManager recoveredManager =
+          newCommitManager(systemDir, (consumerGroupId, topicName, ignored) -> queryResult.get());
+      assertFalse(recoveredManager.hasPersistedState("cg", "topic", regionId));
+      assertFalse(
+          recoveredManager
               .collectAllRegionProgress(11)
               .containsKey(
                   CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 11)));
@@ -277,6 +285,80 @@ public class ConsensusSubscriptionCommitStateTest {
               .getWriterPositions()
               .get(writerId));
       assertTrue(manager.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testInitialSearchIndexesDistinguishFirstSubscribeFromNewRegionAfterRestart()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("initialSubscriptionSearchIndexes");
+    try {
+      final ConsensusSubscriptionCommitManager firstManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, regionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      final DataRegionId existingRegion = new DataRegionId(26);
+      final DataRegionId activeNewRegion = new DataRegionId(27);
+      final DataRegionId offlineNewRegion = new DataRegionId(28);
+
+      assertTrue(firstManager.beginTopicSubscription("cg", "topic"));
+      assertEquals(
+          101L,
+          firstManager.getOrCreateInitialSearchIndex("cg", "topic", existingRegion, 100L, true));
+      assertFalse(
+          firstManager.shouldStartFromBeginningWhenProgressIsAbsent("cg", "topic", existingRegion));
+      assertEquals(
+          251L,
+          firstManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", new DataRegionId(29), 250L, true));
+      assertEquals(
+          1L,
+          firstManager.getOrCreateInitialSearchIndex("cg", "topic", activeNewRegion, 5L, false));
+      assertTrue(
+          firstManager.shouldStartFromBeginningWhenProgressIsAbsent(
+              "cg", "topic", activeNewRegion));
+
+      // StreamNode shutdown removes commit state while keeping the first-subscription boundary.
+      firstManager.removeAllStatesForTopic("cg", "topic");
+
+      final ConsensusSubscriptionCommitManager recoveredManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, regionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      assertFalse(recoveredManager.beginTopicSubscription("cg", "topic"));
+      assertEquals(
+          101L,
+          recoveredManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", existingRegion, 900L, false));
+      assertEquals(
+          1L,
+          recoveredManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", offlineNewRegion, 900L, false));
+      assertFalse(
+          recoveredManager.shouldStartFromBeginningWhenProgressIsAbsent(
+              "cg", "topic", existingRegion));
+      assertTrue(
+          recoveredManager.shouldStartFromBeginningWhenProgressIsAbsent(
+              "cg", "topic", offlineNewRegion));
+
+      // A user unsubscribe removes the boundary so a later subscribe captures a new live tail.
+      recoveredManager.removeAllStatesForTopic("cg", "topic");
+      recoveredManager.removeTopicStartIndexes("cg", "topic");
+      final ConsensusSubscriptionCommitManager userResubscribeManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, regionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      assertTrue(userResubscribeManager.beginTopicSubscription("cg", "topic"));
+      assertEquals(
+          901L,
+          userResubscribeManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", existingRegion, 900L, true));
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
@@ -773,6 +855,35 @@ public class ConsensusSubscriptionCommitStateTest {
   }
 
   @Test
+  public void testInitialSubscriptionUsesCapturedSearchIndexWhenConfigNodeHasNoProgress()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("initialSubscriptionAbsentProgress");
+    try {
+      final AtomicReference<ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult>
+          queryResult =
+              new AtomicReference<>(
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      final DataRegionId regionId = new DataRegionId(30);
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              systemDir, (consumerGroupId, topicName, ignoredRegionId) -> queryResult.get());
+
+      manager.initializeStateWithoutTailProposal("cg", "topic", regionId, false);
+      assertTrue(manager.isInitialProgressPending("cg", "topic", regionId));
+      assertFalse(manager.refreshPendingInitialProgress("cg", "topic", regionId));
+
+      queryResult.set(ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      assertTrue(manager.refreshPendingInitialProgress("cg", "topic", regionId));
+      assertFalse(manager.hasPersistedState("cg", "topic", regionId));
+      assertFalse(manager.isInitialProgressPending("cg", "topic", regionId));
+      assertFalse(manager.isConfigNodeProgressAvailable("cg", "topic", regionId));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
   public void testPersistedProgressWaitsForAndUsesAuthoritativeConfigNodeProgress()
       throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
@@ -892,7 +1003,8 @@ public class ConsensusSubscriptionCommitStateTest {
           "topic",
           regionId,
           new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L))));
-      assertTrue(manager.hasPersistedState("cg", "topic", regionId));
+      assertFalse(manager.hasPersistedState("cg", "topic", regionId));
+      assertTrue(manager.isInitialProgressPending("cg", "topic", regionId));
 
       manager.restoreSetupSnapshot(setupSnapshot, Collections.singleton("topic"));
 

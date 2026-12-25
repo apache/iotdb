@@ -1162,8 +1162,6 @@ public class ConsensusPrefetchingQueue {
 
     final boolean configNodeProgressAvailable =
         commitManager.isConfigNodeProgressAvailable(consumerGroupId, topicName, consensusGroupId);
-    final boolean hasPersistedState =
-        commitManager.hasPersistedState(consumerGroupId, topicName, consensusGroupId);
     // Claim transient commit ownership and discard any stale in-flight state left by a previous
     // queue or deactivation cycle before snapshotting committed progress and starting replay.
     commitManager.claimTransientInFlightState(
@@ -1189,7 +1187,8 @@ public class ConsensusPrefetchingQueue {
         resolveInitReplayStartDecision(
             recoveryRegionProgress,
             progressSource,
-            configNodeProgressAvailable || hasPersistedState);
+            commitManager.shouldStartFromBeginningWhenProgressIsAbsent(
+                consumerGroupId, topicName, consensusGroupId));
     if (resolvedStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
       // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
       // repeats the lookup before installing recovery frontiers or advancing the replay cursor.

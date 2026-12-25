@@ -2368,6 +2368,8 @@ public final class DataNodePipeMessages {
           + "regionId={}";
   public static final String PIPE_LOG_FAILED_TO_REWRITE_CONSENSUS_SUBSCRIPTION_PROGRESS_FOR_CONSUMERGROUPID_8B230D50 =
       "Failed to rewrite consensus subscription progress for consumerGroupId={}, topicName={}";
+  public static final String PIPE_LOG_FAILED_TO_PERSIST_INITIAL_CONSENSUS_SUBSCRIPTION_SEARCH_INDEXES_FOR_CONSUMERGROUPID_ARG_TOPICNAME_ARG_3A186E3A =
+      "Failed to persist initial consensus subscription search indexes for consumerGroupId={}, topicName={}";
   public static final String PIPE_LOG_CONSENSUSSUBSCRIPTIONCOMMITMANAGER_FAILED_TO_QUERY_COMMIT_31E47F21 =
       "ConsensusSubscriptionCommitManager: failed to query commit progress from ConfigNode for "
           + "consumerGroupId={}, topicName={}, regionId={}, status={}";

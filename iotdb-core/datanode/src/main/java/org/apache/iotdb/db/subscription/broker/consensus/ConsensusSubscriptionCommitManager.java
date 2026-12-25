@@ -65,6 +65,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -114,6 +115,10 @@ public class ConsensusSubscriptionCommitManager {
   private static final String LEGACY_PROGRESS_INDEX_FILE_SUFFIX = ".meta.index";
   private static final String PROGRESS_TMP_FILE_SUFFIX = ".tmp";
   private static final int TOPIC_PROGRESS_FILE_VERSION = 1;
+  private static final String START_INDEX_FILE_PREFIX = "consensus_subscription_start_";
+  private static final String START_INDEX_FILE_SUFFIX = ".meta";
+  private static final int START_INDEX_FILE_VERSION = 2;
+  private static final long FIRST_CONSENSUS_SEARCH_INDEX = 1L;
 
   private static final IClientManager<ConfigRegionId, ConfigNodeClient> CONFIG_NODE_CLIENT_MANAGER =
       ConfigNodeClientManager.getInstance();
@@ -148,6 +153,17 @@ public class ConsensusSubscriptionCommitManager {
   private final Set<String> recoveredTopicKeys = ConcurrentHashMap.newKeySet();
 
   private final Map<String, Object> topicPersistLocks = new ConcurrentHashMap<>();
+
+  /**
+   * Initial WAL cursors are kept separately from commit progress so unsubscribe cleanup can discard
+   * checkpoints without confusing a later subscription with its first subscription.
+   */
+  private final Map<String, Map<String, InitialSearchPosition>> topicInitialSearchIndexes =
+      new ConcurrentHashMap<>();
+
+  private final Set<String> initializedTopicSearchIndexKeys = ConcurrentHashMap.newKeySet();
+
+  private final Set<String> recoveredTopicSearchIndexKeys = ConcurrentHashMap.newKeySet();
 
   // Runtime random-write index. The outer key is the topic file key
   // "base64(consumerGroupId).base64(topicName)"; the inner key is regionId. The on-disk .meta
@@ -265,12 +281,109 @@ public class ConsensusSubscriptionCommitManager {
         .containsKey(stateKey.regionIdStr);
   }
 
+  /**
+   * Marks a topic as subscribed and returns whether this is its first subscription on this
+   * DataNode. The marker survives removal of commit progress so a later subscription can recognize
+   * regions that were created while it was offline.
+   */
+  public boolean beginTopicSubscription(final String consumerGroupId, final String topicName) {
+    final String topicFileKey = generateTopicFileKey(consumerGroupId, topicName);
+    recoverTopicSearchIndexesIfNeeded(topicFileKey, consumerGroupId, topicName);
+    synchronized (getTopicPersistLock(topicFileKey)) {
+      final boolean firstSubscription = initializedTopicSearchIndexKeys.add(topicFileKey);
+      if (firstSubscription) {
+        persistTopicSearchIndexesUnderLock(topicFileKey);
+      }
+      return firstSubscription;
+    }
+  }
+
+  /**
+   * Gets the first WAL search index for a region, recording it for future re-subscriptions. Regions
+   * present on the first subscription start at the current tail. A region first observed after the
+   * topic has already been subscribed starts from its first WAL entry.
+   */
+  public long getOrCreateInitialSearchIndex(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final long currentSearchIndex,
+      final boolean firstTopicSubscription) {
+    final String topicFileKey = generateTopicFileKey(consumerGroupId, topicName);
+    recoverTopicSearchIndexesIfNeeded(topicFileKey, consumerGroupId, topicName);
+    synchronized (getTopicPersistLock(topicFileKey)) {
+      final Map<String, InitialSearchPosition> regionIndexes =
+          topicInitialSearchIndexes.computeIfAbsent(topicFileKey, ignored -> new LinkedHashMap<>());
+      final String regionIdString = regionId.toString();
+      final InitialSearchPosition existingSearchPosition = regionIndexes.get(regionIdString);
+      if (Objects.nonNull(existingSearchPosition)) {
+        return existingSearchPosition.searchIndex;
+      }
+      initializedTopicSearchIndexKeys.add(topicFileKey);
+      final long initialSearchIndex =
+          firstTopicSubscription
+              ? Math.max(FIRST_CONSENSUS_SEARCH_INDEX, currentSearchIndex + 1L)
+              : FIRST_CONSENSUS_SEARCH_INDEX;
+      regionIndexes.put(
+          regionIdString, new InitialSearchPosition(initialSearchIndex, !firstTopicSubscription));
+      persistTopicSearchIndexesUnderLock(topicFileKey);
+      return initialSearchIndex;
+    }
+  }
+
+  public boolean shouldStartFromBeginningWhenProgressIsAbsent(
+      final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
+    final String topicFileKey = generateTopicFileKey(consumerGroupId, topicName);
+    recoverTopicSearchIndexesIfNeeded(topicFileKey, consumerGroupId, topicName);
+    synchronized (getTopicPersistLock(topicFileKey)) {
+      final InitialSearchPosition position =
+          topicInitialSearchIndexes
+              .getOrDefault(topicFileKey, Collections.emptyMap())
+              .get(regionId.toString());
+      return Objects.nonNull(position) && position.startFromBeginningWhenProgressIsAbsent;
+    }
+  }
+
+  /** Removes the topic start-index metadata when the topic itself is dropped. */
+  public void removeTopicStartIndexes(final String consumerGroupId, final String topicName) {
+    final String topicFileKey = generateTopicFileKey(consumerGroupId, topicName);
+    recoverTopicSearchIndexesIfNeeded(topicFileKey, consumerGroupId, topicName);
+    removeTopicStartIndexes(topicFileKey);
+  }
+
+  public void removeTopicStartIndexesForConsumerGroupExceptTopics(
+      final String consumerGroupId, final Set<String> retainedTopicNames) {
+    recoverAllTopicSearchIndexesIfNeeded();
+    final Set<String> topicFileKeys = new HashSet<>(initializedTopicSearchIndexKeys);
+    for (final String topicFileKey : topicFileKeys) {
+      final String[] decodedTopicKey = decodeTopicFileKey(topicFileKey);
+      if (Objects.nonNull(decodedTopicKey)
+          && Objects.equals(decodedTopicKey[0], consumerGroupId)
+          && !retainedTopicNames.contains(decodedTopicKey[1])) {
+        removeTopicStartIndexes(topicFileKey);
+      }
+    }
+  }
+
+  public List<PersistedTopicKey> getPersistedTopicStartIndexKeys() {
+    recoverAllTopicSearchIndexesIfNeeded();
+    final List<PersistedTopicKey> result = new ArrayList<>();
+    for (final String topicFileKey : initializedTopicSearchIndexKeys) {
+      final String[] decodedTopicKey = decodeTopicFileKey(topicFileKey);
+      if (Objects.nonNull(decodedTopicKey)) {
+        result.add(new PersistedTopicKey(decodedTopicKey[0], decodedTopicKey[1]));
+      }
+    }
+    return result;
+  }
+
   /** Captures all local commit state that setup may replace for the requested topics. */
   SetupSnapshot captureSetupSnapshot(final String consumerGroupId, final Set<String> topicNames) {
     final Map<String, TopicSetupSnapshot> topicSnapshots = new LinkedHashMap<>();
     for (final String topicName : topicNames) {
       final String topicFileKey = generateTopicFileKey(consumerGroupId, topicName);
       recoverTopicStatesIfNeeded(topicFileKey, consumerGroupId, topicName);
+      recoverTopicSearchIndexesIfNeeded(topicFileKey, consumerGroupId, topicName);
       synchronized (getTopicPersistLock(topicFileKey)) {
         final Map<String, StateSetupSnapshot> stateSnapshots = new LinkedHashMap<>();
         for (final Map.Entry<String, CommitStateKey> entry : commitStateKeys.entrySet()) {
@@ -297,7 +410,14 @@ public class ConsensusSubscriptionCommitManager {
                   explicitSeekResetKeys.contains(entry.getKey()),
                   copyPendingInitialBroadcastProgress(entry.getKey())));
         }
-        topicSnapshots.put(topicName, new TopicSetupSnapshot(topicFileKey, stateSnapshots));
+        topicSnapshots.put(
+            topicName,
+            new TopicSetupSnapshot(
+                topicFileKey,
+                stateSnapshots,
+                initializedTopicSearchIndexKeys.contains(topicFileKey),
+                new LinkedHashMap<>(
+                    topicInitialSearchIndexes.getOrDefault(topicFileKey, Collections.emptyMap()))));
       }
     }
     return new SetupSnapshot(consumerGroupId, topicSnapshots);
@@ -319,6 +439,7 @@ public class ConsensusSubscriptionCommitManager {
         continue;
       }
       synchronized (getTopicPersistLock(topicSnapshot.topicFileKey)) {
+        restoreTopicStartIndexSnapshot(topicSnapshot);
         final Set<String> preservedRegionIds =
             existingQueueRegionIds.getOrDefault(topicName, Collections.emptySet());
         // Existing queues can commit while setup is running. Keep their state objects, progress,
@@ -390,6 +511,20 @@ public class ConsensusSubscriptionCommitManager {
         }
       }
     }
+  }
+
+  private void restoreTopicStartIndexSnapshot(final TopicSetupSnapshot topicSnapshot) {
+    if (topicSnapshot.startIndexInitialized) {
+      topicInitialSearchIndexes.put(
+          topicSnapshot.topicFileKey, new LinkedHashMap<>(topicSnapshot.initialSearchIndexes));
+      initializedTopicSearchIndexKeys.add(topicSnapshot.topicFileKey);
+      persistTopicSearchIndexesUnderLock(topicSnapshot.topicFileKey);
+      return;
+    }
+    deleteFileIfExists(getStartIndexFile(topicSnapshot.topicFileKey));
+    topicInitialSearchIndexes.remove(topicSnapshot.topicFileKey);
+    initializedTopicSearchIndexKeys.remove(topicSnapshot.topicFileKey);
+    recoveredTopicSearchIndexKeys.add(topicSnapshot.topicFileKey);
   }
 
   private void removeTopicStateFromMemory(
@@ -537,13 +672,27 @@ public class ConsensusSubscriptionCommitManager {
           configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
         }
       }
-      persistRegionProgress(stateKey, localState);
+      if (!pendingTailProposalKeys.contains(stateKey.encodedStateKey)) {
+        persistRegionProgress(stateKey, localState);
+      }
     }
   }
 
   /** Initializes a newly-created region without proposing the current local tail. */
   public void initializeStateWithoutTailProposal(
       final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
+    initializeStateWithoutTailProposal(consumerGroupId, topicName, regionId, true);
+  }
+
+  /**
+   * Initializes a region without a tail proposal while preserving whether an absent ConfigNode
+   * checkpoint means to replay from the beginning or to use the captured subscription start index.
+   */
+  public void initializeStateWithoutTailProposal(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final boolean startFromBeginningWhenProgressIsAbsent) {
     final CommitStateKey stateKey =
         getCommitStateKey(consumerGroupId, topicName, regionId.toString());
     recoverTopicStatesIfNeeded(stateKey);
@@ -572,7 +721,7 @@ public class ConsensusSubscriptionCommitManager {
           configNodeProgressAvailableKeys.add(stateKey.encodedStateKey);
           persistRegionProgress(stateKey, localState);
         } else if (queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
-            && (!hasLocalPersistedState
+            && (startFromBeginningWhenProgressIsAbsent
                 || pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey))) {
           localState.resetForSeek(
               resolveInitialProgress(
@@ -583,9 +732,24 @@ public class ConsensusSubscriptionCommitManager {
           pendingNewRegionProgressKeys.add(stateKey.encodedStateKey);
           configNodeProgressAvailableKeys.add(stateKey.encodedStateKey);
           persistRegionProgress(stateKey, localState);
-        } else {
+        } else if (queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT) {
+          localState.resetForSeek(
+              resolveInitialProgress(
+                  stateKey.encodedStateKey,
+                  localState,
+                  new RegionProgress(Collections.emptyMap())));
+          pendingInitialProgressKeys.remove(stateKey.encodedStateKey);
+          pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
+          configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
           if (!hasLocalPersistedState) {
+            removeCommitState(stateKey.encodedStateKey);
+            commitStateKeys.remove(stateKey.encodedStateKey);
+          }
+        } else {
+          if (!hasLocalPersistedState && startFromBeginningWhenProgressIsAbsent) {
             pendingNewRegionProgressKeys.add(stateKey.encodedStateKey);
+          } else {
+            pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
           }
           configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
         }
@@ -620,8 +784,27 @@ public class ConsensusSubscriptionCommitManager {
         final boolean startNewRegionFromBeginning =
             queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
                 && pendingNewRegionProgressKeys.contains(stateKey.encodedStateKey);
-        if (!queryResult.isAvailable() && !startNewRegionFromBeginning) {
+        final boolean useInitialSearchIndexFallback =
+            queryResult.getAvailability() == ConfigNodeProgressAvailability.ABSENT
+                && !startNewRegionFromBeginning
+                && !pendingTailProposalKeys.contains(stateKey.encodedStateKey)
+                && !hasPersistedStateUnderLock(stateKey);
+        if (!queryResult.isAvailable()
+            && !startNewRegionFromBeginning
+            && !useInitialSearchIndexFallback) {
           return false;
+        }
+        if (useInitialSearchIndexFallback) {
+          state.resetForSeek(
+              resolveInitialProgress(
+                  stateKey.encodedStateKey, state, new RegionProgress(Collections.emptyMap())));
+          pendingInitialProgressKeys.remove(stateKey.encodedStateKey);
+          pendingTailProposalKeys.remove(stateKey.encodedStateKey);
+          pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
+          configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
+          removeCommitState(stateKey.encodedStateKey);
+          commitStateKeys.remove(stateKey.encodedStateKey);
+          return true;
         }
         final RegionProgress authoritativeProgress =
             startNewRegionFromBeginning
@@ -965,8 +1148,9 @@ public class ConsensusSubscriptionCommitManager {
   }
 
   /**
-   * Removes all states for a given (consumerGroup, topic) pair across all regions. Used during
-   * subscription teardown when the individual regionIds may not be readily available.
+   * Removes commit state for a given (consumerGroup, topic) pair across all regions. The topic's
+   * initial WAL search indexes remain available to distinguish a later subscription from its first
+   * subscription.
    *
    * @param consumerGroupId the consumer group ID
    * @param topicName the topic name
@@ -1007,6 +1191,7 @@ public class ConsensusSubscriptionCommitManager {
     for (final String topicName : topicNames) {
       removeAllStatesForTopic(consumerGroupId, topicName);
     }
+    removeTopicStartIndexesForConsumerGroupExceptTopics(consumerGroupId, Collections.emptySet());
   }
 
   public void removeAllStatesForRegion(final ConsensusGroupId regionId) {
@@ -1017,6 +1202,22 @@ public class ConsensusSubscriptionCommitManager {
             stateKey.consumerGroupId,
             stateKey.topicName,
             ConsensusGroupId.Factory.createFromString(stateKey.regionId));
+      }
+    }
+    recoverAllTopicSearchIndexesIfNeeded();
+    for (final String topicFileKey : new HashSet<>(initializedTopicSearchIndexKeys)) {
+      final Map<String, InitialSearchPosition> regionIndexes =
+          topicInitialSearchIndexes.getOrDefault(topicFileKey, Collections.emptyMap());
+      if (!regionIndexes.containsKey(regionIdStr)) {
+        continue;
+      }
+      synchronized (getTopicPersistLock(topicFileKey)) {
+        final Map<String, InitialSearchPosition> mutableRegionIndexes =
+            topicInitialSearchIndexes.get(topicFileKey);
+        if (Objects.nonNull(mutableRegionIndexes)) {
+          mutableRegionIndexes.remove(regionIdStr);
+          persistTopicSearchIndexesUnderLock(topicFileKey);
+        }
       }
     }
   }
@@ -1471,6 +1672,10 @@ public class ConsensusSubscriptionCommitManager {
     return topicPersistLocks.computeIfAbsent(topicFileKey, ignored -> new Object());
   }
 
+  private File getStartIndexFile(final String topicFileKey) {
+    return new File(persistDir, START_INDEX_FILE_PREFIX + topicFileKey + START_INDEX_FILE_SUFFIX);
+  }
+
   private File getMetaFile(final String topicFileKey) {
     return new File(persistDir, PROGRESS_FILE_PREFIX + topicFileKey + PROGRESS_META_FILE_SUFFIX);
   }
@@ -1503,6 +1708,171 @@ public class ConsensusSubscriptionCommitManager {
         continue;
       }
       recoverTopicStatesIfNeeded(topicFileKey, decodedTopicKey[0], decodedTopicKey[1]);
+    }
+  }
+
+  private void recoverAllTopicSearchIndexesIfNeeded() {
+    final File dir = new File(persistDir);
+    final File[] startIndexFiles =
+        dir.listFiles(
+            (ignored, name) ->
+                name.startsWith(START_INDEX_FILE_PREFIX) && name.endsWith(START_INDEX_FILE_SUFFIX));
+    if (Objects.isNull(startIndexFiles)) {
+      return;
+    }
+    for (final File startIndexFile : startIndexFiles) {
+      final String topicFileKey =
+          startIndexFile
+              .getName()
+              .substring(
+                  START_INDEX_FILE_PREFIX.length(),
+                  startIndexFile.getName().length() - START_INDEX_FILE_SUFFIX.length());
+      if (recoveredTopicSearchIndexKeys.contains(topicFileKey)) {
+        continue;
+      }
+      final String[] decodedTopicKey = decodeTopicFileKey(topicFileKey);
+      if (Objects.isNull(decodedTopicKey)) {
+        LOGGER.warn(
+            DataNodePipeMessages
+                .PIPE_LOG_SKIP_MALFORMED_CONSENSUS_SUBSCRIPTION_PROGRESS_FILE_NAME_BB4D75F0,
+            startIndexFile.getName());
+        continue;
+      }
+      recoverTopicSearchIndexesIfNeeded(topicFileKey, decodedTopicKey[0], decodedTopicKey[1]);
+    }
+  }
+
+  private void recoverTopicSearchIndexesIfNeeded(
+      final String topicFileKey, final String consumerGroupId, final String topicName) {
+    if (recoveredTopicSearchIndexKeys.contains(topicFileKey)) {
+      return;
+    }
+    synchronized (getTopicPersistLock(topicFileKey)) {
+      if (recoveredTopicSearchIndexKeys.contains(topicFileKey)) {
+        return;
+      }
+      try {
+        final TopicStartIndexSnapshot snapshot = readTopicStartIndexSnapshot(topicFileKey);
+        topicInitialSearchIndexes.put(topicFileKey, snapshot.regionIndexes);
+        if (snapshot.initialized) {
+          initializedTopicSearchIndexKeys.add(topicFileKey);
+        }
+      } catch (final IOException e) {
+        LOGGER.warn(
+            DataNodePipeMessages
+                .PIPE_LOG_FAILED_TO_RECOVER_CONSENSUS_SUBSCRIPTION_PROGRESS_FOR_CONSUMERGROUPID_DF30716B,
+            consumerGroupId,
+            topicName,
+            e);
+        topicInitialSearchIndexes.put(topicFileKey, new LinkedHashMap<>());
+      } finally {
+        recoveredTopicSearchIndexKeys.add(topicFileKey);
+      }
+    }
+  }
+
+  private TopicStartIndexSnapshot readTopicStartIndexSnapshot(final String topicFileKey)
+      throws IOException {
+    final File startIndexFile = getStartIndexFile(topicFileKey);
+    if (!startIndexFile.exists()) {
+      return TopicStartIndexSnapshot.empty();
+    }
+    try {
+      final ByteBuffer buffer = ByteBuffer.wrap(Files.readAllBytes(startIndexFile.toPath()));
+      final int version = ReadWriteIOUtils.readInt(buffer);
+      if (version != START_INDEX_FILE_VERSION) {
+        throw new IOException(
+            String.format(
+                DataNodeMiscMessages.SUBSCRIPTION_UNSUPPORTED_CONSENSUS_PROGRESS_FILE_VERSION_FMT,
+                version));
+      }
+      final int initialized = ReadWriteIOUtils.readInt(buffer);
+      if (initialized != 0 && initialized != 1) {
+        throw new IOException(
+            String.format(
+                DataNodePipeMessages.PIPE_EXCEPTION_ILLEGAL_S_S_72D743AA,
+                "subscription start-index initialization flag",
+                initialized));
+      }
+      final int regionCount = ReadWriteIOUtils.readInt(buffer);
+      if (regionCount < 0) {
+        throw new IOException(
+            String.format(
+                DataNodePipeMessages
+                    .PIPE_EXCEPTION_INVALID_CONSENSUS_SUBSCRIPTION_PROGRESS_REGION_COUNT_S_7CE4FD8E,
+                regionCount));
+      }
+      final Map<String, InitialSearchPosition> regionIndexes = new LinkedHashMap<>();
+      for (int i = 0; i < regionCount; i++) {
+        final String regionId = ReadWriteIOUtils.readString(buffer);
+        final long searchIndex = ReadWriteIOUtils.readLong(buffer);
+        final int startFromBeginning = ReadWriteIOUtils.readInt(buffer);
+        if (Objects.isNull(regionId)
+            || regionId.isEmpty()
+            || searchIndex < FIRST_CONSENSUS_SEARCH_INDEX
+            || (startFromBeginning != 0 && startFromBeginning != 1)
+            || regionIndexes.put(
+                    regionId, new InitialSearchPosition(searchIndex, startFromBeginning == 1))
+                != null) {
+          throw new IOException(
+              String.format(
+                  DataNodePipeMessages.PIPE_EXCEPTION_ILLEGAL_S_S_72D743AA,
+                  "subscription start-index entry",
+                  String.valueOf(regionId) + "/" + searchIndex));
+        }
+      }
+      if (buffer.hasRemaining()) {
+        throw new IOException(
+            String.format(
+                DataNodePipeMessages
+                    .PIPE_EXCEPTION_MALFORMED_CONSENSUS_SUBSCRIPTION_PROGRESS_FILE_S_83042847,
+                startIndexFile));
+      }
+      return new TopicStartIndexSnapshot(initialized == 1, regionIndexes);
+    } catch (final RuntimeException e) {
+      throw new IOException(
+          String.format(
+              DataNodePipeMessages
+                  .PIPE_EXCEPTION_MALFORMED_CONSENSUS_SUBSCRIPTION_PROGRESS_FILE_S_83042847,
+              startIndexFile),
+          e);
+    }
+  }
+
+  private void persistTopicSearchIndexesUnderLock(final String topicFileKey) {
+    final Map<String, InitialSearchPosition> regionIndexes =
+        topicInitialSearchIndexes.getOrDefault(topicFileKey, Collections.emptyMap());
+    final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    try (final DataOutputStream output = new DataOutputStream(bytes)) {
+      ReadWriteIOUtils.write(START_INDEX_FILE_VERSION, output);
+      ReadWriteIOUtils.write(
+          initializedTopicSearchIndexKeys.contains(topicFileKey) ? 1 : 0, output);
+      ReadWriteIOUtils.write(regionIndexes.size(), output);
+      for (final Map.Entry<String, InitialSearchPosition> entry :
+          new TreeMap<>(regionIndexes).entrySet()) {
+        ReadWriteIOUtils.write(entry.getKey(), output);
+        ReadWriteIOUtils.write(entry.getValue().searchIndex, output);
+        ReadWriteIOUtils.write(
+            entry.getValue().startFromBeginningWhenProgressIsAbsent ? 1 : 0, output);
+      }
+      writeFileAtomically(getStartIndexFile(topicFileKey), bytes.toByteArray());
+      recoveredTopicSearchIndexKeys.add(topicFileKey);
+    } catch (final IOException e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .PIPE_LOG_FAILED_TO_PERSIST_INITIAL_CONSENSUS_SUBSCRIPTION_SEARCH_INDEXES_FOR_CONSUMERGROUPID_ARG_TOPICNAME_ARG_3A186E3A,
+          decodeTopicFileKey(topicFileKey)[0],
+          decodeTopicFileKey(topicFileKey)[1],
+          e);
+    }
+  }
+
+  private void removeTopicStartIndexes(final String topicFileKey) {
+    synchronized (getTopicPersistLock(topicFileKey)) {
+      deleteFileIfExists(getStartIndexFile(topicFileKey));
+      topicInitialSearchIndexes.remove(topicFileKey);
+      initializedTopicSearchIndexKeys.remove(topicFileKey);
+      recoveredTopicSearchIndexKeys.remove(topicFileKey);
     }
   }
 
@@ -2023,10 +2393,19 @@ public class ConsensusSubscriptionCommitManager {
 
     private final Map<String, StateSetupSnapshot> stateSnapshots;
 
+    private final boolean startIndexInitialized;
+
+    private final Map<String, InitialSearchPosition> initialSearchIndexes;
+
     private TopicSetupSnapshot(
-        final String topicFileKey, final Map<String, StateSetupSnapshot> stateSnapshots) {
+        final String topicFileKey,
+        final Map<String, StateSetupSnapshot> stateSnapshots,
+        final boolean startIndexInitialized,
+        final Map<String, InitialSearchPosition> initialSearchIndexes) {
       this.topicFileKey = topicFileKey;
       this.stateSnapshots = stateSnapshots;
+      this.startIndexInitialized = startIndexInitialized;
+      this.initialSearchIndexes = initialSearchIndexes;
     }
   }
 
@@ -2124,6 +2503,56 @@ public class ConsensusSubscriptionCommitManager {
 
     public String getRegionId() {
       return regionId;
+    }
+  }
+
+  public static final class PersistedTopicKey {
+
+    private final String consumerGroupId;
+
+    private final String topicName;
+
+    private PersistedTopicKey(final String consumerGroupId, final String topicName) {
+      this.consumerGroupId = consumerGroupId;
+      this.topicName = topicName;
+    }
+
+    public String getConsumerGroupId() {
+      return consumerGroupId;
+    }
+
+    public String getTopicName() {
+      return topicName;
+    }
+  }
+
+  private static final class TopicStartIndexSnapshot {
+
+    private final boolean initialized;
+
+    private final Map<String, InitialSearchPosition> regionIndexes;
+
+    private TopicStartIndexSnapshot(
+        final boolean initialized, final Map<String, InitialSearchPosition> regionIndexes) {
+      this.initialized = initialized;
+      this.regionIndexes = regionIndexes;
+    }
+
+    private static TopicStartIndexSnapshot empty() {
+      return new TopicStartIndexSnapshot(false, new LinkedHashMap<>());
+    }
+  }
+
+  private static final class InitialSearchPosition {
+
+    private final long searchIndex;
+
+    private final boolean startFromBeginningWhenProgressIsAbsent;
+
+    private InitialSearchPosition(
+        final long searchIndex, final boolean startFromBeginningWhenProgressIsAbsent) {
+      this.searchIndex = searchIndex;
+      this.startFromBeginningWhenProgressIsAbsent = startFromBeginningWhenProgressIsAbsent;
     }
   }
 

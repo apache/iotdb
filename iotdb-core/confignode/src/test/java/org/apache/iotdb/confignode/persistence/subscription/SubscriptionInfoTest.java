@@ -63,6 +63,43 @@ public class SubscriptionInfoTest {
     }
   }
 
+  @Test
+  public void testStreamNodeUnsubscribeRetainsProgressAndUserUnsubscribeClearsIt() {
+    final String consumerGroupId = "consumer-group";
+    final String consumerId = "consumer";
+    final String streamTopicName = TopicConstant.STREAM_NODE_TOPIC_NAME_PREFIX + "stream";
+    final String userTopicName = "user-topic";
+    final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+    final Map<String, String> topicAttributes =
+        Collections.singletonMap(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
+    subscriptionInfo.createTopic(
+        new CreateTopicPlan(new TopicMeta(streamTopicName, 1L, topicAttributes)));
+    subscriptionInfo.createTopic(
+        new CreateTopicPlan(new TopicMeta(userTopicName, 1L, topicAttributes)));
+
+    final ConsumerGroupMeta subscribedMeta =
+        new ConsumerGroupMeta(
+            consumerGroupId, 1L, new ConsumerMeta(consumerId, 1L, Collections.emptyMap()));
+    subscribedMeta.addSubscription(consumerId, Set.of(streamTopicName, userTopicName));
+    subscriptionInfo.alterConsumerGroup(new AlterConsumerGroupPlan(subscribedMeta));
+
+    final CommitProgressKeeper keeper = subscriptionInfo.getCommitProgressKeeper();
+    final String streamProgressKey =
+        CommitProgressKeeper.generateKey(consumerGroupId, streamTopicName, "DataRegion[1]", 1);
+    final String userProgressKey =
+        CommitProgressKeeper.generateKey(consumerGroupId, userTopicName, "DataRegion[1]", 1);
+    keeper.updateRegionProgress(streamProgressKey, ByteBuffer.wrap(new byte[] {1}));
+    keeper.updateRegionProgress(userProgressKey, ByteBuffer.wrap(new byte[] {1}));
+
+    final ConsumerGroupMeta unsubscribedMeta = subscribedMeta.deepCopy();
+    unsubscribedMeta.removeSubscription(consumerId, Set.of(streamTopicName, userTopicName));
+    subscriptionInfo.alterConsumerGroup(new AlterConsumerGroupPlan(unsubscribedMeta));
+
+    Assert.assertNotNull(keeper.getRegionProgress(streamProgressKey));
+    Assert.assertNull(keeper.getRegionProgress(userProgressKey));
+    Assert.assertTrue(subscriptionInfo.isConsumerGroupExisted(consumerGroupId));
+  }
+
   private void assertLastConsumerClosePreservesProgress(
       final boolean tableModel, final boolean unsubscribeFirst) throws Exception {
     final SubscriptionInfo info = new SubscriptionInfo();

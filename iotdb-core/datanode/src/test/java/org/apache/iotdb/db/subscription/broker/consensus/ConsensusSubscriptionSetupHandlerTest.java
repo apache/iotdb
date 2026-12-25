@@ -117,10 +117,20 @@ public class ConsensusSubscriptionSetupHandlerTest {
   }
 
   @Test
-  public void testQueueStartIndexUsesBeginningWithoutLocalProgress() {
-    assertEquals(1L, ConsensusSubscriptionSetupHandler.resolveTailStartSearchIndex(false, 105352L));
-    assertEquals(
-        105353L, ConsensusSubscriptionSetupHandler.resolveTailStartSearchIndex(true, 105352L));
+  public void testStreamNodeTopicsRetainProgressAcrossUnsubscribe() {
+    final TopicConfig defaultTopicConfig = new TopicConfig();
+    assertFalse(
+        ConsensusSubscriptionSetupHandler.shouldRetainProgressAfterUnsubscribe(
+            "user_topic", defaultTopicConfig));
+    assertTrue(
+        ConsensusSubscriptionSetupHandler.shouldRetainProgressAfterUnsubscribe(
+            "__stream__stream_name", defaultTopicConfig));
+    assertTrue(
+        ConsensusSubscriptionSetupHandler.shouldRetainProgressAfterUnsubscribe(
+            "user_topic",
+            new TopicConfig(
+                Collections.singletonMap(
+                    TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, "true"))));
   }
 
   @Test

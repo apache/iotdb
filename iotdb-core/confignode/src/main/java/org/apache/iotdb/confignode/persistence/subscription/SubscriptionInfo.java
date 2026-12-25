@@ -1093,8 +1093,10 @@ public class SubscriptionInfo implements SnapshotProcessor {
     }
 
     if (Objects.nonNull(oldTopicMeta)
-        && oldTopicMeta.getConfig().isProgressRetainedAfterUnsubscribe()
-        && !plan.getTopicMeta().getConfig().isProgressRetainedAfterUnsubscribe()) {
+        && shouldRetainProgressAfterUnsubscribe(
+            plan.getTopicMeta().getTopicName(), oldTopicMeta.getConfig())
+        && !shouldRetainProgressAfterUnsubscribe(
+            plan.getTopicMeta().getTopicName(), plan.getTopicMeta().getConfig())) {
       for (final ConsumerGroupMeta consumerGroupMeta :
           consumerGroupMetaKeeper.getAllConsumerGroupMeta()) {
         if (consumerGroupMeta.visibleUnder(isTableModel)
@@ -1395,7 +1397,8 @@ public class SubscriptionInfo implements SnapshotProcessor {
                         topicMetaKeeper.getTopicMeta(
                             topicName, currentConsumerGroupMeta.visibleUnder(true));
                     if (Objects.isNull(topicMeta)
-                        || !topicMeta.getConfig().isProgressRetainedAfterUnsubscribe()) {
+                        || !shouldRetainProgressAfterUnsubscribe(
+                            topicName, topicMeta.getConfig())) {
                       commitProgressKeeper.removeTopicProgress(consumerGroupId, topicName);
                     }
                   });
@@ -1403,7 +1406,8 @@ public class SubscriptionInfo implements SnapshotProcessor {
             final Set<String> retainedTopicNames = new HashSet<>();
             for (final TopicMeta topicMeta : topicMetaKeeper.getAllTopicMeta()) {
               if (topicMeta.visibleUnderTableModel() == currentConsumerGroupMeta.visibleUnder(true)
-                  && topicMeta.getConfig().isProgressRetainedAfterUnsubscribe()) {
+                  && shouldRetainProgressAfterUnsubscribe(
+                      topicMeta.getTopicName(), topicMeta.getConfig())) {
                 retainedTopicNames.add(topicMeta.getTopicName());
               }
             }
@@ -1422,6 +1426,12 @@ public class SubscriptionInfo implements SnapshotProcessor {
     } finally {
       releaseWriteLock();
     }
+  }
+
+  private static boolean shouldRetainProgressAfterUnsubscribe(
+      final String topicName, final TopicConfig topicConfig) {
+    return topicConfig.isProgressRetainedAfterUnsubscribe()
+        || TopicConstant.isStreamNodeTopicName(topicName);
   }
 
   private void removeEmptyConsumerGroupWithoutProgress(final ConsumerGroupMeta consumerGroupMeta) {
