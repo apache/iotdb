@@ -20,11 +20,12 @@
 package org.apache.iotdb.calc.execution.operator.process.fill;
 
 import org.apache.tsfile.block.column.Column;
-import org.apache.tsfile.read.common.block.column.VariantColumn;
+import org.apache.tsfile.enums.TSDataType;
 
 /**
  * LINEAR/NEXT fill counterpart of {@link VariantAwareFill}: dispatches on whether the physical
- * column is a {@link VariantColumn} so a refined VARIANT column keeps its per-row logical types.
+ * column's data type is VARIANT (a {@code VariantColumn}, including a RunLengthEncodedColumn
+ * wrapping one) so a refined VARIANT column keeps its per-row logical types.
  */
 public class VariantAwareLinearFill implements ILinearFill {
 
@@ -38,7 +39,7 @@ public class VariantAwareLinearFill implements ILinearFill {
 
   @Override
   public Column fill(Column timeColumn, Column valueColumn, long currentRowIndex) {
-    return valueColumn instanceof VariantColumn
+    return valueColumn.getDataType() == TSDataType.VARIANT
         ? variantFill.fill(timeColumn, valueColumn, currentRowIndex)
         : typedFill.fill(timeColumn, valueColumn, currentRowIndex);
   }
@@ -46,7 +47,7 @@ public class VariantAwareLinearFill implements ILinearFill {
   @Override
   public boolean needPrepareForNext(
       long rowIndex, Column valueColumn, int lastRowIndexForNonNullHelperColumn) {
-    return valueColumn instanceof VariantColumn
+    return valueColumn.getDataType() == TSDataType.VARIANT
         ? variantFill.needPrepareForNext(rowIndex, valueColumn, lastRowIndexForNonNullHelperColumn)
         : typedFill.needPrepareForNext(rowIndex, valueColumn, lastRowIndexForNonNullHelperColumn);
   }
@@ -54,7 +55,7 @@ public class VariantAwareLinearFill implements ILinearFill {
   @Override
   public boolean prepareForNext(
       long startRowIndex, long endRowIndex, Column nextTimeColumn, Column nextValueColumn) {
-    return nextValueColumn instanceof VariantColumn
+    return nextValueColumn.getDataType() == TSDataType.VARIANT
         ? variantFill.prepareForNext(startRowIndex, endRowIndex, nextTimeColumn, nextValueColumn)
         : typedFill.prepareForNext(startRowIndex, endRowIndex, nextTimeColumn, nextValueColumn);
   }

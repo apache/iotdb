@@ -328,6 +328,60 @@ public class VariantFillTest {
     assertEquals(15, result.getInt(1));
   }
 
+  @Test
+  public void testVariantAwareFillRoutesRleWrappedVariantBlock() {
+    // A VARIANT all-null block is a RunLengthEncodedColumn wrapping a VariantColumn, whose data
+    // type is VARIANT even though it is not a VariantColumn instance.
+    IFill[] fills =
+        CommonOperatorUtils.getPreviousFill(
+            1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+
+    VariantColumnBuilder first = new VariantColumnBuilder(null, 2);
+    first.writeInt(10).appendNull();
+    Column firstResult =
+        fills[0].fill(new LongColumn(2, Optional.empty(), new long[] {1, 2}), first.build());
+    assertEquals(TSDataType.INT32, firstResult.getTsPrimitiveType(1).getDataType());
+
+    VariantColumnBuilder allNull = new VariantColumnBuilder(null, 3);
+    allNull.appendNull().appendNull().appendNull();
+    Column allNullBlock = allNull.build();
+    assertTrue(allNullBlock instanceof RunLengthEncodedColumn);
+    assertEquals(TSDataType.VARIANT, allNullBlock.getDataType());
+
+    Column filled =
+        fills[0].fill(new LongColumn(3, Optional.empty(), new long[] {3, 4, 5}), allNullBlock);
+    // routed to the VARIANT fill: the previous INT32 value is carried over unchanged, not
+    // materialized to the declared INT64 type
+    assertEquals(TSDataType.INT32, filled.getTsPrimitiveType(0).getDataType());
+    assertEquals(10, filled.getInt(0));
+    assertEquals(TSDataType.INT32, filled.getTsPrimitiveType(2).getDataType());
+    assertEquals(10, filled.getInt(2));
+  }
+
+  @Test
+  public void testVariantAwareNextFillRoutesRleWrappedVariantBlock() {
+    // The next block is an RLE-wrapped non-null VARIANT value: prepareForNext must reach the
+    // VARIANT fill so the block is filled with the row-level INT32 type.
+    ILinearFill[] fills =
+        CommonOperatorUtils.getNextFill(1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+
+    VariantColumnBuilder nextBuilder = new VariantColumnBuilder(null, 1);
+    nextBuilder.writeInt(5);
+    Column nextBlock = new RunLengthEncodedColumn(nextBuilder.build(), 2);
+    assertEquals(TSDataType.VARIANT, nextBlock.getDataType());
+    Column nextTimes = new LongColumn(2, Optional.empty(), new long[] {10, 11});
+    assertTrue(fills[0].prepareForNext(2, 1, nextTimes, nextBlock));
+
+    VariantColumnBuilder allNull = new VariantColumnBuilder(null, 2);
+    allNull.appendNull().appendNull();
+    Column filled =
+        fills[0].fill(new LongColumn(2, Optional.empty(), new long[] {0, 1}), allNull.build(), 0);
+    assertEquals(TSDataType.INT32, filled.getTsPrimitiveType(0).getDataType());
+    assertEquals(5, filled.getInt(0));
+    assertEquals(TSDataType.INT32, filled.getTsPrimitiveType(1).getDataType());
+    assertEquals(5, filled.getInt(1));
+  }
+
   private static ILinearFill freshLinearFill() {
     return TypeServices.LINEAR_FILL_SERVICE.call(VARIANT_TYPE).get();
   }
