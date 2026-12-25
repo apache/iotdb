@@ -707,7 +707,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
             sequenceResources,
             unsequenceResources,
             deletionResources,
-            tsFileManager.getTsFileLifecycleVersion(),
+            shouldExtractInsertion ? tsFileManager.getTsFileLifecycleVersion() : -1,
             false);
       } finally {
         dataRegion.writeUnlock();
