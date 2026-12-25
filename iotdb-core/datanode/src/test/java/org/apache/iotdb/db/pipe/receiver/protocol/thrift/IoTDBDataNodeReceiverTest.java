@@ -457,6 +457,18 @@ public class IoTDBDataNodeReceiverTest {
   }
 
   @Test
+  public void testHandshakeAuthenticationUsesPeriodicVerification() {
+    Assert.assertFalse(IoTDBDataNodeReceiver.shouldLogin(true, false, false));
+    Assert.assertTrue(IoTDBDataNodeReceiver.shouldLogin(true, true, false));
+  }
+
+  @Test
+  public void testSessionAuthenticationDoesNotUsePipeCredentialVerification() {
+    Assert.assertFalse(IoTDBDataNodeReceiver.shouldLogin(false, true, true));
+    Assert.assertTrue(IoTDBDataNodeReceiver.shouldLogin(false, false, false));
+  }
+
+  @Test
   public void testCreateLogicalViewPlanRequiresReadSchemaForEveryNestedSource() throws Exception {
     final List<PartialPath> sourcePaths =
         Arrays.asList(
@@ -541,6 +553,11 @@ public class IoTDBDataNodeReceiverTest {
     protected TSStatus loginIfNecessary() {
       loginAttempts++;
       return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    }
+
+    @Override
+    protected boolean shouldLogin() {
+      return true;
     }
   }
 

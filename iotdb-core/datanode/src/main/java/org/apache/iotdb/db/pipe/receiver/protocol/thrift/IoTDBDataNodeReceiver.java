@@ -617,7 +617,17 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
   protected boolean shouldLogin() {
     // The idle time is updated per request
     final IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
-    return clientSession == null || !clientSession.isLogin() || super.shouldLogin();
+    return shouldLogin(
+        hasPipeHandshakeCredential,
+        hasPipeHandshakeCredential && super.shouldLogin(),
+        clientSession != null && clientSession.isLogin());
+  }
+
+  static boolean shouldLogin(
+      final boolean hasPipeHandshakeCredential,
+      final boolean shouldVerifyPipeCredential,
+      final boolean hasLoggedInSession) {
+    return hasPipeHandshakeCredential ? shouldVerifyPipeCredential : !hasLoggedInSession;
   }
 
   @Override
