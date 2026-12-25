@@ -23,6 +23,8 @@ import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
@@ -51,5 +53,53 @@ public class PipeConvertedInsertRowStatementTest {
     Assert.assertEquals("s0", convertedStatement.getMeasurements()[0]);
     Assert.assertNull(convertedStatement.getValues()[0]);
     Assert.assertFalse(convertedStatement.isNeedInferType());
+  }
+
+  @Test
+  public void testVariantValueConvertsToTypedRowValue() throws Exception {
+    final PipeConvertedInsertRowStatement convertedStatement =
+        createStatement(TSDataType.VARIANT, new TsPrimitiveType.TsInt(7));
+
+    Assert.assertTrue(convertedStatement.checkAndCastDataType(0, TSDataType.DOUBLE));
+
+    Assert.assertEquals(TSDataType.DOUBLE, convertedStatement.getDataTypes()[0]);
+    Assert.assertEquals(7.0, (Double) convertedStatement.getValues()[0], 0.0);
+  }
+
+  @Test
+  public void testTypedDateValueConvertsToVariantRowValue() throws Exception {
+    final PipeConvertedInsertRowStatement convertedStatement =
+        createStatement(TSDataType.DATE, 20240628);
+
+    Assert.assertTrue(convertedStatement.checkAndCastDataType(0, TSDataType.VARIANT));
+
+    final TsPrimitiveType value = (TsPrimitiveType) convertedStatement.getValues()[0];
+    Assert.assertEquals(TSDataType.DATE, value.getDataType());
+    Assert.assertEquals(20240628, value.getInt());
+    Assert.assertEquals(TSDataType.VARIANT, convertedStatement.getDataTypes()[0]);
+  }
+
+  @Test
+  public void testObjectVariantValueIsRejected() throws Exception {
+    final PipeConvertedInsertRowStatement convertedStatement =
+        createStatement(
+            TSDataType.VARIANT,
+            new TsPrimitiveType.TsBinary(new Binary(new byte[] {1}), TSDataType.OBJECT));
+
+    Assert.assertFalse(convertedStatement.checkAndCastDataType(0, TSDataType.DOUBLE));
+
+    Assert.assertEquals(TSDataType.VARIANT, convertedStatement.getDataTypes()[0]);
+    Assert.assertTrue(convertedStatement.getValues()[0] instanceof TsPrimitiveType);
+  }
+
+  private static PipeConvertedInsertRowStatement createStatement(
+      final TSDataType sourceDataType, final Object sourceValue) throws Exception {
+    final InsertRowStatement statement = new InsertRowStatement();
+    statement.setDevicePath(new PartialPath("root.sg.d1"));
+    statement.setMeasurements(new String[] {"s0"});
+    statement.setDataTypes(new TSDataType[] {sourceDataType});
+    statement.setTime(1L);
+    statement.setValues(new Object[] {sourceValue});
+    return new PipeConvertedInsertRowStatement(statement);
   }
 }
