@@ -574,6 +574,80 @@ public class PipeDataNodeTaskAgentTest {
   }
 
   @Test
+  public void testInterruptedTaskRollbackPreservesTaskRestartedBeforeRollback() throws Exception {
+    final Thread testThread = Thread.currentThread();
+    final CountDownLatch rollbackWaitingForWriteLock = new CountDownLatch(1);
+    final CountDownLatch rollbackFinished = new CountDownLatch(1);
+    class TestablePipeDataNodeTaskAgent extends PipeDataNodeTaskAgent {
+      @Override
+      protected boolean isShutdown() {
+        return false;
+      }
+
+      @Override
+      protected void acquireWriteLock() {
+        if (Thread.currentThread() != testThread) {
+          rollbackWaitingForWriteLock.countDown();
+        }
+        super.acquireWriteLock();
+      }
+
+      @Override
+      protected void releaseWriteLock() {
+        super.releaseWriteLock();
+        if (Thread.currentThread() != testThread) {
+          rollbackFinished.countDown();
+        }
+      }
+
+      private void scheduleRollbackAfterInterruptedStart(
+          final PipeStaticMeta staticMeta, final Throwable failure) {
+        Thread.currentThread().interrupt();
+        try {
+          rollbackPipeTask(REGION_ID, staticMeta, failure);
+        } finally {
+          Thread.interrupted();
+        }
+      }
+    }
+
+    final TestablePipeDataNodeTaskAgent agent = new TestablePipeDataNodeTaskAgent();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    final PipeTaskManager manager = getField(agent, "pipeTaskManager");
+    final PipeStaticMeta staticMeta =
+        new PipeStaticMeta(
+            "restartedBeforeRollback", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
+    final PipeTaskMeta taskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, LOCAL_NODE_ID);
+    final ConcurrentMap<Integer, PipeTaskMeta> taskMetaMap = new ConcurrentHashMap<>();
+    taskMetaMap.put(REGION_ID, taskMeta);
+    final PipeMeta pipeMeta = new PipeMeta(staticMeta, new PipeRuntimeMeta(taskMetaMap));
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.STOPPED);
+    keeper.addPipeMeta(pipeMeta);
+
+    final PipeTask task = Mockito.mock(PipeTask.class);
+    manager.addPipeTask(staticMeta, REGION_ID, task);
+
+    agent.acquireWriteLock();
+    try {
+      agent.scheduleRollbackAfterInterruptedStart(staticMeta, new PipeException("interrupted"));
+      Assert.assertTrue(rollbackWaitingForWriteLock.await(5, TimeUnit.SECONDS));
+
+      // A successful retry can start the same task while the deferred rollback waits here.
+      task.start();
+      pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    } finally {
+      agent.releaseWriteLock();
+    }
+
+    Assert.assertTrue(rollbackFinished.await(5, TimeUnit.SECONDS));
+    Assert.assertSame(task, manager.getPipeTask(staticMeta, REGION_ID));
+    Assert.assertSame(
+        taskMeta, pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(REGION_ID));
+    Mockito.verify(task).start();
+    Mockito.verify(task, Mockito.never()).drop();
+  }
+
+  @Test
   public void testPartialAlterKeepsReplacementAndUnrelatedPipe() throws Exception {
     final PipeDataNodeTaskAgent agent = newActiveTaskAgent();
     final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");

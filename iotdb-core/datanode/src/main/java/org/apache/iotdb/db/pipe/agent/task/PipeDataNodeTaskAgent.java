@@ -189,6 +189,9 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
       super.rollbackPipeTask(consensusGroupId, pipeStaticMeta, failure);
       return;
     }
+    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeStaticMeta);
+    final PipeStatus pipeStatusAtFailure =
+        pipeMeta == null ? null : pipeMeta.getRuntimeMeta().getStatus().get();
 
     CompletableFuture.runAsync(
             () -> {
@@ -200,6 +203,12 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
               acquireWriteLock();
               try {
                 if (pipeTaskManager.getPipeTask(pipeStaticMeta, consensusGroupId) == pipeTask) {
+                  final PipeMeta currentPipeMeta = pipeMetaKeeper.getPipeMeta(pipeStaticMeta);
+                  if (pipeStatusAtFailure != PipeStatus.RUNNING
+                      && currentPipeMeta != null
+                      && currentPipeMeta.getRuntimeMeta().getStatus().get() == PipeStatus.RUNNING) {
+                    return;
+                  }
                   rollbackPipeTaskAfterWait(consensusGroupId, pipeStaticMeta, failure);
                 }
               } finally {
