@@ -25,6 +25,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
 import org.apache.iotdb.db.storageengine.rescon.disk.TierManager;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
@@ -43,7 +44,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 
@@ -84,6 +87,7 @@ public class DataRegionConstructorCleanupTest {
     final Path tsFile = partitionDir.resolve("0-0-0-0.tsfile");
     final Path regionSystemDir =
         Path.of(config.getSystemDir(), "databases", database, Integer.toString(regionId));
+    final Path fileTimeIndexCache = regionSystemDir.resolve("FileTimeIndexCache_0");
     final FileMetrics fileMetrics = FileMetrics.getInstance();
     final long sequenceFileCountBefore = fileMetrics.getFileCount(true);
     final long unsequenceFileCountBefore = fileMetrics.getFileCount(false);
@@ -99,6 +103,7 @@ public class DataRegionConstructorCleanupTest {
     Mockito.doAnswer(
             invocation -> {
               assertEquals(sequenceFileCountBefore + 1, fileMetrics.getFileCount(true));
+              assertTrue(Files.exists(fileTimeIndexCache));
               throw failure;
             })
         .when(metricService)
@@ -117,8 +122,10 @@ public class DataRegionConstructorCleanupTest {
 
       assertEquals(sequenceFileCountBefore, fileMetrics.getFileCount(true));
       assertEquals(unsequenceFileCountBefore, fileMetrics.getFileCount(false));
+      assertFalse(Files.exists(fileTimeIndexCache));
     } finally {
       config.setDataRegionConsensusProtocolClass(originalConsensus);
+      FileTimeIndexCacheRecorder.getInstance().removeFileTimeIndexCache(regionId);
       fileMetrics.deleteRegion(database, Integer.toString(regionId));
       EnvironmentUtils.recursiveDeleteFolder(regionDataDir.toString());
       EnvironmentUtils.recursiveDeleteFolder(regionSystemDir.toString());
