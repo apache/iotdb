@@ -100,6 +100,79 @@ public class IoTDBConsensusSubscriptionBasicTableIT extends AbstractSubscription
   }
 
   @Test
+  public void testStreamNodeTopicRetainsProgressAfterLastConsumerClose() throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers("stream_topic_retained_last_close");
+    final String topic = TopicConstant.STREAM_NODE_TOPIC_NAME_PREFIX + ids.getTopic();
+    final String database = ids.getDatabase();
+    SubscriptionTablePullConsumer consumer = null;
+
+    try {
+      ConsensusSubscriptionTableITSupport.bootstrapDatabaseAndTable(
+          database, "t1", ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      ConsensusSubscriptionTableITSupport.createConsensusTopic(topic, database, "t1");
+      consumer =
+          ConsensusSubscriptionTableITSupport.createConsumer(
+              ids.getConsumerId(), ids.getConsumerGroupId());
+      consumer.subscribe(topic);
+      final Set<String> firstRows =
+          ConsensusSubscriptionTableITSupport.insertRows(database, "t1", 100L, 6, true);
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(
+          firstRows,
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumer, firstRows.size(), 40));
+      consumer.close();
+      consumer = null;
+
+      final Set<String> offlineRows =
+          ConsensusSubscriptionTableITSupport.insertRows(database, "t1", 200L, 7, true);
+      consumer =
+          ConsensusSubscriptionTableITSupport.createConsumer(
+              ids.consumer("replacement"), ids.getConsumerGroupId());
+      consumer.subscribe(topic);
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(
+          offlineRows,
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumer, offlineRows.size(), 40));
+      ConsensusSubscriptionTableITSupport.assertNoMoreMessages(consumer, 3, Duration.ofMillis(500));
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanup(consumer, topic, database);
+    }
+  }
+
+  @Test
+  public void testStreamNodeTopicReplaysLazyRegionCreatedWhileUnsubscribed() throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers("stream_topic_lazy_region_restart");
+    final String topic = TopicConstant.STREAM_NODE_TOPIC_NAME_PREFIX + ids.getTopic();
+    final String database = ids.getDatabase();
+    SubscriptionTablePullConsumer consumer = null;
+
+    try {
+      ConsensusSubscriptionTableITSupport.createDatabaseAndTable(
+          database, "t1", ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      ConsensusSubscriptionTableITSupport.createConsensusTopic(topic, database, "t1");
+      consumer =
+          ConsensusSubscriptionTableITSupport.createConsumer(
+              ids.getConsumerId(), ids.getConsumerGroupId());
+      consumer.subscribe(topic);
+      consumer.unsubscribe(topic);
+
+      final Set<String> offlineRows =
+          ConsensusSubscriptionTableITSupport.insertRows(database, "t1", 300L, 8, true);
+      consumer.subscribe(topic);
+
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(
+          offlineRows,
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumer, offlineRows.size(), 40));
+      ConsensusSubscriptionTableITSupport.assertNoMoreMessages(consumer, 3, Duration.ofMillis(500));
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanup(consumer, topic, database);
+    }
+  }
+
+  @Test
   public void testRealtimeOnlyAfterSubscribe() throws Exception {
     final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
         ConsensusSubscriptionTableITSupport.newIdentifiers(
@@ -142,6 +215,37 @@ public class IoTDBConsensusSubscriptionBasicTableIT extends AbstractSubscription
       Assert.assertEquals(8, consumed.getRowsPerTable().getOrDefault(table1, 0).intValue());
       Assert.assertEquals(5, consumed.getRowsPerTable().getOrDefault(table2, 0).intValue());
       Assert.assertEquals(4, consumed.getRowsPerTable().getOrDefault(table3, 0).intValue());
+      ConsensusSubscriptionTableITSupport.assertNoMoreMessages(consumer, 3, Duration.ofMillis(500));
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanup(consumer, ids.getTopic(), database);
+    }
+  }
+
+  @Test
+  public void testLazyRegionCreatedAfterSubscribeStartsAtFirstWrite() throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers(
+            "table_basic_lazy_region_after_subscribe");
+    final String database = ids.getDatabase();
+    final String tableName = "t1";
+    SubscriptionTablePullConsumer consumer = null;
+
+    try {
+      ConsensusSubscriptionTableITSupport.createDatabaseAndTable(
+          database, tableName, ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      ConsensusSubscriptionTableITSupport.createConsensusTopic(ids.getTopic(), database, tableName);
+      consumer =
+          ConsensusSubscriptionTableITSupport.createConsumer(
+              ids.getConsumerId(), ids.getConsumerGroupId());
+      consumer.subscribe(ids.getTopic());
+
+      final Set<String> expectedRowKeys =
+          ConsensusSubscriptionTableITSupport.insertRows(database, tableName, 100L, 8, true);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumed =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumer, expectedRowKeys.size(), 40);
+
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(expectedRowKeys, consumed);
       ConsensusSubscriptionTableITSupport.assertNoMoreMessages(consumer, 3, Duration.ofMillis(500));
     } finally {
       ConsensusSubscriptionTableITSupport.cleanup(consumer, ids.getTopic(), database);

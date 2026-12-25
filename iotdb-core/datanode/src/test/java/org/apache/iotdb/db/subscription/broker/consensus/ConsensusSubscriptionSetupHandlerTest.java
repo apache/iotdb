@@ -117,6 +117,23 @@ public class ConsensusSubscriptionSetupHandlerTest {
   }
 
   @Test
+  public void testStreamNodeTopicsRetainProgressAcrossUnsubscribe() {
+    final TopicConfig defaultTopicConfig = new TopicConfig();
+    assertFalse(
+        ConsensusSubscriptionSetupHandler.shouldRetainProgressAfterUnsubscribe(
+            "user_topic", defaultTopicConfig));
+    assertTrue(
+        ConsensusSubscriptionSetupHandler.shouldRetainProgressAfterUnsubscribe(
+            "__stream__stream_name", defaultTopicConfig));
+    assertTrue(
+        ConsensusSubscriptionSetupHandler.shouldRetainProgressAfterUnsubscribe(
+            "user_topic",
+            new TopicConfig(
+                Collections.singletonMap(
+                    TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, "true"))));
+  }
+
+  @Test
   public void testSingleTopicSetupFailurePropagates() {
     SubscriptionException failure = null;
     try {

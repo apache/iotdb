@@ -267,7 +267,9 @@ public class ConsensusSubscriptionSetupHandler {
         // This region is created after the subscription already exists. Its first WAL entry may
         // already be visible by the time this callback runs, so start from the beginning of this
         // new region instead of tail+1 to avoid skipping the first write.
-        final long tailStartSearchIndex = FIRST_CONSENSUS_SEARCH_INDEX;
+        final long tailStartSearchIndex =
+            commitManager.getOrCreateInitialSearchIndex(
+                consumerGroupId, topicName, groupId, serverImpl.getSearchIndex(), false);
         final long initialRuntimeVersion =
             regionRuntimeVersion.getOrDefault(groupId.convertToTConsensusGroupId(), 0L);
         final boolean initialActive =
@@ -723,6 +725,8 @@ public class ConsensusSubscriptionSetupHandler {
                   .EXCEPTION_TOPIC_CONFIG_FOR_ARG_IS_UNAVAILABLE_DURING_CONSENSUS_SUBSCRIPTION_SETUP_B94404EE,
               topicName));
     }
+    final boolean firstTopicSubscription =
+        commitManager.beginTopicSubscription(consumerGroupId, topicName);
 
     // Build the converter from the currently supported topic filters.
     LOGGER.info(
@@ -807,7 +811,21 @@ public class ConsensusSubscriptionSetupHandler {
               commitManager, consumerGroupId, topicName, groupId);
       final boolean hasLocalPersistedState =
           commitManager.hasPersistedState(consumerGroupId, topicName, groupId);
-      final long tailStartSearchIndex = serverImpl.getSearchIndex() + 1;
+      final long tailStartSearchIndex =
+          commitManager.getOrCreateInitialSearchIndex(
+              consumerGroupId,
+              topicName,
+              groupId,
+              serverImpl.getSearchIndex(),
+              firstTopicSubscription);
+      if (!hasLocalPersistedState) {
+        commitManager.initializeStateWithoutTailProposal(
+            consumerGroupId,
+            topicName,
+            groupId,
+            commitManager.shouldStartFromBeginningWhenProgressIsAbsent(
+                consumerGroupId, topicName, groupId));
+      }
       final long initialRuntimeVersion =
           regionRuntimeVersion.getOrDefault(groupId.convertToTConsensusGroupId(), 0L);
       final boolean initialActive =
@@ -855,8 +873,10 @@ public class ConsensusSubscriptionSetupHandler {
                   initialRuntimeVersion,
                   initialActive,
                   hasLocalPersistedState);
-      commitManager.initializeStateFromTailProposal(
-          consumerGroupId, topicName, groupId, queue.computeTailRegionProgress());
+      if (hasLocalPersistedState) {
+        commitManager.initializeStateFromTailProposal(
+            consumerGroupId, topicName, groupId, queue.computeTailRegionProgress());
+      }
 
       SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
 
@@ -990,14 +1010,16 @@ public class ConsensusSubscriptionSetupHandler {
         final boolean retainProgressAfterUnsubscribe =
             retainConfiguredProgress
                 && Objects.nonNull(topicConfig)
-                && topicConfig.isProgressRetainedAfterUnsubscribe();
+                && shouldRetainProgressAfterUnsubscribe(topicName, topicConfig);
         SubscriptionAgent.broker()
             .unbindConsensusPrefetchingQueue(
                 consumerGroupId, topicName, retainProgressAfterUnsubscribe);
 
         if (!retainProgressAfterUnsubscribe) {
-          ConsensusSubscriptionCommitManager.getInstance()
-              .removeAllStatesForTopic(consumerGroupId, topicName);
+          final ConsensusSubscriptionCommitManager commitManager =
+              ConsensusSubscriptionCommitManager.getInstance();
+          commitManager.removeAllStatesForTopic(consumerGroupId, topicName);
+          commitManager.removeTopicStartIndexes(consumerGroupId, topicName);
         }
 
         LOGGER.info(
@@ -1051,7 +1073,7 @@ public class ConsensusSubscriptionSetupHandler {
                 .get(topicName);
         if (Objects.isNull(topicConfig)
             || !topicConfig.isIncrementalMode()
-            || !topicConfig.isProgressRetainedAfterUnsubscribe()) {
+            || !shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)) {
           if (Objects.nonNull(serverImpl)) {
             ConsensusSubscriptionWalRetention.unregisterDetached(
                 consumerGroupId, topicName, groupId, serverImpl);
@@ -1116,6 +1138,19 @@ public class ConsensusSubscriptionSetupHandler {
       }
       commitManager.removeState(consumerGroupId, topicName, groupId);
     }
+    for (final ConsensusSubscriptionCommitManager.PersistedTopicKey topicKey :
+        commitManager.getPersistedTopicStartIndexKeys()) {
+      if (!topicName.equals(topicKey.getTopicName())) {
+        continue;
+      }
+      final String consumerGroupId = topicKey.getConsumerGroupId();
+      if (Objects.nonNull(isTableModel)
+          && SubscriptionAgent.consumer().containsConsumerGroup(consumerGroupId)
+          && SubscriptionAgent.consumer().isTableModel(consumerGroupId) != isTableModel) {
+        continue;
+      }
+      commitManager.removeTopicStartIndexes(consumerGroupId, topicName);
+    }
   }
 
   public static void cleanupRetainedProgressForConsumerGroup(final String consumerGroupId) {
@@ -1131,13 +1166,19 @@ public class ConsensusSubscriptionSetupHandler {
         topicNames.add(stateKey.getTopicName());
       }
     }
+    for (final ConsensusSubscriptionCommitManager.PersistedTopicKey topicKey :
+        ConsensusSubscriptionCommitManager.getInstance().getPersistedTopicStartIndexKeys()) {
+      if (consumerGroupId.equals(topicKey.getConsumerGroupId())) {
+        topicNames.add(topicKey.getTopicName());
+      }
+    }
     final Set<String> retainedTopicNames = new LinkedHashSet<>();
     SubscriptionAgent.topic()
         .getTopicConfigs(topicNames, isTableModel)
         .forEach(
             (topicName, topicConfig) -> {
               if (topicConfig.isIncrementalMode()
-                  && topicConfig.isProgressRetainedAfterUnsubscribe()) {
+                  && shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)) {
                 retainedTopicNames.add(topicName);
               }
             });
@@ -1169,6 +1210,8 @@ public class ConsensusSubscriptionSetupHandler {
       }
       commitManager.removeState(consumerGroupId, stateKey.getTopicName(), groupId);
     }
+    commitManager.removeTopicStartIndexesForConsumerGroupExceptTopics(
+        consumerGroupId, retainedTopicNames);
     if (retainedTopicNames.isEmpty()) {
       commitManager.removeAllStatesForConsumerGroup(consumerGroupId);
     }
@@ -1202,7 +1245,7 @@ public class ConsensusSubscriptionSetupHandler {
       final IoTConsensusServerImpl serverImpl =
           Objects.nonNull(ioTConsensus) ? ioTConsensus.getImpl(groupId) : null;
       if (topicConfig.isIncrementalMode()
-          && topicConfig.isProgressRetainedAfterUnsubscribe()
+          && shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)
           && Objects.nonNull(serverImpl)) {
         ConsensusSubscriptionWalRetention.registerDetached(
             consumerGroupId,
@@ -1219,6 +1262,29 @@ public class ConsensusSubscriptionSetupHandler {
         commitManager.removeState(consumerGroupId, topicName, groupId);
       }
     }
+    if (!topicConfig.isIncrementalMode()
+        || !shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)) {
+      for (final ConsensusSubscriptionCommitManager.PersistedTopicKey topicKey :
+          commitManager.getPersistedTopicStartIndexKeys()) {
+        if (!topicName.equals(topicKey.getTopicName())) {
+          continue;
+        }
+        final String consumerGroupId = topicKey.getConsumerGroupId();
+        if (!SubscriptionAgent.consumer().containsConsumerGroup(consumerGroupId)
+            || SubscriptionAgent.consumer().isTableModel(consumerGroupId) != isTableModel
+            || SubscriptionAgent.consumer()
+                .isTopicSubscribedByConsumerGroup(consumerGroupId, topicName)) {
+          continue;
+        }
+        commitManager.removeTopicStartIndexes(consumerGroupId, topicName);
+      }
+    }
+  }
+
+  static boolean shouldRetainProgressAfterUnsubscribe(
+      final String topicName, final TopicConfig topicConfig) {
+    return topicConfig.isProgressRetainedAfterUnsubscribe()
+        || TopicConstant.isStreamNodeTopicName(topicName);
   }
 
   public static void handleNewSubscriptions(

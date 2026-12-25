@@ -23,6 +23,9 @@ import org.apache.iotdb.rpc.subscription.i18n.SubscriptionMessages;
 
 public class TopicConstant {
 
+  /** Reserved prefix for topics created by StreamNode. */
+  public static final String STREAM_NODE_TOPIC_NAME_PREFIX = "__stream__";
+
   public static final String PATH_KEY = "path";
   public static final String PATH_DEFAULT_VALUE = "root.**";
   public static final String PATTERN_KEY = "pattern";
@@ -108,6 +111,10 @@ public class TopicConstant {
   // a topic attribute so it survives serialization automatically (self-describing).
   public static final String MAX_OWNER_EPOCH_KEY = "max-owner-epoch";
   public static final String OWNER_LEASE_DURATION_MS_KEY = "owner-lease-duration-ms";
+
+  public static boolean isStreamNodeTopicName(final String topicName) {
+    return topicName != null && topicName.startsWith(STREAM_NODE_TOPIC_NAME_PREFIX);
+  }
 
   private TopicConstant() {
     throw new IllegalStateException(SubscriptionMessages.UTILITY_CLASS);

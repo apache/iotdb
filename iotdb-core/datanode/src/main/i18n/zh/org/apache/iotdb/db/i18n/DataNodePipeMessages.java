@@ -2190,6 +2190,8 @@ public final class DataNodePipeMessages {
       "持久化 consensus subscription progress 失败，consumerGroupId={}，topicName={}，regionId={}";
   public static final String PIPE_LOG_FAILED_TO_REWRITE_CONSENSUS_SUBSCRIPTION_PROGRESS_FOR_CONSUMERGROUPID_8B230D50 =
       "重写 consensus subscription progress 失败，consumerGroupId={}，topicName={}";
+  public static final String PIPE_LOG_FAILED_TO_PERSIST_INITIAL_CONSENSUS_SUBSCRIPTION_SEARCH_INDEXES_FOR_CONSUMERGROUPID_ARG_TOPICNAME_ARG_3A186E3A =
+      "持久化 consensus subscription 初始 WAL 搜索起点失败，consumerGroupId={}，topicName={}";
   public static final String PIPE_LOG_CONSENSUSSUBSCRIPTIONCOMMITMANAGER_FAILED_TO_QUERY_COMMIT_31E47F21 =
       "ConsensusSubscriptionCommitManager：从 ConfigNode 查询提交进度失败，consumerGroupId={}，"
           + "topicName={}，regionId={}，状态={}";
