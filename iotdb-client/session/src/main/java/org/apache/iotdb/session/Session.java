@@ -77,6 +77,7 @@ import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -3293,13 +3294,19 @@ public class Session implements ISession {
                         tablet.getColumnTypes(),
                         tablet.getRowSize());
               }
+              int row = v.getRowSize();
+              v.addTimestamp(row, tablet.getTimestamp(finalI));
               for (int j = 0; j < v.getSchemas().size(); j++) {
-                v.addValue(
-                    v.getSchemas().get(j).getMeasurementName(),
-                    v.getRowSize(),
-                    tablet.getValue(finalI, j));
+                if (tablet.getValues()[j] instanceof VariantArray source) {
+                  if (!tablet.isNull(finalI, j)) {
+                    ((VariantArray) v.getValues()[j]).copyFrom(source, finalI, row, 1);
+                    v.getBitMaps()[j].unmark(row);
+                  }
+                } else {
+                  v.addValue(
+                      v.getSchemas().get(j).getMeasurementName(), row, tablet.getValue(finalI, j));
+                }
               }
-              v.addTimestamp(v.getRowSize(), tablet.getTimestamp(finalI));
               return v;
             });
       }
@@ -3552,6 +3559,11 @@ public class Session implements ISession {
       for (IMeasurementSchema measurementSchema : filtered.getSchemas()) {
         if (measurementSchema.getMeasurementName() == null) {
           throw new IllegalArgumentException(SessionMessages.MEASUREMENT_NON_NULL);
+        }
+        // VARIANT carries its own type codes and payloads inside the compressed frame.
+        if (measurementSchema.getType() == TSDataType.VARIANT) {
+          encodingTypes.add(TSEncoding.PLAIN.serialize());
+          continue;
         }
         encodingTypes.add(
             this.columnEncodersMap
@@ -4367,7 +4379,9 @@ public class Session implements ISession {
    * @return sorted bitMap
    */
   private static BitMap sortBitMap(BitMap bitMap, int[] index) {
-    BitMap sortedBitMap = new BitMap(bitMap.getSize());
+    // Preserve the null markers for rows that may be appended after sorting a partial Tablet.
+    BitMap sortedBitMap = bitMap.clone();
+    sortedBitMap.unmarkRange(0, index.length);
     for (int i = 0; i < index.length; i++) {
       if (bitMap.isMarked(index[i])) {
         sortedBitMap.mark(i);

@@ -51,6 +51,7 @@ import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.IChunkWriter;
@@ -1613,7 +1614,19 @@ public abstract class AlignedTVList extends TVList {
       }
       int columnIndex = getColumnIndex(destColumns, i);
       Object targetArray = getOrCreateValueArray(columnIndex, arrayIndex, elementIndex);
-      System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
+      if (value[i] instanceof VariantArray source) {
+        copyVariant(
+            source,
+            bitMaps == null ? null : bitMaps[i],
+            results,
+            idx,
+            targetArray,
+            elementIndex,
+            remaining,
+            dataTypes.get(columnIndex));
+      } else {
+        System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
+      }
 
       if (dataTypes.get(columnIndex).isBinary()) {
         Binary[] binaryValues = (Binary[]) targetArray;
@@ -1625,6 +1638,30 @@ public abstract class AlignedTVList extends TVList {
                   : 0;
         }
       }
+    }
+  }
+
+  // VariantArray offsets need not follow tablet row order. Write straight to the TVList block.
+  private static void copyVariant(
+      VariantArray source,
+      BitMap mask,
+      TSStatus[] results,
+      int start,
+      Object target,
+      int offset,
+      int length,
+      TSDataType type) {
+    TypeServices.VariantValueCopier copier =
+        TypeServices.StorageEngine.VARIANT_VALUE_COPIER.call(Type.fromTsDataType(type));
+    for (int i = 0; i < length; i++) {
+      int row = start + i;
+      if ((mask != null && mask.isMarked(row))
+          || (results != null
+              && results[row] != null
+              && results[row].code != TSStatusCode.SUCCESS_STATUS.getStatusCode())) {
+        continue;
+      }
+      copier.copy(source, row, target, offset + i);
     }
   }
 

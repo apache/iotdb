@@ -46,6 +46,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferVie
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryBlock;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryManager;
+import org.apache.iotdb.db.utils.EncodingInferenceUtils;
 import org.apache.iotdb.db.utils.EncryptDBUtils;
 import org.apache.iotdb.db.utils.MemUtils;
 import org.apache.iotdb.db.utils.ModificationUtils;
@@ -65,7 +66,9 @@ import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -494,6 +497,7 @@ public abstract class AbstractMemTable implements IMemTable {
     final Object[] writableColumns = new Object[measurementSize];
     final BitMap[] writableBitMaps =
         insertTabletNode.getBitMaps() == null ? null : new BitMap[measurementSize];
+    List<Integer> variants = null;
     for (int i = 0; i < measurementSize; i++) {
       if (!insertTabletNode.isValidMeasurement(i, true)
           || insertTabletNode.getColumns() == null
@@ -503,6 +507,12 @@ public abstract class AbstractMemTable implements IMemTable {
       } else {
         schemaList.add(insertTabletNode.getMeasurementSchemas()[i]);
         writableColumns[i] = insertTabletNode.getColumns()[i];
+        if (writableColumns[i] instanceof VariantArray) {
+          if (variants == null) {
+            variants = new ArrayList<>();
+          }
+          variants.add(i);
+        }
         if (writableBitMaps != null
             && insertTabletNode.getBitMaps() != null
             && i < insertTabletNode.getBitMaps().length) {
@@ -517,6 +527,28 @@ public abstract class AbstractMemTable implements IMemTable {
     for (Pair<IDeviceID, Integer> pair : deviceEndOffsetPairs) {
       final IDeviceID deviceID = pair.left;
       int splitEnd = pair.right;
+      if (variants != null) {
+        // Only the schema changes. TVList reads the original row positions directly.
+        for (int i : variants) {
+          TSDataType type =
+              MemUtils.getVariantType(
+                  (VariantArray) writableColumns[i],
+                  writableBitMaps == null ? null : writableBitMaps[i],
+                  results,
+                  splitStart,
+                  splitEnd);
+          if (type == null) {
+            schemaList.set(i, null);
+          } else if (schemaList.get(i) == null || schemaList.get(i).getType() != type) {
+            schemaList.set(
+                i,
+                new MeasurementSchema(
+                    insertTabletNode.getMeasurements()[i],
+                    type,
+                    EncodingInferenceUtils.getDefaultEncoding(type)));
+          }
+        }
+      }
       IWritableMemChunkGroup memChunkGroup =
           createAlignedMemChunkGroupIfNotExistAndGet(deviceID, schemaList);
       memChunkGroup.writeTablet(

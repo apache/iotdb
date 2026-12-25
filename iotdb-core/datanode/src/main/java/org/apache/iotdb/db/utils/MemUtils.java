@@ -30,7 +30,9 @@ import com.sun.management.HotSpotDiagnosticMXBean;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.datapoint.BooleanDataPoint;
 import org.apache.tsfile.write.record.datapoint.DataPoint;
@@ -155,6 +157,35 @@ public class MemUtils {
     return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER + RamUsageEstimator.sizeOf(value.getValues());
   }
 
+  private static boolean isWritableValue(BitMap mask, TSStatus[] results, int row) {
+    return (mask == null || !mask.isMarked(row))
+        && (results == null
+            || results[row] == null
+            || results[row].code == TSStatusCode.SUCCESS_STATUS.getStatusCode());
+  }
+
+  /** A device range has one physical type. Nulls and rejected rows cannot establish it. */
+  public static TSDataType getVariantType(
+      VariantArray column, BitMap mask, TSStatus[] results, int start, int end) {
+    for (int row = start; row < end; row++) {
+      if (isWritableValue(mask, results, row)) {
+        return column.getValueType(row);
+      }
+    }
+    return null;
+  }
+
+  public static long getBinaryColumnSize(
+      VariantArray column, BitMap mask, int start, int end, TSStatus[] results) {
+    long memSize = 0;
+    for (int row = start; row < end; row++) {
+      if (isWritableValue(mask, results, row)) {
+        memSize += getBinarySize(column.getBinary(row));
+      }
+    }
+    return memSize;
+  }
+
   public static long getBinaryColumnSize(Binary[] column, int start, int end, TSStatus[] results) {
     long memSize = 0;
     memSize += (long) (end - start) * RamUsageEstimator.NUM_BYTES_OBJECT_HEADER;
@@ -204,7 +235,14 @@ public class MemUtils {
       if (!isWritableTabletMeasurement(insertTabletNode, i, true)) {
         continue;
       }
-      if (results == null) {
+      if (insertTabletNode.getColumns()[i] instanceof VariantArray values) {
+        BitMap mask = insertTabletNode.getBitMapIfPresent(i);
+        for (int row = start; row < end; row++) {
+          if (isWritableValue(mask, results, row)) {
+            memSize += values.getValueType(row).getDataTypeSize();
+          }
+        }
+      } else if (results == null) {
         memSize += (long) (end - start) * insertTabletNode.getDataTypes()[i].getDataTypeSize();
       } else {
         for (int j = start; j < end; j++) {

@@ -30,6 +30,7 @@ import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.VariantArray;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -170,6 +171,9 @@ public class TabletDecoder {
     TSDataType dataType = dataTypes[columnIndex];
     TSEncoding encoding = columnEncodings.get(columnIndex + 1);
 
+    if (dataType == TSDataType.VARIANT && encoding == TSEncoding.PLAIN) {
+      return VariantArray.deserialize(uncompressed, rowSize);
+    }
     Decoder decoder = Decoder.getDecoderByType(encoding, dataType);
     return TypeServices.StorageEngine.TABLET_COLUMN_DECODER_SERVICE
         .call(Type.fromTsDataType(dataType))

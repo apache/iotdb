@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeMan
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.commons.schema.view.LogicalViewSchema;
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.metadata.DataTypeMismatchException;
 import org.apache.iotdb.db.exception.metadata.PathNotExistException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
@@ -45,7 +46,9 @@ import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementVisitor;
 import org.apache.iotdb.db.utils.BitMapUtils;
 import org.apache.iotdb.db.utils.CommonUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.tsfile.annotations.TableModel;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -58,6 +61,8 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -67,11 +72,15 @@ import org.slf4j.LoggerFactory;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 public class InsertTabletStatement extends InsertBaseStatement implements ISchemaValidation {
   private static final Logger LOGGER = LoggerFactory.getLogger(InsertTabletStatement.class);
@@ -570,6 +579,143 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
   @Override
   public Statement toRelationalStatement(MPPQueryContext context) {
     return new InsertTablet(this, context);
+  }
+
+  // Cell failures must not enter failedMeasurementIndex2Info, which drops entire columns.
+  private Set<Pair<String, String>> variantFailures = Collections.emptySet();
+  private boolean needsVariantBinding;
+
+  public Set<Pair<String, String>> getVariantFailures() {
+    return variantFailures;
+  }
+
+  /** Keep the original cells intact until metadata registration succeeds. */
+  @TableModel
+  public BitSet validateVariantTypes(
+      List<Integer> variantColumns, Map<IDeviceID, TSDataType[]> deviceTypes) {
+    variantFailures = Collections.emptySet();
+    needsVariantBinding = false;
+    BitSet rejected = null;
+    int fieldCount = 0;
+    for (int i = 0; i < measurements.length; i++) {
+      if (isColumnPresent(i) && columnCategories[i] == TsTableColumnCategory.FIELD) {
+        fieldCount++;
+      }
+    }
+    for (int row = 0; row < rowCount; row++) {
+      IDeviceID device = getTableDeviceID(row);
+      TSDataType[] types = deviceTypes.get(device);
+      int failures = 0;
+      for (int c = 0; c < types.length; c++) {
+        int index = variantColumns.get(c);
+        if (isNull(row, index)) {
+          continue;
+        }
+        TSDataType source = ((VariantArray) columns[index]).getValueType(row);
+        TSDataType target = types[c];
+        if (source == target) {
+          continue;
+        }
+        needsVariantBinding = true;
+        if (target != null && target.isCompatible(source)) {
+          continue;
+        }
+        String message =
+            String.format(
+                DataNodeQueryMessages.INCOMPATIBLE_DATA_TYPE_OF_COLUMN_S_S_S,
+                device + "." + measurements[index],
+                source,
+                target);
+        if (!IoTDBDescriptor.getInstance().getConfig().isEnablePartialInsert()) {
+          throw new SemanticException(message, TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode());
+        }
+        if (variantFailures.isEmpty()) {
+          variantFailures = new LinkedHashSet<>();
+        }
+        // Different devices can fail on the same FIELD. Keep each distinct cause in input order.
+        variantFailures.add(new Pair<>(measurements[index], message));
+        failures++;
+      }
+      if (failures == fieldCount) {
+        if (rejected == null) {
+          rejected = new BitSet(rowCount);
+        }
+        rejected.set(row);
+      }
+    }
+    if (rejected != null && rejected.cardinality() == rowCount) {
+      throw new SemanticException(
+          variantFailures.stream().map(Pair::getRight).collect(Collectors.joining(", ")),
+          TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode());
+    }
+    return rejected;
+  }
+
+  @TableModel
+  public void bindVariantTypes(
+      List<Integer> variantColumns, Map<IDeviceID, TSDataType[]> deviceTypes, BitSet rejected) {
+    if (!needsVariantBinding) {
+      return;
+    }
+    int dest = 0;
+    for (int row = 0; row < rowCount; row++) {
+      if (rejected != null && rejected.get(row)) {
+        continue;
+      }
+      TSDataType[] types = deviceTypes.get(getTableDeviceID(row));
+      for (int c = 0; c < types.length; c++) {
+        int index = variantColumns.get(c);
+        if (isNull(row, index)) {
+          continue;
+        }
+        VariantArray values = (VariantArray) columns[index];
+        TSDataType source = values.getValueType(row);
+        TSDataType target = types[c];
+        if (source == target) {
+          continue;
+        }
+        if (target == null || !target.isCompatible(source)) {
+          if (nullBitMaps == null || nullBitMaps.length <= index) {
+            nullBitMaps =
+                nullBitMaps == null
+                    ? new BitMap[columns.length]
+                    : Arrays.copyOf(nullBitMaps, columns.length);
+          }
+          if (nullBitMaps[index] == null) {
+            nullBitMaps[index] = new BitMap(rowCount);
+          }
+          nullBitMaps[index].mark(row);
+          values.clear(row);
+        } else {
+          Object converted = target.castFromSingleValue(source, values.getObject(row));
+          values.setValue(row, TsPrimitiveType.getByType(target, converted), target);
+        }
+      }
+      if (dest != row) {
+        moveTabletRow(row, dest);
+      }
+      dest++;
+    }
+    rowCount = dest;
+  }
+
+  private void moveTabletRow(int row, int dest) {
+    times[dest] = times[row];
+    deviceIDs[dest] = deviceIDs[row];
+    for (int i = 0; i < columns.length; i++) {
+      if (columns[i] instanceof VariantArray values) {
+        values.copyFrom(values, row, dest, 1);
+      } else if (columns[i] != null) {
+        System.arraycopy(columns[i], row, columns[i], dest, 1);
+      }
+      if (nullBitMaps != null && i < nullBitMaps.length && nullBitMaps[i] != null) {
+        if (nullBitMaps[i].isMarked(row)) {
+          nullBitMaps[i].mark(dest);
+        } else {
+          nullBitMaps[i].unmark(dest);
+        }
+      }
+    }
   }
 
   public IDeviceID getTableDeviceID(int rowIdx) {

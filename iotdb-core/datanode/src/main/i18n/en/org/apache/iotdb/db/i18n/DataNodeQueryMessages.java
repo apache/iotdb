@@ -5158,4 +5158,10 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927 =
       "Variant column index out of range: %s";
+  public static final String EXCEPTION_VARIANT_IS_ONLY_SUPPORTED_FOR_TABLE_FIELD_COLUMNS_59857AD2 =
+      "VARIANT is only supported for table FIELD columns";
+
+  public static final String EXCEPTION_INCONSISTENT_VARIANT_NULL_MARKER_AT_COLUMN_ARG_ROW_ARG_BC1EDF3F =
+      "Inconsistent VARIANT null marker at column %s, row %d";
+
 }

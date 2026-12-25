@@ -5856,4 +5856,10 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927 =
       "Variant 列索引越界：%s";
+  public static final String EXCEPTION_VARIANT_IS_ONLY_SUPPORTED_FOR_TABLE_FIELD_COLUMNS_59857AD2 =
+      "仅表模型的 FIELD 列支持 VARIANT 类型";
+
+  public static final String EXCEPTION_INCONSISTENT_VARIANT_NULL_MARKER_AT_COLUMN_ARG_ROW_ARG_BC1EDF3F =
+      "VARIANT 列 %s 第 %d 行的空值标记与位图不一致";
+
 }

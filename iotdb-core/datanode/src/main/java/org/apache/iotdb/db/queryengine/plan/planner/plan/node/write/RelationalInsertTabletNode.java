@@ -35,6 +35,8 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.WritePlanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.AbstractMemTable;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.AlignedWritableMemChunkGroup;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.IWritableMemChunkGroup;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.utils.BitMapUtils;
@@ -47,6 +49,7 @@ import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.DataInputStream;
@@ -54,6 +57,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -412,6 +416,9 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
 
   @Override
   public List<Pair<IDeviceID, Integer>> splitByDevice(int start, int end) {
+    if (singleDevice) {
+      return Collections.singletonList(new Pair<>(getDeviceID(start), end));
+    }
     List<Pair<IDeviceID, Integer>> result = new ArrayList<>();
     IDeviceID prevDeviceId = getDeviceID(start);
 
@@ -420,7 +427,7 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
       IDeviceID currentDeviceId = getDeviceID(i);
       if (!currentDeviceId.equals(prevDeviceId)) {
         result.add(new Pair<>(prevDeviceId, i));
-        prevDeviceId = getDeviceID(i);
+        prevDeviceId = currentDeviceId;
       }
     }
     result.add(new Pair<>(prevDeviceId, end));
@@ -518,7 +525,11 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
       System.arraycopy(times, start, subNode.times, destLoc, length);
       for (int i = 0; i < subNode.columns.length; i++) {
         if (hasColumnForSplit(i)) {
-          System.arraycopy(columns[i], start, subNode.columns[i], destLoc, length);
+          if (columns[i] instanceof VariantArray source) {
+            ((VariantArray) subNode.columns[i]).copyFrom(source, start, destLoc, length);
+          } else {
+            System.arraycopy(columns[i], start, subNode.columns[i], destLoc, length);
+          }
         }
         if (subNode.bitMaps != null
             && subNode.bitMaps[i] != null
@@ -538,8 +549,40 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
     return result;
   }
 
+  public boolean hasVariantColumn() {
+    if (dataTypes != null) {
+      for (TSDataType type : dataTypes) {
+        if (type == TSDataType.VARIANT) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  public void checkDataType(
+      IMemTable memTable,
+      int start,
+      List<Pair<IDeviceID, Integer>> deviceRanges,
+      TSStatus[] results)
+      throws DataTypeInconsistentException {
+    for (Pair<IDeviceID, Integer> range : deviceRanges) {
+      IWritableMemChunkGroup group = memTable.getMemTableMap().get(range.left);
+      if (group instanceof AlignedWritableMemChunkGroup aligned) {
+        aligned.getAlignedMemChunk().checkDataType(this, start, range.right, results);
+      } else if (group != null) {
+        group.checkDataType(this);
+      }
+      start = range.right;
+    }
+  }
+
   @Override
   public void checkDataType(AbstractMemTable memTable) throws DataTypeInconsistentException {
+    if (rowCount > 0 && hasVariantColumn()) {
+      checkDataType(memTable, 0, splitByDevice(0, rowCount), null);
+      return;
+    }
     if (singleDevice) {
       IWritableMemChunkGroup writableMemChunkGroup =
           memTable.getWritableMemChunkGroup(getDeviceID(0));
