@@ -467,7 +467,7 @@ thrift_ssl_client_auth=false
 # Privilege: SECURITY
 enable_https=false
 
-# Whether the REST service requires clients to present a valid certificate over HTTPS.
+# Whether client authentication is required for REST HTTPS connections.
 # This only takes effect when enable_https=true.
 # effectiveMode: restart
 # Datatype: boolean
