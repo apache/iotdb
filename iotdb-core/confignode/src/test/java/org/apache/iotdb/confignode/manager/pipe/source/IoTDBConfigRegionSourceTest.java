@@ -22,6 +22,7 @@ package org.apache.iotdb.confignode.manager.pipe.source;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.event.PipeSnapshotEvent;
 import org.apache.iotdb.commons.pipe.event.PipeWritePlanEvent;
+import org.apache.iotdb.confignode.persistence.schema.CNPhysicalPlanGenerator;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 
@@ -29,6 +30,7 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.util.HashMap;
 
 public class IoTDBConfigRegionSourceTest {
@@ -44,6 +46,19 @@ public class IoTDBConfigRegionSourceTest {
     source.setUserName("");
     Assert.assertSame(event, source.trimRealtimeEventByPrivilege(event).get(0));
     Assert.assertTrue(source.canSkipSnapshotPrivilegeCheck(Mockito.mock(PipeSnapshotEvent.class)));
+  }
+
+  @Test
+  public void testCloseClosesPartiallyConsumedSnapshotGenerator() throws Exception {
+    final IoTDBConfigRegionSource source = new IoTDBConfigRegionSource();
+    final CNPhysicalPlanGenerator generator = Mockito.mock(CNPhysicalPlanGenerator.class);
+    final Field parserField = IoTDBConfigRegionSource.class.getDeclaredField("parser");
+    parserField.setAccessible(true);
+    parserField.set(source, generator);
+
+    source.close();
+
+    Mockito.verify(generator).close();
   }
 
   @Test

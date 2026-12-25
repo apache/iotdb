@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.RecoverProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
@@ -133,6 +134,25 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
   public boolean executeFromValidateTask(ConfigNodeProcedureEnv env) throws PipeException {
     LOGGER.info(
         "CreatePipeProcedureV2: executeFromValidateTask({})", createPipeRequest.getPipeName());
+
+    final Map<String, String> extractorAttributes = createPipeRequest.getExtractorAttributes();
+    if (Objects.nonNull(extractorAttributes)) {
+      createPipeRequest.setExtractorAttributes(
+          PipePluginAgent.normalizeSourceParameters(new PipeParameters(extractorAttributes))
+              .getAttribute());
+    }
+    final Map<String, String> processorAttributes = createPipeRequest.getProcessorAttributes();
+    if (Objects.nonNull(processorAttributes)) {
+      createPipeRequest.setProcessorAttributes(
+          PipePluginAgent.normalizeProcessorParameters(new PipeParameters(processorAttributes))
+              .getAttribute());
+    }
+    final Map<String, String> connectorAttributes = createPipeRequest.getConnectorAttributes();
+    if (Objects.nonNull(connectorAttributes)) {
+      createPipeRequest.setConnectorAttributes(
+          PipePluginAgent.normalizeSinkParameters(new PipeParameters(connectorAttributes))
+              .getAttribute());
+    }
 
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
     pipeManager

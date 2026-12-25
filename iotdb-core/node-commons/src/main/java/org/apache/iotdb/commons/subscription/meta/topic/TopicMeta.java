@@ -22,6 +22,7 @@ package org.apache.iotdb.commons.subscription.meta.topic;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 
 import org.apache.tsfile.utils.PublicBAOS;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -33,11 +34,15 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
 public class TopicMeta {
+
+  private static final Set<String> PIPE_ATTRIBUTE_PREFIXES =
+      Set.of("extractor.", "source.", "processor.", "connector.", "sink.");
 
   private String topicName;
   private long creationTime; // unit in ms
@@ -143,17 +148,19 @@ public class TopicMeta {
     topicMeta.creationTime = ReadWriteIOUtils.readLong(inputStream);
 
     int size = ReadWriteIOUtils.readInt(inputStream);
+    final Map<String, String> topicAttributes = new HashMap<>();
     for (int i = 0; i < size; i++) {
       final String key = ReadWriteIOUtils.readString(inputStream);
       final String value = ReadWriteIOUtils.readString(inputStream);
-      topicMeta.config.getAttribute().put(key, value);
+      topicAttributes.put(key, value);
     }
+    topicMeta.config =
+        new TopicConfig(TopicProperty.normalizeAttributesForDeserialization(topicAttributes));
 
     size = ReadWriteIOUtils.readInt(inputStream);
     for (int i = 0; i < size; i++) {
       topicMeta.subscribedConsumerGroupIds.add(ReadWriteIOUtils.readString(inputStream));
     }
-
     return topicMeta;
   }
 
@@ -164,17 +171,19 @@ public class TopicMeta {
     topicMeta.creationTime = ReadWriteIOUtils.readLong(byteBuffer);
 
     int size = ReadWriteIOUtils.readInt(byteBuffer);
+    final Map<String, String> topicAttributes = new HashMap<>();
     for (int i = 0; i < size; i++) {
       final String key = ReadWriteIOUtils.readString(byteBuffer);
       final String value = ReadWriteIOUtils.readString(byteBuffer);
-      topicMeta.config.getAttribute().put(key, value);
+      topicAttributes.put(key, value);
     }
+    topicMeta.config =
+        new TopicConfig(TopicProperty.normalizeAttributesForDeserialization(topicAttributes));
 
     size = ReadWriteIOUtils.readInt(byteBuffer);
     for (int i = 0; i < size; i++) {
       topicMeta.subscribedConsumerGroupIds.add(ReadWriteIOUtils.readString(byteBuffer));
     }
-
     return topicMeta;
   }
 
@@ -208,7 +217,7 @@ public class TopicMeta {
     // loose range
     extractorAttributes.putAll(config.getAttributesWithSourceLooseRange());
     // backdoor configs
-    extractorAttributes.putAll(config.getAttributesWithSourcePrefix());
+    putAllWithEquivalentKeys(extractorAttributes, config.getAttributesWithSourcePrefix());
     return extractorAttributes;
   }
 
@@ -223,8 +232,32 @@ public class TopicMeta {
     connectorAttributes.put(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY, consumerGroupId);
     connectorAttributes.putAll(config.getAttributesWithSinkFormat());
     // backdoor configs
-    connectorAttributes.putAll(config.getAttributesWithSinkPrefix());
+    putAllWithEquivalentKeys(connectorAttributes, config.getAttributesWithSinkPrefix());
     return connectorAttributes;
+  }
+
+  private static void putAllWithEquivalentKeys(
+      final Map<String, String> attributes, final Map<String, String> overrides) {
+    for (final String overrideKey : overrides.keySet()) {
+      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
+      attributes
+          .keySet()
+          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
+    }
+    attributes.putAll(overrides);
+  }
+
+  private static String reducePipeAttributeKey(final String key) {
+    if (key == null) {
+      return null;
+    }
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    for (final String prefix : PIPE_ATTRIBUTE_PREFIXES) {
+      if (normalizedKey.startsWith(prefix)) {
+        return normalizedKey.substring(prefix.length());
+      }
+    }
+    return normalizedKey;
   }
 
   ////////////////////////////////////// Object ////////////////////////////////

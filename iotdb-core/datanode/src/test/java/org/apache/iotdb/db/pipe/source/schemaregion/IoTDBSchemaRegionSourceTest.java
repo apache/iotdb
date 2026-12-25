@@ -21,10 +21,13 @@ package org.apache.iotdb.db.pipe.source.schemaregion;
 
 import org.apache.iotdb.commons.pipe.event.PipeSnapshotEvent;
 import org.apache.iotdb.commons.pipe.event.PipeWritePlanEvent;
+import org.apache.iotdb.db.tools.schema.SRStatementGenerator;
 
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
+
+import java.lang.reflect.Field;
 
 public class IoTDBSchemaRegionSourceTest {
 
@@ -35,5 +38,18 @@ public class IoTDBSchemaRegionSourceTest {
 
     Assert.assertSame(event, source.trimRealtimeEventByPrivilege(event).get(0));
     Assert.assertTrue(source.canSkipSnapshotPrivilegeCheck(Mockito.mock(PipeSnapshotEvent.class)));
+  }
+
+  @Test
+  public void testCloseClosesPartiallyConsumedSnapshotGenerator() throws Exception {
+    final IoTDBSchemaRegionSource source = new IoTDBSchemaRegionSource();
+    final SRStatementGenerator generator = Mockito.mock(SRStatementGenerator.class);
+    final Field generatorField = IoTDBSchemaRegionSource.class.getDeclaredField("generator");
+    generatorField.setAccessible(true);
+    generatorField.set(source, generator);
+
+    source.close();
+
+    Mockito.verify(generator).close();
   }
 }

@@ -19,22 +19,105 @@
 
 package org.apache.iotdb.confignode.procedure.impl.pipe.task;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.PermissionManager;
+import org.apache.iotdb.confignode.manager.pipe.coordinator.PipeManager;
+import org.apache.iotdb.confignode.manager.pipe.coordinator.plugin.PipePluginCoordinator;
+import org.apache.iotdb.confignode.persistence.pipe.PipePluginInfo;
+import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
+import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
+import org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.utils.PublicBAOS;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class AlterPipeProcedureV2Test {
+  @Test
+  public void testExplicitSourcePasswordIsCheckedOnAlter() {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final PermissionManager permissionManager = Mockito.mock(PermissionManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getPermissionManager()).thenReturn(permissionManager);
+    Mockito.when(permissionManager.login("sourceUser", "raw-password", true))
+        .thenReturn(
+            new TPermissionInfoResp()
+                .setStatus(new TSStatus(TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode())));
+    Mockito.when(permissionManager.login4Pipe("sourceUser", "raw-password"))
+        .thenReturn("hashed-password");
+
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(PipeSourceConstant.SOURCE_KEY, "iotdb-source");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "sourceUser");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "raw-password");
+    sourceAttributes.put(
+        SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString());
+
+    AlterPipeProcedureV2.checkAndEnrichSourceAuthentication(env, sourceAttributes);
+
+    assertEquals(
+        "hashed-password", sourceAttributes.get(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY));
+    Mockito.verify(permissionManager).login("sourceUser", "raw-password", true);
+    Mockito.verify(permissionManager).login4Pipe("sourceUser", "raw-password");
+  }
+
+  @Test
+  public void testValidateNormalizesReplaceAllAttributesBeforePluginExistence() throws Exception {
+    final Map<String, String> extractorAttributes = Map.of(PipeSourceConstant.SOURCE_KEY, " ");
+    final Map<String, String> processorAttributes = Map.of(" PROCESSOR ", " ");
+    final Map<String, String> connectorAttributes = Map.of(PipeSinkConstant.CONNECTOR_KEY, " ");
+    final TAlterPipeReq request =
+        new TAlterPipeReq("normalizedPipe", processorAttributes, connectorAttributes, true, true)
+            .setExtractorAttributes(extractorAttributes)
+            .setIsReplaceAllExtractorAttributes(true);
+
+    final PipeTaskInfo taskInfo = Mockito.mock(PipeTaskInfo.class);
+    Mockito.when(taskInfo.checkAndUpdateRequestBeforeAlterPipe(request)).thenReturn(true);
+    final TestableAlterPipeProcedureV2 procedure =
+        new TestableAlterPipeProcedureV2(request, taskInfo);
+
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final PipeManager pipeManager = Mockito.mock(PipeManager.class);
+    final PipePluginCoordinator pipePluginCoordinator = Mockito.mock(PipePluginCoordinator.class);
+    final PipePluginInfo pipePluginInfo = Mockito.mock(PipePluginInfo.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getPipeManager()).thenReturn(pipeManager);
+    Mockito.when(pipeManager.getPipePluginCoordinator()).thenReturn(pipePluginCoordinator);
+    Mockito.when(pipePluginCoordinator.getPipePluginInfo()).thenReturn(pipePluginInfo);
+
+    assertTrue(procedure.executeFromValidateTask(env));
+
+    assertEquals(Collections.emptyMap(), request.getExtractorAttributes());
+    assertEquals(Collections.emptyMap(), request.getProcessorAttributes());
+    assertEquals(Collections.emptyMap(), request.getConnectorAttributes());
+    Mockito.verify(pipePluginInfo)
+        .checkPipePluginExistence(
+            Mockito.eq(Collections.emptyMap()),
+            Mockito.eq(Collections.emptyMap()),
+            Mockito.eq(Collections.emptyMap()));
+  }
+
   @Test
   public void serializeDeserializeTest() {
     PublicBAOS byteArrayOutputStream = new PublicBAOS();
@@ -66,6 +149,14 @@ public class AlterPipeProcedureV2Test {
       assertEquals(proc, proc2);
     } catch (Exception e) {
       fail();
+    }
+  }
+
+  private static class TestableAlterPipeProcedureV2 extends AlterPipeProcedureV2 {
+    private TestableAlterPipeProcedureV2(
+        final TAlterPipeReq alterPipeRequest, final PipeTaskInfo pipeTaskInfo) throws Exception {
+      super(alterPipeRequest);
+      this.pipeTaskInfo = new AtomicReference<>(pipeTaskInfo);
     }
   }
 }

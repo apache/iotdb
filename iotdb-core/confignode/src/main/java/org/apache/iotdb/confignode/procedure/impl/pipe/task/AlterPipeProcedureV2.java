@@ -24,12 +24,14 @@ import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.schema.SchemaConstant;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
@@ -43,6 +45,7 @@ import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -104,11 +107,32 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     LOGGER.info(
         "AlterPipeProcedureV2: executeFromValidateTask({})", alterPipeRequest.getPipeName());
 
+    if (alterPipeRequest.isReplaceAllExtractorAttributes) {
+      alterPipeRequest.setExtractorAttributes(
+          PipePluginAgent.normalizeSourceParameters(
+                  new PipeParameters(alterPipeRequest.getExtractorAttributes()))
+              .getAttribute());
+    }
+    if (alterPipeRequest.isReplaceAllProcessorAttributes) {
+      alterPipeRequest.setProcessorAttributes(
+          PipePluginAgent.normalizeProcessorParameters(
+                  new PipeParameters(alterPipeRequest.getProcessorAttributes()))
+              .getAttribute());
+    }
+    if (alterPipeRequest.isReplaceAllConnectorAttributes) {
+      alterPipeRequest.setConnectorAttributes(
+          PipePluginAgent.normalizeSinkParameters(
+                  new PipeParameters(alterPipeRequest.getConnectorAttributes()))
+              .getAttribute());
+    }
+
     // We should execute checkBeforeAlterPipe before checking the pipe plugin. This method will
     // update the alterPipeRequest based on the alterPipeRequest and existing pipe metadata.
     if (!pipeTaskInfo.get().checkAndUpdateRequestBeforeAlterPipe(alterPipeRequest)) {
       return false;
     }
+
+    checkAndEnrichSourceAuthentication(env, alterPipeRequest.getExtractorAttributes());
 
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
     pipeManager
@@ -120,6 +144,16 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
             alterPipeRequest.getConnectorAttributes());
 
     return true;
+  }
+
+  static void checkAndEnrichSourceAuthentication(
+      final ConfigNodeProcedureEnv env, final Map<String, String> sourceAttributes) {
+    if (sourceAttributes == null
+        || new PipeParameters(sourceAttributes)
+            .getBooleanOrDefault(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false)) {
+      return;
+    }
+    CreatePipeProcedureV2.checkAndEnrichSourceAuthentication(env, sourceAttributes);
   }
 
   @Override

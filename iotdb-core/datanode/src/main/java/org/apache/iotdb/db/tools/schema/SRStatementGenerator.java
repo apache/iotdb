@@ -83,6 +83,7 @@ public class SRStatementGenerator implements Iterator<Statement>, Iterable<State
   private final InputStream inputStream;
 
   private final FileChannel tagFileChannel;
+  private boolean closed;
 
   // Mem-control
   private final MemSchemaRegionStatistics schemaRegionStatistics =
@@ -212,6 +213,38 @@ public class SRStatementGenerator implements Iterator<Statement>, Iterable<State
   public void checkException() throws IOException {
     if (lastExcept != null) {
       throw new IOException(lastExcept);
+    }
+  }
+
+  public void close() throws IOException {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    IOException exception = null;
+    try {
+      inputStream.close();
+    } catch (final IOException e) {
+      exception = e;
+    }
+    try {
+      if (tagFileChannel != null) {
+        tagFileChannel.close();
+      }
+    } catch (final IOException e) {
+      if (exception == null) {
+        exception = e;
+      } else {
+        exception.addSuppressed(e);
+      }
+    } finally {
+      schemaRegionStatistics.clear();
+      ancestors.clear();
+      restChildrenNum.clear();
+      statements.clear();
+    }
+    if (exception != null) {
+      throw exception;
     }
   }
 

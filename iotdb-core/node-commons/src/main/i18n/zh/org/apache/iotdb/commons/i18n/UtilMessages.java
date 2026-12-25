@@ -23,6 +23,10 @@ public final class UtilMessages {
   private UtilMessages() {}
 
   public static final String
+      EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336 =
+          "去除首尾空格并统一大小写后，Pipe 属性键重复：%s";
+
+  public static final String
       EXCEPTION_FAILED_TO_TAKE_SNAPSHOT_FOR_CONSENSUS_GROUP_ARG_IN_ARG_CHECK_STATE_MACHINE_LOGS_FOR_THE_UNDERLYING_CAUSE_74663D2D =
           "为共识组 %s 在 %s 创建快照失败；请检查状态机日志以获取底层原因";
 

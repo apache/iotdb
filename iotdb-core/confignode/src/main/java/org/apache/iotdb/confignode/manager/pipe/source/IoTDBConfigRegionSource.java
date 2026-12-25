@@ -236,6 +236,11 @@ public class IoTDBConfigRegionSource extends IoTDBNonDataRegionSource {
     }
     hasBeenClosed.set(true);
 
+    if (Objects.nonNull(parser)) {
+      parser.close();
+      parser = null;
+    }
+
     if (!hasBeenStarted.get()) {
       return;
     }

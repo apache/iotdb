@@ -323,6 +323,13 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
     }
     hasBeenClosed.set(true);
 
+    if (Objects.nonNull(generator)) {
+      generator.close();
+      generator = null;
+    }
+    remainBatches = null;
+    batchVisitor.clear();
+
     if (!hasBeenStarted.get()) {
       return;
     }

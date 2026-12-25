@@ -178,6 +178,38 @@ public class CNPhysicalPlanGenerator
     }
   }
 
+  public void close() throws IOException {
+    IOException exception = null;
+    try {
+      if (inputStream != null) {
+        inputStream.close();
+      }
+    } catch (final IOException e) {
+      exception = e;
+    } finally {
+      inputStream = null;
+    }
+    try {
+      if (templateInputStream != null) {
+        templateInputStream.close();
+      }
+    } catch (final IOException e) {
+      if (exception == null) {
+        exception = e;
+      } else {
+        exception.addSuppressed(e);
+      }
+    } finally {
+      templateInputStream = null;
+    }
+    planDeque.clear();
+    templateNodeList.clear();
+    templateTable.clear();
+    if (exception != null) {
+      throw exception;
+    }
+  }
+
   private void generateUserRolePhysicalPlan(boolean isUser) {
     try (DataInputStream dataInputStream =
         new DataInputStream(new BufferedInputStream(inputStream))) {

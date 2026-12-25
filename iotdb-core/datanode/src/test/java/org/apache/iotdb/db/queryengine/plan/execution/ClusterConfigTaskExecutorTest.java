@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution;
 
+import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.db.exception.sql.SemanticException;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskVisitor;
@@ -26,12 +27,15 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.executor.ClusterCon
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.File;
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
 
 import static org.junit.Assert.fail;
 
@@ -46,6 +50,26 @@ public class ClusterConfigTaskExecutorTest {
 
     Assert.assertThrows(
         SemanticException.class, () -> new ConfigTaskVisitor().visitCreatePipe(statement, null));
+  }
+
+  @Test
+  public void testCreatePipeDuplicateNormalizedSourceKeysReturnPipeError() {
+    final CreatePipeStatement statement = new CreatePipeStatement(StatementType.CREATE_PIPE);
+    statement.setSourceAttributes(
+        Map.of(
+            "extractor", "iotdb-extractor",
+            "extractor.path", "root.sg.**",
+            " Extractor.Path ", "root.other.**"));
+
+    final ExecutionException exception =
+        Assert.assertThrows(
+            ExecutionException.class,
+            () -> ClusterConfigTaskExecutor.getInstance().createPipe(statement).get());
+
+    Assert.assertTrue(exception.getCause() instanceof IoTDBException);
+    Assert.assertEquals(
+        TSStatusCode.PIPE_ERROR.getStatusCode(),
+        ((IoTDBException) exception.getCause()).getErrorCode());
   }
 
   @Test

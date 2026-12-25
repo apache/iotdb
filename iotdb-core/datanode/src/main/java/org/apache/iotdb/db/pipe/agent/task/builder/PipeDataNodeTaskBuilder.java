@@ -322,7 +322,11 @@ public class PipeDataNodeTaskBuilder {
         BuiltinPipePlugin.WRITE_BACK_CONNECTOR.getPipePluginName().equals(sinkPluginName)
             || BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName().equals(sinkPluginName);
 
-    if (isSourceExternal && isWriteBackSink) {
+    if (isSourceExternal
+        && isWriteBackSink
+        && !sinkParameters.hasAnyAttributes(
+            PipeSinkConstant.CONNECTOR_USE_EVENT_USER_NAME_KEY,
+            PipeSinkConstant.SINK_USE_EVENT_USER_NAME_KEY)) {
       sinkParameters.addAttribute(
           PipeSinkConstant.CONNECTOR_USE_EVENT_USER_NAME_KEY, Boolean.TRUE.toString());
     }
