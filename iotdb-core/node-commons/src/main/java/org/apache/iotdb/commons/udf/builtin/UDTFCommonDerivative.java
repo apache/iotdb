@@ -27,13 +27,15 @@ import org.apache.iotdb.udf.api.type.Type;
 
 import java.io.IOException;
 
+import static org.apache.iotdb.commons.utils.CommonDateTimeUtils.timeDifferenceAsDouble;
+
 public class UDTFCommonDerivative extends UDTFDerivative {
 
   @Override
   protected void doTransform(Row row, PointCollector collector)
       throws UDFInputSeriesDataTypeNotValidException, IOException {
     long currentTime = row.getTime();
-    double timeDelta = (double) currentTime - previousTime;
+    double timeDelta = timeDifferenceAsDouble(currentTime, previousTime);
     switch (dataType) {
       case INT32:
         int currentInt = row.getInt(0);
