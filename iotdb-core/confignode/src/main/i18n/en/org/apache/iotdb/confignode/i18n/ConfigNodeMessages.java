@@ -165,5 +165,30 @@ public final class ConfigNodeMessages {
       MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F =
           "ConfigNode leader service transition failed. See the ConfigNode logs for details.";
 
+  public static final String EXCEPTION_UNABLE_TO_PARSE_CONFIG_REGION_SNAPSHOT_F15F41F1 =
+      "Unable to parse config-region snapshot.";
+  public static final String
+      EXCEPTION_EXCEPTION_ENCOUNTERED_WHEN_TRIGGERING_SCHEMA_REGION_SNAPSHOT_CA44068C =
+          "Exception encountered when triggering schema region snapshot.";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C =
+      "Failed to check source password for pipe %s.";
+  public static final String
+      EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_PERMISSION_TO_TRANSFER_CONFIG_REGION_PLAN_ARG_B32A33DB =
+          "Source user %s does not have permission to transfer config-region plan %s.";
+  public static final String
+      MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F =
+          "Pipe receiver connection identity does not match the logged-in session.";
+  public static final String
+      EXCEPTION_FAILED_TO_RETRIEVE_SCHEMA_TEMPLATE_PATHS_WHILE_CHECKING_SOURCE_PRIVILEGES_80D3825D =
+          "Failed to retrieve schema template paths while checking source privileges.";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SCHEMA_TEMPLATE_PRIVILEGES_FOR_ARG_827EB0A2 =
+      "Failed to check schema template privileges for %s.";
+  public static final String
+      EXCEPTION_CONFIG_NODE_RETURNED_NO_STATUS_WHILE_CHECKING_SOURCE_PRIVILEGES_276D5DDB =
+          "ConfigNode returned no status while checking source privileges.";
+  public static final String
+      EXCEPTION_FAILED_TO_CHECK_SOURCE_PRIVILEGES_CONFIG_NODE_RETURNED_STATUS_ARG_C318A847 =
+          "Failed to check source privileges. ConfigNode returned status %s.";
+
   private ConfigNodeMessages() {}
 }

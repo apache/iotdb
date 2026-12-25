@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
+import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.InternalClientSession;
@@ -181,7 +182,30 @@ public class LoadTsFileDataTypeConverter {
   private TSStatus executeForTreeModel(
       final Statement statement, final boolean allowAutoCreateSchema) {
     final IClientSession session;
-    final boolean needToCreateSession = SESSION_MANAGER.getCurrSession() == null;
+    final IClientSession currentSession = SESSION_MANAGER.getCurrSession();
+    final boolean needToCreateSession = currentSession == null;
+    final SessionInfo loadSessionInfo = context == null ? null : context.getSession();
+    final String loadUsername = loadSessionInfo == null ? null : loadSessionInfo.getUserName();
+    if (isGeneratedByPipe && (loadUsername == null || loadUsername.isEmpty())) {
+      return new TSStatus(TSStatusCode.NOT_LOGIN.getStatusCode())
+          .setMessage(
+              StorageEngineMessages
+                  .MESSAGE_THE_AUTHENTICATED_USER_FOR_PIPE_LOAD_COULD_NOT_BE_RESOLVED_33BBF615);
+    }
+    if (isGeneratedByPipe && !needToCreateSession) {
+      if (!currentSession.isLogin()) {
+        return new TSStatus(TSStatusCode.NOT_LOGIN.getStatusCode())
+            .setMessage(
+                StorageEngineMessages
+                    .MESSAGE_THE_CURRENT_SESSION_FOR_PIPE_LOAD_IS_NOT_AUTHENTICATED_FE2CA5ED);
+      }
+      if (!loadUsername.equals(currentSession.getUsername())) {
+        return new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode())
+            .setMessage(
+                StorageEngineMessages
+                    .MESSAGE_THE_AUTHENTICATED_USER_FOR_PIPE_LOAD_DOES_NOT_MATCH_THE_CURRENT_SESSION_398FDA94);
+      }
+    }
     if (needToCreateSession) {
       session =
           new InternalClientSession(
@@ -189,7 +213,8 @@ public class LoadTsFileDataTypeConverter {
                   "%s_%s",
                   LoadTsFileDataTypeConverter.class.getSimpleName(),
                   Thread.currentThread().getName()));
-      session.setUsername(AuthorityChecker.SUPER_USER);
+      session.setUsername(
+          loadSessionInfo == null ? AuthorityChecker.SUPER_USER : loadSessionInfo.getUserName());
       session.setClientVersion(IoTDBConstant.ClientVersion.V_1_0);
       session.setZoneId(ZoneId.systemDefault());
 

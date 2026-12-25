@@ -92,6 +92,42 @@ public final class DataNodePipeMessages {
           "此 Connector 仅支持 PipeInsertNodeTabletInsertionEvent 和 PipeRawTabletInsertionEvent。忽略 {}。";
 
   public static final String
+      MESSAGE_PIPE_RECEIVER_CONNECTION_IDENTITY_DOES_NOT_MATCH_THE_LOGGED_IN_SESSION_453B304F =
+          "Pipe receiver 连接身份与已登录 session 不匹配。";
+  public static final String
+      EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_READ_DATA_PRIVILEGE_FOR_MEASUREMENTS_ARG_EDB6295A =
+          "Source 用户 %s 对 measurements %s 没有 READ_DATA 权限。";
+  public static final String
+      EXCEPTION_FAILED_TO_CONSTRUCT_A_SOURCE_MEASUREMENT_PATH_FOR_PRIVILEGE_CHECKING_D0954F1D =
+          "构造 source 权限校验所需的 measurement path 失败。";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SCHEMA_SNAPSHOT_PRIVILEGE_F9F1B4F7 =
+      "校验 schema snapshot 权限失败。";
+  public static final String
+      EXCEPTION_EXCEPTION_ENCOUNTERED_WHEN_TRIGGERING_SCHEMA_REGION_SNAPSHOT_CA44068C =
+          "触发 schema region snapshot 时发生异常。";
+  public static final String EXCEPTION_UNABLE_TO_PARSE_SCHEMA_REGION_SNAPSHOT_104C168F =
+      "无法解析 schema-region snapshot。";
+  public static final String EXCEPTION_FAILED_TO_PARSE_SCHEMA_REGION_SNAPSHOT_6E96A297 =
+      "解析 schema-region snapshot 失败。";
+  public static final String EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C =
+      "校验 Pipe %s 的 source password 失败。";
+  public static final String
+      EXCEPTION_SOURCE_USER_ARG_LACKS_ARG_PRIVILEGE_FOR_SCHEMA_EVENT_ARG_DC69C5E7 =
+          "Source 用户 %s 缺少 %s 权限，无法处理 schema event %s。";
+  public static final String
+      EXCEPTION_FAILED_TO_CHECK_READ_DATA_PRIVILEGE_FOR_SCHEMA_EVENT_E98DE143 =
+          "校验 schema event 的 READ_DATA 权限失败。";
+  public static final String EXCEPTION_UNSUPPORTED_STATEMENT_IN_TREE_SCHEMA_SNAPSHOT_ARG_C9185CB1 =
+      "tree schema snapshot 中不支持 statement：%s。";
+  public static final String
+      EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_PASSWORD_MUST_BE_SET_WHEN_SOURCE_USERNAME_IS_SPECIFIED_890ACF8B =
+          "无法%s Pipe %s：指定 source username 时必须设置 source password。";
+  public static final String
+      EXCEPTION_FAILED_TO_ARG_PIPE_ARG_SOURCE_USERNAME_MUST_BE_SET_WHEN_SOURCE_PASSWORD_IS_SPECIFIED_B4E5EEFF =
+          "无法%s Pipe %s：指定 source password 时必须设置 source username。";
+  public static final String EXCEPTION_PIPE_SOURCE_CREATOR_IDENTITY_IS_UNAVAILABLE_DE842934 =
+      "Pipe source 创建者身份不可用。";
+  public static final String
       LOG_EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN_F9B6163D =
           "停机期间持久化所有 Pipe 进度索引时发生异常。";
   public static final String

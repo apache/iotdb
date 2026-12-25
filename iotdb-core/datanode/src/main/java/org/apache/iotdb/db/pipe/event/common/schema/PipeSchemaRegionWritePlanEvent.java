@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.event.PipeWritePlanEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
+import org.apache.iotdb.db.pipe.source.schemaregion.PipePlanTreePrivilegeParseVisitor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
@@ -31,6 +32,8 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNo
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
 import java.nio.ByteBuffer;
+import java.util.Collections;
+import java.util.Optional;
 
 public class PipeSchemaRegionWritePlanEvent extends PipeWritePlanEvent {
 
@@ -58,6 +61,28 @@ public class PipeSchemaRegionWritePlanEvent extends PipeWritePlanEvent {
 
   public PlanNode getPlanNode() {
     return planNode;
+  }
+
+  @Override
+  public void throwIfNoPrivilege() {
+    if (!isSourcePrivilegeCheckEnabled() || !(planNode instanceof DeleteDataNode)) {
+      return;
+    }
+
+    final DeleteDataNode deleteDataNode = (DeleteDataNode) planNode;
+    final Optional<PlanNode> authorizedPlanNode =
+        new PipePlanTreePrivilegeParseVisitor(isSkipIfNoPrivileges())
+            .process(
+                deleteDataNode,
+                getSourceUserEntity() == null ? null : getSourceUserEntity().getUsername());
+    planNode =
+        authorizedPlanNode.orElseGet(
+            () ->
+                new DeleteDataNode(
+                    deleteDataNode.getPlanNodeId(),
+                    Collections.emptyList(),
+                    deleteDataNode.getDeleteStartTime(),
+                    deleteDataNode.getDeleteEndTime()));
   }
 
   @Override

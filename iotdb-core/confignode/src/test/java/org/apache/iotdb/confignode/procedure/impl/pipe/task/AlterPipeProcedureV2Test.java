@@ -19,9 +19,12 @@
 
 package org.apache.iotdb.confignode.procedure.impl.pipe.task;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.manager.PermissionManager;
 import org.apache.iotdb.confignode.manager.pipe.coordinator.PipeManager;
 import org.apache.iotdb.confignode.manager.pipe.coordinator.plugin.PipePluginCoordinator;
 import org.apache.iotdb.confignode.persistence.pipe.PipePluginInfo;
@@ -30,6 +33,8 @@ import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
+import org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.utils.PublicBAOS;
 import org.junit.Test;
@@ -47,6 +52,35 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class AlterPipeProcedureV2Test {
+  @Test
+  public void testExplicitSourcePasswordIsCheckedOnAlter() {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final PermissionManager permissionManager = Mockito.mock(PermissionManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getPermissionManager()).thenReturn(permissionManager);
+    Mockito.when(permissionManager.login("sourceUser", "raw-password", true))
+        .thenReturn(
+            new TPermissionInfoResp()
+                .setStatus(new TSStatus(TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode())));
+    Mockito.when(permissionManager.login4Pipe("sourceUser", "raw-password"))
+        .thenReturn("hashed-password");
+
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put(PipeSourceConstant.SOURCE_KEY, "iotdb-source");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "sourceUser");
+    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "raw-password");
+    sourceAttributes.put(
+        SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString());
+
+    AlterPipeProcedureV2.checkAndEnrichSourceAuthentication(env, sourceAttributes);
+
+    assertEquals(
+        "hashed-password", sourceAttributes.get(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY));
+    Mockito.verify(permissionManager).login("sourceUser", "raw-password", true);
+    Mockito.verify(permissionManager).login4Pipe("sourceUser", "raw-password");
+  }
+
   @Test
   public void testValidateNormalizesReplaceAllAttributesBeforePluginExistence() throws Exception {
     final Map<String, String> extractorAttributes = Map.of(PipeSourceConstant.SOURCE_KEY, " ");

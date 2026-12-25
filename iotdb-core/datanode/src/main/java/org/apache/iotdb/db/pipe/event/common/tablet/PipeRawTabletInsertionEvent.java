@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.ref.PipePhantomReferenceManager.PipeEventResource;
 import org.apache.iotdb.commons.utils.TestOnly;
+import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.pipe.event.ReferenceTrackableEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
@@ -65,6 +66,8 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
   private final AtomicBoolean generatedEventOutcomeReported = new AtomicBoolean(false);
   private boolean needToReport;
   private volatile boolean shouldReportGeneratedEventsOnCommit = true;
+  private boolean tabletFilteringApplied;
+  private Tablet filteredTablet;
 
   private final PipeTabletMemoryBlock allocatedMemoryBlock;
 
@@ -102,6 +105,7 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
                 ? ((PipeRawTabletInsertionEvent) sourceEvent).getSourceTsFileInsertionEvent()
                 : null;
     this.needToReport = needToReport;
+    inheritSourceAuthentication(sourceEvent);
     inheritProgressReportPolicy(sourceEvent);
 
     // Allocate empty memory block, will be resized later.
@@ -252,6 +256,7 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
 
     // Actually release the occupied memory.
     tablet = null;
+    filteredTablet = null;
     dataContainer = null;
 
     // Update metrics of the source event
@@ -492,9 +497,10 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
   }
 
   public Tablet convertToTablet() {
-    if (!shouldParseTimeOrPattern()) {
-      PipeTabletUtils.compactBitMaps(tablet);
-      return tablet;
+    if (!shouldConvertTablet()) {
+      final Tablet result = filteredTablet == null ? tablet : filteredTablet;
+      PipeTabletUtils.compactBitMaps(result);
+      return result;
     }
 
     // if notNullPattern is not "root", we need to convert the tablet
@@ -502,33 +508,58 @@ public class PipeRawTabletInsertionEvent extends EnrichedEvent
       dataContainer =
           new TabletInsertionDataContainer(pipeTaskMeta, this, tablet, isAligned, pipePattern);
     }
-    return dataContainer.convertToTablet();
+    filteredTablet = dataContainer.convertToTablet();
+    tabletFilteringApplied = true;
+    isPatternParsed = true;
+    isTimeParsed = true;
+    return filteredTablet;
   }
 
   public long count() {
-    final Tablet convertedTablet = shouldParseTimeOrPattern() ? convertToTablet() : tablet;
+    final Tablet convertedTablet = convertToTablet();
     return (long) convertedTablet.rowSize * convertedTablet.getSchemas().size();
+  }
+
+  private boolean shouldConvertTablet() {
+    if (tabletFilteringApplied) {
+      return false;
+    }
+    if (shouldParseTimeOrPattern()) {
+      return true;
+    }
+    if (!isSourcePrivilegeCheckEnabled()) {
+      return false;
+    }
+    return getSourceUserEntity() == null
+        || !AuthorityChecker.SUPER_USER.equals(getSourceUserEntity().getUsername());
   }
 
   /////////////////////////// parsePatternOrTime ///////////////////////////
 
   public PipeRawTabletInsertionEvent parseEventWithPatternOrTime() {
-    return new PipeRawTabletInsertionEvent(
-        isTableModelEvent,
-        sourceDatabaseNameFromDataRegion,
-        tableModelDatabaseName,
-        treeModelDatabaseName,
-        convertToTablet(),
-        isAligned,
-        pipeName,
-        creationTime,
-        pipeTaskMeta,
-        this,
-        needToReport);
+    final PipeRawTabletInsertionEvent parsedEvent =
+        new PipeRawTabletInsertionEvent(
+            isTableModelEvent,
+            sourceDatabaseNameFromDataRegion,
+            tableModelDatabaseName,
+            treeModelDatabaseName,
+            convertToTablet(),
+            isAligned,
+            pipeName,
+            creationTime,
+            pipeTaskMeta,
+            this,
+            needToReport);
+    parsedEvent.markTabletFilteringApplied();
+    return parsedEvent;
   }
 
   public boolean hasNoNeedParsingAndIsEmpty() {
-    return !shouldParseTimeOrPattern() && isTabletEmpty(tablet);
+    return isTabletEmpty(convertToTablet());
+  }
+
+  void markTabletFilteringApplied() {
+    tabletFilteringApplied = true;
   }
 
   public static boolean isTabletEmpty(final Tablet tablet) {

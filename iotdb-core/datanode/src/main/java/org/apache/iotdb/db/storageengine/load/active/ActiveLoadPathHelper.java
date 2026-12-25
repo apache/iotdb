@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.storageengine.load.active;
 
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.sql.SemanticException;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
@@ -45,6 +46,8 @@ public final class ActiveLoadPathHelper {
 
   private static final String SEGMENT_SEPARATOR = "-";
   public static final String USER_KEY = "user";
+  public static final String AUTHENTICATED_USER_KEY = "authenticated-user";
+  public static final String PIPE_AUTHENTICATED_USER_KEY = "pipe-authenticated-user";
   public static final String PIPE_CONVERSION_TASK_ID_KEY = "pipe-conversion-task-id";
   private static final String TRANSFER_STAGING_DIRECTORY_PREFIX = ".iotdb-load-staging-";
   // Keep a version in the user path segment so future encryption algorithms can be added safely.
@@ -55,6 +58,8 @@ public final class ActiveLoadPathHelper {
       Collections.unmodifiableList(
           Arrays.asList(
               USER_KEY,
+              AUTHENTICATED_USER_KEY,
+              PIPE_AUTHENTICATED_USER_KEY,
               PIPE_CONVERSION_TASK_ID_KEY,
               LoadTsFileConfigurator.DATABASE_NAME_KEY,
               LoadTsFileConfigurator.DATABASE_LEVEL_KEY,
@@ -241,6 +246,26 @@ public final class ActiveLoadPathHelper {
     return attributes;
   }
 
+  public static boolean hasAttributeSegment(
+      final File file, final File pendingDir, final String key) {
+    if (file == null || key == null || key.isEmpty()) {
+      return false;
+    }
+
+    final String prefix = key + SEGMENT_SEPARATOR;
+    File current = file.getParentFile();
+    while (current != null) {
+      if (pendingDir != null && current.getAbsoluteFile().equals(pendingDir.getAbsoluteFile())) {
+        break;
+      }
+      if (current.getName().startsWith(prefix)) {
+        return true;
+      }
+      current = current.getParentFile();
+    }
+    return false;
+  }
+
   public static File findPendingDirectory(final File file) {
     if (file == null) {
       return null;
@@ -377,6 +402,18 @@ public final class ActiveLoadPathHelper {
       case USER_KEY:
         if (value == null || value.isEmpty()) {
           throw new SemanticException("User name must not be empty.");
+        }
+        break;
+      case AUTHENTICATED_USER_KEY:
+        if (!Boolean.TRUE.toString().equals(value)) {
+          throw new SemanticException(
+              UtilMessages.EXCEPTION_AUTHENTICATED_USER_MARKER_MUST_BE_TRUE_5DD530A0);
+        }
+        break;
+      case PIPE_AUTHENTICATED_USER_KEY:
+        if (!Boolean.TRUE.toString().equals(value)) {
+          throw new SemanticException(
+              UtilMessages.EXCEPTION_PIPE_USER_IDENTITY_MARKER_MUST_BE_TRUE_71AB31EB);
         }
         break;
       default:

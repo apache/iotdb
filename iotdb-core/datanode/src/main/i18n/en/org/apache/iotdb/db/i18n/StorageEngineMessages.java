@@ -67,4 +67,26 @@ public final class StorageEngineMessages {
   public static final String
       EXCEPTION_THE_WAL_ENTRY_SIZE_ARG_EXCEEDS_THE_LIMIT_ARG_WHICH_MAY_BE_A_RESULT_OF_FILE_CORRUPTION_OR_CONFIGURATION_CHANGE_PLEASE_INCREASE_WAL_BUFFER_SIZE_IN_BYTE_OR_QUARANTINE_THE_FILE_ARG_CE8B6A74 =
           "The wal entry size %d exceeds the limit %d, which may be a result of file corruption or configuration change.Please increase wal_buffer_size_in_byte or quarantine the file %s";
+
+  public static final String
+      EXCEPTION_THE_AUTHENTICATED_USER_FOR_ACTIVE_LOAD_COULD_NOT_BE_RESOLVED_B488E465 =
+          "The authenticated user for active LOAD could not be resolved.";
+  public static final String
+      EXCEPTION_THE_ACTIVE_LOAD_USER_DOES_NOT_MATCH_THE_AUTHENTICATED_SESSION_56C43C4E =
+          "The active LOAD user does not match the authenticated session.";
+  public static final String
+      EXCEPTION_THE_AUTHENTICATED_USER_MARKER_FOR_ACTIVE_LOAD_IS_MISSING_D2B46BA1 =
+          "The authenticated user marker for active LOAD is missing.";
+  public static final String
+      MESSAGE_THE_PERSISTED_USER_IDENTITY_FOR_ACTIVE_LOAD_COULD_NOT_BE_RESOLVED_EC5F5564 =
+          "The persisted user identity for active LOAD could not be resolved.";
+  public static final String
+      MESSAGE_THE_AUTHENTICATED_USER_FOR_PIPE_LOAD_COULD_NOT_BE_RESOLVED_33BBF615 =
+          "The authenticated user for pipe LOAD could not be resolved.";
+  public static final String
+      MESSAGE_THE_CURRENT_SESSION_FOR_PIPE_LOAD_IS_NOT_AUTHENTICATED_FE2CA5ED =
+          "The current session for pipe LOAD is not authenticated.";
+  public static final String
+      MESSAGE_THE_AUTHENTICATED_USER_FOR_PIPE_LOAD_DOES_NOT_MATCH_THE_CURRENT_SESSION_398FDA94 =
+          "The authenticated user for pipe LOAD does not match the current session.";
 }
