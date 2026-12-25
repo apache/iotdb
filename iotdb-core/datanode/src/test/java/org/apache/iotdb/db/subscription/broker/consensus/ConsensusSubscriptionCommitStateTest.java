@@ -244,6 +244,11 @@ public class ConsensusSubscriptionCommitStateTest {
       assertTrue(manager.hasPersistedState("cg", "topic", regionId));
       assertTrue(manager.isInitialProgressPending("cg", "topic", regionId));
       assertEquals(tailProposal, manager.getCommittedRegionProgress("cg", "topic", regionId));
+      assertFalse(
+          manager
+              .collectAllRegionProgress(11)
+              .containsKey(
+                  CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 11)));
       final WriterProgress broadcastProgress = new WriterProgress(300L, 3L);
       manager.receiveProgressBroadcast(
           "cg", "topic", regionId.toString(), writerId, broadcastProgress);
@@ -262,6 +267,15 @@ public class ConsensusSubscriptionCommitStateTest {
               .getWriterPositions()
               .get(writerId)
               .equals(broadcastProgress));
+      assertEquals(
+          broadcastProgress,
+          RegionProgress.deserialize(
+                  manager
+                      .collectAllRegionProgress(11)
+                      .get(
+                          CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 11)))
+              .getWriterPositions()
+              .get(writerId));
       assertTrue(manager.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
@@ -330,6 +344,42 @@ public class ConsensusSubscriptionCommitStateTest {
 
       assertEquals(configNodeProgress, manager.getCommittedRegionProgress("cg", "topic", regionId));
       assertFalse(manager.isInitialProgressPending("cg", "topic", regionId));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testPendingTailProposalDoesNotHidePreviouslyCommittedProgress() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("pendingTailPreservesCommittedProgress");
+    try {
+      final DataRegionId regionId = new DataRegionId(23);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
+      final WriterProgress committedProgress = new WriterProgress(100L, 1L);
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      manager.receiveProgressBroadcast(
+          "cg", "topic", regionId.toString(), writerId, committedProgress);
+      manager.initializeStateFromTailProposal(
+          "cg",
+          "topic",
+          regionId,
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L))));
+
+      assertTrue(manager.isInitialProgressPending("cg", "topic", regionId));
+      assertEquals(
+          committedProgress,
+          RegionProgress.deserialize(
+                  manager
+                      .collectAllRegionProgress(11)
+                      .get(
+                          CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 11)))
+              .getWriterPositions()
+              .get(writerId));
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }

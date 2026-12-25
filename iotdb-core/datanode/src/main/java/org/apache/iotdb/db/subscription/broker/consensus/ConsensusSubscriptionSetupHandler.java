@@ -488,6 +488,11 @@ public class ConsensusSubscriptionSetupHandler {
     return regionIds;
   }
 
+  static long resolveTailStartSearchIndex(
+      final boolean hasLocalPersistedState, final long currentSearchIndex) {
+    return hasLocalPersistedState ? currentSearchIndex + 1 : FIRST_CONSENSUS_SEARCH_INDEX;
+  }
+
   private static boolean isConsensusBasedTopicRequired(
       final String topicName, final boolean isTableModel) {
     final String topicMode = SubscriptionAgent.topic().getTopicMode(topicName, isTableModel);
@@ -807,7 +812,13 @@ public class ConsensusSubscriptionSetupHandler {
               commitManager, consumerGroupId, topicName, groupId);
       final boolean hasLocalPersistedState =
           commitManager.hasPersistedState(consumerGroupId, topicName, groupId);
-      final long tailStartSearchIndex = serverImpl.getSearchIndex() + 1;
+      // A region created while the subscription was offline has no committed checkpoint. Start
+      // from its first WAL entry so the setup cannot skip writes that arrived before rebinding.
+      final long tailStartSearchIndex =
+          resolveTailStartSearchIndex(hasLocalPersistedState, serverImpl.getSearchIndex());
+      if (!hasLocalPersistedState) {
+        commitManager.initializeStateWithoutTailProposal(consumerGroupId, topicName, groupId);
+      }
       final long initialRuntimeVersion =
           regionRuntimeVersion.getOrDefault(groupId.convertToTConsensusGroupId(), 0L);
       final boolean initialActive =
@@ -855,8 +866,10 @@ public class ConsensusSubscriptionSetupHandler {
                   initialRuntimeVersion,
                   initialActive,
                   hasLocalPersistedState);
-      commitManager.initializeStateFromTailProposal(
-          consumerGroupId, topicName, groupId, queue.computeTailRegionProgress());
+      if (hasLocalPersistedState) {
+        commitManager.initializeStateFromTailProposal(
+            consumerGroupId, topicName, groupId, queue.computeTailRegionProgress());
+      }
 
       SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
 

@@ -158,6 +158,9 @@ public class ConsensusSubscriptionCommitManager {
   /** Fresh local-tail proposals waiting for ConfigNode to publish an explicit per-region entry. */
   private final Set<String> pendingInitialProgressKeys = ConcurrentHashMap.newKeySet();
 
+  /** Local tail values that are candidates rather than previously committed checkpoints. */
+  private final Set<String> pendingTailProposalKeys = ConcurrentHashMap.newKeySet();
+
   /** New regions that may start from the beginning once ConfigNode explicitly reports no entry. */
   private final Set<String> pendingNewRegionProgressKeys = ConcurrentHashMap.newKeySet();
 
@@ -287,6 +290,7 @@ public class ConsensusSubscriptionCommitManager {
                       state.getProgress().getPersistenceThrottleCounter(),
                       state.getProgress().isExplicitSeekReset()),
                   pendingInitialProgressKeys.contains(entry.getKey()),
+                  pendingTailProposalKeys.contains(entry.getKey()),
                   pendingNewRegionProgressKeys.contains(entry.getKey()),
                   configNodeProgressAvailableKeys.contains(entry.getKey()),
                   tailProposalInitializedKeys.contains(entry.getKey()),
@@ -348,6 +352,8 @@ public class ConsensusSubscriptionCommitManager {
               stateKey.encodedStateKey,
               stateSnapshot.initialProgressPending);
           restoreSetupMarker(
+              pendingTailProposalKeys, stateKey.encodedStateKey, stateSnapshot.tailProposalPending);
+          restoreSetupMarker(
               pendingNewRegionProgressKeys,
               stateKey.encodedStateKey,
               stateSnapshot.newRegionProgressPending);
@@ -398,6 +404,7 @@ public class ConsensusSubscriptionCommitManager {
       }
       removeCommitState(entry.getKey());
       pendingInitialProgressKeys.remove(entry.getKey());
+      pendingTailProposalKeys.remove(entry.getKey());
       pendingNewRegionProgressKeys.remove(entry.getKey());
       configNodeProgressAvailableKeys.remove(entry.getKey());
       tailProposalInitializedKeys.remove(entry.getKey());
@@ -500,6 +507,7 @@ public class ConsensusSubscriptionCommitManager {
         return;
       }
       pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
+      pendingTailProposalKeys.remove(stateKey.encodedStateKey);
 
       final boolean hasLocalPersistedState = hasPersistedStateUnderLock(stateKey);
       final ConsensusSubscriptionCommitState localState =
@@ -524,6 +532,7 @@ public class ConsensusSubscriptionCommitManager {
         } else {
           if (!hasLocalPersistedState) {
             localState.resetForSeek(copyRegionProgress(tailProposal));
+            pendingTailProposalKeys.add(stateKey.encodedStateKey);
           }
           configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
         }
@@ -539,6 +548,7 @@ public class ConsensusSubscriptionCommitManager {
         getCommitStateKey(consumerGroupId, topicName, regionId.toString());
     recoverTopicStatesIfNeeded(stateKey);
     synchronized (getTopicPersistLock(stateKey.topicFileKey)) {
+      pendingTailProposalKeys.remove(stateKey.encodedStateKey);
       final boolean hasLocalPersistedState = hasPersistedStateUnderLock(stateKey);
       final ConsensusSubscriptionCommitState localState =
           commitStates.computeIfAbsent(
@@ -620,6 +630,7 @@ public class ConsensusSubscriptionCommitManager {
         state.resetForSeek(
             resolveInitialProgress(stateKey.encodedStateKey, state, authoritativeProgress));
         pendingInitialProgressKeys.remove(stateKey.encodedStateKey);
+        pendingTailProposalKeys.remove(stateKey.encodedStateKey);
         if (!startNewRegionFromBeginning) {
           pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
         }
@@ -709,6 +720,7 @@ public class ConsensusSubscriptionCommitManager {
           setExplicitSeekReset(stateKey.encodedStateKey, state, false);
         }
         pendingInitialProgressKeys.remove(stateKey.encodedStateKey);
+        pendingTailProposalKeys.remove(stateKey.encodedStateKey);
       }
       persistRegionProgress(stateKey, state);
       if (!startNewRegionFromBeginning) {
@@ -943,6 +955,7 @@ public class ConsensusSubscriptionCommitManager {
     removeCommitState(stateKey.encodedStateKey);
     commitStateKeys.remove(stateKey.encodedStateKey);
     pendingInitialProgressKeys.remove(stateKey.encodedStateKey);
+    pendingTailProposalKeys.remove(stateKey.encodedStateKey);
     pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
     configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
     tailProposalInitializedKeys.remove(stateKey.encodedStateKey);
@@ -967,6 +980,7 @@ public class ConsensusSubscriptionCommitManager {
       if (entry.getValue().sameTopic(consumerGroupId, topicName)) {
         removeCommitState(entry.getKey());
         pendingInitialProgressKeys.remove(entry.getKey());
+        pendingTailProposalKeys.remove(entry.getKey());
         pendingNewRegionProgressKeys.remove(entry.getKey());
         configNodeProgressAvailableKeys.remove(entry.getKey());
         tailProposalInitializedKeys.remove(entry.getKey());
@@ -1121,6 +1135,12 @@ public class ConsensusSubscriptionCommitManager {
         commitStates.entrySet()) {
       final CommitStateKey stateKey = commitStateKeys.get(entry.getKey());
       if (Objects.isNull(stateKey)) {
+        continue;
+      }
+      // A local tail proposal is only a candidate until ConfigNode resolves the initial
+      // checkpoint. Keep prior local checkpoints eligible for synchronization while withholding
+      // only the newly calculated tail candidate.
+      if (pendingTailProposalKeys.contains(stateKey.encodedStateKey)) {
         continue;
       }
       final RegionProgress regionProgress = entry.getValue().getCommittedRegionProgress();
@@ -2016,6 +2036,8 @@ public class ConsensusSubscriptionCommitManager {
 
     private final boolean initialProgressPending;
 
+    private final boolean tailProposalPending;
+
     private final boolean newRegionProgressPending;
 
     private final boolean configNodeProgressAvailable;
@@ -2029,6 +2051,7 @@ public class ConsensusSubscriptionCommitManager {
     private StateSetupSnapshot(
         final SubscriptionConsensusProgress progress,
         final boolean initialProgressPending,
+        final boolean tailProposalPending,
         final boolean newRegionProgressPending,
         final boolean configNodeProgressAvailable,
         final boolean tailProposalInitialized,
@@ -2036,6 +2059,7 @@ public class ConsensusSubscriptionCommitManager {
         final Map<WriterId, WriterProgress> pendingInitialBroadcastProgress) {
       this.progress = progress;
       this.initialProgressPending = initialProgressPending;
+      this.tailProposalPending = tailProposalPending;
       this.newRegionProgressPending = newRegionProgressPending;
       this.configNodeProgressAvailable = configNodeProgressAvailable;
       this.tailProposalInitialized = tailProposalInitialized;

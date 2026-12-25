@@ -117,6 +117,13 @@ public class ConsensusSubscriptionSetupHandlerTest {
   }
 
   @Test
+  public void testQueueStartIndexUsesBeginningWithoutLocalProgress() {
+    assertEquals(1L, ConsensusSubscriptionSetupHandler.resolveTailStartSearchIndex(false, 105352L));
+    assertEquals(
+        105353L, ConsensusSubscriptionSetupHandler.resolveTailStartSearchIndex(true, 105352L));
+  }
+
+  @Test
   public void testSingleTopicSetupFailurePropagates() {
     SubscriptionException failure = null;
     try {
