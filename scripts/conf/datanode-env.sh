@@ -162,6 +162,7 @@ illegal_access_params="$illegal_access_params --add-opens=java.base/java.util=AL
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.nio=ALL-UNNAMED"
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.io=ALL-UNNAMED"
 illegal_access_params="$illegal_access_params --add-opens=java.base/java.net=ALL-UNNAMED"
+illegal_access_params="$illegal_access_params --enable-native-access=ALL-UNNAMED"
 
 # DataNode: suggest 50% of system memory (1/2), no cap.
 calculate_memory_sizes 1 2 0
