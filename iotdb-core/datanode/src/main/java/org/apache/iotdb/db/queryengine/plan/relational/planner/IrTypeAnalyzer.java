@@ -27,17 +27,13 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticBinaryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticUnaryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BinaryLiteral;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BooleanLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Cast;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CoalesceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CurrentDatabase;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CurrentUser;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Extract;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FloatLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.GenericLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IfExpression;
@@ -46,16 +42,14 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNotNullPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNullPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LikePredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullIfExpression;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Row;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SimpleCaseExpression;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.TimeDurationLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
@@ -70,7 +64,6 @@ import org.apache.iotdb.db.queryengine.plan.relational.type.TypeCoercionUtils;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.ratis.thirdparty.com.google.common.collect.LinkedHashMultimap;
-import org.apache.tsfile.read.common.type.BlobType;
 import org.apache.tsfile.read.common.type.DateType;
 import org.apache.tsfile.read.common.type.RowType;
 import org.apache.tsfile.read.common.type.StringType;
@@ -91,14 +84,12 @@ import java.util.stream.Collectors;
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.commons.queryengine.plan.relational.type.TypeSignatureTranslator.toTypeSignature;
 import static org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils.currPrecision;
+import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.ExpressionAnalyzer.getLiteralType;
 import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList.toImmutableList;
 import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
-import static org.apache.tsfile.read.common.type.DoubleType.DOUBLE;
-import static org.apache.tsfile.read.common.type.FloatType.FLOAT;
 import static org.apache.tsfile.read.common.type.IntType.INT32;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
-import static org.apache.tsfile.read.common.type.UnknownType.UNKNOWN;
 
 public class IrTypeAnalyzer {
 
@@ -375,38 +366,9 @@ public class IrTypeAnalyzer {
     }
 
     @Override
-    public Type visitStringLiteral(StringLiteral node, Context context) {
-      return setExpressionType(node, StringType.STRING);
-    }
-
-    @Override
-    public Type visitBinaryLiteral(BinaryLiteral node, Context context) {
-      return setExpressionType(node, BlobType.BLOB);
-    }
-
-    @Override
-    public Type visitLongLiteral(LongLiteral node, Context context) {
-      if (node.getParsedValue() >= Integer.MIN_VALUE
-          && node.getParsedValue() <= Integer.MAX_VALUE) {
-        return setExpressionType(node, INT32);
-      }
-      // keep the original type
-      return setExpressionType(node, INT64);
-    }
-
-    @Override
-    public Type visitDoubleLiteral(DoubleLiteral node, Context context) {
-      return setExpressionType(node, DOUBLE);
-    }
-
-    @Override
-    public Type visitFloatLiteral(FloatLiteral node, Context context) {
-      return setExpressionType(node, FLOAT);
-    }
-
-    @Override
-    public Type visitBooleanLiteral(BooleanLiteral node, Context context) {
-      return setExpressionType(node, BOOLEAN);
+    public Type visitLiteral(Literal node, Context context) {
+      Type type = getLiteralType(node);
+      return type == null ? visitExpression(node, context) : setExpressionType(node, type);
     }
 
     @Override
@@ -423,11 +385,6 @@ public class IrTypeAnalyzer {
             DataNodeQueryMessages.UNSUPPORTED_TYPE_IN_GENERICLITERAL + node.getType());
       }
       return setExpressionType(node, type);
-    }
-
-    @Override
-    public Type visitNullLiteral(NullLiteral node, Context context) {
-      return setExpressionType(node, UNKNOWN);
     }
 
     @Override

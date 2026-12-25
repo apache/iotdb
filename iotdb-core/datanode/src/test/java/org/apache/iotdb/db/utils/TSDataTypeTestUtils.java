@@ -50,7 +50,7 @@ public class TSDataTypeTestUtils {
   /**
    * Get the set of unsupported TSDataType values that should be filtered out in tests.
    *
-   * <p>Currently includes: VECTOR, UNKNOWN, OBJECT
+   * <p>Currently includes: VECTOR, UNKNOWN, OBJECT, VARIANT
    *
    * @return Set of unsupported TSDataType values
    */
@@ -59,6 +59,7 @@ public class TSDataTypeTestUtils {
     unsupported.add(TSDataType.VECTOR);
     unsupported.add(TSDataType.UNKNOWN);
     unsupported.add(TSDataType.OBJECT);
+    unsupported.add(TSDataType.VARIANT);
     return unsupported;
   }
 

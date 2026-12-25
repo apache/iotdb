@@ -877,6 +877,14 @@ public class RegionWriteExecutor {
         return createSchemaRegionUnavailableResult();
       }
       for (int i = 0; i < measurements.size(); ++i) {
+        if (dataTypes.get(i) == TSDataType.VARIANT) {
+          final String errorStr =
+              String.format(
+                  DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATATYPE_ARG_42D9A3BC,
+                  TSDataType.VARIANT);
+          return RegionExecutionResult.create(
+              false, errorStr, RpcUtils.getStatus(TSStatusCode.METADATA_ERROR, errorStr));
+        }
         if (dataTypes.get(i) == TSDataType.OBJECT) {
           final String errorStr =
               String.format(

@@ -19,6 +19,9 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata;
 
+import org.apache.tsfile.enums.TSDataType;
+
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -63,4 +66,32 @@ public interface ITableDeviceSchemaValidation {
    *     device ids and attribute column names.
    */
   List<Object[]> getAttributeValueList();
+
+  /** Names of the VARIANT fields carried by this statement, in request order. */
+  default List<String> getVariantColumnNameList() {
+    return Collections.emptyList();
+  }
+
+  /**
+   * Candidate types in {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()} order.
+   * Each entry starts with the first non-null input type, or null for all-null inputs. Treat the
+   * arrays as read-only and use {@link #setDataType4Device} to apply existing bindings.
+   */
+  default List<TSDataType[]> getVariantColumnTypeList() {
+    return Collections.emptyList();
+  }
+
+  /**
+   * Apply a SchemaRegion binding before {@link #validateVariantValues()}. The indices refer to
+   * {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()}, respectively.
+   */
+  default void setDataType4Device(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+    throw new UnsupportedOperationException();
+  }
+
+  /**
+   * Validate values after applying existing bindings and before creating devices, updating
+   * attributes or registering new types. Only all-null inputs may remain unbound.
+   */
+  default void validateVariantValues() {}
 }

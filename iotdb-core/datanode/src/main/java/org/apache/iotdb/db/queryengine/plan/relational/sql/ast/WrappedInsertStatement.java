@@ -191,6 +191,16 @@ public abstract class WrappedInsertStatement extends WrappedStatement
       return; // Exit early if column doesn't exist
     }
 
+    if (existingColumn.getDataType() == TSDataType.VARIANT
+        && this instanceof InsertRows rows
+        && rows.getInnerTreeStatement().isUniformTargets()) {
+      // Defer physical type resolution until TAGs are ordered and the device is known.
+      innerTreeStatement.setColumnCategory(existingColumn.getColumnCategory(), index);
+      innerTreeStatement.setMeasurementSchema(
+          (MeasurementSchema) existingColumn.getMeasurementSchema(), index);
+      return;
+    }
+
     // check data type
     if (dataType == null || columnCategory != TsTableColumnCategory.FIELD) {
       // sql insertion does not provide type

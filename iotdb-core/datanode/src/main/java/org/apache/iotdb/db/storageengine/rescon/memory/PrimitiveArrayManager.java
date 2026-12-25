@@ -39,6 +39,8 @@ import org.slf4j.LoggerFactory;
 import java.lang.reflect.Array;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntFunction;
 import java.util.function.ToLongFunction;
@@ -74,7 +76,11 @@ public class PrimitiveArrayManager {
   private static final double POOLED_ARRAYS_MEMORY_THRESHOLD =
       POOLED_ARRAYS_MEMORY_BLOCK.getTotalMemorySizeInBytes() / AMPLIFICATION_FACTOR;
 
-  /** TSDataType#serialize() -> ArrayDeque<Array>, VECTOR and UNKNOWN are ignored */
+  // VARIANT fields use the device's physical type by the time they reach a TVList.
+  private static final Set<TSDataType> POOLED_TYPES =
+      EnumSet.complementOf(EnumSet.of(TSDataType.VECTOR, TSDataType.UNKNOWN, TSDataType.VARIANT));
+
+  /** TSDataType#serialize() -> ArrayDeque<Array> */
   private static final ArrayDeque[] POOLED_ARRAYS = new ArrayDeque[TSDataType.values().length];
 
   // Indexed by TSDataType#serialize(), like POOLED_ARRAYS. Resolve the array type once at startup.
@@ -102,13 +108,13 @@ public class PrimitiveArrayManager {
   // Each entry is guarded by the corresponding queue's monitor.
   private static final long[] POOLED_ARRAY_BYTES = new long[TSDataType.values().length];
 
-  /** TSDataType#serialize() -> max size of ArrayDeque<Array>, VECTOR and UNKNOWN are ignored */
+  /** TSDataType#serialize() -> max size of ArrayDeque<Array> */
   private static final int[] LIMITS = new int[TSDataType.values().length];
 
   /** LIMITS should be updated if (TOTAL_ALLOCATION_REQUEST_COUNT.get() > limitUpdateThreshold) */
   private static long limitUpdateThreshold;
 
-  /** TSDataType#serialize() -> count of allocation requests, VECTOR is ignored */
+  /** TSDataType#serialize() -> count of allocation requests */
   private static final AtomicLong[] ALLOCATION_REQUEST_COUNTS =
       new AtomicLong[TSDataType.values().length];
 
@@ -132,23 +138,21 @@ public class PrimitiveArrayManager {
     // we init all LIMITS[i] with the same value, so we have
     // => LIMITS[i] = POOLED_ARRAYS_MEMORY_THRESHOLD / ARRAY_SIZE / ∑(datatype[i].getDataTypeSize())
     int totalDataTypeSize = 0;
-    for (TSDataType dataType : TSDataType.values()) {
-      // VECTOR and UNKNOWN are ignored
-      if (dataType.equals(TSDataType.VECTOR) || dataType.equals(TSDataType.UNKNOWN)) {
-        continue;
-      }
+    for (TSDataType dataType : POOLED_TYPES) {
       totalDataTypeSize += dataType.getDataTypeSize();
     }
     @SuppressWarnings("squid:S3518") // totalDataTypeSize can not be zero
     double limit = POOLED_ARRAYS_MEMORY_THRESHOLD / ARRAY_SIZE / totalDataTypeSize;
-    Arrays.fill(LIMITS, (int) limit);
+    for (TSDataType dataType : POOLED_TYPES) {
+      LIMITS[dataType.serialize()] = (int) limit;
+    }
 
     // limitUpdateThreshold = ∑(LIMITS[i])
-    limitUpdateThreshold = (long) ((TSDataType.values().length - 2) * limit);
+    limitUpdateThreshold = (long) (POOLED_TYPES.size() * limit);
 
     for (int i = 0; i < POOLED_ARRAYS.length; ++i) {
       if (POOLED_ARRAYS[i] == null) {
-        POOLED_ARRAYS[i] = new ArrayDeque<>((int) limit);
+        POOLED_ARRAYS[i] = new ArrayDeque<>(LIMITS[i]);
       } else {
         synchronized (POOLED_ARRAYS[i]) {
           POOLED_ARRAYS[i].clear();
@@ -174,7 +178,7 @@ public class PrimitiveArrayManager {
    * @return an array
    */
   public static Object allocate(TSDataType dataType) {
-    if (dataType.equals(TSDataType.VECTOR) || dataType.equals(TSDataType.UNKNOWN)) {
+    if (!POOLED_TYPES.contains(dataType)) {
       throw new UnSupportedDataTypeException(dataType.name());
     }
 
@@ -225,11 +229,7 @@ public class PrimitiveArrayManager {
     // => limitBase = POOLED_ARRAYS_MEMORY_THRESHOLD / ARRAY_SIZE
     //     / ∑(datatype[i].getDataTypeSize() * ratios[i])
     double weightedSumOfRatios = 0;
-    for (TSDataType dataType : TSDataType.values()) {
-      // VECTOR and UNKNOWN are ignored
-      if (dataType.equals(TSDataType.VECTOR) || dataType.equals(TSDataType.UNKNOWN)) {
-        continue;
-      }
+    for (TSDataType dataType : POOLED_TYPES) {
       weightedSumOfRatios += dataType.getDataTypeSize() * ratios[dataType.serialize()];
     }
     @SuppressWarnings("squid:S3518") // weightedSumOfRatios can not be zero

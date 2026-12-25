@@ -206,8 +206,10 @@ public final class PipeTabletUtils {
     final int columnCount = Math.max(getColumnCount(tablet), minColumnCount);
     BitMap[] bitMaps = tablet.getBitMaps();
     if (Objects.isNull(bitMaps)) {
-      bitMaps = new BitMap[columnCount];
-      tablet.setBitMaps(bitMaps);
+      // Keep the Tablet in its manual bitmap mode. setBitMaps marks it as imported, and a later
+      // row-size update would then initialize every bitmap as null, including values already set.
+      tablet.initBitMaps();
+      bitMaps = tablet.getBitMaps();
     } else if (bitMaps.length < columnCount) {
       final BitMap[] expandedBitMaps = new BitMap[columnCount];
       System.arraycopy(bitMaps, 0, expandedBitMaps, 0, bitMaps.length);
