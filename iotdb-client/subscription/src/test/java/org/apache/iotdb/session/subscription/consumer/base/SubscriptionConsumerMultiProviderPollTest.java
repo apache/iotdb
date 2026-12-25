@@ -219,7 +219,7 @@ public class SubscriptionConsumerMultiProviderPollTest {
   }
 
   @Test
-  public void testLowerEpochProviderProgressStillMergesNewWriterAcknowledgement() throws Exception {
+  public void testLowerEpochProviderProgressDoesNotMergeDelayedAcknowledgement() throws Exception {
     final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 2);
     try {
       consumer.open();
@@ -245,8 +245,7 @@ public class SubscriptionConsumerMultiProviderPollTest {
       Assert.assertEquals(3L, merged.getSeekEpoch());
       Assert.assertEquals(
           new WriterProgress(1L, 5L), merged.getWriterPositions().get(new WriterId("region1", 1)));
-      Assert.assertEquals(
-          new WriterProgress(2L, 8L), merged.getWriterPositions().get(secondWriter));
+      Assert.assertFalse(merged.getWriterPositions().containsKey(secondWriter));
     } finally {
       consumer.close();
     }

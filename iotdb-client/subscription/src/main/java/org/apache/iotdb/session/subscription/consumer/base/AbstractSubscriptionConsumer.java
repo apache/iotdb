@@ -2649,32 +2649,31 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
       final RegionProgress previous, final RegionProgress incoming) {
     final long previousEpoch = RegionProgress.normalizeSeekEpoch(previous.getSeekEpoch());
     final long incomingEpoch = RegionProgress.normalizeSeekEpoch(incoming.getSeekEpoch());
-    // A newer seek replaces the whole region, even when some writers are missing or rewind. If a
-    // failover provider is still on an older epoch, retain the newer epoch while merging its
-    // per-writer acknowledgements so the client checkpoint can continue to advance.
+    // A newer seek replaces the whole region, even when some writers are missing or rewind. A
+    // lower-epoch response may be a delayed ACK from before the seek and must not refill writers
+    // that have not yet advanced in the new replay.
     if (incomingEpoch > previousEpoch) {
       return incoming;
     }
-    final Map<WriterId, WriterProgress> positions = new HashMap<>(previous.getWriterPositions());
     if (incomingEpoch < previousEpoch) {
-      incoming.getWriterPositions().forEach(positions::putIfAbsent);
-    } else {
-      incoming
-          .getWriterPositions()
-          .forEach(
-              (writerId, progress) ->
-                  positions.merge(
-                      writerId,
-                      progress,
-                      (oldVal, newVal) ->
-                          isNewerWriterProgress(
-                                  newVal.getPhysicalTime(),
-                                  newVal.getLocalSeq(),
-                                  oldVal.getPhysicalTime(),
-                                  oldVal.getLocalSeq())
-                              ? newVal
-                              : oldVal));
+      return previous;
     }
+    final Map<WriterId, WriterProgress> positions = new HashMap<>(previous.getWriterPositions());
+    incoming
+        .getWriterPositions()
+        .forEach(
+            (writerId, progress) ->
+                positions.merge(
+                    writerId,
+                    progress,
+                    (oldVal, newVal) ->
+                        isNewerWriterProgress(
+                                newVal.getPhysicalTime(),
+                                newVal.getLocalSeq(),
+                                oldVal.getPhysicalTime(),
+                                oldVal.getLocalSeq())
+                            ? newVal
+                            : oldVal));
     final long mergedEpoch =
         previous.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH
             ? previous.getSeekEpoch()
