@@ -392,12 +392,15 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
   @Override
   public DataPartition getCachedDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
-    final List<IDeviceID> deviceIDs =
+    final List<IDeviceID> deviceIDsWithoutDatabase =
         dataPartitionQueryParams.stream()
+            .filter(param -> param.getDatabaseName() == null)
             .map(DataPartitionQueryParam::getDeviceID)
             .collect(Collectors.toList());
     final Map<IDeviceID, String> deviceToDatabase =
-        partitionCache.getDeviceToDatabase(deviceIDs, false, false, userName);
+        deviceIDsWithoutDatabase.isEmpty()
+            ? Collections.emptyMap()
+            : partitionCache.getDeviceToDatabase(deviceIDsWithoutDatabase, false, false, userName);
     final Map<String, List<DataPartitionQueryParam>> databaseToQueryParams = new HashMap<>();
     for (final DataPartitionQueryParam param : dataPartitionQueryParams) {
       final String database =

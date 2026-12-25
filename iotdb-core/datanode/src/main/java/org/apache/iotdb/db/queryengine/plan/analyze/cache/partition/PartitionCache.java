@@ -537,7 +537,8 @@ public class PartitionCache {
       // miss when deviceId contains *
       for (final IDeviceID deviceID : deviceIDs) {
         for (int i = 0; i < deviceID.segmentNum(); i++) {
-          if (((String) deviceID.segment(i)).contains("*")) {
+          final Object segment = deviceID.segment(i);
+          if (segment instanceof String && ((String) segment).contains("*")) {
             return;
           }
         }
