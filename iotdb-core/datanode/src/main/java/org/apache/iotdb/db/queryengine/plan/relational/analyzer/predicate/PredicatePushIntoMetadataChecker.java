@@ -181,7 +181,10 @@ public class PredicatePushIntoMetadataChecker implements AstVisitor<Boolean, Voi
 
   @Override
   public Boolean visitInListExpression(final InListExpression node, final Void context) {
-    return node.getValues().stream().allMatch(expression -> expression.accept(this, context));
+    // A schema IN filter cannot represent an unknown result for a non-matching key.
+    return node.getValues().stream()
+        .allMatch(
+            expression -> !(expression instanceof NullLiteral) && expression.accept(this, context));
   }
 
   @Override

@@ -21,7 +21,7 @@
 # README
 
 Use the following command to build the UDF JAR with its bundled dependencies.
-The DataNode supplies `ratis-thirdparty-misc` at runtime.
+The DataNode supplies `node-commons` and `ratis-thirdparty-misc` at runtime.
 
 ```sh
 mvn clean package -DskipTests -P get-jar-with-dependencies

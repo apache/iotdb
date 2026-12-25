@@ -363,7 +363,7 @@ public class BatchedFastAlignedSeriesCompactionExecutor
     @Override
     public void execute()
         throws PageException, IllegalPathException, IOException, WriteProcessException {
-      IMeasurementSchema timeSchema = this.measurementSchemas.remove(0);
+      this.measurementSchemas.remove(0);
       FollowingBatchCompactionAlignedChunkWriter[] initialChunkWriter =
           new FollowingBatchCompactionAlignedChunkWriter[1];
       // Keep the flush controller attached to the writer of the active target file.
@@ -373,7 +373,6 @@ public class BatchedFastAlignedSeriesCompactionExecutor
             int chunkIndex = flushController == null ? 0 : flushController.currentCompactChunk;
             FollowingBatchCompactionAlignedChunkWriter chunkWriter =
                 new FollowingBatchCompactionAlignedChunkWriter(
-                    timeSchema,
                     measurementSchemas,
                     batchCompactionPlan.getCompactChunkPlan(chunkIndex),
                     EncryptUtils.getEncryptParameter(encryptParameter));
