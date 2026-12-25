@@ -1734,7 +1734,10 @@ public class ConfigManager implements IManager {
   public TSStatus dropFunction(TDropFunctionReq req) {
     TSStatus status = confirmLeader();
     return status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
-        ? udfManager.dropFunction(req.getModel(), req.getUdfName())
+        ? udfManager.dropFunction(
+            req.getModel(),
+            req.getUdfName(),
+            req.isSetIfExistsCondition() && req.isIfExistsCondition())
         : status;
   }
 
