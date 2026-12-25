@@ -531,6 +531,8 @@ public final class PipeMessages {
   public static final String SSL_KEY_STORE_PATH_AND_PASSWORD_MUST_BE_SPECIFIED_TOGETHER =
       "SSL key-store path and password must be specified together under the same "
           + "alias: %s and %s, %s and %s, or %s and %s";
+  public static final String EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373 =
+      "IoTDB async client manager has been closed";
   public static final String SYNC_CLIENT_MANAGER_CLOSED =
       "IoTDB sync client manager has been closed";
   public static final String REDIRECT_FILE_POSITION = "Redirect file position to {}.";
