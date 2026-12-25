@@ -48,6 +48,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Delete;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsOfOneDeviceStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
 import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
@@ -269,6 +270,31 @@ public class AnalyzeUtilsTest {
     } finally {
       lockManager.releaseReadLock(context);
     }
+  }
+
+  @Test
+  public void testTreePartitionParamsSupportRowStatements() throws Exception {
+    final InsertRowStatement row = new InsertRowStatement();
+    row.setDevicePath(new PartialPath("root.sg.d1"));
+    row.setTime(1L);
+
+    final List<DataPartitionQueryParam> rowParams =
+        AnalyzeUtils.computeTreeDataPartitionParams(row, null);
+    assertEquals(1, rowParams.size());
+    assertEquals(row.getDevicePath().getIDeviceIDAsFullDevice(), rowParams.get(0).getDeviceID());
+    assertEquals(
+        Collections.singletonList(row.getTimePartitionSlot()),
+        rowParams.get(0).getTimePartitionSlotList());
+
+    final InsertRowsOfOneDeviceStatement rowsOfOneDevice = new InsertRowsOfOneDeviceStatement();
+    rowsOfOneDevice.setInsertRowStatementList(Collections.singletonList(row));
+    final List<DataPartitionQueryParam> rowsParams =
+        AnalyzeUtils.computeTreeDataPartitionParams(rowsOfOneDevice, null);
+    assertEquals(1, rowsParams.size());
+    assertEquals(row.getDevicePath().getIDeviceIDAsFullDevice(), rowsParams.get(0).getDeviceID());
+    assertEquals(
+        Collections.singletonList(row.getTimePartitionSlot()),
+        rowsParams.get(0).getTimePartitionSlotList());
   }
 
   private static InsertRowsStatement createRowsWithRejectedFields(int rejectedRows)

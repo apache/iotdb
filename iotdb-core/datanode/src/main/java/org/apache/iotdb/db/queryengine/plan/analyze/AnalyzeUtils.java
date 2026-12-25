@@ -66,6 +66,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.TimeRange;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertMultiTabletsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsOfOneDeviceStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
@@ -241,6 +242,17 @@ public class AnalyzeUtils {
               insertRowStatement.getTableDeviceID(),
               Collections.singleton(insertRowStatement.getTimePartitionSlot())),
           getDatabaseName(statement, context));
+    } else if (statement instanceof InsertRowsOfOneDeviceStatement) {
+      final InsertRowsOfOneDeviceStatement insertRowsOfOneDeviceStatement =
+          (InsertRowsOfOneDeviceStatement) statement;
+      final Map<IDeviceID, Set<TTimePartitionSlot>> timePartitionSlotMap = new HashMap<>();
+      for (final InsertRowStatement insertRowStatement :
+          insertRowsOfOneDeviceStatement.getInsertRowStatementList()) {
+        timePartitionSlotMap
+            .computeIfAbsent(insertRowStatement.getTableDeviceID(), id -> new HashSet<>())
+            .add(insertRowStatement.getTimePartitionSlot());
+      }
+      return computeDataPartitionParams(timePartitionSlotMap, getDatabaseName(statement, context));
     } else if (statement instanceof InsertRowsStatement) {
       final InsertRowsStatement insertRowsStatement = (InsertRowsStatement) statement;
       final Map<IDeviceID, Set<TTimePartitionSlot>> timePartitionSlotMap = new HashMap<>();
@@ -289,6 +301,19 @@ public class AnalyzeUtils {
       }
       return computeDataPartitionParams(
           dataPartitionQueryParamMap, getDatabaseName(statement, context));
+    } else if (statement instanceof InsertRowStatement) {
+      return Collections.singletonList(
+          getTreeDataPartitionQueryParam((InsertRowStatement) statement, context));
+    } else if (statement instanceof InsertRowsOfOneDeviceStatement) {
+      final InsertRowsOfOneDeviceStatement insertRowsOfOneDeviceStatement =
+          (InsertRowsOfOneDeviceStatement) statement;
+      final DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
+      dataPartitionQueryParam.setDeviceID(
+          insertRowsOfOneDeviceStatement.getDevicePath().getIDeviceIDAsFullDevice());
+      dataPartitionQueryParam.setTimePartitionSlotList(
+          insertRowsOfOneDeviceStatement.getTimePartitionSlots());
+      dataPartitionQueryParam.setDatabaseName(getDatabaseName(statement, context));
+      return Collections.singletonList(dataPartitionQueryParam);
     }
     throw new UnsupportedOperationException(
         DataNodeQueryMessages.COMPUTEDATAPARTITIONPARAMS_FOR + statement);
@@ -299,6 +324,16 @@ public class AnalyzeUtils {
     DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
     dataPartitionQueryParam.setDeviceID(statement.getDevicePath().getIDeviceIDAsFullDevice());
     dataPartitionQueryParam.setTimePartitionSlotList(statement.getTimePartitionSlots());
+    dataPartitionQueryParam.setDatabaseName(getDatabaseName(statement, context));
+    return dataPartitionQueryParam;
+  }
+
+  private static DataPartitionQueryParam getTreeDataPartitionQueryParam(
+      InsertRowStatement statement, MPPQueryContext context) {
+    DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
+    dataPartitionQueryParam.setDeviceID(statement.getDevicePath().getIDeviceIDAsFullDevice());
+    dataPartitionQueryParam.setTimePartitionSlotList(
+        Collections.singletonList(statement.getTimePartitionSlot()));
     dataPartitionQueryParam.setDatabaseName(getDatabaseName(statement, context));
     return dataPartitionQueryParam;
   }
