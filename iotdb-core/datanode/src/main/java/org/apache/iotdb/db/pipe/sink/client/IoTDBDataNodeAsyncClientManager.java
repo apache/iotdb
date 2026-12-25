@@ -25,6 +25,8 @@ import org.apache.iotdb.commons.client.ClientPoolFactory;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.client.async.PipeTransferRequestTypeCounter;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
@@ -84,11 +86,14 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
   // clientResourceKey -> IClientManager<TEndPoint, AsyncPipeDataTransferServiceClient>
   private static final Map<String, IClientManager<TEndPoint, AsyncPipeDataTransferServiceClient>>
       ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER = new ConcurrentHashMap<>();
+  private static final Map<String, PipeTransferRequestTypeCounter>
+      IN_FLIGHT_REQUEST_TYPE_COUNTER_HOLDER = new ConcurrentHashMap<>();
   private static final Map<String, ExecutorService> TS_FILE_ASYNC_EXECUTOR_HOLDER =
       new ConcurrentHashMap<>();
   private static final AtomicInteger id = new AtomicInteger(0);
 
   private final IClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> endPoint2Client;
+  private final PipeTransferRequestTypeCounter inFlightRequestTypeCounter;
   private ExecutorService executor;
 
   private final LoadBalancer loadBalancer;
@@ -174,6 +179,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             sslResourceKey);
     clientResourceKey = generateClientResourceKey(receiverAttributes, endPoints);
     synchronized (IoTDBDataNodeAsyncClientManager.class) {
+      inFlightRequestTypeCounter =
+          IN_FLIGHT_REQUEST_TYPE_COUNTER_HOLDER.computeIfAbsent(
+              clientResourceKey, key -> new PipeTransferRequestTypeCounter());
+
       if (!ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.containsKey(clientResourceKey)) {
         ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.putIfAbsent(
             clientResourceKey,
@@ -181,9 +190,9 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
                 .createClientManager(
                     isTSFileUsed
                         ? new ClientPoolFactory.AsyncPipeTsFileDataTransferServiceClientPoolFactory(
-                            sslContext)
+                            sslContext, inFlightRequestTypeCounter)
                         : new ClientPoolFactory.AsyncPipeDataTransferServiceClientPoolFactory(
-                            sslContext)));
+                            sslContext, inFlightRequestTypeCounter)));
       }
       endPoint2Client = ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.get(clientResourceKey);
 
@@ -473,7 +482,12 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
           PipeMessages.EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373);
     }
 
-    final AsyncPipeDataTransferServiceClient client = endPoint2Client.borrowClient(endPoint);
+    final AsyncPipeDataTransferServiceClient client;
+    try {
+      client = endPoint2Client.borrowClient(endPoint);
+    } catch (final ClientManagerException e) {
+      throw new ClientPoolBorrowException(endPoint, e);
+    }
     final long borrowId = client.getBorrowId();
     synchronized (borrowedClient2BorrowId) {
       if (!isClosed && !transfersAborted) {
@@ -569,6 +583,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     return executor;
   }
 
+  public String getInFlightPipeTransferRequestsByType() {
+    return inFlightRequestTypeCounter.getInFlightRequestCountsByType();
+  }
+
   public void discardReceiverRuntimeSessions() {
     for (final TEndPoint endPoint : new HashSet<>(endPointSet)) {
       endPoint2Client.clear(endPoint);
@@ -600,6 +618,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
                       e);
                 }
               }
+              IN_FLIGHT_REQUEST_TYPE_COUNTER_HOLDER.remove(clientResourceKey);
 
               final ExecutorService executor =
                   TS_FILE_ASYNC_EXECUTOR_HOLDER.remove(clientResourceKey);
@@ -718,5 +737,20 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             .distinct()
             .sorted()
             .collect(Collectors.joining(",", "[", "]")));
+  }
+
+  public static final class ClientPoolBorrowException extends ClientManagerException {
+
+    private final TEndPoint endPoint;
+
+    public ClientPoolBorrowException(
+        final TEndPoint endPoint, final ClientManagerException exception) {
+      super(exception);
+      this.endPoint = endPoint;
+    }
+
+    public TEndPoint getEndPoint() {
+      return endPoint;
+    }
   }
 }

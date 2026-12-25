@@ -25,6 +25,8 @@ import org.junit.After;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -43,6 +45,22 @@ public class LoggerPeriodicalLogReducerTest {
     Assert.assertTrue(LoggerPeriodicalLogReducer.log(log -> logCount.incrementAndGet(), message));
     Assert.assertFalse(LoggerPeriodicalLogReducer.log(log -> logCount.incrementAndGet(), message));
     Assert.assertEquals(1, logCount.get());
+  }
+
+  @Test
+  public void testLogUsesSeparateDeduplicationKey() {
+    final List<String> loggedMessages = new ArrayList<>();
+    final String deduplicationKey = "LoggerPeriodicalLogReducerTest-" + System.nanoTime();
+
+    Assert.assertTrue(
+        LoggerPeriodicalLogReducer.logWithDeduplicationKey(
+            loggedMessages::add, deduplicationKey, "request counts: {}", 2));
+    Assert.assertFalse(
+        LoggerPeriodicalLogReducer.logWithDeduplicationKey(
+            loggedMessages::add, deduplicationKey, "request counts: {}", 3));
+
+    Assert.assertEquals(1, loggedMessages.size());
+    Assert.assertEquals("request counts: 2", loggedMessages.get(0));
   }
 
   @Test

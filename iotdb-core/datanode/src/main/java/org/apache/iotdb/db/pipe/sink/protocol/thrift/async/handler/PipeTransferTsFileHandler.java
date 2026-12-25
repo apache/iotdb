@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
@@ -45,6 +46,7 @@ import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncS
 import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.UrlUtils;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
@@ -61,6 +63,7 @@ import java.io.RandomAccessFile;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -70,6 +73,8 @@ import java.util.stream.Collectors;
 public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeTransferTsFileHandler.class);
+  private static final String CLIENT_POOL_BORROW_TIMEOUT_DEDUPLICATION_KEY =
+      "pipe-client-pool-borrow-timeout";
   private static final int DROPPED_PIPE_READ_LENGTH = -2;
 
   // Used to rate limit the transfer
@@ -201,6 +206,10 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
 
   public File getTsFile() {
     return tsFile;
+  }
+
+  public void setClientManager(final IoTDBDataNodeAsyncClientManager clientManager) {
+    this.clientManager = clientManager;
   }
 
   public void transfer(
@@ -537,7 +546,20 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
   @Override
   protected void onErrorInternal(final Exception exception) {
     try {
-      if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
+      if (client == null && isClientPoolBorrowTimeout(exception)) {
+        final String endPoint = getClientPoolBorrowEndPoint(exception);
+        PipeLogger.logWithDeduplicationKey(
+            LOGGER::info,
+            CLIENT_POOL_BORROW_TIMEOUT_DEDUPLICATION_KEY + ":" + endPoint,
+            DataNodePipeMessages
+                .LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_A_CLIENT_ARG_THE_TARGET_ENDPOINT_ARG_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ITS_CLIENT_LIMIT_WAS_REACHED_AND_ALL_CLIENTS_WERE_BORROWED_IN_FLIGHT_PIPE_RPC_COUNTS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARE_ARG_CLIENTS_MAY_STAY_BORROWED_BETWEEN_REQUESTS_WHILE_A_TSFILE_IS_PROCESSED_SO_ACTIVE_COUNTS_CAN_BE_LOWER_THAN_BORROWED_CLIENT_COUNTS_LARGE_HISTORICAL_TSFILES_CAN_PROLONG_CLIENT_USE_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_6977850E,
+            tsFile,
+            exception.getMessage(),
+            endPoint,
+            Objects.isNull(clientManager)
+                ? "-"
+                : clientManager.getInFlightPipeTransferRequestsByType());
+      } else if (events.size() <= 1 || LOGGER.isDebugEnabled()) {
         PipeLogger.log(
             LOGGER::warn,
             exception,
@@ -575,6 +597,25 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
         }
       }
     }
+  }
+
+  static boolean isClientPoolBorrowTimeout(final Exception exception) {
+    for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+      if (cause instanceof ClientManagerException
+          && cause.getCause() instanceof NoSuchElementException
+          && cause.getCause().getMessage() != null
+          && cause.getCause().getMessage().contains("Timeout waiting for idle object")) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String getClientPoolBorrowEndPoint(final Exception exception) {
+    return exception instanceof IoTDBDataNodeAsyncClientManager.ClientPoolBorrowException
+        ? UrlUtils.convertTEndPointIpv4AndIpv6Url(
+            ((IoTDBDataNodeAsyncClientManager.ClientPoolBorrowException) exception).getEndPoint())
+        : "-";
   }
 
   private void returnClientIfNecessary() {

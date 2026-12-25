@@ -707,6 +707,7 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
   }
 
   private void transfer(final PipeTransferTsFileHandler pipeTransferTsFileHandler) {
+    pipeTransferTsFileHandler.setClientManager(transferTsFileClientManager);
     transferTsFileCounter.incrementAndGet();
     final CompletableFuture<Void> completableFuture;
     try {

@@ -19,21 +19,33 @@
 
 package org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler;
 
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
+import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.receiver.PipeReceiverStatusHandler;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeAsyncClientManager;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncSink;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.UrlUtils;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import org.junit.After;
 import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.IOException;
@@ -42,6 +54,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.util.Collections;
+import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -49,6 +62,123 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 
 public class PipeTransferTsFileHandlerCleanupTest {
+
+  private final Logger handlerLogger =
+      (Logger) LoggerFactory.getLogger(PipeTransferTsFileHandler.class);
+  private final ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+
+  @Before
+  public void setUpLogger() {
+    logAppender.start();
+    handlerLogger.addAppender(logAppender);
+  }
+
+  @After
+  public void tearDownLogger() {
+    handlerLogger.detachAppender(logAppender);
+  }
+
+  @Test
+  public void testClientPoolBorrowTimeoutIsLoggedAtInfoWithoutStackTrace() throws Exception {
+    final File file = Files.createTempFile("pipe-transfer-client-pool-timeout", ".tsfile").toFile();
+    final EnrichedEvent event = Mockito.mock(EnrichedEvent.class);
+    try {
+      final PipeTransferTsFileHandler handler = createHandler(file, event);
+      final TEndPoint endPoint = uniqueEndPoint();
+      logClientPoolBorrowTimeout(handler, endPoint, "TRANSFER_TS_FILE_SEAL=32");
+
+      final ILoggingEvent logEvent =
+          logAppender.list.stream()
+              .filter(loggingEvent -> loggingEvent.getFormattedMessage().contains(file.toString()))
+              .findFirst()
+              .orElseThrow();
+      Assert.assertEquals(Level.INFO, logEvent.getLevel());
+      Assert.assertFalse(logEvent.getFormattedMessage().contains("\n\tat "));
+      Assert.assertNull(logEvent.getThrowableProxy());
+      Assert.assertEquals(
+          LoggerPeriodicalLogReducer.formatMessage(
+              DataNodePipeMessages
+                  .LOG_TSFILEINSERTIONEVENT_ARG_COULD_NOT_BORROW_A_CLIENT_ARG_THE_TARGET_ENDPOINT_ARG_HAD_NO_IDLE_CLIENT_USUALLY_BECAUSE_ITS_CLIENT_LIMIT_WAS_REACHED_AND_ALL_CLIENTS_WERE_BORROWED_IN_FLIGHT_PIPE_RPC_COUNTS_BY_TYPE_ACROSS_THE_SHARED_POOL_ARE_ARG_CLIENTS_MAY_STAY_BORROWED_BETWEEN_REQUESTS_WHILE_A_TSFILE_IS_PROCESSED_SO_ACTIVE_COUNTS_CAN_BE_LOWER_THAN_BORROWED_CLIENT_COUNTS_LARGE_HISTORICAL_TSFILES_CAN_PROLONG_CLIENT_USE_THIS_TEMPORARY_SHORTAGE_DOES_NOT_INDICATE_SYNCHRONIZATION_FAILURE_THE_EVENT_WILL_BE_RETRIED_6977850E,
+              file,
+              ClientManagerException.class.getName()
+                  + ": java.util.NoSuchElementException: Timeout waiting for idle object, "
+                  + "borrowMaxWaitMillis=30000",
+              UrlUtils.convertTEndPointIpv4AndIpv6Url(endPoint),
+              "TRANSFER_TS_FILE_SEAL=32"),
+          logEvent.getFormattedMessage());
+    } finally {
+      Files.deleteIfExists(file.toPath());
+    }
+  }
+
+  @Test
+  public void testClientPoolBorrowTimeoutIsDeduplicatedPerEndPoint() throws Exception {
+    final File firstFile =
+        Files.createTempFile("pipe-transfer-client-pool-timeout-a", ".tsfile").toFile();
+    final File duplicateFile =
+        Files.createTempFile("pipe-transfer-client-pool-timeout-b", ".tsfile").toFile();
+    final File otherEndPointFile =
+        Files.createTempFile("pipe-transfer-client-pool-timeout-c", ".tsfile").toFile();
+    final int firstPort = (int) (System.nanoTime() % 50000) + 10000;
+    final TEndPoint firstEndPoint = new TEndPoint("127.0.0.1", firstPort);
+    final TEndPoint otherEndPoint =
+        new TEndPoint("127.0.0.1", firstPort == 59999 ? 10000 : firstPort + 1);
+    try {
+      logClientPoolBorrowTimeout(
+          createHandler(firstFile, Mockito.mock(EnrichedEvent.class)), firstEndPoint, "-");
+      logClientPoolBorrowTimeout(
+          createHandler(duplicateFile, Mockito.mock(EnrichedEvent.class)), firstEndPoint, "-");
+      logClientPoolBorrowTimeout(
+          createHandler(otherEndPointFile, Mockito.mock(EnrichedEvent.class)), otherEndPoint, "-");
+
+      Assert.assertEquals(2, logAppender.list.size());
+      Assert.assertTrue(
+          logAppender.list.get(0).getFormattedMessage().contains(firstFile.toString()));
+      Assert.assertTrue(
+          logAppender
+              .list
+              .get(0)
+              .getFormattedMessage()
+              .contains(UrlUtils.convertTEndPointIpv4AndIpv6Url(firstEndPoint)));
+      Assert.assertTrue(
+          logAppender.list.get(1).getFormattedMessage().contains(otherEndPointFile.toString()));
+      Assert.assertTrue(
+          logAppender
+              .list
+              .get(1)
+              .getFormattedMessage()
+              .contains(UrlUtils.convertTEndPointIpv4AndIpv6Url(otherEndPoint)));
+      Assert.assertFalse(
+          logAppender.list.stream()
+              .anyMatch(event -> event.getFormattedMessage().contains(duplicateFile.toString())));
+    } finally {
+      Files.deleteIfExists(firstFile.toPath());
+      Files.deleteIfExists(duplicateFile.toPath());
+      Files.deleteIfExists(otherEndPointFile.toPath());
+    }
+  }
+
+  private static TEndPoint uniqueEndPoint() {
+    return new TEndPoint("127.0.0.1", (int) (System.nanoTime() % 50000) + 10000);
+  }
+
+  private static void logClientPoolBorrowTimeout(
+      final PipeTransferTsFileHandler handler,
+      final TEndPoint endPoint,
+      final String inFlightRequests)
+      throws Exception {
+    final IoTDBDataNodeAsyncClientManager clientManager =
+        Mockito.mock(IoTDBDataNodeAsyncClientManager.class);
+    Mockito.when(clientManager.getInFlightPipeTransferRequestsByType())
+        .thenReturn(inFlightRequests);
+    setHandlerField(handler, "clientManager", clientManager);
+    handler.onError(
+        new IoTDBDataNodeAsyncClientManager.ClientPoolBorrowException(
+            endPoint,
+            new ClientManagerException(
+                new NoSuchElementException(
+                    "Timeout waiting for idle object, borrowMaxWaitMillis=30000"))));
+  }
 
   @Test
   public void testCloseDeletesBatchFile() throws Exception {
