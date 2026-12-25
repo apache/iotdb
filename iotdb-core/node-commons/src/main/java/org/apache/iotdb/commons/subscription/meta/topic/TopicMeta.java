@@ -20,9 +20,11 @@
 package org.apache.iotdb.commons.subscription.meta.topic;
 
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
@@ -38,11 +40,25 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BinaryOperator;
 
 public class TopicMeta {
+
+  private static final Set<String> SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
+      Set.of(
+          "user",
+          "username",
+          "password",
+          "user-id",
+          "userid",
+          "skipif",
+          SystemConstant.SQL_DIALECT_KEY);
+  private static final Set<String> SINK_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
+      Set.of("topic", "consumer-group");
 
   private String topicName;
   private long creationTime; // unit in ms
@@ -102,6 +118,20 @@ public class TopicMeta {
   public TopicMeta deepCopyWithUpdatedAttributes(final Map<String, String> updatedAttributes) {
     final Map<String, String> copiedAttributes = canonicalizeTopicAttributes(config.getAttribute());
     if (Objects.nonNull(updatedAttributes)) {
+      for (final String updatedKey : updatedAttributes.keySet()) {
+        final Set<String> updatedPipeAttributeIdentities =
+            getUpdatedPipeAttributeIdentities(updatedKey);
+        if (!updatedPipeAttributeIdentities.isEmpty()) {
+          copiedAttributes
+              .keySet()
+              .removeIf(
+                  key -> {
+                    final String identity = TopicProperty.getPipeAttributeIdentity(key);
+                    return identity != null && updatedPipeAttributeIdentities.contains(identity);
+                  });
+        }
+      }
+
       boolean ownerChanged = false;
       boolean leaseUpdated = false;
       for (final Map.Entry<String, String> entry : updatedAttributes.entrySet()) {
@@ -119,6 +149,37 @@ public class TopicMeta {
     final TopicMeta copied = new TopicMeta(topicName, creationTime, copiedAttributes);
     copied.subscribedConsumerGroupIds = new HashSet<>(subscribedConsumerGroupIds);
     return copied;
+  }
+
+  // A built-in Topic key can replace an override only in the Pipe stage it configures.
+  private static Set<String> getUpdatedPipeAttributeIdentities(final String key) {
+    final TopicProperty property = TopicProperty.fromKey(key);
+    if (property == null) {
+      final String identity = TopicProperty.getPipeAttributeIdentity(key);
+      return identity == null ? Set.of() : Set.of(identity);
+    }
+    return switch (property) {
+      case PATH,
+          PATTERN,
+          DATABASE,
+          TABLE,
+          COLUMN_FILTER,
+          TAG_FILTER,
+          START_TIME,
+          END_TIME,
+          STRICT,
+          SQL_DIALECT,
+          MODE,
+          REALTIME_MODE ->
+          Set.of("source." + property.getKey());
+      case LOOSE_RANGE ->
+          Set.of("source.loose-range", "source.history.loose-range", "source.realtime.loose-range");
+      case FORMAT -> Set.of("sink." + property.getKey());
+      default -> {
+        final String identity = TopicProperty.getPipeAttributeIdentity(key);
+        yield identity == null ? Set.of() : Set.of(identity);
+      }
+    };
   }
 
   public String getTopicName() {
@@ -414,9 +475,23 @@ public class TopicMeta {
   }
 
   private static void canonicalizeTopicAttributesInPlace(final Map<String, String> attributes) {
-    final Map<String, String> canonicalAttributes = canonicalizeTopicAttributes(attributes);
+    // Legacy lookups used exact keys. When only aliases exist, choose one independently of map
+    // order.
+    final Map<String, String> selected = new HashMap<>();
+    final Map<String, String> aliases = new HashMap<>();
+    for (final String key : attributes.keySet()) {
+      final String canonicalKey = canonicalizeTopicAttributeKey(key);
+      if (Objects.equals(key, canonicalKey)) {
+        selected.put(key, attributes.get(key));
+      } else if (!attributes.containsKey(canonicalKey)) {
+        aliases.merge(canonicalKey, key, BinaryOperator.minBy(String::compareTo));
+      }
+    }
+    aliases.forEach((canonicalKey, key) -> selected.put(canonicalKey, attributes.get(key)));
     attributes.clear();
-    attributes.putAll(canonicalAttributes);
+    attributes.putAll(
+        TopicProperty.normalizePipeAttributesForDeserialization(
+            canonicalizeTopicAttributes(selected)));
   }
 
   private static String canonicalizeTopicAttributeKey(final String key) {
@@ -497,7 +572,16 @@ public class TopicMeta {
     // loose range or strict
     extractorAttributes.putAll(config.getAttributesWithSourceLooseRangeOrStrict());
     // backdoor configs
-    extractorAttributes.putAll(config.getAttributesWithSourcePrefix());
+    final Map<String, String> sourceBackdoorAttributes = new HashMap<>();
+    config
+        .getAttributesWithSourcePrefix()
+        .forEach(
+            (key, value) -> {
+              if (!SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key))) {
+                sourceBackdoorAttributes.put(normalizeSourceBackdoorAttributeKey(key), value);
+              }
+            });
+    putAllWithEquivalentKeys(extractorAttributes, sourceBackdoorAttributes);
     return extractorAttributes;
   }
 
@@ -512,8 +596,56 @@ public class TopicMeta {
     connectorAttributes.put(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY, consumerGroupId);
     connectorAttributes.putAll(config.getAttributesWithSinkFormat());
     // backdoor configs
-    connectorAttributes.putAll(config.getAttributesWithSinkPrefix());
+    final Map<String, String> sinkBackdoorAttributes = config.getAttributesWithSinkPrefix();
+    sinkBackdoorAttributes
+        .keySet()
+        .removeIf(key -> SINK_NON_OVERRIDABLE_ATTRIBUTE_KEYS.contains(reducePipeAttributeKey(key)));
+    putAllWithEquivalentKeys(connectorAttributes, sinkBackdoorAttributes);
     return connectorAttributes;
+  }
+
+  private static void putAllWithEquivalentKeys(
+      final Map<String, String> attributes, final Map<String, String> overrides) {
+    for (final String overrideKey : overrides.keySet()) {
+      final String reducedOverrideKey = reducePipeAttributeKey(overrideKey);
+      attributes
+          .keySet()
+          .removeIf(key -> Objects.equals(reducedOverrideKey, reducePipeAttributeKey(key)));
+    }
+    attributes.putAll(overrides);
+  }
+
+  private static String reducePipeAttributeKey(final String key) {
+    if (key == null) {
+      return null;
+    }
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    final String reducedKey = PipeParameters.KeyReducer.reduce(normalizedKey);
+    return normalizedKey.startsWith("source.") || normalizedKey.startsWith("extractor.")
+        ? canonicalizeSourceAttributeAlias(reducedKey)
+        : reducedKey;
+  }
+
+  private static String normalizeSourceBackdoorAttributeKey(final String key) {
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    final String reducedKey = PipeParameters.KeyReducer.reduce(normalizedKey);
+    if ("database-name".equals(reducedKey)) {
+      return "source.database";
+    }
+    if ("table-name".equals(reducedKey)) {
+      return "source.table";
+    }
+    return key;
+  }
+
+  private static String canonicalizeSourceAttributeAlias(final String key) {
+    if ("database-name".equals(key)) {
+      return "database";
+    }
+    if ("table-name".equals(key)) {
+      return "table";
+    }
+    return key;
   }
 
   /////////////////////////////////  Tree & Table Isolation  /////////////////////////////////

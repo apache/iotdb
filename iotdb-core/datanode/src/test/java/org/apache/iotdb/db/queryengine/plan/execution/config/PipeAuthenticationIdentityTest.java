@@ -40,6 +40,7 @@ import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -113,6 +114,56 @@ public class PipeAuthenticationIdentityTest {
 
       assertEquals("10001", sourceAttributes.get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
       assertEquals("10001", sinkAttributes.get(PipeSinkConstant.SINK_IOTDB_USER_ID));
+    }
+  }
+
+  @Test
+  public void testUserIdAliasesAreReplacedDuringAuthenticationEnrichment() {
+    mockStatic(AuthorityChecker.class);
+    when(AuthorityChecker.getUserId("thulab")).thenReturn(Optional.of(10001L));
+
+    for (final String userIdKey :
+        List.of(
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID,
+            PipeSourceConstant.SOURCE_IOTDB_USER_ID,
+            "user-id")) {
+      final Map<String, String> sourceAttributes = new HashMap<>();
+      sourceAttributes.put(userIdKey, "0");
+      sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "thulab");
+      sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "password");
+      TableConfigTaskVisitor.checkAndEnrichSourceUser(
+          "pipe", sourceAttributes, new UserEntity(0L, "root", "host"), false);
+      assertSingleUserIdAttribute(sourceAttributes, PipeSourceConstant.SOURCE_IOTDB_USER_ID);
+
+      final Map<String, String> sourceChanges = new HashMap<>();
+      sourceChanges.put(userIdKey, "0");
+      sourceChanges.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "thulab");
+      sourceChanges.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "password");
+      TableConfigTaskVisitor.markSourceAuthenticationAsExplicitIfNecessary(sourceChanges);
+      assertSingleUserIdAttribute(sourceChanges, PipeSourceConstant.SOURCE_IOTDB_USER_ID);
+    }
+
+    for (final String userIdKey :
+        List.of(
+            PipeSinkConstant.CONNECTOR_IOTDB_USER_ID,
+            PipeSinkConstant.SINK_IOTDB_USER_ID,
+            "user-id")) {
+      final Map<String, String> sinkAttributes = new HashMap<>();
+      sinkAttributes.put(
+          PipeSinkConstant.SINK_KEY, BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName());
+      sinkAttributes.put(userIdKey, "0");
+      sinkAttributes.put(PipeSinkConstant.SINK_IOTDB_USERNAME_KEY, "thulab");
+      sinkAttributes.put(PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY, "password");
+      TableConfigTaskVisitor.checkAndEnrichSinkUser(
+          "pipe", sinkAttributes, new UserEntity(0L, "root", "host"), false);
+      assertSingleUserIdAttribute(sinkAttributes, PipeSinkConstant.SINK_IOTDB_USER_ID);
+
+      final Map<String, String> sinkChanges = new HashMap<>();
+      sinkChanges.put(userIdKey, "0");
+      sinkChanges.put(PipeSinkConstant.SINK_IOTDB_USERNAME_KEY, "thulab");
+      sinkChanges.put(PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY, "password");
+      TableConfigTaskVisitor.markSinkAuthenticationAsExplicitIfNecessary(sinkChanges);
+      assertSingleUserIdAttribute(sinkChanges, PipeSinkConstant.SINK_IOTDB_USER_ID);
     }
   }
 
@@ -244,5 +295,15 @@ public class PipeAuthenticationIdentityTest {
     assertEquals(
         Boolean.FALSE.toString(),
         sinkAttributes.get(SystemConstant.SINK_AUTHENTICATION_INJECTED_KEY));
+  }
+
+  private static void assertSingleUserIdAttribute(
+      final Map<String, String> attributes, final String expectedUserIdKey) {
+    assertEquals("10001", attributes.get(expectedUserIdKey));
+    assertEquals(
+        1L,
+        attributes.keySet().stream()
+            .filter(key -> "user-id".equals(PipeParameters.KeyReducer.reduce(key)))
+            .count());
   }
 }

@@ -37,6 +37,38 @@ import java.util.Map;
 public class SubscriptionInfoTopicValidationTest {
 
   @Test
+  public void testRejectDropPluginUsedByCaseVariantTopicProcessorAttribute() throws Exception {
+    for (final String processorKey : new String[] {"PROCESSOR", " processor "}) {
+      final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+      subscriptionInfo.createTopic(
+          new CreateTopicPlan(
+              new TopicMeta("topic", 1L, Map.of(processorKey, "custom-processor"))));
+
+      try {
+        subscriptionInfo.validatePipePluginUsageByTopic("custom-processor");
+        Assert.fail("Expected the topic processor plugin to be protected from deletion");
+      } catch (final SubscriptionException e) {
+        Assert.assertTrue(e.getMessage().contains("custom-processor"));
+      }
+    }
+  }
+
+  @Test
+  public void testRejectDuplicatePipeAttributeAliases() {
+    final String[][] duplicateAttributePairs = {
+      {"sink.format", " SINK.FORMAT ", "sink.format"},
+      {"connector.format", "sink.format", "sink.format"},
+      {"extractor.path", "Source.Path", "source.path"}
+    };
+    for (final String[] duplicateAttributePair : duplicateAttributePairs) {
+      assertCreateRejected(
+          new SubscriptionInfo(),
+          Map.of(duplicateAttributePair[0], "first", duplicateAttributePair[1], "second"),
+          duplicateAttributePair[2]);
+    }
+  }
+
+  @Test
   public void testValidateColumnFilterOnCreate() throws Exception {
     final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
     final Map<String, String> attributes = newIncrementalTableTopicAttributes();
@@ -193,6 +225,25 @@ public class SubscriptionInfoTopicValidationTest {
     treeAttributes.put(TopicConstant.PATH_KEY, "root.__audit.**,root.user.**");
     assertCreateAccepted(subscriptionInfo, "tree_topic", treeAttributes);
 
+    final Map<String, String> treeSourcePathOverrideAttributes = new HashMap<>();
+    treeSourcePathOverrideAttributes.put(TopicConstant.PATH_KEY, "root.__audit.**");
+    treeSourcePathOverrideAttributes.put(PipeSourceConstant.SOURCE_PATH_KEY, "root.user.**");
+    assertCreateAccepted(
+        subscriptionInfo, "tree_source_path_override_topic", treeSourcePathOverrideAttributes);
+
+    treeSourcePathOverrideAttributes.put(TopicConstant.PATH_KEY, "root.user.**");
+    treeSourcePathOverrideAttributes.put(PipeSourceConstant.SOURCE_PATH_KEY, "root.__audit.**");
+    assertCreateRejected(
+        subscriptionInfo, treeSourcePathOverrideAttributes, "only to the __audit database");
+
+    final Map<String, String> treeExtractorPathExclusionAttributes = new HashMap<>();
+    treeExtractorPathExclusionAttributes.put(TopicConstant.PATH_KEY, "root.user.**");
+    treeExtractorPathExclusionAttributes.put("extractor.path.exclusion", "root.user.secret.**");
+    assertCreateAccepted(
+        subscriptionInfo,
+        "tree_extractor_path_exclusion_topic",
+        treeExtractorPathExclusionAttributes);
+
     treeAttributes.put(TopicConstant.PATH_KEY, "root.__audit_data.**");
     assertCreateAccepted(subscriptionInfo, "tree_similar_name_topic", treeAttributes);
 
@@ -202,6 +253,32 @@ public class SubscriptionInfoTopicValidationTest {
 
     treeAttributes.put(TopicConstant.PATTERN_KEY, "root.__audit");
     assertCreateAccepted(subscriptionInfo, "tree_prefix_topic", treeAttributes);
+  }
+
+  @Test
+  public void testAuditOnlyValidationUsesNormalizedSourceOverrides() {
+    final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+    for (final String key : new String[] {"Source.Path", " source.path "}) {
+      assertCreateRejected(
+          subscriptionInfo,
+          Map.of(TopicConstant.PATH_KEY, "root.user.**", key, "root.__audit.**"),
+          "only to the __audit database");
+      assertCreateAccepted(
+          subscriptionInfo,
+          "tree_topic",
+          Map.of(TopicConstant.PATH_KEY, "root.__audit.**", key, "root.user.**"));
+    }
+
+    for (final String key : new String[] {" Source.Database ", "SOURCE.DATABASE-NAME"}) {
+      final Map<String, String> attributes = newInitialTableTopicAttributes();
+      attributes.put(TopicConstant.DATABASE_KEY, "user_db");
+      attributes.put(key, "__audit");
+      assertCreateRejected(subscriptionInfo, attributes, "only to the __audit database");
+
+      attributes.put(TopicConstant.DATABASE_KEY, "__audit");
+      attributes.put(key, "user_db");
+      assertCreateAccepted(subscriptionInfo, "table_topic", attributes);
+    }
   }
 
   @Test
@@ -217,7 +294,7 @@ public class SubscriptionInfoTopicValidationTest {
 
     final Map<String, String> attributesWithFullyExcludedUserPath = new HashMap<>();
     attributesWithFullyExcludedUserPath.put(TopicConstant.PATH_KEY, "root.__audit.**,root.user.**");
-    attributesWithFullyExcludedUserPath.put("source.path.exclusion", "root.user.**");
+    attributesWithFullyExcludedUserPath.put(" Source.Path.Exclusion ", "root.user.**");
     assertCreateRejected(
         subscriptionInfo, attributesWithFullyExcludedUserPath, "only to the __audit database");
   }

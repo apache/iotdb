@@ -339,15 +339,18 @@ public class PipeParameters {
    * @return this pipe parameters
    */
   public PipeParameters addOrReplaceEquivalentAttributes(final PipeParameters that) {
-    final Map<String, Entry<String, String>> thisMap =
-        this.attributes.entrySet().stream()
-            .collect(Collectors.toMap(entry -> KeyReducer.reduce(entry.getKey()), entry -> entry));
     final Map<String, Entry<String, String>> thatMap =
         that.attributes.entrySet().stream()
-            .collect(Collectors.toMap(entry -> KeyReducer.reduce(entry.getKey()), entry -> entry));
+            .collect(
+                Collectors.toMap(
+                    entry -> reduceCloneAttributeKey(entry.getKey()),
+                    entry -> entry,
+                    PipeParameters::preferCanonicalEntry));
     thatMap.forEach(
         (key, entry) -> {
-          this.attributes.remove(thisMap.getOrDefault(key, entry).getKey());
+          this.attributes
+              .keySet()
+              .removeIf(attributeKey -> Objects.equals(key, reduceCloneAttributeKey(attributeKey)));
           this.attributes.put(entry.getKey(), entry.getValue());
         });
     return this;
@@ -362,14 +365,52 @@ public class PipeParameters {
    * @return this {@link PipeParameters}
    */
   public PipeParameters addOrReplaceEquivalentAttributesWithClone(final PipeParameters that) {
-    Map<String, String> thisMap =
+    final Map<String, Entry<String, String>> thisMap =
         this.attributes.entrySet().stream()
-            .collect(Collectors.toMap(entry -> KeyReducer.reduce(entry.getKey()), Entry::getValue));
-    Map<String, String> thatMap =
+            .collect(
+                Collectors.toMap(
+                    entry -> reduceCloneAttributeKey(entry.getKey()),
+                    entry -> entry,
+                    PipeParameters::preferCanonicalEntry));
+    final Map<String, Entry<String, String>> thatMap =
         that.attributes.entrySet().stream()
-            .collect(Collectors.toMap(entry -> KeyReducer.reduce(entry.getKey()), Entry::getValue));
-    thisMap.putAll(thatMap);
-    return new PipeParameters(thisMap);
+            .collect(
+                Collectors.toMap(
+                    entry -> reduceCloneAttributeKey(entry.getKey()),
+                    entry -> entry,
+                    PipeParameters::preferCanonicalEntry));
+    final Map<String, String> mergedAttributes = new HashMap<>();
+    thisMap.forEach((key, entry) -> mergedAttributes.put(entry.getKey(), entry.getValue()));
+    thatMap.forEach(
+        (key, entry) -> {
+          mergedAttributes
+              .keySet()
+              .removeIf(attributeKey -> Objects.equals(key, reduceCloneAttributeKey(attributeKey)));
+          mergedAttributes.put(entry.getKey(), entry.getValue());
+        });
+    return new PipeParameters(mergedAttributes);
+  }
+
+  private static String reduceCloneAttributeKey(final String key) {
+    if (key == null) {
+      return null;
+    }
+    final String reducedKey = KeyReducer.reduce(key.trim());
+    return "user-id".equalsIgnoreCase(reducedKey) || "userid".equalsIgnoreCase(reducedKey)
+        ? reducedKey.toLowerCase(Locale.ROOT)
+        : reducedKey;
+  }
+
+  private static Entry<String, String> preferCanonicalEntry(
+      final Entry<String, String> first, final Entry<String, String> second) {
+    final String firstKey = first.getKey();
+    final String secondKey = second.getKey();
+    final boolean firstCanonical = firstKey.equals(firstKey.trim().toLowerCase(Locale.ROOT));
+    final boolean secondCanonical = secondKey.equals(secondKey.trim().toLowerCase(Locale.ROOT));
+    if (firstCanonical != secondCanonical) {
+      return firstCanonical ? first : second;
+    }
+    return firstKey.compareTo(secondKey) <= 0 ? first : second;
   }
 
   public static class KeyReducer {

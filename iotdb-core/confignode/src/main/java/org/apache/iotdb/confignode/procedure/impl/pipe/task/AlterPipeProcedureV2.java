@@ -121,6 +121,12 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
                   new PipeParameters(alterPipeRequest.getExtractorAttributes()))
               .getAttribute());
     }
+    if (alterPipeRequest.isReplaceAllProcessorAttributes) {
+      alterPipeRequest.setProcessorAttributes(
+          PipePluginAgent.normalizeProcessorParameters(
+                  new PipeParameters(alterPipeRequest.getProcessorAttributes()))
+              .getAttribute());
+    }
     if (alterPipeRequest.isReplaceAllConnectorAttributes) {
       alterPipeRequest.setConnectorAttributes(
           PipePluginAgent.normalizeSinkParameters(

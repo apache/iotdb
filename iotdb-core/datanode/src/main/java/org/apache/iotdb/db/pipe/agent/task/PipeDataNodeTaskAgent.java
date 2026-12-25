@@ -22,6 +22,7 @@ package org.apache.iotdb.db.pipe.agent.task;
 import org.apache.iotdb.common.rpc.thrift.TPipeCompletedDataRegion;
 import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.concurrent.IoTDBDaemonThreadFactory;
 import org.apache.iotdb.commons.concurrent.IoTThreadFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.concurrent.threadpool.WrappedThreadPoolExecutor;
@@ -105,10 +106,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -129,6 +132,10 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
   protected static final IoTDBConfig CONFIG = IoTDBDescriptor.getInstance().getConfig();
 
+  // Waiting on a task monitor must neither occupy the common pool nor run on the caller
+  // holding the metadata write lock via pipeExecutor's CallerRunsPolicy.
+  private static final ExecutorService ROLLBACK_EXECUTOR = createRollbackExecutor();
+
   private final ExecutorService pipeExecutor =
       new WrappedThreadPoolExecutor(
           0,
@@ -141,6 +148,22 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
           ThreadName.PIPE_PARALLEL_EXECUTION_POOL.getName(),
           new ThreadPoolExecutor.CallerRunsPolicy());
 
+  private static ExecutorService createRollbackExecutor() {
+    final String poolName = ThreadName.PIPE_PARALLEL_EXECUTION_POOL.getName() + "-Rollback";
+    final int threadCount = CONFIG.getPipeTaskThreadCount();
+    final WrappedThreadPoolExecutor executor =
+        new WrappedThreadPoolExecutor(
+            threadCount,
+            threadCount,
+            60L,
+            TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(),
+            new IoTDBDaemonThreadFactory(poolName),
+            poolName);
+    executor.allowCoreThreadTimeOut(true);
+    return executor;
+  }
+
   ////////////////////////// Pipe Task Management Entry //////////////////////////
 
   @Override
@@ -151,6 +174,61 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   @Override
   protected boolean isPipeDataInsertionEnabled(final PipeStaticMeta pipeStaticMeta) {
     return PipeDataNodeAgent.isPipeDataInsertionEnabled(pipeStaticMeta.getSourceParameters());
+  }
+
+  @Override
+  protected void rollbackPipeTask(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
+    if (!Thread.currentThread().isInterrupted()) {
+      super.rollbackPipeTask(consensusGroupId, pipeStaticMeta, failure);
+      return;
+    }
+
+    final PipeTask pipeTask = pipeTaskManager.getPipeTask(pipeStaticMeta, consensusGroupId);
+    if (pipeTask == null) {
+      super.rollbackPipeTask(consensusGroupId, pipeStaticMeta, failure);
+      return;
+    }
+    final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeStaticMeta);
+    final PipeStatus pipeStatusAtFailure =
+        pipeMeta == null ? null : pipeMeta.getRuntimeMeta().getStatus().get();
+
+    CompletableFuture.runAsync(
+            () -> {
+              // Wait outside the Pipe metadata lock because start() and drop() may synchronize on
+              // the task instance.
+              synchronized (pipeTask) {
+                // The monitor acquisition waits for any in-progress synchronized lifecycle call.
+              }
+              acquireWriteLock();
+              try {
+                if (pipeTaskManager.getPipeTask(pipeStaticMeta, consensusGroupId) == pipeTask) {
+                  final PipeMeta currentPipeMeta = pipeMetaKeeper.getPipeMeta(pipeStaticMeta);
+                  if (pipeStatusAtFailure != PipeStatus.RUNNING
+                      && currentPipeMeta != null
+                      && currentPipeMeta.getRuntimeMeta().getStatus().get() == PipeStatus.RUNNING) {
+                    return;
+                  }
+                  rollbackPipeTaskAfterWait(consensusGroupId, pipeStaticMeta, failure);
+                }
+              } finally {
+                releaseWriteLock();
+              }
+            },
+            ROLLBACK_EXECUTOR)
+        .whenComplete(
+            (ignored, rollbackFailure) -> {
+              if (rollbackFailure != null) {
+                LOGGER.warn(
+                    DataNodePipeMessages.EXCEPTION_OCCURS_WHEN_EXECUTING_PIPE_TASK,
+                    rollbackFailure);
+              }
+            });
+  }
+
+  private void rollbackPipeTaskAfterWait(
+      final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
+    super.rollbackPipeTask(consensusGroupId, pipeStaticMeta, failure);
   }
 
   @Override
@@ -1002,7 +1080,12 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
             failure.addSuppressed(e);
           }
           interrupted = true;
+          break;
         }
+      }
+      if (interrupted) {
+        pipeFutures.forEach(futureToCancel -> futureToCancel.cancel(true));
+        break;
       }
     }
 
@@ -1033,48 +1116,50 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
   public boolean persistAllProgressIndex(final long timeoutInMs) {
     final long normalizedTimeoutInMs = Math.max(1L, timeoutInMs);
-    final int pipeCount = getPipeCount();
-    final long collectStartTime = System.currentTimeMillis();
-    final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
-    try {
-      collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
-    } catch (final Exception e) {
-      LOGGER.warn(
-          DataNodePipeMessages
-              .EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-          e);
-      return false;
-    }
-    final int pipeMetaCount = resp.getPipeMetaList().size();
-    final int pipeMetaSizeInBytes =
-        resp.getPipeMetaList().stream()
-            .filter(Objects::nonNull)
-            .mapToInt(ByteBuffer::remaining)
-            .sum();
-    LOGGER.info(
-        DataNodePipeMessages.COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST,
-        pipeCount,
-        pipeMetaCount,
-        pipeMetaSizeInBytes,
-        System.currentTimeMillis() - collectStartTime);
-
-    if (resp.getPipeMetaList().isEmpty()) {
-      if (pipeCount != 0) {
-        LOGGER.info(DataNodePipeMessages.COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN, pipeCount);
-        return false;
-      }
-      return true;
-    }
-
-    LOGGER.info(
-        DataNodePipeMessages.START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-        pipeCount,
-        normalizedTimeoutInMs);
     final FutureTask<Boolean> persistTask =
         new FutureTask<>(
-            () ->
-                persistAllProgressIndexInternal(
-                    resp, pipeCount, pipeMetaCount, pipeMetaSizeInBytes));
+            () -> {
+              final int pipeCount = getPipeCount();
+              final long collectStartTime = System.currentTimeMillis();
+              final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
+              try {
+                collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
+              } catch (final Exception e) {
+                LOGGER.warn(
+                    DataNodePipeMessages
+                        .EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+                    e);
+                return false;
+              }
+              final int pipeMetaCount = resp.getPipeMetaList().size();
+              final int pipeMetaSizeInBytes =
+                  resp.getPipeMetaList().stream()
+                      .filter(Objects::nonNull)
+                      .mapToInt(ByteBuffer::remaining)
+                      .sum();
+              LOGGER.info(
+                  DataNodePipeMessages.COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST,
+                  pipeCount,
+                  pipeMetaCount,
+                  pipeMetaSizeInBytes,
+                  System.currentTimeMillis() - collectStartTime);
+
+              if (resp.getPipeMetaList().isEmpty()) {
+                if (pipeCount != 0) {
+                  LOGGER.info(
+                      DataNodePipeMessages.COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN, pipeCount);
+                  return false;
+                }
+                return true;
+              }
+
+              LOGGER.info(
+                  DataNodePipeMessages.START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+                  pipeCount,
+                  normalizedTimeoutInMs);
+              return persistAllProgressIndexInternal(
+                  resp, pipeCount, pipeMetaCount, pipeMetaSizeInBytes);
+            });
     final Thread persistThread =
         new Thread(
             persistTask, ThreadName.PIPE_RUNTIME_META_SYNCER.getName() + "-Shutdown-Persist");

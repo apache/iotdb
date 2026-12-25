@@ -21,7 +21,10 @@ package org.apache.iotdb.confignode.manager.consensus;
 
 import org.apache.iotdb.common.rpc.thrift.TConfigNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.confignode.consensus.statemachine.ConfigRegionStateMachine;
 import org.apache.iotdb.confignode.exception.AddPeerException;
+import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.manager.IManager;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.common.Peer;
@@ -29,11 +32,13 @@ import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.consensus.exception.ConsensusGroupAlreadyExistException;
 import org.apache.iotdb.consensus.exception.PeerAlreadyInConsensusGroupException;
 import org.apache.iotdb.consensus.exception.PeerNotInConsensusGroupException;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import java.lang.reflect.Field;
 import java.util.Collections;
 
 public class ConsensusManagerTest {
@@ -87,6 +92,28 @@ public class ConsensusManagerTest {
     Assert.assertThrows(
         AddPeerException.class,
         () -> newConsensusManager(consensus).addConfigNodePeer(newConfigNodeLocation(1)));
+  }
+
+  @Test
+  public void confirmLeaderReportsTransitionFailure() throws Exception {
+    final IConsensus consensus = Mockito.mock(IConsensus.class);
+    Mockito.when(consensus.isLeader(ConsensusManager.DEFAULT_CONSENSUS_GROUP_ID)).thenReturn(true);
+    Mockito.when(consensus.isLeaderReady(ConsensusManager.DEFAULT_CONSENSUS_GROUP_ID))
+        .thenReturn(true);
+    final ConsensusManager consensusManager = newConsensusManager(consensus);
+    final ConfigRegionStateMachine stateMachine = Mockito.mock(ConfigRegionStateMachine.class);
+    Mockito.when(stateMachine.hasLeaderServicesTransitionFailed()).thenReturn(true);
+    final Field stateMachineField = ConsensusManager.class.getDeclaredField("stateMachine");
+    stateMachineField.setAccessible(true);
+    stateMachineField.set(consensusManager, stateMachine);
+
+    final TSStatus status = consensusManager.confirmLeader();
+
+    Assert.assertEquals(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode(), status.getCode());
+    Assert.assertEquals(
+        ManagerMessages
+            .MESSAGE_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_SEE_CONFIGNODE_LOGS_FOR_DETAILS_7D99694F,
+        status.getMessage());
   }
 
   @Test

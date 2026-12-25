@@ -1407,7 +1407,17 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
   @Override
   protected boolean shouldLogin() {
     final IClientSession clientSession = SESSION_MANAGER.getCurrSession();
-    return hasPipeHandshakeCredential || clientSession == null || !clientSession.isLogin();
+    return shouldLogin(
+        hasPipeHandshakeCredential,
+        hasPipeHandshakeCredential && super.shouldLogin(),
+        clientSession != null && clientSession.isLogin());
+  }
+
+  static boolean shouldLogin(
+      final boolean hasPipeHandshakeCredential,
+      final boolean shouldVerifyPipeCredential,
+      final boolean hasLoggedInSession) {
+    return hasPipeHandshakeCredential ? shouldVerifyPipeCredential : !hasLoggedInSession;
   }
 
   @Override

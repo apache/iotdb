@@ -530,6 +530,15 @@ public class DataRegion implements IDataRegionForQuery {
         try {
           TableDiskUsageIndex.getInstance().remove(databaseName, dataRegionId.getId());
         } catch (RuntimeException | Error cleanupException) {
+          if (cleanupException != e) {
+            e.addSuppressed(cleanupException);
+          }
+        }
+      }
+      try {
+        FileTimeIndexCacheRecorder.getInstance().removeFileTimeIndexCache(dataRegionId.getId());
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
           e.addSuppressed(cleanupException);
         }
       }
@@ -543,16 +552,26 @@ public class DataRegion implements IDataRegionForQuery {
       try {
         CompactionScheduleTaskManager.getInstance().unregisterDataRegion(this);
       } catch (RuntimeException | Error cleanupException) {
-        e.addSuppressed(cleanupException);
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
       }
       if (createdUpgradeModFileThreadPool != null) {
         try {
           createdUpgradeModFileThreadPool.shutdownNow();
         } catch (RuntimeException | Error cleanupException) {
+          if (cleanupException != e) {
+            e.addSuppressed(cleanupException);
+          }
+        }
+      }
+      try {
+        releaseDirectBufferMemory();
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
           e.addSuppressed(cleanupException);
         }
       }
-      releaseDirectBufferMemory();
       throw e;
     }
   }

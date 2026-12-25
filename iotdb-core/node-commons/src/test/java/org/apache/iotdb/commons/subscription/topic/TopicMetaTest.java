@@ -19,14 +19,24 @@
 
 package org.apache.iotdb.commons.subscription.topic;
 
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
+import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.nio.ByteBuffer;
 import java.util.Map;
 
 public class TopicMetaTest {
@@ -59,6 +69,373 @@ public class TopicMetaTest {
     updated.serialize(output);
     Assert.assertEquals(
         updated, TopicMeta.deserialize(new ByteArrayInputStream(output.toByteArray())));
+  }
+
+  @Test
+  public void testPrefixedBackdoorAttributesOverrideGeneratedPipeAttributes() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "root.generated.**",
+                " source.path ",
+                "root.backdoor.**",
+                TopicConstant.FORMAT_KEY,
+                "tablet",
+                "sink.format",
+                "tsfile"));
+
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(topic.generateExtractorAttributes("user")));
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(topic.generateConnectorAttributes("group")));
+
+    Assert.assertEquals("root.backdoor.**", sourceParameters.getString("source.path"));
+    Assert.assertFalse(sourceParameters.getAttribute().containsKey(TopicConstant.PATH_KEY));
+    Assert.assertEquals("tsfile", sinkParameters.getString("sink.format"));
+    Assert.assertFalse(sinkParameters.getAttribute().containsKey("format"));
+  }
+
+  @Test
+  public void testAlterReplacesEquivalentPipeAttributeKey() {
+    for (final String[] keys :
+        new String[][] {
+          {"SOURCE.PATH", "source.path"},
+          {"extractor.path", "source.path"},
+          {"source.path", "extractor.path"}
+        }) {
+      final TopicMeta original = new TopicMeta("topic", 1L, Map.of(keys[0], "root.old.**"));
+
+      final TopicMeta updated =
+          original.deepCopyWithUpdatedAttributes(Map.of(keys[1], "root.new.**"));
+
+      Assert.assertEquals("root.new.**", updated.getConfig().getAttribute().get(keys[1]));
+      Assert.assertFalse(updated.getConfig().getAttribute().containsKey(keys[0]));
+      Assert.assertNull(
+          TopicProperty.getDuplicatePipeAttributeKey(updated.getConfig().getAttribute()));
+
+      final PipeParameters sourceParameters =
+          PipePluginAgent.normalizeSourceParameters(
+              new PipeParameters(updated.generateExtractorAttributes("user")));
+      Assert.assertEquals(
+          "root.new.**", sourceParameters.getStringByKeys("extractor.path", "source.path"));
+    }
+  }
+
+  @Test
+  public void testAlteredConnectorAliasIsForwardedToTheSink() {
+    final TopicMeta original = new TopicMeta("topic", 1L, Map.of("connector.format", "tablet"));
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(Map.of("connector.format", "tsfile"));
+
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(updated.generateConnectorAttributes("group")));
+    Assert.assertEquals(
+        "tsfile", sinkParameters.getStringByKeys("connector.format", "sink.format"));
+  }
+
+  @Test
+  public void testAlterBuiltInKeysReplaceEquivalentPipeAttributeKeys() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "root.old.**",
+                "source.path",
+                "root.backdoor.**",
+                TopicConstant.FORMAT_KEY,
+                "tablet",
+                "sink.format",
+                "tsfile"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of(TopicConstant.PATH_KEY, "root.new.**", TopicConstant.FORMAT_KEY, "tablet"));
+
+    Assert.assertEquals("root.new.**", updated.getConfig().getAttribute().get("path"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("source.path"));
+    Assert.assertEquals("tablet", updated.getConfig().getAttribute().get("format"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("sink.format"));
+
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(updated.generateExtractorAttributes("subscriber")));
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(updated.generateConnectorAttributes("group")));
+    Assert.assertEquals("root.new.**", sourceParameters.getString("source.path"));
+    Assert.assertEquals("tablet", sinkParameters.getString("sink.format"));
+  }
+
+  @Test
+  public void testGeneratedSinkIdentityCannotBeOverriddenByBackdoorAttributes() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of("connector.topic", "other", "connector.consumer-group", "other-group"));
+
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(
+            new PipeParameters(topic.generateConnectorAttributes("group")));
+
+    Assert.assertEquals("topic", sinkParameters.getString(PipeSinkConstant.SINK_TOPIC_KEY));
+    Assert.assertEquals(
+        "group", sinkParameters.getString(PipeSinkConstant.SINK_CONSUMER_GROUP_KEY));
+  }
+
+  @Test
+  public void testSourceDatabaseNameAliasesOverrideAndAlterGeneratedAttributes() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                SystemConstant.SQL_DIALECT_KEY,
+                SystemConstant.SQL_DIALECT_TABLE_VALUE,
+                "extractor.database-name",
+                "override_db",
+                "source.table-name",
+                "override_table"));
+
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(original.generateExtractorAttributes("user")));
+    Assert.assertEquals("override_db", sourceParameters.getString("source.database"));
+    Assert.assertEquals("override_table", sourceParameters.getString("source.table"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of(
+                TopicConstant.DATABASE_KEY,
+                "updated_db",
+                TopicConstant.TABLE_KEY,
+                "updated_table"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("extractor.database-name"));
+    Assert.assertFalse(updated.getConfig().getAttribute().containsKey("source.table-name"));
+
+    final PipeParameters updatedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(updated.generateExtractorAttributes("user")));
+    Assert.assertEquals("updated_db", updatedSourceParameters.getString("source.database"));
+    Assert.assertEquals("updated_table", updatedSourceParameters.getString("source.table"));
+  }
+
+  @Test
+  public void testAlterLooseRangeRemovesHistoryAndRealtimeAliases() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of("source.history.loose-range", "all", "extractor.realtime.loose-range", "all"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(Map.of(TopicConstant.LOOSE_RANGE_KEY, "false"));
+
+    Assert.assertFalse(
+        updated.getConfig().getAttribute().containsKey("source.history.loose-range"));
+    Assert.assertFalse(
+        updated.getConfig().getAttribute().containsKey("extractor.realtime.loose-range"));
+    Assert.assertEquals(
+        "false",
+        PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(updated.generateExtractorAttributes("user")))
+            .getString("source.history.loose-range"));
+  }
+
+  @Test
+  public void testAlterBuiltInKeysPreservesOtherPipeStages() {
+    final TopicMeta original =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                " EXTRACTOR.PATH ", "root.old.**",
+                "processor.path", "transform",
+                "sink.path", "destination",
+                "source.mode", "live",
+                "processor.mode", "ON",
+                "connector.format", "tsfile",
+                "source.format", "input",
+                "processor.format", "custom",
+                "source.retention.ms", "100"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of(
+                " PATH ",
+                "root.new.**",
+                "mode",
+                "snapshot",
+                "format",
+                "tablet",
+                "retention.ms",
+                "200"));
+
+    Assert.assertEquals(
+        Map.of("processor.path", "transform", "processor.mode", "ON", "processor.format", "custom"),
+        updated.generateProcessorAttributes());
+    final Map<String, String> attributes = updated.getConfig().getAttribute();
+    Assert.assertEquals("destination", attributes.get("sink.path"));
+    Assert.assertEquals("input", attributes.get("source.format"));
+    Assert.assertEquals("100", attributes.get("source.retention.ms"));
+    Assert.assertFalse(attributes.containsKey(" EXTRACTOR.PATH "));
+    Assert.assertFalse(attributes.containsKey("source.mode"));
+    Assert.assertFalse(attributes.containsKey("connector.format"));
+  }
+
+  @Test
+  public void testAlterPreservesDuplicatePipeAttributesForValidation() {
+    final TopicMeta original = new TopicMeta("topic", 1L, Map.of("source.path", "root.old.**"));
+
+    final TopicMeta updated =
+        original.deepCopyWithUpdatedAttributes(
+            Map.of("source.path", "root.first.**", "extractor.path", "root.second.**"));
+
+    Assert.assertEquals(
+        "source.path",
+        TopicProperty.getDuplicatePipeAttributeKey(updated.getConfig().getAttribute()));
+  }
+
+  @Test
+  public void testSourceBackdoorCannotOverrideSubscriptionCredentials() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                "source.username", "root",
+                "SOURCE.USER", "root",
+                "source.password", "root-password",
+                "source.user-id", "0"));
+
+    final Map<String, String> attributesWithoutPassword =
+        topic.generateExtractorAttributes("subscriber", null);
+    Assert.assertEquals("subscriber", attributesWithoutPassword.get("username"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.user"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.username"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.password"));
+    Assert.assertFalse(attributesWithoutPassword.containsKey("source.user-id"));
+
+    final Map<String, String> attributesWithPassword =
+        topic.generateExtractorAttributes("subscriber", "subscriber-password");
+    Assert.assertEquals("subscriber", attributesWithPassword.get("username"));
+    Assert.assertEquals("subscriber-password", attributesWithPassword.get("password"));
+  }
+
+  @Test
+  public void testSourceBackdoorCannotOverrideSubscriptionSqlDialect() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(SystemConstant.SQL_DIALECT_KEY, "table", "source.__system.sql-dialect", "tree"));
+
+    final Map<String, String> attributes = topic.generateExtractorAttributes("subscriber", null);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(attributes));
+
+    Assert.assertEquals("table", attributes.get(SystemConstant.SQL_DIALECT_KEY));
+    Assert.assertFalse(attributes.containsKey("source.__system.sql-dialect"));
+    Assert.assertEquals(
+        Visibility.TABLE_ONLY, VisibilityUtils.calculateFromExtractorParameters(sourceParameters));
+  }
+
+  @Test
+  public void testSourceBackdoorCannotOverrideSubscriptionPrivilegeFiltering() {
+    for (final String key : new String[] {"source.skipif", "SOURCE.SKIPIF"}) {
+      final TopicMeta topic = new TopicMeta("topic", 1L, Map.of(key, ""));
+      final Map<String, String> attributes = topic.generateExtractorAttributes("subscriber", null);
+
+      Assert.assertEquals("no-privileges", attributes.get("skipif"));
+      Assert.assertFalse(attributes.containsKey(key));
+    }
+  }
+
+  @Test
+  public void testLegacyDuplicateAttributesAreIndependentOfSerializedOrder() throws Exception {
+    for (final boolean reversed : new boolean[] {false, true}) {
+      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      final DataOutputStream out = new DataOutputStream(bytes);
+      ReadWriteIOUtils.write("topic", out);
+      ReadWriteIOUtils.write(1L, out);
+      final String[][] attributes = {
+        {"path", " root.Canonical.** "},
+        {" PATH ", "root.ignored.**"},
+        {" TAG-FILTER ", " region = 'North' "},
+        {"Tag-Filter", "region = 'South'"},
+        {"custom.Option", " Mixed Case "}
+      };
+      ReadWriteIOUtils.write(attributes.length, out);
+      for (int i = 0; i < attributes.length; i++) {
+        final String[] entry = attributes[reversed ? attributes.length - 1 - i : i];
+        ReadWriteIOUtils.write(entry[0], out);
+        ReadWriteIOUtils.write(entry[1], out);
+      }
+      ReadWriteIOUtils.write(1, out);
+      ReadWriteIOUtils.write("group", out);
+
+      final byte[] serialized = bytes.toByteArray();
+      for (final TopicMeta restored :
+          new TopicMeta[] {
+            TopicMeta.deserialize(ByteBuffer.wrap(serialized)),
+            TopicMeta.deserialize(new ByteArrayInputStream(serialized))
+          }) {
+        Assert.assertEquals(
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "root.Canonical.**",
+                TopicConstant.TAG_FILTER_KEY,
+                "region = 'North'",
+                "custom.Option",
+                " Mixed Case "),
+            restored.getConfig().getAttribute());
+        Assert.assertTrue(restored.isSubscribedByConsumerGroup("group"));
+      }
+    }
+  }
+
+  @Test
+  public void testEffectivePipePrefixesWinOnLegacyDeserialization() throws Exception {
+    for (final boolean reversed : new boolean[] {false, true}) {
+      final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+      final DataOutputStream out = new DataOutputStream(bytes);
+      ReadWriteIOUtils.write("topic", out);
+      ReadWriteIOUtils.write(1L, out);
+      final String[][] attributes = {
+        {"extractor.path", "root.inert.**"},
+        {"Source.Path", "root.effective.**"},
+        {"connector.format", "tsfile"},
+        {"Sink.Format", "tablet"}
+      };
+      ReadWriteIOUtils.write(attributes.length, out);
+      for (int i = 0; i < attributes.length; i++) {
+        final String[] entry = attributes[reversed ? attributes.length - 1 - i : i];
+        ReadWriteIOUtils.write(entry[0], out);
+        ReadWriteIOUtils.write(entry[1], out);
+      }
+      ReadWriteIOUtils.write(0, out);
+
+      final byte[] serialized = bytes.toByteArray();
+      for (final TopicMeta restored :
+          new TopicMeta[] {
+            TopicMeta.deserialize(ByteBuffer.wrap(serialized)),
+            TopicMeta.deserialize(new ByteArrayInputStream(serialized))
+          }) {
+        final Map<String, String> restoredAttributes = restored.getConfig().getAttribute();
+        Assert.assertEquals("root.effective.**", restoredAttributes.get("Source.Path"));
+        Assert.assertFalse(restoredAttributes.containsKey("extractor.path"));
+        Assert.assertEquals("tablet", restoredAttributes.get("Sink.Format"));
+        Assert.assertFalse(restoredAttributes.containsKey("connector.format"));
+      }
+    }
   }
 
   @Test

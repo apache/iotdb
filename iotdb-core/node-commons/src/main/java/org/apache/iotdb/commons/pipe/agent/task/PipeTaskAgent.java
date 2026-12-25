@@ -765,6 +765,11 @@ public abstract class PipeTaskAgent {
           pipeTasks.values(),
           pipeTask -> pipeTask.discardReceiverRuntimeSessions(pipeName, creationTime));
       runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } catch (final RuntimeException | Error e) {
+      if (Thread.currentThread().isInterrupted()) {
+        pipeTaskManager.addPipeTasks(existedPipeMeta.getStaticMeta(), pipeTasks);
+      }
+      throw e;
     } finally {
       IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
     }
@@ -814,6 +819,11 @@ public abstract class PipeTaskAgent {
               pipeTask.discardReceiverRuntimeSessions(
                   pipeName, existedPipeMeta.getStaticMeta().getCreationTime()));
       runPipeTasks(pipeTasks.values(), PipeTask::drop);
+    } catch (final RuntimeException | Error e) {
+      if (Thread.currentThread().isInterrupted()) {
+        pipeTaskManager.addPipeTasks(existedPipeMeta.getStaticMeta(), pipeTasks);
+      }
+      throw e;
     } finally {
       IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
     }
@@ -1276,7 +1286,7 @@ public abstract class PipeTaskAgent {
     }
   }
 
-  private void rollbackPipeTask(
+  protected void rollbackPipeTask(
       final int consensusGroupId, final PipeStaticMeta pipeStaticMeta, final Throwable failure) {
     try {
       dropPipeTask(consensusGroupId, pipeStaticMeta);

@@ -19,6 +19,7 @@
 package org.apache.iotdb.commons.pipe.agent.plugin;
 
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
@@ -28,6 +29,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class PipePluginAgentNormalizationTest {
@@ -43,6 +45,79 @@ public class PipePluginAgentNormalizationTest {
                         "extractor", "iotdb-extractor",
                         "extractor.path", "root.sg.**",
                         " Extractor.Path ", "root.other.**"))));
+  }
+
+  @Test
+  public void testRejectEquivalentBuiltinKeysOnCreateAndUpdate() {
+    Assert.assertThrows(
+        PipeException.class,
+        () ->
+            PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(Map.of("source.path", "root.a.**", "path", "root.b.**"))));
+    Assert.assertThrows(
+        PipeException.class,
+        () ->
+            PipePluginAgent.normalizeSinkParametersForUpdate(
+                new PipeParameters(
+                    Map.of("sink.database", "TargetDB", " Connector.Database ", "OtherDB")),
+                new PipeParameters(
+                    Map.of("sink", BuiltinPipePlugin.WRITE_BACK_SINK.getPipePluginName()))));
+  }
+
+  @Test
+  public void testSourceSnapshotAliasesStillRejectRepeatedSpelling() {
+    Assert.assertThrows(
+        PipeException.class,
+        () ->
+            PipePluginAgent.normalizeSourceParameters(
+                new PipeParameters(
+                    Map.of("source.mode.snapshot", "true", " SOURCE.Mode.Snapshot ", "false"))));
+  }
+
+  @Test
+  public void testSourceRecoveryKeepsOtherStagesScopedKeys() {
+    final Map<String, String> scoped =
+        Map.of("source.path", "root.A.**", "sink.path", "root.B.**", "processor.path", "root.C.**");
+    Assert.assertEquals(
+        scoped,
+        PipePluginAgent.normalizeSourceParametersForDeserialization(new PipeParameters(scoped))
+            .getAttribute());
+  }
+
+  @Test
+  public void testLegacyAliasSelectionIsIndependentOfOrder() {
+    final Map<String, String> attributes = new LinkedHashMap<>();
+    attributes.put(" Connector.Database ", "IgnoredDB");
+    attributes.put("sink.database", "TargetDB");
+    attributes.put(" NODE-URLS ", "FirstHost");
+    attributes.put(" Sink.Node-Urls ", "OtherHost");
+    final Map<String, String> reversed = new LinkedHashMap<>();
+    reversed.put(" Sink.Node-Urls ", "OtherHost");
+    reversed.put(" NODE-URLS ", "FirstHost");
+    reversed.put("sink.database", "TargetDB");
+    reversed.put(" Connector.Database ", "IgnoredDB");
+
+    for (final Map<String, String> input : List.of(attributes, reversed)) {
+      Assert.assertEquals(
+          Map.of("sink.database", "TargetDB", "node-urls", "FirstHost"),
+          PipePluginAgent.normalizeSinkParametersForDeserialization(new PipeParameters(input))
+              .getAttribute());
+    }
+  }
+
+  @Test
+  public void testCustomPluginAliasesRemainDistinct() {
+    final Map<String, String> attributes =
+        Map.of("processor", "custom-processor", "processor.mode", " ON ", "mode", "Off");
+    Assert.assertEquals(
+        attributes,
+        PipePluginAgent.normalizeProcessorParameters(new PipeParameters(attributes))
+            .getAttribute());
+    Assert.assertEquals(
+        attributes,
+        PipePluginAgent.normalizeProcessorParametersForDeserialization(
+                new PipeParameters(attributes))
+            .getAttribute());
   }
 
   @Test
@@ -83,6 +158,27 @@ public class PipePluginAgentNormalizationTest {
     Assert.assertEquals(
         "127.0.0.1:6667",
         normalizedSinkParameters.getString(PipeSinkConstant.CONNECTOR_IOTDB_NODE_URLS_KEY));
+  }
+
+  @Test
+  public void testBlankSourceAndProcessorSelectorsUseDefaults() {
+    final PipeParameters normalizedSourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(Map.of(PipeSourceConstant.SOURCE_KEY, " ")));
+    Assert.assertEquals(
+        BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName(),
+        normalizedSourceParameters.getStringOrDefault(
+            List.of(PipeSourceConstant.EXTRACTOR_KEY, PipeSourceConstant.SOURCE_KEY),
+            BuiltinPipePlugin.IOTDB_EXTRACTOR.getPipePluginName()));
+
+    final PipeParameters normalizedProcessorParameters =
+        PipePluginAgent.normalizeProcessorParameters(
+            new PipeParameters(Map.of(PipeProcessorConstant.PROCESSOR_KEY, " ")));
+    Assert.assertEquals(
+        BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName(),
+        normalizedProcessorParameters.getStringOrDefault(
+            PipeProcessorConstant.PROCESSOR_KEY,
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()));
   }
 
   @Test

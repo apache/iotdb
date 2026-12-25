@@ -452,13 +452,24 @@ public class LoadManagerTest {
       LOAD_MANAGER.markLoadServicesStartedForTest(System.currentTimeMillis());
 
       Assert.assertFalse(LOAD_MANAGER.isLoadReady());
-      Assert.assertTrue(LOAD_MANAGER.getLoadReadyReason().contains("waiting for first heartbeat"));
+      Assert.assertEquals(
+          String.format(
+              ManagerMessages
+                  .MESSAGE_CONFIGNODE_LEADER_IS_WAITING_FOR_FIRST_HEARTBEAT_FROM_REGISTERED_CONFIGNODES_DATANODES_ARG_2FD3F6FA,
+              "nodes=[31]"),
+          LOAD_MANAGER.getLoadReadyReason());
 
       LOAD_MANAGER.markLoadServicesStartedForTest(
           System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(31));
 
       Assert.assertTrue(LOAD_MANAGER.isLoadReady());
-      Assert.assertTrue(LOAD_MANAGER.getLoadReadyReason().contains("Missing heartbeats"));
+      Assert.assertEquals(
+          String.format(
+              ManagerMessages
+                  .MESSAGE_CONFIGNODE_LEADER_LOAD_SERVICES_ARE_READY_AFTER_WAITING_ARGMS_FOR_FIRST_HEARTBEAT_MISSING_HEARTBEATS_ARG_F8B81CAB,
+              String.valueOf(TimeUnit.SECONDS.toMillis(30)),
+              "nodes=[31]"),
+          LOAD_MANAGER.getLoadReadyReason());
     } finally {
       LOAD_MANAGER.stopLoadServices();
     }

@@ -21,8 +21,10 @@ package org.apache.iotdb.rpc.subscription.config;
 
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Built-in topic keys and the properties that affect a batch's filtering configuration. */
 public enum TopicProperty {
@@ -54,6 +56,7 @@ public enum TopicProperty {
   OWNER_LEASE_DURATION_MS(TopicConstant.OWNER_LEASE_DURATION_MS_KEY, false);
 
   private static final Map<String, TopicProperty> PROPERTIES_BY_KEY;
+  private static final Map<String, String> PIPE_ATTRIBUTE_PREFIX_TO_STAGE;
 
   static {
     final Map<String, TopicProperty> properties = new HashMap<>();
@@ -61,6 +64,19 @@ public enum TopicProperty {
       properties.put(property.key, property);
     }
     PROPERTIES_BY_KEY = Collections.unmodifiableMap(properties);
+
+    final Map<String, String> pipeAttributePrefixToStage = new HashMap<>();
+    pipeAttributePrefixToStage.put("extractor.", "source.");
+    pipeAttributePrefixToStage.put("source.", "source.");
+    pipeAttributePrefixToStage.put("processor.", "processor.");
+    pipeAttributePrefixToStage.put("connector.", "sink.");
+    pipeAttributePrefixToStage.put("sink.", "sink.");
+    pipeAttributePrefixToStage.put("extractor", "source");
+    pipeAttributePrefixToStage.put("source", "source");
+    pipeAttributePrefixToStage.put("processor", "processor");
+    pipeAttributePrefixToStage.put("connector", "sink");
+    pipeAttributePrefixToStage.put("sink", "sink");
+    PIPE_ATTRIBUTE_PREFIX_TO_STAGE = Collections.unmodifiableMap(pipeAttributePrefixToStage);
   }
 
   private final String key;
@@ -127,6 +143,112 @@ public enum TopicProperty {
         .map(String::trim)
         .findFirst()
         .orElse(defaultValue);
+  }
+
+  public static String getDuplicatePipeAttributeKey(final Map<String, String> attributes) {
+    if (attributes == null) {
+      return null;
+    }
+    final Set<String> normalizedKeys = new HashSet<>();
+    for (final String key : attributes.keySet()) {
+      final TopicProperty property = fromKey(key);
+      if (property != null
+          && property != SOURCE_CAPTURE_TREE
+          && property != EXTRACTOR_CAPTURE_TREE) {
+        continue;
+      }
+      final String pipeAttributeIdentity = getPipeAttributeIdentity(key);
+      if (pipeAttributeIdentity != null && !normalizedKeys.add(pipeAttributeIdentity)) {
+        return pipeAttributeIdentity;
+      }
+    }
+    return null;
+  }
+
+  public static Map<String, String> normalizePipeAttributesForDeserialization(
+      final Map<String, String> attributes) {
+    final Map<String, String> normalizedAttributes = new HashMap<>();
+    final Map<String, String> selectedKeys = new HashMap<>();
+    if (attributes == null) {
+      return normalizedAttributes;
+    }
+    attributes.forEach(
+        (key, value) -> {
+          if (fromKey(key) != null) {
+            normalizedAttributes.put(key, value);
+            return;
+          }
+
+          final String pipeAttributeIdentity = getPipeAttributeIdentity(key);
+          if (pipeAttributeIdentity == null) {
+            normalizedAttributes.put(key, value);
+            return;
+          }
+
+          final String selectedKey = selectedKeys.get(pipeAttributeIdentity);
+          final int keyRank = getPipeAttributeKeyRank(key, pipeAttributeIdentity);
+          final int selectedKeyRank = getPipeAttributeKeyRank(selectedKey, pipeAttributeIdentity);
+          if (selectedKey == null
+              || keyRank > selectedKeyRank
+              || (keyRank == selectedKeyRank && key.compareTo(selectedKey) < 0)) {
+            selectedKeys.put(pipeAttributeIdentity, key);
+            if (selectedKey != null) {
+              normalizedAttributes.remove(selectedKey);
+            }
+            normalizedAttributes.put(key, value);
+          }
+        });
+    return normalizedAttributes;
+  }
+
+  public static String getPipeAttributeIdentity(final String key) {
+    if (key == null) {
+      return null;
+    }
+
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    for (final Map.Entry<String, String> entry : PIPE_ATTRIBUTE_PREFIX_TO_STAGE.entrySet()) {
+      final String prefix = entry.getKey();
+      final String stage = entry.getValue();
+      if (normalizedKey.equals(prefix)) {
+        return stage;
+      }
+      if (prefix.endsWith(".") && normalizedKey.startsWith(prefix)) {
+        final String identity = stage + normalizedKey.substring(prefix.length());
+        if ("source.database-name".equals(identity)) {
+          return "source.database";
+        }
+        if ("source.table-name".equals(identity)) {
+          return "source.table";
+        }
+        return identity;
+      }
+    }
+    return null;
+  }
+
+  private static int getPipeAttributeKeyRank(final String key, final String identity) {
+    if (key == null) {
+      return 0;
+    }
+    if (key.equals(identity)) {
+      return 3;
+    }
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    if (normalizedKey.equals(identity)) {
+      return 2;
+    }
+    final String aliasPrefix;
+    if (identity.equals("source") || identity.startsWith("source.")) {
+      aliasPrefix = "extractor";
+    } else if (identity.equals("sink") || identity.startsWith("sink.")) {
+      aliasPrefix = "connector";
+    } else {
+      return 0;
+    }
+    final String stagePrefix = aliasPrefix.equals("extractor") ? "source" : "sink";
+    final String aliasIdentity = aliasPrefix + identity.substring(stagePrefix.length());
+    return normalizedKey.equals(aliasIdentity) ? 1 : 0;
   }
 
   public static String canonicalizeKey(final String key) {

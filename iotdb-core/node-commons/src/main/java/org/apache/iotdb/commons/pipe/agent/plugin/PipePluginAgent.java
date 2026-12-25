@@ -56,6 +56,8 @@ import java.util.stream.StreamSupport;
 public abstract class PipePluginAgent {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipePluginAgent.class);
+  private static final String REDUCED_MODE_SNAPSHOT_KEY =
+      PipeParameters.KeyReducer.reduce(PipeSourceConstant.EXTRACTOR_MODE_SNAPSHOT_KEY);
 
   protected final PipePluginMetaKeeper pipePluginMetaKeeper;
   private final PipeSourceConstructor pipeExtractorConstructor;
@@ -262,59 +264,60 @@ public abstract class PipePluginAgent {
     }
     final boolean builtinPlugin = isBuiltinPlugin(pluginName, pluginClass);
     final Map<String, String> normalizedAttributes = new HashMap<>();
-    parameters
-        .getAttribute()
-        .forEach(
-            (key, value) -> {
-              if (key == null) {
-                normalizedAttributes.put(null, value);
-                return;
-              }
-
-              final String trimmedKey = key.trim();
-              final String normalizedKey = trimmedKey.toLowerCase(Locale.ROOT);
-              if (isPluginNameKey(trimmedKey, pluginNameKeys)) {
-                putNormalizedAttribute(
-                    normalizedAttributes,
-                    normalizedKey,
-                    key,
-                    value == null || !builtinPlugin ? value : value.trim().toLowerCase(Locale.ROOT),
-                    rejectDuplicateKeys);
-              } else if (builtinPlugin) {
-                putNormalizedAttribute(
-                    normalizedAttributes,
-                    normalizedKey,
-                    key,
-                    value == null || shouldPreserveParameterValue(normalizedKey)
-                        ? value
-                        : value.trim().toLowerCase(Locale.ROOT),
-                    rejectDuplicateKeys);
-              } else {
-                normalizedAttributes.put(key, value);
-              }
-            });
-    return new PipeParameters(normalizedAttributes);
-  }
-
-  private static void putNormalizedAttribute(
-      final Map<String, String> normalizedAttributes,
-      final String normalizedKey,
-      final String rawKey,
-      final String value,
-      final boolean rejectDuplicateKeys) {
-    if (normalizedAttributes.containsKey(normalizedKey)) {
-      if (rejectDuplicateKeys) {
-        throw new PipeException(
-            String.format(
-                UtilMessages
-                    .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336,
-                normalizedKey));
-      } else if (rawKey.equals(normalizedKey)) {
-        normalizedAttributes.put(normalizedKey, value);
+    final Map<String, String> rawKeysByAlias = new HashMap<>();
+    for (final Map.Entry<String, String> entry : parameters.getAttribute().entrySet()) {
+      final String key = entry.getKey();
+      final String value = entry.getValue();
+      if (key == null || (!builtinPlugin && !isPluginNameKey(key.trim(), pluginNameKeys))) {
+        normalizedAttributes.put(key, value);
+        continue;
       }
-      return;
+      if (isPluginNameKey(key.trim(), pluginNameKeys)
+          && (value == null || value.trim().isEmpty())) {
+        // Blank selectors are treated as absent when resolving the default plugin.
+        continue;
+      }
+
+      final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+      final String reducedKey = PipeParameters.KeyReducer.reduce(normalizedKey);
+      // The source split resolves mode.snapshot aliases in priority order. Other stages'
+      // scoped keys are independent of source aliases, including during recovery.
+      final boolean keepSourceKey =
+          pluginClass == PipeExtractor.class
+              && ((rejectDuplicateKeys && REDUCED_MODE_SNAPSHOT_KEY.equals(reducedKey))
+                  || normalizedKey.startsWith("connector.")
+                  || normalizedKey.startsWith("sink.")
+                  || normalizedKey.startsWith("processor."));
+      final String alias = keepSourceKey ? normalizedKey : reducedKey;
+      final String previousKey = rawKeysByAlias.get(alias);
+      if (previousKey != null) {
+        if (rejectDuplicateKeys) {
+          throw new PipeException(
+              String.format(
+                  UtilMessages
+                      .EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336,
+                  normalizedKey));
+        }
+        final String previousNormalizedKey = previousKey.trim().toLowerCase(Locale.ROOT);
+        // Legacy lookups used exact keys. Break ties independently of serialization order.
+        final boolean canonical = key.equals(normalizedKey);
+        final boolean previousCanonical = previousKey.equals(previousNormalizedKey);
+        final boolean preferCurrent =
+            canonical != previousCanonical ? canonical : key.compareTo(previousKey) < 0;
+        if (!preferCurrent) {
+          continue;
+        }
+        normalizedAttributes.remove(previousNormalizedKey);
+      }
+
+      rawKeysByAlias.put(alias, key);
+      normalizedAttributes.put(
+          normalizedKey,
+          value == null || !builtinPlugin || PARAMETER_VALUE_PRESERVATION_KEYS.contains(reducedKey)
+              ? value
+              : value.trim().toLowerCase(Locale.ROOT));
     }
-    normalizedAttributes.put(normalizedKey, value);
+    return new PipeParameters(normalizedAttributes);
   }
 
   private static String getPluginName(
@@ -354,11 +357,6 @@ public abstract class PipePluginAgent {
             builtinPipePlugin ->
                 pluginClass.isAssignableFrom(builtinPipePlugin.getPipePluginClass())
                     && normalizedPluginName.equals(builtinPipePlugin.getPipePluginName()));
-  }
-
-  private static boolean shouldPreserveParameterValue(final String normalizedKey) {
-    return PARAMETER_VALUE_PRESERVATION_KEYS.contains(
-        PipeParameters.KeyReducer.reduce(normalizedKey).toLowerCase(Locale.ROOT));
   }
 
   public void validate(
