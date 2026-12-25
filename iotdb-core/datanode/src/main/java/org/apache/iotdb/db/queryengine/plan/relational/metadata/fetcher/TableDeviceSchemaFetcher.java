@@ -306,7 +306,6 @@ public class TableDeviceSchemaFetcher {
       DeviceEntryDataSet dataSet;
       dataSet = materializer.finish();
 
-      // TODO: stream the per-device VARIANT column types into a VariantColumnSummaryCollector
       // while devices are materialized (needs device-level type resolution from tsfile). A device
       // whose type cannot be resolved must be fed as TSDataType.UNKNOWN: UNKNOWN combines with any
       // type to that type, and a column with only UNKNOWN types stays unresolved so consumers
