@@ -278,6 +278,29 @@ public class IoTDBUnionTableIT {
   }
 
   @Test
+  public void exceptWithEmptyTimeRange() {
+    String[] header = {"s1"};
+    String empty = "select s1 from table1 where time > 1 and time <= 1";
+    String duplicates = "select s1 from table1 where time <= 2";
+    tableResultSetEqualTest(empty, header, new String[] {}, EXCEPT_DATABASE_NAME);
+    tableResultSetEqualTest(
+        "(" + duplicates + ") except all (" + empty + ")",
+        header,
+        new String[] {"1,", "1,"},
+        EXCEPT_DATABASE_NAME);
+    tableResultSetEqualTest(
+        "(" + duplicates + ") except distinct (" + empty + ")",
+        header,
+        new String[] {"1,"},
+        EXCEPT_DATABASE_NAME);
+    tableResultSetEqualTest(
+        "(" + empty + ") except all (" + duplicates + ")",
+        header,
+        new String[] {},
+        EXCEPT_DATABASE_NAME);
+  }
+
+  @Test
   public void exceptDistinctWithOffsetOverLimitedScan() {
     // At times 3 and 4, table1 contains 1 and 2. LIMIT 1 selects 1 and OFFSET 1 skips it.
     assertExceptResult(
