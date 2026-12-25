@@ -163,7 +163,7 @@ public class ConsensusSubscriptionCommitManager {
   private final Set<String> pendingNewRegionProgressKeys = ConcurrentHashMap.newKeySet();
 
   /** Broadcast progress received while a fresh local-tail proposal awaits ConfigNode resolution. */
-  private final Map<String, Map<WriterId, WriterProgress>> pendingInitialBroadcastProgress =
+  private final Map<String, RegionProgress> pendingInitialBroadcastProgress =
       new ConcurrentHashMap<>();
 
   /** Explicit seeks take precedence over stale, higher progress retained by ConfigNode. */
@@ -410,46 +410,51 @@ public class ConsensusSubscriptionCommitManager {
     }
   }
 
-  private Map<WriterId, WriterProgress> copyPendingInitialBroadcastProgress(final String stateKey) {
-    final Map<WriterId, WriterProgress> progress = pendingInitialBroadcastProgress.get(stateKey);
-    return Objects.nonNull(progress) ? new LinkedHashMap<>(progress) : Collections.emptyMap();
+  private RegionProgress copyPendingInitialBroadcastProgress(final String stateKey) {
+    final RegionProgress progress = pendingInitialBroadcastProgress.get(stateKey);
+    return copyRegionProgress(progress);
   }
 
   private void restorePendingInitialBroadcastProgress(
-      final String stateKey, final Map<WriterId, WriterProgress> progress) {
-    if (Objects.isNull(progress) || progress.isEmpty()) {
+      final String stateKey, final RegionProgress progress) {
+    if (Objects.isNull(progress) || progress.getWriterPositions().isEmpty()) {
       pendingInitialBroadcastProgress.remove(stateKey);
     } else {
-      pendingInitialBroadcastProgress.put(stateKey, new ConcurrentHashMap<>(progress));
+      pendingInitialBroadcastProgress.put(stateKey, copyRegionProgress(progress));
     }
   }
 
   private RegionProgress takePendingInitialBroadcastProgress(final String stateKey) {
-    final Map<WriterId, WriterProgress> progress = pendingInitialBroadcastProgress.remove(stateKey);
-    return new RegionProgress(
-        Objects.nonNull(progress) ? new LinkedHashMap<>(progress) : Collections.emptyMap());
+    return pendingInitialBroadcastProgress.remove(stateKey);
   }
 
   private void recordPendingInitialBroadcastProgress(
-      final String stateKey, final WriterId writerId, final WriterProgress writerProgress) {
-    if (!pendingInitialProgressKeys.contains(stateKey)) {
+      final String stateKey,
+      final WriterId writerId,
+      final WriterProgress writerProgress,
+      final long seekEpoch) {
+    if (!pendingInitialProgressKeys.contains(stateKey)
+        || Objects.isNull(writerId)
+        || Objects.isNull(writerProgress)) {
       return;
     }
-    pendingInitialBroadcastProgress
-        .computeIfAbsent(stateKey, ignored -> new ConcurrentHashMap<>())
-        .merge(
-            writerId,
-            writerProgress,
-            (current, candidate) ->
-                new ProgressKey(writerId, candidate).compareTo(new ProgressKey(writerId, current))
-                        > 0
-                    ? candidate
-                    : current);
+    pendingInitialBroadcastProgress.compute(
+        stateKey,
+        (ignored, current) -> {
+          final RegionProgress candidate =
+              new RegionProgress(Collections.singletonMap(writerId, writerProgress))
+                  .withSeekEpoch(seekEpoch);
+          return Objects.isNull(current)
+                  || RegionProgress.normalizeSeekEpoch(candidate.getSeekEpoch())
+                      > RegionProgress.normalizeSeekEpoch(current.getSeekEpoch())
+              ? candidate
+              : mergeRegionProgress(current, candidate);
+        });
   }
 
   private boolean hasPendingInitialBroadcastProgress(final String stateKey) {
-    final Map<WriterId, WriterProgress> progress = pendingInitialBroadcastProgress.get(stateKey);
-    return Objects.nonNull(progress) && !progress.isEmpty();
+    final RegionProgress progress = pendingInitialBroadcastProgress.get(stateKey);
+    return Objects.nonNull(progress) && !progress.getWriterPositions().isEmpty();
   }
 
   private void setExplicitSeekReset(
@@ -1063,7 +1068,7 @@ public class ConsensusSubscriptionCommitManager {
       final String topicName,
       final ConsensusGroupId regionId,
       final RegionProgress confirmedProgress) {
-    if (Objects.isNull(confirmedProgress) || confirmedProgress.getWriterPositions().isEmpty()) {
+    if (Objects.isNull(confirmedProgress)) {
       return;
     }
     final CommitStateKey stateKey =
@@ -1078,12 +1083,13 @@ public class ConsensusSubscriptionCommitManager {
                       stateKey.regionIdStr, new SubscriptionConsensusProgress()));
       synchronized (state) {
         // A pre-seek checkpoint can arrive long after ConfigNode has caught up and the temporary
-        // reset marker has cleared. Only the initial epoch can accept legacy, untagged progress.
+        // reset marker has cleared. Legacy, untagged progress belongs to the initial epoch only.
         final long epoch = state.getProgress().getSeekEpoch();
-        if (confirmedProgress.getSeekEpoch() != epoch
-            && !(confirmedProgress.getSeekEpoch() == RegionProgress.UNKNOWN_SEEK_EPOCH
-                && epoch == 0L
-                && !state.getProgress().isExplicitSeekReset())) {
+        final long confirmedEpoch =
+            RegionProgress.normalizeSeekEpoch(confirmedProgress.getSeekEpoch());
+        if (confirmedEpoch < epoch
+            || (confirmedProgress.getSeekEpoch() == RegionProgress.UNKNOWN_SEEK_EPOCH
+                && epoch > 0L)) {
           return;
         }
         if (!state.mergeConfirmedProgress(confirmedProgress)) {
@@ -1098,7 +1104,10 @@ public class ConsensusSubscriptionCommitManager {
                         && Objects.nonNull(position)
                         && stateKey.regionIdStr.equals(writerId.getRegionId())) {
                       recordPendingInitialBroadcastProgress(
-                          stateKey.encodedStateKey, writerId, position);
+                          stateKey.encodedStateKey,
+                          writerId,
+                          position,
+                          state.getProgress().getSeekEpoch());
                     }
                   });
         }
@@ -1253,7 +1262,7 @@ public class ConsensusSubscriptionCommitManager {
         afterReset.accept(resetProgress);
         return resetProgress;
       }
-      final RegionProgress resetProgress;
+      RegionProgress resetProgress;
       synchronized (state) {
         if (state.isSupersededTransientOwner(owner)) {
           return null;
@@ -1271,10 +1280,16 @@ public class ConsensusSubscriptionCommitManager {
         if (explicitSeek) {
           state.getProgress().advanceSeekEpoch();
           pendingInitialBroadcastProgress.remove(stateKey.encodedStateKey);
+          synchronized (state.broadcastLifecycleLock) {
+            synchronized (lastBroadcastTime) {
+              clearBroadcastStateUnderLock(stateKey.encodedStateKey);
+            }
+          }
           setExplicitSeekReset(stateKey.encodedStateKey, state, true);
           state.setEmptyReplayStartMode(true);
         }
-        afterReset.accept(resetProgress.withSeekEpoch(state.getProgress().getSeekEpoch()));
+        resetProgress = resetProgress.withSeekEpoch(state.getProgress().getSeekEpoch());
+        afterReset.accept(resetProgress);
       }
       persistRegionProgress(stateKey, state);
       return resetProgress;
@@ -1363,21 +1378,25 @@ public class ConsensusSubscriptionCommitManager {
             () -> {
               synchronized (state.broadcastLifecycleLock) {
                 final WriterProgress latestProgress;
+                final long latestSeekEpoch;
                 synchronized (lastBroadcastTime) {
                   if (!pendingBroadcasts.remove(broadcastKey, state)
                       || commitStates.get(key) != state) {
                     return;
                   }
                   lastBroadcastTime.put(broadcastKey, broadcastClock.getAsLong());
-                  latestProgress =
-                      state
-                          .getCommittedRegionProgress()
-                          .getWriterPositions()
-                          .get(committedWriterId);
+                  final RegionProgress latestRegionProgress = state.getCommittedRegionProgress();
+                  latestProgress = latestRegionProgress.getWriterPositions().get(committedWriterId);
+                  latestSeekEpoch = latestRegionProgress.getSeekEpoch();
                 }
                 if (Objects.nonNull(latestProgress)) {
                   doBroadcast(
-                      consumerGroupId, topicName, regionId, latestProgress, committedWriterId);
+                      consumerGroupId,
+                      topicName,
+                      regionId,
+                      latestProgress,
+                      committedWriterId,
+                      latestSeekEpoch);
                 }
               }
             },
@@ -1445,6 +1464,22 @@ public class ConsensusSubscriptionCommitManager {
       final ConsensusGroupId regionId,
       final WriterProgress writerProgress,
       final WriterId writerId) {
+    doBroadcast(
+        consumerGroupId,
+        topicName,
+        regionId,
+        writerProgress,
+        writerId,
+        RegionProgress.UNKNOWN_SEEK_EPOCH);
+  }
+
+  void doBroadcast(
+      final String consumerGroupId,
+      final String topicName,
+      final ConsensusGroupId regionId,
+      final WriterProgress writerProgress,
+      final WriterId writerId,
+      final long seekEpoch) {
     final int localDataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
     try {
       final List<TRegionReplicaSet> replicaSets =
@@ -1465,6 +1500,9 @@ public class ConsensusSubscriptionCommitManager {
               Objects.nonNull(writerProgress) ? writerProgress.getPhysicalTime() : 0L,
               writerNodeId,
               Objects.nonNull(writerProgress) ? writerProgress.getLocalSeq() : -1L);
+      if (seekEpoch != RegionProgress.UNKNOWN_SEEK_EPOCH) {
+        req.setSeekEpoch(seekEpoch);
+      }
 
       for (final TDataNodeLocation location : replicaSets.get(0).getDataNodeLocations()) {
         if (location.getDataNodeId() == localDataNodeId) {
@@ -1507,8 +1545,27 @@ public class ConsensusSubscriptionCommitManager {
         consumerGroupId,
         topicName,
         regionIdStr,
+        physicalTime,
+        writerNodeId,
+        localSeq,
+        RegionProgress.UNKNOWN_SEEK_EPOCH);
+  }
+
+  public void receiveProgressBroadcast(
+      final String consumerGroupId,
+      final String topicName,
+      final String regionIdStr,
+      final long physicalTime,
+      final int writerNodeId,
+      final long localSeq,
+      final long seekEpoch) {
+    receiveProgressBroadcast(
+        consumerGroupId,
+        topicName,
+        regionIdStr,
         buildWriterId(regionIdStr, writerNodeId),
-        new WriterProgress(physicalTime, localSeq));
+        new WriterProgress(physicalTime, localSeq),
+        seekEpoch);
   }
 
   public void receiveProgressBroadcast(
@@ -1517,6 +1574,22 @@ public class ConsensusSubscriptionCommitManager {
       final String regionIdStr,
       final WriterId writerId,
       final WriterProgress writerProgress) {
+    receiveProgressBroadcast(
+        consumerGroupId,
+        topicName,
+        regionIdStr,
+        writerId,
+        writerProgress,
+        RegionProgress.UNKNOWN_SEEK_EPOCH);
+  }
+
+  public void receiveProgressBroadcast(
+      final String consumerGroupId,
+      final String topicName,
+      final String regionIdStr,
+      final WriterId writerId,
+      final WriterProgress writerProgress,
+      final long seekEpoch) {
     if (Objects.isNull(writerId) || Objects.isNull(writerProgress)) {
       LOGGER.warn(
           DataNodePipeMessages
@@ -1541,8 +1614,12 @@ public class ConsensusSubscriptionCommitManager {
       createdState = Objects.isNull(existingState);
     }
     synchronized (state) {
-      state.updateFromBroadcast(writerId, writerProgress);
-      recordPendingInitialBroadcastProgress(stateKey.encodedStateKey, writerId, writerProgress);
+      state.updateFromBroadcast(writerId, writerProgress, seekEpoch);
+      final long localSeekEpoch = state.getProgress().getSeekEpoch();
+      if (RegionProgress.normalizeSeekEpoch(seekEpoch) >= localSeekEpoch) {
+        recordPendingInitialBroadcastProgress(
+            stateKey.encodedStateKey, writerId, writerProgress, localSeekEpoch);
+      }
     }
     // A newly observed region must be durable immediately. Subsequent broadcasts use the configured
     // persistence throttle.
@@ -2038,24 +2115,51 @@ public class ConsensusSubscriptionCommitManager {
   }
 
   private static RegionProgress copyRegionProgress(final RegionProgress regionProgress) {
-    return new RegionProgress(
-        Objects.nonNull(regionProgress)
-            ? new LinkedHashMap<>(regionProgress.getWriterPositions())
-            : Collections.emptyMap());
+    if (Objects.isNull(regionProgress)) {
+      return new RegionProgress(Collections.emptyMap());
+    }
+    return new RegionProgress(new LinkedHashMap<>(regionProgress.getWriterPositions()))
+        .withSeekEpoch(regionProgress.getSeekEpoch());
   }
 
   static RegionProgress mergeRegionProgress(
       final RegionProgress currentProgress, final RegionProgress refreshedProgress) {
+    if (Objects.isNull(currentProgress)) {
+      return copyRegionProgress(refreshedProgress);
+    }
+    if (Objects.isNull(refreshedProgress)) {
+      return copyRegionProgress(currentProgress);
+    }
+    final long currentEpoch = RegionProgress.normalizeSeekEpoch(currentProgress.getSeekEpoch());
+    final long refreshedEpoch = RegionProgress.normalizeSeekEpoch(refreshedProgress.getSeekEpoch());
+    if (refreshedEpoch > currentEpoch) {
+      return copyRegionProgress(refreshedProgress);
+    }
+    if (currentEpoch > refreshedEpoch) {
+      return copyRegionProgress(currentProgress);
+    }
     final Map<WriterId, WriterProgress> mergedWriterPositions = new LinkedHashMap<>();
     mergeWriterPositions(mergedWriterPositions, currentProgress);
     mergeWriterPositions(mergedWriterPositions, refreshedProgress);
-    return new RegionProgress(mergedWriterPositions);
+    final long mergedEpoch =
+        currentProgress.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH
+            ? currentProgress.getSeekEpoch()
+            : refreshedProgress.getSeekEpoch();
+    return new RegionProgress(mergedWriterPositions).withSeekEpoch(mergedEpoch);
   }
 
   private static boolean isRegionProgressAtLeast(
       final RegionProgress candidateProgress, final RegionProgress baselineProgress) {
     if (Objects.isNull(baselineProgress)) {
       return true;
+    }
+    if (Objects.nonNull(candidateProgress)) {
+      final long candidateEpoch =
+          RegionProgress.normalizeSeekEpoch(candidateProgress.getSeekEpoch());
+      final long baselineEpoch = RegionProgress.normalizeSeekEpoch(baselineProgress.getSeekEpoch());
+      if (candidateEpoch < baselineEpoch) {
+        return false;
+      }
     }
     final Map<WriterId, WriterProgress> candidatePositions =
         Objects.nonNull(candidateProgress)
@@ -2270,7 +2374,7 @@ public class ConsensusSubscriptionCommitManager {
 
     private final boolean explicitSeekReset;
 
-    private final Map<WriterId, WriterProgress> pendingInitialBroadcastProgress;
+    private final RegionProgress pendingInitialBroadcastProgress;
 
     private StateSetupSnapshot(
         final SubscriptionConsensusProgress progress,
@@ -2279,7 +2383,7 @@ public class ConsensusSubscriptionCommitManager {
         final boolean configNodeProgressAvailable,
         final boolean tailProposalInitialized,
         final boolean explicitSeekReset,
-        final Map<WriterId, WriterProgress> pendingInitialBroadcastProgress) {
+        final RegionProgress pendingInitialBroadcastProgress) {
       this.progress = progress;
       this.initialProgressPending = initialProgressPending;
       this.newRegionProgressPending = newRegionProgressPending;
@@ -2772,6 +2876,10 @@ public class ConsensusSubscriptionCommitManager {
         outstandingKeysByWriter.clear();
         committedPendingKeysByWriter.clear();
         recentlyCommittedKeys.clear();
+        if (Objects.nonNull(regionProgress)
+            && regionProgress.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH) {
+          progress.setSeekEpochAtLeast(regionProgress.getSeekEpoch());
+        }
         committedWriterPositions.clear();
         if (Objects.nonNull(regionProgress)) {
           for (final Map.Entry<WriterId, WriterProgress> entry :
@@ -2791,11 +2899,30 @@ public class ConsensusSubscriptionCommitManager {
      * is ahead of the current local position.
      */
     public void updateFromBroadcast(final WriterId writerId, final WriterProgress writerProgress) {
+      updateFromBroadcast(writerId, writerProgress, RegionProgress.UNKNOWN_SEEK_EPOCH);
+    }
+
+    public void updateFromBroadcast(
+        final WriterId writerId, final WriterProgress writerProgress, final long seekEpoch) {
       if (Objects.isNull(writerId) || Objects.isNull(writerProgress)) {
         return;
       }
       synchronized (this) {
+        final long incomingEpoch = RegionProgress.normalizeSeekEpoch(seekEpoch);
+        if (incomingEpoch < progress.getSeekEpoch()) {
+          return;
+        }
+        boolean changed = false;
+        if (incomingEpoch > progress.getSeekEpoch()) {
+          resetTransientStateForEpoch();
+          committedWriterPositions.clear();
+          progress.setSeekEpochAtLeast(incomingEpoch);
+          changed = true;
+        }
         if (mergeWriterProgress(writerId, writerProgress)) {
+          changed = true;
+        }
+        if (changed) {
           committedProgressRevision.incrementAndGet();
           syncPersistedProgress();
         }
@@ -2804,6 +2931,17 @@ public class ConsensusSubscriptionCommitManager {
 
     private synchronized boolean mergeConfirmedProgress(final RegionProgress confirmedProgress) {
       boolean changed = false;
+      final long incomingEpoch =
+          RegionProgress.normalizeSeekEpoch(confirmedProgress.getSeekEpoch());
+      if (incomingEpoch < progress.getSeekEpoch()) {
+        return false;
+      }
+      if (incomingEpoch > progress.getSeekEpoch()) {
+        resetTransientStateForEpoch();
+        committedWriterPositions.clear();
+        progress.setSeekEpochAtLeast(incomingEpoch);
+        changed = true;
+      }
       for (final Map.Entry<WriterId, WriterProgress> entry :
           confirmedProgress.getWriterPositions().entrySet()) {
         if (Objects.nonNull(entry.getKey())
@@ -2817,6 +2955,13 @@ public class ConsensusSubscriptionCommitManager {
         syncPersistedProgress();
       }
       return changed;
+    }
+
+    private void resetTransientStateForEpoch() {
+      outstandingKeys.clear();
+      outstandingKeysByWriter.clear();
+      committedPendingKeysByWriter.clear();
+      recentlyCommittedKeys.clear();
     }
 
     private boolean mergeWriterProgress(
@@ -2959,7 +3104,8 @@ public class ConsensusSubscriptionCommitManager {
 
     private void syncPersistedProgress() {
       progress.setCommittedRegionProgress(
-          new RegionProgress(new LinkedHashMap<>(committedWriterPositions)));
+          new RegionProgress(new LinkedHashMap<>(committedWriterPositions))
+              .withSeekEpoch(progress.getSeekEpoch()));
     }
 
     public void serialize(final DataOutputStream stream) throws IOException {

@@ -219,6 +219,40 @@ public class SubscriptionConsumerMultiProviderPollTest {
   }
 
   @Test
+  public void testLowerEpochProviderProgressStillMergesNewWriterAcknowledgement() throws Exception {
+    final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 2);
+    try {
+      consumer.open();
+      final TestSubscriptionProvider first = consumer.createdProviders.get(0);
+      final TestSubscriptionProvider second = consumer.createdProviders.get(1);
+      first.committedProgressByTopic = checkpoint(3L, 5L);
+      consumer.commitSync(new SubscriptionMessage(batchCommitContext(5L, true), 1L));
+
+      final WriterId secondWriter = new WriterId("region1", 2);
+      final RegionProgress lowerEpochProgress =
+          new RegionProgress(Collections.singletonMap(secondWriter, new WriterProgress(2L, 8L)))
+              .withSeekEpoch(2L);
+      second.committedProgressByTopic =
+          Collections.singletonMap(
+              TOPIC, new TopicProgress(Collections.singletonMap("region1", lowerEpochProgress)));
+      final SubscriptionCommitContext secondContext =
+          new SubscriptionCommitContext(
+              2, 0, TOPIC, CONSUMER_GROUP_ID, 8L, secondWriter, new WriterProgress(2L, 8L));
+      consumer.commitSync(new SubscriptionMessage(secondContext, 1L));
+
+      final RegionProgress merged =
+          consumer.committedPositions(TOPIC).getRegionProgress().get("region1");
+      Assert.assertEquals(3L, merged.getSeekEpoch());
+      Assert.assertEquals(
+          new WriterProgress(1L, 5L), merged.getWriterPositions().get(new WriterId("region1", 1)));
+      Assert.assertEquals(
+          new WriterProgress(2L, 8L), merged.getWriterPositions().get(secondWriter));
+    } finally {
+      consumer.close();
+    }
+  }
+
+  @Test
   public void testPollReturnsMessagesWhenNoReplayNeedsAcknowledgement() throws Exception {
     final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 1);
     try {

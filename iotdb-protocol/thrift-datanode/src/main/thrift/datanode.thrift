@@ -706,6 +706,7 @@ struct TSyncSubscriptionProgressReq {
   4: required i64 physicalTime
   5: required i32 writerNodeId
   6: required i64 localSeq
+  7: optional i64 seekEpoch
 }
 struct TSubscriptionRuntimeStateEntry {
   1: required common.TConsensusGroupId regionId

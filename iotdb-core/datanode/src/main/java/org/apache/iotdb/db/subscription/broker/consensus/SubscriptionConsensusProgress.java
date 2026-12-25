@@ -109,6 +109,10 @@ public class SubscriptionConsensusProgress {
     this.committedRegionProgress = normalize(committedRegionProgress);
     this.persistenceThrottleCounter = new AtomicLong(persistenceThrottleCounter);
     this.explicitSeekReset = explicitSeekReset;
+    this.seekEpoch =
+        this.committedRegionProgress.getSeekEpoch() == RegionProgress.UNKNOWN_SEEK_EPOCH
+            ? 0L
+            : this.committedRegionProgress.getSeekEpoch();
     this.emptyReplayStartModeSet = emptyReplayStartModeSet;
     this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
     this.emptyReplayStartAnchorSet = emptyReplayStartAnchorSet;
@@ -143,8 +147,20 @@ public class SubscriptionConsensusProgress {
     seekEpoch++;
   }
 
+  boolean setSeekEpochAtLeast(final long candidateSeekEpoch) {
+    if (candidateSeekEpoch == RegionProgress.UNKNOWN_SEEK_EPOCH
+        || candidateSeekEpoch <= seekEpoch) {
+      return false;
+    }
+    seekEpoch = candidateSeekEpoch;
+    return true;
+  }
+
   public void setCommittedRegionProgress(final RegionProgress committedRegionProgress) {
     this.committedRegionProgress = normalize(committedRegionProgress);
+    if (this.committedRegionProgress.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH) {
+      seekEpoch = Math.max(seekEpoch, this.committedRegionProgress.getSeekEpoch());
+    }
   }
 
   public boolean isExplicitSeekReset() {
@@ -209,7 +225,7 @@ public class SubscriptionConsensusProgress {
   }
 
   public void serialize(final DataOutputStream stream) throws IOException {
-    committedRegionProgress.serialize(stream);
+    new RegionProgress(committedRegionProgress.getWriterPositions()).serialize(stream);
     ReadWriteIOUtils.write(persistenceThrottleCounter.get(), stream);
     ReadWriteIOUtils.write(explicitSeekReset, stream);
     ReadWriteIOUtils.write(emptyReplayStartModeSet, stream);
@@ -218,7 +234,7 @@ public class SubscriptionConsensusProgress {
     }
     ReadWriteIOUtils.write(emptyReplayStartAnchorSet, stream);
     if (emptyReplayStartAnchorSet) {
-      emptyReplayStartRegionProgress.serialize(stream);
+      new RegionProgress(emptyReplayStartRegionProgress.getWriterPositions()).serialize(stream);
       ReadWriteIOUtils.write(emptyReplayStartSearchIndex, stream);
     }
     ReadWriteIOUtils.write(seekEpoch, stream);
@@ -270,10 +286,13 @@ public class SubscriptionConsensusProgress {
             emptyReplayStartRegionProgress,
             emptyReplayStartSearchIndex);
     // A legacy pending seek must still fence unversioned checkpoints after the marker clears.
+    final boolean hasPersistedSeekEpoch = buffer.remaining() >= Long.BYTES;
     result.seekEpoch =
-        buffer.remaining() >= Long.BYTES
-            ? ReadWriteIOUtils.readLong(buffer)
-            : (explicitSeekReset ? 1L : 0L);
+        hasPersistedSeekEpoch ? ReadWriteIOUtils.readLong(buffer) : (explicitSeekReset ? 1L : 0L);
+    if (hasPersistedSeekEpoch) {
+      result.committedRegionProgress =
+          result.committedRegionProgress.withSeekEpoch(result.seekEpoch);
+    }
     return result;
   }
 
@@ -336,9 +355,12 @@ public class SubscriptionConsensusProgress {
   }
 
   private static RegionProgress normalize(final RegionProgress committedRegionProgress) {
-    if (Objects.isNull(committedRegionProgress)
-        || committedRegionProgress.getWriterPositions().isEmpty()) {
+    if (Objects.isNull(committedRegionProgress)) {
       return new RegionProgress(Collections.emptyMap());
+    }
+    if (committedRegionProgress.getWriterPositions().isEmpty()) {
+      return new RegionProgress(Collections.emptyMap())
+          .withSeekEpoch(committedRegionProgress.getSeekEpoch());
     }
     final Map<WriterId, WriterProgress> normalized = new LinkedHashMap<>();
     for (final Map.Entry<WriterId, WriterProgress> entry :
@@ -347,7 +369,7 @@ public class SubscriptionConsensusProgress {
         normalized.put(entry.getKey(), entry.getValue());
       }
     }
-    return new RegionProgress(normalized);
+    return new RegionProgress(normalized).withSeekEpoch(committedRegionProgress.getSeekEpoch());
   }
 
   private DerivedCommittedWriterState getDerivedCommittedWriterState() {

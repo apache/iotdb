@@ -25,8 +25,10 @@ import org.apache.tsfile.utils.ReadWriteIOUtils;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -59,7 +61,7 @@ public class TopicProgress {
     ReadWriteIOUtils.write(regionProgress.size(), stream);
     for (final Map.Entry<String, RegionProgress> entry : regionProgress.entrySet()) {
       ReadWriteIOUtils.write(entry.getKey(), stream);
-      entry.getValue().serialize(stream);
+      entry.getValue().serializeWithoutSeekEpoch(stream);
     }
   }
 
@@ -89,6 +91,7 @@ public class TopicProgress {
   }
 
   public static Map<String, TopicProgress> deserializeCheckpoints(final ByteBuffer buffer) {
+    final int startPosition = buffer.position();
     final int size = ReadWriteIOUtils.readInt(buffer);
     final Map<String, TopicProgress> checkpoints = new LinkedHashMap<>();
     for (int i = 0; i < size; i++) {
@@ -97,6 +100,52 @@ public class TopicProgress {
     final int regionCount =
         checkpoints.values().stream().mapToInt(topic -> topic.regionProgress.size()).sum();
     if (buffer.remaining() != Integer.BYTES + (long) regionCount * Long.BYTES
+        || buffer.getInt(buffer.position()) != CHECKPOINT_EPOCH_EXTENSION_MAGIC) {
+      // The previous checkpoint format appended one epoch for every region after all nested
+      // RegionProgress payloads. RegionProgress.deserialize may have consumed the magic and the
+      // first epoch as an in-band extension on the last region, so retry with the legacy parser
+      // when exactly the remaining legacy epochs are left.
+      if (regionCount > 1 && buffer.remaining() == (long) (regionCount - 1) * Long.BYTES) {
+        buffer.position(startPosition);
+        return deserializeLegacyCheckpoints(buffer);
+      }
+      return checkpoints;
+    }
+    ReadWriteIOUtils.readInt(buffer);
+    checkpoints.replaceAll(
+        (topicName, topic) -> {
+          final Map<String, RegionProgress> regionProgress = new LinkedHashMap<>();
+          topic.regionProgress.forEach(
+              (regionId, region) -> {
+                final long seekEpoch = ReadWriteIOUtils.readLong(buffer);
+                regionProgress.put(
+                    regionId,
+                    region.getSeekEpoch() == RegionProgress.UNKNOWN_SEEK_EPOCH
+                        ? region.withSeekEpoch(seekEpoch)
+                        : region);
+              });
+          return new TopicProgress(regionProgress);
+        });
+    return checkpoints;
+  }
+
+  private static Map<String, TopicProgress> deserializeLegacyCheckpoints(final ByteBuffer buffer) {
+    final int size = ReadWriteIOUtils.readInt(buffer);
+    final Map<String, TopicProgress> checkpoints = new LinkedHashMap<>();
+    for (int i = 0; i < size; i++) {
+      final String topicName = ReadWriteIOUtils.readString(buffer);
+      final int regionSize = ReadWriteIOUtils.readInt(buffer);
+      final Map<String, RegionProgress> regionProgress = new LinkedHashMap<>(regionSize);
+      for (int j = 0; j < regionSize; j++) {
+        regionProgress.put(
+            ReadWriteIOUtils.readString(buffer),
+            RegionProgress.deserializeWithoutSeekEpoch(buffer));
+      }
+      checkpoints.put(topicName, new TopicProgress(regionProgress));
+    }
+    final List<RegionProgress> regions = new ArrayList<>();
+    checkpoints.values().forEach(topic -> regions.addAll(topic.regionProgress.values()));
+    if (buffer.remaining() != Integer.BYTES + (long) regions.size() * Long.BYTES
         || buffer.getInt(buffer.position()) != CHECKPOINT_EPOCH_EXTENSION_MAGIC) {
       return checkpoints;
     }

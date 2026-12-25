@@ -22,8 +22,11 @@ package org.apache.iotdb.rpc.subscription.payload.poll;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.rpc.subscription.payload.response.PipeSubscribeCommitResp;
 
+import org.apache.tsfile.utils.PublicBAOS;
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Test;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Collections;
@@ -111,5 +114,31 @@ public class SubscriptionPollRequestTest {
     assertEquals(2L, result.get("b").getRegionProgress().get("r2").getSeekEpoch());
     assertEquals(1L, result.get("b").getRegionProgress().get("r1").getSeekEpoch());
     assertEquals(3L, result.get("a").getRegionProgress().get("r1").getSeekEpoch());
+  }
+
+  @Test
+  public void testLegacyCheckpointEpochExtensionRemainsReadable() throws IOException {
+    final RegionProgress empty = new RegionProgress(Collections.emptyMap());
+    final Map<String, RegionProgress> regions = new LinkedHashMap<>();
+    regions.put("r1", empty);
+    regions.put("r2", empty);
+    final Map<String, TopicProgress> checkpoints = new LinkedHashMap<>();
+    checkpoints.put("topic", new TopicProgress(regions));
+
+    final ByteBuffer legacy;
+    try (final PublicBAOS output = new PublicBAOS();
+        final DataOutputStream stream = new DataOutputStream(output)) {
+      ReadWriteIOUtils.write(checkpoints.size(), stream);
+      ReadWriteIOUtils.write("topic", stream);
+      checkpoints.get("topic").serialize(stream);
+      ReadWriteIOUtils.write(0x43485054, stream);
+      ReadWriteIOUtils.write(7L, stream);
+      ReadWriteIOUtils.write(9L, stream);
+      legacy = ByteBuffer.wrap(output.getBuf(), 0, output.size());
+    }
+
+    final Map<String, TopicProgress> parsed = TopicProgress.deserializeCheckpoints(legacy);
+    assertEquals(7L, parsed.get("topic").getRegionProgress().get("r1").getSeekEpoch());
+    assertEquals(9L, parsed.get("topic").getRegionProgress().get("r2").getSeekEpoch());
   }
 }

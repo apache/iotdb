@@ -2647,27 +2647,39 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
 
   private RegionProgress mergeCommittedRegion(
       final RegionProgress previous, final RegionProgress incoming) {
-    // A newer seek replaces the whole region, even when some writers are missing or rewind.
-    if (previous.getSeekEpoch() != incoming.getSeekEpoch()) {
-      return previous.getSeekEpoch() > incoming.getSeekEpoch() ? previous : incoming;
+    final long previousEpoch = RegionProgress.normalizeSeekEpoch(previous.getSeekEpoch());
+    final long incomingEpoch = RegionProgress.normalizeSeekEpoch(incoming.getSeekEpoch());
+    // A newer seek replaces the whole region, even when some writers are missing or rewind. If a
+    // failover provider is still on an older epoch, retain the newer epoch while merging its
+    // per-writer acknowledgements so the client checkpoint can continue to advance.
+    if (incomingEpoch > previousEpoch) {
+      return incoming;
     }
     final Map<WriterId, WriterProgress> positions = new HashMap<>(previous.getWriterPositions());
-    incoming
-        .getWriterPositions()
-        .forEach(
-            (writerId, progress) ->
-                positions.merge(
-                    writerId,
-                    progress,
-                    (oldVal, newVal) ->
-                        isNewerWriterProgress(
-                                newVal.getPhysicalTime(),
-                                newVal.getLocalSeq(),
-                                oldVal.getPhysicalTime(),
-                                oldVal.getLocalSeq())
-                            ? newVal
-                            : oldVal));
-    return new RegionProgress(positions).withSeekEpoch(incoming.getSeekEpoch());
+    if (incomingEpoch < previousEpoch) {
+      incoming.getWriterPositions().forEach(positions::putIfAbsent);
+    } else {
+      incoming
+          .getWriterPositions()
+          .forEach(
+              (writerId, progress) ->
+                  positions.merge(
+                      writerId,
+                      progress,
+                      (oldVal, newVal) ->
+                          isNewerWriterProgress(
+                                  newVal.getPhysicalTime(),
+                                  newVal.getLocalSeq(),
+                                  oldVal.getPhysicalTime(),
+                                  oldVal.getLocalSeq())
+                              ? newVal
+                              : oldVal));
+    }
+    final long mergedEpoch =
+        previous.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH
+            ? previous.getSeekEpoch()
+            : incoming.getSeekEpoch();
+    return new RegionProgress(positions).withSeekEpoch(mergedEpoch);
   }
 
   private void overlayTopicProgress(
@@ -2699,7 +2711,8 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
                     }
                     mergedRegionProgress.put(
                         regionId,
-                        new RegionProgress(new HashMap<>(regionProgress.getWriterPositions())));
+                        new RegionProgress(new HashMap<>(regionProgress.getWriterPositions()))
+                            .withSeekEpoch(regionProgress.getSeekEpoch()));
                   });
           return mergedRegionProgress.isEmpty() ? null : new TopicProgress(mergedRegionProgress);
         });
@@ -2759,7 +2772,13 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
                           oldVal.getLocalSeq())
                       ? newVal
                       : oldVal);
-          regionProgressById.put(writerId.getRegionId(), new RegionProgress(writerPositions));
+          regionProgressById.put(
+              writerId.getRegionId(),
+              new RegionProgress(writerPositions)
+                  .withSeekEpoch(
+                      Objects.nonNull(oldRegionProgress)
+                          ? oldRegionProgress.getSeekEpoch()
+                          : RegionProgress.UNKNOWN_SEEK_EPOCH));
           return new TopicProgress(regionProgressById);
         });
   }

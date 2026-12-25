@@ -288,6 +288,24 @@ public class ConsensusSubscriptionCommitStateTest {
   }
 
   @Test
+  public void testBroadcastEpochRejectsStaleFrontierAndAdoptsNewEpoch() {
+    final String regionId = "3_4";
+    final WriterId writerId = new WriterId(regionId, 8);
+    final SubscriptionConsensusProgress progress = new SubscriptionConsensusProgress();
+    final ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState state =
+        new ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState(regionId, progress);
+
+    state.updateFromBroadcast(writerId, new WriterProgress(100L, 10L), 0L);
+    state.updateFromBroadcast(writerId, new WriterProgress(200L, 20L), 1L);
+    state.updateFromBroadcast(writerId, new WriterProgress(300L, 30L), 0L);
+
+    assertEquals(1L, progress.getSeekEpoch());
+    assertEquals(
+        new WriterProgress(200L, 20L),
+        state.getCommittedRegionProgress().getWriterPositions().get(writerId));
+  }
+
+  @Test
   public void testBroadcastThrottleKeyIsPerWriter() {
     final String baseKey = CommitProgressKeeper.generateRegionKey("cg", "topic", "1_1");
     final WriterId writerA = new WriterId("1_1", 7);
@@ -1011,7 +1029,7 @@ public class ConsensusSubscriptionCommitStateTest {
       assertEquals(0L, preSeek.getSeekEpoch());
       manager.resetState("cg", "topic", regionId, new RegionProgress(Collections.emptyMap()));
       manager.receiveProgressBroadcast(
-          "cg", "topic", regionId.toString(), writer, new WriterProgress(100L, 8L));
+          "cg", "topic", regionId.toString(), writer, new WriterProgress(100L, 8L), 1L);
       manager.refreshAuthoritativeProgress("cg", "topic", regionId);
       assertFalse(manager.isExplicitSeekReset("cg", "topic", regionId));
 
@@ -1187,7 +1205,7 @@ public class ConsensusSubscriptionCommitStateTest {
       assertTrue(manager.isExplicitSeekReset("cg", "topic", regionId));
 
       manager.receiveProgressBroadcast(
-          "cg", "topic", regionId.toString(), writerId, preSeekProgress);
+          "cg", "topic", regionId.toString(), writerId, preSeekProgress, 1L);
       manager.refreshAuthoritativeProgress("cg", "topic", regionId);
 
       final ConsensusSubscriptionCommitManager.CommittedProgressSnapshot snapshot =

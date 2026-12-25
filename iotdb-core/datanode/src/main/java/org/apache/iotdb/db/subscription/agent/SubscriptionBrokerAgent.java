@@ -1207,10 +1207,11 @@ public class SubscriptionBrokerAgent {
       final String regionId,
       final long physicalTime,
       final int writerNodeId,
-      final long localSeq) {
+      final long localSeq,
+      final long seekEpoch) {
     ConsensusSubscriptionCommitManager.getInstance()
         .receiveProgressBroadcast(
-            consumerGroupId, topicName, regionId, physicalTime, writerNodeId, localSeq);
+            consumerGroupId, topicName, regionId, physicalTime, writerNodeId, localSeq, seekEpoch);
   }
 
   /////////////////////////////// Cache ///////////////////////////////
