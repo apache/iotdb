@@ -467,6 +467,11 @@ thrift_ssl_client_auth=false
 # Privilege: SECURITY
 enable_https=false
 
+# Is client authentication required
+# effectiveMode: restart
+# Datatype: boolean
+client_auth=false
+
 # SSL key store path
 # linux e.g. /home/iotdb/server.keystore (absolute path) or server.keystore (relative path)
 # windows e.g. C:\\iotdb\\server.keystore (absolute path) or server.keystore (relative path)
@@ -649,16 +654,6 @@ rest_max_insert_columns=1024
 # effectiveMode: hot_reload
 # Datatype: long
 rest_max_insert_values=1000000
-
-# Is client authentication required
-# effectiveMode: restart
-# Datatype: boolean
-client_auth=false
-
-# SSL timeout (in seconds)
-# effectiveMode: restart
-# Datatype: int
-idle_timeout_in_seconds=50000
 
 ####################
 ### Load balancing configuration
