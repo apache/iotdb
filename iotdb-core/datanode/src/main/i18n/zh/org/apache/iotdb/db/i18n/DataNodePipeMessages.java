@@ -630,7 +630,7 @@ public final class DataNodePipeMessages {
       EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_CONTAINS_MISSING_TSFILE_DURING_HISTORICAL_EXTRACTION_99F215A6 =
           "Pipe %s@%s: 历史抽取期间，时间分区 %s 包含缺失的 TsFile";
   public static final String
-      EXCEPTION_PIPE_ARG_ARG_HISTORICAL_EXTRACTION_SNAPSHOT_CHANGED_DURING_PINNING_AFTER_ONE_REFRESH_05698074 =
+      EXCEPTION_PIPE_ARG_ARG_HISTORICAL_SNAPSHOT_CHANGED_AFTER_ONE_REFRESH_007686F8 =
           "Pipe %s@%s：历史抽取快照在 pin 过程中发生变化，刷新一次后仍不稳定";
   public static final String PIPE_FINISH_TO_EXTRACT_DELETIONS_EXTRACT_DELETIONS =
       "Pipe {}@{}：finish to extract deletions, extract deletions count {}/{}, took {} ms";

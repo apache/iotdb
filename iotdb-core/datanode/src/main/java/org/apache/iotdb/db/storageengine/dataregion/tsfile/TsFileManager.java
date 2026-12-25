@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -59,7 +60,7 @@ public class TsFileManager {
    * separately. The version is read after the snapshot is pinned and is used to trigger a bounded
    * refresh instead of holding {@code tsFileLifecycleLock} while every file is processed.
    */
-  private volatile long tsFileLifecycleVersion;
+  private final AtomicLong tsFileLifecycleVersion = new AtomicLong();
 
   private String writeLockHolder;
   // time partition -> double linked list of tsfiles
@@ -241,7 +242,7 @@ public class TsFileManager {
     TsFileResourceList tsFileResources = selectedMap.get(tsFileResource.getTimePartition());
     if (tsFileResources != null && tsFileResources.remove(tsFileResource)) {
       TsFileResourceManager.getInstance().removeTsFileResource(tsFileResource);
-      ++tsFileLifecycleVersion;
+      tsFileLifecycleVersion.incrementAndGet();
     }
   }
 
@@ -361,7 +362,7 @@ public class TsFileManager {
           }
         }
       }
-      ++tsFileLifecycleVersion;
+      tsFileLifecycleVersion.incrementAndGet();
     } finally {
       writeUnlock();
     }
@@ -395,7 +396,7 @@ public class TsFileManager {
     try {
       sequenceFiles.clear();
       unsequenceFiles.clear();
-      ++tsFileLifecycleVersion;
+      tsFileLifecycleVersion.incrementAndGet();
     } finally {
       writeUnlock();
     }
@@ -479,7 +480,7 @@ public class TsFileManager {
   }
 
   public long getTsFileLifecycleVersion() {
-    return tsFileLifecycleVersion;
+    return tsFileLifecycleVersion.get();
   }
 
   public String getDatabaseName() {

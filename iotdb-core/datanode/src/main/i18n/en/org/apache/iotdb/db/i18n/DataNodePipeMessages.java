@@ -665,7 +665,7 @@ public final class DataNodePipeMessages {
       EXCEPTION_PIPE_ARG_ARG_TIME_PARTITION_CONTAINS_MISSING_TSFILE_DURING_HISTORICAL_EXTRACTION_99F215A6 =
           "Pipe %s@%s: time partition %s contains a missing TsFile during historical extraction";
   public static final String
-      EXCEPTION_PIPE_ARG_ARG_HISTORICAL_EXTRACTION_SNAPSHOT_CHANGED_DURING_PINNING_AFTER_ONE_REFRESH_05698074 =
+      EXCEPTION_PIPE_ARG_ARG_HISTORICAL_SNAPSHOT_CHANGED_AFTER_ONE_REFRESH_007686F8 =
           "Pipe %s@%s: historical extraction snapshot changed during pinning after one refresh";
   public static final String PIPE_FINISH_TO_EXTRACT_DELETIONS_EXTRACT_DELETIONS =
       "Pipe {}@{}: finish to extract deletions, extract deletions count {}/{}, took {} ms";

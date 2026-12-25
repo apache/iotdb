@@ -148,10 +148,18 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       final List<PersistentResource> extractedResources = new ArrayList<>();
       final Method extractTsFiles =
           PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
-              "extractTsFiles", List.class, List.class, long.class, List.class);
+              "extractTsFiles",
+              TsFileManager.class,
+              long.class,
+              List.class,
+              List.class,
+              long.class,
+              List.class);
       extractTsFiles.setAccessible(true);
       extractTsFiles.invoke(
           source,
+          null,
+          -1L,
           tsFileManager.getTsFileList(true),
           Collections.<TsFileResource>emptyList(),
           System.currentTimeMillis(),
@@ -221,11 +229,19 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
       final Method extractTsFiles =
           PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
-              "extractTsFiles", List.class, List.class, long.class, List.class);
+              "extractTsFiles",
+              TsFileManager.class,
+              long.class,
+              List.class,
+              List.class,
+              long.class,
+              List.class);
       extractTsFiles.setAccessible(true);
       final List<PersistentResource> extractedResources = new ArrayList<>();
       extractTsFiles.invoke(
           source,
+          null,
+          -1L,
           Collections.singletonList(previouslyPinnedResource),
           Collections.singletonList(resource),
           System.currentTimeMillis(),
@@ -308,11 +324,19 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
       final Method extractTsFiles =
           PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
-              "extractTsFiles", List.class, List.class, long.class, List.class);
+              "extractTsFiles",
+              TsFileManager.class,
+              long.class,
+              List.class,
+              List.class,
+              long.class,
+              List.class);
       extractTsFiles.setAccessible(true);
       final List<PersistentResource> extractedResources = new ArrayList<>();
       extractTsFiles.invoke(
           source,
+          null,
+          -1L,
           Arrays.asList(deletedResource, missingResource),
           Collections.<TsFileResource>emptyList(),
           System.currentTimeMillis(),
@@ -408,12 +432,20 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
 
       final Method extractTsFiles =
           PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
-              "extractTsFiles", List.class, List.class, long.class, List.class);
+              "extractTsFiles",
+              TsFileManager.class,
+              long.class,
+              List.class,
+              List.class,
+              long.class,
+              List.class);
       extractTsFiles.setAccessible(true);
       final List<PersistentResource> extractedResources = new ArrayList<>();
       try {
         extractTsFiles.invoke(
             source,
+            null,
+            -1L,
             tsFileManager.getTsFileList(true),
             Collections.<TsFileResource>emptyList(),
             System.currentTimeMillis(),
@@ -518,10 +550,18 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       final List<PersistentResource> originalResources = new ArrayList<>();
       final Method method =
           PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
-              "extractTsFiles", List.class, List.class, long.class, List.class);
+              "extractTsFiles",
+              TsFileManager.class,
+              long.class,
+              List.class,
+              List.class,
+              long.class,
+              List.class);
       method.setAccessible(true);
       method.invoke(
           source,
+          null,
+          -1L,
           staleSnapshot,
           Collections.<TsFileResource>emptyList(),
           System.currentTimeMillis(),
@@ -748,11 +788,19 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       setPrivateField(source, "shouldTransferModFile", true);
       final Method method =
           PipeHistoricalDataRegionTsFileAndDeletionSource.class.getDeclaredMethod(
-              "extractTsFiles", List.class, List.class, long.class, List.class);
+              "extractTsFiles",
+              TsFileManager.class,
+              long.class,
+              List.class,
+              List.class,
+              long.class,
+              List.class);
       method.setAccessible(true);
       final List<PersistentResource> extractedResources = new ArrayList<>();
       method.invoke(
           source,
+          null,
+          -1L,
           tsFileManager.getTsFileList(true),
           Collections.<TsFileResource>emptyList(),
           System.currentTimeMillis(),
