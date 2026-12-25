@@ -45,6 +45,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -300,12 +301,12 @@ public class RpcUtils {
 
   public static String setTimeFormat(String newTimeFormat) {
     String timeFormat;
-    switch (newTimeFormat.trim().toLowerCase()) {
+    switch (newTimeFormat.trim().toLowerCase(Locale.ROOT)) {
       case "long":
       case "number":
       case DEFAULT_TIME_FORMAT:
       case "iso8601":
-        timeFormat = newTimeFormat.trim().toLowerCase();
+        timeFormat = newTimeFormat.trim().toLowerCase(Locale.ROOT);
         break;
       default:
         // use java default SimpleDateFormat to check whether input time format is legal
