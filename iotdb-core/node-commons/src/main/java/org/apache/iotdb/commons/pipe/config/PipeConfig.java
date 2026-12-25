@@ -22,6 +22,7 @@ package org.apache.iotdb.commons.pipe.config;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.enums.PipeRateAverage;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -382,6 +383,10 @@ public class PipeConfig {
     return COMMON_CONFIG.getPipeAirGapReceiverMaxPayloadSizeInBytes();
   }
 
+  public int getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes() {
+    return COMMON_CONFIG.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
+  }
+
   public boolean isPipeReceiverLoadConversionEnabled() {
     return COMMON_CONFIG.isPipeReceiverLoadConversionEnabled();
   }
@@ -657,6 +662,10 @@ public class PipeConfig {
     LOGGER.info(
         "PipeAirGapReceiverMaxPayloadSizeInBytes: {}",
         getPipeAirGapReceiverMaxPayloadSizeInBytes());
+    LOGGER.info(
+        UtilMessages
+            .LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_ARG_E72527FF,
+        getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes());
     LOGGER.info("PipeReceiverLoadConversionEnabled: {}", isPipeReceiverLoadConversionEnabled());
     LOGGER.info(
         "LoggerPeriodicalLogMinIntervalSeconds: {}", getPipePeriodicalLogMinIntervalSeconds());

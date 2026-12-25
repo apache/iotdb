@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.client.property.ClientPoolProperty.DefaultProper
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.enums.HandleSystemErrorStrategy;
 import org.apache.iotdb.commons.enums.PipeRateAverage;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.commons.utils.KillPoint.KillPoint;
@@ -325,6 +326,7 @@ public class CommonConfig {
   private double pipeReceiverActualToEstimatedMemoryRatio = 3;
 
   private int pipeReceiverReqDecompressedMaxLengthInBytes = 1073741824; // 1GB
+  private int pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes = 64 * 1024;
   // Align with default thrift frame size calculation.
   private int pipeAirGapReceiverMaxPayloadSizeInBytes =
       Math.min(
@@ -1751,6 +1753,20 @@ public class CommonConfig {
         pipeAirGapReceiverMaxPayloadSizeInBytes);
   }
 
+  public void setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+      int pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes) {
+    final int normalizedValue =
+        Math.max(0, pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes);
+    if (this.pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes == normalizedValue) {
+      return;
+    }
+    this.pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes = normalizedValue;
+    logger.info(
+        UtilMessages
+            .LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_IS_SET_TO_ARG_3B1763E7,
+        normalizedValue);
+  }
+
   public boolean isPipeReceiverLoadConversionEnabled() {
     return pipeReceiverLoadConversionEnabled;
   }
@@ -1811,6 +1827,10 @@ public class CommonConfig {
 
   public int getPipeAirGapReceiverMaxPayloadSizeInBytes() {
     return pipeAirGapReceiverMaxPayloadSizeInBytes;
+  }
+
+  public int getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes() {
+    return pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes;
   }
 
   public double getPipeMetaReportMaxLogNumPerRound() {

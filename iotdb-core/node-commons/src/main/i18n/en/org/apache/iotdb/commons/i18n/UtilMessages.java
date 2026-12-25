@@ -46,4 +46,16 @@ public final class UtilMessages {
   public static final String
       MESSAGE_SYNC_LOG_REQUEST_WITH_SYNC_INDEX_ARG_WAS_INTERRUPTED_WHILE_WAITING_81B4ABB2 =
           "SyncLog request with SyncIndex %d was interrupted while waiting";
+
+  public static final String
+      LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_IS_SET_TO_ARG_3B1763E7 =
+          "PipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes is set to {}.";
+  public static final String
+      LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_ARG_E72527FF =
+          "PipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes: {}";
+  public static final String
+      MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889 =
+          "Nested compressed pipe transfer requests are not supported.";
+  public static final String MESSAGE_NESTED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_BD9FE947 =
+      "Nested pipe transfer requests are not supported.";
 }

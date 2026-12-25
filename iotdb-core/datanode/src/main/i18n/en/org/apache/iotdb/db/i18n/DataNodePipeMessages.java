@@ -37,6 +37,10 @@ public final class DataNodePipeMessages {
       EXCEPTION_TWO_STAGE_AGGREGATE_SENDER_FOR_PIPE_ARG_CREATION_TIME_ARG_IS_CLOSED_D76F95EA =
           "Two-stage aggregate sender for Pipe %s (creation time %d) is closed.";
 
+  public static final String
+      MESSAGE_UNAUTHENTICATED_COMPRESSED_PIPE_TRANSFER_REQUEST_EXCEEDS_THE_CONFIGURED_LIMIT_OF_ARG_BYTES_B79A943F =
+          "Unauthenticated compressed pipe transfer request exceeds the configured limit of %d bytes.";
+
   private DataNodePipeMessages() {}
 
   public static final String EXCEPTION_THE_AGGREGATOR_AND_OUTPUT_NAME_ARG_IS_INVALID_2C76EEE3 =
