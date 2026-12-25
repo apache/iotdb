@@ -38,6 +38,7 @@ public class MergeSortSemiJoinOperator extends AbstractMergeSortJoinOperator {
   private final int outputColumnNum;
 
   private boolean rightHasNullValue = false;
+  private boolean rightIsEmpty = true;
 
   public MergeSortSemiJoinOperator(
       CommonOperatorContext operatorContext,
@@ -85,6 +86,7 @@ public class MergeSortSemiJoinOperator extends AbstractMergeSortJoinOperator {
       appendAllLeftBlock();
       return true;
     }
+    rightIsEmpty = false;
 
     // skip all NULL values in right, because NULL value will not match the left value
     while (currentRightHasNullValue()) {
@@ -163,10 +165,10 @@ public class MergeSortSemiJoinOperator extends AbstractMergeSortJoinOperator {
             rightBlockList.get(rightBlockListIdx),
             rightJoinKeyPositions,
             rightIndex);
+    // if not matched, current left is NULL or greater than current right. The next round will
+    // handle it, appending it here as well would output it twice.
     if (matches) {
       appendValueToResult(true);
-    } else {
-      appendWhenNotMatch();
     }
 
     return matches;
@@ -197,16 +199,14 @@ public class MergeSortSemiJoinOperator extends AbstractMergeSortJoinOperator {
   }
 
   private void appendAllLeftBlock() {
-    if (rightHasNullValue) {
-      while (leftBlockNotEmpty()) {
+    while (leftBlockNotEmpty()) {
+      // NULL in (empty set) is false, but NULL in (non-empty set) is NULL
+      if (!rightIsEmpty && currentLeftHasNullValue()) {
         appendNullValueToResult();
-        leftIndex++;
+      } else {
+        appendWhenNotMatch();
       }
-    } else {
-      while (leftBlockNotEmpty()) {
-        appendValueToResult(false);
-        leftIndex++;
-      }
+      leftIndex++;
     }
   }
 
