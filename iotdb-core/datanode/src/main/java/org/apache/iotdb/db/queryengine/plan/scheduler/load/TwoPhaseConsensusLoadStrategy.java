@@ -305,8 +305,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
       final boolean retryEveryFailure) {
     TRegionReplicaSet replicaSet = currentRoute(regionId);
     TSStatus status = consensusSubmitter.submit(replicaSet, node);
-    boolean lastSubmissionRpcTransportFailure =
-        consensusSubmitter.isLastSubmissionRpcTransportFailure();
+    boolean rpcTransportFailureObserved = consensusSubmitter.isLastSubmissionRpcTransportFailure();
     for (int attempt = 1; attempt < LOAD_CONSENSUS_SUBMIT_MAX_RETRIES; attempt++) {
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
           || (!retryEveryFailure && !isTransientConsensusFailure(status))) {
@@ -352,12 +351,12 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
         break;
       }
       status = consensusSubmitter.submit(replicaSet, node);
-      lastSubmissionRpcTransportFailure = consensusSubmitter.isLastSubmissionRpcTransportFailure();
+      rpcTransportFailureObserved |= consensusSubmitter.isLastSubmissionRpcTransportFailure();
     }
-    if (lastSubmissionRpcTransportFailure) {
-      unresolvedRpcTransportFailureRegions.add(regionId);
-    } else {
+    if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       unresolvedRpcTransportFailureRegions.remove(regionId);
+    } else if (rpcTransportFailureObserved) {
+      unresolvedRpcTransportFailureRegions.add(regionId);
     }
     return status;
   }
