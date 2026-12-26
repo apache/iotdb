@@ -64,6 +64,14 @@ IF %JAVA_VERSION% LSS 17 (
 pushd "%~dp0..\.."
 if NOT DEFINED IOTDB_HOME set "IOTDB_HOME=%cd%"
 popd
+@REM Resolve the home against the caller's directory while preserving junction names.
+@REM Keep a drive root absolute without a backslash before the JVM argument's closing quote.
+for %%i in ("%IOTDB_HOME%") do if not "%%~fi"=="" (
+    for %%j in ("%%~fi\.") do (
+        set "IOTDB_HOME=%%~fj"
+        if "%%~fj"=="%%~dj\" set "IOTDB_HOME=%%~fj."
+    )
+)
 if NOT DEFINED IOTDB_CONF set "IOTDB_CONF=%IOTDB_HOME%\conf"
 set "IOTDB_LOG_DIR=%IOTDB_HOME%\logs"
 if NOT EXIST "%IOTDB_LOG_DIR%" mkdir "%IOTDB_LOG_DIR%"
