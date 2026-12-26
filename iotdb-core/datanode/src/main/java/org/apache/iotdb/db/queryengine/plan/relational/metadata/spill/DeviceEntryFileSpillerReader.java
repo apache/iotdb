@@ -28,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -39,20 +40,30 @@ public final class DeviceEntryFileSpillerReader implements DeviceEntryReader {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(DeviceEntryFileSpillerReader.class);
 
+  private final DeviceEntrySpillManager spillManager;
+  private final String queryId;
+  private final Path ownerDirectory;
   private final List<Path> segments;
   private final boolean deleteSegmentAfterRead;
   private final DeviceEntryIOContext ioContext;
   private final boolean duringFetchSchema;
   private int segmentIndex;
+  private InputStream fileInput;
   private DataInputStream input;
   private Path currentSegment;
   private DeviceEntry next;
 
   public DeviceEntryFileSpillerReader(
+      DeviceEntrySpillManager spillManager,
+      String queryId,
+      Path ownerDirectory,
       List<Path> segments,
       boolean deleteSegmentAfterRead,
       DeviceEntryIOContext ioContext,
       boolean duringFetchSchema) {
+    this.spillManager = spillManager;
+    this.queryId = queryId;
+    this.ownerDirectory = ownerDirectory;
     this.segments = segments;
     this.deleteSegmentAfterRead = deleteSegmentAfterRead;
     this.ioContext = ioContext;
@@ -61,6 +72,10 @@ public final class DeviceEntryFileSpillerReader implements DeviceEntryReader {
 
   @Override
   public boolean hasNext() throws IOException {
+    return spillManager.hasNextReader(this);
+  }
+
+  synchronized boolean hasNextInternal() throws IOException {
     if (next != null) {
       return true;
     }
@@ -97,7 +112,11 @@ public final class DeviceEntryFileSpillerReader implements DeviceEntryReader {
 
   @Override
   public DeviceEntry next() throws IOException {
-    if (!hasNext()) {
+    return spillManager.nextReader(this);
+  }
+
+  synchronized DeviceEntry nextInternal() throws IOException {
+    if (!hasNextInternal()) {
       throw new NoSuchElementException(
           DataNodeQueryMessages.EXCEPTION_NO_MORE_DEVICEENTRY_RECORDS_ARE_AVAILABLE_8D51C199);
     }
@@ -106,18 +125,39 @@ public final class DeviceEntryFileSpillerReader implements DeviceEntryReader {
     return result;
   }
 
+  String queryId() {
+    return queryId;
+  }
+
+  Path ownerDirectory() {
+    return ownerDirectory;
+  }
+
   private boolean openNextSegment() throws IOException {
     if (segmentIndex >= segments.size()) {
       return false;
     }
     currentSegment = segments.get(segmentIndex++);
-    input = new DataInputStream(new BufferedInputStream(Files.newInputStream(currentSegment)));
+    fileInput = Files.newInputStream(currentSegment);
+    input = new DataInputStream(new BufferedInputStream(fileInput));
     return true;
   }
 
   private void closeCurrentSegment(boolean fullyConsumed) throws IOException {
-    input.close();
+    try {
+      input.close();
+    } catch (IOException closeFailure) {
+      try {
+        fileInput.close();
+      } catch (IOException fileCloseFailure) {
+        if (closeFailure != fileCloseFailure) {
+          closeFailure.addSuppressed(fileCloseFailure);
+        }
+      }
+      throw closeFailure;
+    }
     input = null;
+    fileInput = null;
     if (fullyConsumed && deleteSegmentAfterRead) {
       try {
         Files.deleteIfExists(currentSegment);
@@ -155,6 +195,10 @@ public final class DeviceEntryFileSpillerReader implements DeviceEntryReader {
 
   @Override
   public void close() throws IOException {
+    spillManager.closeReader(this);
+  }
+
+  synchronized void closeInternal() throws IOException {
     if (input != null) {
       closeCurrentSegment(false);
     }
