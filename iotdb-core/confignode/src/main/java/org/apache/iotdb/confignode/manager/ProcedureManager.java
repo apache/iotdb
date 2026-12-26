@@ -551,7 +551,8 @@ public class ProcedureManager {
             TSStatusCode.SUCCESS_STATUS,
             String.format(
                 ManagerMessages
-                    .MESSAGE_TIMESERIES_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_75958076,
+                    .MESSAGE_TIMESERIES_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_RUN_SHOW_DELETE_TIMESERIES_PROGRESS_WHERE_PROCEDUREID_ARG_TO_CHECK_ITS_PROGRESS_489319D3,
+                procedure.getProcId(),
                 procedure.getProcId())));
   }
 
@@ -2980,7 +2981,8 @@ public class ProcedureManager {
                 TSStatusCode.SUCCESS_STATUS,
                 String.format(
                     ManagerMessages
-                        .MESSAGE_COLUMN_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_QUERY_INFORMATION_SCHEMA_DROP_TABLE_COLUMN_PROCEDURES_TO_CHECK_ITS_PROGRESS_41DCFDC3,
+                        .MESSAGE_COLUMN_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_RUN_SELECT_FROM_INFORMATION_SCHEMA_DROP_TABLE_COLUMN_PROCEDURES_WHERE_PROCEDURE_ID_ARG_TO_CHECK_ITS_PROGRESS_E749620B,
+                    completedProcedure.getProcId(),
                     completedProcedure.getProcId()));
       } else {
         final Pair<Procedure<?>, Boolean> duplicate =
@@ -2999,7 +3001,8 @@ public class ProcedureManager {
                   TSStatusCode.SUCCESS_STATUS,
                   String.format(
                       ManagerMessages
-                          .MESSAGE_COLUMN_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_QUERY_INFORMATION_SCHEMA_DROP_TABLE_COLUMN_PROCEDURES_TO_CHECK_ITS_PROGRESS_41DCFDC3,
+                          .MESSAGE_COLUMN_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_RUN_SELECT_FROM_INFORMATION_SCHEMA_DROP_TABLE_COLUMN_PROCEDURES_WHERE_PROCEDURE_ID_ARG_TO_CHECK_ITS_PROGRESS_E749620B,
+                      duplicate.getLeft().getProcId(),
                       duplicate.getLeft().getProcId()));
         } else if (Boolean.TRUE.equals(duplicate.getRight())) {
           return RpcUtils.getStatus(TSStatusCode.OVERLAP_WITH_EXISTING_TASK);
@@ -3021,7 +3024,8 @@ public class ProcedureManager {
                     TSStatusCode.SUCCESS_STATUS,
                     String.format(
                         ManagerMessages
-                            .MESSAGE_COLUMN_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_QUERY_INFORMATION_SCHEMA_DROP_TABLE_COLUMN_PROCEDURES_TO_CHECK_ITS_PROGRESS_41DCFDC3,
+                            .MESSAGE_COLUMN_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_RUN_SELECT_FROM_INFORMATION_SCHEMA_DROP_TABLE_COLUMN_PROCEDURES_WHERE_PROCEDURE_ID_ARG_TO_CHECK_ITS_PROGRESS_E749620B,
+                        procedure.getProcId(),
                         procedure.getProcId()));
           } catch (Exception e) {
             return RpcUtils.getStatus(TSStatusCode.INTERNAL_SERVER_ERROR, e.getMessage());
@@ -3090,7 +3094,8 @@ public class ProcedureManager {
                 TSStatusCode.SUCCESS_STATUS,
                 String.format(
                     ManagerMessages
-                        .MESSAGE_TABLE_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_QUERY_INFORMATION_SCHEMA_DROP_TABLE_PROCEDURES_TO_CHECK_ITS_PROGRESS_D7AB21D3,
+                        .MESSAGE_TABLE_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_RUN_SELECT_FROM_INFORMATION_SCHEMA_DROP_TABLE_PROCEDURES_WHERE_PROCEDURE_ID_ARG_TO_CHECK_ITS_PROGRESS_FA510CA6,
+                    completedProcedure.getProcId(),
                     completedProcedure.getProcId()));
       } else {
         final Pair<Procedure<?>, Boolean> duplicate =
@@ -3109,7 +3114,8 @@ public class ProcedureManager {
                   TSStatusCode.SUCCESS_STATUS,
                   String.format(
                       ManagerMessages
-                          .MESSAGE_TABLE_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_QUERY_INFORMATION_SCHEMA_DROP_TABLE_PROCEDURES_TO_CHECK_ITS_PROGRESS_D7AB21D3,
+                          .MESSAGE_TABLE_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_RUN_SELECT_FROM_INFORMATION_SCHEMA_DROP_TABLE_PROCEDURES_WHERE_PROCEDURE_ID_ARG_TO_CHECK_ITS_PROGRESS_FA510CA6,
+                      duplicate.getLeft().getProcId(),
                       duplicate.getLeft().getProcId()));
         } else if (Boolean.TRUE.equals(duplicate.getRight())) {
           return RpcUtils.getStatus(TSStatusCode.OVERLAP_WITH_EXISTING_TASK);
@@ -3130,7 +3136,8 @@ public class ProcedureManager {
                     TSStatusCode.SUCCESS_STATUS,
                     String.format(
                         ManagerMessages
-                            .MESSAGE_TABLE_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_QUERY_INFORMATION_SCHEMA_DROP_TABLE_PROCEDURES_TO_CHECK_ITS_PROGRESS_D7AB21D3,
+                            .MESSAGE_TABLE_DELETION_TASK_ARG_HAS_BEEN_SUBMITTED_FOR_ASYNCHRONOUS_EXECUTION_RUN_SELECT_FROM_INFORMATION_SCHEMA_DROP_TABLE_PROCEDURES_WHERE_PROCEDURE_ID_ARG_TO_CHECK_ITS_PROGRESS_FA510CA6,
+                        procedure.getProcId(),
                         procedure.getProcId()));
           } catch (final Exception e) {
             return RpcUtils.getStatus(TSStatusCode.INTERNAL_SERVER_ERROR, e.getMessage());
