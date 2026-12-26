@@ -629,6 +629,44 @@ public class CoordinatorTest {
     assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), statusCodeOf(execution));
   }
 
+  @Test
+  public void testBeforeDispatchCallbackIsForwardedToExecution() throws Throwable {
+    IQueryExecution execution = mock(IQueryExecution.class);
+    when(execution.getStatus())
+        .thenReturn(new ExecutionResult(null, RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)));
+    Runnable beforeDispatch = mock(Runnable.class);
+    Method method =
+        Coordinator.class.getDeclaredMethod(
+            "execution",
+            long.class,
+            SessionInfo.class,
+            String.class,
+            boolean.class,
+            boolean.class,
+            boolean.class,
+            MPPQueryContext.class,
+            Runnable.class,
+            BiFunction.class);
+    method.setAccessible(true);
+    try {
+      method.invoke(
+          Coordinator.getInstance(),
+          NEXT_QUERY_ID.getAndIncrement(),
+          new SessionInfo(0, "test", ZoneId.systemDefault()),
+          "SELECT 1",
+          false,
+          false,
+          false,
+          null,
+          beforeDispatch,
+          (BiFunction<MPPQueryContext, Long, IQueryExecution>) (context, startTime) -> execution);
+    } catch (InvocationTargetException e) {
+      throw e.getCause();
+    }
+
+    verify(execution).startWithPreDispatch(beforeDispatch);
+  }
+
   private static void executeReadOnlyInternalQuery(
       BiFunction<MPPQueryContext, Long, IQueryExecution> queryExecutionFactory) throws Throwable {
     execute(

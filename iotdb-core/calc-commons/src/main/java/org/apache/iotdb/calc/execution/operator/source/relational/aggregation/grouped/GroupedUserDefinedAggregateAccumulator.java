@@ -56,6 +56,8 @@ public class GroupedUserDefinedAggregateAccumulator implements GroupedAccumulato
   private final ObjectBigArray<State> stateArray;
   private final List<Type> inputDataTypes;
   private final IoTDBLocal ioTDBLocal;
+  // Track changes on the touched groups only. The hash builder requests the total after each page.
+  private long retainedStateBytes;
   private boolean init = false;
 
   public GroupedUserDefinedAggregateAccumulator(
@@ -86,7 +88,7 @@ public class GroupedUserDefinedAggregateAccumulator implements GroupedAccumulato
 
   @Override
   public long getEstimatedSize() {
-    return INSTANCE_SIZE;
+    return INSTANCE_SIZE + stateArray.sizeOf() + retainedStateBytes;
   }
 
   @Override
@@ -99,6 +101,7 @@ public class GroupedUserDefinedAggregateAccumulator implements GroupedAccumulato
     if (state == null) {
       state = aggregateFunction.createState();
       stateArray.set(groupId, state);
+      retainedStateBytes += state.getEstimatedSize();
     }
     return state;
   }
@@ -112,22 +115,14 @@ public class GroupedUserDefinedAggregateAccumulator implements GroupedAccumulato
                 Arrays.asList(arguments), inputDataTypes, arguments[0].getPositionCount())
             : new MaskedRecordIterator(Arrays.asList(arguments), inputDataTypes, mask);
 
+    int[] selected = mask.isSelectAll() ? null : mask.getSelectedPositions();
     int index = 0;
-    if (mask.isSelectAll()) {
-      while (iterator.hasNext()) {
-        int groupId = groupIds[index];
-        index++;
-        State state = getOrCreateState(groupId);
-        aggregateFunction.addInput(state, iterator.next(), ioTDBLocal);
-      }
-    } else {
-      int[] selectedPositions = mask.getSelectedPositions();
-      while (iterator.hasNext()) {
-        int groupId = groupIds[selectedPositions[index]];
-        index++;
-        State state = getOrCreateState(groupId);
-        aggregateFunction.addInput(state, iterator.next(), ioTDBLocal);
-      }
+    while (iterator.hasNext()) {
+      State state = getOrCreateState(groupIds[selected == null ? index : selected[index]]);
+      long before = state.getEstimatedSize();
+      aggregateFunction.addInput(state, iterator.next(), ioTDBLocal);
+      retainedStateBytes += state.getEstimatedSize() - before;
+      index++;
     }
   }
 
@@ -146,7 +141,10 @@ public class GroupedUserDefinedAggregateAccumulator implements GroupedAccumulato
         State otherState = aggregateFunction.createState();
         Binary otherStateBinary = argument.getBinary(i);
         otherState.deserialize(otherStateBinary.getValues());
-        aggregateFunction.combineState(getOrCreateState(groupIds[i]), otherState, ioTDBLocal);
+        State state = getOrCreateState(groupIds[i]);
+        long before = state.getEstimatedSize();
+        aggregateFunction.combineState(state, otherState, ioTDBLocal);
+        retainedStateBytes += state.getEstimatedSize() - before;
       }
     }
   }
@@ -181,6 +179,7 @@ public class GroupedUserDefinedAggregateAccumulator implements GroupedAccumulato
   @Override
   public void reset() {
     stateArray.reset();
+    retainedStateBytes = 0;
   }
 
   @Override

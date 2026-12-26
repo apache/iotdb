@@ -48,6 +48,7 @@ import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.read.common.RowRecord;
+import org.awaitility.core.ConditionFactory;
 import org.junit.Assert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -135,20 +136,11 @@ public class TestUtils {
       throws SQLException {
     try (final Statement statement = createSingleNodeStatement(connection)) {
       statement.execute("DROP TABLE " + database + "." + tableName);
-      await()
-          .atMost(60, TimeUnit.SECONDS)
-          .pollInSameThread()
-          .pollInterval(20, TimeUnit.MILLISECONDS)
+      final String query = latestTableDropQuery(database, tableName);
+      awaitTableDrop(database, tableName)
           .until(
               () -> {
-                try (final ResultSet resultSet =
-                    statement.executeQuery(
-                        "SELECT state, error_message FROM information_schema.drop_table_procedures "
-                            + "WHERE database = '"
-                            + database.replace("'", "''")
-                            + "' AND table_name = '"
-                            + tableName.replace("'", "''")
-                            + "' ORDER BY procedure_id DESC LIMIT 1")) {
+                try (final ResultSet resultSet = statement.executeQuery(query)) {
                   if (!resultSet.next()) {
                     return false;
                   }
@@ -160,6 +152,46 @@ public class TestUtils {
                 }
               });
     }
+  }
+
+  /** Keeps the drop and its progress queries on the caller's table session. */
+  public static void dropTable(
+      final ITableSession session, final String database, final String tableName)
+      throws IoTDBConnectionException, StatementExecutionException {
+    session.executeNonQueryStatement("DROP TABLE " + database + "." + tableName);
+    final String query = latestTableDropQuery(database, tableName);
+    awaitTableDrop(database, tableName)
+        .until(
+            () -> {
+              try (final SessionDataSet result = session.executeQueryStatement(query)) {
+                final SessionDataSet.DataIterator rows = result.iterator();
+                if (!rows.next()) {
+                  return false;
+                }
+                final String state = rows.getString(1);
+                if ("ROLLEDBACK".equals(state)) {
+                  throw new StatementExecutionException(rows.getString(2));
+                }
+                return "SUCCESS".equals(state);
+              }
+            });
+  }
+
+  private static ConditionFactory awaitTableDrop(final String database, final String tableName) {
+    return await("DROP TABLE " + database + "." + tableName)
+        .atMost(60, TimeUnit.SECONDS)
+        .pollInSameThread()
+        .pollInterval(20, TimeUnit.MILLISECONDS);
+  }
+
+  private static String latestTableDropQuery(final String database, final String tableName) {
+    // Completed procedures remain visible when a test reuses the same table name.
+    return "SELECT state, error_message FROM information_schema.drop_table_procedures "
+        + "WHERE database = '"
+        + database.replace("'", "''")
+        + "' AND table_name = '"
+        + tableName.replace("'", "''")
+        + "' ORDER BY procedure_id DESC LIMIT 1";
   }
 
   public static String defaultFormatDataTime(long time) {

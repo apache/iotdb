@@ -375,4 +375,7 @@ public final class CommonMessages {
   public static final String LOG_EXCEPTION_THROWN_BY_SCHEDULER_DISCARDED_TASK_A219ACAC = "调度器抛出异常，已丢弃任务";
   public static final String EXCEPTION_WEIGHT_CANNOT_BE_NEGATIVE_ARG_224339E2 = "权重不能为负数：%s";
   public static final String LOG_EXCEPTION_THROWN_BY_STATS_COUNTER_259634D3 = "统计计数器抛出异常";
+  public static final String
+      EXCEPTION_PATTERN_MATCHING_THRESHOLD_MUST_BE_GREATER_THAN_0_BUT_WAS_ARG_793E5A4D =
+          "pattern_matching_threshold 必须大于 0，但实际为 %d。";
 }

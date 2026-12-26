@@ -154,6 +154,7 @@ public class UnsortedFileRepairTaskScheduler implements Runnable {
           continue;
         }
         if (cannotRepairFiles.contains(resource.getTsFile().getName())) {
+          // Restore logged files as rewrite candidates so later compaction can retry them.
           resource.setTsFileRepairStatus(TsFileRepairStatus.NEED_TO_REPAIR_BY_REWRITE);
         }
       }

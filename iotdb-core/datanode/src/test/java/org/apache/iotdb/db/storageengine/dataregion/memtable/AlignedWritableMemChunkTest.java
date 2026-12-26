@@ -19,10 +19,12 @@
 
 package org.apache.iotdb.db.storageengine.dataregion.memtable;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTest;
 import org.apache.iotdb.db.utils.datastructure.AlignedTVList;
 import org.apache.iotdb.db.utils.datastructure.BatchEncodeInfo;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
@@ -47,6 +49,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 
 public class AlignedWritableMemChunkTest {
 
+  // Reordered, failed Tablet columns must retain expected values when extending an aligned chunk.
   @Test
   public void testTabletExtendsColumnsWithReorderingAndBitmaps() throws IOException {
     IMeasurementSchema existing = new MeasurementSchema("existing", TSDataType.INT64);
@@ -63,7 +66,7 @@ public class AlignedWritableMemChunkTest {
     textBitmap.mark(1);
     BitMap existingBitmap = new BitMap(3);
     existingBitmap.mark(1);
-    chunk.writeAlignedTablet(
+    chunk.writeAlignedTabletWithMemSizeDelta(
         new long[] {-1, 1, 2},
         new Object[] {
           new long[] {0, 10, 20},
@@ -76,7 +79,8 @@ public class AlignedWritableMemChunkTest {
         Arrays.asList(existing, integer, null, text, integer),
         1,
         3,
-        null);
+        null,
+        new IWritableMemChunkGroup.MemSizeWriteResult());
 
     Assert.assertEquals(Arrays.asList(existing, omitted, integer, text), chunk.getSchemaList());
     Assert.assertEquals(2, chunk.getMeasurementIndex("integer"));
@@ -131,6 +135,38 @@ public class AlignedWritableMemChunkTest {
     restored.release();
   }
 
+  // Snapshot recovery must ignore deleted time bounds in both working and handed-over lists.
+  @Test
+  public void testSnapshotRestoresLiveTimeBounds() throws IOException {
+    List<IMeasurementSchema> schemas =
+        Collections.singletonList(new MeasurementSchema("s0", TSDataType.INT64));
+    for (boolean handover : new boolean[] {false, true}) {
+      AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(new ArrayList<>(schemas));
+      for (long time = 1; time <= 3; time++) {
+        chunk.writeAlignedPoints(time, new Object[] {time}, schemas);
+      }
+      if (handover) {
+        chunk.handoverAlignedTvList();
+      }
+      chunk.deleteTime(1, 1);
+      chunk.deleteTime(3, 3);
+      Assert.assertEquals(2, chunk.getFirstPoint());
+      Assert.assertEquals(2, chunk.getLastPoint(true));
+
+      WALByteBufferForTest buffer =
+          new WALByteBufferForTest(ByteBuffer.allocate(chunk.serializedSize()));
+      chunk.serializeToWAL(buffer);
+      AlignedWritableMemChunk restored =
+          AlignedWritableMemChunk.deserialize(
+              new DataInputStream(new ByteArrayInputStream(buffer.getBuffer().array())));
+      Assert.assertEquals(2, restored.getFirstPoint());
+      Assert.assertEquals(2, restored.getLastPoint(true));
+      chunk.release();
+      restored.release();
+    }
+  }
+
+  // Reordering with a failed column and a repeated measurement must charge only the final values.
   @Test
   public void testTabletWithoutExtensionReordersExistingColumnsAndBitmaps() {
     IMeasurementSchema first = new MeasurementSchema("first", TSDataType.INT64);
@@ -145,15 +181,23 @@ public class AlignedWritableMemChunkTest {
     firstBitmap.mark(1);
     BitMap secondBitmap = new BitMap(3);
     secondBitmap.mark(2);
-    chunk.writeAlignedTablet(
+    IWritableMemChunkGroup.MemSizeWriteResult result =
+        new IWritableMemChunkGroup.MemSizeWriteResult();
+    long before = chunk.calculateActualMemSizeFromTVLists();
+    chunk.writeAlignedTabletWithMemSizeDelta(
         new long[] {-1, 1, 2},
         new Object[] {new int[] {0, 3, 4}, null, new long[] {0, 5, 6}, new int[] {0, 7, 8}},
         new BitMap[] {null, null, firstBitmap, secondBitmap},
         Arrays.asList(second, null, first, second),
         1,
         3,
-        null);
+        null,
+        result);
 
+    long expectedDelta = 2L * (Long.BYTES + Integer.BYTES) + Long.BYTES + Integer.BYTES;
+    Assert.assertEquals(expectedDelta, result.chunkGroupMemSizeDelta());
+    Assert.assertEquals(expectedDelta, result.memTableMemSizeDelta());
+    Assert.assertEquals(before + expectedDelta, chunk.calculateActualMemSizeFromTVLists());
     Assert.assertEquals(Arrays.asList(first, second, omitted), chunk.getSchemaList());
     Assert.assertSame(dataTypes, list.getTsDataTypes());
     Assert.assertEquals(3, dataTypes.size());
@@ -164,6 +208,91 @@ public class AlignedWritableMemChunkTest {
     Assert.assertTrue(list.isNullValue(2, 1));
     Assert.assertTrue(list.isNullValue(1, 2));
     Assert.assertTrue(list.isNullValue(2, 2));
+    chunk.release();
+  }
+
+  // A dense numeric Tablet without status or null bitmaps must account the same fixed-width bytes
+  // through the append fast path as the corresponding TVList values retain.
+  @Test
+  public void testDenseNumericTabletAppendMemoryDelta() {
+    List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("int32", TSDataType.INT32),
+            new MeasurementSchema("double", TSDataType.DOUBLE));
+    AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(new ArrayList<>(schemas));
+    int rowCount = 128;
+    long[] times = new long[rowCount];
+    int[] intValues = new int[rowCount];
+    double[] doubleValues = new double[rowCount];
+    IWritableMemChunkGroup.MemSizeWriteResult result =
+        new IWritableMemChunkGroup.MemSizeWriteResult();
+
+    chunk.writeAlignedTabletWithMemSizeDelta(
+        times, new Object[] {intValues, doubleValues}, null, schemas, 0, rowCount, null, result);
+
+    long expectedBytes =
+        (long) rowCount
+            * (Long.BYTES
+                + Integer.BYTES
+                + TSDataType.INT32.getDataTypeSize()
+                + TSDataType.DOUBLE.getDataTypeSize());
+    Assert.assertEquals(expectedBytes, result.chunkGroupMemSizeDelta());
+    Assert.assertEquals(expectedBytes, result.memTableMemSizeDelta());
+    Assert.assertEquals(expectedBytes, chunk.calculateActualMemSizeFromTVLists());
+    chunk.release();
+  }
+
+  // Failed rows still retain timestamps and row indices, but their column values are omitted. The
+  // estimate must therefore count every row's index bytes and scan statuses once for all columns.
+  @Test
+  public void testDenseNumericTabletAppendMemoryDeltaSkipsFailedRows() {
+    List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("int32", TSDataType.INT32),
+            new MeasurementSchema("double", TSDataType.DOUBLE));
+    AlignedWritableMemChunk chunk = new AlignedWritableMemChunk(new ArrayList<>(schemas));
+    int rowCount = 3;
+    long[] times = new long[rowCount];
+    int[] intValues = new int[rowCount];
+    double[] doubleValues = new double[rowCount];
+    TSStatus[] results = new TSStatus[rowCount];
+    results[1] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+    IWritableMemChunkGroup.MemSizeWriteResult result =
+        new IWritableMemChunkGroup.MemSizeWriteResult();
+
+    chunk.writeAlignedTabletWithMemSizeDelta(
+        times, new Object[] {intValues, doubleValues}, null, schemas, 0, rowCount, results, result);
+
+    long expectedBytes =
+        (long) rowCount * (Long.BYTES + Integer.BYTES)
+            + 2L * (TSDataType.INT32.getDataTypeSize() + TSDataType.DOUBLE.getDataTypeSize());
+    Assert.assertEquals(expectedBytes, result.chunkGroupMemSizeDelta());
+    Assert.assertEquals(expectedBytes, result.memTableMemSizeDelta());
+    Assert.assertEquals(expectedBytes, chunk.calculateActualMemSizeFromTVLists());
+    chunk.release();
+  }
+
+  // A null duplicate measurement has no writable column array, so it must not erase the earlier
+  // valid occurrence that maps to the same aligned column.
+  @Test
+  public void testNullDuplicateMeasurementKeepsEarlierWritableColumn() {
+    IMeasurementSchema schema = new MeasurementSchema("s0", TSDataType.INT32);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Arrays.asList(schema)));
+    int[] values = {11, 22};
+    List<IMeasurementSchema> duplicateSchemas = Arrays.asList(schema, schema);
+    IWritableMemChunkGroup.MemSizeWriteResult result =
+        new IWritableMemChunkGroup.MemSizeWriteResult();
+
+    chunk.writeAlignedTabletWithMemSizeDelta(
+        new long[] {1, 2}, new Object[] {values, null}, null, duplicateSchemas, 0, 2, null, result);
+
+    AlignedTVList list = chunk.getWorkingTVList();
+    Assert.assertEquals(2, list.rowCount());
+    Assert.assertEquals(11, list.getIntByValueIndex(0, 0));
+    Assert.assertEquals(22, list.getIntByValueIndex(1, 0));
+    Assert.assertEquals(
+        2L * (Long.BYTES + Integer.BYTES + Integer.BYTES), result.memTableMemSizeDelta());
     chunk.release();
   }
 
@@ -326,7 +455,15 @@ public class AlignedWritableMemChunkTest {
     }
     values[0] = new long[] {2L};
     values[columnCount - 1] = new long[] {3L};
-    chunk.writeAlignedTablet(new long[] {1}, values, null, incomingSchemas, 0, 1, null);
+    chunk.writeAlignedTabletWithMemSizeDelta(
+        new long[] {1},
+        values,
+        null,
+        incomingSchemas,
+        0,
+        1,
+        null,
+        new IWritableMemChunkGroup.MemSizeWriteResult());
 
     AlignedTVList list = chunk.getWorkingTVList();
     Assert.assertEquals(columnCount + 1, list.getTsDataTypes().size());

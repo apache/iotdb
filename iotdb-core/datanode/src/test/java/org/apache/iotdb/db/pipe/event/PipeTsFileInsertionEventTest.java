@@ -42,7 +42,7 @@ import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlockCategory;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
 import org.apache.iotdb.db.pipe.resource.tsfile.PipeTsFileResourceManager;
-import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexAndFlushManager;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
 import org.apache.iotdb.db.queryengine.plan.relational.security.TreeAccessCheckContext;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.RelationalAuthorStatement;
@@ -499,8 +499,8 @@ public class PipeTsFileInsertionEventTest {
 
   @Test
   public void testTsFileDedupScopeIdIsPreservedForCleanupAndCopy() throws Exception {
-    final PipeTsFileEpochProgressIndexKeeper keeper =
-        PipeTsFileEpochProgressIndexKeeper.getInstance();
+    final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+        PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
     final int dataRegionId = 1;
     final String scopeA = "scope-a";
     final String scopeB = "scope-b";
@@ -509,8 +509,8 @@ public class PipeTsFileInsertionEventTest {
     try {
       final TsFileResource sourceResource =
           createSpyTsFileResource(tempDir, "source.tsfile", 1L, dataRegionId);
-      keeper.registerProgressIndex(dataRegionId, scopeA, sourceResource);
-      keeper.registerProgressIndex(dataRegionId, scopeB, sourceResource);
+      keeper.registerResource(dataRegionId, scopeA, sourceResource);
+      keeper.registerResource(dataRegionId, scopeB, sourceResource);
 
       final PipeTsFileInsertionEvent sourceEvent =
           Mockito.spy(
@@ -545,7 +545,7 @@ public class PipeTsFileInsertionEventTest {
       Assert.assertTrue(
           keeper.containsTsFile(dataRegionId, scopeB, sourceResource.getTsFilePath()));
 
-      keeper.registerProgressIndex(dataRegionId, scopeA, sourceResource);
+      keeper.registerResource(dataRegionId, scopeA, sourceResource);
       final PipeTsFileInsertionEvent copiedEvent =
           sourceEvent.shallowCopySelfAndBindPipeTaskMetaForProgressReport(
               "pipe", 2L, null, null, null, null, null, null, true, Long.MIN_VALUE, Long.MAX_VALUE);
@@ -556,7 +556,7 @@ public class PipeTsFileInsertionEventTest {
       Assert.assertTrue(
           keeper.containsTsFile(dataRegionId, scopeB, sourceResource.getTsFilePath()));
 
-      keeper.registerProgressIndex(dataRegionId, scopeA, sourceResource);
+      keeper.registerResource(dataRegionId, scopeA, sourceResource);
       final TsFileResource compactedResource =
           createSpyTsFileResource(tempDir, "compacted.tsfile", 2L, dataRegionId);
       final PipeCompactedTsFileInsertionEvent compactedEvent =

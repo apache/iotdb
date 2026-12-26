@@ -251,14 +251,15 @@ public class AlignedBitmapMemoryAccountingPerformanceTest {
 
   private static void runWrite(Scenario scenario, AlignedWritableMemChunk[] memChunks) {
     for (AlignedWritableMemChunk memChunk : memChunks) {
-      memChunk.writeAlignedTablet(
+      memChunk.writeAlignedTabletWithMemSizeDelta(
           scenario.times,
           scenario.columns,
           scenario.bitMaps,
           scenario.schemas,
           0,
           scenario.times.length,
-          null);
+          null,
+          new IWritableMemChunkGroup.MemSizeWriteResult());
     }
     benchmarkBlackhole = memChunks[memChunks.length - 1].rowCount();
   }
@@ -274,14 +275,15 @@ public class AlignedBitmapMemoryAccountingPerformanceTest {
   private static AccountingTarget createAccountingTarget(Scenario scenario) {
     AlignedWritableMemChunk memChunk =
         new AlignedWritableMemChunk(new ArrayList<>(scenario.schemas));
-    memChunk.writeAlignedTablet(
+    memChunk.writeAlignedTabletWithMemSizeDelta(
         scenario.times,
         scenario.columns,
         scenario.bitMaps,
         scenario.schemas,
         0,
         scenario.times.length,
-        null);
+        null,
+        new IWritableMemChunkGroup.MemSizeWriteResult());
     IDeviceID deviceId = IDeviceID.Factory.DEFAULT_FACTORY.create("root.accounting.d0");
     IMemTable memTable =
         new PrimitiveMemTable(

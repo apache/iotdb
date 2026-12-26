@@ -29,6 +29,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 /** Internal cleaner that removes the completed procedure results after a TTL. */
 public class CompletedProcedureRecycler<Env> extends InternalProcedure<Env> {
@@ -37,15 +38,31 @@ public class CompletedProcedureRecycler<Env> extends InternalProcedure<Env> {
   private final long evictTTLInMs;
   private final Map<Long, CompletedProcedureContainer<Env>> completed;
   private final IProcedureStore<Env> store;
+  private final Predicate<Procedure<?>> retainPredicate;
 
   public CompletedProcedureRecycler(
       IProcedureStore<Env> store,
       Map<Long, CompletedProcedureContainer<Env>> completedMap,
       long cleanTimeInterval,
       long evictTTL) {
+    this(store, completedMap, cleanTimeInterval, evictTTL, procedure -> false);
+  }
+
+  /**
+   * @param retainPredicate invoked on the cleaner thread for each expired completed procedure;
+   *     returning {@code true} retains the procedure and skips eviction for this round. Must be
+   *     thread-safe and must not throw.
+   */
+  public CompletedProcedureRecycler(
+      IProcedureStore<Env> store,
+      Map<Long, CompletedProcedureContainer<Env>> completedMap,
+      long cleanTimeInterval,
+      long evictTTL,
+      Predicate<Procedure<?>> retainPredicate) {
     super(TimeUnit.SECONDS.toMillis(cleanTimeInterval));
     this.completed = completedMap;
     this.store = store;
+    this.retainPredicate = retainPredicate;
     // evictTTL is configured in seconds, but isExpired compares it against a
     // System.currentTimeMillis() delta, so it must be converted to milliseconds here.
     this.evictTTLInMs = TimeUnit.SECONDS.toMillis(evictTTL);
@@ -75,7 +92,7 @@ public class CompletedProcedureRecycler<Env> extends InternalProcedure<Env> {
       final Map.Entry<Long, CompletedProcedureContainer<Env>> entry = it.next();
       final CompletedProcedureContainer<Env> retainer = entry.getValue();
       final Procedure<?> proc = retainer.getProcedure();
-      if (retainer.isExpired(now, evictTTLInMs)) {
+      if (retainer.isExpired(now, evictTTLInMs) && !retainPredicate.test(proc)) {
         if (proc instanceof ProcedureWithPendingCleanup) {
           final ProcedureWithPendingCleanup cleanup = (ProcedureWithPendingCleanup) proc;
           if (cleanup.hasPendingCleanup()) {
