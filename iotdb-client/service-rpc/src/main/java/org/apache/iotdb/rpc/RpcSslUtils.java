@@ -23,12 +23,16 @@ import org.apache.iotdb.rpc.i18n.RpcMessages;
 
 import org.apache.thrift.transport.TSSLTransportFactory;
 import org.apache.thrift.transport.TServerSocket;
+import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransportException;
 
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 
@@ -36,6 +40,7 @@ import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
@@ -191,6 +196,57 @@ public final class RpcSslUtils {
             : null;
     context.init(keyManagers, trustManagers, null);
     return context;
+  }
+
+  /**
+   * Creates a connected client socket with independent TCP connect and socket read timeouts.
+   *
+   * @param socketTimeout socket read timeout in milliseconds; 0 disables the timeout
+   * @param connectTimeout TCP connect timeout in milliseconds; 0 disables the timeout
+   */
+  public static TSocket createClientSocket(
+      String host,
+      int port,
+      int socketTimeout,
+      int connectTimeout,
+      String keyStorePath,
+      String keyStorePassword,
+      String trustStorePath,
+      String trustStorePassword,
+      String sslProtocol)
+      throws TTransportException {
+    SSLSocket socket = null;
+    try {
+      SSLContext context =
+          createSSLContext(
+              keyStorePath, keyStorePassword, trustStorePath, trustStorePassword, sslProtocol);
+      SSLSocketFactory socketFactory = context.getSocketFactory();
+      socket = (SSLSocket) socketFactory.createSocket();
+      socket.setSoTimeout(socketTimeout);
+      SSLParameters sslParameters = socket.getSSLParameters();
+      sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
+      socket.setSSLParameters(sslParameters);
+      socket.connect(new InetSocketAddress(host, port), connectTimeout);
+      return new TSocket(socket);
+    } catch (GeneralSecurityException | IOException e) {
+      closeQuietly(socket);
+      throw new TTransportException(
+          TTransportException.NOT_OPEN, "Could not connect to " + host + " on port " + port, e);
+    } catch (TTransportException e) {
+      closeQuietly(socket);
+      throw e;
+    }
+  }
+
+  private static void closeQuietly(SSLSocket socket) {
+    if (socket == null) {
+      return;
+    }
+    try {
+      socket.close();
+    } catch (IOException ignored) {
+      // Best effort while propagating the connection failure.
+    }
   }
 
   public static KeyManager[] createKeyManagers(String keyStorePath, String keyStorePassword)

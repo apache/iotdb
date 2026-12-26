@@ -237,13 +237,14 @@ public class ThriftConnection {
         ? factory.getTransport(
             endPoint.getIp(),
             endPoint.getPort(),
+            0,
             connectionTimeoutInMs,
             trustStore,
             trustStorePwd,
             keyStore,
             keyStorePwd,
             sslProtocol)
-        : factory.getTransport(endPoint.getIp(), endPoint.getPort(), connectionTimeoutInMs);
+        : factory.getTransport(endPoint.getIp(), endPoint.getPort(), 0, connectionTimeoutInMs);
   }
 
   private void checkNotClosed() throws IoTDBConnectionException {
