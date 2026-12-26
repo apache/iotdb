@@ -55,8 +55,14 @@ public class TimeSeriesQuality {
       Row row = dataIterator.next();
       cnt++;
       floatInput |= row.getDataType(0) == Type.FLOAT;
-      double v = Util.getValueAsDouble(row);
       double t = row.getTime();
+      if (row.isNull(0)) {
+        specialCnt++;
+        timeList.add(t);
+        originList.add(Double.NaN);
+        continue;
+      }
+      double v = Util.getValueAsDouble(row);
       if (Double.isFinite(v)) {
         timeList.add(t);
         originList.add(v);

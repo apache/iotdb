@@ -23,6 +23,8 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
+import org.apache.commons.math3.stat.correlation.Covariance;
+import org.apache.commons.math3.stat.correlation.PearsonsCorrelation;
 import org.junit.AfterClass;
 import org.junit.Assert;
 import org.junit.BeforeClass;
@@ -35,6 +37,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Random;
 
 import static org.junit.Assert.fail;
 
@@ -389,6 +392,73 @@ public class DMatchIT {
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testCovAndPearsonAgainstCommonsMathForLargeRandomValues() throws Exception {
+    String database = "root.udf_correlation_reference";
+    String device = database + ".data";
+    double scale = 1.3e154;
+    int sampleSize = 64;
+    double[] normalizedX = new double[sampleSize];
+    double[] normalizedY = new double[sampleSize];
+    double[][] referenceData = new double[sampleSize][2];
+    Random random = new Random(0xC0B5L);
+
+    for (int i = 0; i < sampleSize; i++) {
+      normalizedX[i] = random.nextDouble() - 0.5;
+      normalizedY[i] = 0.75 * normalizedX[i] + 0.02 * (random.nextDouble() - 0.5);
+      referenceData[i][0] = normalizedX[i];
+      referenceData[i][1] = normalizedY[i];
+    }
+
+    double expectedCovariance =
+        new Covariance(referenceData, false).getCovarianceMatrix().getEntry(0, 1);
+    double expectedPearson = new PearsonsCorrelation().correlation(normalizedX, normalizedY);
+
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      try {
+        statement.execute(
+            "create timeseries "
+                + device
+                + ".x with datatype=double, encoding=plain, compression=uncompressed");
+        statement.execute(
+            "create timeseries "
+                + device
+                + ".y with datatype=double, encoding=plain, compression=uncompressed");
+        for (int i = 0; i < sampleSize; i++) {
+          statement.addBatch(
+              "insert into "
+                  + device
+                  + "(timestamp,x,y) values("
+                  + (i + 1)
+                  + ","
+                  + Double.toString(normalizedX[i] * scale)
+                  + ","
+                  + Double.toString(normalizedY[i] * scale)
+                  + ")");
+        }
+        statement.addBatch("insert into " + device + "(timestamp,x,y) values(65,null,1.0)");
+        statement.addBatch("insert into " + device + "(timestamp,x,y) values(66,1.0,null)");
+        statement.executeBatch();
+
+        try (ResultSet resultSet =
+            statement.executeQuery("select cov(x,y), pearson(x,y) from " + device)) {
+          Assert.assertTrue(resultSet.next());
+          double actualCovariance = resultSet.getDouble(2);
+          Assert.assertFalse(resultSet.wasNull());
+          double actualPearson = resultSet.getDouble(3);
+          Assert.assertFalse(resultSet.wasNull());
+          Assert.assertEquals(expectedCovariance, actualCovariance / (scale * scale), 1e-10);
+          Assert.assertEquals(expectedPearson, actualPearson, 1e-10);
+          Assert.assertFalse(resultSet.next());
+        }
+      } finally {
+        statement.execute("drop database " + database);
+      }
+    }
   }
 
   @Test

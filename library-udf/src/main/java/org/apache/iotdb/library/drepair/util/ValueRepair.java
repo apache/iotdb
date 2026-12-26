@@ -43,8 +43,12 @@ public abstract class ValueRepair {
     while (dataIterator.hasNextRow()) {
       Row row = dataIterator.next();
       floatInput |= row.getDataType(0) == Type.FLOAT;
-      Double v = Util.getValueAsDouble(row);
       timeList.add(row.getTime());
+      if (row.isNull(0)) {
+        originList.add(Double.NaN);
+        continue;
+      }
+      Double v = Util.getValueAsDouble(row);
       if (!Double.isFinite(v)) {
         originList.add(Double.NaN);
       } else {
