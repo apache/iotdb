@@ -24,12 +24,15 @@ import org.apache.iotdb.commons.pipe.agent.plugin.meta.ConfigNodePipePluginMetaK
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.DataNodePipePluginMetaKeeper;
 import org.apache.iotdb.commons.pipe.agent.plugin.meta.PipePluginMeta;
 
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 
 public class PipePluginMetaTest {
 
@@ -74,5 +77,46 @@ public class PipePluginMetaTest {
     Assert.assertThrows(
         IllegalArgumentException.class,
         () -> new PipePluginMeta("plugin\0", "test.Plugin", false, "test.jar", "md5"));
+  }
+
+  @Test
+  public void testPipePluginMetaUriSerializationAndLegacyFormat() throws IOException {
+    final String uriString = "https://example.com/plugin.jar";
+    final PipePluginMeta pipePluginMeta =
+        new PipePluginMeta("plugin", "test.Plugin", false, "test.jar", "md5", null, uriString);
+
+    Assert.assertEquals(
+        uriString, PipePluginMeta.deserialize(pipePluginMeta.serialize()).getUriString());
+    Assert.assertEquals(
+        uriString,
+        PipePluginMeta.deserializeForShowPipePlugin(pipePluginMeta.serializeForShowPipePlugin())
+            .getUriString());
+
+    final ByteArrayOutputStream legacyBytes = new ByteArrayOutputStream();
+    try (DataOutputStream outputStream = new DataOutputStream(legacyBytes)) {
+      ReadWriteIOUtils.write("legacy", outputStream);
+      ReadWriteIOUtils.write("test.Plugin", outputStream);
+      ReadWriteIOUtils.write(false, outputStream);
+      ReadWriteIOUtils.write("legacy.jar", outputStream);
+      ReadWriteIOUtils.write("legacy-md5", outputStream);
+    }
+
+    Assert.assertNull(
+        PipePluginMeta.deserialize(ByteBuffer.wrap(legacyBytes.toByteArray())).getUriString());
+
+    final ByteArrayOutputStream legacyShowBytes = new ByteArrayOutputStream();
+    try (DataOutputStream outputStream = new DataOutputStream(legacyShowBytes)) {
+      ReadWriteIOUtils.write("legacy", outputStream);
+      ReadWriteIOUtils.write("test.Plugin", outputStream);
+      ReadWriteIOUtils.write(false, outputStream);
+      ReadWriteIOUtils.write("legacy.jar", outputStream);
+      ReadWriteIOUtils.write("legacy-md5", outputStream);
+      ReadWriteIOUtils.write((String) null, outputStream);
+    }
+
+    final PipePluginMeta legacyShowMeta =
+        PipePluginMeta.deserializeForShowPipePlugin(ByteBuffer.wrap(legacyShowBytes.toByteArray()));
+    Assert.assertNull(legacyShowMeta.getUriString());
+    Assert.assertNull(legacyShowMeta.getPluginLoadingExceptionMessage());
   }
 }
