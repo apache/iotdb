@@ -30,10 +30,17 @@ public final class StorageEngineMessages {
       "Precalculated chunk staging is not supported by the file encryption policy";
   public static final String EXCEPTION_MULTIPLE_FILE_ENCRYPTION_PARAMETER_PROVIDERS_ARE_CONFIGURED_5E7DDA5B =
       "Multiple file encryption parameter providers are configured";
+  public static final String EXCEPTION_CANNOT_RECOVER_WAL_FILE_ARG_BECAUSE_A_CHECKPOINT_VERSION_GAP_LEAVES_THE_FLUSH_STATUS_OF_MEMTABLE_ARG_UNKNOWN_ECC37DA9 =
+      "Cannot recover WAL file %s because a checkpoint version gap leaves the flush status of memtable %d unknown";
+  public static final String EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385 =
+      "Cannot check %s for WAL records affected by a checkpoint version gap";
   public static final String EXCEPTION_UNSUPPORTED_OR_UNAVAILABLE_WAL_FORMAT_4629CFE4 =
       "Unsupported or unavailable WAL format";
   public static final String EXCEPTION_MULTIPLE_WAL_FORMAT_PROVIDERS_ARE_CONFIGURED_DD78877D =
       "Multiple WAL format providers are configured";
+  public static final String
+      EXCEPTION_THE_CURRENT_ALIGNED_OUTPUT_PAGE_HAS_NO_REMAINING_POINTS_0B41EFF8 =
+          "The current aligned output page has no remaining points";
   public static final String EXCEPTION_INVALID_WAL_LOGICAL_POSITION_8CF34AFE =
       "Invalid WAL logical position";
 
@@ -1039,8 +1046,6 @@ public final class StorageEngineMessages {
       "[Deletion] Deletion with {} in workMemTable, {} points deleted";
   public static final String STORAGE_LOG_SYNC_CLOSE_FILE_WILL_FIRSTLY_ASYNC_CLOSE_IT_34588A7D =
       "Sync close file: {}, will firstly async close it";
-  public static final String STORAGE_LOG_ASYNC_FLUSH_A_MEMTABLE_TO_TSFILE_00ED383A =
-      "Async flush a memtable to tsfile: {}";
   public static final String STORAGE_LOG_THIS_NORMAL_MEMTABLE_IS_EMPTY_SKIP_FLUSH_6C195557 =
       "This normal memtable is empty, skip flush. {}: {}";
   public static final String STORAGE_LOG_IS_CLOSED_DURING_FLUSH_ABANDON_FLUSH_TASK_DD47632F =
@@ -1057,8 +1062,6 @@ public final class StorageEngineMessages {
       "{} meet error when flush FileMetadata to {}, retry it again";
   public static final String STORAGE_LOG_ASYNC_CLOSE_FAILED_BECAUSE_C5B63B78 =
       "{}: {} async close failed, because";
-  public static final String STORAGE_LOG_ADD_A_MEMTABLE_INTO_FLUSHING_LIST_FAILED_30FA8E58 =
-      "{}: {} add a memtable into flushing list failed";
   public static final String STORAGE_LOG_MEET_ERROR_WHEN_FLUSHING_A_MEMTABLE_CHANGE_SYSTEM_MODE_TO_0C6D5025 =
       "{}: {} meet error when flushing a memtable, change system mode to error";
   public static final String STORAGE_LOG_IOTASK_MEETS_ERROR_TRUNCATE_THE_CORRUPTED_DATA_E9041D54 =
@@ -1396,6 +1399,8 @@ public final class StorageEngineMessages {
       "The search index of next WAL entry should be {}, but actually it's {}";
   public static final String STORAGE_LOG_SKIP_FROM_TO_IT_S_A_DANGEROUS_OPERATION_BECAUSE_INSERT_PLAN_9283DC91 =
       "Skip from {} to {}, it's a dangerous operation because insert plan {} may have been lost.";
+  public static final String LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230 =
+      "Skipping unreadable WAL file {} while collecting search index {}. Replication will continue with the available fragments and may omit data.";
   public static final String STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079 =
       "Fail to read wal from wal file {}, skip this file.";
   public static final String STORAGE_LOG_FAIL_TO_TRIGGER_ROLLING_WAL_NODE_S_WAL_FILE_LOG_WRITER_D1E595DC =

@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.udf.UDFInformation;
 import org.apache.iotdb.commons.udf.UDFType;
 import org.apache.iotdb.confignode.consensus.request.write.function.CreateFunctionPlan;
+import org.apache.iotdb.udf.api.exception.UDFManagementException;
 
 import org.apache.thrift.TException;
 import org.apache.tsfile.external.commons.io.FileUtils;
@@ -117,6 +118,22 @@ public class UDFInfoTest {
     udfInfo.dropFunction(Model.TREE, "test1");
     Assert.assertFalse(udfInfo.needToSaveJar(SHARED_JAR_NAME));
     Assert.assertEquals(SHARED_JAR_MD5, udfInfo.getRawExistedJarToMD5().get(SHARED_JAR_NAME));
+  }
+
+  @Test
+  public void testValidateBeforeDropping() throws IllegalPathException {
+    clearUdfInfos();
+
+    Assert.assertTrue(udfInfo.validateBeforeDropping(Model.TREE, "missing", true));
+    try {
+      udfInfo.validateBeforeDropping(Model.TREE, "missing", false);
+      Assert.fail("Expected an exception when dropping a missing UDF without IF EXISTS.");
+    } catch (UDFManagementException ignored) {
+      // Expected for a regular DROP FUNCTION statement.
+    }
+
+    udfInfo.addUDFInTable(createFunctionPlan("existing", "existing.jar", "md5", false));
+    Assert.assertFalse(udfInfo.validateBeforeDropping(Model.TREE, "existing", true));
   }
 
   private static void clearUdfInfos() {

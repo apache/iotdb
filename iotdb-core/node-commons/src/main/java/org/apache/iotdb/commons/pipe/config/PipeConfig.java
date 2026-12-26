@@ -269,6 +269,10 @@ public class PipeConfig {
     return COMMON_CONFIG.getPipeMaxReaderChunkSize();
   }
 
+  public int getPipeParserInputBufferSize() {
+    return COMMON_CONFIG.getPipeParserInputBufferSize();
+  }
+
   public long getPipeRemainingTimeCommitAutoSwitchSeconds() {
     return COMMON_CONFIG.getPipeRemainingTimeCommitRateAutoSwitchSeconds();
   }
@@ -377,6 +381,10 @@ public class PipeConfig {
 
   public int getPipeAirGapReceiverMaxPayloadSizeInBytes() {
     return COMMON_CONFIG.getPipeAirGapReceiverMaxPayloadSizeInBytes();
+  }
+
+  public int getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes() {
+    return COMMON_CONFIG.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
   }
 
   public int getPipeAirGapReceiverUdpSocketBufferSizeInBytes() {
@@ -621,9 +629,6 @@ public class PipeConfig {
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_CHECK_ALL_SYNC_CLIENT_LIVE_TIME_INTERVAL_MS,
         getPipeCheckAllSyncClientLiveTimeIntervalMs());
-    LOGGER.info(
-        PipeMessages.CONFIG_PIPE_CHECK_ALL_SYNC_CLIENT_LIVE_TIME_INTERVAL_MS,
-        getPipeCheckAllSyncClientLiveTimeIntervalMs());
 
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_DYNAMIC_MEMORY_HISTORY_WEIGHT,
@@ -718,6 +723,10 @@ public class PipeConfig {
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_AIR_GAP_RECEIVER_UDP_MAX_PENDING_REQUEST_COUNT,
         getPipeAirGapReceiverUdpMaxPendingRequestCount());
+    LOGGER.info(
+        PipeMessages
+            .CONFIG_PIPE_AIR_GAP_RECEIVER_PRE_AUTH_COMPRESSED_MAX_DECOMPRESSED_LENGTH_IN_BYTES,
+        getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes());
     LOGGER.info(
         PipeMessages.CONFIG_PIPE_RECEIVER_LOAD_CONVERSION_ENABLED,
         isPipeReceiverLoadConversionEnabled());

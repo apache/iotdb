@@ -359,7 +359,7 @@ public class PipeDescriptor {
                         String.valueOf(
                             defaultConfig.getPipeSourceAssignerDisruptorRingBufferSize())))));
     config.setPipeSourceAssignerDisruptorRingBufferEntrySizeInBytes( // 1MB
-        Integer.parseInt(
+        Long.parseLong(
             Optional.ofNullable(
                     properties.getProperty(
                         "pipe_source_assigner_disruptor_ring_buffer_entry_size_in_bytes"))
@@ -507,6 +507,13 @@ public class PipeDescriptor {
             properties.getProperty(
                 "pipe_air_gap_receiver_max_payload_size_in_bytes",
                 String.valueOf(defaultConfig.getPipeAirGapReceiverMaxPayloadSizeInBytes()))));
+    config.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+        Integer.parseInt(
+            properties.getProperty(
+                "pipe_air_gap_receiver_pre_auth_compressed_max_decompressed_length_in_bytes",
+                String.valueOf(
+                    defaultConfig
+                        .getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes()))));
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         Integer.parseInt(
             properties.getProperty(
@@ -579,6 +586,11 @@ public class PipeDescriptor {
             properties.getProperty(
                 "pipe_max_reader_chunk_size",
                 String.valueOf(defaultConfig.getPipeMaxReaderChunkSize()))));
+    config.setPipeParserInputBufferSize(
+        Integer.parseInt(
+            properties.getProperty(
+                "pipe_parser_input_buffer_size",
+                String.valueOf(defaultConfig.getPipeParserInputBufferSize()))));
 
     config.setPipeTransferTsFileSync(
         Boolean.parseBoolean(

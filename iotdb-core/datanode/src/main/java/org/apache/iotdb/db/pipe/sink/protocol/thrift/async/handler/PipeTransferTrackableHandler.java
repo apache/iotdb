@@ -46,6 +46,7 @@ public abstract class PipeTransferTrackableHandler
 
   protected final IoTDBDataRegionAsyncSink sink;
   protected volatile AsyncPipeDataTransferServiceClient client;
+  protected long clientBorrowId;
   // Transfer startup failures and asynchronous completion both terminate the handler. Sink closure
   // can race with either path, so references, retries, and handler removal must be handled once.
   private final AtomicBoolean terminal = new AtomicBoolean(false);
@@ -140,7 +141,7 @@ public abstract class PipeTransferTrackableHandler
       return false;
     }
     if (Objects.isNull(this.client)) {
-      this.client = client;
+      bindClient(client);
     }
     // track handler before checking if connector is closed
     sink.trackHandler(this);
@@ -157,7 +158,15 @@ public abstract class PipeTransferTrackableHandler
     if (handleSinkClosed(client)) {
       return false;
     }
+    if (!arePipeGenerationsAlive()) {
+      discardBeforeTransfer(client);
+      return false;
+    }
     doTransfer(client, req);
+    return true;
+  }
+
+  protected boolean arePipeGenerationsAlive() {
     return true;
   }
 
@@ -174,6 +183,7 @@ public abstract class PipeTransferTrackableHandler
     if (client != null) {
       client.setShouldReturnSelf(true);
       client.returnSelf(
+          clientBorrowId,
           (e) -> {
             if (e instanceof IllegalStateException) {
               PipeLogger.log(
@@ -192,6 +202,7 @@ public abstract class PipeTransferTrackableHandler
   private void returnClientToPool(final AsyncPipeDataTransferServiceClient client) {
     client.setShouldReturnSelf(true);
     client.returnSelf(
+        clientBorrowId,
         e -> {
           if (e instanceof IllegalStateException) {
             PipeLogger.log(
@@ -203,6 +214,23 @@ public abstract class PipeTransferTrackableHandler
           return false;
         });
     this.client = null;
+  }
+
+  public synchronized void discardBeforeTransfer(final AsyncPipeDataTransferServiceClient client) {
+    if (!terminal.compareAndSet(false, true)) {
+      return;
+    }
+
+    bindClient(client);
+    try {
+      clearEventsReferenceCount();
+    } finally {
+      try {
+        returnClientToPool(client);
+      } finally {
+        sink.eliminateHandler(this, false);
+      }
+    }
   }
 
   /**
@@ -347,6 +375,10 @@ public abstract class PipeTransferTrackableHandler
       if (handleSinkClosed(client)) {
         return;
       }
+      if (!arePipeGenerationsAlive()) {
+        discardBeforeTransfer(client);
+        return;
+      }
       client.pipeTransfer(originalReq, this);
     } catch (final PipeRuntimeSinkNonReportTimeConfigurableException e) {
       returnClientToPool(client);
@@ -356,17 +388,25 @@ public abstract class PipeTransferTrackableHandler
     }
   }
 
-  public void closeClient() {
-    if (Objects.isNull(client)) {
+  protected final synchronized void bindClient(final AsyncPipeDataTransferServiceClient client) {
+    if (client != this.client) {
+      this.client = client;
+      clientBorrowId = client.getBorrowId();
+    }
+  }
+
+  public synchronized void closeClient() {
+    final AsyncPipeDataTransferServiceClient clientToClose = client;
+    if (clientToClose == null) {
       return;
     }
+    client = null;
     try {
-      client.close();
-      client.invalidateAll();
+      clientToClose.cancelBorrow(clientBorrowId);
     } catch (final Exception e) {
       LOGGER.warn(
           DataNodePipeMessages.FAILED_TO_CLOSE_OR_INVALIDATE_CLIENT_WHEN,
-          client,
+          clientToClose,
           e.getMessage(),
           e);
     }

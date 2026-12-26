@@ -212,16 +212,6 @@ public abstract class AbstractWritableMemChunk implements IWritableMemChunk {
       long[] times, Object valueList, BitMap bitMap, TSDataType dataType, int start, int end);
 
   @Override
-  public abstract void writeAlignedTablet(
-      long[] times,
-      Object[] valueList,
-      BitMap[] bitMaps,
-      List<IMeasurementSchema> schemaList,
-      int start,
-      int end,
-      TSStatus[] results);
-
-  @Override
   public abstract long count(boolean ignoreAllNullRows);
 
   @Override

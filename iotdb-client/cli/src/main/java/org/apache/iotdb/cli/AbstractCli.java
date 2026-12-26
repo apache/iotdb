@@ -781,11 +781,8 @@ public abstract class AbstractCli {
         } else {
           ctx.getPrinter()
               .println(
-                  String.format(CliMessages.LOG_MSG_ARG_240992E0, Objects.toString(serverMessage)));
-          ctx.getPrinter()
-              .println(
                   String.format(
-                      CliMessages.LOG_MSG_ARG_240992E0, Objects.toString(SUCCESS_MESSAGE)));
+                      CliMessages.LOG_MSG_ARG_240992E0, SUCCESS_MESSAGE + " " + serverMessage));
         }
       }
     } catch (Exception e) {

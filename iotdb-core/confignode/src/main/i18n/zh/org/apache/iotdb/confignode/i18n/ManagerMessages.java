@@ -1035,4 +1035,9 @@ public final class ManagerMessages {
       "异步时间序列删除队列已满（%s 个等待任务），请稍后重试。";
   public static final String MESSAGE_SOME_OTHER_ASYNCHRONOUS_TASK_IS_DELETING_TARGET_TIMESERIES_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_AND_RETRY_LATER_A799B41E =
       "其他异步任务正在删除目标时间序列。请使用 SHOW DELETE TIMESERIES PROGRESS 查看进度，并稍后重试。";
+  public static final String
+      LOG_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_PROCEDURESUBMITTED_ARG_BB51ABBA =
+          "查询 {} 执行元数据 DDL 失败，procedureSubmitted={}。";
+  public static final String EXCEPTION_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_E4E7C88D =
+      "查询 %s 执行元数据 DDL 失败。";
 }

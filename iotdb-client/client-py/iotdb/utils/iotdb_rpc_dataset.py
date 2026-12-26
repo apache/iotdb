@@ -426,7 +426,10 @@ class IoTDBRpcDataSet(object):
                         )
                 # TEXT, STRING
                 elif data_type in (5, 11):
-                    data_array = np.array([x.decode("utf-8") for x in column_array])
+                    # NumPy's fixed-width Unicode dtype treats trailing NULs as padding.
+                    data_array = np.array(
+                        [x.decode("utf-8") for x in column_array], dtype=object
+                    )
                 # TIMESTAMP
                 elif data_type == 8:
                     data_array = pd.Series(

@@ -25,7 +25,6 @@ import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressor;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressorFactory;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapPseudoTPipeTransferRequest;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferHandshakeConstant;
-import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferCompressedReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferHandshakeV2Req;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSliceReq;
@@ -332,16 +331,20 @@ public class IoTDBDataNodeReceiverUnidirectionalTest {
     }
 
     @Override
-    public synchronized TPipeTransferResp receive(final TPipeTransferReq req) {
-      if (req.getType() != PipeRequestType.TRANSFER_SLICE.getType()) {
-        nestedRequestAttempts++;
-        if (rejectNextNestedRequest) {
-          rejectNextNestedRequest = false;
-          return new TPipeTransferResp(
-              RpcUtils.getStatus(TSStatusCode.PIPE_RECEIVER_TEMPORARY_UNAVAILABLE_EXCEPTION));
-        }
+    TPipeTransferResp receiveNestedRequest(
+        final TPipeTransferReq req,
+        final boolean strictUnidirectional,
+        final boolean udp,
+        final int nestedRequestDepth,
+        final int nestedCompressionDepth) {
+      nestedRequestAttempts++;
+      if (rejectNextNestedRequest) {
+        rejectNextNestedRequest = false;
+        return new TPipeTransferResp(
+            RpcUtils.getStatus(TSStatusCode.PIPE_RECEIVER_TEMPORARY_UNAVAILABLE_EXCEPTION));
       }
-      return super.receive(req);
+      return super.receiveNestedRequest(
+          req, strictUnidirectional, udp, nestedRequestDepth, nestedCompressionDepth);
     }
 
     @Override

@@ -20,15 +20,18 @@
 package org.apache.iotdb.library.drepair.util;
 
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
+import org.apache.iotdb.library.util.RoundingTolerance;
 import org.apache.iotdb.library.util.Util;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.access.RowIterator;
 import org.apache.iotdb.udf.api.exception.UDFException;
+import org.apache.iotdb.udf.api.type.Type;
 
 import java.util.ArrayList;
 
 public abstract class ValueRepair {
 
+  private boolean floatInput;
   protected int n;
   protected long[] time;
   protected double[] original;
@@ -39,6 +42,7 @@ public abstract class ValueRepair {
     ArrayList<Double> originList = new ArrayList<>();
     while (dataIterator.hasNextRow()) {
       Row row = dataIterator.next();
+      floatInput |= row.getDataType(0) == Type.FLOAT;
       Double v = Util.getValueAsDouble(row);
       timeList.add(row.getTime());
       if (!Double.isFinite(v)) {
@@ -52,6 +56,10 @@ public abstract class ValueRepair {
     n = time.length;
     repaired = new double[n];
     processNaN();
+  }
+
+  protected RoundingTolerance speedTolerance(double[] intervals) {
+    return RoundingTolerance.readings(original, floatInput).differences().perInterval(intervals);
   }
 
   public abstract void repair();
