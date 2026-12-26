@@ -28,7 +28,10 @@ public class SessionConfig {
   public static final String DEFAULT_USER = "root";
   public static final String DEFAULT_PASSWORD = "root";
   public static final int DEFAULT_FETCH_SIZE = 5000;
+
+  /** TCP connect timeout in milliseconds; 0 means no timeout. */
   public static final int DEFAULT_CONNECTION_TIMEOUT_MS = 0;
+
   public static final boolean DEFAULT_REDIRECTION_MODE = true;
   public static final boolean DEFAULT_RECORDS_AUTO_CONVERT_TABLET = true;
   public static final int CPU_CORES = Runtime.getRuntime().availableProcessors();

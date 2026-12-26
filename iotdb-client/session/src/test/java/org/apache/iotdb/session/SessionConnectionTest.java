@@ -299,6 +299,28 @@ public class SessionConnectionTest {
   }
 
   @Test
+  public void testConnectionTimeoutDoesNotLimitQueryReadTimeout() throws Exception {
+    try (ForceCloseTestServer server = new ForceCloseTestServer(1500)) {
+      Session session =
+          new Session.Builder()
+              .nodeUrls(
+                  Collections.singletonList(
+                      server.getEndpoint().getIp() + ":" + server.getEndpoint().getPort()))
+              .username("root")
+              .password("root")
+              .timeOut(5000)
+              .enableAutoFetch(false)
+              .build();
+      try {
+        session.open(false, 500);
+        Assert.assertNotNull(session.executeQueryStatement("select 1"));
+      } finally {
+        session.close();
+      }
+    }
+  }
+
+  @Test
   public void testForceClosePreventsReplayOfInFlightStatement() throws Exception {
     CountDownLatch rpcStarted = new CountDownLatch(1);
     CountDownLatch continueRpc = new CountDownLatch(1);
@@ -1722,10 +1744,15 @@ public class SessionConnectionTest {
     private final AtomicInteger openSessionCount = new AtomicInteger();
     private final AtomicInteger statementExecutionCount = new AtomicInteger();
     private final AtomicInteger activeConnections = new AtomicInteger();
+    private final long queryDelayInMs;
 
     private ForceCloseTestServer(CountDownLatch rpcStarted, CountDownLatch continueRpc)
         throws Exception {
-      this(null, null, null, rpcStarted, continueRpc);
+      this(null, null, null, rpcStarted, continueRpc, null, 0);
+    }
+
+    private ForceCloseTestServer(long queryDelayInMs) throws Exception {
+      this(null, null, null, null, null, null, queryDelayInMs);
     }
 
     private ForceCloseTestServer(
@@ -1736,7 +1763,13 @@ public class SessionConnectionTest {
         CountDownLatch continueRpc)
         throws Exception {
       this(
-          openSessionStarted, continueOpenSession, redirectEndpoint, rpcStarted, continueRpc, null);
+          openSessionStarted,
+          continueOpenSession,
+          redirectEndpoint,
+          rpcStarted,
+          continueRpc,
+          null,
+          0);
     }
 
     private ForceCloseTestServer(
@@ -1747,6 +1780,26 @@ public class SessionConnectionTest {
         CountDownLatch continueRpc,
         Map<String, String> openSessionConfiguration)
         throws Exception {
+      this(
+          openSessionStarted,
+          continueOpenSession,
+          redirectEndpoint,
+          rpcStarted,
+          continueRpc,
+          openSessionConfiguration,
+          0);
+    }
+
+    private ForceCloseTestServer(
+        CountDownLatch openSessionStarted,
+        CountDownLatch continueOpenSession,
+        TEndPoint redirectEndpoint,
+        CountDownLatch rpcStarted,
+        CountDownLatch continueRpc,
+        Map<String, String> openSessionConfiguration,
+        long queryDelayInMs)
+        throws Exception {
+      this.queryDelayInMs = queryDelayInMs;
       ServerSocket listener = new ServerSocket(0);
       endpoint = new TEndPoint("127.0.0.1", listener.getLocalPort());
       socket = new TServerSocket(listener);
@@ -1786,6 +1839,19 @@ public class SessionConnectionTest {
       Mockito.when(handler.executeQueryStatementV2(any()))
           .thenAnswer(
               ignored -> {
+                if (queryDelayInMs > 0) {
+                  TimeUnit.MILLISECONDS.sleep(queryDelayInMs);
+                  TSExecuteStatementResp response =
+                      new TSExecuteStatementResp(
+                          new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+                  response.setColumns(Collections.emptyList());
+                  response.setDataTypeList(Collections.emptyList());
+                  response.setQueryId(1L);
+                  response.setQueryResult(Collections.emptyList());
+                  response.setIgnoreTimeStamp(false);
+                  response.setMoreData(false);
+                  return response;
+                }
                 if (redirectEndpoint == null) {
                   return new TSExecuteStatementResp(
                       new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));

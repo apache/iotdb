@@ -21,10 +21,12 @@ package org.apache.iotdb.rpc;
 
 import org.apache.thrift.transport.TMemoryBuffer;
 import org.apache.thrift.transport.TMemoryInputTransport;
+import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransport;
 import org.apache.thrift.transport.TTransportException;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
 import java.util.Random;
 
@@ -70,6 +72,39 @@ public class DeepCopyRpcTransportFactoryTest {
       }
     } finally {
       BaseRpcTransportFactory.setUseSnappy(previousUseSnappy);
+    }
+  }
+
+  @Test
+  public void testSocketAndConnectTimeoutsAreIndependent() throws Exception {
+    TTransport transport =
+        DeepCopyRpcTransportFactory.INSTANCE.getTransport("127.0.0.1", 1, 0, 500);
+    try {
+      TimeoutChangeableTFastFramedTransport framedTransport =
+          (TimeoutChangeableTFastFramedTransport) transport;
+      assertEquals(0, framedTransport.getTimeOut());
+      TSocket socket = (TSocket) framedTransport.getSocket();
+      Field connectTimeout = TSocket.class.getDeclaredField("connectTimeout_");
+      connectTimeout.setAccessible(true);
+      assertEquals(500, connectTimeout.getInt(socket));
+    } finally {
+      transport.close();
+    }
+  }
+
+  @Test
+  public void testDefaultTimeoutStillAppliesToSocketAndConnect() throws Exception {
+    TTransport transport = DeepCopyRpcTransportFactory.INSTANCE.getTransport("127.0.0.1", 1, 500);
+    try {
+      TimeoutChangeableTFastFramedTransport framedTransport =
+          (TimeoutChangeableTFastFramedTransport) transport;
+      assertEquals(500, framedTransport.getTimeOut());
+      TSocket socket = (TSocket) framedTransport.getSocket();
+      Field connectTimeout = TSocket.class.getDeclaredField("connectTimeout_");
+      connectTimeout.setAccessible(true);
+      assertEquals(500, connectTimeout.getInt(socket));
+    } finally {
+      transport.close();
     }
   }
 
