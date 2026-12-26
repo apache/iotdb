@@ -24,6 +24,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionTestFileWriter;
@@ -83,7 +84,12 @@ public class InnerSequenceCompactionSpeedTest extends AbstractCompactionTest {
       tsFileManager.add(resource, true);
       InnerSpaceCompactionTask task =
           new InnerSpaceCompactionTask(
-              0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+              0,
+              tsFileManager,
+              seqResources,
+              true,
+              new ReadChunkCompactionPerformer(),
+              CompactionTaskSerialID.ZERO);
       CountDownLatch latch = new CountDownLatch(1);
       Thread t =
           new Thread(

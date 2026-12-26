@@ -117,6 +117,7 @@ import org.apache.iotdb.db.storageengine.buffer.BloomFilterCache;
 import org.apache.iotdb.db.storageengine.buffer.ChunkCache;
 import org.apache.iotdb.db.storageengine.buffer.TimeSeriesMetadataCache;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.RepairUnsortedFileCompactionTask;
@@ -452,73 +453,108 @@ public class DataRegion implements IDataRegionForQuery {
                 config.getDelayAnalyzerConfidenceLevel())
             : null;
     acquireDirectBufferMemory();
+    ExecutorService createdUpgradeModFileThreadPool = null;
+    boolean tableDiskUsageIndexRegistered = false;
+    try {
+      dataRegionSysDir = SystemFileFactory.INSTANCE.getFile(systemDir, dataRegionIdString);
+      this.tsFileManager =
+          new TsFileManager(databaseName, dataRegionIdString, dataRegionSysDir.getPath());
+      if (dataRegionSysDir.mkdirs()) {
+        logger.info(
+            StorageEngineMessages
+                .STORAGE_LOG_DATABASE_SYSTEM_DIRECTORY_DOESN_T_EXIST_CREATE_IT_9C0E7C68,
+            dataRegionSysDir.getPath());
+      } else if (!dataRegionSysDir.exists()) {
+        logger.error(StorageEngineMessages.CREATE_DB_SYSTEM_DIR_FAILED, dataRegionSysDir.getPath());
+      }
 
-    dataRegionSysDir = SystemFileFactory.INSTANCE.getFile(systemDir, dataRegionIdString);
-    this.tsFileManager =
-        new TsFileManager(databaseName, dataRegionIdString, dataRegionSysDir.getPath());
-    if (dataRegionSysDir.mkdirs()) {
-      logger.info(
-          StorageEngineMessages
-              .STORAGE_LOG_DATABASE_SYSTEM_DIRECTORY_DOESN_T_EXIST_CREATE_IT_9C0E7C68,
-          dataRegionSysDir.getPath());
-    } else if (!dataRegionSysDir.exists()) {
-      logger.error(StorageEngineMessages.CREATE_DB_SYSTEM_DIR_FAILED, dataRegionSysDir.getPath());
-    }
+      // Must be initialized before recover(): during recovery, `this` is published to
+      // TimePartitionManager through TimePartitionInfo (before this region is registered in
+      // StorageEngine), and other threads may call degradeFlushTimeMap() on it.
+      // TimePartitionManager
+      // synchronizes registration and degradation on the same monitor, and lastFlushTimeMap is
+      // final, so those threads always see a fully initialized map.
+      lastFlushTimeMap = new HashLastFlushTimeMap();
+      createdUpgradeModFileThreadPool =
+          IoTDBThreadPoolFactory.newSingleThreadExecutor(
+              databaseName + "-" + dataRegionIdString + "-UpgradeMod");
+      upgradeModFileThreadPool = createdUpgradeModFileThreadPool;
 
-    // Must be initialized before recover(): during recovery, `this` is published to
-    // TimePartitionManager through TimePartitionInfo (before this region is registered in
-    // StorageEngine), and other threads may call degradeFlushTimeMap() on it. TimePartitionManager
-    // synchronizes registration and degradation on the same monitor, and lastFlushTimeMap is final,
-    // so those threads always see a fully initialized map.
-    lastFlushTimeMap = new HashLastFlushTimeMap();
-    upgradeModFileThreadPool =
-        IoTDBThreadPoolFactory.newSingleThreadExecutor(
-            databaseName + "-" + dataRegionIdString + "-UpgradeMod");
+      tableDiskUsageIndexRegistered = isTableModel;
+      TableDiskUsageIndex.getInstance().registerRegion(this);
 
-    TableDiskUsageIndex.getInstance().registerRegion(this);
-
-    // recover tsfiles unless consensus protocol is ratis and storage engine is not ready
-    if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.RATIS_CONSENSUS)
-        && !StorageEngine.getInstance().isReadyForReadAndWrite()) {
-      logger.debug(
-          StorageEngineMessages
-              .STORAGE_LOG_SKIP_RECOVERING_DATA_REGION_WHEN_CONSENSUS_PROTOCOL_IS_RATIS_43A6A699,
-          databaseName,
-          dataRegionIdString);
-      for (String fileFolder : TierManager.getInstance().getAllFilesFolders()) {
-        File dataRegionFolder =
-            fsFactory.getFile(fileFolder, databaseName + File.separator + dataRegionIdString);
-        try {
-          fsFactory.deleteDirectory(dataRegionFolder.getPath());
-        } catch (IOException e) {
-          logger.error(
-              StorageEngineMessages
-                  .STORAGE_LOG_EXCEPTION_OCCURS_WHEN_DELETING_DATA_REGION_FOLDER_FOR_8ABCF5D1,
-              databaseName,
-              dataRegionIdString,
-              e);
-        }
-        if (FSUtils.getFSType(dataRegionFolder) == FSType.LOCAL) {
-          if (dataRegionFolder.mkdirs()) {
-            logger.info(
-                StorageEngineMessages
-                    .STORAGE_LOG_DATA_REGION_DIRECTORY_DOESN_T_EXIST_CREATE_IT_EFB0AE77,
-                dataRegionFolder.getPath());
-          } else if (!dataRegionFolder.exists()) {
+      // recover tsfiles unless consensus protocol is ratis and storage engine is not ready
+      if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.RATIS_CONSENSUS)
+          && !StorageEngine.getInstance().isReadyForReadAndWrite()) {
+        logger.debug(
+            StorageEngineMessages
+                .STORAGE_LOG_SKIP_RECOVERING_DATA_REGION_WHEN_CONSENSUS_PROTOCOL_IS_RATIS_43A6A699,
+            databaseName,
+            dataRegionIdString);
+        for (String fileFolder : TierManager.getInstance().getAllFilesFolders()) {
+          File dataRegionFolder =
+              fsFactory.getFile(fileFolder, databaseName + File.separator + dataRegionIdString);
+          try {
+            fsFactory.deleteDirectory(dataRegionFolder.getPath());
+          } catch (IOException e) {
             logger.error(
-                StorageEngineMessages.CREATE_DATA_REGION_DIR_FAILED, dataRegionFolder.getPath());
+                StorageEngineMessages
+                    .STORAGE_LOG_EXCEPTION_OCCURS_WHEN_DELETING_DATA_REGION_FOLDER_FOR_8ABCF5D1,
+                databaseName,
+                dataRegionIdString,
+                e);
+          }
+          if (FSUtils.getFSType(dataRegionFolder) == FSType.LOCAL) {
+            if (dataRegionFolder.mkdirs()) {
+              logger.info(
+                  StorageEngineMessages
+                      .STORAGE_LOG_DATA_REGION_DIRECTORY_DOESN_T_EXIST_CREATE_IT_EFB0AE77,
+                  dataRegionFolder.getPath());
+            } else if (!dataRegionFolder.exists()) {
+              logger.error(
+                  StorageEngineMessages.CREATE_DATA_REGION_DIR_FAILED, dataRegionFolder.getPath());
+            }
           }
         }
+      } else {
+        asyncTsFileResourceRecoverTaskList = new ArrayList<>();
+        recover();
       }
-    } else {
-      asyncTsFileResourceRecoverTaskList = new ArrayList<>();
-      recover();
+
+      initDiskSelector();
+
+      this.metrics = new DataRegionMetrics(this);
+      MetricService.getInstance().addMetricSet(metrics);
+    } catch (DataRegionException | RuntimeException | Error e) {
+      if (tableDiskUsageIndexRegistered) {
+        try {
+          TableDiskUsageIndex.getInstance().remove(databaseName, dataRegionId.getId());
+        } catch (RuntimeException | Error cleanupException) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      try {
+        FileMetrics.getInstance().deleteRegion(databaseName, dataRegionIdString);
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      try {
+        CompactionScheduleTaskManager.getInstance().unregisterDataRegion(this);
+      } catch (RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
+      }
+      if (createdUpgradeModFileThreadPool != null) {
+        try {
+          createdUpgradeModFileThreadPool.shutdownNow();
+        } catch (RuntimeException | Error cleanupException) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      releaseDirectBufferMemory();
+      throw e;
     }
-
-    initDiskSelector();
-
-    this.metrics = new DataRegionMetrics(this);
-    MetricService.getInstance().addMetricSet(metrics);
   }
 
   @TestOnly
@@ -1223,7 +1259,7 @@ public class DataRegion implements IDataRegionForQuery {
       if (fileTimeIndexMap.containsKey(tsFileResource.getTsFileID())
           && tsFileResource.resourceFileExists()) {
         tsFileResource.setTimeIndex(fileTimeIndexMap.get(tsFileResource.getTsFileID()));
-        tsFileResource.setStatus(TsFileResourceStatus.NORMAL);
+        tsFileResource.toNormalStatus();
         resourceListForAsyncRecover.add(tsFileResource);
       } else {
         resourceListForSyncRecover.add(tsFileResource);
@@ -2864,10 +2900,9 @@ public class DataRegion implements IDataRegionForQuery {
     int closedProcessorCount = 0;
     while (!targetsToClose.isEmpty()) {
       final List<Future<?>> currentFutures = new ArrayList<>();
-      // An ordinary flush is TsFileProcessor.asyncFlush(): it flushes memtables without closing
-      // the file. Await that flush outside the region lock, then retry the close for the full
-      // FLUSH.
-      final Set<TsFileProcessor> targetsWaitingForOrdinaryFlush = new HashSet<>();
+      // If the flush manager is still managing a processor, wait outside the region lock and retry
+      // closing it after the flush manager releases it.
+      final Set<TsFileProcessor> targetsWaitingForFlushManager = new HashSet<>();
 
       writeLock("syncCloseAllWorkingAndClosingTsFileProcessors");
       try {
@@ -2882,7 +2917,7 @@ public class DataRegion implements IDataRegionForQuery {
             iterator.remove();
             closedProcessorCount++;
           } else {
-            targetsWaitingForOrdinaryFlush.add(target);
+            targetsWaitingForFlushManager.add(target);
           }
         }
       } finally {
@@ -2894,7 +2929,7 @@ public class DataRegion implements IDataRegionForQuery {
           future.get();
         }
       }
-      for (final TsFileProcessor target : targetsWaitingForOrdinaryFlush) {
+      for (final TsFileProcessor target : targetsWaitingForFlushManager) {
         target.waitUntilFlushManagerReleased();
       }
     }
@@ -3039,7 +3074,7 @@ public class DataRegion implements IDataRegionForQuery {
     closingTsFileProcessors.add(tsFileProcessor);
     final Future<?> future = tsFileProcessor.asyncCloseForFullFlush();
     if (!tsFileProcessor.alreadyMarkedClosing()) {
-      // An ordinary flush is still running. Keep the processor working, wait outside the locks,
+      // A flush-manager task is still running. Keep the processor working, wait outside the locks,
       // and retry after the flush manager has released it.
       closingTsFileProcessors.remove(tsFileProcessor);
       return future;
@@ -3861,6 +3896,8 @@ public class DataRegion implements IDataRegionForQuery {
     if (config.getWalMode() == WALMode.DISABLE) {
       return Collections.emptyList();
     }
+    // Each processor logs a complete copy of the table deletion.
+    deleteDataNode.setLastFragment(true);
     List<WALFlushListener> walFlushListeners = new ArrayList<>();
     Set<TsFileProcessor> involvedProcessors = new HashSet<>();
 
@@ -3916,13 +3953,15 @@ public class DataRegion implements IDataRegionForQuery {
         .setPhysicalTime(templateDeleteDataNode.getPhysicalTime())
         .setNodeId(templateDeleteDataNode.getNodeId())
         .setSyncIndex(templateDeleteDataNode.getSyncIndex());
+    final boolean lastPath =
+        templateDeleteDataNode.isLastFragment() || templateDeleteDataNode.getPathList().size() == 1;
+    final List<TsFileProcessor> involvedProcessors = new ArrayList<>();
     for (Map.Entry<Long, TsFileProcessor> entry : workSequenceTsFileProcessors.entrySet()) {
       if (TimePartitionUtils.satisfyPartitionId(
           templateDeleteDataNode.getDeleteStartTime(),
           templateDeleteDataNode.getDeleteEndTime(),
           entry.getKey())) {
-        WALFlushListener walFlushListener = entry.getValue().logDeleteDataNodeInWAL(deleteDataNode);
-        walFlushListeners.add(walFlushListener);
+        involvedProcessors.add(entry.getValue());
       }
     }
     for (Map.Entry<Long, TsFileProcessor> entry : workUnsequenceTsFileProcessors.entrySet()) {
@@ -3930,15 +3969,22 @@ public class DataRegion implements IDataRegionForQuery {
           templateDeleteDataNode.getDeleteStartTime(),
           templateDeleteDataNode.getDeleteEndTime(),
           entry.getKey())) {
-        WALFlushListener walFlushListener = entry.getValue().logDeleteDataNodeInWAL(deleteDataNode);
-        walFlushListeners.add(walFlushListener);
+        involvedProcessors.add(entry.getValue());
       }
+    }
+    // Only the final copy ends the group. An earlier marker would make the next processor's
+    // copy look like a retry and discard the other paths. WALInfoEntry freezes the bit on enqueue.
+    int remaining = involvedProcessors.size();
+    for (TsFileProcessor processor : involvedProcessors) {
+      deleteDataNode.setLastFragment(lastPath && --remaining == 0);
+      walFlushListeners.add(processor.logDeleteDataNodeInWAL(deleteDataNode));
     }
     // Some time the deletion operation doesn't have any related tsfile processor or memtable,
     // but it's still necessary to write to the WAL, so that iot consensus can synchronize the
     // delete
     // operation to other nodes.
     if (walFlushListeners.isEmpty()) {
+      deleteDataNode.setLastFragment(lastPath);
       getWALNode()
           .ifPresent(
               walNode ->
@@ -4512,8 +4558,8 @@ public class DataRegion implements IDataRegionForQuery {
       return 0;
     }
     CompactionScheduleContext context =
-        new CompactionScheduleContext(
-            EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+        CompactionComponentFactory.getInstance()
+            .createScheduleContext(EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
     try {
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from largest to smallest
@@ -4570,8 +4616,8 @@ public class DataRegion implements IDataRegionForQuery {
           databaseName,
           dataRegionIdString);
       CompactionScheduleContext context =
-          new CompactionScheduleContext(
-              EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
+          CompactionComponentFactory.getInstance()
+              .createScheduleContext(EncryptDBUtils.getFirstEncryptParamFromDatabase(databaseName));
       List<Long> timePartitions = new ArrayList<>(tsFileManager.getTimePartitions());
       // Sort the time partition from smallest to largest
       Collections.sort(timePartitions);
@@ -4659,12 +4705,15 @@ public class DataRegion implements IDataRegionForQuery {
         int currentSubmitCount = 0;
         for (int i = 0; i < timePartitions.size(); i++) {
           long timePartition = timePartitions.get(i);
-          int selectedTaskNum =
-              CompactionScheduler.scheduleInsertionCompaction(
-                  tsFileManager, timePartition, context);
-          currentSubmitCount += selectedTaskNum;
-          trySubmitCountOfTimePartitions[i] += selectedTaskNum;
-          context.clearTimePartitionDeviceInfoCache();
+          try {
+            int selectedTaskNum =
+                CompactionScheduler.scheduleInsertionCompaction(
+                    tsFileManager, timePartition, context);
+            currentSubmitCount += selectedTaskNum;
+            trySubmitCountOfTimePartitions[i] += selectedTaskNum;
+          } finally {
+            context.clearTimePartitionDeviceInfoCache();
+          }
         }
         if (currentSubmitCount <= 0) {
           break;

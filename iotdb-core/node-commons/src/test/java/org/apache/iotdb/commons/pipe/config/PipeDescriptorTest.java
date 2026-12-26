@@ -35,12 +35,15 @@ public class PipeDescriptorTest {
   private final CommonConfig config = CommonDescriptor.getInstance().getConfig();
 
   private int originalRequestSliceThresholdBytes;
+  private int originalPreAuthCompressedMaxDecompressedLengthInBytes;
   private int originalAirGapUdpSocketBufferSizeInBytes;
   private int originalPipeSinkTransferTimeoutMs;
 
   @Before
   public void setUp() {
     originalRequestSliceThresholdBytes = config.getPipeSinkRequestSliceThresholdBytes();
+    originalPreAuthCompressedMaxDecompressedLengthInBytes =
+        config.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
     originalAirGapUdpSocketBufferSizeInBytes =
         config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes();
     originalPipeSinkTransferTimeoutMs = config.getPipeSinkTransferTimeoutMs();
@@ -49,6 +52,8 @@ public class PipeDescriptorTest {
   @After
   public void tearDown() {
     config.setPipeSinkRequestSliceThresholdBytes(originalRequestSliceThresholdBytes);
+    config.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+        originalPreAuthCompressedMaxDecompressedLengthInBytes);
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         originalAirGapUdpSocketBufferSizeInBytes);
     config.setPipeSinkTransferTimeoutMs(originalPipeSinkTransferTimeoutMs);
@@ -163,6 +168,18 @@ public class PipeDescriptorTest {
         config.getTwoStageAggregateDataRegionInfoCacheTimeInMs());
     Assert.assertEquals(
         originalSenderEndPointsCacheInMs, config.getTwoStageAggregateSenderEndPointsCacheInMs());
+  }
+
+  @Test
+  public void testAirGapReceiverPreAuthCompressedLimitIsLogged() {
+    final int configuredLimit = 4096;
+    config.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(configuredLimit);
+
+    Assert.assertEquals(
+        configuredLimit,
+        PipeConfig.getInstance()
+            .getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes());
+    PipeConfig.getInstance().printAllConfigs();
   }
 
   @Test

@@ -27,6 +27,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.Compacti
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionExceptionHandler;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
@@ -64,7 +65,8 @@ public class InnerSpaceCompactionExceptionTest extends AbstractInnerSpaceCompact
     JVMCommonUtils.setDiskSpaceWarningThreshold(1);
     try {
       InnerSpaceCompactionTask task =
-          new InnerSpaceCompactionTask(0, tsFileManager, seqResources, true, performer, 0);
+          new InnerSpaceCompactionTask(
+              0, tsFileManager, seqResources, true, performer, CompactionTaskSerialID.ZERO);
       Assert.assertFalse(task.start());
     } finally {
       JVMCommonUtils.setDiskSpaceWarningThreshold(

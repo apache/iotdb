@@ -136,6 +136,10 @@ public interface IMemTable extends WALEntryValue {
   int insertAlignedTablet(InsertTabletNode insertTabletNode, int start, int end, TSStatus[] results)
       throws WriteProcessException;
 
+  IWritableMemChunkGroup.MemSizeWriteResult insertAlignedTabletWithMemoryDelta(
+      InsertTabletNode insertTabletNode, int start, int end, TSStatus[] results)
+      throws WriteProcessException;
+
   default int insertAlignedTablet(
       InsertTabletNode insertTabletNode,
       int start,
@@ -144,6 +148,17 @@ public interface IMemTable extends WALEntryValue {
       List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs)
       throws WriteProcessException {
     return insertAlignedTablet(insertTabletNode, start, end, results);
+  }
+
+  default int insertAlignedTablet(
+      InsertTabletNode insertTabletNode,
+      int start,
+      int end,
+      TSStatus[] results,
+      List<Pair<IDeviceID, Integer>> deviceEndOffsetPairs,
+      IWritableMemChunkGroup.MemSizeWriteResult writeResult)
+      throws WriteProcessException {
+    return insertAlignedTablet(insertTabletNode, start, end, results, deviceEndOffsetPairs);
   }
 
   ReadOnlyMemChunk query(
@@ -209,6 +224,9 @@ public interface IMemTable extends WALEntryValue {
 
   /** only used when mem control enabled */
   void addTextDataSize(long textDataIncrement);
+
+  /** Recalculate the data-size estimate from the current TVList contents after WAL recovery. */
+  void recalculateMemSizeFromTVLists();
 
   /** only used when mem control enabled */
   void releaseTextDataSize(long textDataDecrement);

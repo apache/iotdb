@@ -35,6 +35,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.Compacti
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICrossCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
@@ -2211,7 +2212,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2286,7 +2287,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2362,7 +2363,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2439,7 +2440,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2522,7 +2523,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2604,7 +2605,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2687,7 +2688,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2771,7 +2772,7 @@ public class CrossSpaceCompactionWithReadPointPerformerValidationTest
                 sourceFiles.getUnseqFiles(),
                 new ReadPointCompactionPerformer(),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);

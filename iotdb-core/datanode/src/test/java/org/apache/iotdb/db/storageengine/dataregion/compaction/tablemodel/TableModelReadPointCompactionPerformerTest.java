@@ -22,6 +22,7 @@ package org.apache.iotdb.db.storageengine.dataregion.compaction.tablemodel;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.read.control.FileReaderManager;
@@ -149,7 +150,7 @@ public class TableModelReadPointCompactionPerformerTest extends AbstractTableMod
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     // Assert can not pass for now
     TsFileResource targetResource0 = tsFileManager.getTsFileList(true).get(0);
@@ -193,7 +194,12 @@ public class TableModelReadPointCompactionPerformerTest extends AbstractTableMod
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadPointCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadPointCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     try (TsFileSequenceReader reader =
         new TsFileSequenceReader(

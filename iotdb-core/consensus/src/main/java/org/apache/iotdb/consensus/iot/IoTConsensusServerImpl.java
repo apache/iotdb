@@ -1126,7 +1126,8 @@ public class IoTConsensusServerImpl {
 
   public void recordRemoteAppliedWriterProgress(
       final long physicalTime, final int writerNodeId, final long appliedLocalSeq) {
-    writerSafeFrontierTracker.recordAppliedProgress(physicalTime, writerNodeId, appliedLocalSeq);
+    writerSafeFrontierTracker.recordRemoteAppliedProgress(
+        physicalTime, writerNodeId, appliedLocalSeq);
   }
 
   public long getEffectiveSafePhysicalTime(final int writerNodeId) {
@@ -1526,9 +1527,10 @@ public class IoTConsensusServerImpl {
   public void cleanupLocalSnapshot() {
     try {
       cleanupSnapshot(newSnapshotDirName);
-      stateMachine.clearSnapshot();
     } catch (ConsensusGroupModifyPeerException e) {
       logger.warn(IoTConsensusMessages.CLEANUP_LOCAL_SNAPSHOT_FAIL, newSnapshotDirName, e);
+    } finally {
+      stateMachine.clearSnapshot();
     }
   }
 

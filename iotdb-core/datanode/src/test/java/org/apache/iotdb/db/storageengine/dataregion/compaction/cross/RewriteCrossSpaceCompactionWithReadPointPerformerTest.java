@@ -32,6 +32,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNo
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactionTest;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadPointCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.IDataBlockReader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.reader.SeriesDataBlockReader;
@@ -232,7 +233,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.start();
 
     for (TsFileResource resource : seqResources) {
@@ -461,7 +462,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.start();
 
     for (TsFileResource resource : seqResources) {
@@ -612,7 +613,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     seqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
     unseqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
@@ -736,7 +737,7 @@ public class RewriteCrossSpaceCompactionWithReadPointPerformerTest extends Abstr
             unseqResources,
             new ReadPointCompactionPerformer(),
             0,
-            0);
+            CompactionTaskSerialID.ZERO);
     task.setSourceFilesToCompactionCandidate();
     seqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));
     unseqResources.forEach(f -> f.setStatus(TsFileResourceStatus.COMPACTING));

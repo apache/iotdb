@@ -317,7 +317,7 @@ public class IoTDBAlterColumnTypeIT {
 
     } finally {
       try (ITableSession session = EnvFactory.getEnv().getTableSessionConnectionWithDB("test")) {
-        session.executeNonQueryStatement("DROP TABLE write_and_alter_column_type");
+        TestUtils.dropTable(session, "test", "write_and_alter_column_type");
       }
     }
   }
@@ -389,7 +389,7 @@ public class IoTDBAlterColumnTypeIT {
       standardAccumulatorQueryByTimeInvolveAllDataTypeTest(session, from, to);
     } finally {
       try (ITableSession session = EnvFactory.getEnv().getTableSessionConnectionWithDB("test")) {
-        session.executeNonQueryStatement("DROP TABLE write_and_alter_column_type_write");
+        TestUtils.dropTable(session, "test", "write_and_alter_column_type_write");
       }
     }
   }
@@ -471,7 +471,7 @@ public class IoTDBAlterColumnTypeIT {
 
       assertFalse(dataSet.hasNext());
 
-      session.executeNonQueryStatement("DROP TABLE just_alter_column_type");
+      TestUtils.dropTable(session, "test", "just_alter_column_type");
     }
   }
 
@@ -1443,7 +1443,7 @@ public class IoTDBAlterColumnTypeIT {
         accumulatorQueryTestForDateType(session, to);
       }
 
-      session.executeNonQueryStatement("DROP TABLE construct_and_alter_column_type");
+      TestUtils.dropTable(session, "test", "construct_and_alter_column_type");
     }
   }
 
@@ -1547,7 +1547,7 @@ public class IoTDBAlterColumnTypeIT {
         accumulatorQueryTestForDateType(session, to);
       }
 
-      session.executeNonQueryStatement("DROP TABLE construct_and_alter_column_type");
+      TestUtils.dropTable(session, "test", "construct_and_alter_column_type");
     }
   }
 
@@ -1652,7 +1652,7 @@ public class IoTDBAlterColumnTypeIT {
         accumulatorQueryTestForDateType(session, to);
       }
 
-      session.executeNonQueryStatement("DROP TABLE construct_and_alter_column_type");
+      TestUtils.dropTable(session, "test", "construct_and_alter_column_type");
     }
   }
 

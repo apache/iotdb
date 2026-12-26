@@ -20,6 +20,10 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodePipeMessages {
+
+  public static final String
+      LOG_FAILED_TO_DISCARD_RECEIVER_RUNTIME_SESSIONS_OF_PIPE_ARG_IN_CONNECTOR_SUBTASK_ARG_7C172003 =
+          "Failed to discard receiver runtime sessions of pipe {} in connector subtask {}.";
   public static final String
       EXCEPTION_CANNOT_DETERMINE_TABLE_NAMES_BECAUSE_THE_NON_EMPTY_TSFILE_RESOURCE_HAS_NO_DEVICE_METADATA_6A0CBC2B =
           "Cannot determine table names because the non-empty TsFile resource has no device metadata.";
@@ -71,13 +75,15 @@ public final class DataNodePipeMessages {
       LOG_SUBSCRIPTION_PREFETCH_ROUND_TOOK_ARG_MS_FOR_ARG_DELIVERYIDLETIMEMS_ARG_MEMORYUSEDBYTES_ARG_MEMORYLIMITBYTES_ARG_INSPECT_WORKER_STACKS_WAL_I_O_AND_JVM_PAUSES_D399CEDD =
           "Subscription prefetch round took {} ms for {}. deliveryIdleTimeMs={}, memoryUsedBytes={}, memoryLimitBytes={}; inspect worker stacks, WAL I/O and JVM pauses.";
 
+  public static final String LOG_FAILED_TO_ABORT_ASYNC_TRANSFER_FOR_CLIENT_ARG_ARG_F71254AF =
+      "Failed to abort async transfer for client {}:{}.";
   public static final String LOG_FAILED_TO_RESOLVE_TRANSFER_EXCEPTION_A4F5397A =
       "Failed to resolve transfer exception.";
 
   // ===================== CONSENSUS =====================
 
   public static final String EXCEPTION_TAG_COLUMN_OF_TABLE_IS_OF_TYPE_BUT_A_TAG_COLUMN_CAN_ONLY_BE_OF_TYPE_STRING_166AB257 =
-      "The tag column {} of table {} is of type {}, but a tag column can only be of type STRING.";
+      "The tag column %s of table %s is of type %s, but a tag column can only be of type STRING.";
 
   public static final String EXCEPTION_DELETION_RESOURCE_EXCEEDS_THE_DAL_BUFFER_SIZE_E2A17CAC =
       "Deletion resource exceeds the DAL buffer size";
@@ -320,7 +326,7 @@ public final class DataNodePipeMessages {
       "is still running";
   public static final String
       PIPE_SINK_SUBTASK_CLOSE_OPERATION_WILL_RUN_AFTER_CURRENT_CONNECTOR_OPERATION =
-          "will run after the current connector operation finishes";
+          "will run after the current connector operation finishes or when a cleanup thread becomes available";
   public static final String PIPE_SINK_SUBTASK_CLOSE_TIMED_OUT =
       "Timed out after {} ms when closing pipe connector subtask {}. Continue dropping it. "
           + "The close operation {}.";
@@ -414,6 +420,8 @@ public final class DataNodePipeMessages {
       "Failed to record parse end time for pipe {}";
   public static final String FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE =
       "Failed to record tablet metrics for pipe {}";
+  public static final String FAILED_TO_RECORD_PARSE_FAILURE_METRICS_FOR_PIPE_ACA61A0B =
+      "Failed to record the parse failure metrics for pipe {}";
   public static final String LOG_FAILED_TO_PRE_ALLOCATE_ARG_BYTES_OF_PARSER_MEMORY_FOR_ARG_FALLING_BACK_TO_GROWING_THE_CHUNK_MEMORY_ON_DEMAND_ARG_4713398A =
       "Failed to pre-allocate {} bytes of parser memory for {}, falling back to growing the chunk "
           + "memory on demand: {}";
@@ -2725,6 +2733,9 @@ public final class DataNodePipeMessages {
       "ConsensusPrefetchingQueue %s: cannot seekAfterRegionProgress %s: %s";
   public static final String PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_IS_CLOSING_WHILE_APPLYING_SEEK_2BB2B431 =
       "ConsensusPrefetchingQueue %s is closing while applying seek";
+  public static final String
+      EXCEPTION_QUEUE_ARG_WAS_SUPERSEDED_DURING_SEEK_9928593D =
+          "Queue %s was superseded during seek";
   public static final String PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_RUNTIME_STOPPED_BEFORE_SEEK_7BCB4F4B =
       "ConsensusPrefetchingQueue %s runtime stopped before seek(%s) was applied";
   public static final String PIPE_EXCEPTION_CONSENSUSPREFETCHINGQUEUE_S_IS_CLOSING_BEFORE_SEEK_APPLIES_F893BB02 =
@@ -2920,8 +2931,6 @@ public final class DataNodePipeMessages {
       "There are two types of PlanNode in one request: %s and SearchNode";
   public static final String COMPLETE_PAGE_BODY_EXPECTED_ACTUAL_FMT =
       "do not has a complete page body. Expected:%s. Actual:%s";
-  public static final String UNCOMPRESS_PAGE_DATA_FAILED_FMT =
-      "Uncompress error! uncompress size: %scompressed size: %spage header: %s%s";
   public static final String FAILED_TO_CLOSE_LISTENING_QUEUE_FOR_SCHEMAREGION_BECAUSE_FMT =
       "Failed to close listening queue for SchemaRegion %s, because %s";
   public static final String PIPE_SINK_HEARTBEAT_OR_TRANSFER_FAILED_FMT =
@@ -3170,6 +3179,9 @@ public final class DataNodePipeMessages {
       "Deletion persist-{}: timed out waiting for {} deletions to flush before shutdown.";
   public static final String MESSAGE_PIPE_TRANSFER_CRC_MISMATCH_CRC_MISMATCH_EXPECTED_ARG_BUT_RECEIVED_ARG_AD3D3CBD =
       "[PIPE_TRANSFER_CRC_MISMATCH] CRC mismatch: expected %d but received %d";
+  public static final String
+      MESSAGE_UNAUTHENTICATED_COMPRESSED_PIPE_TRANSFER_REQUEST_EXCEEDS_THE_CONFIGURED_LIMIT_OF_ARG_BYTES_B79A943F =
+          "Unauthenticated compressed pipe transfer request exceeds the configured limit of %d bytes.";
   public static final String LOG_RECEIVER_REPORTED_STRUCTURAL_CORRUPTION_IN_TSFILE_ARG_SENDER_SHA_256_ARG_RECEIVER_STATUS_ARG_026A14BB =
       "Receiver reported structural corruption in TsFile {}; sender SHA-256: {}; receiver status: {}";
   public static final String LOG_CRC_MISMATCH_WHILE_TRANSFERRING_TSFILE_ARG_SENDER_SHA_256_ARG_NETWORK_TRANSMISSION_CORRUPTED_THE_PAYLOAD_ARG_DE6B6FAD =
@@ -3182,4 +3194,7 @@ public final class DataNodePipeMessages {
   public static final String
       LOG_TABLET_OF_TABLE_ARG_ESTIMATED_ARG_ROWS_ARG_BYTES_FILLED_ARG_ROWS_ARG_BYTES_B6C86C00 =
           "Tablet of table {}: estimated {} rows/{} bytes, filled {} rows/{} bytes";
+
+  public static final String EXCEPTION_INVALID_TSFILE_SCAN_OFFSET_RANGE_START_ARG_END_ARG_DATA_START_ARG_FILE_SIZE_ARG_9A053996 =
+      "Invalid TsFile scan offset range: start %d, end %d, data start %d, file size %d.";
 }

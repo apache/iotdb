@@ -69,6 +69,7 @@ public abstract class AbstractQueryScheduler implements IScheduler {
   protected final IFragInstanceDispatcher dispatcher;
   protected final IFragInstanceStateTracker stateTracker;
   protected final IQueryTerminator queryTerminator;
+  private final IQueryDispatchCoordinator queryDispatchCoordinator;
 
   private volatile boolean dispatchFailed = false;
   private boolean started;
@@ -112,6 +113,19 @@ public abstract class AbstractQueryScheduler implements IScheduler {
       this.stateTracker = null;
       this.queryTerminator = null;
     }
+    IQueryDispatchExtension dispatchExtension = QueryDispatchExtensions.getExtension();
+    this.queryDispatchCoordinator =
+        dispatchExtension == null
+            ? null
+            : dispatchExtension.createCoordinator(
+                this,
+                queryContext,
+                queryType,
+                stateMachine,
+                instances,
+                scheduledExecutor,
+                syncInternalServiceClientManager,
+                this::markDispatchFailed);
   }
 
   protected AbstractQueryScheduler(
@@ -126,6 +140,7 @@ public abstract class AbstractQueryScheduler implements IScheduler {
     this.dispatcher = dispatcher;
     this.stateTracker = stateTracker;
     this.queryTerminator = queryTerminator;
+    this.queryDispatchCoordinator = null;
   }
 
   protected abstract IFragInstanceStateTracker createStateTracker(
@@ -150,6 +165,35 @@ public abstract class AbstractQueryScheduler implements IScheduler {
     // default no-op
   }
 
+  protected Future<FragInstanceDispatchResult> dispatch()
+      throws InterruptedException, ExecutionException {
+    return dispatcher.dispatch(rootSubPlan, instances);
+  }
+
+  protected boolean beforeDispatchStart() {
+    return queryDispatchCoordinator == null || queryDispatchCoordinator.beforeDispatch();
+  }
+
+  protected void afterDispatchRunning() {
+    if (queryDispatchCoordinator != null) {
+      queryDispatchCoordinator.afterRunning();
+    }
+  }
+
+  protected void releaseAuxiliaryDispatchResources() {
+    if (queryDispatchCoordinator != null) {
+      queryDispatchCoordinator.release();
+    }
+  }
+
+  public synchronized boolean isStopped() {
+    return stopped;
+  }
+
+  protected void markDispatchFailed() {
+    dispatchFailed = true;
+  }
+
   private boolean needRetry(TSStatus failureStatus) {
     return failureStatus != null
         && isQuery()
@@ -169,15 +213,26 @@ public abstract class AbstractQueryScheduler implements IScheduler {
     // NOTICE: the FragmentInstance may be dispatched to another Host due to consensus redirect.
     // So we need to start the state fetcher after the dispatching stage.
     try {
-      Future<FragInstanceDispatchResult> dispatchResultFuture =
-          dispatcher.dispatch(rootSubPlan, instances);
-      if (!completeDispatch(dispatchResultFuture.get())) {
+      if (!beforeDispatchStart()) {
+        return;
+      }
+      FragInstanceDispatchResult result = dispatch().get();
+      if (result.isSuccessful()
+          && queryDispatchCoordinator != null
+          && !isStopped()
+          && !queryDispatchCoordinator.validateAfterDispatch()) {
+        return;
+      }
+      if (!completeDispatch(result)) {
         return;
       }
     } catch (InterruptedException | ExecutionException | RuntimeException e) {
       failDispatch(e);
       return;
     } finally {
+      if (dispatchFailed || !dispatchComplete) {
+        releaseAuxiliaryDispatchResources();
+      }
       QUERY_EXECUTION_METRICS.recordExecutionCost(WAIT_FOR_DISPATCH, System.nanoTime() - startTime);
     }
 
@@ -190,6 +245,7 @@ public abstract class AbstractQueryScheduler implements IScheduler {
     // The FragmentInstances has been dispatched successfully to corresponding host, we mark the
     // QueryState to Running
     stateMachine.transitionToRunning();
+    afterDispatchRunning();
 
     this.stateTracker.start();
     logger.debug(DataNodeQueryMessages.STATE_TRACKER_STARTS);
@@ -268,6 +324,7 @@ public abstract class AbstractQueryScheduler implements IScheduler {
       effectiveCause = stopCause;
     }
     if (firstStop) {
+      releaseAuxiliaryDispatchResources();
       dispatcher.abort();
       if (stateTracker != null) {
         stateTracker.abort();

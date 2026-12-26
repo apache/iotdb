@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.service.metric.PerformanceOverviewMetrics;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.query.KilledByOthersException;
@@ -199,16 +200,21 @@ public class QueryExecution implements IQueryExecution {
 
   @Override
   public void start() {
+    startWithPreDispatch(null);
+  }
+
+  @Override
+  public void startWithPreDispatch(Runnable beforeDispatch) {
     boolean failed = false;
     try {
       UDFClassLoaderManager classLoaderManager = UDFClassLoaderManager.getInstance();
       if (classLoaderManager == null || udfQueryScope == null) {
-        startInternalWithPlanCleanup();
+        startInternalWithPlanCleanup(beforeDispatch);
       } else {
         classLoaderManager.withQueryScope(
             udfQueryScope,
             () -> {
-              startInternalWithPlanCleanup();
+              startInternalWithPlanCleanup(beforeDispatch);
               return null;
             });
       }
@@ -238,7 +244,7 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
-  private void startInternalWithPlanCleanup() {
+  private void startInternalWithPlanCleanup(Runnable beforeDispatch) {
     final long startTime = System.nanoTime();
     if (skipExecute()) {
       LOGGER.debug(DataNodeQueryMessages.SKIP_EXECUTE);
@@ -276,7 +282,7 @@ public class QueryExecution implements IQueryExecution {
       initResultHandle();
     }
     PERFORMANCE_OVERVIEW_METRICS.recordPlanCost(System.nanoTime() - startTime);
-    schedule();
+    schedule(beforeDispatch);
 
     // The last batch of memory reserved by the front end
     context.reserveMemoryForFrontEndImmediately();
@@ -389,8 +395,11 @@ public class QueryExecution implements IQueryExecution {
     }
   }
 
-  private void schedule() {
+  private void schedule(Runnable beforeDispatch) {
     final long startTime = System.nanoTime();
+    if (beforeDispatch != null) {
+      beforeDispatch.run();
+    }
     SchedulingAttempt attempt = schedulingAttempt.get();
     IScheduler scheduler =
         planner.createScheduler(analysis, distributedPlan, context, stateMachine);
@@ -687,6 +696,9 @@ public class QueryExecution implements IQueryExecution {
               throw (IoTDBRuntimeException) rootCause;
             } else if (rootCause instanceof IoTDBException) {
               throw (IoTDBException) rootCause;
+            } else if (RegexUtils.isPatternAccessThresholdExceeded(rootCause)) {
+              throw new IoTDBRuntimeException(
+                  rootCause.getMessage(), TSStatusCode.SEMANTIC_ERROR.getStatusCode(), true);
             }
             throw new IoTDBException(
                 stateMachine.getFailureMessage(),
@@ -744,6 +756,9 @@ public class QueryExecution implements IQueryExecution {
         } else if (rootCause instanceof DateTimeParseException) {
           throw new IoTDBRuntimeException(
               rootCause.getMessage(), DATE_OUT_OF_RANGE.getStatusCode(), true);
+        } else if (RegexUtils.isPatternAccessThresholdExceeded(rootCause)) {
+          throw new IoTDBRuntimeException(
+              rootCause.getMessage(), TSStatusCode.SEMANTIC_ERROR.getStatusCode(), true);
         }
         throw new IoTDBException(rootCause, TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode());
       } else {

@@ -92,6 +92,20 @@ public class LoadUtilTest {
   }
 
   @Test
+  public void testSelectActiveLoadDirectoryFollowsReloadedListeningDirs() throws Exception {
+    Assert.assertEquals(
+        targetDir.getAbsolutePath(), LoadUtil.selectActiveLoadDirectory().getAbsolutePath());
+
+    final File reloadedDir = new File(tempDir, "reloaded");
+    Assert.assertTrue(reloadedDir.mkdirs());
+    config.setLoadActiveListeningDirs(new String[] {reloadedDir.getAbsolutePath()});
+    LoadUtil.updateLoadDiskSelector();
+
+    Assert.assertEquals(
+        reloadedDir.getAbsolutePath(), LoadUtil.selectActiveLoadDirectory().getAbsolutePath());
+  }
+
+  @Test
   public void testTransferFileLinksTheSourceInsteadOfCopyingIt() throws Exception {
     final File source = new File(sourceDir, "link-me.tsfile");
     Files.write(source.toPath(), "the payload".getBytes(StandardCharsets.UTF_8));

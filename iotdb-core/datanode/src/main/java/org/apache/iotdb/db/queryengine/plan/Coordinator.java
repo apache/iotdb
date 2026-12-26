@@ -481,6 +481,28 @@ public class Coordinator {
       boolean readOnlyInternalQuery,
       MPPQueryContext parentQueryContext,
       BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
+    return execution(
+        queryId,
+        session,
+        sql,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        parentQueryContext,
+        null,
+        iQueryExecutionFactory);
+  }
+
+  private ExecutionResult execution(
+      long queryId,
+      SessionInfo session,
+      String sql,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      MPPQueryContext parentQueryContext,
+      Runnable beforeDispatch,
+      BiFunction<MPPQueryContext, Long, IQueryExecution> iQueryExecutionFactory) {
     long startTime = System.currentTimeMillis();
     QueryId globalQueryId = queryIdGenerator.createNextQueryId();
     MPPQueryContext queryContext = null;
@@ -525,7 +547,7 @@ public class Coordinator {
         // we won't limit write operation's execution time
         queryContext.setTimeOut(Long.MAX_VALUE);
       }
-      execution.start();
+      execution.startWithPreDispatch(beforeDispatch);
       ExecutionResult result = execution.getStatus();
       if (!execution.isQuery() && result.status != null && needRetry(result.status)) {
         // if it's write request and the result status needs to retry
@@ -856,7 +878,62 @@ public class Coordinator {
       long timeOut,
       boolean userQuery,
       boolean debug,
+      Runnable beforeDispatch) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        timeOut,
+        userQuery,
+        debug,
+        false,
+        beforeDispatch);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
       boolean readOnlyInternalQuery) {
+    return executeForTableModel(
+        statement,
+        sqlParser,
+        clientSession,
+        queryId,
+        session,
+        sql,
+        metadata,
+        timeOut,
+        userQuery,
+        debug,
+        readOnlyInternalQuery,
+        null);
+  }
+
+  public ExecutionResult executeForTableModel(
+      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement,
+      SqlParser sqlParser,
+      IClientSession clientSession,
+      long queryId,
+      SessionInfo session,
+      String sql,
+      Metadata metadata,
+      long timeOut,
+      boolean userQuery,
+      boolean debug,
+      boolean readOnlyInternalQuery,
+      Runnable beforeDispatch) {
     ExecutionResult result = null;
     try {
       result =
@@ -867,6 +944,8 @@ public class Coordinator {
               userQuery,
               debug,
               readOnlyInternalQuery,
+              null,
+              beforeDispatch,
               ((queryContext, startTime) ->
                   createQueryExecutionForTableModel(
                       statement,
@@ -1384,7 +1463,17 @@ public class Coordinator {
   }
 
   public void cleanupQueryExecution(Long queryId) {
-    cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, null);
+    cleanupQueryExecution(queryId, (Throwable) null);
+  }
+
+  /**
+   * Cleans up a query execution that has no native API request, e.g. one submitted by the REST
+   * service.
+   *
+   * @param t the failure of the query, or null if the query succeeded
+   */
+  public void cleanupQueryExecution(Long queryId, Throwable t) {
+    cleanupQueryExecution(queryId, (org.apache.thrift.TBase<?, ?>) null, t);
   }
 
   public IClientManager<TEndPoint, SyncDataNodeInternalServiceClient>

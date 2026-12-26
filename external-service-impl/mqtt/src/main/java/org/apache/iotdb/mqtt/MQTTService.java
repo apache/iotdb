@@ -42,6 +42,7 @@ import java.util.Properties;
 public class MQTTService implements IExternalService {
   private static final Logger LOG = LoggerFactory.getLogger(MQTTService.class);
   private final Server server = new Server();
+  private MqttSessionRegistry sessionRegistry;
 
   @Override
   public void start() {
@@ -56,13 +57,27 @@ public class MQTTService implements IExternalService {
   public void startup() {
     IoTDBConfig iotDBConfig = IoTDBDescriptor.getInstance().getConfig();
     IConfig config = createBrokerConfig(iotDBConfig);
+    MoquetteConnectionLookup connectionLookup;
+    try {
+      connectionLookup = MoquetteConnectionLookup.create();
+    } catch (ReflectiveOperationException e) {
+      throw new RuntimeException(
+          MqttMessages
+              .EXCEPTION_FAILED_TO_BIND_MOQUETTE_INTERNAL_SESSION_LOOKUP_FOR_MQTT_CONNECTION_CLEANUP_79E207C8,
+          e);
+    }
+    MqttSessionRegistry sessionRegistry =
+        new MqttSessionRegistry(iotDBConfig, id -> connectionLookup.currentToken(server, id));
+    this.sessionRegistry = sessionRegistry;
     List<InterceptHandler> handlers = new ArrayList<>(1);
-    handlers.add(new MPPPublishHandler(iotDBConfig));
-    IAuthenticator authenticator = new BrokerAuthenticator();
+    handlers.add(new MPPPublishHandler(iotDBConfig, sessionRegistry));
+    IAuthenticator authenticator = new BrokerAuthenticator(sessionRegistry);
 
     try {
       server.startServer(config, handlers, null, authenticator, null);
     } catch (IOException e) {
+      sessionRegistry.shutdown();
+      this.sessionRegistry = null;
       throw new RuntimeException(MqttMessages.SERVER_START_EXCEPTION, e);
     }
 
@@ -102,5 +117,9 @@ public class MQTTService implements IExternalService {
 
   public void shutdown() {
     server.stopServer();
+    if (sessionRegistry != null) {
+      sessionRegistry.shutdown();
+      sessionRegistry = null;
+    }
   }
 }

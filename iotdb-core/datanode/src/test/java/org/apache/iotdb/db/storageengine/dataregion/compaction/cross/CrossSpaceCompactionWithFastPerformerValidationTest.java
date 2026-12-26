@@ -33,6 +33,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.AbstractCompactio
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICrossCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CrossSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
@@ -2191,7 +2192,8 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
     FastCompactionPerformer performer = new FastCompactionPerformer(false);
     performer.setSourceFiles(sourceFiles);
     InnerSpaceCompactionTask innerSpaceCompactionTask =
-        new InnerSpaceCompactionTask(0, tsFileManager, sourceFiles, true, performer, 0);
+        new InnerSpaceCompactionTask(
+            0, tsFileManager, sourceFiles, true, performer, CompactionTaskSerialID.ZERO);
     Assert.assertTrue(
         TsFileResourceUtils.validateTsFileResourcesHasNoOverlap(
             tsFileManager.getOrCreateSequenceListByTimePartition(0).getArrayList()));
@@ -2363,7 +2365,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
                 sourceFiles.getUnseqFiles(),
                 new FastCompactionPerformer(true),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2437,7 +2439,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2512,7 +2514,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2589,7 +2591,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
                 sourceFiles.getUnseqFiles(),
                 new FastCompactionPerformer(true),
                 sourceFiles.getTotalMemoryCost(),
-                0)
+                CompactionTaskSerialID.ZERO)
             .start());
 
     validateSeqFiles(true);
@@ -2671,7 +2673,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2752,7 +2754,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2834,7 +2836,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);
@@ -2917,7 +2919,7 @@ public class CrossSpaceCompactionWithFastPerformerValidationTest extends Abstrac
             sourceFiles.getUnseqFiles(),
             new FastCompactionPerformer(true),
             sourceFiles.getTotalMemoryCost(),
-            0)
+            CompactionTaskSerialID.ZERO)
         .start();
 
     validateSeqFiles(true);

@@ -38,21 +38,13 @@ public class InInt32MultiColumnTransformer extends InMultiColumnTransformer {
   }
 
   @Override
-  protected boolean satisfy(List<Column> childrenColumns, int index) {
-    int value = childrenColumns.get(0).getInt(index);
-    if (constantSet.contains(value)) {
-      return true;
-    } else {
-      for (int i = 1, size = childrenColumns.size(); i < size; i++) {
-        Column valueColumn = childrenColumns.get(i);
-        if (!valueColumn.isNull(i)) {
-          Type valueType = columnTransformerList.get(i).getType();
-          if (valueType.getInt(valueColumn, index) == value) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getInt(index));
+  }
+
+  @Override
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getInt(index) == candidateType.getInt(candidate, index);
   }
 }

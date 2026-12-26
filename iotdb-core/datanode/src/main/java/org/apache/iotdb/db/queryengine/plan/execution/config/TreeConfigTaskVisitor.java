@@ -514,7 +514,10 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   @Override
   public IConfigTask visitDropFunction(
       DropFunctionStatement dropFunctionStatement, MPPQueryContext context) {
-    return new DropFunctionTask(Model.TREE, dropFunctionStatement.getUdfName());
+    return new DropFunctionTask(
+        Model.TREE,
+        dropFunctionStatement.getUdfName(),
+        dropFunctionStatement.hasIfExistsCondition());
   }
 
   @Override

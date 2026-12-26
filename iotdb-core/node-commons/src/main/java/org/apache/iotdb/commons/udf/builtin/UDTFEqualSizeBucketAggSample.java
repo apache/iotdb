@@ -282,11 +282,10 @@ public class UDTFEqualSizeBucketAggSample extends UDTFEqualSizeBucketSample {
       long time = rowWindow.getRow(0).getTime();
       int windowSize = rowWindow.windowSize();
 
-      int extreme = 0;
-      for (int i = 0; i < windowSize; i++) {
+      int extreme = rowWindow.getRow(0).getInt(0);
+      for (int i = 1; i < windowSize; i++) {
         int origin = rowWindow.getRow(i).getInt(0);
-        int value = origin > 0 ? origin : -origin;
-        if (extreme < value) {
+        if (compareExtreme(origin, extreme) > 0) {
           extreme = origin;
         }
       }
@@ -298,11 +297,10 @@ public class UDTFEqualSizeBucketAggSample extends UDTFEqualSizeBucketSample {
       long time = rowWindow.getRow(0).getTime();
       int windowSize = rowWindow.windowSize();
 
-      long extreme = 0;
-      for (int i = 0; i < windowSize; i++) {
+      long extreme = rowWindow.getRow(0).getLong(0);
+      for (int i = 1; i < windowSize; i++) {
         long origin = rowWindow.getRow(i).getLong(0);
-        long value = origin > 0 ? origin : -origin;
-        if (extreme < value) {
+        if (compareExtreme(origin, extreme) > 0) {
           extreme = origin;
         }
       }
@@ -314,11 +312,10 @@ public class UDTFEqualSizeBucketAggSample extends UDTFEqualSizeBucketSample {
       long time = rowWindow.getRow(0).getTime();
       int windowSize = rowWindow.windowSize();
 
-      float extreme = 0;
-      for (int i = 0; i < windowSize; i++) {
+      float extreme = rowWindow.getRow(0).getFloat(0);
+      for (int i = 1; i < windowSize; i++) {
         float origin = rowWindow.getRow(i).getFloat(0);
-        float value = origin > 0 ? origin : -origin;
-        if (extreme < value) {
+        if (compareExtreme(origin, extreme) > 0) {
           extreme = origin;
         }
       }
@@ -330,15 +327,58 @@ public class UDTFEqualSizeBucketAggSample extends UDTFEqualSizeBucketSample {
       long time = rowWindow.getRow(0).getTime();
       int windowSize = rowWindow.windowSize();
 
-      double extreme = 0;
-      for (int i = 0; i < windowSize; i++) {
+      double extreme = rowWindow.getRow(0).getDouble(0);
+      for (int i = 1; i < windowSize; i++) {
         double origin = rowWindow.getRow(i).getDouble(0);
-        double value = origin > 0 ? origin : -origin;
-        if (extreme < value) {
+        if (compareExtreme(origin, extreme) > 0) {
           extreme = origin;
         }
       }
       collector.putDouble(time, extreme);
+    }
+
+    private int compareExtreme(int left, int right) {
+      int absComparison = Long.compare(Math.abs((long) left), Math.abs((long) right));
+      return absComparison == 0 ? Integer.compare(left, right) : absComparison;
+    }
+
+    private int compareExtreme(long left, long right) {
+      int absComparison = compareAbs(left, right);
+      return absComparison == 0 ? Long.compare(left, right) : absComparison;
+    }
+
+    private int compareExtreme(float left, float right) {
+      float absLeft = Math.abs(left);
+      float absRight = Math.abs(right);
+      if (absLeft > absRight) {
+        return 1;
+      }
+      if (absLeft < absRight) {
+        return -1;
+      }
+      return left > right ? 1 : left < right ? -1 : 0;
+    }
+
+    private int compareExtreme(double left, double right) {
+      double absLeft = Math.abs(left);
+      double absRight = Math.abs(right);
+      if (absLeft > absRight) {
+        return 1;
+      }
+      if (absLeft < absRight) {
+        return -1;
+      }
+      return left > right ? 1 : left < right ? -1 : 0;
+    }
+
+    private int compareAbs(long left, long right) {
+      if (left == Long.MIN_VALUE) {
+        return right == Long.MIN_VALUE ? 0 : 1;
+      }
+      if (right == Long.MIN_VALUE) {
+        return -1;
+      }
+      return Long.compare(Math.abs(left), Math.abs(right));
     }
   }
 

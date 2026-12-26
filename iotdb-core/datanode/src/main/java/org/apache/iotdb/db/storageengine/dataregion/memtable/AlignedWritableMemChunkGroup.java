@@ -24,12 +24,15 @@ import org.apache.iotdb.commons.path.AlignedPath;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.exception.DataTypeInconsistentException;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.IWritableMemChunkGroup.MemSizeWriteResult;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
+import org.apache.iotdb.db.utils.MemUtils;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
-import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 
 import java.io.DataInputStream;
@@ -43,6 +46,7 @@ import java.util.Set;
 public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
 
   private AlignedWritableMemChunk memChunk;
+  private long memSize;
 
   private EncryptParameter encryptParameter;
 
@@ -65,6 +69,7 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
   public AlignedWritableMemChunkGroup(
       AlignedWritableMemChunk memChunk, List<IMeasurementSchema> schemaList) {
     this.memChunk = memChunk;
+    recalculateMemSizeFromTVLists();
   }
 
   private AlignedWritableMemChunkGroup() {
@@ -80,12 +85,50 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
       int start,
       int end,
       TSStatus[] results) {
-    memChunk.writeAlignedTablet(times, columns, bitMaps, schemaList, start, end, results);
+    writeTabletWithMemSizeDelta(
+        times,
+        columns,
+        bitMaps,
+        schemaList,
+        start,
+        end,
+        results,
+        new IWritableMemChunkGroup.MemSizeWriteResult());
+  }
+
+  public void writeTabletWithMemSizeDelta(
+      long[] times,
+      Object[] columns,
+      BitMap[] bitMaps,
+      List<IMeasurementSchema> schemaList,
+      int start,
+      int end,
+      TSStatus[] results,
+      IWritableMemChunkGroup.MemSizeWriteResult writeResult) {
+    long chunkGroupMemSizeBeforeWrite = writeResult.chunkGroupMemSizeDelta();
+    memChunk.writeAlignedTabletWithMemSizeDelta(
+        times, columns, bitMaps, schemaList, start, end, results, writeResult);
+    memSize += writeResult.chunkGroupMemSizeDelta() - chunkGroupMemSizeBeforeWrite;
+  }
+
+  @Override
+  public void writeTablet(
+      long[] times,
+      Object[] columns,
+      BitMap[] bitMaps,
+      List<IMeasurementSchema> schemaList,
+      int start,
+      int end,
+      TSStatus[] results,
+      MemSizeWriteResult writeResult) {
+    writeTabletWithMemSizeDelta(
+        times, columns, bitMaps, schemaList, start, end, results, writeResult);
   }
 
   @Override
   public void release() {
     memChunk.release();
+    memSize = 0;
   }
 
   @Override
@@ -96,6 +139,22 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
   @Override
   public long count(boolean ignoreAllNullRows) {
     return memChunk.count(ignoreAllNullRows);
+  }
+
+  @Override
+  public long getMemSize() {
+    return memSize;
+  }
+
+  @Override
+  public long calculateActualMemSizeFromTVLists() {
+    return memChunk.calculateActualMemSizeFromTVLists();
+  }
+
+  @Override
+  public long recalculateMemSizeFromTVLists() {
+    memSize = memChunk.calculateActualMemSizeFromTVLists();
+    return memSize;
   }
 
   /**
@@ -113,7 +172,22 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
 
   @Override
   public void writeRow(long insertTime, Object[] objectValue, List<IMeasurementSchema> schemaList) {
+    long memSizeDelta = Long.BYTES + Integer.BYTES;
+    for (int columnIndex = 0; columnIndex < objectValue.length; columnIndex++) {
+      Object value = objectValue[columnIndex];
+      IMeasurementSchema schema = schemaList.get(columnIndex);
+      if (value == null || schema == null) {
+        continue;
+      }
+      TSDataType dataType = schema.getType();
+      if (dataType.isBinary()) {
+        memSizeDelta += MemUtils.getBinarySize((Binary) value);
+      } else {
+        memSizeDelta += dataType.getDataTypeSize();
+      }
+    }
     memChunk.writeAlignedPoints(insertTime, objectValue, schemaList);
+    memSize += memSizeDelta;
   }
 
   @Override
@@ -139,11 +213,12 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
         continue;
       }
 
-      Pair<Integer, Boolean> deletedNumAndIsFullyDeleted =
-          memChunk.deleteDataFromAColumn(
+      AlignedWritableMemChunk.ColumnDeletionResult deletionResult =
+          memChunk.deleteDataFromAColumnWithMemSizeDelta(
               modEntry.getStartTime(), modEntry.getEndTime(), measurement);
-      deletedPointsNumber += deletedNumAndIsFullyDeleted.left;
-      if (Boolean.TRUE.equals(deletedNumAndIsFullyDeleted.right)) {
+      deletedPointsNumber += deletionResult.deletedPoints();
+      memSize -= deletionResult.reclaimedMemSize();
+      if (deletionResult.fullyDeleted()) {
         columnsToBeRemoved.add(measurement);
       }
     }
@@ -155,7 +230,10 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
   }
 
   public long deleteTime(ModEntry modEntry, boolean ignoreAllNullRows) {
-    return memChunk.deleteTime(modEntry.getStartTime(), modEntry.getEndTime());
+    IWritableMemChunk.DeletionResult deletionResult =
+        memChunk.deleteTimeWithMemSizeDelta(modEntry.getStartTime(), modEntry.getEndTime());
+    memSize -= deletionResult.reclaimedMemSize();
+    return deletionResult.deletedPoints();
   }
 
   @Override
@@ -192,6 +270,7 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
       throws IOException {
     AlignedWritableMemChunkGroup memChunkGroup = new AlignedWritableMemChunkGroup();
     memChunkGroup.memChunk = AlignedWritableMemChunk.deserialize(stream);
+    memChunkGroup.recalculateMemSizeFromTVLists();
     return memChunkGroup;
   }
 
@@ -204,6 +283,7 @@ public class AlignedWritableMemChunkGroup implements IWritableMemChunkGroup {
       DataInputStream stream) throws IOException {
     AlignedWritableMemChunkGroup memChunkGroup = new AlignedWritableMemChunkGroup();
     memChunkGroup.memChunk = AlignedWritableMemChunk.deserializeSingleTVListMemChunks(stream);
+    memChunkGroup.recalculateMemSizeFromTVLists();
     return memChunkGroup;
   }
 }

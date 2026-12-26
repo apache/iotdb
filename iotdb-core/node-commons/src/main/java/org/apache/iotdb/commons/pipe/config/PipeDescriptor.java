@@ -635,6 +635,13 @@ public class PipeDescriptor {
             defaultConfig.getPipeAirGapReceiverMaxPayloadSizeInBytes(),
             INT,
             nonNegative()));
+    config.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+        database(
+            properties,
+            "pipe_air_gap_receiver_pre_auth_compressed_max_decompressed_length_in_bytes",
+            defaultConfig.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(),
+            INT,
+            nonNegative()));
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         database(
             properties,
@@ -722,6 +729,13 @@ public class PipeDescriptor {
             defaultConfig.getPipeMaxReaderChunkSize(),
             LONG,
             nonNegative()));
+    config.setPipeParserInputBufferSize(
+        database(
+            properties,
+            "pipe_parser_input_buffer_size",
+            defaultConfig.getPipeParserInputBufferSize(),
+            INT,
+            unrestricted()));
 
     config.setPipeTransferTsFileSync(
         database(

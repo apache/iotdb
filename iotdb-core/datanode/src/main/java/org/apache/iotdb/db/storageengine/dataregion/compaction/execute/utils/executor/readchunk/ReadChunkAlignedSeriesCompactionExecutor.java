@@ -30,7 +30,8 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.Comp
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionUtils;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.ModifiedStatus;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.AlignedSeriesBatchCompactionUtils;
-import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.CompactionAlignedPageLazyLoadPointReader;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.batch.utils.CompactionAlignedChunkWriter;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.AlignedPageRowSelection.RowSelectionPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.loader.ChunkLoader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.loader.InstantChunkLoader;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.executor.readchunk.loader.InstantPageLoader;
@@ -39,6 +40,8 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.io.CompactionTsFi
 import org.apache.iotdb.db.storageengine.dataregion.compaction.io.CompactionTsFileWriter;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
+import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.encoding.decoder.Decoder;
@@ -53,15 +56,14 @@ import org.apache.tsfile.file.metadata.IChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.file.metadata.statistics.Statistics;
-import org.apache.tsfile.read.TimeValuePair;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.common.Chunk;
+import org.apache.tsfile.read.common.TimeRange;
 import org.apache.tsfile.read.common.type.Type;
-import org.apache.tsfile.read.reader.IPointReader;
 import org.apache.tsfile.read.reader.page.TimePageReader;
 import org.apache.tsfile.read.reader.page.ValuePageReader;
 import org.apache.tsfile.utils.Pair;
-import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 
@@ -84,12 +86,13 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
   protected final TsFileResource targetResource;
   protected final CompactionTsFileWriter writer;
 
-  protected AlignedChunkWriterImpl chunkWriter;
+  protected CompactionAlignedChunkWriter chunkWriter;
   protected IMeasurementSchema timeSchema;
   protected List<IMeasurementSchema> schemaList;
   protected ReadChunkAlignedSeriesCompactionFlushController flushController;
   protected final CompactionTaskSummary summary;
   protected final boolean ignoreAllNullRows;
+  private final RowSelectionPolicy rowSelectionPolicy;
 
   private long lastWriteTimestamp;
   private boolean lastWriteTimestampSet = false;
@@ -110,6 +113,10 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     this.targetResource = targetResource;
     this.summary = summary;
     this.ignoreAllNullRows = ignoreAllNullRows;
+    this.rowSelectionPolicy =
+        ignoreAllNullRows
+            ? RowSelectionPolicy.FILTER_ALL_NULL_ROWS
+            : RowSelectionPolicy.PRESERVE_ROWS;
     if (PathUtils.isTableModelDatabase(database)) {
       collectValueColumnSchemaListForTable(database);
     } else {
@@ -133,6 +140,54 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
       IMeasurementSchema timeSchema,
       List<IMeasurementSchema> valueSchemaList,
       boolean ignoreAllNullRows) {
+    this(
+        device,
+        targetResource,
+        readerAndChunkMetadataList,
+        writer,
+        summary,
+        timeSchema,
+        valueSchemaList,
+        ignoreAllNullRows,
+        RowSelectionPolicy.PRESERVE_ROWS);
+  }
+
+  public ReadChunkAlignedSeriesCompactionExecutor(
+      IDeviceID device,
+      TsFileResource targetResource,
+      LinkedList<Pair<TsFileSequenceReader, List<AbstractAlignedChunkMetadata>>>
+          readerAndChunkMetadataList,
+      CompactionTsFileWriter writer,
+      CompactionTaskSummary summary,
+      IMeasurementSchema timeSchema,
+      List<IMeasurementSchema> valueSchemaList,
+      boolean ignoreAllNullRows,
+      RowSelectionPolicy rowSelectionPolicy) {
+    this(
+        device,
+        targetResource,
+        readerAndChunkMetadataList,
+        writer,
+        summary,
+        timeSchema,
+        valueSchemaList,
+        ignoreAllNullRows,
+        rowSelectionPolicy,
+        null);
+  }
+
+  protected ReadChunkAlignedSeriesCompactionExecutor(
+      IDeviceID device,
+      TsFileResource targetResource,
+      LinkedList<Pair<TsFileSequenceReader, List<AbstractAlignedChunkMetadata>>>
+          readerAndChunkMetadataList,
+      CompactionTsFileWriter writer,
+      CompactionTaskSummary summary,
+      IMeasurementSchema timeSchema,
+      List<IMeasurementSchema> valueSchemaList,
+      boolean ignoreAllNullRows,
+      RowSelectionPolicy rowSelectionPolicy,
+      CompactionAlignedChunkWriter chunkWriter) {
     this.device = device;
     this.readerAndChunkMetadataList = readerAndChunkMetadataList;
     this.writer = writer;
@@ -143,8 +198,9 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     flushController = new ReadChunkAlignedSeriesCompactionFlushController(compactionFileLevel);
     this.timeSchema = timeSchema;
     this.schemaList = valueSchemaList;
-    this.chunkWriter = constructAlignedChunkWriter();
+    this.chunkWriter = chunkWriter == null ? constructAlignedChunkWriter() : chunkWriter;
     this.ignoreAllNullRows = ignoreAllNullRows;
+    this.rowSelectionPolicy = rowSelectionPolicy;
   }
 
   private void collectValueColumnSchemaListForTable(String database) throws IOException {
@@ -290,8 +346,8 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     }
   }
 
-  protected AlignedChunkWriterImpl constructAlignedChunkWriter() {
-    return new AlignedChunkWriterImpl(
+  protected CompactionAlignedChunkWriter constructAlignedChunkWriter() {
+    return new CompactionAlignedChunkWriter(
         timeSchema, schemaList, EncryptUtils.getEncryptParameter(writer.getEncryptParameter()));
   }
 
@@ -357,7 +413,7 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     if (chunkMetadata == null || chunkMetadata.getStatistics().getCount() == 0) {
       return new InstantChunkLoader();
     }
-    Chunk chunk = reader.readMemChunk(chunkMetadata);
+    Chunk chunk = reader.readMemChunk(chunkMetadata).decryptToPlaintext();
     return new InstantChunkLoader(reader.getFileName(), chunkMetadata, chunk);
   }
 
@@ -367,7 +423,11 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     if (chunkMetadata == null || chunkMetadata.getStatistics().getCount() == 0) {
       return new InstantChunkLoader();
     }
-    Chunk chunk = reader.readMemChunk(chunkMetadata).rewrite(chunkMetadata.getNewType(), timeChunk);
+    Chunk sourceChunk = reader.readMemChunk(chunkMetadata).decryptToPlaintext();
+    Chunk chunk =
+        chunkMetadata.getNewType() != null
+            ? sourceChunk.rewrite(chunkMetadata.getNewType(), timeChunk)
+            : sourceChunk;
 
     if (chunkMetadata.getNewType() != null) {
       chunkMetadata.setTsDataType(chunkMetadata.getNewType());
@@ -437,12 +497,12 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
             pageListOfValueColumn.isEmpty() ? getEmptyPage() : pageListOfValueColumn.get(i));
       }
 
-      // used for tree model
-      if (ignoreAllNullRows && isAllValuePageEmpty(timePage, valuePages)) {
+      // A fully deleted time page has no live timestamps regardless of value pages.
+      if (timePage.isEmpty()) {
         continue;
       }
-      // used for table model deletion
-      if (!ignoreAllNullRows && timePage.isEmpty()) {
+      // used for tree model
+      if (ignoreAllNullRows && isAllValuePageEmpty(timePage, valuePages)) {
         continue;
       }
 
@@ -497,49 +557,175 @@ public class ReadChunkAlignedSeriesCompactionExecutor {
     TimePageReader timePageReader =
         new TimePageReader(timePageHeader, uncompressedTimePageData, timeDecoder);
     timePageReader.setDeleteIntervalList(timePage.getDeleteIntervalList());
+    // Keep source row indexes until each value column has been decoded. Row selection and value
+    // decoding both refer to the original positions in these timestamps.
+    long[] timestamps = timePageReader.nextTimeBatch();
     timePage.clear();
 
-    List<ValuePageReader> valuePageReaders = new ArrayList<>(valuePages.size());
-    int nonEmptyPageNum = 1;
-    for (int i = 0; i < valuePages.size(); i++) {
-      PageLoader valuePage = valuePages.get(i);
-      ValuePageReader valuePageReader = null;
-      if (!valuePage.isEmpty()) {
-        valuePageReader =
-            new ValuePageReader(
-                valuePage.getHeader(),
-                valuePage.getUnCompressedData(),
-                valuePage.getDataType(),
-                Decoder.getDecoderByType(valuePage.getEncoding(), valuePage.getDataType()));
-        valuePageReader.setDeleteIntervalList(valuePage.getDeleteIntervalList());
-        nonEmptyPageNum++;
+    int keptPointCount;
+    try {
+      keptPointCount = writeDecodedPage(timestamps, timePageReader, valuePages);
+    } finally {
+      for (PageLoader page : valuePages) {
+        page.clear();
       }
-      valuePage.clear();
-      valuePageReaders.add(valuePageReader);
     }
-    summary.increaseDeserializedPageNum(nonEmptyPageNum);
-
-    long processedPointNum = 0;
-    IPointReader lazyPointReader = getPointReader(timePageReader, valuePageReaders);
-    while (lazyPointReader.hasNextTimeValuePair()) {
-      TimeValuePair timeValuePair = lazyPointReader.nextTimeValuePair();
-      long currentTime = timeValuePair.getTimestamp();
-      chunkWriter.write(currentTime, timeValuePair.getValue().getVector());
-      checkAndUpdatePreviousTimestamp(currentTime);
-      processedPointNum++;
-    }
-    processedPointNum *= schemaList.size();
-    summary.increaseRewritePointNum(processedPointNum);
+    summary.increaseRewritePointNum((long) keptPointCount * schemaList.size());
 
     if (flushController.canFlushCurrentChunkWriter()) {
       flushCurrentChunkWriter();
     }
   }
 
-  protected IPointReader getPointReader(
-      TimePageReader timePageReader, List<ValuePageReader> valuePageReaders) throws IOException {
-    return new CompactionAlignedPageLazyLoadPointReader(
-        timePageReader, valuePageReaders, this.ignoreAllNullRows);
+  private int writeDecodedPage(
+      long[] timestamps, TimePageReader timePageReader, List<PageLoader> valuePages)
+      throws IOException {
+    RowSelectionPolicy policy = rowSelectionPolicy;
+    boolean hasValueDeletions = false;
+    int nonEmptyPageNum = 1;
+    for (PageLoader page : valuePages) {
+      if (page.isEmpty()) {
+        continue;
+      }
+      nonEmptyPageNum++;
+      hasValueDeletions |= page.getModifiedStatus() == ModifiedStatus.PARTIAL_DELETED;
+      // One unmodified column with a value at every timestamp rules out all-null rows.
+      if (policy == RowSelectionPolicy.FILTER_ALL_NULL_ROWS
+          && page.getModifiedStatus() == ModifiedStatus.NONE_DELETED
+          && page.getHeader().getNumOfValues() == timestamps.length) {
+        policy = RowSelectionPolicy.PRESERVE_ROWS;
+      }
+    }
+    summary.increaseDeserializedPageNum(nonEmptyPageNum);
+
+    // ValuePageReader applies value deletions while decoding. Only the column path needs to
+    // combine presence bitmaps before decoding to decide which positions to keep.
+    boolean filterByBitmap =
+        !hasValueDeletions && policy == RowSelectionPolicy.FILTER_ALL_NULL_ROWS;
+    AlignedPageRowSelection.Builder selection =
+        hasValueDeletions ? null : AlignedPageRowSelection.builder(timestamps, policy);
+    ValuePageReader[] readers = new ValuePageReader[valuePages.size()];
+    for (int i = 0; i < valuePages.size(); i++) {
+      PageLoader page = valuePages.get(i);
+      if (page.isEmpty()) {
+        continue;
+      }
+      ByteBuffer data = page.getUnCompressedData();
+      if (filterByBitmap) {
+        selection.addValuePage(AlignedPageRowSelection.getValueBitmapView(data));
+      }
+      ValuePageReader reader =
+          new ValuePageReader(
+              page.getHeader(),
+              data,
+              page.getDataType(),
+              Decoder.getDecoderByType(page.getEncoding(), page.getDataType()));
+      reader.setDeleteIntervalList(page.getDeleteIntervalList());
+      readers[i] = reader;
+    }
+
+    if (hasValueDeletions) {
+      return writeRowsWithValueDeletions(timestamps, timePageReader, readers, policy);
+    }
+
+    List<TimeRange> timeDeletions = timePageReader.getDeleteIntervalList();
+    AlignedPageRowSelection.Result rowSelection =
+        timeDeletions == null || timeDeletions.isEmpty()
+            ? selection.build(null)
+            : selection.build(timePageReader::isDeleted);
+    if (rowSelection.getKeptPointCount() > 0) {
+      writeSelectedColumnBatch(timestamps, readers, rowSelection);
+    }
+    return rowSelection.getKeptPointCount();
+  }
+
+  private int writeRowsWithValueDeletions(
+      long[] timestamps,
+      TimePageReader timePageReader,
+      ValuePageReader[] readers,
+      RowSelectionPolicy policy)
+      throws IOException {
+    TsPrimitiveType[] values = new TsPrimitiveType[readers.length];
+    int keptPointCount = 0;
+    for (int rowIndex = 0; rowIndex < timestamps.length; rowIndex++) {
+      long timestamp = timestamps[rowIndex];
+      // Advance every decoder even for time-deleted rows so later values stay aligned.
+      boolean keepRow = policy == RowSelectionPolicy.PRESERVE_ROWS;
+      for (int i = 0; i < readers.length; i++) {
+        ValuePageReader reader = readers[i];
+        values[i] = reader == null ? null : nextValueOrNull(reader, timestamp, rowIndex);
+        keepRow |= values[i] != null;
+      }
+      if (keepRow && !timePageReader.isDeleted(timestamp)) {
+        checkAndUpdatePreviousTimestamp(timestamp);
+        chunkWriter.write(timestamp, values);
+        keptPointCount++;
+      }
+    }
+    return keptPointCount;
+  }
+
+  private void writeSelectedColumnBatch(
+      long[] timestamps, ValuePageReader[] readers, AlignedPageRowSelection.Result rowSelection)
+      throws IOException {
+    boolean[] keep = rowSelection.getKeepMask();
+    int keptPointCount = rowSelection.getKeptPointCount();
+    Column[] valueColumns = new Column[readers.length];
+    for (int valueIndex = 0; valueIndex < readers.length; valueIndex++) {
+      ValuePageReader reader = readers[valueIndex];
+      if (reader == null) {
+        continue;
+      }
+      ColumnBuilder columnBuilder =
+          Type.fromTsDataType(schemaList.get(valueIndex).getType())
+              .createColumnBuilder(keptPointCount);
+      writeColumnBuilderWithNextBatch(reader, timestamps.length, keep, columnBuilder);
+      valueColumns[valueIndex] = columnBuilder.build();
+    }
+
+    if (keep == null) {
+      for (long timestamp : timestamps) {
+        checkAndUpdatePreviousTimestamp(timestamp);
+      }
+    } else {
+      // All columns have consumed their original row positions. The write index can only trail
+      // the read index, and writeBatches ignores the unused suffix.
+      int selectedIndex = 0;
+      for (int rowIndex = 0; rowIndex < timestamps.length; rowIndex++) {
+        if (keep[rowIndex]) {
+          long timestamp = timestamps[rowIndex];
+          checkAndUpdatePreviousTimestamp(timestamp);
+          timestamps[selectedIndex++] = timestamp;
+        }
+      }
+    }
+    chunkWriter.writeBatches(timestamps, valueColumns, keptPointCount);
+  }
+
+  static TsPrimitiveType nextValueOrNull(ValuePageReader reader, long timestamp, int rowIndex)
+      throws IOException {
+    // ValuePageReader indexes its bitmap directly, so trailing time rows must bypass that lookup.
+    return rowIndex < reader.getSize() ? reader.nextValue(timestamp, rowIndex) : null;
+  }
+
+  static void writeColumnBuilderWithNextBatch(
+      ValuePageReader reader, int timeRowCount, boolean[] keep, ColumnBuilder columnBuilder)
+      throws IOException {
+    // ValuePageReader's column decoder also indexes the bitmap directly up to readEndIndex.
+    int readEndIndex = Math.min(timeRowCount, reader.getSize());
+    if (keep == null) {
+      reader.writeColumnBuilderWithNextBatch(0, readEndIndex, columnBuilder);
+      columnBuilder.appendNull(timeRowCount - readEndIndex);
+      return;
+    }
+
+    // Missing trailing rows are null, but only retained rows belong in the output column.
+    reader.writeColumnBuilderWithNextBatch(readEndIndex, columnBuilder, keep);
+    for (int rowIndex = readEndIndex; rowIndex < timeRowCount; rowIndex++) {
+      if (keep[rowIndex]) {
+        columnBuilder.appendNull();
+      }
+    }
   }
 
   protected void checkAndUpdatePreviousTimestamp(long currentWritingTimestamp) {

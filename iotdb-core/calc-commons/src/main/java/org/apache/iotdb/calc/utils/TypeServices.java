@@ -3592,50 +3592,6 @@ public class TypeServices {
     void accept(int position, double value);
   }
 
-  /**
-   * Native AVG scans update state once per batch. Start from the existing sum to preserve the
-   * floating-point addition order across batches.
-   */
-  public static final TypeService<AvgInputStrategy> AVG_INPUT_STRATEGY_SERVICE =
-      cached(
-          type ->
-              switch (type.getTypeEnum()) {
-                case INT32 ->
-                    new AvgInputStrategy(
-                        TypeServices::addIntAvgInput, TypeServices::removeIntAvgInput);
-                case INT64 ->
-                    new AvgInputStrategy(
-                        TypeServices::addLongAvgInput, TypeServices::removeLongAvgInput);
-                case FLOAT ->
-                    new AvgInputStrategy(
-                        TypeServices::addFloatAvgInput, TypeServices::removeFloatAvgInput);
-                case DOUBLE ->
-                    new AvgInputStrategy(
-                        TypeServices::addDoubleAvgInput, TypeServices::removeDoubleAvgInput);
-                case BOOLEAN, DATE, TIMESTAMP, TEXT, BLOB, STRING, OBJECT, ROW, UNKNOWN, VECTOR ->
-                    new AvgInputStrategy(
-                        (state, column, mask) ->
-                            forEachSelectedPosition(
-                                column,
-                                mask,
-                                position -> {
-                                  throw new UnSupportedDataTypeException(
-                                      String.format(
-                                          CalcMessages.UNSUPPORTED_DATA_TYPE_IN_AGGREGATION_AVG,
-                                          type.getTypeEnum()));
-                                }),
-                        (state, column) ->
-                            forEachSelectedPosition(
-                                column,
-                                AggregationMask.createSelectAll(column.getPositionCount()),
-                                position -> {
-                                  throw new UnSupportedDataTypeException(
-                                      String.format(
-                                          CalcMessages.UNSUPPORTED_DATA_TYPE_IN_AGGREGATION_AVG,
-                                          type.getTypeEnum()));
-                                }));
-              });
-
   public static final TypeService<GroupedSumInput> GROUPED_SUM_INPUT_SERVICE =
       cached(
           type ->
@@ -3677,45 +3633,6 @@ public class TypeServices {
                                       type.getTypeEnum()));
                             });
               });
-
-  private static void addIntAvgInput(AvgState state, Column column, AggregationMask mask) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    boolean initialized = false;
-    int size = mask.getSelectedPositionCount();
-    if (mask.isSelectAll()) {
-      for (int i = 0; i < size; i++) {
-        if (!column.isNull(i)) {
-          sum += column.getInt(i);
-          count++;
-          initialized = true;
-        }
-      }
-    } else {
-      int[] positions = mask.getSelectedPositions();
-      for (int i = 0; i < size; i++) {
-        int position = positions[i];
-        if (!column.isNull(position)) {
-          sum += column.getInt(position);
-          count++;
-          initialized = true;
-        }
-      }
-    }
-    state.updateAvg(sum, count, initialized);
-  }
-
-  private static void removeIntAvgInput(AvgState state, Column column) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    for (int i = 0; i < column.getPositionCount(); i++) {
-      if (!column.isNull(i)) {
-        sum -= column.getInt(i);
-        count--;
-      }
-    }
-    state.updateAvg(sum, count, false);
-  }
 
   private static void addGroupedIntSumInput(
       int[] groupIds,
@@ -3773,45 +3690,6 @@ public class TypeServices {
         }
       }
     }
-  }
-
-  private static void addLongAvgInput(AvgState state, Column column, AggregationMask mask) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    boolean initialized = false;
-    int size = mask.getSelectedPositionCount();
-    if (mask.isSelectAll()) {
-      for (int i = 0; i < size; i++) {
-        if (!column.isNull(i)) {
-          sum += column.getLong(i);
-          count++;
-          initialized = true;
-        }
-      }
-    } else {
-      int[] positions = mask.getSelectedPositions();
-      for (int i = 0; i < size; i++) {
-        int position = positions[i];
-        if (!column.isNull(position)) {
-          sum += column.getLong(position);
-          count++;
-          initialized = true;
-        }
-      }
-    }
-    state.updateAvg(sum, count, initialized);
-  }
-
-  private static void removeLongAvgInput(AvgState state, Column column) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    for (int i = 0; i < column.getPositionCount(); i++) {
-      if (!column.isNull(i)) {
-        sum -= column.getLong(i);
-        count--;
-      }
-    }
-    state.updateAvg(sum, count, false);
   }
 
   private static void addGroupedLongSumInput(
@@ -3872,45 +3750,6 @@ public class TypeServices {
     }
   }
 
-  private static void addFloatAvgInput(AvgState state, Column column, AggregationMask mask) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    boolean initialized = false;
-    int size = mask.getSelectedPositionCount();
-    if (mask.isSelectAll()) {
-      for (int i = 0; i < size; i++) {
-        if (!column.isNull(i)) {
-          sum += column.getFloat(i);
-          count++;
-          initialized = true;
-        }
-      }
-    } else {
-      int[] positions = mask.getSelectedPositions();
-      for (int i = 0; i < size; i++) {
-        int position = positions[i];
-        if (!column.isNull(position)) {
-          sum += column.getFloat(position);
-          count++;
-          initialized = true;
-        }
-      }
-    }
-    state.updateAvg(sum, count, initialized);
-  }
-
-  private static void removeFloatAvgInput(AvgState state, Column column) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    for (int i = 0; i < column.getPositionCount(); i++) {
-      if (!column.isNull(i)) {
-        sum -= column.getFloat(i);
-        count--;
-      }
-    }
-    state.updateAvg(sum, count, false);
-  }
-
   private static void addGroupedFloatSumInput(
       int[] groupIds,
       Column column,
@@ -3967,45 +3806,6 @@ public class TypeServices {
         }
       }
     }
-  }
-
-  private static void addDoubleAvgInput(AvgState state, Column column, AggregationMask mask) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    boolean initialized = false;
-    int size = mask.getSelectedPositionCount();
-    if (mask.isSelectAll()) {
-      for (int i = 0; i < size; i++) {
-        if (!column.isNull(i)) {
-          sum += column.getDouble(i);
-          count++;
-          initialized = true;
-        }
-      }
-    } else {
-      int[] positions = mask.getSelectedPositions();
-      for (int i = 0; i < size; i++) {
-        int position = positions[i];
-        if (!column.isNull(position)) {
-          sum += column.getDouble(position);
-          count++;
-          initialized = true;
-        }
-      }
-    }
-    state.updateAvg(sum, count, initialized);
-  }
-
-  private static void removeDoubleAvgInput(AvgState state, Column column) {
-    double sum = state.getSumValue();
-    long count = state.getCountValue();
-    for (int i = 0; i < column.getPositionCount(); i++) {
-      if (!column.isNull(i)) {
-        sum -= column.getDouble(i);
-        count--;
-      }
-    }
-    state.updateAvg(sum, count, false);
   }
 
   private static void addGroupedDoubleSumInput(
@@ -4066,37 +3866,6 @@ public class TypeServices {
     }
   }
 
-  public interface AvgState {
-    double getSumValue();
-
-    long getCountValue();
-
-    void updateAvg(double sum, long count, boolean initialized);
-  }
-
-  @FunctionalInterface
-  private interface AvgBatchAdder {
-    void add(AvgState state, Column column, AggregationMask mask);
-  }
-
-  public static final class AvgInputStrategy {
-    private final AvgBatchAdder adder;
-    private final BiConsumer<AvgState, Column> remover;
-
-    private AvgInputStrategy(AvgBatchAdder adder, BiConsumer<AvgState, Column> remover) {
-      this.adder = adder;
-      this.remover = remover;
-    }
-
-    public void addInput(AvgState state, Column column, AggregationMask mask) {
-      adder.add(state, column, mask);
-    }
-
-    public void removeInput(AvgState state, Column column) {
-      remover.accept(state, column);
-    }
-  }
-
   @FunctionalInterface
   public interface GroupedSumInput {
     void addInput(
@@ -4151,15 +3920,27 @@ public class TypeServices {
                         null);
               };
 
+  public static final TypeService<SumInputStrategy> AVG_INPUT_STRATEGY_SERVICE =
+      cached(
+          type ->
+              AGGREGATION_NUMERIC_COLUMN_TO_DOUBLE_CONVERTER_SERVICE
+                  .call(type)
+                  .createSumInput(
+                      () ->
+                          new UnSupportedDataTypeException(
+                              String.format(
+                                  CalcMessages.UNSUPPORTED_DATA_TYPE_IN_AGGREGATION_AVG,
+                                  type.getTypeEnum()))));
+
   // Select a native loop once per batch. Keep the existing sum as the starting value so moving
   // the loop does not regroup floating-point additions across batch boundaries.
   private static void addIntSumInput(SumState state, Column column, AggregationMask mask) {
     double sum = state.getSumValue();
-    boolean initialized = false;
+    long count = state.getCountValue();
     if (mask.isSelectAll()) {
       for (int i = 0; i < column.getPositionCount(); i++) {
         if (!column.isNull(i)) {
-          initialized = true;
+          count++;
           sum += column.getInt(i);
         }
       }
@@ -4168,31 +3949,33 @@ public class TypeServices {
       for (int i = 0; i < mask.getSelectedPositionCount(); i++) {
         int position = positions[i];
         if (!column.isNull(position)) {
-          initialized = true;
+          count++;
           sum += column.getInt(position);
         }
       }
     }
-    state.updateSum(sum, initialized);
+    state.updateSum(sum, count);
   }
 
   private static void removeIntSumInput(SumState state, Column column) {
     double sum = state.getSumValue();
+    long count = state.getCountValue();
     for (int i = 0; i < column.getPositionCount(); i++) {
       if (!column.isNull(i)) {
+        count--;
         sum -= column.getInt(i);
       }
     }
-    state.updateSum(sum, false);
+    state.updateSum(sum, count);
   }
 
   private static void addLongSumInput(SumState state, Column column, AggregationMask mask) {
     double sum = state.getSumValue();
-    boolean initialized = false;
+    long count = state.getCountValue();
     if (mask.isSelectAll()) {
       for (int i = 0; i < column.getPositionCount(); i++) {
         if (!column.isNull(i)) {
-          initialized = true;
+          count++;
           sum += column.getLong(i);
         }
       }
@@ -4201,31 +3984,33 @@ public class TypeServices {
       for (int i = 0; i < mask.getSelectedPositionCount(); i++) {
         int position = positions[i];
         if (!column.isNull(position)) {
-          initialized = true;
+          count++;
           sum += column.getLong(position);
         }
       }
     }
-    state.updateSum(sum, initialized);
+    state.updateSum(sum, count);
   }
 
   private static void removeLongSumInput(SumState state, Column column) {
     double sum = state.getSumValue();
+    long count = state.getCountValue();
     for (int i = 0; i < column.getPositionCount(); i++) {
       if (!column.isNull(i)) {
+        count--;
         sum -= column.getLong(i);
       }
     }
-    state.updateSum(sum, false);
+    state.updateSum(sum, count);
   }
 
   private static void addFloatSumInput(SumState state, Column column, AggregationMask mask) {
     double sum = state.getSumValue();
-    boolean initialized = false;
+    long count = state.getCountValue();
     if (mask.isSelectAll()) {
       for (int i = 0; i < column.getPositionCount(); i++) {
         if (!column.isNull(i)) {
-          initialized = true;
+          count++;
           sum += column.getFloat(i);
         }
       }
@@ -4234,31 +4019,33 @@ public class TypeServices {
       for (int i = 0; i < mask.getSelectedPositionCount(); i++) {
         int position = positions[i];
         if (!column.isNull(position)) {
-          initialized = true;
+          count++;
           sum += column.getFloat(position);
         }
       }
     }
-    state.updateSum(sum, initialized);
+    state.updateSum(sum, count);
   }
 
   private static void removeFloatSumInput(SumState state, Column column) {
     double sum = state.getSumValue();
+    long count = state.getCountValue();
     for (int i = 0; i < column.getPositionCount(); i++) {
       if (!column.isNull(i)) {
+        count--;
         sum -= column.getFloat(i);
       }
     }
-    state.updateSum(sum, false);
+    state.updateSum(sum, count);
   }
 
   private static void addDoubleSumInput(SumState state, Column column, AggregationMask mask) {
     double sum = state.getSumValue();
-    boolean initialized = false;
+    long count = state.getCountValue();
     if (mask.isSelectAll()) {
       for (int i = 0; i < column.getPositionCount(); i++) {
         if (!column.isNull(i)) {
-          initialized = true;
+          count++;
           sum += column.getDouble(i);
         }
       }
@@ -4267,22 +4054,24 @@ public class TypeServices {
       for (int i = 0; i < mask.getSelectedPositionCount(); i++) {
         int position = positions[i];
         if (!column.isNull(position)) {
-          initialized = true;
+          count++;
           sum += column.getDouble(position);
         }
       }
     }
-    state.updateSum(sum, initialized);
+    state.updateSum(sum, count);
   }
 
   private static void removeDoubleSumInput(SumState state, Column column) {
     double sum = state.getSumValue();
+    long count = state.getCountValue();
     for (int i = 0; i < column.getPositionCount(); i++) {
       if (!column.isNull(i)) {
+        count--;
         sum -= column.getDouble(i);
       }
     }
-    state.updateSum(sum, false);
+    state.updateSum(sum, count);
   }
 
   /** Numeric inputs supported by percentile aggregations, including TIMESTAMP. */
@@ -5240,8 +5029,10 @@ public class TypeServices {
   public interface SumState {
     double getSumValue();
 
-    /** Replace the sum, retaining initialization from any earlier non-null input. */
-    void updateSum(double sum, boolean initialized);
+    long getCountValue();
+
+    /** Clear any residual sum when the last non-null value leaves the frame. */
+    void updateSum(double sum, long count);
   }
 
   @FunctionalInterface

@@ -51,6 +51,7 @@ public final class MetricsMessages {
   public static final String PROMETHEUS_REPORTER_START_FAILED =
       "PrometheusReporter 启动失败，原因：";
   public static final String PROMETHEUS_UNEXPECTED_AUTH = "意外的认证字符串：{}";
+  public static final String LOG_FAILED_TO_COLLECT_PROMETHEUS_METRICS_4C5DE8B5 = "采集 Prometheus 指标失败";
   public static final String PROMETHEUS_REPORTER_STOP_FAILED =
       "Prometheus 上报器停止失败，原因：";
   public static final String PROMETHEUS_REPORTER_STOP = "PrometheusReporter 已停止！";

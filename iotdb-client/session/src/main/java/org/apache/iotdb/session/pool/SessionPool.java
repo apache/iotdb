@@ -128,7 +128,7 @@ public class SessionPool implements ISessionPool {
 
   private String sslProtocol = SessionConfig.DEFAULT_SSL_PROTOCOL;
 
-  private ZoneId zoneId;
+  private volatile ZoneId zoneId;
   // this field only take effect in write request, nothing to do with any other type requests,
   // like query, load and so on.
   // if set to true, it means that we may redirect the write request to its corresponding leader
@@ -751,10 +751,43 @@ public class SessionPool implements ISessionPool {
             thriftMaxReusableBufferSize);
   }
 
+  private ISession getSession() throws IoTDBConnectionException {
+    for (int attempt = 0; ; attempt++) {
+      ISession session = borrowSession();
+      // A session may have been busy or still opening when the pool time zone changed.
+      ZoneId targetZone = zoneId;
+      try {
+        if (targetZone != null && !hasTimeZone(session, targetZone)) {
+          session.setTimeZone(targetZone.getId());
+        }
+        return session;
+      } catch (IoTDBConnectionException e) {
+        // Checkout precedes the caller's retry block. Replace the broken session and throw on
+        // the final attempt, before the caller has executed any operation.
+        LOGGER.warn(SessionMessages.SET_TIMEZONE_FAILED, targetZone, e);
+        cleanSessionAndMayThrowConnectionException(session, attempt, e);
+      } catch (StatementExecutionException e) {
+        releaseSession(session, false);
+        throw new IoTDBConnectionException(e);
+      } catch (RuntimeException e) {
+        releaseSession(session, false);
+        throw e;
+      }
+    }
+  }
+
+  private static boolean hasTimeZone(ISession session, ZoneId targetZone)
+      throws IoTDBConnectionException {
+    if (session instanceof Session pooledSession) {
+      return targetZone.equals(pooledSession.getConfiguredZoneId());
+    }
+    return targetZone.getId().equals(session.getTimeZone());
+  }
+
   // if this method throws an exception, either the server is broken, or the ip/port/user/password
   // is incorrect.
   @SuppressWarnings({"squid:S3776", "squid:S2446"}) // Suppress high Cognitive Complexity warning
-  private ISession getSession() throws IoTDBConnectionException {
+  private ISession borrowSession() throws IoTDBConnectionException {
     ISession session;
     synchronized (this) {
       if (closed) {
@@ -3728,10 +3761,13 @@ public class SessionPool implements ISessionPool {
   public void setTimeZone(String zoneId)
       throws StatementExecutionException, IoTDBConnectionException {
     for (int i = 0; i < RETRY; i++) {
-      ISession session = getSession();
+      ISession session = borrowSession();
       try {
         session.setTimeZone(zoneId);
+        // Publish only after the server has accepted the time zone.
+        this.zoneId = ZoneId.of(zoneId);
         putBack(session);
+        return;
       } catch (IoTDBConnectionException e) {
         // TException means the connection is broken, remove it and get a new one.
         LOGGER.warn(SessionMessages.SET_TIMEZONE_FAILED, zoneId, e);
@@ -3740,13 +3776,6 @@ public class SessionPool implements ISessionPool {
         putBack(session);
         throw e;
       }
-    }
-    this.zoneId = ZoneId.of(zoneId);
-    for (IdleSession idleSession : queue) {
-      idleSession.session.setTimeZoneOfSession(zoneId);
-    }
-    for (ISession session : occupied.keySet()) {
-      session.setTimeZoneOfSession(zoneId);
     }
   }
 

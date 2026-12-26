@@ -190,13 +190,17 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private class SubscriptionInfoVersion {
 
     private final AtomicLong latestVersion;
-    private long lastSyncedVersion;
-    private boolean isLastSyncedPipeTaskInfoEmpty;
+    private volatile long lastSyncedVersion;
+    private volatile boolean isLastSyncedSubscriptionInfoEmpty;
 
     public SubscriptionInfoVersion() {
       this.latestVersion = new AtomicLong(0);
       this.lastSyncedVersion = 0;
-      this.isLastSyncedPipeTaskInfoEmpty = false;
+      this.isLastSyncedSubscriptionInfoEmpty = false;
+    }
+
+    public long getLatestVersion() {
+      return latestVersion.get();
     }
 
     public void increaseLatestVersion() {
@@ -205,25 +209,62 @@ public class SubscriptionInfo implements SnapshotProcessor {
 
     public void updateLastSyncedVersion() {
       lastSyncedVersion = latestVersion.get();
-      isLastSyncedPipeTaskInfoEmpty =
+      isLastSyncedSubscriptionInfoEmpty =
           topicMetaKeeper.isEmpty() && consumerGroupMetaKeeper.isEmpty();
     }
 
+    public boolean tryUpdateLastSyncedVersion(final long expectedVersion) {
+      if (latestVersion.get() != expectedVersion) {
+        return false;
+      }
+      lastSyncedVersion = expectedVersion;
+      isLastSyncedSubscriptionInfoEmpty =
+          topicMetaKeeper.isEmpty() && consumerGroupMetaKeeper.isEmpty();
+      return true;
+    }
+
     public boolean canSkipNextSync() {
-      return isLastSyncedPipeTaskInfoEmpty
+      return isLastSyncedSubscriptionInfoEmpty
           && topicMetaKeeper.isEmpty()
           && consumerGroupMetaKeeper.isEmpty()
           && lastSyncedVersion == latestVersion.get();
     }
   }
 
-  /** Caller should ensure that the method is called in the lock {@link #acquireWriteLock}. */
+  public long getLatestVersion() {
+    acquireReadLock();
+    try {
+      return subscriptionInfoVersion.getLatestVersion();
+    } finally {
+      releaseReadLock();
+    }
+  }
+
   public void updateLastSyncedVersion() {
-    subscriptionInfoVersion.updateLastSyncedVersion();
+    acquireReadLock();
+    try {
+      subscriptionInfoVersion.updateLastSyncedVersion();
+    } finally {
+      releaseReadLock();
+    }
+  }
+
+  public boolean tryUpdateLastSyncedVersion(final long expectedVersion) {
+    acquireReadLock();
+    try {
+      return subscriptionInfoVersion.tryUpdateLastSyncedVersion(expectedVersion);
+    } finally {
+      releaseReadLock();
+    }
   }
 
   public boolean canSkipNextSync() {
-    return subscriptionInfoVersion.canSkipNextSync();
+    acquireReadLock();
+    try {
+      return subscriptionInfoVersion.canSkipNextSync();
+    } finally {
+      releaseReadLock();
+    }
   }
 
   /////////////////////////////// Topic ///////////////////////////////

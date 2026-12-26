@@ -831,7 +831,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
-  public SettableFuture<ConfigTaskResult> dropFunction(Model model, String udfName) {
+  public SettableFuture<ConfigTaskResult> dropFunction(
+      Model model, String udfName, boolean ifExistsCondition) {
     SettableFuture<ConfigTaskResult> future = SettableFuture.create();
     if (UDFManagementService.getInstance().checkIsBuiltInFunctionName(model, udfName)) {
       future.setException(
@@ -846,7 +847,10 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     try (ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TSStatus executionStatus =
-          client.dropFunction(new TDropFunctionReq(udfName).setModel(model));
+          client.dropFunction(
+              new TDropFunctionReq(udfName)
+                  .setModel(model)
+                  .setIfExistsCondition(ifExistsCondition));
 
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()) {
         LOGGER.warn(DataNodeQueryMessages.FAILED_TO_DROP_FUNCTION, executionStatus, udfName);
@@ -1056,11 +1060,14 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
   }
 
   @Override
-  public SettableFuture<ConfigTaskResult> dropTrigger(String triggerName) {
+  public SettableFuture<ConfigTaskResult> dropTrigger(
+      String triggerName, boolean ifExistsCondition) {
     SettableFuture<ConfigTaskResult> future = SettableFuture.create();
     try (ConfigNodeClient client =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-      final TSStatus executionStatus = client.dropTrigger(new TDropTriggerReq(triggerName));
+      final TSStatus executionStatus =
+          client.dropTrigger(
+              new TDropTriggerReq(triggerName).setIfExistsCondition(ifExistsCondition));
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != executionStatus.getCode()) {
         LOGGER.warn(DataNodeQueryMessages.FAILED_TO_DROP_TRIGGER, executionStatus, triggerName);
         future.setException(new IoTDBException(executionStatus));

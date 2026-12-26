@@ -42,6 +42,49 @@ import java.util.Properties;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 public class PropertiesTest {
+  /** The MQTT TsFile topic prefix is off (empty) by default and loaded trimmed. */
+  @Test
+  public void testMqttTsFileTopicPrefixConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final String originalValue = descriptor.getConfig().getMqttTsFileTopicPrefix();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals("", new IoTDBConfig().getMqttTsFileTopicPrefix());
+      Assert.assertEquals(
+          "", ConfigurationFileUtils.getConfigurationDefaultValue("mqtt_tsfile_topic_prefix"));
+
+      properties.setProperty("mqtt_tsfile_topic_prefix", " tsfile ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals("tsfile", descriptor.getConfig().getMqttTsFileTopicPrefix());
+    } finally {
+      descriptor.getConfig().setMqttTsFileTopicPrefix(originalValue);
+    }
+  }
+
+  /** The tablet conversion threshold for MQTT TsFiles is off (-1) by default and loaded. */
+  @Test
+  public void testMqttTsFileTabletConversionThresholdConfiguration() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final long originalValue = descriptor.getConfig().getMqttTsFileTabletConversionThresholdBytes();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals(-1L, new IoTDBConfig().getMqttTsFileTabletConversionThresholdBytes());
+      Assert.assertEquals(
+          "-1",
+          ConfigurationFileUtils.getConfigurationDefaultValue(
+              "mqtt_tsfile_tablet_conversion_threshold_bytes"));
+
+      properties.setProperty("mqtt_tsfile_tablet_conversion_threshold_bytes", " 65536 ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals(
+          65536L, descriptor.getConfig().getMqttTsFileTabletConversionThresholdBytes());
+    } finally {
+      descriptor.getConfig().setMqttTsFileTabletConversionThresholdBytes(originalValue);
+    }
+  }
+
   /**
    * Verifies that WAL file-list caching defaults on, supports startup override, and is
    * restart-only.
@@ -290,6 +333,34 @@ public class PropertiesTest {
       Assert.assertEquals(0, descriptor.getConfig().getCopyToAllowedExportDirs().length);
     } finally {
       descriptor.getConfig().setCopyToAllowedExportDirs(originalDirs);
+    }
+  }
+
+  @Test
+  public void testHotReloadReadTsFileAllowedDirs() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final String[] originalDirs = descriptor.getConfig().getReadTsFileAllowedDirs().clone();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals(0, new IoTDBConfig().getReadTsFileAllowedDirs().length);
+
+      properties.setProperty("read_tsfile_allowed_dirs", " read-tsfile-a , ,read-tsfile-b, ");
+      descriptor.loadHotModifiedProps(properties);
+      final String[] reloadedDirs = descriptor.getConfig().getReadTsFileAllowedDirs();
+      Assert.assertEquals(2, reloadedDirs.length);
+      Assert.assertTrue(reloadedDirs[0], reloadedDirs[0].endsWith("read-tsfile-a"));
+      Assert.assertTrue(reloadedDirs[1], reloadedDirs[1].endsWith("read-tsfile-b"));
+
+      properties.setProperty("read_tsfile_allowed_dirs", "");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(0, descriptor.getConfig().getReadTsFileAllowedDirs().length);
+
+      properties.remove("read_tsfile_allowed_dirs");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(0, descriptor.getConfig().getReadTsFileAllowedDirs().length);
+    } finally {
+      descriptor.getConfig().setReadTsFileAllowedDirs(originalDirs);
     }
   }
 
