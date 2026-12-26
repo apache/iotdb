@@ -85,7 +85,9 @@ public class IoTDBPipeMetaRestartIT extends AbstractPipeTreeModelManualSharedClu
     }
 
     createTimeseries(0, 10);
+    TestUtils.awaitAllRegionsRunning(senderEnv);
     restartClusters();
+    awaitPipeRunning("testPipe");
     createTimeseries(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(
@@ -134,7 +136,9 @@ public class IoTDBPipeMetaRestartIT extends AbstractPipeTreeModelManualSharedClu
     }
 
     createDatabases(0, 10);
+    TestUtils.awaitAllRegionsRunning(senderEnv);
     restartClusters();
+    awaitPipeRunning("testPipe");
     createDatabases(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(
@@ -164,7 +168,7 @@ public class IoTDBPipeMetaRestartIT extends AbstractPipeTreeModelManualSharedClu
     }
   }
 
-  private void restartClusters() {
+  private void restartClusters() throws Exception {
     // Keep the receiver available while the sender restores its pipe tasks: restarting both at
     // once can fail the recovery handshake and wait for the next periodic metadata sync.
     // Propagate restart failures so an unsuccessful recovery cannot pass without the assertions.

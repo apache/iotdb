@@ -141,6 +141,7 @@ public abstract class AbstractPipeTreeModelSharedClusterIT extends AbstractPipeD
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, false);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, false);
     }
   }
 }
