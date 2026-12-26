@@ -105,7 +105,7 @@ public class TreeDeletionEntry extends ModEntry {
   public void deserialize(InputStream stream) throws IOException {
     super.deserialize(stream);
     try {
-      this.pathPattern = getMeasurementPath(ReadWriteIOUtils.readVarIntString(stream));
+      this.pathPattern = getMeasurementPath(ModEntry.readString(stream));
     } catch (IllegalPathException e) {
       throw new IOException(e);
     }
@@ -115,7 +115,7 @@ public class TreeDeletionEntry extends ModEntry {
   public void deserialize(ByteBuffer buffer) {
     super.deserialize(buffer);
     try {
-      this.pathPattern = getMeasurementPath(ReadWriteIOUtils.readVarIntString(buffer));
+      this.pathPattern = getMeasurementPath(ModEntry.readString(buffer));
     } catch (IllegalPathException e) {
       throw new IllegalArgumentException(e);
     }

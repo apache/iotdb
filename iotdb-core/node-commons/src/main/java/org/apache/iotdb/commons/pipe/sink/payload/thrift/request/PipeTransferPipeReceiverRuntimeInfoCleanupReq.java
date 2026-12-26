@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.tsfile.utils.PublicBAOS;
@@ -74,8 +75,8 @@ public class PipeTransferPipeReceiverRuntimeInfoCleanupReq extends TPipeTransfer
     req.body = transferReq.body;
 
     final ByteBuffer bodyBuffer = transferReq.body.duplicate();
-    req.pipeName = ReadWriteIOUtils.readString(bodyBuffer);
-    req.pipeCreationTime = ReadWriteIOUtils.readLong(bodyBuffer);
+    req.pipeName = PipeTransferBodyReader.readString(bodyBuffer);
+    req.pipeCreationTime = PipeTransferBodyReader.readLong(bodyBuffer);
     return req;
   }
 

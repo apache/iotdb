@@ -23,7 +23,6 @@ import org.apache.iotdb.db.utils.io.BufferSerializable;
 import org.apache.iotdb.db.utils.io.StreamSerializable;
 
 import org.apache.tsfile.file.metadata.IDeviceID;
-import org.apache.tsfile.file.metadata.IDeviceID.Deserializer;
 import org.apache.tsfile.utils.Accountable;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteForEncodingUtils;
@@ -226,12 +225,12 @@ public abstract class TagPredicate implements StreamSerializable, BufferSerializ
 
     @Override
     public void deserialize(InputStream stream) throws IOException {
-      deviceID = Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(stream);
+      deviceID = ModEntry.readDeviceID(stream);
     }
 
     @Override
     public void deserialize(ByteBuffer buffer) {
-      deviceID = Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(buffer);
+      deviceID = ModEntry.readDeviceID(buffer);
     }
 
     @Override
@@ -317,13 +316,13 @@ public abstract class TagPredicate implements StreamSerializable, BufferSerializ
 
     @Override
     public void deserialize(InputStream stream) throws IOException {
-      pattern = ReadWriteIOUtils.readVarIntString(stream);
+      pattern = ModEntry.readString(stream);
       segmentIndex = ReadWriteForEncodingUtils.readVarInt(stream);
     }
 
     @Override
     public void deserialize(ByteBuffer buffer) {
-      pattern = ReadWriteIOUtils.readVarIntString(buffer);
+      pattern = ModEntry.readString(buffer);
       segmentIndex = ReadWriteForEncodingUtils.readVarInt(buffer);
     }
 
@@ -368,8 +367,10 @@ public abstract class TagPredicate implements StreamSerializable, BufferSerializ
 
   public static class DeviceIn extends TagPredicate {
 
+    // Upper bound for the initial capacity; entries beyond it are still parsed.
+    private static final int MAX_DEVICE_ID_COUNT = 100;
     public static final long SHALLOW_SIZE = RamUsageEstimator.shallowSizeOfInstance(DeviceIn.class);
-    private final Set<IDeviceID> deviceIDs = new HashSet<>();
+    private Set<IDeviceID> deviceIDs = new HashSet<>();
 
     public DeviceIn(Collection<IDeviceID> deviceIDs) {
       super(TagPredicateType.DEVICE_IN);
@@ -417,16 +418,18 @@ public abstract class TagPredicate implements StreamSerializable, BufferSerializ
     @Override
     public void deserialize(InputStream stream) throws IOException {
       int size = ReadWriteForEncodingUtils.readVarInt(stream);
+      deviceIDs = new HashSet<>(size > 0 ? Math.min(size, MAX_DEVICE_ID_COUNT) : 0);
       for (int i = 0; i < size; i++) {
-        deviceIDs.add(Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(stream));
+        deviceIDs.add(ModEntry.readDeviceID(stream));
       }
     }
 
     @Override
     public void deserialize(ByteBuffer buffer) {
       int size = ReadWriteForEncodingUtils.readVarInt(buffer);
+      deviceIDs = new HashSet<>(size > 0 ? Math.min(size, MAX_DEVICE_ID_COUNT) : 0);
       for (int i = 0; i < size; i++) {
-        deviceIDs.add(Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(buffer));
+        deviceIDs.add(ModEntry.readDeviceID(buffer));
       }
     }
 

@@ -27,6 +27,8 @@ import org.apache.iotdb.db.storageengine.dataregion.modification.TagPredicate.Se
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.IDeviceID.Factory;
 import org.apache.tsfile.read.common.TimeRange;
+import org.apache.tsfile.utils.ReadWriteForEncodingUtils;
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -71,6 +73,76 @@ public class TableDeletionEntryTest {
     assertThrows(
         EOFException.class,
         () -> TagPredicate.TagPredicateType.deserialize(new ByteArrayInputStream(new byte[0])));
+  }
+
+  @Test
+  public void testRejectExcessiveMeasurementNameCount() throws IOException {
+    assertMalformedDeletionEntry(buildTableDeletionEntryWithExcessiveMeasurementCount());
+  }
+
+  @Test
+  public void testRejectExcessiveDeviceIdCount() throws IOException {
+    assertMalformedDeletionEntry(buildTableDeletionEntryWithExcessiveDeviceIdCount());
+  }
+
+  @Test
+  public void testRejectExcessiveTableNameLength() throws IOException {
+    final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+    bos.write(ModEntry.ModType.TABLE_DELETION.getTypeNum());
+    ReadWriteIOUtils.write(0L, bos);
+    ReadWriteIOUtils.write(0L, bos);
+    ReadWriteForEncodingUtils.writeVarInt(1_000_000_000, bos);
+
+    assertMalformedDeletionEntry(bos.toByteArray());
+  }
+
+  @Test
+  public void testRejectExcessiveMeasurementStringLength() throws IOException {
+    final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+    writeTableDeletionEntryPrefix(bos, TagPredicate.TagPredicateType.NOP);
+    ReadWriteForEncodingUtils.writeVarInt(1, bos);
+    ReadWriteForEncodingUtils.writeVarInt(1_000_000_000, bos);
+
+    assertMalformedDeletionEntry(bos.toByteArray());
+  }
+
+  @Test
+  public void testRejectExcessiveDeviceIdSegmentCount() throws IOException {
+    final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+    writeTableDeletionEntryPrefix(bos, TagPredicate.TagPredicateType.DEVICE_IN);
+    ReadWriteForEncodingUtils.writeVarInt(1, bos);
+    ReadWriteForEncodingUtils.writeUnsignedVarInt(1_000_000_000, bos);
+
+    assertMalformedDeletionEntry(bos.toByteArray());
+  }
+
+  private static void assertMalformedDeletionEntry(final byte[] bytes) {
+    assertThrows(IOException.class, () -> ModEntry.createFrom(new ByteArrayInputStream(bytes)));
+    assertThrows(IllegalArgumentException.class, () -> ModEntry.createFrom(ByteBuffer.wrap(bytes)));
+  }
+
+  private static byte[] buildTableDeletionEntryWithExcessiveMeasurementCount() throws IOException {
+    final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+    writeTableDeletionEntryPrefix(bos, TagPredicate.TagPredicateType.NOP);
+    ReadWriteForEncodingUtils.writeVarInt(1_000_000_000, bos);
+    return bos.toByteArray();
+  }
+
+  private static byte[] buildTableDeletionEntryWithExcessiveDeviceIdCount() throws IOException {
+    final ByteArrayOutputStream bos = new ByteArrayOutputStream();
+    writeTableDeletionEntryPrefix(bos, TagPredicate.TagPredicateType.DEVICE_IN);
+    ReadWriteForEncodingUtils.writeVarInt(1_000_000_000, bos);
+    return bos.toByteArray();
+  }
+
+  private static void writeTableDeletionEntryPrefix(
+      final ByteArrayOutputStream bos, final TagPredicate.TagPredicateType tagPredicateType)
+      throws IOException {
+    bos.write(ModEntry.ModType.TABLE_DELETION.getTypeNum());
+    ReadWriteIOUtils.write(0L, bos);
+    ReadWriteIOUtils.write(0L, bos);
+    ReadWriteIOUtils.writeVar("table1", bos);
+    tagPredicateType.serialize(bos);
   }
 
   @Test

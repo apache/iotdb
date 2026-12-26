@@ -872,6 +872,9 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
   // Support null in fileName list, which means that this file is optional and is currently absent
   protected final TPipeTransferResp handleTransferFileSealV2(final PipeTransferFileSealReqV2 req) {
     final List<String> fileNames = req.getFileNames();
+    final String tsFileName = fileNames.isEmpty() ? null : fileNames.get(fileNames.size() - 1);
+    final boolean isTsFileSealWithMod =
+        req.getType() == PipeRequestType.TRANSFER_TS_FILE_SEAL_WITH_MOD.getType();
     TSStatus loadStatus = null;
     boolean shouldPreserveSealedFiles = false;
     try {
@@ -905,10 +908,27 @@ public abstract class IoTDBFileReceiver implements IoTDBReceiver {
       for (int i = 0; i < fileNames.size(); ++i) {
         final String fileName = fileNames.get(i);
         if (Objects.nonNull(fileName)) {
-          final TPipeTransferResp resp =
-              i == fileNames.size() - 1
-                  ? checkFinalFileSeal(fileName, req.getFileLengths().get(i))
-                  : checkNonFinalFileSeal(files.get(i), fileName, req.getFileLengths().get(i));
+          final TPipeTransferResp resp;
+          if (i == fileNames.size() - 1) {
+            resp = checkFinalFileSeal(fileName, req.getFileLengths().get(i));
+          } else {
+            if (isTsFileSealWithMod
+                && !PipeReceiverFilePathUtils.isExpectedModSidecarFileName(fileName, tsFileName)) {
+              final TSStatus status =
+                  RpcUtils.getStatus(
+                      TSStatusCode.PIPE_TRANSFER_FILE_ERROR,
+                      String.format(
+                          PipeMessages
+                              .INVALID_MODIFICATION_FILE_NAME_ARG_FOR_TSFILE_ARG_EXPECTED_ARG_OR_ARG_B5CCC358,
+                          fileName,
+                          tsFileName,
+                          tsFileName + PipeReceiverFilePathUtils.LEGACY_MOD_FILE_SUFFIX,
+                          tsFileName + PipeReceiverFilePathUtils.MOD_FILE_SUFFIX));
+              PipeLogger.log(LOGGER::warn, status.getMessage());
+              return new TPipeTransferResp(status);
+            }
+            resp = checkNonFinalFileSeal(files.get(i), fileName, req.getFileLengths().get(i));
+          }
           if (Objects.nonNull(resp)) {
             return resp;
           }

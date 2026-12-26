@@ -141,6 +141,22 @@ public class PipeTransferSliceReqBuilderTest {
   }
 
   @Test
+  public void testRejectOversizedSliceBodyLength() {
+    final ByteBuffer body =
+        ByteBuffer.allocate(Integer.BYTES + Short.BYTES + Integer.BYTES + Integer.BYTES);
+    body.putInt(0);
+    body.putShort((short) 0);
+    body.putInt(0);
+    body.putInt(1_000_000_000);
+    body.flip();
+    final TPipeTransferReq req = new TPipeTransferReq();
+    req.body = body;
+
+    Assert.assertThrows(
+        IllegalArgumentException.class, () -> PipeTransferSliceReq.fromTPipeTransferReq(req));
+  }
+
+  @Test
   public void testSliceReqHandlerRejectsOversizedSlices() throws IOException {
     final TPipeTransferReq req = createReq(IoTDBSinkRequestVersion.VERSION_1.getVersion(), 6);
     final PipeTransferSliceReq firstSlice =

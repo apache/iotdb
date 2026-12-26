@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.pipe.sink.payload.iotconsensusv2.request;
 
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.consensus.iotconsensusv2.thrift.TCommitId;
 import org.apache.iotdb.consensus.iotconsensusv2.thrift.TIoTConsensusV2TransferReq;
 
@@ -87,9 +88,9 @@ public abstract class IoTConsensusV2TransferFilePieceReq extends TIoTConsensusV2
   protected final IoTConsensusV2TransferFilePieceReq translateFromTIoTConsensusV2TransferReq(
       TIoTConsensusV2TransferReq transferReq) {
 
-    fileName = ReadWriteIOUtils.readString(transferReq.body);
-    startWritingOffset = ReadWriteIOUtils.readLong(transferReq.body);
-    filePiece = ReadWriteIOUtils.readBinary(transferReq.body).getValues();
+    fileName = PipeTransferBodyReader.readString(transferReq.body);
+    startWritingOffset = PipeTransferBodyReader.readLong(transferReq.body);
+    filePiece = PipeTransferBodyReader.readBinary(transferReq.body);
 
     version = transferReq.version;
     type = transferReq.type;
