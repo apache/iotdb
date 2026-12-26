@@ -463,7 +463,7 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   @Override
   public IConfigTask visitShowDeleteTimeSeriesProgress(
       ShowDeleteTimeSeriesProgressStatement statement, MPPQueryContext context) {
-    return new ShowDeleteTimeSeriesProgressTask();
+    return new ShowDeleteTimeSeriesProgressTask(statement.getProcedureId());
   }
 
   @Override

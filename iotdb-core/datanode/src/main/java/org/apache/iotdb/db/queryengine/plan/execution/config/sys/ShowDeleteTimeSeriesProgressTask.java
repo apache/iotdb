@@ -38,10 +38,20 @@ import java.util.Collections;
 import java.util.List;
 
 public class ShowDeleteTimeSeriesProgressTask implements IConfigTask {
+  private final Long procedureId;
+
+  public ShowDeleteTimeSeriesProgressTask() {
+    this(null);
+  }
+
+  public ShowDeleteTimeSeriesProgressTask(Long procedureId) {
+    this.procedureId = procedureId;
+  }
+
   @Override
   public ListenableFuture<ConfigTaskResult> execute(IConfigTaskExecutor executor)
       throws InterruptedException {
-    return executor.showDeleteTimeSeriesProgress();
+    return executor.showDeleteTimeSeriesProgress(procedureId);
   }
 
   public static void buildTsBlock(
