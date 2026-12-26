@@ -572,21 +572,26 @@ public class PartitionManager {
 
   /** Used to repair the lost data partition table */
   public TSStatus dataPartitionTableIntegrityCheck() {
-    if (configManager
-            .getProcedureManager()
-            .isExistUnfinishedProcedure(DataPartitionTableIntegrityCheckProcedure.class)
-        || !dataPartitionTableIntegrityCheckProcedureRunning.compareAndSet(false, true)) {
-      return RpcUtils.getStatus(
-          TSStatusCode.OVERLAP_WITH_EXISTING_TASK,
-          ManagerMessages.DATAPARTITIONTABLEINTEGRITYCHECKPROCEDURE_IS_ALREADY_SUBMITTED);
-    }
+    acquirePartitionCreation();
+    try {
+      if (configManager
+              .getProcedureManager()
+              .isExistUnfinishedProcedure(DataPartitionTableIntegrityCheckProcedure.class)
+          || !dataPartitionTableIntegrityCheckProcedureRunning.compareAndSet(false, true)) {
+        return RpcUtils.getStatus(
+            TSStatusCode.OVERLAP_WITH_EXISTING_TASK,
+            ManagerMessages.DATAPARTITIONTABLEINTEGRITYCHECKPROCEDURE_IS_ALREADY_SUBMITTED);
+      }
 
-    synchronized (this) {
-      DataPartitionTableIntegrityCheckProcedure procedure =
-          new DataPartitionTableIntegrityCheckProcedure();
-      getProcedureManager().getExecutor().submitProcedure(procedure);
+      synchronized (this) {
+        DataPartitionTableIntegrityCheckProcedure procedure =
+            new DataPartitionTableIntegrityCheckProcedure();
+        getProcedureManager().getExecutor().submitProcedure(procedure);
+      }
+      return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    } finally {
+      releasePartitionCreation();
     }
-    return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
   }
 
   public void markDataPartitionTableIntegrityCheckProcedureFinished() {

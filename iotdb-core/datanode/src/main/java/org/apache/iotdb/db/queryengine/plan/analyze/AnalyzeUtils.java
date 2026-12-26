@@ -201,9 +201,11 @@ public class AnalyzeUtils {
               removeLogicalView
                   ? removeLogicalView(analysis, insertBaseStatement, context)
                   : insertBaseStatement;
-          return analysis.isFinishQueryAfterAnalyze()
-              ? Collections.emptyList()
-              : partitionQueryParamComputation.compute(realStatementHolder[0], context);
+          if (analysis.isFinishQueryAfterAnalyze()) {
+            return Collections.emptyList();
+          }
+          analysis.setRealStatement(realStatementHolder[0]);
+          return partitionQueryParamComputation.compute(realStatementHolder[0], context);
         });
     return realStatementHolder[0];
   }

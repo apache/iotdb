@@ -275,6 +275,55 @@ public class AnalyzeUtilsTest {
   }
 
   @Test
+  public void testPartitionRevalidationUpdatesRealStatement() throws Exception {
+    final InsertRowStatement revalidatedStatement = new InsertRowStatement();
+    revalidatedStatement.setDevicePath(new PartialPath("root.sg.d1"));
+    revalidatedStatement.setMeasurements(new String[] {"s1"});
+    revalidatedStatement.setDataTypes(new TSDataType[] {TSDataType.INT64});
+    revalidatedStatement.setValues(new Object[] {1L});
+    revalidatedStatement.setTime(1L);
+
+    final AtomicBoolean firstLogicalViewRemoval = new AtomicBoolean(true);
+    final InsertRowStatement inputStatement =
+        new InsertRowStatement() {
+          @Override
+          public InsertBaseStatement removeLogicalView() {
+            return firstLogicalViewRemoval.getAndSet(false) ? this : revalidatedStatement;
+          }
+        };
+    inputStatement.setDevicePath(new PartialPath("root.sg.d1"));
+    inputStatement.setMeasurements(new String[] {"s1"});
+    inputStatement.setDataTypes(new TSDataType[] {TSDataType.INT64});
+    inputStatement.setValues(new Object[] {1L});
+    inputStatement.setTime(1L);
+
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("real_statement_revalidation"));
+    context.setSession(Mockito.mock(SessionInfo.class));
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final SchemaLockType lockType = SchemaLockType.VALIDATE_VS_DELETION_TREE;
+    final DataPartition partition = Mockito.mock(DataPartition.class);
+    final Analysis analysis = new Analysis();
+
+    lockManager.takeReadLock(context, lockType);
+    try {
+      final InsertBaseStatement realStatement =
+          AnalyzeUtils.analyzeInsert(
+              context,
+              inputStatement,
+              () -> {},
+              (params, userName) -> partition,
+              AnalyzeUtils::computeTreeDataPartitionParams,
+              analysis,
+              true);
+
+      assertSame(revalidatedStatement, realStatement);
+      assertSame(revalidatedStatement, analysis.getTreeStatement());
+    } finally {
+      lockManager.releaseReadLock(context);
+    }
+  }
+
+  @Test
   public void testPartitionRevalidationRestoresPartialInsertInput() throws Exception {
     final InsertRowStatement row = new InsertRowStatement();
     row.setDevicePath(new PartialPath("root.sg.d1"));

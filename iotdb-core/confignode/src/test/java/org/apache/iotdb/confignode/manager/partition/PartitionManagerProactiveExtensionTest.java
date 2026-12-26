@@ -45,6 +45,9 @@ import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
 import org.apache.iotdb.confignode.manager.schema.ClusterSchemaManager;
 import org.apache.iotdb.confignode.persistence.partition.PartitionInfo;
+import org.apache.iotdb.confignode.procedure.ProcedureExecutor;
+import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
+import org.apache.iotdb.confignode.procedure.impl.partition.DataPartitionTableIntegrityCheckProcedure;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
 import org.apache.iotdb.rpc.RpcUtils;
@@ -70,6 +73,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -647,8 +651,13 @@ public class PartitionManagerProactiveExtensionTest {
     configureDataPartitionConsensusAndAllocation();
 
     CountDownLatch callbackAcquiredMonitor = new CountDownLatch(1);
+    CountDownLatch integrityCheckFinished = new CountDownLatch(1);
     AtomicBoolean acquiredBeforeProcedureReturned = new AtomicBoolean();
+    AtomicBoolean integrityCheckFinishedBeforeCreation = new AtomicBoolean();
+    AtomicReference<TSStatus> integrityCheckStatus = new AtomicReference<>();
     AtomicReference<Thread> callbackThread = new AtomicReference<>();
+    ProcedureExecutor<ConfigNodeProcedureEnv> procedureExecutor = mock(ProcedureExecutor.class);
+    when(procedureManager.getExecutor()).thenReturn(procedureExecutor);
     doAnswer(
             invocation -> {
               Thread callback =
@@ -662,6 +671,19 @@ public class PartitionManagerProactiveExtensionTest {
               callback.start();
               acquiredBeforeProcedureReturned.set(
                   callbackAcquiredMonitor.await(1, TimeUnit.SECONDS));
+              Thread integrityCheckThread =
+                  new Thread(
+                      () -> {
+                        try {
+                          integrityCheckStatus.set(
+                              partitionManager.dataPartitionTableIntegrityCheck());
+                        } finally {
+                          integrityCheckFinished.countDown();
+                        }
+                      });
+              integrityCheckThread.start();
+              integrityCheckFinishedBeforeCreation.set(
+                  integrityCheckFinished.await(100, TimeUnit.MILLISECONDS));
               partitionInfo.createRegionGroups(invocation.getArgument(1));
               return RpcUtils.SUCCESS_STATUS;
             })
@@ -676,6 +698,10 @@ public class PartitionManagerProactiveExtensionTest {
             .getStatus());
     callbackThread.get().join(1000);
     assertTrue(acquiredBeforeProcedureReturned.get());
+    assertTrue(integrityCheckFinished.await(1, TimeUnit.SECONDS));
+    assertFalse(integrityCheckFinishedBeforeCreation.get());
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), integrityCheckStatus.get().getCode());
+    verify(procedureExecutor).submitProcedure(any(DataPartitionTableIntegrityCheckProcedure.class));
   }
 
   @Test
