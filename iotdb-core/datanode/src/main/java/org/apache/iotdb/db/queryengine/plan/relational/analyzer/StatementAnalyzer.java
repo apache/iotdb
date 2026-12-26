@@ -1478,7 +1478,7 @@ public class StatementAnalyzer {
               () -> SchemaValidator.validate(metadata, insert, context, accessControl),
               context.isTestInsert()
                   ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-                  : metadata::getOrCreateDataPartition,
+                  : metadata.getOrCreateDataPartitionQueryFunc(),
               AnalyzeUtils::computeTableDataPartitionParams,
               analysis,
               false);

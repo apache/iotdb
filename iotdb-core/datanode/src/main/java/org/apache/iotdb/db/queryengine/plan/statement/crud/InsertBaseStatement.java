@@ -470,6 +470,149 @@ public abstract class InsertBaseStatement extends Statement implements Accountab
     this.hasSemanticChecked = semanticChecked;
   }
 
+  /**
+   * Captures the mutable state that schema validation may update. A partition lookup can release
+   * the schema read lock and validate the same statement again after the RPC returns. Restoring
+   * this state before that validation keeps the second pass equivalent to validating the original
+   * client input.
+   */
+  public final SchemaValidationState captureSchemaValidationState() {
+    return new SchemaValidationState(
+        isAligned,
+        measurementSchemas == null ? null : measurementSchemas.clone(),
+        measurements == null ? null : measurements.clone(),
+        dataTypes == null ? null : dataTypes.clone(),
+        typeConvertors == null ? null : typeConvertors.clone(),
+        inputLocations == null ? null : inputLocations.clone(),
+        failedMeasurementIndex2Info == null ? null : new HashMap<>(failedMeasurementIndex2Info),
+        columnCategories == null ? null : columnCategories.clone(),
+        tagColumnIndices == null ? null : new ArrayList<>(tagColumnIndices),
+        attrColumnIndices == null ? null : new ArrayList<>(attrColumnIndices),
+        writeToTable,
+        logicalViewSchemaList == null ? null : new ArrayList<>(logicalViewSchemaList),
+        indexOfSourcePathsOfLogicalViews == null
+            ? null
+            : new ArrayList<>(indexOfSourcePathsOfLogicalViews),
+        recordedBeginOfLogicalViewSchemaList,
+        recordedEndOfLogicalViewSchemaList,
+        databaseName,
+        ramBytesUsed,
+        hasSemanticChecked,
+        attributeColumnsPresent,
+        toLowerCaseApplied,
+        captureSchemaValidationStateAdditional());
+  }
+
+  public final void restoreSchemaValidationState(final SchemaValidationState state) {
+    isAligned = state.isAligned;
+    measurementSchemas = state.measurementSchemas == null ? null : state.measurementSchemas.clone();
+    measurements = state.measurements == null ? null : state.measurements.clone();
+    dataTypes = state.dataTypes == null ? null : state.dataTypes.clone();
+    typeConvertors = state.typeConvertors == null ? null : state.typeConvertors.clone();
+    inputLocations = state.inputLocations == null ? null : state.inputLocations.clone();
+    failedMeasurementIndex2Info =
+        state.failedMeasurementIndex2Info == null
+            ? null
+            : new HashMap<>(state.failedMeasurementIndex2Info);
+    columnCategories = state.columnCategories == null ? null : state.columnCategories.clone();
+    tagColumnIndices =
+        state.tagColumnIndices == null ? null : new ArrayList<>(state.tagColumnIndices);
+    attrColumnIndices =
+        state.attrColumnIndices == null ? null : new ArrayList<>(state.attrColumnIndices);
+    writeToTable = state.writeToTable;
+    logicalViewSchemaList =
+        state.logicalViewSchemaList == null ? null : new ArrayList<>(state.logicalViewSchemaList);
+    indexOfSourcePathsOfLogicalViews =
+        state.indexOfSourcePathsOfLogicalViews == null
+            ? null
+            : new ArrayList<>(state.indexOfSourcePathsOfLogicalViews);
+    recordedBeginOfLogicalViewSchemaList = state.recordedBeginOfLogicalViewSchemaList;
+    recordedEndOfLogicalViewSchemaList = state.recordedEndOfLogicalViewSchemaList;
+    databaseName = state.databaseName;
+    ramBytesUsed = state.ramBytesUsed;
+    hasSemanticChecked = state.hasSemanticChecked;
+    attributeColumnsPresent = state.attributeColumnsPresent;
+    toLowerCaseApplied = state.toLowerCaseApplied;
+    restoreSchemaValidationStateAdditional(state.additionalState);
+  }
+
+  protected Object captureSchemaValidationStateAdditional() {
+    return null;
+  }
+
+  protected void restoreSchemaValidationStateAdditional(final Object state) {
+    // Subclasses restore their input arrays and caches here.
+  }
+
+  public static final class SchemaValidationState {
+    private final boolean isAligned;
+    private final MeasurementSchema[] measurementSchemas;
+    private final String[] measurements;
+    private final TSDataType[] dataTypes;
+    private final Type[] typeConvertors;
+    private final InputLocation[] inputLocations;
+    private final Map<Integer, FailedMeasurementInfo> failedMeasurementIndex2Info;
+    private final TsTableColumnCategory[] columnCategories;
+    private final List<Integer> tagColumnIndices;
+    private final List<Integer> attrColumnIndices;
+    private final boolean writeToTable;
+    private final List<LogicalViewSchema> logicalViewSchemaList;
+    private final List<Integer> indexOfSourcePathsOfLogicalViews;
+    private final int recordedBeginOfLogicalViewSchemaList;
+    private final int recordedEndOfLogicalViewSchemaList;
+    private final String databaseName;
+    private final long ramBytesUsed;
+    private final boolean hasSemanticChecked;
+    private final boolean attributeColumnsPresent;
+    private final boolean toLowerCaseApplied;
+    private final Object additionalState;
+
+    private SchemaValidationState(
+        final boolean isAligned,
+        final MeasurementSchema[] measurementSchemas,
+        final String[] measurements,
+        final TSDataType[] dataTypes,
+        final Type[] typeConvertors,
+        final InputLocation[] inputLocations,
+        final Map<Integer, FailedMeasurementInfo> failedMeasurementIndex2Info,
+        final TsTableColumnCategory[] columnCategories,
+        final List<Integer> tagColumnIndices,
+        final List<Integer> attrColumnIndices,
+        final boolean writeToTable,
+        final List<LogicalViewSchema> logicalViewSchemaList,
+        final List<Integer> indexOfSourcePathsOfLogicalViews,
+        final int recordedBeginOfLogicalViewSchemaList,
+        final int recordedEndOfLogicalViewSchemaList,
+        final String databaseName,
+        final long ramBytesUsed,
+        final boolean hasSemanticChecked,
+        final boolean attributeColumnsPresent,
+        final boolean toLowerCaseApplied,
+        final Object additionalState) {
+      this.isAligned = isAligned;
+      this.measurementSchemas = measurementSchemas;
+      this.measurements = measurements;
+      this.dataTypes = dataTypes;
+      this.typeConvertors = typeConvertors;
+      this.inputLocations = inputLocations;
+      this.failedMeasurementIndex2Info = failedMeasurementIndex2Info;
+      this.columnCategories = columnCategories;
+      this.tagColumnIndices = tagColumnIndices;
+      this.attrColumnIndices = attrColumnIndices;
+      this.writeToTable = writeToTable;
+      this.logicalViewSchemaList = logicalViewSchemaList;
+      this.indexOfSourcePathsOfLogicalViews = indexOfSourcePathsOfLogicalViews;
+      this.recordedBeginOfLogicalViewSchemaList = recordedBeginOfLogicalViewSchemaList;
+      this.recordedEndOfLogicalViewSchemaList = recordedEndOfLogicalViewSchemaList;
+      this.databaseName = databaseName;
+      this.ramBytesUsed = ramBytesUsed;
+      this.hasSemanticChecked = hasSemanticChecked;
+      this.attributeColumnsPresent = attributeColumnsPresent;
+      this.toLowerCaseApplied = toLowerCaseApplied;
+      this.additionalState = additionalState;
+    }
+  }
+
   public boolean hasFailedMeasurements() {
     return failedMeasurementIndex2Info != null && !failedMeasurementIndex2Info.isEmpty();
   }

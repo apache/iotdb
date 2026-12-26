@@ -54,7 +54,7 @@ public class TreeDeviceNormalSchema implements IDeviceSchema {
   }
 
   public SchemaCacheEntry getSchemaCacheEntry(final String measurement) {
-    return measurementMap.get(measurement);
+    return measurement == null ? null : measurementMap.get(measurement);
   }
 
   public int update(final List<IMeasurementSchemaInfo> schemaInfoList) {

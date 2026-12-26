@@ -21,12 +21,14 @@ package org.apache.iotdb.relational.it.db.it.udf;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.TableBuiltinTableFunction;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinAggregationFunction;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.function.DataNodeTableBuiltinTableFunction;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 
+import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Assert;
@@ -50,6 +52,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.concurrent.TimeUnit;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
@@ -476,11 +479,15 @@ public class IoTDBSQLFunctionManagementIT {
         }
 
         statement.execute("update t set attr1 = upper(device_id) where device_id = 'd2'");
-        try (ResultSet resultSet =
-            statement.executeQuery("select attr1 from t where device_id = 'd2'")) {
-          assertTrue(resultSet.next());
-          assertEquals("D2", resultSet.getString(1));
-        }
+        Awaitility.await("attribute broadcast for udf_write_guard")
+            .atMost(20, TimeUnit.SECONDS)
+            .untilAsserted(
+                () ->
+                    TestUtils.tableResultSetEqualTestUnordered(
+                        "select attr1 from t where device_id = 'd2'",
+                        new String[] {"attr1"},
+                        new String[] {"D2,"},
+                        "udf_write_guard"));
       } finally {
         statement.execute("drop function write_guard_udf");
         statement.execute("drop database udf_write_guard");

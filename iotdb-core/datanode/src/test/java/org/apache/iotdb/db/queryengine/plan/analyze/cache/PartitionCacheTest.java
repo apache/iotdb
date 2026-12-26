@@ -244,6 +244,18 @@ public class PartitionCacheTest {
   }
 
   @Test
+  public void testStorageGroupCacheHandlesNullTableDeviceSegments() {
+    final IDeviceID tableDevice =
+        Factory.DEFAULT_FACTORY.create(new String[] {"table1", null, "device1"});
+
+    final Map<IDeviceID, String> deviceToStorageGroupMap =
+        partitionCache.getDeviceToDatabase(
+            Collections.singletonList(tableDevice), false, false, AuthorityChecker.SUPER_USER);
+
+    assertTrue(deviceToStorageGroupMap.isEmpty());
+  }
+
+  @Test
   public void testNeedLastCacheDefaultsToTrueWhenUnset() {
     final Map<String, TDatabaseSchema> databaseSchemaMap = new HashMap<>();
 

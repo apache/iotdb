@@ -2913,7 +2913,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
         () -> SchemaValidator.validate(schemaFetcher, insertTabletStatement, context),
         context.isTestInsert()
             ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-            : partitionFetcher::getOrCreateDataPartition,
+            : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
         AnalyzeUtils::computeTreeDataPartitionParams,
         analysis,
         true);
@@ -2925,19 +2925,20 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertRowStatement.semanticCheck();
     Analysis analysis = new Analysis();
-    validateSchema(
-        analysis,
-        insertRowStatement,
-        () -> SchemaValidator.validate(schemaFetcher, insertRowStatement, context));
-    InsertBaseStatement realInsertStatement =
-        removeLogicalView(analysis, insertRowStatement, context);
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertRowStatement.captureSchemaValidationState();
+    final Runnable schemaValidation =
+        () -> SchemaValidator.validate(schemaFetcher, insertRowStatement, context);
+    validateSchema(analysis, insertRowStatement, schemaValidation);
+    final InsertBaseStatement[] realInsertStatementHolder =
+        new InsertBaseStatement[] {removeLogicalView(analysis, insertRowStatement, context)};
     if (analysis.isFinishQueryAfterAnalyze()) {
       return analysis;
     }
-    analysis.setRealStatement(realInsertStatement);
+    analysis.setRealStatement(realInsertStatementHolder[0]);
 
-    if (realInsertStatement instanceof InsertRowStatement) {
-      InsertRowStatement realInsertRowStatement = (InsertRowStatement) realInsertStatement;
+    if (realInsertStatementHolder[0] instanceof InsertRowStatement) {
+      InsertRowStatement realInsertRowStatement = (InsertRowStatement) realInsertStatementHolder[0];
       DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
       dataPartitionQueryParam.setDeviceID(
           realInsertRowStatement.getDevicePath().getIDeviceIDAsFullDevice());
@@ -2950,15 +2951,39 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
           context.getSession().getUserName(),
           context.isTestInsert()
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-              : partitionFetcher::getOrCreateDataPartition);
+              : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
+          context,
+          () -> insertRowStatement.restoreSchemaValidationState(schemaValidationState),
+          () -> {
+            validateSchema(analysis, insertRowStatement, schemaValidation);
+            realInsertStatementHolder[0] = removeLogicalView(analysis, insertRowStatement, context);
+            if (analysis.isFinishQueryAfterAnalyze()) {
+              return Collections.emptyList();
+            }
+            analysis.setRealStatement(realInsertStatementHolder[0]);
+            return AnalyzeUtils.computeTreeDataPartitionParams(
+                realInsertStatementHolder[0], context);
+          });
     } else {
       AnalyzeUtils.analyzeDataPartition(
           analysis,
-          AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context),
+          AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatementHolder[0], context),
           context.getSession().getUserName(),
           context.isTestInsert()
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-              : partitionFetcher::getOrCreateDataPartition);
+              : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
+          context,
+          () -> insertRowStatement.restoreSchemaValidationState(schemaValidationState),
+          () -> {
+            validateSchema(analysis, insertRowStatement, schemaValidation);
+            realInsertStatementHolder[0] = removeLogicalView(analysis, insertRowStatement, context);
+            if (analysis.isFinishQueryAfterAnalyze()) {
+              return Collections.emptyList();
+            }
+            analysis.setRealStatement(realInsertStatementHolder[0]);
+            return AnalyzeUtils.computeTreeDataPartitionParams(
+                realInsertStatementHolder[0], context);
+          });
     }
     return analysis;
   }
@@ -2969,24 +2994,40 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertRowsStatement.semanticCheck();
     Analysis analysis = new Analysis();
-    validateSchema(
-        analysis,
-        insertRowsStatement,
-        () -> SchemaValidator.validate(schemaFetcher, insertRowsStatement, context));
-    InsertRowsStatement realInsertRowsStatement =
-        (InsertRowsStatement) removeLogicalView(analysis, insertRowsStatement, context);
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertRowsStatement.captureSchemaValidationState();
+    final Runnable schemaValidation =
+        () -> SchemaValidator.validate(schemaFetcher, insertRowsStatement, context);
+    validateSchema(analysis, insertRowsStatement, schemaValidation);
+    final InsertRowsStatement[] realInsertRowsStatementHolder =
+        new InsertRowsStatement[] {
+          (InsertRowsStatement) removeLogicalView(analysis, insertRowsStatement, context)
+        };
     if (analysis.isFinishQueryAfterAnalyze()) {
       return analysis;
     }
-    analysis.setRealStatement(realInsertRowsStatement);
+    analysis.setRealStatement(realInsertRowsStatementHolder[0]);
 
     AnalyzeUtils.analyzeDataPartition(
         analysis,
-        AnalyzeUtils.computeTreeDataPartitionParams(realInsertRowsStatement, context),
+        AnalyzeUtils.computeTreeDataPartitionParams(realInsertRowsStatementHolder[0], context),
         context.getSession().getUserName(),
         context.isTestInsert()
             ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-            : partitionFetcher::getOrCreateDataPartition);
+            : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
+        context,
+        () -> insertRowsStatement.restoreSchemaValidationState(schemaValidationState),
+        () -> {
+          validateSchema(analysis, insertRowsStatement, schemaValidation);
+          realInsertRowsStatementHolder[0] =
+              (InsertRowsStatement) removeLogicalView(analysis, insertRowsStatement, context);
+          if (analysis.isFinishQueryAfterAnalyze()) {
+            return Collections.emptyList();
+          }
+          analysis.setRealStatement(realInsertRowsStatementHolder[0]);
+          return AnalyzeUtils.computeTreeDataPartitionParams(
+              realInsertRowsStatementHolder[0], context);
+        });
     return analysis;
   }
 
@@ -2996,25 +3037,41 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertMultiTabletsStatement.semanticCheck();
     Analysis analysis = new Analysis();
-    validateSchema(
-        analysis,
-        insertMultiTabletsStatement,
-        () -> SchemaValidator.validate(schemaFetcher, insertMultiTabletsStatement, context));
-    InsertMultiTabletsStatement realStatement =
-        (InsertMultiTabletsStatement)
-            removeLogicalView(analysis, insertMultiTabletsStatement, context);
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertMultiTabletsStatement.captureSchemaValidationState();
+    final Runnable schemaValidation =
+        () -> SchemaValidator.validate(schemaFetcher, insertMultiTabletsStatement, context);
+    validateSchema(analysis, insertMultiTabletsStatement, schemaValidation);
+    final InsertMultiTabletsStatement[] realStatementHolder =
+        new InsertMultiTabletsStatement[] {
+          (InsertMultiTabletsStatement)
+              removeLogicalView(analysis, insertMultiTabletsStatement, context)
+        };
     if (analysis.isFinishQueryAfterAnalyze()) {
       return analysis;
     }
-    analysis.setRealStatement(realStatement);
+    analysis.setRealStatement(realStatementHolder[0]);
 
     AnalyzeUtils.analyzeDataPartition(
         analysis,
-        AnalyzeUtils.computeTreeDataPartitionParams(realStatement, context),
+        AnalyzeUtils.computeTreeDataPartitionParams(realStatementHolder[0], context),
         context.getSession().getUserName(),
         context.isTestInsert()
             ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-            : partitionFetcher::getOrCreateDataPartition);
+            : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
+        context,
+        () -> insertMultiTabletsStatement.restoreSchemaValidationState(schemaValidationState),
+        () -> {
+          validateSchema(analysis, insertMultiTabletsStatement, schemaValidation);
+          realStatementHolder[0] =
+              (InsertMultiTabletsStatement)
+                  removeLogicalView(analysis, insertMultiTabletsStatement, context);
+          if (analysis.isFinishQueryAfterAnalyze()) {
+            return Collections.emptyList();
+          }
+          analysis.setRealStatement(realStatementHolder[0]);
+          return AnalyzeUtils.computeTreeDataPartitionParams(realStatementHolder[0], context);
+        });
     return analysis;
   }
 
@@ -3024,20 +3081,23 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     context.setQueryType(QueryType.WRITE);
     insertRowsOfOneDeviceStatement.semanticCheck();
     Analysis analysis = new Analysis();
-    validateSchema(
-        analysis,
-        insertRowsOfOneDeviceStatement,
-        () -> SchemaValidator.validate(schemaFetcher, insertRowsOfOneDeviceStatement, context));
-    InsertBaseStatement realInsertStatement =
-        removeLogicalView(analysis, insertRowsOfOneDeviceStatement, context);
+    final InsertBaseStatement.SchemaValidationState schemaValidationState =
+        insertRowsOfOneDeviceStatement.captureSchemaValidationState();
+    final Runnable schemaValidation =
+        () -> SchemaValidator.validate(schemaFetcher, insertRowsOfOneDeviceStatement, context);
+    validateSchema(analysis, insertRowsOfOneDeviceStatement, schemaValidation);
+    final InsertBaseStatement[] realInsertStatementHolder =
+        new InsertBaseStatement[] {
+          removeLogicalView(analysis, insertRowsOfOneDeviceStatement, context)
+        };
     if (analysis.isFinishQueryAfterAnalyze()) {
       return analysis;
     }
-    analysis.setRealStatement(realInsertStatement);
+    analysis.setRealStatement(realInsertStatementHolder[0]);
 
-    if (realInsertStatement instanceof InsertRowsOfOneDeviceStatement) {
+    if (realInsertStatementHolder[0] instanceof InsertRowsOfOneDeviceStatement) {
       InsertRowsOfOneDeviceStatement realStatement =
-          (InsertRowsOfOneDeviceStatement) realInsertStatement;
+          (InsertRowsOfOneDeviceStatement) realInsertStatementHolder[0];
       DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
       dataPartitionQueryParam.setDeviceID(realStatement.getDevicePath().getIDeviceIDAsFullDevice());
       dataPartitionQueryParam.setTimePartitionSlotList(realStatement.getTimePartitionSlots());
@@ -3048,15 +3108,41 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
           context.getSession().getUserName(),
           context.isTestInsert()
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-              : partitionFetcher::getOrCreateDataPartition);
+              : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
+          context,
+          () -> insertRowsOfOneDeviceStatement.restoreSchemaValidationState(schemaValidationState),
+          () -> {
+            validateSchema(analysis, insertRowsOfOneDeviceStatement, schemaValidation);
+            realInsertStatementHolder[0] =
+                removeLogicalView(analysis, insertRowsOfOneDeviceStatement, context);
+            if (analysis.isFinishQueryAfterAnalyze()) {
+              return Collections.emptyList();
+            }
+            analysis.setRealStatement(realInsertStatementHolder[0]);
+            return AnalyzeUtils.computeTreeDataPartitionParams(
+                realInsertStatementHolder[0], context);
+          });
     } else {
       AnalyzeUtils.analyzeDataPartition(
           analysis,
-          AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatement, context),
+          AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatementHolder[0], context),
           context.getSession().getUserName(),
           context.isTestInsert()
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
-              : partitionFetcher::getOrCreateDataPartition);
+              : partitionFetcher.getOrCreateDataPartitionQueryFunc(),
+          context,
+          () -> insertRowsOfOneDeviceStatement.restoreSchemaValidationState(schemaValidationState),
+          () -> {
+            validateSchema(analysis, insertRowsOfOneDeviceStatement, schemaValidation);
+            realInsertStatementHolder[0] =
+                removeLogicalView(analysis, insertRowsOfOneDeviceStatement, context);
+            if (analysis.isFinishQueryAfterAnalyze()) {
+              return Collections.emptyList();
+            }
+            analysis.setRealStatement(realInsertStatementHolder[0]);
+            return AnalyzeUtils.computeTreeDataPartitionParams(
+                realInsertStatementHolder[0], context);
+          });
     }
     return analysis;
   }

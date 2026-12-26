@@ -101,6 +101,27 @@ public interface IPartitionFetcher {
   DataPartition getOrCreateDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName);
 
+  default DataPartition getCachedDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+    return null;
+  }
+
+  default AnalyzeUtils.DataPartitionQueryFunc getOrCreateDataPartitionQueryFunc() {
+    return new AnalyzeUtils.DataPartitionQueryFunc() {
+      @Override
+      public DataPartition queryDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return IPartitionFetcher.this.getOrCreateDataPartition(dataPartitionQueryParams, userName);
+      }
+
+      @Override
+      public DataPartition getCachedDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return IPartitionFetcher.this.getCachedDataPartition(dataPartitionQueryParams, userName);
+      }
+    };
+  }
+
   /** Get schema partition and matched nodes according to path pattern tree. */
   default SchemaNodeManagementPartition getSchemaNodeManagementPartition(
       PathPatternTree patternTree, PathPatternTree scope, boolean needAuditDB) {

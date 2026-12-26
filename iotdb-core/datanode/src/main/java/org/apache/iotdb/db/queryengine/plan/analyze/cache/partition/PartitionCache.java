@@ -537,7 +537,8 @@ public class PartitionCache {
       // miss when deviceId contains *
       for (final IDeviceID deviceID : deviceIDs) {
         for (int i = 0; i < deviceID.segmentNum(); i++) {
-          if (((String) deviceID.segment(i)).contains("*")) {
+          final Object segment = deviceID.segment(i);
+          if (segment instanceof String && ((String) segment).contains("*")) {
             return;
           }
         }
@@ -1075,6 +1076,94 @@ public class PartitionCache {
     } finally {
       dataPartitionCacheLock.readLock().unlock();
     }
+  }
+
+  public DataPartition getCachedDataPartition(
+      final Map<String, List<DataPartitionQueryParam>> databaseToQueryParamsMap) {
+    final Set<TConsensusGroupId> allConsensusGroupIds = new HashSet<>();
+    final Map<TConsensusGroupId, HashSet<TimeSlotRegionInfo>> consensusGroupToTimeSlotMap =
+        new HashMap<>();
+
+    dataPartitionCacheLock.readLock().lock();
+    try {
+      failIfMetadataLeaseFenced();
+      if (databaseToQueryParamsMap.isEmpty()) {
+        return null;
+      }
+      for (final Map.Entry<String, List<DataPartitionQueryParam>> entry :
+          databaseToQueryParamsMap.entrySet()) {
+        final DataPartitionTable dataPartitionTable =
+            dataPartitionCache.getIfPresent(entry.getKey());
+        if (dataPartitionTable == null || entry.getValue() == null || entry.getValue().isEmpty()) {
+          return null;
+        }
+        for (final DataPartitionQueryParam param : entry.getValue()) {
+          if (param == null
+              || param.getDeviceID() == null
+              || param.getTimePartitionSlotList().isEmpty()) {
+            return null;
+          }
+          final TSeriesPartitionSlot seriesPartitionSlot =
+              partitionExecutor.getSeriesPartitionSlot(param.getDeviceID());
+          final SeriesPartitionTable seriesPartitionTable =
+              dataPartitionTable.getDataPartitionMap().get(seriesPartitionSlot);
+          if (seriesPartitionTable == null) {
+            return null;
+          }
+          for (final TTimePartitionSlot timePartitionSlot : param.getTimePartitionSlotList()) {
+            if (timePartitionSlot == null) {
+              return null;
+            }
+            final List<TConsensusGroupId> consensusGroupIds =
+                seriesPartitionTable.getSeriesPartitionMap().get(timePartitionSlot);
+            if (consensusGroupIds == null || consensusGroupIds.isEmpty()) {
+              return null;
+            }
+            for (final TConsensusGroupId consensusGroupId : consensusGroupIds) {
+              allConsensusGroupIds.add(consensusGroupId);
+              consensusGroupToTimeSlotMap
+                  .computeIfAbsent(consensusGroupId, key -> new HashSet<>())
+                  .add(
+                      new TimeSlotRegionInfo(
+                          entry.getKey(), seriesPartitionSlot, timePartitionSlot));
+            }
+          }
+        }
+      }
+    } finally {
+      dataPartitionCacheLock.readLock().unlock();
+    }
+
+    if (allConsensusGroupIds.isEmpty()) {
+      return null;
+    }
+    final Map<TConsensusGroupId, TRegionReplicaSet> cachedReplicaSets = new HashMap<>();
+    regionReplicaSetLock.readLock().lock();
+    try {
+      for (final TConsensusGroupId consensusGroupId : allConsensusGroupIds) {
+        final TRegionReplicaSet replicaSet = groupIdToReplicaSetMap.get(consensusGroupId);
+        if (replicaSet == null) {
+          return null;
+        }
+        cachedReplicaSets.put(consensusGroupId, replicaSet);
+      }
+    } finally {
+      regionReplicaSetLock.readLock().unlock();
+    }
+
+    final Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>>
+        dataPartitionMap = new HashMap<>();
+    for (final TConsensusGroupId consensusGroupId : allConsensusGroupIds) {
+      final TRegionReplicaSet replicaSet = cachedReplicaSets.get(consensusGroupId);
+      for (final TimeSlotRegionInfo info : consensusGroupToTimeSlotMap.get(consensusGroupId)) {
+        dataPartitionMap
+            .computeIfAbsent(info.databaseName, key -> new HashMap<>())
+            .computeIfAbsent(info.seriesPartitionSlot, key -> new HashMap<>())
+            .computeIfAbsent(info.timePartitionSlot, key -> new ArrayList<>())
+            .add(replicaSet);
+      }
+    }
+    return new DataPartition(dataPartitionMap, seriesSlotExecutorName, seriesPartitionSlotNum);
   }
 
   public DataPartition getDataPartition(
