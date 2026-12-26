@@ -580,6 +580,9 @@ public final class DataNodeSqlFormatter extends CommonQuerySqlFormatter
   @Override
   public Void visitDropFunction(DropFunction node, Integer indent) {
     builder.append("DROP FUNCTION ");
+    if (node.hasIfExistsCondition()) {
+      builder.append("IF EXISTS ");
+    }
     builder.append(node.getUdfName());
     return null;
   }

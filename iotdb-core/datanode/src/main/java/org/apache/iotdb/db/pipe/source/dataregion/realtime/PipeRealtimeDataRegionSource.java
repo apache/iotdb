@@ -47,7 +47,7 @@ import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.pipe.metric.source.PipeDataRegionEventCounter;
 import org.apache.iotdb.db.pipe.processor.iotconsensusv2.IoTConsensusV2Processor;
 import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
-import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexAndFlushManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.epoch.TsFileEpoch;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeInsertionDataNodeListener;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeTimePartitionListener;
@@ -120,7 +120,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
   protected boolean shouldExtractDeletion;
 
   protected TreePattern treePattern;
-  protected TablePattern tablePattern;
+  protected TablePattern dataTablePattern;
   private boolean isDbNameCoveredByPattern = false;
 
   protected long realtimeDataExtractionStartTime = Long.MIN_VALUE; // Event time
@@ -265,7 +265,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     tsFileDedupScopeID = taskID + "_" + Integer.toHexString(System.identityHashCode(environment));
 
     treePattern = TreePattern.parsePipePatternFromSourceParameters(parameters);
-    tablePattern = TablePattern.parsePipePatternFromSourceParameters(parameters);
+    dataTablePattern = TablePattern.parsePipePatternFromSourceParameters(parameters);
     tsFileParser =
         parameters.getStringByKeys(EXTRACTOR_TSFILE_PARSER_KEY, SOURCE_TSFILE_PARSER_KEY);
     tsFileParserPreAllocatedMemorySizeInBytes =
@@ -283,7 +283,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
       final String databaseName = dataRegion.getDatabaseName();
       if (databaseName != null) {
         if (PathUtils.isTableModelDatabase(databaseName)) {
-          isDbNameCoveredByPattern = tablePattern.coversDb(databaseName);
+          isDbNameCoveredByPattern = dataTablePattern.coversDb(databaseName);
         } else {
           isDbNameCoveredByPattern = treePattern.coversDb(databaseName);
         }
@@ -362,7 +362,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     if (dataRegionId >= 0) {
       PipeInsertionDataNodeListener.getInstance().stopListenAndAssign(dataRegionId, this);
       PipeTimePartitionListener.getInstance().stopListen(dataRegionId, this);
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
           .clearProgressIndex(dataRegionId, tsFileDedupScopeID);
     }
 
@@ -637,8 +637,8 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     return treePattern;
   }
 
-  public final TablePattern getTablePattern() {
-    return tablePattern;
+  public final TablePattern getDataTablePattern() {
+    return dataTablePattern;
   }
 
   public long getUserId() {
@@ -732,7 +732,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
     // A filtered delete can commit its original index just like a standalone report.
     // Neither has an epoch, so both must be checked against every pending TsFile.
     final TsFileEpoch epoch = event.getTsFileEpoch();
-    if (PipeTsFileEpochProgressIndexKeeper.getInstance()
+    if (PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
         .isProgressIndexAfterOrEquals(
             dataRegionId,
             tsFileDedupScopeID,
@@ -774,7 +774,7 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
         .add("shouldExtractInsertion", shouldExtractInsertion)
         .add("shouldExtractDeletion", shouldExtractDeletion)
         .add("treePattern", treePattern)
-        .add("tablePattern", tablePattern)
+        .add("tablePattern", dataTablePattern)
         .add("isDbNameCoveredByPattern", isDbNameCoveredByPattern)
         .add("realtimeDataExtractionStartTime", realtimeDataExtractionStartTime)
         .add("realtimeDataExtractionEndTime", realtimeDataExtractionEndTime)

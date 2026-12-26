@@ -497,6 +497,7 @@ public abstract class AbstractNodeWrapper implements BaseNodeWrapper {
         startCmd.add("--add-opens=java.base/java.nio=ALL-UNNAMED");
         startCmd.add("--add-opens=java.base/java.io=ALL-UNNAMED");
         startCmd.add("--add-opens=java.base/java.net=ALL-UNNAMED");
+        startCmd.add("--enable-native-access=ALL-UNNAMED");
       }
 
       String libPath =

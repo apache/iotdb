@@ -40,7 +40,8 @@ import org.apache.iotdb.db.utils.CommonUtils;
 import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
-import org.apache.iotdb.rest.protocol.handler.RestQueryErrorHandler;
+import org.apache.iotdb.rest.protocol.handler.QueryStatusUtils;
+import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.table.v1.NotFoundException;
 import org.apache.iotdb.rest.protocol.table.v1.RestApiService;
 import org.apache.iotdb.rest.protocol.table.v1.handler.ExceptionHandler;
@@ -93,7 +94,7 @@ public class RestApiServiceImpl extends RestApiService {
               metadata,
               config.getQueryTimeoutThreshold(),
               true);
-      t = RestQueryErrorHandler.logFailedStatus(result.status, queryId, sql.getSql());
+      t = QueryStatusUtils.getFailureForCleanup(result.status);
       if (t != null) {
         return Response.ok()
             .entity(
@@ -118,7 +119,11 @@ public class RestApiServiceImpl extends RestApiService {
     } catch (Exception e) {
       t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e, queryId, sql == null ? null : sql.getSql()))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  sql == null ? null : sql.getSql(),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {
@@ -143,7 +148,7 @@ public class RestApiServiceImpl extends RestApiService {
       return executeQueryInternal(sql, statement, clientSession, relationSqlParser);
     } catch (Exception e) {
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e, null, sql == null ? null : sql.getSql()))
+          .entity(ExceptionHandler.tryCatchException(e, sql == null ? null : sql.getSql(), null))
           .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
@@ -160,9 +165,9 @@ public class RestApiServiceImpl extends RestApiService {
       InsertTabletRequest insertTabletRequest, SecurityContext securityContext)
       throws NotFoundException {
     Long queryId = null;
-    Throwable t = null;
     long startTime = System.nanoTime();
     InsertTabletStatement insertTabletStatement = null;
+    Throwable t = null;
     try {
       RequestValidationHandler.validateInsertTabletRequest(insertTabletRequest);
       insertTabletStatement =
@@ -184,16 +189,21 @@ public class RestApiServiceImpl extends RestApiService {
               "",
               metadata,
               config.getQueryTimeoutThreshold());
-      t =
-          RestQueryErrorHandler.logFailedStatus(
-              result.status, queryId, OperationType.INSERT_TABLET.getName());
 
       return responseGenerateHelper(result);
     } catch (Exception e) {
       t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
           .entity(
-              ExceptionHandler.tryCatchException(e, queryId, OperationType.INSERT_TABLET.getName()))
+              ExceptionHandler.tryCatchException(
+                  e,
+                  insertTabletRequest == null
+                      ? null
+                      : RestRequestLogUtils.describeInsertTablet(
+                          insertTabletRequest.getDatabase() + "." + insertTabletRequest.getTable(),
+                          insertTabletRequest.getColumnNames(),
+                          insertTabletRequest.getTimestamps()),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       long costTime = System.nanoTime() - startTime;
@@ -213,8 +223,8 @@ public class RestApiServiceImpl extends RestApiService {
       throws NotFoundException {
     SqlParser relationSqlParser = new SqlParser();
     Long queryId = null;
-    Throwable t = null;
     Statement statement = null;
+    Throwable t = null;
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSession();
       statement = createStatement(sql, clientSession, relationSqlParser);
@@ -240,8 +250,8 @@ public class RestApiServiceImpl extends RestApiService {
               metadata,
               config.getQueryTimeoutThreshold(),
               false);
-      t = RestQueryErrorHandler.logFailedStatus(result.status, queryId, sql.getSql());
-      if (t != null) {
+      if (result.status.code != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          && result.status.code != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
         return Response.ok()
             .entity(
                 new ExecutionStatus()
@@ -253,7 +263,11 @@ public class RestApiServiceImpl extends RestApiService {
     } catch (Exception e) {
       t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e, queryId, sql == null ? null : sql.getSql()))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  sql == null ? null : sql.getSql(),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {

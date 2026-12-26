@@ -33,11 +33,14 @@ public class PipeDescriptorTest {
   private final CommonConfig config = CommonDescriptor.getInstance().getConfig();
 
   private int originalRequestSliceThresholdBytes;
+  private int originalPreAuthCompressedMaxDecompressedLengthInBytes;
   private int originalAirGapUdpSocketBufferSizeInBytes;
 
   @Before
   public void setUp() {
     originalRequestSliceThresholdBytes = config.getPipeSinkRequestSliceThresholdBytes();
+    originalPreAuthCompressedMaxDecompressedLengthInBytes =
+        config.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
     originalAirGapUdpSocketBufferSizeInBytes =
         config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes();
   }
@@ -45,6 +48,8 @@ public class PipeDescriptorTest {
   @After
   public void tearDown() {
     config.setPipeSinkRequestSliceThresholdBytes(originalRequestSliceThresholdBytes);
+    config.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+        originalPreAuthCompressedMaxDecompressedLengthInBytes);
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         originalAirGapUdpSocketBufferSizeInBytes);
   }
@@ -77,6 +82,18 @@ public class PipeDescriptorTest {
     PipeDescriptor.loadPipeInternalConfig(config, properties);
 
     Assert.assertEquals(1048576, config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes());
+  }
+
+  @Test
+  public void testAirGapReceiverPreAuthCompressedLimitIsLogged() {
+    final int configuredLimit = 4096;
+    config.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(configuredLimit);
+
+    Assert.assertEquals(
+        configuredLimit,
+        PipeConfig.getInstance()
+            .getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes());
+    PipeConfig.getInstance().printAllConfigs();
   }
 
   @Test

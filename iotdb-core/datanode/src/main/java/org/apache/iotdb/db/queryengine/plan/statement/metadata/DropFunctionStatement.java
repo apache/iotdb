@@ -31,6 +31,7 @@ import java.util.List;
 
 public class DropFunctionStatement extends Statement implements IConfigStatement {
 
+  private boolean ifExistsCondition;
   private final String udfName;
 
   public DropFunctionStatement(String udfName) {
@@ -41,6 +42,14 @@ public class DropFunctionStatement extends Statement implements IConfigStatement
 
   public String getUdfName() {
     return udfName;
+  }
+
+  public boolean hasIfExistsCondition() {
+    return ifExistsCondition;
+  }
+
+  public void setIfExists(boolean ifExistsCondition) {
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   @Override

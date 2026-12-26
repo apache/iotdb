@@ -20,6 +20,7 @@ package org.apache.iotdb.relational.it.session;
 
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.db.it.utils.TSDataTypeTestUtils;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertRowsNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertTabletNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALEntry;
@@ -1783,7 +1784,7 @@ public class IoTDBSessionRelationalIT {
       session.executeNonQueryStatement(
           "INSERT INTO table" + testNum + " (time, tag1, m1) VALUES (1, 'd1', 1)");
 
-      session.executeNonQueryStatement("DROP TABLE table" + testNum);
+      TestUtils.dropTable(session, "db1", "table" + testNum);
 
       session.executeNonQueryStatement(
           "CREATE TABLE table" + testNum + " (tag1 string tag, m1 double field)");

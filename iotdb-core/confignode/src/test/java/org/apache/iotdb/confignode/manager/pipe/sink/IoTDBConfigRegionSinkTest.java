@@ -19,16 +19,29 @@
 
 package org.apache.iotdb.confignode.manager.pipe.sink;
 
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
+import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
+import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClientManager;
+import org.apache.iotdb.confignode.consensus.request.write.database.SetTTLPlan;
+import org.apache.iotdb.confignode.manager.pipe.event.PipeConfigRegionWritePlanEvent;
 import org.apache.iotdb.confignode.manager.pipe.sink.protocol.IoTDBConfigRegionSink;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
+import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
+import org.apache.tsfile.utils.Pair;
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.util.HashMap;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class IoTDBConfigRegionSinkTest {
 
@@ -95,6 +108,64 @@ public class IoTDBConfigRegionSinkTest {
       Assert.fail();
     } catch (Exception e) {
       Assert.assertTrue(e.getMessage().contains(PipeSinkConstant.SINK_IOTDB_SSL_KEY_STORE_PWD_KEY));
+    }
+  }
+
+  @Test
+  public void testWritePlanIsNotTransferredAfterPipeDrop() throws Exception {
+    final TestIoTDBConfigRegionSink sink = new TestIoTDBConfigRegionSink();
+    final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
+    when(sink.clientManager.getClient()).thenReturn(new Pair<>(client, true));
+
+    try {
+      sink.transfer(
+          new PipeConfigRegionWritePlanEvent(
+              new SetTTLPlan(100L, "root.db"),
+              "pipeA",
+              1L,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              true,
+              false));
+
+      Assert.assertEquals("pipeA", sink.checkedPipeName);
+      Assert.assertEquals(1L, sink.checkedCreationTime);
+      verify(client, never()).pipeTransfer(any(TPipeTransferReq.class));
+    } finally {
+      sink.close();
+    }
+  }
+
+  private static class TestIoTDBConfigRegionSink extends IoTDBConfigRegionSink {
+
+    private final IoTDBSyncClientManager clientManager = Mockito.mock(IoTDBSyncClientManager.class);
+
+    private String checkedPipeName;
+    private long checkedCreationTime;
+
+    @Override
+    protected IoTDBSyncClientManager getClientManager() {
+      return clientManager;
+    }
+
+    @Override
+    public TPipeTransferReq compressIfNeeded(final TPipeTransferReq req) {
+      return req;
+    }
+
+    @Override
+    protected boolean rateLimitIfNeededAndCheckPipeAlive(
+        final String pipeName,
+        final long creationTime,
+        final TEndPoint endPoint,
+        final long bytesLength) {
+      checkedPipeName = pipeName;
+      checkedCreationTime = creationTime;
+      return false;
     }
   }
 }

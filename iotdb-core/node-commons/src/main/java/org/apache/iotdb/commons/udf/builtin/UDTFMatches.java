@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.udf.builtin;
 
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.collector.PointCollector;
@@ -59,7 +60,7 @@ public class UDTFMatches implements UDTF {
 
   @Override
   public void transform(Row row, PointCollector collector) throws Exception {
-    collector.putBoolean(row.getTime(), pattern.matcher(row.getString(0)).matches());
+    collector.putBoolean(row.getTime(), RegexUtils.matches(pattern, row.getString(0)));
   }
 
   @Override
@@ -67,7 +68,7 @@ public class UDTFMatches implements UDTF {
     if (row.isNull(0)) {
       return null;
     }
-    return pattern.matcher(row.getString(0)).matches();
+    return RegexUtils.matches(pattern, row.getString(0));
   }
 
   @Override
@@ -81,7 +82,7 @@ public class UDTFMatches implements UDTF {
         builder.appendNull();
       } else {
         String str = inputs[i].getStringValue(TSFileConfig.STRING_CHARSET);
-        builder.writeBoolean(pattern.matcher(str).matches());
+        builder.writeBoolean(RegexUtils.matches(pattern, str));
       }
     }
   }

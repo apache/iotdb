@@ -23,8 +23,11 @@ import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.adapter.PointCollectorAdaptor;
 import org.apache.iotdb.calc.transformation.dag.util.InputRowUtils;
 import org.apache.iotdb.calc.transformation.datastructure.tv.ElasticSerializableTVList;
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.queryengine.plan.udf.UDFManagementService;
 import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
+import org.apache.iotdb.commons.utils.RegexUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
 import org.apache.iotdb.udf.api.access.RowWindow;
@@ -281,17 +284,23 @@ public class UDTFExecutor {
   }
 
   private void onError(String methodName, Exception e) {
+    String errorMessage = formatErrorMessage(methodName, e);
+    if (RegexUtils.isPatternAccessThresholdExceeded(e)) {
+      throw new IoTDBRuntimeException(
+          errorMessage, TSStatusCode.EXECUTE_UDF_ERROR.getStatusCode(), true);
+    }
     LOGGER.warn(
         CalcMessages
             .LOG_ERROR_OCCURRED_DURING_EXECUTING_UDTF_PLEASE_CHECK_WHETHER_IMPLEMENTATION_UDF_7A719D38,
         e);
-    throw new RuntimeException(
-        String.format(
-                CalcMessages
-                    .EXCEPTION_ERROR_OCCURRED_DURING_EXECUTING_UDTF_ARG_ARG_PLEASE_CHECK_WHETHER_4E706370,
-                methodName,
-                System.lineSeparator())
-            + e);
+    throw new RuntimeException(errorMessage);
+  }
+
+  private static String formatErrorMessage(String methodName, Exception e) {
+    String template =
+        CalcMessages
+            .EXCEPTION_ERROR_OCCURRED_DURING_EXECUTING_UDTF_ARG_ARG_PLEASE_CHECK_WHETHER_4E706370;
+    return String.format(template, methodName, System.lineSeparator()) + e;
   }
 
   public UDTFConfigurations getConfigurations() {

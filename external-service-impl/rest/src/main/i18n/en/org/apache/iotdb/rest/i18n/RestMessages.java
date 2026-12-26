@@ -21,14 +21,6 @@ package org.apache.iotdb.rest.i18n;
 
 public final class RestMessages {
 
-  // --- RestQueryErrorHandler ---
-  public static final String LOG_REST_REQUEST_FAILED_STATUSCODE_ARG_QUERYID_ARG_REQUEST_ARG_ARG_D912A323 =
-      "REST request failed (statusCode=%d, queryId=%s, request=%s): %s";
-
-  // --- GrafanaApiServiceImpl ---
-  public static final String LOG_GRAFANA_EXPRESSION_730CD412 = "Grafana expression";
-  public static final String LOG_GRAFANA_NODE_CCC8019B = "Grafana node";
-
   // --- RestService ---
   public static final String REST_SERVICE_START_FAILED = "RestService failed to start: {}";
   public static final String REST_SERVICE_START_SUCCESS = "start RestService successfully";
@@ -153,4 +145,12 @@ public final class RestMessages {
       "Illegal format of authorization header.";
 
   public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "Invalid time zone: %s";
+
+  // --- ExceptionHandler (v1 / v2 / table) ---
+  public static final String LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC =
+      "Status code: %s, REST request: \"%s\" failed because %s";
+
+  public static final String
+      LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C =
+          "Status code: %s, queryId: %s, REST request: \"%s\" failed because %s";
 }

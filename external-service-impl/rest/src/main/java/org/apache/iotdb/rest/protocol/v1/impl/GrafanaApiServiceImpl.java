@@ -36,10 +36,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.QueryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowStatement;
 import org.apache.iotdb.db.utils.SetThreadName;
-import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rest.protocol.handler.AuthorizationHandler;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
-import org.apache.iotdb.rest.protocol.handler.RestQueryErrorHandler;
+import org.apache.iotdb.rest.protocol.handler.QueryStatusUtils;
+import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.v1.GrafanaApiService;
 import org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler;
 import org.apache.iotdb.rest.protocol.v1.handler.QueryDataSetHandler;
@@ -130,7 +130,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
               schemaFetcher,
               config.getQueryTimeoutThreshold(),
               true);
-      t = RestQueryErrorHandler.logFailedStatus(result.status, queryId, sql.getSql());
+      t = QueryStatusUtils.getFailureForCleanup(result.status);
       if (t != null) {
         return Response.ok()
             .entity(
@@ -147,7 +147,11 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
     } catch (Exception e) {
       t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e, queryId, sql == null ? null : sql.getSql()))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e,
+                  sql == null ? null : sql.getSql(),
+                  RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {
@@ -159,8 +163,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response expression(ExpressionRequest expressionRequest, SecurityContext securityContext) {
     Long queryId = null;
+    String sql = null;
     Throwable t = null;
-    String sql = RestMessages.LOG_GRAFANA_EXPRESSION_730CD412;
     try {
       RequestValidationHandler.validateExpressionRequest(expressionRequest);
 
@@ -206,7 +210,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
               schemaFetcher,
               config.getQueryTimeoutThreshold(),
               true);
-      t = RestQueryErrorHandler.logFailedStatus(result.status, queryId, sql);
+      t = QueryStatusUtils.getFailureForCleanup(result.status);
       if (t != null) {
         return Response.ok()
             .entity(
@@ -229,7 +233,9 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
     } catch (Exception e) {
       t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e, queryId, sql))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql, RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {
@@ -251,8 +257,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   @Override
   public Response node(List<String> requestBody, SecurityContext securityContext) {
     Long queryId = null;
+    String sql = null;
     Throwable t = null;
-    String sql = RestMessages.LOG_GRAFANA_NODE_CCC8019B;
     try {
       if (requestBody != null && !requestBody.isEmpty()) {
         // TODO: necessary to create a partial path?
@@ -279,7 +285,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
                 schemaFetcher,
                 config.getQueryTimeoutThreshold(),
                 true);
-        t = RestQueryErrorHandler.logFailedStatus(result.status, queryId, sql);
+        t = QueryStatusUtils.getFailureForCleanup(result.status);
         if (t != null) {
           return Response.ok()
               .entity(
@@ -299,7 +305,9 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
     } catch (Exception e) {
       t = e;
       return Response.status(ExceptionHandler.getHttpStatus(e))
-          .entity(ExceptionHandler.tryCatchException(e, queryId, sql))
+          .entity(
+              ExceptionHandler.tryCatchException(
+                  e, sql, RestRequestLogUtils.getQueryIdForLog(queryId)))
           .build();
     } finally {
       if (queryId != null) {

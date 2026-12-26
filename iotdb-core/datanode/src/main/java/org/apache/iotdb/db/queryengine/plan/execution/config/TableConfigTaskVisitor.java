@@ -1976,7 +1976,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   public IConfigTask visitDropFunction(DropFunction node, MPPQueryContext context) {
     context.setQueryType(QueryType.OTHER);
     accessControl.checkUserGlobalSysPrivilege(context, AuditLogOperation.DDL, node::getUdfName);
-    return new DropFunctionTask(Model.TABLE, node.getUdfName());
+    return new DropFunctionTask(Model.TABLE, node.getUdfName(), node.hasIfExistsCondition());
   }
 
   @Override

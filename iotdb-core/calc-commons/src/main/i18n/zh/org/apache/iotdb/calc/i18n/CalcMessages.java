@@ -355,6 +355,7 @@ public final class CalcMessages {
   public static final String EXCEPTION_CHILD_OPERATOR_IS_NULL_8860113C = "子算子不能为空";
   public static final String EXCEPTION_LIMIT_MUST_BE_AT_LEAST_ZERO_E960530F = "LIMIT 必须至少为 0";
   public static final String EXCEPTION_OFFSET_MUST_BE_AT_LEAST_ZERO_21BB6BB6 = "偏移量必须至少为 0";
+  public static final String EXCEPTION_OFFSET_MUST_BE_AT_LEAST_0_D5F2323B = "偏移量必须大于或等于 0";
   public static final String EXCEPTION_TSBLOCKS_IS_NULL_02287FD8 = "tsBlocks 不能为空";
   public static final String EXCEPTION_FILLARRAY_SHOULD_NOT_BE_NULL_OR_EMPTY_118FB134 = "fillArray 不能为 null 或空";
   public static final String EXCEPTION_UNIQUE_ROW_ID_EXCEEDS_A_LIMIT_COLON_ARG_71EE4B7D = "唯一行 ID 超出限制：%s";

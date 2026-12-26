@@ -1000,13 +1000,7 @@ public class IoTDBDescriptor {
         .setDfsClientFailoverProxyProvider(
             properties.getProperty(
                 "dfs_client_failover_proxy_provider", conf.getDfsClientFailoverProxyProvider()));
-    TSFileDescriptor.getInstance()
-        .getConfig()
-        .setPatternMatchingThreshold(
-            Integer.parseInt(
-                properties.getProperty(
-                    "pattern_matching_threshold",
-                    String.valueOf(conf.getPatternMatchingThreshold()))));
+    conf.setPatternMatchingThreshold(commonDescriptor.loadPatternMatchingThreshold(properties));
     TSFileDescriptor.getInstance()
         .getConfig()
         .setUseKerberos(
@@ -2414,6 +2408,9 @@ public class IoTDBDescriptor {
       // restart. Parsing / validation is shared with the ConfigNode hot-reload path.
       JVMCommonUtils.setDiskSpaceWarningThreshold(
           commonDescriptor.loadHotModifiedDiskSpaceWarningThreshold(properties));
+
+      // update pattern_matching_threshold in both IoTDBConfig and TSFileConfig
+      conf.setPatternMatchingThreshold(commonDescriptor.loadPatternMatchingThreshold(properties));
 
       commonDescriptor
           .getConfig()

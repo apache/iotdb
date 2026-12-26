@@ -21,14 +21,6 @@ package org.apache.iotdb.rest.i18n;
 
 public final class RestMessages {
 
-  // --- RestQueryErrorHandler ---
-  public static final String LOG_REST_REQUEST_FAILED_STATUSCODE_ARG_QUERYID_ARG_REQUEST_ARG_ARG_D912A323 =
-      "REST 请求失败（statusCode=%d，queryId=%s，request=%s）：%s";
-
-  // --- GrafanaApiServiceImpl ---
-  public static final String LOG_GRAFANA_EXPRESSION_730CD412 = "Grafana 表达式查询";
-  public static final String LOG_GRAFANA_NODE_CCC8019B = "Grafana 节点查询";
-
   // --- RestService ---
   public static final String REST_SERVICE_START_FAILED = "RestService 启动失败：{}";
   public static final String REST_SERVICE_START_SUCCESS = "RestService 启动成功";
@@ -146,4 +138,12 @@ public final class RestMessages {
       "授权请求头格式无效。";
 
   public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "无效的时区：%s";
+
+  // --- ExceptionHandler (v1 / v2 / table) ---
+  public static final String LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC =
+      "状态码：%s，REST 请求：\"%s\" 执行失败，原因：%s";
+
+  public static final String
+      LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C =
+          "状态码：%s，queryId：%s，REST 请求：\"%s\" 执行失败，原因：%s";
 }

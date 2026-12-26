@@ -90,6 +90,7 @@ public class ProgressWALIteratorTest {
       }
 
       try (ProgressWALIterator iterator = new ProgressWALIterator(dir.toFile(), 2L)) {
+        assertFalse(iterator.hasPendingRequestFragments());
         for (int round = 0; round < 5; round++) {
           final ProgressWALIterator.ScanBudget budget =
               new ProgressWALIterator.ScanBudget(2, Long.MAX_VALUE);
@@ -98,6 +99,7 @@ public class ProgressWALIteratorTest {
           assertTrue(iterator.hasYieldedScan());
           assertFalse(iterator.hasBufferedNext());
           assertFalse(iterator.hasIncompleteScan());
+          assertTrue(iterator.hasPendingRequestFragments());
           iterator.releaseReadBuffers();
           // Releasing the segment must preserve both the physical cursor and request fragments.
           iterator.releaseReadBuffers();
@@ -109,6 +111,7 @@ public class ProgressWALIteratorTest {
             new ProgressWALIterator.ScanBudget(2, Long.MAX_VALUE);
         assertTrue(iterator.hasNext(budget));
         final IndexedConsensusRequest follower = iterator.next();
+        assertTrue(iterator.hasPendingRequestFragments());
         assertEquals(SearchNode.NO_CONSENSUS_INDEX, follower.getSearchIndex());
         assertEquals(8, follower.getNodeId());
         assertEquals(50L, follower.getProgressLocalSeq());
@@ -116,6 +119,7 @@ public class ProgressWALIteratorTest {
         // Repeated probes share the same budget and retain the final pending local request.
         assertTrue(iterator.hasNext(budget));
         assertEquals(2L, iterator.next().getSearchIndex());
+        assertFalse(iterator.hasPendingRequestFragments());
         assertFalse(iterator.hasNext(budget));
         assertFalse(budget.hasYielded());
         assertFalse(iterator.hasIncompleteScan());

@@ -1983,7 +1983,7 @@ page_size_in_byte=65536
 max_number_of_points_in_page=10000
 
 # The threshold for pattern matching in regex
-# effectiveMode: restart
+# effectiveMode: hot_reload
 # Datatype: int
 pattern_matching_threshold=1000000
 
@@ -2161,6 +2161,14 @@ pipe_subtask_executor_max_thread_num=0
 # Datatype: long
 pipe_max_reader_chunk_size=16777216
 
+# The read buffer (in bytes) of the TsFile parser of a pipe, for both the table model and the tree
+# model. A 256 KiB buffer covers one aligned chunk group, so the parser does not refill and re-read
+# the interleaved spans of the devices. It is read once when a parser is created, so a hot reload
+# applies to the next parser.
+# effectiveMode: hot_reload
+# Datatype: int
+pipe_parser_input_buffer_size=262144
+
 # The upper bound (in bytes) of the memory estimate of one tablet that a pipe parser builds. It is
 # overridden by pipe_data_structure_tablet_row_size for the number of rows.
 # effectiveMode: hot_reload
@@ -2190,6 +2198,14 @@ pipe_sink_max_client_number=0
 # effectiveMode: restart
 # Datatype: Boolean
 pipe_air_gap_receiver_enabled=false
+
+# Maximum decompressed size of a compressed AirGap request received before a successful handshake.
+# This bounds the compressed handshake payload before the receiver can authenticate it.
+# Set to 0 to reject all compressed requests, including compressed handshake requests.
+# Use 0 only when pipe request compression is disabled on senders.
+# effectiveMode: restart
+# Datatype: int, Unit: bytes
+pipe_air_gap_receiver_pre_auth_compressed_max_decompressed_length_in_bytes=65536
 
 # The port for the server to receive pipe data through air gap.
 # Datatype: int
