@@ -31,6 +31,7 @@ import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.TsBlockSerde;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -41,21 +42,150 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class QueryDataSetUtilsTest {
 
   private static final String BINARY_STR = "ty love zm";
+
+  // A maximum row count with only one timestamp must fail before allocating the output array.
+  @Test
+  public void testReadTimesRejectsRowCountBeyondBuffer() {
+    ByteBuffer timestamps = ByteBuffer.allocate(Long.BYTES);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> QueryDataSetUtils.readTimesFromBuffer(timestamps, Integer.MAX_VALUE));
+  }
+
+  // A maximum row count with a short value buffer must fail before allocating column arrays.
+  @Test
+  public void testReadTabletValuesRejectsRowCountBeyondBuffer() {
+    ByteBuffer values = ByteBuffer.allocate(Long.BYTES);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                values, new TSDataType[] {TSDataType.INT64}, 1, Integer.MAX_VALUE));
+  }
+
+  // A value column must fit the supplied budget while the legacy overload remains usable.
+  @Test
+  public void testReadTabletValuesAppliesOnlyExplicitDecodedSizeBudget() {
+    ByteBuffer values = ByteBuffer.allocate(Long.BYTES).putLong(1L).flip();
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                values, new TSDataType[] {TSDataType.INT64}, 1, 1, Long.BYTES));
+    assertArrayEquals(
+        new long[] {1L},
+        (long[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                values, new TSDataType[] {TSDataType.INT64}, 1, 1)[0]);
+  }
+
+  // A decompressed block and decoded output are charged by their larger size, not their sum.
+  @Test
+  public void testDecodedSizeBudgetUsesMaximumOfBufferAndDecodedAllocations() {
+    QueryDataSetUtils.DecodedSizeBudget budget = new QueryDataSetUtils.DecodedSizeBudget(100);
+
+    budget.consumeUncompressedBuffer(80);
+    budget.consumeDecodedAllocation(70);
+    assertEquals(20, budget.getRemainingSize());
+    budget.consumeUncompressedBuffer(90);
+    assertEquals(10, budget.getRemainingSize());
+    assertThrows(IllegalArgumentException.class, () -> budget.consumeDecodedAllocation(31));
+  }
+
+  // A bitmap claiming rows beyond its available bytes must be rejected before allocation.
+  @Test
+  public void testReadBitMapsRejectsBitmapLargerThanBuffer() {
+    ByteBuffer bitmaps = ByteBuffer.allocate(1).put((byte) 1).flip();
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> QueryDataSetUtils.readBitMapsFromBuffer(bitmaps, 1, Integer.MAX_VALUE));
+  }
+
+  // The bitmap wire format keeps a trailing byte when row count is divisible by eight.
+  @Test
+  public void testReadBitMapsPreservesTabletWireSizeBeforeBinaryValues() {
+    int rowCount = 8;
+    int bitmapSize = BitMap.getSizeOfBytes(rowCount);
+    ByteBuffer bitmapsAndValues =
+        ByteBuffer.allocate(1 + 2 * (1 + bitmapSize) + Integer.BYTES + 2).put((byte) 1);
+    for (int i = 0; i < 2; i++) {
+      bitmapsAndValues.put((byte) 1).put(new byte[bitmapSize]);
+    }
+    Binary expected = new Binary("ok", TSFileConfig.STRING_CHARSET);
+    bitmapsAndValues.putInt(expected.getLength()).put(expected.getValues()).flip();
+
+    assertEquals((byte) 1, bitmapsAndValues.get());
+    assertTrue(QueryDataSetUtils.readBitMapsFromBuffer(bitmapsAndValues, 2, rowCount).isPresent());
+    assertArrayEquals(
+        new Binary[] {expected},
+        (Binary[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                bitmapsAndValues, new TSDataType[] {TSDataType.TEXT}, 1, 1)[0]);
+  }
+
+  // An invalid binary length is rejected before its declared byte array is allocated.
+  @Test
+  public void testReadTabletValuesRejectsBinaryLengthBeyondBuffer() {
+    ByteBuffer values = ByteBuffer.allocate(Integer.BYTES).putInt(Integer.MAX_VALUE).flip();
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                values,
+                new TSDataType[] {TSDataType.TEXT},
+                1,
+                1,
+                new QueryDataSetUtils.DecodedSizeBudget(1_024)));
+  }
+
+  // Timestamps, values, and bitmaps consume one shared per-request allocation budget.
+  @Test
+  public void testReadBitMapsConsumesSharedDecodedSizeBudget() {
+    ByteBuffer valuesAndBitMaps =
+        ByteBuffer.allocate(Long.BYTES + 2).putLong(1L).put((byte) 1).put((byte) 1).flip();
+    QueryDataSetUtils.DecodedSizeBudget insufficientBudget =
+        new QueryDataSetUtils.DecodedSizeBudget(144);
+    QueryDataSetUtils.readTimesFromBuffer(ByteBuffer.allocate(Long.BYTES), 1, insufficientBudget);
+    QueryDataSetUtils.readTabletValuesFromBuffer(
+        valuesAndBitMaps, new TSDataType[] {TSDataType.INT64}, 1, 1, insufficientBudget);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> QueryDataSetUtils.readBitMapsFromBuffer(valuesAndBitMaps, 1, 1, insufficientBudget));
+
+    QueryDataSetUtils.DecodedSizeBudget exactBudget = new QueryDataSetUtils.DecodedSizeBudget(145);
+    valuesAndBitMaps.rewind();
+    ByteBuffer exactBudgetBuffer = valuesAndBitMaps.duplicate();
+    QueryDataSetUtils.readTimesFromBuffer(ByteBuffer.allocate(Long.BYTES), 1, exactBudget);
+    QueryDataSetUtils.readTabletValuesFromBuffer(
+        exactBudgetBuffer, new TSDataType[] {TSDataType.INT64}, 1, 1, exactBudget);
+
+    assertTrue(
+        QueryDataSetUtils.readBitMapsFromBuffer(exactBudgetBuffer, 1, 1, exactBudget).isPresent());
+  }
 
   @Test
   public void testReadTabletValues() throws IOException {
@@ -130,6 +260,23 @@ public class QueryDataSetUtilsTest {
                   stream, dataTypes, dataTypes.length, 2)));
       assertEquals(-1, stream.read());
     }
+  }
+
+  @Test
+  public void testReadTabletValuesPreservesByteOrderDuringValidation() {
+    Binary expected = new Binary("value", TSFileConfig.STRING_CHARSET);
+    ByteBuffer values =
+        ByteBuffer.allocate(Integer.BYTES + expected.getLength())
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(expected.getLength())
+            .put(expected.getValues())
+            .flip();
+
+    assertArrayEquals(
+        new Binary[] {expected},
+        (Binary[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                values, new TSDataType[] {TSDataType.TEXT}, 1, 1)[0]);
   }
 
   @Test

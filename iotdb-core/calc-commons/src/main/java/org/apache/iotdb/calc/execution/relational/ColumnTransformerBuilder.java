@@ -1525,8 +1525,9 @@ public class ColumnTransformerBuilder
         List<ColumnTransformer> valueColumnTransformerList = new ArrayList<>();
         valueColumnTransformerList.add(childColumnTransformer);
         for (Expression expression : expressionList) {
-          if (expression instanceof Literal) {
-            values.add((Literal) expression);
+          // Evaluate NULL as a null column so it does not enter the typed constant set.
+          if (expression instanceof Literal literal && !(literal instanceof NullLiteral)) {
+            values.add(literal);
           } else {
             valueColumnTransformerList.add(process(expression, context));
           }

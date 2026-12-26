@@ -22,6 +22,7 @@ package org.apache.iotdb.confignode.manager.subscription;
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
 import org.apache.iotdb.confignode.client.async.CnToDnInternalServiceAsyncRequestManager;
@@ -119,8 +120,14 @@ public class SubscriptionCoordinator {
     this.configManager = configManager;
     this.subscriptionInfo = subscriptionInfo;
     this.coordinatorLock = new PipeTaskCoordinatorLock();
-    this.subscriptionMetaSyncer = new SubscriptionMetaSyncer(configManager);
-    this.subscriptionOwnerLeaseSyncer = new SubscriptionOwnerLeaseSyncer(configManager);
+    if (PipeConfigNodeAgent.isSubscriptionFeatureEnabled()
+        && SubscriptionConfig.getInstance().getSubscriptionEnabled()) {
+      this.subscriptionMetaSyncer = new SubscriptionMetaSyncer(configManager);
+      this.subscriptionOwnerLeaseSyncer = new SubscriptionOwnerLeaseSyncer(configManager);
+    } else {
+      this.subscriptionMetaSyncer = null;
+      this.subscriptionOwnerLeaseSyncer = null;
+    }
   }
 
   public SubscriptionInfo getSubscriptionInfo() {
@@ -201,15 +208,17 @@ public class SubscriptionCoordinator {
   /////////////////////////////// Meta sync ///////////////////////////////
 
   public void startSubscriptionMetaSync() {
-    if (PipeConfigNodeAgent.isSubscriptionFeatureEnabled()) {
+    if (subscriptionMetaSyncer != null) {
       subscriptionMetaSyncer.start();
       subscriptionOwnerLeaseSyncer.start();
     }
   }
 
   public void stopSubscriptionMetaSync() {
-    subscriptionMetaSyncer.stop();
-    subscriptionOwnerLeaseSyncer.stop();
+    if (subscriptionMetaSyncer != null) {
+      subscriptionMetaSyncer.stop();
+      subscriptionOwnerLeaseSyncer.stop();
+    }
   }
 
   public void updateLastSyncedVersion() {

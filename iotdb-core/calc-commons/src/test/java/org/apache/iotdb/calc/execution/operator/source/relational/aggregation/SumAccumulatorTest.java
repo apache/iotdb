@@ -35,6 +35,7 @@ import org.junit.Test;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -52,7 +53,7 @@ public class SumAccumulatorTest {
     SumAccumulator[] accumulators = new SumAccumulator[4];
     for (int i = 0; i < 4; i++) {
       accumulators[i] = new SumAccumulator(types[i]);
-      // AVG, grouped aggregations and rate validation still use the scalar converter API.
+      // The same factory also supplies scalar converters.
       assertEquals(
           -3.0,
           TypeServices.AGGREGATION_NUMERIC_COLUMN_TO_DOUBLE_CONVERTER_SERVICE
@@ -67,16 +68,14 @@ public class SumAccumulatorTest {
         accumulator.addInput(new Column[] {columns[i]}, AggregationMask.createSelectAll(4));
         assertValue(accumulator, 3);
         accumulator.removeInput(new Column[] {columns[i]});
-        assertValue(accumulator, 0);
+        assertNullResult(accumulator);
         accumulator.reset();
         accumulator.addInput(
             new Column[] {columns[i]},
             AggregationMask.createSelectedPositions(4, new int[] {1, 2, 3}, 3));
         assertValue(accumulator, 2);
         accumulator.reset();
-        DoubleColumnBuilder result = new DoubleColumnBuilder(null, 1);
-        accumulator.evaluateFinal(result);
-        assertTrue(result.build().isNull(0));
+        assertNullResult(accumulator);
       }
     }
   }
@@ -105,7 +104,8 @@ public class SumAccumulatorTest {
     accumulator.addInput(new Column[] {next}, AggregationMask.createSelectAll(2));
     assertValue(accumulator, 1);
     accumulator.reset();
-    accumulator.addInput(new Column[] {seed}, AggregationMask.createSelectAll(1));
+    Column initial = new DoubleColumn(3, Optional.empty(), new double[] {1e16, 1, -1});
+    accumulator.addInput(new Column[] {initial}, AggregationMask.createSelectAll(3));
     Column removed = new DoubleColumn(2, Optional.empty(), new double[] {1e16, 1});
     accumulator.removeInput(new Column[] {removed});
     assertValue(accumulator, -1);
@@ -116,9 +116,7 @@ public class SumAccumulatorTest {
     SumAccumulator accumulator = new SumAccumulator(TSDataType.INT32);
     Column nulls = new IntColumn(2, Optional.of(new boolean[] {true, true}), new int[2]);
     accumulator.addInput(new Column[] {nulls}, AggregationMask.createSelectAll(2));
-    DoubleColumnBuilder result = new DoubleColumnBuilder(null, 1);
-    accumulator.evaluateFinal(result);
-    assertTrue(result.build().isNull(0));
+    assertNullResult(accumulator);
     Column value = new IntColumn(1, Optional.empty(), new int[] {7});
     accumulator.addInput(new Column[] {value}, AggregationMask.createSelectAll(1));
     accumulator.addInput(new Column[] {nulls}, AggregationMask.createSelectAll(2));
@@ -126,15 +124,24 @@ public class SumAccumulatorTest {
     TableAccumulator copy = accumulator.copy();
     copy.addInput(new Column[] {value}, AggregationMask.createSelectAll(1));
     accumulator.removeInput(new Column[] {value});
-    assertValue(accumulator, 0);
-    result = new DoubleColumnBuilder(null, 1);
-    copy.evaluateFinal(result);
-    assertEquals(7.0, result.build().getDouble(0), 0.0);
+    assertNullResult(accumulator);
+    assertValue(copy, 7);
   }
 
-  private void assertValue(SumAccumulator accumulator, double expected) {
+  private void assertNullResult(SumAccumulator accumulator) {
+    DoubleColumnBuilder result = new DoubleColumnBuilder(null, 2);
+    accumulator.evaluateIntermediate(result);
+    accumulator.evaluateFinal(result);
+    Column column = result.build();
+    assertTrue(column.isNull(0));
+    assertTrue(column.isNull(1));
+  }
+
+  private void assertValue(TableAccumulator accumulator, double expected) {
     DoubleColumnBuilder result = new DoubleColumnBuilder(null, 1);
     accumulator.evaluateFinal(result);
-    assertEquals(expected, result.build().getDouble(0), 0);
+    Column column = result.build();
+    assertFalse(column.isNull(0));
+    assertEquals(expected, column.getDouble(0), 0);
   }
 }

@@ -71,6 +71,11 @@ public class ClientManager<K, V> implements IClientManager<K, V> {
     }
   }
 
+  /** Invalidates one borrowed client without affecting the other connections to the node. */
+  public void invalidateClient(K node, V client) throws Exception {
+    pool.invalidateObject(node, client);
+  }
+
   /**
    * return a client V for node K to the {@link ClientManager}.
    *

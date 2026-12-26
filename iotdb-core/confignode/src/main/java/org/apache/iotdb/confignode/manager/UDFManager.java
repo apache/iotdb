@@ -164,10 +164,13 @@ public class UDFManager {
     return clientHandler.getResponseList();
   }
 
-  public TSStatus dropFunction(Model model, String functionName) {
+  public TSStatus dropFunction(Model model, String functionName, boolean isSetIfExistsCondition) {
     functionName = functionName.toUpperCase();
     udfInfo.acquireUDFTableLock();
     try {
+      if (udfInfo.validateBeforeDropping(model, functionName, isSetIfExistsCondition)) {
+        return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+      }
       UDFInformation information = udfInfo.getUDFInformation(model, functionName);
       information.setAvailable(false);
       TSStatus preDropStatus =

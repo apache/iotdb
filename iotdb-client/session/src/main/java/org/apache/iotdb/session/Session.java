@@ -157,7 +157,7 @@ public class Session implements ISession {
   protected boolean enableIoTDBRpcCompression = true;
   protected int tabletCompressionMinRowSize = 10;
   protected int connectionTimeoutInMs;
-  protected ZoneId zoneId;
+  protected volatile ZoneId zoneId;
   protected int thriftDefaultBufferSize;
   protected int thriftMaxFrameSize;
   protected int thriftMaxReusableBufferSize = Integer.MAX_VALUE;
@@ -879,9 +879,17 @@ public class Session implements ISession {
         database);
   }
 
+  /** Returns the configured time zone, or null when the connection uses the JVM default. */
+  public ZoneId getConfiguredZoneId() {
+    return zoneId;
+  }
+
   @Override
   public synchronized String getTimeZone() throws IoTDBConnectionException {
-    return getDefaultSessionConnection().getTimeZone();
+    SessionConnection connection = getDefaultSessionConnection();
+    // A newly promoted connection may still be waiting for its first query to sync the zone.
+    ZoneId configuredZone = zoneId;
+    return configuredZone == null ? connection.getTimeZone() : configuredZone.getId();
   }
 
   @Override

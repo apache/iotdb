@@ -98,6 +98,8 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
 
   protected int rowCount = 0;
 
+  private boolean tableModelAuthorizedBeforeDecoding;
+
   /**
    * This param record whether the source of logical view is aligned. Only used when there are
    * views.
@@ -188,6 +190,14 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
 
   public int getRowCount() {
     return rowCount;
+  }
+
+  public boolean isTableModelAuthorizedBeforeDecoding() {
+    return tableModelAuthorizedBeforeDecoding;
+  }
+
+  public void setTableModelAuthorizedBeforeDecoding(boolean authorized) {
+    this.tableModelAuthorizedBeforeDecoding = authorized;
   }
 
   public void setRowCount(int rowCount) {

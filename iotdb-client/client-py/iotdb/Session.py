@@ -19,9 +19,11 @@
 import ipaddress
 import logging
 import random
+import re
 import struct
 import sys
 import warnings
+from datetime import datetime
 
 from iotdb.utils.SessionDataSet import SessionDataSet
 from iotdb.utils.SessionUtils import filter_null_columns
@@ -1598,6 +1600,18 @@ class Session(object):
             is_aligned,
         )
 
+    def _query_time_zone(self, zone_id):
+        if not zone_id:
+            return self.__zone_id
+        # Java ZoneId can return "Z" or a prefixed offset that pandas cannot
+        # resolve as a zone name. Parse fixed offsets once per result.
+        if zone_id in ("Z", "UT"):
+            return "UTC"
+        offset = re.fullmatch(r"(?:UTC|GMT|UT)?([+-][\d:]+)", zone_id)
+        if offset:
+            return datetime.strptime(offset.group(1).replace(":", ""), "%z").tzinfo
+        return zone_id
+
     def execute_query_statement(self, sql, timeout=0):
         """
         execute query sql statement and returns SessionDataSet
@@ -1636,7 +1650,7 @@ class Session(object):
             time_out=timeout,
             more_data=resp.moreData,
             fetch_size=self.__fetch_size,
-            zone_id=self.__zone_id,
+            zone_id=self._query_time_zone(resp.timeZoneInSql),
             time_precision=self.__time_precision,
             column_index_2_tsblock_column_index_list=resp.columnIndex2TsBlockColumnIndexList,
         )
@@ -1707,7 +1721,7 @@ class Session(object):
                 time_out=timeout,
                 more_data=resp.moreData,
                 fetch_size=self.__fetch_size,
-                zone_id=self.__zone_id,
+                zone_id=self._query_time_zone(resp.timeZoneInSql),
                 time_precision=self.__time_precision,
                 column_index_2_tsblock_column_index_list=resp.columnIndex2TsBlockColumnIndexList,
             )

@@ -21,6 +21,7 @@ package org.apache.iotdb.calc.transformation.dag.column.unary;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
+import org.apache.iotdb.commons.utils.RegexUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
@@ -46,13 +47,12 @@ public class RegularColumnTransformer extends UnaryColumnTransformer {
       if (!column.isNull(i)) {
         returnType.writeBoolean(
             columnBuilder,
-            pattern
-                .matcher(
-                    childColumnTransformer
-                        .getType()
-                        .getBinary(column, i)
-                        .getStringValue(TSFileConfig.STRING_CHARSET))
-                .find());
+            RegexUtils.find(
+                pattern,
+                childColumnTransformer
+                    .getType()
+                    .getBinary(column, i)
+                    .getStringValue(TSFileConfig.STRING_CHARSET)));
       } else {
         columnBuilder.appendNull();
       }
@@ -65,13 +65,12 @@ public class RegularColumnTransformer extends UnaryColumnTransformer {
       if (selection[i] && !column.isNull(i)) {
         returnType.writeBoolean(
             columnBuilder,
-            pattern
-                .matcher(
-                    childColumnTransformer
-                        .getType()
-                        .getBinary(column, i)
-                        .getStringValue(TSFileConfig.STRING_CHARSET))
-                .find());
+            RegexUtils.find(
+                pattern,
+                childColumnTransformer
+                    .getType()
+                    .getBinary(column, i)
+                    .getStringValue(TSFileConfig.STRING_CHARSET)));
       } else {
         columnBuilder.appendNull();
       }

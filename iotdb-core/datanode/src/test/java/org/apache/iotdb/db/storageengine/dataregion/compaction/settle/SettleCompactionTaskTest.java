@@ -322,19 +322,27 @@ public class SettleCompactionTaskTest extends AbstractCompactionTest {
     Map<IFullPath, List<TimeValuePair>> sourceDatas =
         readSourceFiles(createTimeseries(6, 6, isAligned), Collections.emptyList());
 
-    List<TsFileResource> allDeletedFiles = new ArrayList<>(seqResources);
-    allDeletedFiles.addAll(unseqResources);
-
-    SettleCompactionTask task =
+    SettleCompactionTask seqTask =
         new SettleCompactionTask(
             0,
             tsFileManager,
-            allDeletedFiles,
+            seqResources,
             Collections.emptyList(),
             true,
             getPerformer(),
             CompactionTaskSerialID.ZERO);
-    Assert.assertTrue(task.start());
+    Assert.assertTrue(seqTask.start());
+
+    SettleCompactionTask unseqTask =
+        new SettleCompactionTask(
+            0,
+            tsFileManager,
+            unseqResources,
+            Collections.emptyList(),
+            false,
+            getPerformer(),
+            CompactionTaskSerialID.ZERO);
+    Assert.assertTrue(unseqTask.start());
 
     for (TsFileResource tsFileResource : seqResources) {
       Assert.assertEquals(TsFileResourceStatus.DELETED, tsFileResource.getStatus());

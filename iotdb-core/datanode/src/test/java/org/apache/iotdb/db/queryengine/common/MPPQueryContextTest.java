@@ -36,6 +36,7 @@ import org.junit.Assert;
 import org.junit.Assume;
 import org.junit.Test;
 
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -371,6 +372,83 @@ public class MPPQueryContextTest {
 
     Assert.assertSame(expected, actual);
     Assert.assertEquals("original schema OOM", actual.getMessage());
+  }
+
+  @Test
+  public void extensionStateIsLazilyAllocatedAndCreatedOnce() throws Exception {
+    MPPQueryContext context = new MPPQueryContext(new QueryId("extension_state_test"));
+    Field statesField = MPPQueryContext.class.getDeclaredField("extensionStates");
+    statesField.setAccessible(true);
+
+    Assert.assertNull(statesField.get(context));
+    Assert.assertNull(context.getExtensionState(StringBuilder.class));
+    Assert.assertNull(statesField.get(context));
+
+    AtomicInteger creations = new AtomicInteger();
+    StringBuilder first =
+        context.getOrCreateExtensionState(
+            StringBuilder.class,
+            () -> {
+              creations.incrementAndGet();
+              return new StringBuilder("state");
+            });
+    StringBuilder second =
+        context.getOrCreateExtensionState(
+            StringBuilder.class,
+            () -> {
+              creations.incrementAndGet();
+              return new StringBuilder("other");
+            });
+
+    Assert.assertSame(first, second);
+    Assert.assertSame(first, context.getExtensionState(StringBuilder.class));
+    Assert.assertEquals("state", first.toString());
+    Assert.assertEquals(1, creations.get());
+
+    Integer number = context.getOrCreateExtensionState(Integer.class, () -> 7);
+    Assert.assertEquals(Integer.valueOf(7), number);
+    Assert.assertSame(first, context.getExtensionState(StringBuilder.class));
+    Assert.assertThrows(
+        NullPointerException.class,
+        () -> context.getOrCreateExtensionState(Object.class, () -> null));
+  }
+
+  @Test
+  public void extensionStateCreationIsSingleFlightAcrossThreads() throws Exception {
+    MPPQueryContext context = new MPPQueryContext(new QueryId("extension_state_concurrent_test"));
+    int threadCount = 8;
+    AtomicInteger creations = new AtomicInteger();
+    CountDownLatch start = new CountDownLatch(1);
+    ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+    List<Future<Object>> futures = new ArrayList<>();
+    try {
+      for (int i = 0; i < threadCount; i++) {
+        futures.add(
+            executor.submit(
+                () -> {
+                  start.await();
+                  return context.getOrCreateExtensionState(
+                      Object.class,
+                      () -> {
+                        creations.incrementAndGet();
+                        try {
+                          Thread.sleep(20);
+                        } catch (InterruptedException e) {
+                          Thread.currentThread().interrupt();
+                        }
+                        return new Object();
+                      });
+                }));
+      }
+      start.countDown();
+      Object expected = futures.get(0).get(10, TimeUnit.SECONDS);
+      for (Future<Object> future : futures) {
+        Assert.assertSame(expected, future.get(10, TimeUnit.SECONDS));
+      }
+    } finally {
+      executor.shutdownNow();
+    }
+    Assert.assertEquals(1, creations.get());
   }
 
   private static long requestLargerThanFreeOperatorMemory() {

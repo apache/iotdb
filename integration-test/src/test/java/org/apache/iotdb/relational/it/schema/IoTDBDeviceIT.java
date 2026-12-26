@@ -61,6 +61,94 @@ public class IoTDBDeviceIT {
   }
 
   @Test
+  public void testExactTagDisjunctionWithProjectedAttributes() throws SQLException {
+    final String database = "projected_device_keys";
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database " + database);
+      statement.execute("use " + database);
+      statement.execute(
+          "create table meters(tenant string tag, gateway string tag, meter string tag, label string attribute, owner string attribute, v int32 field)");
+      statement.execute(
+          "insert into meters(time,tenant,gateway,meter,label,owner,v) values "
+              + "(1,'north','a','m1','A','one',1),(1,'north','b','m2',null,'two',2),"
+              + "(1,'north','*','m3','C','three',3),(1,'north','d',null,'D','four',4),"
+              + "(1,'north','a','other','extra','unused',5),(1,'south','a','m1','extra','unused',6)");
+      statement.execute("clear attribute cache");
+      String first = "(gateway='a' and meter='m1')";
+      String second = "(gateway='b' and meter='m2')";
+      String third = "(gateway='*' and meter='m3')";
+      String fourth = "(gateway='d' and meter is null)";
+      String fromNorth = " from meters where tenant='north' and ";
+      String firstTwo = fromNorth + "(" + first + " or " + second + ")";
+      String allFour =
+          fromNorth + "(" + first + " or " + second + " or " + third + " or " + fourth + " or "
+              + first + ")";
+      for (String from : new String[] {firstTwo, allFour, allFour}) {
+        try (ResultSet rows = statement.executeQuery("select v" + from)) {
+          TestUtils.assertResultSetEqualUnordered(
+              rows,
+              "v,",
+              from.equals(firstTwo) ? List.of("1,", "2,") : List.of("1,", "2,", "3,", "4,"));
+        }
+      }
+      try (ResultSet rows = statement.executeQuery("select label,v" + allFour)) {
+        TestUtils.assertResultSetEqualUnordered(
+            rows, "label,v,", List.of("A,1,", "null,2,", "C,3,", "D,4,"));
+      }
+      try (ResultSet rows = statement.executeQuery("select owner,v" + allFour)) {
+        TestUtils.assertResultSetEqualUnordered(
+            rows, "owner,v,", List.of("one,1,", "two,2,", "three,3,", "four,4,"));
+      }
+      // No common prefix: batch point fetches must also preserve trailing NULLs and literal '*'.
+      statement.execute("clear attribute cache");
+      try (ResultSet rows =
+          statement.executeQuery(
+              "select v from meters where (tenant='north' and "
+                  + fourth
+                  + ") or (tenant='north' and "
+                  + third
+                  + ") or (tenant='south' and "
+                  + first
+                  + ")")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("3,", "4,", "6,"));
+      }
+    }
+  }
+
+  @Test
+  public void testExactTagDisjunctionWithAttributeRanges() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("create database device_attribute_ranges");
+      statement.execute("use device_attribute_ranges");
+      statement.execute(
+          "create table meters(site string tag, meter string tag, label string attribute, v int32 field)");
+      // U+1F600 sorts after U+FF21 in UTF-8 but before it in Java's UTF-16 string order.
+      statement.execute(
+          "insert into meters(time,site,meter,label,v) values "
+              + "(1,'a','1','😀',1),(1,'b','2','B',2),(1,'c','3','Ａ',3),(1,'d','4',null,4)");
+      statement.execute("clear attribute cache");
+      String firstTwo = "(site='a' and meter='1') or (site='b' and meter='2')";
+      String select = "select v from meters where (";
+      try (ResultSet rows = statement.executeQuery(select + firstTwo + ") and label > 'Ａ'")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,"));
+      }
+      // Mix hits and misses, then evaluate the same bounds entirely from the cache.
+      String all =
+          select + firstTwo + " or (site='c' and meter='3') or (site='d' and meter='4')) and ";
+      for (int i = 0; i < 2; i++) {
+        try (ResultSet rows = statement.executeQuery(all + "label between 'Ａ' and '😀'")) {
+          TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("1,", "3,"));
+        }
+      }
+      try (ResultSet rows = statement.executeQuery(all + "'Ａ' > label")) {
+        TestUtils.assertResultSetEqualUnordered(rows, "v,", List.of("2,"));
+      }
+    }
+  }
+
+  @Test
   public void testTupleInDeviceLookup() throws SQLException {
     String database = "tuple_device_keys";
     try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);

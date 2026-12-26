@@ -38,6 +38,8 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.parser.TabletInsertionEventTablePatternParser;
 import org.apache.iotdb.db.pipe.event.common.tablet.parser.TabletInsertionEventTreePatternParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
+import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
+import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryManager;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertRowNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTabletNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertRowNode;
@@ -273,6 +275,52 @@ public class PipeTabletInsertionEventTest {
     Assert.assertTrue(last.isNeedToReport());
     Assert.assertFalse(last.isShouldReportOnCommit());
     Assert.assertFalse(last.parseEventWithPatternOrTime().isShouldReportOnCommit());
+  }
+
+  @Test
+  public void testInsertNodeEventMemoryIsReportedWithoutBeingReservedTwice() {
+    final PipeInsertNodeTabletInsertionEvent insert =
+        new PipeInsertNodeTabletInsertionEvent(
+            false,
+            "root.sg",
+            insertRowNode,
+            "pipe-memory-test",
+            1,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            true,
+            Long.MIN_VALUE,
+            Long.MAX_VALUE);
+    try {
+      final long eventMemoryBlockId = insert.getEventMemoryBlock().getBlockId();
+      PipeMemoryManager.PipeMemoryBlockInfo memoryBlockInfo =
+          PipeDataNodeResourceManager.memory().getPipeMemoryBlockInfoList().stream()
+              .filter(info -> info.getBlockId() == eventMemoryBlockId)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("Insert node event memory block is missing"));
+
+      Assert.assertEquals(0, memoryBlockInfo.getMemoryUsageInBytes());
+      Assert.assertEquals(0, memoryBlockInfo.getPeakMemorySizeInBytes());
+
+      final long eventMemorySizeInBytes = insert.ramBytesUsed();
+      memoryBlockInfo =
+          PipeDataNodeResourceManager.memory().getPipeMemoryBlockInfoList().stream()
+              .filter(info -> info.getBlockId() == eventMemoryBlockId)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("Insert node event memory block is missing"));
+
+      Assert.assertTrue(eventMemorySizeInBytes > 0);
+      Assert.assertEquals(eventMemorySizeInBytes, memoryBlockInfo.getMemoryUsageInBytes());
+      Assert.assertEquals(eventMemorySizeInBytes, memoryBlockInfo.getPeakMemorySizeInBytes());
+      Assert.assertEquals("pipe-memory-test", memoryBlockInfo.getPipeName());
+      Assert.assertEquals(0, memoryBlockInfo.getAccountedMemoryUsageInBytes());
+    } finally {
+      insert.close();
+    }
   }
 
   @Test

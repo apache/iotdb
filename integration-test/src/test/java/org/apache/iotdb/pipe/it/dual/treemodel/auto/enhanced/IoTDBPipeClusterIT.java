@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.cluster.RegionRoleType;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
@@ -60,6 +61,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -358,7 +360,9 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
           receiverEnv, Collections.singletonList("root.db"));
     }
 
-    executeOnBothEnvs(TestUtils::restartCluster);
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -550,7 +554,9 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
           Collections.singleton("2,"));
     }
 
-    executeOnBothEnvs(TestUtils::restartCluster);
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TREE);
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -915,12 +921,7 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
 
     TestUtils.executeNonQuery(senderEnv, "flush", null);
 
-    try {
-      TestUtils.restartCluster(senderEnv);
-    } catch (final Throwable e) {
-      e.printStackTrace();
-      return;
-    }
+    TestUtils.restartCluster(senderEnv);
 
     TestUtils.assertDataEventuallyOnEnv(
         receiverEnv,
@@ -947,7 +948,6 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
     sinkAttributes.put("sink.ip", receiverIp);
     sinkAttributes.put("sink.port", Integer.toString(receiverPort));
 
-    final AtomicInteger successCount = new AtomicInteger(0);
     final List<Thread> threads = new ArrayList<>();
     for (int i = 0; i < 10; ++i) {
       final Thread t =
@@ -955,14 +955,10 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
               () -> {
                 try (final SyncConfigNodeIServiceClient client =
                     (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-                  final TSStatus status =
-                      client.createPipe(
-                          new TCreatePipeReq("p1", sinkAttributes)
-                              .setExtractorAttributes(sourceAttributes)
-                              .setProcessorAttributes(processorAttributes));
-                  if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-                    successCount.incrementAndGet();
-                  }
+                  client.createPipe(
+                      new TCreatePipeReq("p1", sinkAttributes)
+                          .setExtractorAttributes(sourceAttributes)
+                          .setProcessorAttributes(processorAttributes));
                 } catch (final InterruptedException e) {
                   Thread.currentThread().interrupt();
                 } catch (final TException | ClientManagerException | IOException e) {
@@ -980,19 +976,27 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
     for (Thread t : threads) {
       t.join();
     }
-    Assert.assertEquals(1, successCount.get());
-
-    successCount.set(0);
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
+      await()
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                final List<TShowPipeInfo> showPipeResult =
+                    client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+                        .pipeInfoList;
+                showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                Assert.assertEquals(1, showPipeResult.size());
+                Assert.assertEquals("p1", showPipeResult.get(0).getId());
+              });
+    }
     for (int i = 0; i < 10; ++i) {
       final Thread t =
           new Thread(
               () -> {
                 try (final SyncConfigNodeIServiceClient client =
                     (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-                  final TSStatus status = client.dropPipe("p1");
-                  if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-                    successCount.incrementAndGet();
-                  }
+                  client.dropPipe("p1");
                 } catch (final InterruptedException e) {
                   Thread.currentThread().interrupt();
                 } catch (final TException | ClientManagerException | IOException e) {
@@ -1010,14 +1014,18 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
       t.join();
     }
 
-    // Assert at least 1 drop operation succeeds
-    Assert.assertTrue(successCount.get() >= 1);
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-      final List<TShowPipeInfo> showPipeResult =
-          client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER)).pipeInfoList;
-      showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
-      Assert.assertEquals(0, showPipeResult.size());
+      await()
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                final List<TShowPipeInfo> showPipeResult =
+                    client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+                        .pipeInfoList;
+                showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                Assert.assertEquals(0, showPipeResult.size());
+              });
     }
   }
 
@@ -1053,10 +1061,12 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
     sinkAttributes.put("sink.ip", receiverIp);
     sinkAttributes.put("sink.port", Integer.toString(receiverPort));
 
-    final AtomicInteger successCount = new AtomicInteger(0);
+    final HashSet<String> requestedPipeNames = new HashSet<>(pipeCount);
     final List<Thread> threads = new ArrayList<>();
     for (int i = 0; i < pipeCount; ++i) {
       final int finalI = i;
+      final String pipeName = "p" + finalI;
+      requestedPipeNames.add(pipeName);
       final Thread t =
           new Thread(
               () -> {
@@ -1064,12 +1074,11 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
                     (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
                   final TSStatus status =
                       client.createPipe(
-                          new TCreatePipeReq("p" + finalI, sinkAttributes)
+                          new TCreatePipeReq(pipeName, sinkAttributes)
                               .setExtractorAttributes(sourceAttributes)
                               .setProcessorAttributes(processorAttributes));
                   Assert.assertEquals(
                       TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
-                  successCount.incrementAndGet();
                 } catch (final InterruptedException e) {
                   e.printStackTrace();
                   Thread.currentThread().interrupt();
@@ -1090,14 +1099,40 @@ public class IoTDBPipeClusterIT extends AbstractPipeDualTreeModelAutoIT {
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-      List<TShowPipeInfo> showPipeResult =
-          client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER)).pipeInfoList;
-      showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
-      Assert.assertEquals(successCount.get(), showPipeResult.size());
-      showPipeResult =
-          client.showPipe(new TShowPipeReq().setPipeName("p1").setWhereClause(true)).pipeInfoList;
-      showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
-      Assert.assertEquals(successCount.get(), showPipeResult.size());
+      await()
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                // A timed-out RPC can still finish on the ConfigNode after its response is lost.
+                List<TShowPipeInfo> showPipeResult =
+                    client.showPipe(new TShowPipeReq().setUserName(SessionConfig.DEFAULT_USER))
+                        .pipeInfoList;
+                showPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                final HashSet<String> shownPipeNames = new HashSet<>();
+                for (final TShowPipeInfo pipeInfo : showPipeResult) {
+                  Assert.assertTrue(
+                      "Unexpected pipe " + pipeInfo.getId(),
+                      requestedPipeNames.contains(pipeInfo.getId()));
+                  Assert.assertTrue(
+                      "Duplicate pipe " + pipeInfo.getId(), shownPipeNames.add(pipeInfo.getId()));
+                }
+                Assert.assertEquals(requestedPipeNames, shownPipeNames);
+
+                List<TShowPipeInfo> sameConnectorPipeResult =
+                    client.showPipe(new TShowPipeReq().setPipeName("p1").setWhereClause(true))
+                        .pipeInfoList;
+                sameConnectorPipeResult.removeIf(i -> i.getId().startsWith("__consensus"));
+                final HashSet<String> sameConnectorPipeNames = new HashSet<>();
+                for (final TShowPipeInfo pipeInfo : sameConnectorPipeResult) {
+                  Assert.assertTrue(
+                      "Unexpected same-connector pipe " + pipeInfo.getId(),
+                      requestedPipeNames.contains(pipeInfo.getId()));
+                  Assert.assertTrue(
+                      "Duplicate same-connector pipe " + pipeInfo.getId(),
+                      sameConnectorPipeNames.add(pipeInfo.getId()));
+                }
+                Assert.assertEquals(requestedPipeNames, sameConnectorPipeNames);
+              });
     }
   }
 

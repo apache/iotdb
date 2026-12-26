@@ -150,7 +150,8 @@ IF "%JAVA_VERSION%" == "8" (
      --add-opens=java.base/java.util=ALL-UNNAMED^
      --add-opens=java.base/java.nio=ALL-UNNAMED^
      --add-opens=java.base/java.io=ALL-UNNAMED^
-     --add-opens=java.base/java.net=ALL-UNNAMED
+     --add-opens=java.base/java.net=ALL-UNNAMED^
+     --enable-native-access=ALL-UNNAMED
 )
 
 @REM Apply tsfile locale option populated by Maven at package time

@@ -22,6 +22,7 @@ package org.apache.iotdb.db.queryengine.execution;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -191,6 +192,19 @@ public class QueryStateMachineTest {
     assertSame(original, stateMachine.getFailureStatus());
     assertFalse(stateMachine.isFailureCausedByInterruption(original));
     assertFalse(stateMachine.isFailureCausedByInterruption(interruption));
+  }
+
+  @Test
+  public void testPatternAccessThresholdExceededMapsToSemanticError() {
+    QueryStateMachine stateMachine =
+        new QueryStateMachine(genQueryId(), mock(ExecutorService.class));
+    stateMachine.transitionToFailed(
+        new IllegalStateException(
+            UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728));
+    TSStatus status = stateMachine.getFailureStatus();
+    assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), status.getCode());
+    assertEquals(
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, status.getMessage());
   }
 
   private QueryStateMachine genQueryStateMachine() {

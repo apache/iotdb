@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathDeserializeUtil;
 import org.apache.iotdb.commons.trigger.TriggerInformation;
+import org.apache.iotdb.commons.trigger.exception.TriggerManagementException;
 import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
 import org.apache.iotdb.confignode.client.async.CnToDnInternalServiceAsyncRequestManager;
 import org.apache.iotdb.confignode.client.async.handlers.DataNodeAsyncRequestContext;
@@ -135,10 +136,25 @@ public class TriggerManager {
   }
 
   public TSStatus dropTrigger(TDropTriggerReq req) {
+    final boolean isSetIfExistsCondition =
+        req.isSetIfExistsCondition() && req.isIfExistsCondition();
+    triggerInfo.acquireTriggerTableLock();
+    try {
+      if (triggerInfo.validateBeforeDropping(req.getTriggerName(), isSetIfExistsCondition)) {
+        return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+      }
+    } catch (TriggerManagementException e) {
+      return new TSStatus(TSStatusCode.DROP_TRIGGER_ERROR.getStatusCode())
+          .setMessage(e.getMessage());
+    } finally {
+      triggerInfo.releaseTriggerTableLock();
+    }
     return configManager
         .getProcedureManager()
         .dropTrigger(
-            req.getTriggerName(), req.isSetIsGeneratedByPipe() && req.isIsGeneratedByPipe());
+            req.getTriggerName(),
+            req.isSetIsGeneratedByPipe() && req.isIsGeneratedByPipe(),
+            isSetIfExistsCondition);
   }
 
   public TGetTriggerTableResp getTriggerTable(boolean onlyStateful) {

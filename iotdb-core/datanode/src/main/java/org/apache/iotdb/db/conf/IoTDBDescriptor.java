@@ -532,6 +532,18 @@ public class IoTDBDescriptor {
             .filter(dir -> !dir.isEmpty())
             .toArray(String[]::new));
 
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        String.join(",", conf.getReadTsFileAllowedDirs()))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+
     conf.setSessionTimeoutThreshold(
         Integer.parseInt(
             properties.getProperty(
@@ -988,13 +1000,7 @@ public class IoTDBDescriptor {
         .setDfsClientFailoverProxyProvider(
             properties.getProperty(
                 "dfs_client_failover_proxy_provider", conf.getDfsClientFailoverProxyProvider()));
-    TSFileDescriptor.getInstance()
-        .getConfig()
-        .setPatternMatchingThreshold(
-            Integer.parseInt(
-                properties.getProperty(
-                    "pattern_matching_threshold",
-                    String.valueOf(conf.getPatternMatchingThreshold()))));
+    conf.setPatternMatchingThreshold(commonDescriptor.loadPatternMatchingThreshold(properties));
     TSFileDescriptor.getInstance()
         .getConfig()
         .setUseKerberos(
@@ -2153,6 +2159,20 @@ public class IoTDBDescriptor {
       conf.setMqttMaxMessageSize(
           Integer.parseInt(properties.getProperty(IoTDBConstant.MQTT_MAX_MESSAGE_SIZE).trim()));
     }
+
+    if (properties.getProperty(IoTDBConstant.MQTT_TSFILE_TOPIC_PREFIX) != null) {
+      conf.setMqttTsFileTopicPrefix(
+          properties.getProperty(IoTDBConstant.MQTT_TSFILE_TOPIC_PREFIX).trim());
+    }
+
+    if (properties.getProperty(IoTDBConstant.MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES)
+        != null) {
+      conf.setMqttTsFileTabletConversionThresholdBytes(
+          Long.parseLong(
+              properties
+                  .getProperty(IoTDBConstant.MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES)
+                  .trim()));
+    }
   }
 
   /** Loads the pre-allocation switch; read on every list creation for hot reload. */
@@ -2388,6 +2408,9 @@ public class IoTDBDescriptor {
       // restart. Parsing / validation is shared with the ConfigNode hot-reload path.
       JVMCommonUtils.setDiskSpaceWarningThreshold(
           commonDescriptor.loadHotModifiedDiskSpaceWarningThreshold(properties));
+
+      // update pattern_matching_threshold in both IoTDBConfig and TSFileConfig
+      conf.setPatternMatchingThreshold(commonDescriptor.loadPatternMatchingThreshold(properties));
 
       commonDescriptor
           .getConfig()
@@ -2799,6 +2822,18 @@ public class IoTDBDescriptor {
             .filter(dir -> !dir.isEmpty())
             .toArray(String[]::new));
 
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        String.join(",", conf.getReadTsFileAllowedDirs()))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+
     final long loadActiveListeningCheckIntervalSeconds =
         Long.parseLong(
             properties.getProperty(
@@ -2972,6 +3007,18 @@ public class IoTDBDescriptor {
                         "copy_to_allowed_export_dirs",
                         ConfigurationFileUtils.getConfigurationDefaultValue(
                             "copy_to_allowed_export_dirs"))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        ConfigurationFileUtils.getConfigurationDefaultValue(
+                            "read_tsfile_allowed_dirs"))
                     .trim()
                     .split(","))
             .map(String::trim)

@@ -44,7 +44,32 @@ public class WriterSafeFrontierTracker {
 
   public synchronized void recordAppliedProgress(
       final long physicalTime, final int writerNodeId, final long appliedLocalSeq) {
+    recordAppliedProgress(physicalTime, writerNodeId, appliedLocalSeq, true);
+  }
+
+  /**
+   * Records progress applied from another writer. The progress orders state-machine application,
+   * but it does not make the writer's request available in this node's Consensus WAL.
+   */
+  public synchronized void recordRemoteAppliedProgress(
+      final long physicalTime, final int writerNodeId, final long appliedLocalSeq) {
+    recordAppliedProgress(physicalTime, writerNodeId, appliedLocalSeq, false);
+  }
+
+  private void recordAppliedProgress(
+      final long physicalTime,
+      final int writerNodeId,
+      final long appliedLocalSeq,
+      final boolean locallyReplayable) {
     final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
+    final boolean previousLocallyReplayable = state.locallyReplayable;
+    final boolean previousRemoteAppliedProgress = state.remoteAppliedProgress;
+    state.locallyReplayable |= locallyReplayable;
+    state.remoteAppliedProgress |= !locallyReplayable;
+    if (state.locallyReplayable != previousLocallyReplayable
+        || state.remoteAppliedProgress != previousRemoteAppliedProgress) {
+      safeFrontierVersion++;
+    }
     if (appliedLocalSeq > state.appliedLocalSeq) {
       state.appliedLocalSeq = appliedLocalSeq;
       safeFrontierVersion++;
@@ -52,7 +77,7 @@ public class WriterSafeFrontierTracker {
     long effectiveSafePt = Math.max(state.effectiveSafePt, physicalTime);
     if (state.hasPendingSafeTime() && state.appliedLocalSeq >= state.pendingSafeLocalSeq) {
       effectiveSafePt = Math.max(effectiveSafePt, state.pendingSafePhysicalTime);
-      state.clearPendingSafeTime();
+      clearPendingSafeTime(state);
     }
     advanceEffectiveSafePt(state, effectiveSafePt);
   }
@@ -65,11 +90,11 @@ public class WriterSafeFrontierTracker {
     final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
     if (state.appliedLocalSeq >= barrierLocalSeq) {
       advanceEffectiveSafePt(state, safePhysicalTime);
-      state.clearPendingSafeTime();
+      clearPendingSafeTime(state);
       return;
     }
     if (!state.hasPendingSafeTime()) {
-      state.recordPendingSafeTime(safePhysicalTime, barrierLocalSeq);
+      recordPendingSafeTime(state, safePhysicalTime, barrierLocalSeq);
       return;
     }
     if (dominates(
@@ -77,7 +102,7 @@ public class WriterSafeFrontierTracker {
         barrierLocalSeq,
         state.pendingSafePhysicalTime,
         state.pendingSafeLocalSeq)) {
-      state.recordPendingSafeTime(safePhysicalTime, barrierLocalSeq);
+      recordPendingSafeTime(state, safePhysicalTime, barrierLocalSeq);
       return;
     }
     if (dominates(
@@ -138,6 +163,22 @@ public class WriterSafeFrontierTracker {
     return state;
   }
 
+  private void recordPendingSafeTime(
+      final WriterFrontierState state, final long safePhysicalTime, final long safeLocalSeq) {
+    final boolean hadPendingSafeTime = state.hasPendingSafeTime();
+    state.recordPendingSafeTime(safePhysicalTime, safeLocalSeq);
+    if (!hadPendingSafeTime) {
+      safeFrontierVersion++;
+    }
+  }
+
+  private void clearPendingSafeTime(final WriterFrontierState state) {
+    if (state.hasPendingSafeTime()) {
+      state.clearPendingSafeTime();
+      safeFrontierVersion++;
+    }
+  }
+
   private void advanceEffectiveSafePt(
       final WriterFrontierState state, final long safePhysicalTime) {
     if (safePhysicalTime > state.effectiveSafePt) {
@@ -175,7 +216,12 @@ public class WriterSafeFrontierTracker {
     for (final Map.Entry<Integer, WriterFrontierState> entry : states.entrySet()) {
       snapshot.put(
           entry.getKey(),
-          new SafeFrontier(entry.getValue().effectiveSafePt, entry.getValue().appliedLocalSeq));
+          new SafeFrontier(
+              entry.getValue().effectiveSafePt,
+              entry.getValue().appliedLocalSeq,
+              entry.getValue().locallyReplayable,
+              entry.getValue().remoteAppliedProgress,
+              entry.getValue().hasPendingSafeTime()));
     }
     return Collections.unmodifiableMap(snapshot);
   }
@@ -185,7 +231,12 @@ public class WriterSafeFrontierTracker {
     for (final Map.Entry<Integer, WriterFrontierState> entry : states.entrySet()) {
       snapshot.put(
           entry.getKey(),
-          new SafeFrontier(entry.getValue().effectiveSafePt, entry.getValue().appliedLocalSeq));
+          new SafeFrontier(
+              entry.getValue().effectiveSafePt,
+              entry.getValue().appliedLocalSeq,
+              entry.getValue().locallyReplayable,
+              entry.getValue().remoteAppliedProgress,
+              entry.getValue().hasPendingSafeTime()));
     }
     return new SafeFrontierSnapshot(safeFrontierVersion, Collections.unmodifiableMap(snapshot));
   }
@@ -193,10 +244,21 @@ public class WriterSafeFrontierTracker {
   public static final class SafeFrontier {
     private final long physicalTime;
     private final long localSeq;
+    private final boolean locallyReplayable;
+    private final boolean remoteAppliedProgress;
+    private final boolean pendingSafeTimeBarrier;
 
-    private SafeFrontier(final long physicalTime, final long localSeq) {
+    private SafeFrontier(
+        final long physicalTime,
+        final long localSeq,
+        final boolean locallyReplayable,
+        final boolean remoteAppliedProgress,
+        final boolean pendingSafeTimeBarrier) {
       this.physicalTime = physicalTime;
       this.localSeq = localSeq;
+      this.locallyReplayable = locallyReplayable;
+      this.remoteAppliedProgress = remoteAppliedProgress;
+      this.pendingSafeTimeBarrier = pendingSafeTimeBarrier;
     }
 
     public long getPhysicalTime() {
@@ -205,6 +267,18 @@ public class WriterSafeFrontierTracker {
 
     public long getLocalSeq() {
       return localSeq;
+    }
+
+    public boolean isLocallyReplayable() {
+      return locallyReplayable;
+    }
+
+    public boolean hasRemoteAppliedProgress() {
+      return remoteAppliedProgress;
+    }
+
+    public boolean hasPendingSafeTimeBarrier() {
+      return pendingSafeTimeBarrier;
     }
   }
 
@@ -238,6 +312,8 @@ public class WriterSafeFrontierTracker {
   private static final class WriterFrontierState {
     private long appliedLocalSeq = 0L;
     private long effectiveSafePt = 0L;
+    private boolean locallyReplayable;
+    private boolean remoteAppliedProgress;
     private long pendingSafePhysicalTime = 0L;
     private long pendingSafeLocalSeq = 0L;
 

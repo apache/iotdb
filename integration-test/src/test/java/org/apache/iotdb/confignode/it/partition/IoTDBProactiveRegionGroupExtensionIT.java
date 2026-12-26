@@ -39,6 +39,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionResp;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.it.env.EnvFactory;
+import org.apache.iotdb.it.env.cluster.config.MppCommonConfig;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -54,6 +55,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -131,6 +133,13 @@ public class IoTDBProactiveRegionGroupExtensionIT {
 
   @Test
   public void testThreeConfigNodesAndDataNodes() throws Exception {
+    // Tolerate delayed Raft heartbeats while the initial RegionGroups are being created.
+    Properties electionTimeouts = new Properties();
+    electionTimeouts.setProperty("config_node_ratis_rpc_leader_election_timeout_min_ms", "5000");
+    electionTimeouts.setProperty("config_node_ratis_rpc_leader_election_timeout_max_ms", "8000");
+    ((MppCommonConfig) EnvFactory.getEnv().getConfig().getConfigNodeCommonConfig())
+        .updateProperties(electionTimeouts);
+
     checkProactiveExtension(
         3, 3, ConsensusFactory.RATIS_CONSENSUS, ConsensusFactory.RATIS_CONSENSUS);
   }
