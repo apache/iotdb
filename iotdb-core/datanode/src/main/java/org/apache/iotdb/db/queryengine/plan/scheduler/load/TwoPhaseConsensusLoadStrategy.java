@@ -47,8 +47,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -109,7 +111,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
   private final LoadConsensusSubmitter consensusSubmitter;
   private final boolean isGeneratedByPipe;
   private boolean rpcTransportFailure;
-  private boolean unresolvedLoadTransaction;
+  private final Set<TConsensusGroupId> unresolvedRpcTransportFailureRegions = new HashSet<>();
 
   /** The source file being loaded, kept for the phase-two commands. */
   private LoadSingleTsFileNode currentNode;
@@ -177,7 +179,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
   public boolean execute(LoadSingleTsFileNode node) {
     this.currentNode = node;
     rpcTransportFailure = false;
-    unresolvedLoadTransaction = false;
+    unresolvedRpcTransportFailureRegions.clear();
     dispatcher.setUuid(UUID.randomUUID().toString());
     regionRoutes.clear();
     regionLoadIds.clear();
@@ -217,12 +219,12 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
 
   @Override
   public boolean hasRpcTransportFailure() {
-    return rpcTransportFailure;
+    return rpcTransportFailure || !unresolvedRpcTransportFailureRegions.isEmpty();
   }
 
   @Override
   public boolean shouldSkipTabletFallback() {
-    return rpcTransportFailure || unresolvedLoadTransaction;
+    return rpcTransportFailure || !unresolvedRpcTransportFailureRegions.isEmpty();
   }
 
   private boolean firstPhase(LoadSingleTsFileNode node) {
@@ -303,7 +305,7 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
       final boolean retryEveryFailure) {
     TRegionReplicaSet replicaSet = currentRoute(regionId);
     TSStatus status = consensusSubmitter.submit(replicaSet, node);
-    rpcTransportFailure |= consensusSubmitter.isLastSubmissionRpcTransportFailure();
+    boolean rpcTransportFailureObserved = consensusSubmitter.isLastSubmissionRpcTransportFailure();
     for (int attempt = 1; attempt < LOAD_CONSENSUS_SUBMIT_MAX_RETRIES; attempt++) {
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
           || (!retryEveryFailure && !isTransientConsensusFailure(status))) {
@@ -349,7 +351,12 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
         break;
       }
       status = consensusSubmitter.submit(replicaSet, node);
-      rpcTransportFailure |= consensusSubmitter.isLastSubmissionRpcTransportFailure();
+      rpcTransportFailureObserved |= consensusSubmitter.isLastSubmissionRpcTransportFailure();
+    }
+    if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      unresolvedRpcTransportFailureRegions.remove(regionId);
+    } else if (rpcTransportFailureObserved) {
+      unresolvedRpcTransportFailureRegions.add(regionId);
     }
     return status;
   }
@@ -615,11 +622,11 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
             TSStatusCode.representOf(status.getCode()).name(),
             status.getMessage());
         allAborted = false;
-        unresolvedLoadTransaction = true;
       }
     }
     if (allAborted) {
       rpcTransportFailure = false;
+      unresolvedRpcTransportFailureRegions.clear();
     }
     return allAborted;
   }
@@ -733,7 +740,6 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
    * that did commit answers it with success as well, see {@code LoadTsFileManager#deleteAll}.
    */
   private void resolveTheCommitOutcomeOf(final TConsensusGroupId regionId, final String loadId) {
-    unresolvedLoadTransaction = true;
     final LoadTsFileConsensusNode abort =
         LoadTsFileConsensusNode.abort(
             new PlanNodeId("load-abort-unresolved-commit-" + loadId),
@@ -748,6 +754,8 @@ public class TwoPhaseConsensusLoadStrategy implements TsFileLoadStrategy {
           loadId,
           regionId,
           abortStatus.getMessage());
+    } else {
+      unresolvedRpcTransportFailureRegions.remove(regionId);
     }
   }
 

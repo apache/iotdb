@@ -25,14 +25,18 @@ import org.apache.iotdb.it.utils.TsFileTableGenerator;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.encoding.encoder.PlainEncoder;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IChunkMetadata;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.StringArrayDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
@@ -57,9 +61,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -322,6 +328,89 @@ public class IoTDBLoadTsFileIT {
         Assert.assertTrue(resultSet.next());
         Assert.assertEquals(expectedValue, resultSet.getLong(1));
         Assert.assertFalse(resultSet.next());
+      }
+    }
+  }
+
+  @Test
+  public void testLoadRecoversLaterTableChunkGroupsFromCorruptedPage() throws Exception {
+    final String tableName = "load_corrupted_page";
+    final List<IMeasurementSchema> schemas =
+        Arrays.asList(
+            new MeasurementSchema("tag0", TSDataType.STRING),
+            new MeasurementSchema("s0", TSDataType.INT64, TSEncoding.PLAIN));
+    final List<ColumnCategory> categories = Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD);
+    final File file = new File(tmpDir, "corrupted-table.tsfile");
+
+    try (final TsFileWriter writer = new TsFileWriter(file)) {
+      writer.registerTableSchema(new TableSchema(tableName, schemas, categories));
+      for (int group = 0; group < 2; ++group) {
+        final Tablet tablet =
+            new Tablet(
+                tableName,
+                Arrays.asList("tag0", "s0"),
+                Arrays.asList(TSDataType.STRING, TSDataType.INT64),
+                categories,
+                128);
+        for (int row = 0; row < 128; ++row) {
+          tablet.addTimestamp(row, group * 128L + row);
+          tablet.addValue(row, 0, "d" + group);
+          tablet.addValue(row, 1, group * 128L + row);
+        }
+        writer.writeTable(tablet);
+        writer.flush();
+      }
+    }
+
+    final long corruptedChunkOffset;
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
+      final IDeviceID device = reader.getAllDevicesIteratorWithIsAligned().next().getLeft();
+      final List<IChunkMetadata> chunks = reader.getIChunkMetadataList(device, "s0");
+      Assert.assertEquals(1, chunks.size());
+      corruptedChunkOffset = chunks.get(0).getOffsetOfChunkHeader();
+    }
+    try (final RandomAccessFile randomAccessFile = new RandomAccessFile(file, "rw")) {
+      randomAccessFile.seek(corruptedChunkOffset + 64);
+      randomAccessFile.write(new byte[] {1, 2, 3, 4, 5, 6, 7, 8});
+    }
+
+    try (final Connection connection =
+            EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        final Statement statement = connection.createStatement()) {
+      statement.execute(String.format("create database if not exists %s", database));
+      statement.execute(String.format("use %s", database));
+      statement.execute(
+          convert2TableSQL(
+              tableName,
+              Arrays.asList(
+                  new MeasurementSchema("tag0", TSDataType.STRING),
+                  new MeasurementSchema("s0", TSDataType.INT64)),
+              categories));
+
+      final SQLException failure =
+          Assert.assertThrows(
+              SQLException.class,
+              () ->
+                  statement.execute(
+                      String.format(
+                          "load '%s' with ('database'='%s','verify'='false',"
+                              + "'tablet-conversion-threshold'='1048576')",
+                          file.getAbsolutePath(), database)));
+      Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), failure.getErrorCode());
+
+      try (final ResultSet resultSet =
+          statement.executeQuery(
+              String.format("select min(s0), max(s0), count(*) from %s", tableName))) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(128, resultSet.getLong(1));
+        Assert.assertEquals(255, resultSet.getLong(2));
+        Assert.assertEquals(128, resultSet.getLong(3));
+      }
+    } finally {
+      try (final Connection connection =
+              EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+          final Statement statement = connection.createStatement()) {
+        statement.execute(String.format("drop database %s", database));
       }
     }
   }
