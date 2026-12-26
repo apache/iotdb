@@ -2311,6 +2311,57 @@ public class TestUtils {
             });
   }
 
+  /**
+   * Waits until every Region of a database is Running when the database exists. Some IoTDB editions
+   * do not create the audit database even when audit logging is enabled.
+   */
+  public static void awaitDatabaseRegionsRunningIfExists(
+      final BaseEnv env, final String database, final boolean tableModel) throws SQLException {
+    try (final Connection connection = tableModel ? env.getTableConnection() : env.getConnection();
+        final Statement statement = connection.createStatement();
+        final ResultSet databases = statement.executeQuery("show databases " + database)) {
+      if (!databases.next()) {
+        return;
+      }
+    }
+
+    awaitDatabaseRegionsRunning(env, database, tableModel);
+  }
+
+  /** Waits until a database has at least one Region and every one of its Regions is Running. */
+  private static void awaitDatabaseRegionsRunning(
+      final BaseEnv env, final String database, final boolean tableModel) {
+    await("regions of database " + database + " running")
+        .pollInSameThread()
+        .pollDelay(0L, TimeUnit.MILLISECONDS)
+        .pollInterval(100L, TimeUnit.MILLISECONDS)
+        .atMost(2, TimeUnit.MINUTES)
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              boolean databaseRegionFound = false;
+              try (final Connection connection =
+                      tableModel ? env.getTableConnection() : env.getConnection();
+                  final Statement statement = connection.createStatement();
+                  final ResultSet regions = statement.executeQuery("show regions")) {
+                while (regions.next()) {
+                  if (database.equalsIgnoreCase(regions.getString(ColumnHeaderConstant.DATABASE))) {
+                    databaseRegionFound = true;
+                    Assert.assertEquals(
+                        "Region "
+                            + regions.getInt(ColumnHeaderConstant.REGION_ID)
+                            + " of database "
+                            + database
+                            + " is not ready",
+                        RegionStatus.Running.getStatus(),
+                        regions.getString(ColumnHeaderConstant.STATUS));
+                  }
+                }
+              }
+              Assert.assertTrue("No regions found for database " + database, databaseRegionFound);
+            });
+  }
+
   private static void assertAllRegionsRunning(final BaseEnv env, final boolean tableModel)
       throws SQLException {
     try (final Connection connection = tableModel ? env.getTableConnection() : env.getConnection();
