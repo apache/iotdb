@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.concurrent.ThreadName;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.sink.client.IoTDBClientManager;
@@ -46,6 +47,8 @@ import org.apache.thrift.TException;
 import org.apache.thrift.async.AsyncMethodCallback;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import javax.net.ssl.SSLContext;
 
 import java.util.Base64;
 import java.util.HashMap;
@@ -93,6 +96,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
   private volatile boolean isClosed = false;
 
   private final Map<TEndPoint, Long> unhealthyEndPointMap = new ConcurrentHashMap<>();
+  private final Map<AsyncPipeDataTransferServiceClient, Long> borrowedClient2BorrowId =
+      new ConcurrentHashMap<>();
+
+  private volatile boolean transfersAborted;
 
   public IoTDBDataNodeAsyncClientManager(
       final List<TEndPoint> endPoints,
@@ -108,6 +115,36 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       final boolean shouldMarkAsPipeRequest,
       final boolean isTSFileUsed,
       final boolean skipIfNoPrivileges) {
+    this(
+        endPoints,
+        useLeaderCache,
+        loadBalanceStrategy,
+        userEntity,
+        password,
+        shouldReceiverConvertOnTypeMismatch,
+        loadTsFileStrategy,
+        validateTsFile,
+        shouldMarkAsPipeRequest,
+        isTSFileUsed,
+        skipIfNoPrivileges,
+        null,
+        "plain");
+  }
+
+  public IoTDBDataNodeAsyncClientManager(
+      final List<TEndPoint> endPoints,
+      final boolean useLeaderCache,
+      final String loadBalanceStrategy,
+      final UserEntity userEntity,
+      final String password,
+      final boolean shouldReceiverConvertOnTypeMismatch,
+      final String loadTsFileStrategy,
+      final boolean validateTsFile,
+      final boolean shouldMarkAsPipeRequest,
+      final boolean isTSFileUsed,
+      final boolean skipIfNoPrivileges,
+      final SSLContext sslContext,
+      final String sslResourceKey) {
     super(
         endPoints,
         useLeaderCache,
@@ -122,9 +159,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     endPointSet = new HashSet<>(endPoints);
     receiverKey = IoTDBDataNodeCacheLeaderClientManager.generateReceiverKey(endPoints);
 
+    // Different SSL configurations must not share pooled clients for the same endpoint.
     receiverAttributes =
         String.format(
-            "%s-%s-%s-%s-%s-%s-%s",
+            "%s-%s-%s-%s-%s-%s-%s-%s",
             Base64.getEncoder()
                 .encodeToString((userEntity.getUsername() + ":" + password).getBytes()),
             shouldReceiverConvertOnTypeMismatch,
@@ -132,7 +170,8 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             validateTsFile,
             shouldMarkAsPipeRequest,
             isTSFileUsed,
-            skipIfNoPrivileges);
+            skipIfNoPrivileges,
+            sslResourceKey);
     clientResourceKey = generateClientResourceKey(receiverAttributes, endPoints);
     synchronized (IoTDBDataNodeAsyncClientManager.class) {
       if (!ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.containsKey(clientResourceKey)) {
@@ -141,9 +180,10 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             new IClientManager.Factory<TEndPoint, AsyncPipeDataTransferServiceClient>()
                 .createClientManager(
                     isTSFileUsed
-                        ? new ClientPoolFactory
-                            .AsyncPipeTsFileDataTransferServiceClientPoolFactory()
-                        : new ClientPoolFactory.AsyncPipeDataTransferServiceClientPoolFactory()));
+                        ? new ClientPoolFactory.AsyncPipeTsFileDataTransferServiceClientPoolFactory(
+                            sslContext)
+                        : new ClientPoolFactory.AsyncPipeDataTransferServiceClientPoolFactory(
+                            sslContext)));
       }
       endPoint2Client = ASYNC_PIPE_DATA_TRANSFER_CLIENT_MANAGER_HOLDER.get(clientResourceKey);
 
@@ -181,7 +221,11 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
   }
 
   public AsyncPipeDataTransferServiceClient borrowClient() throws Exception {
-    return loadBalancer.borrowClient();
+    if (isClosed || transfersAborted) {
+      throw new PipeConnectionException(
+          PipeMessages.EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373);
+    }
+    return ensureBorrowedClientCanBeUsed(loadBalancer.borrowClient());
   }
 
   public AsyncPipeDataTransferServiceClient borrowClient(final String deviceId) throws Exception {
@@ -199,9 +243,9 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
     }
 
     try {
-      final AsyncPipeDataTransferServiceClient client = endPoint2Client.borrowClient(endPoint);
+      final AsyncPipeDataTransferServiceClient client = borrowClientFromPool(endPoint);
       if (handshakeIfNecessary(endPoint, client)) {
-        return client;
+        return ensureBorrowedClientCanBeUsed(client);
       }
     } catch (final Exception e) {
       PipeLogger.log(
@@ -235,6 +279,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       return true;
     }
 
+    final long handshakeBorrowId = client.getBorrowId();
     final AtomicBoolean isHandshakeFinished = new AtomicBoolean(false);
     final AtomicReference<TPipeTransferResp> resp = new AtomicReference<>();
     final AtomicReference<Exception> exception = new AtomicReference<>();
@@ -309,6 +354,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
           Boolean.toString(shouldReceiverConvertOnTypeMismatch));
       params.put(
           PipeTransferHandshakeConstant.HANDSHAKE_KEY_LOAD_TSFILE_STRATEGY, loadTsFileStrategy);
+      params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CRC_RETRY, Boolean.toString(true));
       params.put(
           PipeTransferHandshakeConstant.HANDSHAKE_KEY_USER_ID,
           String.valueOf(userEntity.getUserId()));
@@ -328,7 +374,8 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       appendPipeInfoToHandshakeParams(params);
 
       client.setTimeoutDynamically(PipeConfig.getInstance().getPipeSinkHandshakeTimeoutMs());
-      client.pipeTransfer(PipeTransferDataNodeHandshakeV2Req.toTPipeTransferReq(params), callback);
+      client.invokePipeTransfer(
+          PipeTransferDataNodeHandshakeV2Req.toTPipeTransferReq(params), callback);
       waitHandshakeFinished(isHandshakeFinished);
 
       // Retry to handshake by PipeTransferHandshakeV1Req.
@@ -346,7 +393,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
         exception.set(null);
 
         client.setTimeoutDynamically(PipeConfig.getInstance().getPipeSinkHandshakeTimeoutMs());
-        client.pipeTransfer(
+        client.invokePipeTransfer(
             PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
                 CommonDescriptor.getInstance().getConfig().getTimestampPrecision()),
             callback);
@@ -359,15 +406,21 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
       } else {
         markHealthy(targetNodeUrl);
       }
+      if (isClosed
+          || transfersAborted
+          || client.getBorrowId() != handshakeBorrowId
+          || !client.isBorrowed()) {
+        throw new PipeConnectionException(
+            DataNodePipeMessages.TIMED_OUT_WHEN_WAITING_FOR_CLIENT_HANDSHAKE);
+      }
     } catch (TException e) {
       client.resetMethodStateIfStopped();
       markUnhealthy(targetNodeUrl);
       throw e;
     } finally {
-      if (isClosed) {
+      if (isClosed || transfersAborted) {
         try {
-          client.close();
-          client.invalidateAll();
+          client.cancelBorrow(handshakeBorrowId);
         } catch (final Exception e) {
           PipeLogger.log(
               ignored ->
@@ -381,18 +434,102 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
               targetNodeUrl.getIp(),
               targetNodeUrl.getPort());
         }
+      } else {
+        client.setShouldReturnSelf(true);
+        client.returnSelf(handshakeBorrowId);
       }
-      client.setShouldReturnSelf(true);
-      client.returnSelf();
     }
 
     return false;
   }
 
+  public void abortTransfers() {
+    final Map<AsyncPipeDataTransferServiceClient, Long> clientsToAbort;
+    synchronized (borrowedClient2BorrowId) {
+      transfersAborted = true;
+      clientsToAbort = new HashMap<>(borrowedClient2BorrowId);
+      borrowedClient2BorrowId.clear();
+    }
+
+    clientsToAbort.forEach(
+        (client, borrowId) -> {
+          try {
+            client.cancelBorrow(borrowId);
+          } catch (final Exception e) {
+            PipeLogger.log(
+                LOGGER::warn,
+                e,
+                DataNodePipeMessages.LOG_FAILED_TO_ABORT_ASYNC_TRANSFER_FOR_CLIENT_ARG_ARG_F71254AF,
+                client.getEndPoint().getIp(),
+                client.getEndPoint().getPort());
+          }
+        });
+  }
+
+  private AsyncPipeDataTransferServiceClient borrowClientFromPool(final TEndPoint endPoint)
+      throws Exception {
+    if (isClosed || transfersAborted) {
+      throw new PipeConnectionException(
+          PipeMessages.EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373);
+    }
+
+    final AsyncPipeDataTransferServiceClient client = endPoint2Client.borrowClient(endPoint);
+    final long borrowId = client.getBorrowId();
+    synchronized (borrowedClient2BorrowId) {
+      if (!isClosed && !transfersAborted) {
+        borrowedClient2BorrowId.put(client, borrowId);
+        client.setBorrowReleaseListener(this::removeBorrowedClient);
+        return client;
+      }
+    }
+
+    cancelBorrow(client, borrowId);
+    throw new PipeConnectionException(
+        PipeMessages.EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373);
+  }
+
+  private AsyncPipeDataTransferServiceClient ensureBorrowedClientCanBeUsed(
+      final AsyncPipeDataTransferServiceClient client) {
+    final Long expectedBorrowId = borrowedClient2BorrowId.get(client);
+    synchronized (borrowedClient2BorrowId) {
+      if (!isClosed
+          && !transfersAborted
+          && expectedBorrowId != null
+          && client.getBorrowId() == expectedBorrowId
+          && client.isBorrowed()) {
+        return client;
+      }
+    }
+
+    cancelBorrow(client, expectedBorrowId == null ? client.getBorrowId() : expectedBorrowId);
+    throw new PipeConnectionException(
+        PipeMessages.EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373);
+  }
+
+  private void removeBorrowedClient(
+      final AsyncPipeDataTransferServiceClient client, final long borrowId) {
+    synchronized (borrowedClient2BorrowId) {
+      borrowedClient2BorrowId.remove(client, borrowId);
+    }
+  }
+
+  private void cancelBorrow(final AsyncPipeDataTransferServiceClient client, final long borrowId) {
+    try {
+      client.cancelBorrow(borrowId);
+    } catch (final Exception e) {
+      PipeLogger.log(
+          LOGGER::warn,
+          e,
+          DataNodePipeMessages.LOG_FAILED_TO_ABORT_ASYNC_TRANSFER_FOR_CLIENT_ARG_ARG_F71254AF,
+          client.getEndPoint().getIp(),
+          client.getEndPoint().getPort());
+    }
+  }
+
   private void waitHandshakeFinished(final AtomicBoolean isHandshakeFinished) {
     try {
       while (!isHandshakeFinished.get()) {
-        if (isClosed) {
+        if (isClosed || transfersAborted) {
           throw new PipeConnectionException(
               DataNodePipeMessages.TIMED_OUT_WHEN_WAITING_FOR_CLIENT_HANDSHAKE);
         }
@@ -440,6 +577,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
 
   public void close() {
     isClosed = true;
+    abortTransfers();
     synchronized (IoTDBDataNodeAsyncClientManager.class) {
       CLIENT_RESOURCE_REF_COUNT.computeIfPresent(
           clientResourceKey,
@@ -499,8 +637,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
           continue;
         }
 
-        final AsyncPipeDataTransferServiceClient client =
-            endPoint2Client.borrowClient(targetNodeUrl);
+        final AsyncPipeDataTransferServiceClient client = borrowClientFromPool(targetNodeUrl);
         if (handshakeIfNecessary(targetNodeUrl, client)) {
           return client;
         }
@@ -521,8 +658,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
           continue;
         }
 
-        final AsyncPipeDataTransferServiceClient client =
-            endPoint2Client.borrowClient(targetNodeUrl);
+        final AsyncPipeDataTransferServiceClient client = borrowClientFromPool(targetNodeUrl);
         if (handshakeIfNecessary(targetNodeUrl, client)) {
           return client;
         }
@@ -542,8 +678,7 @@ public class IoTDBDataNodeAsyncClientManager extends IoTDBClientManager
             continue;
           }
 
-          final AsyncPipeDataTransferServiceClient client =
-              endPoint2Client.borrowClient(targetNodeUrl);
+          final AsyncPipeDataTransferServiceClient client = borrowClientFromPool(targetNodeUrl);
           if (handshakeIfNecessary(targetNodeUrl, client)) {
             return client;
           }

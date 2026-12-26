@@ -20,6 +20,7 @@
 package org.apache.iotdb.it.env.cluster.node;
 
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.service.WindowsShutdownEvent;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.config.MppBaseConfig;
@@ -496,6 +497,7 @@ public abstract class AbstractNodeWrapper implements BaseNodeWrapper {
         startCmd.add("--add-opens=java.base/java.nio=ALL-UNNAMED");
         startCmd.add("--add-opens=java.base/java.io=ALL-UNNAMED");
         startCmd.add("--add-opens=java.base/java.net=ALL-UNNAMED");
+        startCmd.add("--enable-native-access=ALL-UNNAMED");
       }
 
       String libPath =
@@ -556,13 +558,16 @@ public abstract class AbstractNodeWrapper implements BaseNodeWrapper {
 
   @Override
   public void stop() {
+    stop(20, TimeUnit.SECONDS);
+  }
+
+  public void stop(final long timeout, final TimeUnit unit) {
     if (this.instance == null) {
       return;
     }
-    this.instance.destroy();
     try {
-      if (!this.instance.waitFor(20, TimeUnit.SECONDS)) {
-        logger.warn("Node {} does not exit within 20s, killing it", getId());
+      if (!stopGracefully(timeout, unit)) {
+        logger.warn("Node {} does not exit within {} {}, killing it", getId(), timeout, unit);
         if (!this.instance.destroyForcibly().waitFor(10, TimeUnit.SECONDS)) {
           logger.error("Cannot forcibly stop node {}", getId());
         }
@@ -572,6 +577,23 @@ public abstract class AbstractNodeWrapper implements BaseNodeWrapper {
       logger.error("Waiting node to shutdown error.", e);
     }
     logger.info("In test {} {} stopped.", getTestLogDirName(), getId());
+  }
+
+  /** Returns false if the shutdown request fails or the process does not exit in time. */
+  public boolean stopGracefully(final long timeout, final TimeUnit unit)
+      throws InterruptedException {
+    final Process process = this.instance;
+    if (process == null || !process.isAlive()) {
+      return true;
+    }
+    if (SystemUtils.IS_OS_WINDOWS) {
+      if (!WindowsShutdownEvent.request(process.pid())) {
+        return !process.isAlive();
+      }
+    } else {
+      process.destroy();
+    }
+    return process.waitFor(timeout, unit);
   }
 
   @Override
@@ -846,6 +868,10 @@ public abstract class AbstractNodeWrapper implements BaseNodeWrapper {
 
   public int[] getPortList() {
     return portList;
+  }
+
+  public int getJmxPort() {
+    return jmxPort;
   }
 
   public void clearLogContent() throws IOException {

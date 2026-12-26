@@ -34,6 +34,7 @@ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.plan.analyze.QueryType;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNodeUtil;
+import org.apache.iotdb.mpp.rpc.thrift.TQueryAdmissionToken;
 
 import org.apache.tsfile.utils.PublicBAOS;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -44,6 +45,8 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Objects;
+
+import static org.apache.ratis.thirdparty.com.google.common.math.LongMath.saturatedAdd;
 
 public class FragmentInstance implements IConsensusRequest {
 
@@ -64,6 +67,8 @@ public class FragmentInstance implements IConsensusRequest {
   private final TimePredicate globalTimePredicate;
 
   private final long timeOut;
+  // Process-local deadline. The dispatch envelope carries only the remaining duration.
+  private long queryDeadlineMs = -1;
 
   private boolean isRoot;
 
@@ -71,6 +76,28 @@ public class FragmentInstance implements IConsensusRequest {
 
   // The num of all FI on the dispatched DataNode in this query
   private int dataNodeFINum;
+
+  // Admission metadata travels in the optional RPC envelope, not the binary FI body, so older
+  // DataNodes can still deserialize the plan. Local dispatch sets the same fields directly.
+  private int queryAttemptId = -1;
+  private TQueryAdmissionToken admissionToken;
+
+  public void setQueryAttempt(int queryAttemptId, TQueryAdmissionToken admissionToken) {
+    this.queryAttemptId = queryAttemptId;
+    this.admissionToken = admissionToken;
+  }
+
+  public boolean hasQueryAttempt() {
+    return queryAttemptId >= 0 && admissionToken != null;
+  }
+
+  public int getQueryAttemptId() {
+    return queryAttemptId;
+  }
+
+  public TQueryAdmissionToken getAdmissionToken() {
+    return admissionToken;
+  }
 
   private boolean isHighestPriority;
 
@@ -339,6 +366,14 @@ public class FragmentInstance implements IConsensusRequest {
     this.hostDataNode =
         executorType.getRegionReplicaSet().getDataNodeLocations().get(nextRetryIndex);
     return hostDataNode;
+  }
+
+  public void setQueryDeadlineFromTimeout(long localStartMs, long timeoutMs) {
+    queryDeadlineMs = saturatedAdd(localStartMs, Math.max(0, timeoutMs));
+  }
+
+  public long getQueryDeadlineMs() {
+    return queryDeadlineMs;
   }
 
   public long getTimeOut() {

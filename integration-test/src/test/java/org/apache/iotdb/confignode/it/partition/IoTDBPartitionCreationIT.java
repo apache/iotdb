@@ -40,12 +40,12 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowRegionResp;
 import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.env.cluster.EnvUtils;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -114,6 +114,8 @@ public class IoTDBPartitionCreationIT {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
+  // Partition allocation excludes Removing and ReadOnly nodes, permits an offline node, and
+  // restores all regions after that node restarts.
   @Test
   public void testPartitionAllocation() throws Exception {
     try (SyncConfigNodeIServiceClient client =
@@ -320,7 +322,7 @@ public class IoTDBPartitionCreationIT {
 
       // Shutdown 1 DataNode
       // Current cluster: 1C5D
-      // DataNode status: Running, Running, Removing, ReadOnly, Stopped (Unknown on Windows).
+      // DataNode status: Running, Running, Removing, ReadOnly, Stopped.
       // Region distribution: [0, 1, 2], [0, 1, 2], [0], [1], [2]
       EnvFactory.getEnv().shutdownDataNode(4);
       // Wait for shutdown check
@@ -328,7 +330,7 @@ public class IoTDBPartitionCreationIT {
       for (int retry = 0; retry < 60; retry++) {
         TShowDataNodesResp showDataNodesResp = client.showDataNodes();
         for (TDataNodeInfo dataNodeInfo : showDataNodesResp.getDataNodesInfoList()) {
-          if (EnvUtils.getNodeStatusAfterLocalStop().getStatus().equals(dataNodeInfo.getStatus())) {
+          if (NodeStatus.Stopped.getStatus().equals(dataNodeInfo.getStatus())) {
             isShutdownDetected = true;
             break;
           }
@@ -344,12 +346,27 @@ public class IoTDBPartitionCreationIT {
       // The new DataRegions wouldn't be allocated to the Removing and ReadOnly DataNode
       // But the new DataRegion can be allocated to the offline DataNode.
       // Current cluster: 1C6D
-      // Status: Running, Running, Removing, ReadOnly, Stopped (Unknown on Windows), Running.
+      // Status: Running, Running, Removing, ReadOnly, Stopped, Running.
       // RegionGroup: [0, 1, 2, 3], [0, 1, 2], [0], [1], [2, 3], [3]
       EnvFactory.getEnv().registerNewDataNode(false);
-      // Use thread sleep to replace verifying because the offline DataNode can not pass the
-      // connection check
-      TimeUnit.SECONDS.sleep(25);
+      DataNodeWrapper registeredDataNode = EnvFactory.getEnv().getDataNodeWrapper(5);
+      // Check only the new node because a cluster-wide readiness check includes the offline node.
+      Awaitility.await("new DataNode registration")
+          .atMost(60, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(
+              () -> {
+                TShowDataNodesResp showDataNodesResp = client.showDataNodes();
+                Assert.assertEquals(
+                    TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+                    showDataNodesResp.getStatus().getCode());
+                return showDataNodesResp.getDataNodesInfoList().stream()
+                    .anyMatch(
+                        dataNodeInfo ->
+                            registeredDataNode.getIp().equals(dataNodeInfo.getRpcAddresss())
+                                && registeredDataNode.getPort() == dataNodeInfo.getRpcPort()
+                                && NodeStatus.Running.getStatus().equals(dataNodeInfo.getStatus()));
+              });
       partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
               sg,

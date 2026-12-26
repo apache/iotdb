@@ -51,6 +51,7 @@ public final class MetricsMessages {
   public static final String PROMETHEUS_REPORTER_START_FAILED =
       "PrometheusReporter failed to start, because ";
   public static final String PROMETHEUS_UNEXPECTED_AUTH = "Unexpected auth string: {}";
+  public static final String LOG_FAILED_TO_COLLECT_PROMETHEUS_METRICS_4C5DE8B5 = "Failed to collect Prometheus metrics";
   public static final String PROMETHEUS_REPORTER_STOP_FAILED =
       "Prometheus Reporter failed to stop, because ";
   public static final String PROMETHEUS_REPORTER_STOP = "PrometheusReporter stop!";

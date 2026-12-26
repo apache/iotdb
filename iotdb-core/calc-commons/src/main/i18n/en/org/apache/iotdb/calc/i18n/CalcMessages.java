@@ -76,6 +76,8 @@ public final class CalcMessages {
       "InputRowUtils should not be instantiated.";
   public static final String IN_LIST_LITERAL_FOR_TIMESTAMP_TYPE_RESTRICTION =
       "InList Literal for TIMESTAMP can only be LongLiteral, DoubleLiteral and GenericLiteral, current is %s";
+  public static final String IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE =
+      "IN list literal of type %s cannot be converted to the column type %s";
   public static final String INVALID_AGGREGATION_FUNCTION = "Invalid Aggregation function: ";
   public static final String INVALID_TEXT_INPUT_FOR_BOOLEAN =
       "Invalid text input for boolean type: %s";
@@ -92,6 +94,7 @@ public final class CalcMessages {
   public static final String MULTIPLE_I_TEMPORARY_QUERY_DATA_FILE_SERVICE_PROVIDER_FOUND =
       "Multiple ITemporaryQueryDataFileServiceProvider found";
   public static final String NOT_ENOUGH_MEMORY_FOR_SORTING = "Not enough memory for sorting";
+  public static final String NULLIF_IS_NOT_SUPPORTED_YET = "NULLIF is not supported yet.";
   public static final String NOT_YET_IMPLEMENTED = "not yet implemented";
   public static final String NO_I_OBJECT_FILE_SERVICE_PROVIDER_FOUND =
       "No IObjectFileServiceProvider found";
@@ -375,6 +378,7 @@ public final class CalcMessages {
   public static final String EXCEPTION_CHILD_OPERATOR_IS_NULL_8860113C = "child operator is null";
   public static final String EXCEPTION_LIMIT_MUST_BE_AT_LEAST_ZERO_E960530F = "limit must be at least zero";
   public static final String EXCEPTION_OFFSET_MUST_BE_AT_LEAST_ZERO_21BB6BB6 = "offset must be at least zero";
+  public static final String EXCEPTION_OFFSET_MUST_BE_AT_LEAST_0_D5F2323B = "Offset must be at least 0";
   public static final String EXCEPTION_TSBLOCKS_IS_NULL_02287FD8 = "tsBlocks is null";
   public static final String EXCEPTION_FILLARRAY_SHOULD_NOT_BE_NULL_OR_EMPTY_118FB134 = "fillArray should not be null or empty";
   public static final String EXCEPTION_UNIQUE_ROW_ID_EXCEEDS_A_LIMIT_COLON_ARG_71EE4B7D = "Unique row id exceeds a limit: %s";
@@ -581,6 +585,12 @@ public final class CalcMessages {
   public static final String
       EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_ARG_ARGUMENTS_BUT_GOT_ARG_D6249DD2 =
           "Aggregate function [%s] requires %d arguments, but got %d";
+  public static final String
+      EXCEPTION_THE_TIME_UNIT_ARGUMENT_OF_AGGREGATE_FUNCTION_ARG_IS_INVALID_89D17438 =
+          "The time unit argument of aggregate function [%s] is invalid: %s";
+  public static final String
+      EXCEPTION_AGGREGATE_FUNCTION_ARG_VALUE_EXCEEDS_THE_FINITE_RANGE_OF_DOUBLE_48936427 =
+          "The value of aggregate function [%s] exceeds the finite range of double: %s";
 
   public static final String EXCEPTION_UNSUPPORTED_TARGET_DATATYPE_ARG_AFE3789A =
       "Unsupported target dataType: %s";

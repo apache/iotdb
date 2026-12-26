@@ -53,6 +53,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.rewrite.StatementRewrite;
 import org.apache.iotdb.db.queryengine.plan.scheduler.ClusterScheduler;
 import org.apache.iotdb.db.queryengine.plan.scheduler.IScheduler;
+import org.apache.iotdb.db.queryengine.plan.scheduler.StandaloneScheduler;
 import org.apache.iotdb.db.queryengine.plan.scheduler.load.LoadTsFileScheduler;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
@@ -139,7 +140,8 @@ public class TableModelPlanner implements IPlanner {
             parameters,
             parameterLookup,
             statementRewrite,
-            warningCollector)
+            warningCollector,
+            CoordinatorPivotInputPreparer.INSTANCE)
         .analyze(statement);
   }
 
@@ -180,7 +182,7 @@ public class TableModelPlanner implements IPlanner {
   }
 
   @Override
-  public IScheduler doSchedule(
+  public IScheduler createScheduler(
       final IAnalysis analysis,
       final DistributedQueryPlan distributedPlan,
       final MPPQueryContext context,
@@ -199,6 +201,16 @@ public class TableModelPlanner implements IPlanner {
               syncInternalServiceClientManager,
               ClusterPartitionFetcher.getInstance(),
               isPipeEnrichedTsFileLoad);
+    } else if (StandaloneScheduler.canScheduleLocally(distributedPlan)) {
+      scheduler =
+          new StandaloneScheduler(
+              context,
+              stateMachine,
+              distributedPlan,
+              context.getQueryType(),
+              scheduledExecutor,
+              syncInternalServiceClientManager,
+              asyncInternalServiceClientManager);
     } else {
       scheduler =
           new ClusterScheduler(
@@ -210,7 +222,6 @@ public class TableModelPlanner implements IPlanner {
               syncInternalServiceClientManager,
               asyncInternalServiceClientManager);
     }
-    scheduler.start();
     return scheduler;
   }
 

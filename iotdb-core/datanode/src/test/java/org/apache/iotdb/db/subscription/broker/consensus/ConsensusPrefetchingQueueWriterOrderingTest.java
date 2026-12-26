@@ -71,19 +71,25 @@ import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 public class ConsensusPrefetchingQueueWriterOrderingTest {
@@ -94,7 +100,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   private int originalWalEntries;
   private int originalTablets;
   private int originalDelay;
-  private final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
+  private final WriterSafeFrontierTracker tracker = spy(new WriterSafeFrontierTracker());
   private final AtomicInteger conversions = new AtomicInteger();
   private final AtomicInteger walReads = new AtomicInteger();
   private ConsensusPrefetchingQueue queue;
@@ -147,11 +153,14 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         recovered = WALMetaData.readFromWALFile(data, channel);
       }
       assertTrue(new WALRepairWriter(data).repair(recovered));
+      // A partial scan leaves a blocked writer backlog that prevents further WAL reads.
+      // Materialize all nine entries before checking the barrier diagnostic.
+      diagnosticScanBudget = new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
       newQueue(walNode(directory, 8), 1024 * 1024);
       queue.setActiveWriterNodeIds(Set.of(7));
-      for (int round = 0; round < 5; round++) {
-        queue.drivePrefetchOnce();
-      }
+      queue.drivePrefetchOnce();
+      assertEquals(9, queue.getWalPathAcceptedEntries());
+      queue.drivePrefetchOnce();
       assertNull(queue.poll("consumer"));
       final int readsBefore = walReads.get();
       final long bytesBefore = queue.getRetainedTabletBytes();
@@ -234,6 +243,592 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertEvent(8, 1000);
     queue.drivePrefetchOnce();
     assertEvent(7, 2000);
+  }
+
+  @Test
+  public void testLeaderOnlyReplayDropsPreviousWriterAfterRuntimeRetiresIt() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.recordAppliedProgress(3000, 5, 0);
+    tracker.observePendingWriterSafeTimeBarrier(3000, 5, 0);
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+    assertEquals(2L, queue.getActiveWriterCount());
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+    assertTrue(pending().offer(request(2, 1, 4000)));
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 4000);
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+    assertEquals(1L, queue.getActiveWriterCount());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayKeepsPreviousWriterUntilSafeFrontierIsConsumed()
+      throws Exception {
+    final File directory = temporaryFolder.newFolder("leader-only-delayed-wal");
+    newQueue(walNode(directory, 1), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    assertTrue(pending().offer(request(1, 1, 2000)));
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    tracker.recordAppliedProgress(1000, 5, 1);
+    tracker.observePendingWriterSafeTimeBarrier(3000, 5, 1);
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    final File data =
+        new File(directory, WALFileUtils.getLogFileName(0, 0, WALFileStatus.CONTAINS_SEARCH_INDEX));
+    try (WALWriter writer = new WALWriter(data, WALFileVersion.V3)) {
+      writeEntry(writer, -1, 5, 1000, 1);
+    }
+    queue.drivePrefetchOnce();
+
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(2, conversions.get());
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayRetiresRemoteHandoffProgressWithoutLocalWal() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.recordRemoteAppliedProgress(0, 5, 0);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayRetiresBarrierOnlyHandoffWriterWithoutAppliedProgress()
+      throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.observePendingWriterSafeTimeBarrier(1000, 5, 0);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+  }
+
+  @Test
+  public void testLeaderOnlyReplayRetiresHandoffWriterWithoutSafeFrontier() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    assertFalse(tracker.snapshotSafeFrontiers().containsKey(5));
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+
+    Thread.sleep(1100L);
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+  }
+
+  @Test
+  public void testLeaderOnlyReplayKeepsHandoffWriterWithPendingSafeTimeBarrier() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.observePendingWriterSafeTimeBarrier(1000, 5, 1);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
+
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayDoesNotDropUnreadRemoteProgress() throws Exception {
+    final File directory = temporaryFolder.newFolder("leader-only-remote-delayed-wal");
+    final WALNode reader = walNode(directory, 1);
+    final AtomicInteger walRollAttempts = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              if (walRollAttempts.getAndIncrement() == 0) {
+                return null;
+              }
+              final File data =
+                  new File(
+                      directory,
+                      WALFileUtils.getLogFileName(0, 0, WALFileStatus.CONTAINS_SEARCH_INDEX));
+              try (WALWriter writer = new WALWriter(data, WALFileVersion.V3)) {
+                writeEntry(writer, -1, 5, 1000, 1);
+              }
+              try (WALWriter ignored =
+                  new WALWriter(
+                      new File(
+                          directory,
+                          WALFileUtils.getLogFileName(1, 1, WALFileStatus.CONTAINS_SEARCH_INDEX)),
+                      WALFileVersion.V3)) {}
+              return null;
+            })
+        .when(reader)
+        .rollWALFile();
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.observePendingWriterSafeTimeBarrier(1000, 5, 1);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
+    tracker.recordRemoteAppliedProgress(0, 5, 1);
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    Thread.sleep(1200L);
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    Thread.sleep(1200L);
+    queue.drivePrefetchOnce();
+
+    assertEvent(5, 1000);
+    assertEvent(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(2, walRollAttempts.get());
+  }
+
+  @Test
+  public void testOrderedWriterWalRollIsBoundedWhenAppliedFrontierKeepsAdvancing()
+      throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("bounded-wal-roll"), 1);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Field replayField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("orderedWriterReplay");
+    replayField.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    final Map<Integer, Object> replayStates = (Map<Integer, Object>) replayField.get(queue);
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
+    final Field retryDelayField = state.getClass().getDeclaredField("walRollRetryDelayNanos");
+    retryDelayField.setAccessible(true);
+    final Field consumedLocalSeqField = state.getClass().getDeclaredField("consumedLocalSeq");
+    consumedLocalSeqField.setAccessible(true);
+    final Field maxAttemptsField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("MAX_ORDERED_WRITER_WAL_ROLL_ATTEMPTS");
+    maxAttemptsField.setAccessible(true);
+    final int maxAttempts = maxAttemptsField.getInt(null);
+    final Field maxDelayField =
+        ConsensusPrefetchingQueue.class.getDeclaredField(
+            "MAX_ORDERED_WRITER_WAL_ROLL_RETRY_DELAY_NANOS");
+    maxDelayField.setAccessible(true);
+    final Method retryDelayMethod =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrderedWriterWalRollRetryDelayNanos");
+    retryDelayMethod.setAccessible(true);
+    final long initialDelay = (Long) retryDelayMethod.invoke(queue);
+    final long maxDelay = Math.max(maxDelayField.getLong(null), initialDelay);
+    final Field lastRollField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("lastOrderedWriterWalRollNanos");
+    lastRollField.setAccessible(true);
+
+    assertEquals(state, replayStates.get(5));
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    for (int attempt = 0; attempt < maxAttempts + 2; attempt++) {
+      // Bypass the wall-clock delay so this test exercises the attempt budget directly.
+      retryAfterField.setLong(state, 0L);
+      lastRollField.setLong(queue, Long.MIN_VALUE);
+      final boolean retryable =
+          (Boolean)
+              forceWalRoll.invoke(
+                  queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE));
+      assertEquals(attempt < maxAttempts, retryable);
+      if (attempt < maxAttempts) {
+        final long delayAfterAttempt = retryDelayField.getLong(state);
+        assertEquals(Math.min(initialDelay * (1L << (attempt + 1)), maxDelay), delayAfterAttempt);
+      }
+      // Consume the previous applied frontier while keeping the next frontier unresolved. This
+      // must not reset the retry budget for the existing roll episode.
+      consumedLocalSeqField.setLong(state, attempt + 1L);
+      tracker.recordRemoteAppliedProgress(1000 + attempt + 1L, 5, attempt + 2L);
+    }
+
+    verify(reader, times(maxAttempts)).rollWALFile();
+    verify(reader, times(maxAttempts)).getCurrentWALMetaDataSnapshot();
+  }
+
+  @Test
+  public void testOrderedWriterWalRollSkipsLiveWalContainingAppliedFrontier() throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("live-wal-roll"), 1);
+    final WALMetaData liveMetadata = new WALMetaData();
+    liveMetadata.add(1, 1, 0, 900, 5, 1);
+    when(reader.getCurrentWALMetaDataSnapshot()).thenReturn(liveMetadata);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    retryAfterField.setLong(state, 0L);
+    assertTrue(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    verify(reader, never()).rollWALFile();
+  }
+
+  @Test
+  public void testOrderedWriterWalRollBackoffSkipsLiveWalProbe() throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("backoff-wal-roll"), 1);
+    when(reader.getCurrentWALMetaDataSnapshot()).thenReturn(null);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+    final ProgressWALIterator.ScanBudget scanBudget =
+        new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
+
+    // Give asynchronous WAL flush its configured window before probing live metadata.
+    assertFalse((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    verify(reader, never()).getCurrentWALMetaDataSnapshot();
+    verify(reader, never()).rollWALFile();
+
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
+    assertFalse((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    retryAfterField.setLong(state, 0L);
+    assertTrue((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    retryAfterField.setLong(state, 0L);
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    verify(reader, times(1)).getCurrentWALMetaDataSnapshot();
+    verify(reader, times(1)).rollWALFile();
+  }
+
+  @Test
+  public void testConsumedFrontierCannotBypassQueueWalRollInterval() throws Exception {
+    final WALNode reader = walNode(temporaryFolder.newFolder("consumed-frontier-wal-roll"), 1);
+    when(reader.getCurrentWALMetaDataSnapshot()).thenReturn(null);
+    newQueue(reader, 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    tracker.recordRemoteAppliedProgress(1000, 5, 1);
+
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    final Object state = getOrCreateWriterReplay.invoke(queue, 5);
+    final Method forceWalRoll =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod(
+            "forceOrderedWriterWalRollIfNeeded",
+            int.class,
+            state.getClass(),
+            ProgressWALIterator.ScanBudget.class);
+    forceWalRoll.setAccessible(true);
+    final Field retryAfterField = state.getClass().getDeclaredField("walRollRetryAfterNanos");
+    retryAfterField.setAccessible(true);
+    final Field lastRollField =
+        ConsensusPrefetchingQueue.class.getDeclaredField("lastOrderedWriterWalRollNanos");
+    lastRollField.setAccessible(true);
+    final Field consumedLocalSeqField = state.getClass().getDeclaredField("consumedLocalSeq");
+    consumedLocalSeqField.setAccessible(true);
+    final ProgressWALIterator.ScanBudget scanBudget =
+        new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE);
+
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    retryAfterField.setLong(state, 0L);
+    assertTrue((Boolean) forceWalRoll.invoke(queue, 5, state, scanBudget));
+    verify(reader, times(1)).rollWALFile();
+
+    consumedLocalSeqField.setLong(state, 1L);
+    tracker.recordRemoteAppliedProgress(2000, 5, 2);
+    // Even if the per-frontier deadline is cleared, consuming the previous frontier cannot
+    // bypass the queue-wide minimum interval between blocking WAL rolls.
+    retryAfterField.setLong(state, 0L);
+    lastRollField.setLong(queue, System.nanoTime());
+    assertFalse(
+        (Boolean)
+            forceWalRoll.invoke(
+                queue, 5, state, new ProgressWALIterator.ScanBudget(1024, Long.MAX_VALUE)));
+    verify(reader, times(1)).getCurrentWALMetaDataSnapshot();
+    verify(reader, times(1)).rollWALFile();
+  }
+
+  @Test
+  public void testLeaderOnlyReplayKeepsHandoffWritersAcrossRuntimeRefresh() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    final Set<Integer> writers = Set.of(1, 5, 7);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, writers));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, writers));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(4, 7, true, writers));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(5, 7, true, writers));
+    tracker.recordRemoteAppliedProgress(1500, 5, 1);
+    tracker.observePendingWriterSafeTimeBarrier(3000, 1, 0);
+    tracker.observePendingWriterSafeTimeBarrier(1000, 5, 0);
+    assertTrue(pending().offer(request(1, 7, 2000)));
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(5, 7), queue.getActiveWriterNodeIds());
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+
+    tracker.recordAppliedProgress(1500, 5, 1);
+    tracker.observePendingWriterSafeTimeBarrier(3000, 5, 1);
+    assertTrue(pending().offer(request(-1, 5, 1500, 1)));
+    queue.drivePrefetchOnce();
+
+    assertEvent(5, 1500);
+    assertEvent(7, 2000);
+    assertNull(queue.poll("consumer"));
+  }
+
+  @Test
+  public void testLeaderOnlyReplayKeepsPreviousWriterWhenSafeTimeIsUnavailable() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.setActiveWriterNodeIds(Set.of(5));
+    queue.setPreferredWriterNodeId(5);
+    queue.setPreferredWriterNodeId(1);
+    tracker.recordAppliedProgress(0, 5, 0);
+    assertTrue(pending().offer(request(1, 1, 0)));
+
+    queue.drivePrefetchOnce();
+
+    assertNull(queue.poll("consumer"));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayContinuesAfterProgressWithoutRetiredWriterRelease()
+      throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(2, 1, true));
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    final AtomicInteger safeFrontierSnapshots = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              final int snapshot = safeFrontierSnapshots.getAndIncrement();
+              final Object result = invocation.callRealMethod();
+              if (snapshot == 0) {
+                tracker.recordAppliedProgress(1000, 1, 1);
+              } else if (snapshot == 1) {
+                tracker.recordAppliedProgress(1000, 1, 2);
+              }
+              return result;
+            })
+        .when(tracker)
+        .snapshotSafeFrontiersWithVersion();
+
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(1, conversions.get());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayBoundsSafeFrontierRefreshAfterRetiredWriterRelease()
+      throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(2, 1, true));
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    getOrCreateWriterReplay.invoke(queue, 5);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    final AtomicInteger safeFrontierSnapshots = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              final int snapshot = safeFrontierSnapshots.getAndIncrement();
+              final Object result = invocation.callRealMethod();
+              if (snapshot < 4) {
+                tracker.recordAppliedProgress(1000, 1, snapshot + 1L);
+              }
+              return result;
+            })
+        .when(tracker)
+        .snapshotSafeFrontiersWithVersion();
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+
+    assertEquals(2, safeFrontierSnapshots.get());
+    assertNull(queue.poll("consumer"));
+  }
+
+  @Test
+  public void testLeaderOnlyReplayWaitsForUnreadRetiredWriterUntilWalVisibility() throws Exception {
+    final File directory = temporaryFolder.newFolder("leader-only-unseen-writer-wal");
+    newQueue(walNode(directory, 1), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5, 7)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5, 7)));
+    tracker.recordAppliedProgress(0, 5, 0);
+    tracker.observePendingWriterSafeTimeBarrier(3000, 1, 0);
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    queue.drivePrefetchOnce();
+    assertEquals(0, conversions.get());
+    assertNull(queue.poll("consumer"));
+
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+    final AtomicInteger safeFrontierSnapshots = new AtomicInteger();
+    doAnswer(
+            invocation -> {
+              final int snapshot = safeFrontierSnapshots.getAndIncrement();
+              final Object result = invocation.callRealMethod();
+              if (snapshot == 0) {
+                tracker.recordAppliedProgress(5000, 1, 0);
+              } else if (snapshot == 1) {
+                tracker.recordAppliedProgress(0, 5, 1);
+              }
+              return result;
+            })
+        .when(tracker)
+        .snapshotSafeFrontiersWithVersion();
+    tracker.recordAppliedProgress(4000, 1, 0);
+
+    for (int round = 0; round < 10; round++) {
+      assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
+    }
+    assertEquals(3, safeFrontierSnapshots.get());
+    assertEquals(0, conversions.get());
+    assertEquals(0L, queue.getRetainedTabletBytes());
+    assertNull(queue.poll("consumer"));
+
+    final File data =
+        new File(directory, WALFileUtils.getLogFileName(0, 0, WALFileStatus.CONTAINS_SEARCH_INDEX));
+    try (WALWriter writer = new WALWriter(data, WALFileVersion.V3)) {
+      writeEntry(writer, -1, 5, 1000, 1);
+    }
+    try (WALWriter ignored =
+        new WALWriter(
+            new File(
+                directory, WALFileUtils.getLogFileName(1, 1, WALFileStatus.CONTAINS_SEARCH_INDEX)),
+            WALFileVersion.V3)) {}
+    queue.drivePrefetchOnce();
+
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(2, conversions.get());
+  }
+
+  @Test
+  public void testLeaderOnlyReplayReleasesRetiredCaughtUpWriterWithoutSafeTime() throws Exception {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.recordAppliedProgress(0, 5, 0);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+    assertEquals(0, conversions.get());
+
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
+    queue.drivePrefetchOnce();
+
+    assertEvent(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(1, conversions.get());
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
   }
 
   @Test
@@ -363,9 +958,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
       // The independent readers must refresh after previously exhausting an empty directory.
     }
     queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
-    queue.drivePrefetchOnce();
-    assertEvent(7, 2000);
+    assertEventEventually(8, 1000);
+    assertEventEventually(7, 2000);
     assertNull(queue.poll("consumer"));
   }
 
@@ -377,7 +971,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertTrue(pending().offer(request(2, 7, 2000)));
     assertTrue(pending().offer(request(-1, 8, 1000)));
     queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
+    assertEventEventually(8, 1000);
     consumeRemainingWriterSeven(2);
     for (int round = 0; round < 10; round++) {
       queue.drivePrefetchOnce();
@@ -421,10 +1015,8 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertEquals(
         SubscriptionPollResponseType.ERROR.getType(), error.getCurrentResponse().getResponseType());
     assertEquals(1L, queue.getUnreadableWalFileCount());
-    queue.drivePrefetchOnce();
-    assertEvent(8, 1000);
-    queue.drivePrefetchOnce();
-    assertEvent(7, 2000);
+    assertEventEventually(8, 1000);
+    assertEventEventually(7, 2000);
     queue.drivePrefetchOnce();
     assertEquals(1L, queue.getUnreadableWalFileCount());
     assertEquals(1L, queue.getWalGapSkippedEntries());
@@ -459,7 +1051,23 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   private void assertEvent(final int writerNodeId, final long physicalTime) {
-    final SubscriptionEvent event = queue.poll("consumer");
+    assertEvent(queue.poll("consumer"), writerNodeId, physicalTime);
+  }
+
+  private void assertEventEventually(final int writerNodeId, final long physicalTime) {
+    for (int round = 0; round < 100; round++) {
+      final SubscriptionEvent event = queue.poll("consumer");
+      if (event != null) {
+        assertEvent(event, writerNodeId, physicalTime);
+        return;
+      }
+      queue.drivePrefetchOnce();
+    }
+    assertEvent(writerNodeId, physicalTime);
+  }
+
+  private void assertEvent(
+      final SubscriptionEvent event, final int writerNodeId, final long physicalTime) {
     assertNotNull(queue.coreReportMessage().toString(), event);
     assertEquals(writerNodeId, event.getCommitContext().getWriterId().getNodeId());
     assertEquals(physicalTime, event.getCommitContext().getWriterProgress().getPhysicalTime());
@@ -473,7 +1081,14 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     tracker.observePendingWriterSafeTimeBarrier(3000, 8, 1);
   }
 
+  private ProgressWALIterator.ScanBudget diagnosticScanBudget;
+
   private void newQueue(final ConsensusReqReader reader, final long memoryBytes) {
+    newQueue(reader, memoryBytes, TopicConstant.ORDER_MODE_MULTI_WRITER_VALUE);
+  }
+
+  private void newQueue(
+      final ConsensusReqReader reader, final long memoryBytes, final String orderMode) {
     final IoTConsensusServerImpl server = mock(IoTConsensusServerImpl.class);
     when(server.getConsensusReqReader()).thenReturn(reader);
     when(server.getWriterSafeFrontierTracker()).thenReturn(tracker);
@@ -489,7 +1104,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
         new ConsensusPrefetchingQueue(
             "consumerGroup",
             "topic",
-            TopicConstant.ORDER_MODE_MULTI_WRITER_VALUE,
+            orderMode,
             new DataRegionId(1),
             server,
             new SubscriptionWalRetentionPolicy(
@@ -512,6 +1127,11 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
               return null;
             }
             final ProgressWALIterator tracked = spy(iterator);
+            if (diagnosticScanBudget != null) {
+              doAnswer(invocation -> tracked.hasNext(diagnosticScanBudget))
+                  .when(tracked)
+                  .hasNext(argThat(budget -> budget != null && budget != diagnosticScanBudget));
+            }
             doAnswer(
                     invocation -> {
                       walReads.incrementAndGet();
@@ -543,9 +1163,17 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
 
   private static IndexedConsensusRequest request(
       final long searchIndex, final int writerNodeId, final long physicalTime) {
+    return request(searchIndex, writerNodeId, physicalTime, writerNodeId == 8 ? 1 : searchIndex);
+  }
+
+  private static IndexedConsensusRequest request(
+      final long searchIndex,
+      final int writerNodeId,
+      final long physicalTime,
+      final long localSeq) {
     return new IndexedConsensusRequest(
             searchIndex,
-            writerNodeId == 8 ? 1 : searchIndex,
+            localSeq,
             Collections.singletonList(StatementTestUtils.genInsertRowNode(1)))
         .setNodeId(writerNodeId)
         .setPhysicalTime(physicalTime);

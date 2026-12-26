@@ -22,6 +22,7 @@ package org.apache.iotdb.db.protocol.thrift.impl;
 import org.apache.iotdb.calc.exception.QueryProcessException;
 import org.apache.iotdb.common.rpc.thrift.TConfigNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TExternalServiceEntry;
@@ -48,6 +49,7 @@ import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.request.AsyncRequestContext;
+import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.concurrent.Await;
 import org.apache.iotdb.commons.concurrent.AwaitTimeoutException;
@@ -133,6 +135,8 @@ import org.apache.iotdb.db.protocol.session.InternalClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.protocol.thrift.OperationType;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.executor.RegionExecutionResult;
 import org.apache.iotdb.db.queryengine.execution.executor.RegionReadExecutor;
 import org.apache.iotdb.db.queryengine.execution.executor.RegionWriteExecutor;
@@ -153,6 +157,8 @@ import org.apache.iotdb.db.queryengine.plan.analyze.schema.ClusterSchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.TestInsertPlanValidator;
 import org.apache.iotdb.db.queryengine.plan.expression.Expression;
 import org.apache.iotdb.db.queryengine.plan.expression.binary.GreaterEqualExpression;
 import org.apache.iotdb.db.queryengine.plan.expression.binary.LessThanExpression;
@@ -212,13 +218,15 @@ import org.apache.iotdb.db.service.externalservice.ExternalServiceManagementServ
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
+import org.apache.iotdb.db.storageengine.dataregion.IQueryReadLeaseHandler;
+import org.apache.iotdb.db.storageengine.dataregion.QueryReadLeaseHandlers;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.repair.RepairTaskStatus;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionScheduleTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.CompactionTaskManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.settle.SettleRequestHandler;
 import org.apache.iotdb.db.storageengine.dataregion.flush.CompressionRatio;
 import org.apache.iotdb.db.storageengine.dataregion.modification.DeletionPredicate;
-import org.apache.iotdb.db.storageengine.dataregion.modification.DropTableModProgress;
+import org.apache.iotdb.db.storageengine.dataregion.modification.SchemaDeletionModProgress;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TagPredicate;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileManager;
@@ -253,6 +261,7 @@ import org.apache.iotdb.mpp.rpc.thrift.TCheckSchemaRegionUsingTemplateResp;
 import org.apache.iotdb.mpp.rpc.thrift.TCheckTimeSeriesExistenceReq;
 import org.apache.iotdb.mpp.rpc.thrift.TCheckTimeSeriesExistenceResp;
 import org.apache.iotdb.mpp.rpc.thrift.TCleanDataNodeCacheReq;
+import org.apache.iotdb.mpp.rpc.thrift.TConsensusSubscriptionQueueReadiness;
 import org.apache.iotdb.mpp.rpc.thrift.TConstructSchemaBlackListReq;
 import org.apache.iotdb.mpp.rpc.thrift.TConstructSchemaBlackListWithTemplateReq;
 import org.apache.iotdb.mpp.rpc.thrift.TConstructViewSchemaBlackListReq;
@@ -305,6 +314,8 @@ import org.apache.iotdb.mpp.rpc.thrift.TLoadCommandReq;
 import org.apache.iotdb.mpp.rpc.thrift.TLoadResp;
 import org.apache.iotdb.mpp.rpc.thrift.TMaintainPeerReq;
 import org.apache.iotdb.mpp.rpc.thrift.TNotifyRegionMigrationReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPinQueryReadReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPinQueryReadResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
@@ -324,6 +335,7 @@ import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaRespExceptionMessage;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicOwnerLeaseReq;
+import org.apache.iotdb.mpp.rpc.thrift.TQueryAdmissionToken;
 import org.apache.iotdb.mpp.rpc.thrift.TRegionLeaderChangeReq;
 import org.apache.iotdb.mpp.rpc.thrift.TRegionLeaderChangeResp;
 import org.apache.iotdb.mpp.rpc.thrift.TRegionMigrateResult;
@@ -345,6 +357,8 @@ import org.apache.iotdb.mpp.rpc.thrift.TTableDeviceDeletionWithPatternAndFilterR
 import org.apache.iotdb.mpp.rpc.thrift.TTableDeviceDeletionWithPatternOrModReq;
 import org.apache.iotdb.mpp.rpc.thrift.TTableDeviceInvalidateCacheReq;
 import org.apache.iotdb.mpp.rpc.thrift.TTsFilePieceReq;
+import org.apache.iotdb.mpp.rpc.thrift.TUnpinQueryReadReq;
+import org.apache.iotdb.mpp.rpc.thrift.TUnpinQueryReadResp;
 import org.apache.iotdb.mpp.rpc.thrift.TUpdateClusterTopologyReq;
 import org.apache.iotdb.mpp.rpc.thrift.TUpdateTableReq;
 import org.apache.iotdb.mpp.rpc.thrift.TUpdateTemplateReq;
@@ -356,7 +370,7 @@ import org.apache.iotdb.service.rpc.thrift.TSInsertRecordReq;
 import org.apache.iotdb.trigger.api.enums.FailureStrategy;
 import org.apache.iotdb.trigger.api.enums.TriggerEvent;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.thrift.TException;
 import org.apache.thrift.protocol.TBinaryProtocol;
 import org.apache.thrift.transport.TIOStreamTransport;
@@ -396,7 +410,6 @@ import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -512,7 +525,81 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
   }
 
   @Override
+  public TQueryAdmissionToken fetchQueryAdmissionToken(long validityMs) {
+    return FragmentInstanceManager.getInstance().fetchQueryAdmissionToken(validityMs);
+  }
+
+  @Override
+  public TPinQueryReadResp pinQueryRead(TPinQueryReadReq req) {
+    if (req == null
+        || !req.isSetRegionId()
+        || req.getRegionId().getType() != TConsensusGroupType.DataRegion) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    if (req.getPinId() == null
+        || req.getPinId().isEmpty()
+        || req.getWaitMs() < SyncDataNodeInternalServiceClient.RENEW_QUERY_READ_PIN
+        || req.getTtlMs() <= 0) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.ILLEGAL_PARAMETER));
+    }
+    DataRegion region = storageEngine.getDataRegion(new DataRegionId(req.getRegionId().getId()));
+    if (region == null) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    IQueryReadLeaseHandler handler = QueryReadLeaseHandlers.getHandler();
+    if (handler == null) {
+      return new TPinQueryReadResp(
+          RpcUtils.getStatus(
+              TSStatusCode.UNSUPPORTED_OPERATION,
+              DataNodeQueryMessages
+                  .EXCEPTION_QUERY_READ_LEASE_IS_NOT_ENABLED_ON_THIS_DATANODE_39385D6D));
+    }
+    boolean pinned =
+        req.getWaitMs() == SyncDataNodeInternalServiceClient.RENEW_QUERY_READ_PIN
+            ? handler.renew(region, req.getPinId(), req.getTtlMs())
+            : handler.tryPin(region, req.getPinId(), req.getWaitMs(), req.getTtlMs());
+    if (pinned) {
+      return new TPinQueryReadResp(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
+    }
+    return new TPinQueryReadResp(
+        RpcUtils.getStatus(
+            TSStatusCode.QUERY_TIMEOUT,
+            String.format(
+                DataNodeQueryMessages
+                    .EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B,
+                req.getRegionId().getId(),
+                req.getPinId())));
+  }
+
+  @Override
+  public TUnpinQueryReadResp unpinQueryRead(TUnpinQueryReadReq req) {
+    if (req == null
+        || !req.isSetRegionId()
+        || req.getRegionId().getType() != TConsensusGroupType.DataRegion) {
+      return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    if (req.getPinId() == null || req.getPinId().isEmpty()) {
+      return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.ILLEGAL_PARAMETER));
+    }
+    DataRegion region = storageEngine.getDataRegion(new DataRegionId(req.getRegionId().getId()));
+    if (region == null) {
+      return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST));
+    }
+    IQueryReadLeaseHandler handler = QueryReadLeaseHandlers.getHandler();
+    if (handler == null) {
+      return new TUnpinQueryReadResp(
+          RpcUtils.getStatus(
+              TSStatusCode.UNSUPPORTED_OPERATION,
+              DataNodeQueryMessages
+                  .EXCEPTION_QUERY_READ_LEASE_IS_NOT_ENABLED_ON_THIS_DATANODE_39385D6D));
+    }
+    handler.unpin(region, req.getPinId());
+    return new TUnpinQueryReadResp(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS));
+  }
+
+  @Override
   public TSendFragmentInstanceResp sendFragmentInstance(final TSendFragmentInstanceReq req) {
+    long receivedAtMs = System.currentTimeMillis();
     LOGGER.debug(DataNodeMiscMessages.RECEIVE_FRAGMENT_INSTANCE, req.getConsensusGroupId());
 
     // Deserialize ConsensusGroupId
@@ -557,6 +644,12 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                       FragmentInstance.deserializeFrom(
                           fragmentInstanceId, req.fragmentInstance.body));
       fragmentInstance.attachUDFQueryScope(queryScope);
+      if (req.isSetRemainingQueryTimeMs()) {
+        fragmentInstance.setQueryDeadlineFromTimeout(receivedAtMs, req.getRemainingQueryTimeMs());
+      }
+      if (req.isSetQueryAttemptId() && req.isSetAdmissionToken()) {
+        fragmentInstance.setQueryAttempt(req.getQueryAttemptId(), req.getAdmissionToken());
+      }
     } catch (final Exception e) {
       if (classLoaderManager != null && queryScope != null) {
         classLoaderManager.finalizeUDFQuery(queryScope);
@@ -592,6 +685,11 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     } finally {
       fragmentInstance.closeUDFQueryScopeIfPresent();
     }
+  }
+
+  @Override
+  public TSendBatchPlanNodeResp testInsertPlanNodes(TSendBatchPlanNodeReq req) {
+    return TestInsertPlanValidator.validate(req);
   }
 
   @Override
@@ -643,6 +741,14 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
   @Override
   public TCancelResp cancelQuery(TCancelQueryReq req) {
     try (SetThreadName threadName = new SetThreadName(req.getQueryId())) {
+      if (req.isSetQueryAttemptId() && req.isSetAdmissionToken()) {
+        FragmentInstanceManager.getInstance()
+            .closeQueryAttempt(
+                new QueryId(req.getQueryId()),
+                req.getQueryAttemptId(),
+                req.getAdmissionToken(),
+                req.hasThrowable);
+      }
       List<FragmentInstanceId> taskIds =
           req.getFragmentInstanceIds().stream()
               .map(FragmentInstanceId::fromThrift)
@@ -938,6 +1044,10 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     final List<MeasurementPath> pathList =
         PathPatternTree.deserialize(ByteBuffer.wrap(req.getPathPatternTree()))
             .getAllPathPatterns(true);
+    final PlanNodeId planNodeId =
+        req.isSetProcedureId() && req.isSetTrackModFileProgress() && req.isTrackModFileProgress()
+            ? SchemaDeletionModProgress.deleteTimeSeriesPlanNodeId(req.getProcedureId())
+            : new PlanNodeId("");
     return executeInternalSchemaTask(
         req.getDataRegionIdList(),
         consensusGroupId ->
@@ -949,9 +1059,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                     req.isSetIsGeneratedByPipe() && req.isIsGeneratedByPipe()
                         ? new PipeEnrichedDeleteDataNode(
                             new DeleteDataNode(
-                                new PlanNodeId(""), pathList, Long.MIN_VALUE, Long.MAX_VALUE))
-                        : new DeleteDataNode(
-                            new PlanNodeId(""), pathList, Long.MIN_VALUE, Long.MAX_VALUE))
+                                planNodeId, pathList, Long.MIN_VALUE, Long.MAX_VALUE))
+                        : new DeleteDataNode(planNodeId, pathList, Long.MIN_VALUE, Long.MAX_VALUE))
                 .getStatus());
   }
 
@@ -1718,9 +1827,22 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
           SubscriptionAgent.broker().collectAllRegionCommitProgress(dataNodeId);
       final Map<String, ByteBuffer> subscriptionProgress =
           SubscriptionAgent.broker().collectAllProgressSnapshots();
-      return new TPullCommitProgressResp(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
-          .setCommitRegionProgress(regionProgress)
-          .setSubscriptionProgress(subscriptionProgress);
+      final TPullCommitProgressResp response =
+          new TPullCommitProgressResp(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+              .setCommitRegionProgress(regionProgress)
+              .setSubscriptionProgress(subscriptionProgress);
+      if (req.isSetIncludeConsensusQueueReadiness() && req.isIncludeConsensusQueueReadiness()) {
+        final List<TConsensusSubscriptionQueueReadiness> consensusQueueReadiness =
+            new ArrayList<>();
+        for (final ConsensusSubscriptionSetupHandler.QueueReadiness readiness :
+            ConsensusSubscriptionSetupHandler.getQueueReadiness()) {
+          consensusQueueReadiness.add(
+              new TConsensusSubscriptionQueueReadiness(
+                  readiness.topicName(), readiness.consumerGroupId(), readiness.tableModel()));
+        }
+        response.setConsensusQueueReadiness(consensusQueueReadiness);
+      }
+      return response;
     } catch (Exception e) {
       LOGGER.warn(
           DataNodeMiscMessages.MISC_LOG_ERROR_OCCURRED_WHEN_PULLING_COMMIT_PROGRESS_48C12E4B, e);
@@ -1790,83 +1912,15 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
   private TSStatus executeSchemaBlackListTask(
       final List<TConsensusGroupId> consensusGroupIdList,
       final Function<TConsensusGroupId, TSStatus> executeOnOneRegion) {
-    // Not guarantee sequence
-    final List<TSStatus> statusList = Collections.synchronizedList(new ArrayList<>());
-    final AtomicBoolean hasFailure = new AtomicBoolean(false);
-
-    final Set<Future<?>> schemaFuture = new HashSet<>();
-
-    consensusGroupIdList.forEach(
-        consensusGroupId ->
-            schemaFuture.add(
-                schemaExecutor.submit(
-                    () -> {
-                      final TSStatus status = executeOnOneRegion.apply(consensusGroupId);
-                      if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-                          && status.getCode() != TSStatusCode.ONLY_LOGICAL_VIEW.getStatusCode()) {
-                        hasFailure.set(true);
-                      }
-                      statusList.add(status);
-                    })));
-
-    for (final Future<?> future : schemaFuture) {
-      try {
-        future.get();
-      } catch (final ExecutionException | InterruptedException e) {
-        LOGGER.warn(DataNodeMiscMessages.EXCEPTION_EXECUTING_INTERNAL_SCHEMA_TASK, e);
-        statusList.add(
-            new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode())
-                .setMessage(e.toString()));
-      }
-    }
-
-    if (hasFailure.get()) {
-      return RpcUtils.getStatus(statusList);
-    } else {
-      return statusList.stream()
-          .filter(tsStatus -> tsStatus.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode())
-          .findFirst()
-          .orElse(new TSStatus(TSStatusCode.ONLY_LOGICAL_VIEW.getStatusCode()));
-    }
+    return InternalSchemaTaskExecutor.executeSchemaBlackListTask(
+        consensusGroupIdList, executeOnOneRegion, schemaExecutor);
   }
 
   private TSStatus executeInternalSchemaTask(
       final List<TConsensusGroupId> consensusGroupIdList,
       final Function<TConsensusGroupId, TSStatus> executeOnOneRegion) {
-    // Not guarantee sequence
-    final List<TSStatus> statusList = Collections.synchronizedList(new ArrayList<>());
-    final AtomicBoolean hasFailure = new AtomicBoolean(false);
-
-    final Set<Future<?>> schemaFuture = new HashSet<>();
-
-    consensusGroupIdList.forEach(
-        consensusGroupId ->
-            schemaFuture.add(
-                schemaExecutor.submit(
-                    () -> {
-                      final TSStatus status = executeOnOneRegion.apply(consensusGroupId);
-                      if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-                        hasFailure.set(true);
-                      }
-                      statusList.add(status);
-                    })));
-
-    for (final Future<?> future : schemaFuture) {
-      try {
-        future.get();
-      } catch (final ExecutionException | InterruptedException e) {
-        LOGGER.warn(DataNodeMiscMessages.EXCEPTION_EXECUTING_INTERNAL_SCHEMA_TASK, e);
-        statusList.add(
-            new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode())
-                .setMessage(e.toString()));
-      }
-    }
-
-    if (hasFailure.get()) {
-      return RpcUtils.getStatus(statusList);
-    } else {
-      return RpcUtils.SUCCESS_STATUS;
-    }
+    return InternalSchemaTaskExecutor.executeInternalSchemaTask(
+        consensusGroupIdList, executeOnOneRegion, schemaExecutor);
   }
 
   @Override
@@ -2040,9 +2094,13 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     DataNodeSchemaLockManager.getInstance()
         .takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
     try {
-      TableDeviceSchemaCache.getInstance()
-          .invalidateAndPreDelete(
-              PathUtils.unQualifyDatabaseName(req.getDatabase()), req.getTableName());
+      final String database = PathUtils.unQualifyDatabaseName(req.getDatabase());
+      if (req.isSetCleanDataNodeTableCache() && !req.isCleanDataNodeTableCache()) {
+        TableDeviceSchemaCache.getInstance()
+            .invalidate(database, req.getTableName(), Collections.emptyList());
+      } else {
+        TableDeviceSchemaCache.getInstance().invalidateAndPreDelete(database, req.getTableName());
+      }
       return StatusUtils.OK;
     } finally {
       DataNodeSchemaLockManager.getInstance()
@@ -2060,7 +2118,9 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                     new DataRegionId(consensusGroupId.getId()),
                     new RelationalDeleteDataNode(
                         req.isSetProcedureId()
-                            ? DropTableModProgress.planNodeId(req.getProcedureId())
+                                && req.isSetTrackModFileProgress()
+                                && req.isTrackModFileProgress()
+                            ? SchemaDeletionModProgress.dropTablePlanNodeId(req.getProcedureId())
                             : new PlanNodeId(""),
                         new TableDeletionEntry(
                             new DeletionPredicate(req.getTableName()),
@@ -2073,18 +2133,21 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
   @Override
   public TGetDropTableModProgressResp getDropTableModProgress(
       final TGetDropTableModProgressReq req) {
+    final boolean clearProgress = req.isSetClearProgress() && req.isClearProgress();
     final Map<Integer, TDropTableModProgress> progress = new HashMap<>();
     for (final TConsensusGroupId regionId : req.getRegionIdList()) {
       final DataRegion region =
           StorageEngine.getInstance().getDataRegion(new DataRegionId(regionId.getId()));
       if (region != null) {
         final TDropTableModProgress regionProgress =
-            region.getDropTableModProgress(req.getProcedureId());
+            region.getDropTableModProgress(req.getProcedureId(), clearProgress);
         // Regions in the same deletion request execute sequentially. Report zero written and
         // an unknown total until this region starts, so other regions' live counts are visible.
-        progress.put(
-            regionId.getId(),
-            regionProgress == null ? new TDropTableModProgress(0) : regionProgress);
+        if (regionProgress != null) {
+          progress.put(regionId.getId(), regionProgress);
+        } else if (!clearProgress) {
+          progress.put(regionId.getId(), new TDropTableModProgress(0));
+        }
       }
     }
     return new TGetDropTableModProgressResp(StatusUtils.OK).setRegionProgress(progress);
@@ -2289,7 +2352,12 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                     .execute(
                         new DataRegionId(consensusGroupId.getId()),
                         new RelationalDeleteDataNode(
-                            new PlanNodeId(""),
+                            req.isSetProcedureId()
+                                    && req.isSetTrackModFileProgress()
+                                    && req.isTrackModFileProgress()
+                                ? SchemaDeletionModProgress.dropTablePlanNodeId(
+                                    req.getProcedureId())
+                                : new PlanNodeId(""),
                             new TableDeletionEntry(
                                 new DeletionPredicate(
                                     req.getTableName(),
@@ -2557,6 +2625,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
       PipeDataNodeAgent.task().collectPipeMetaList(resp);
     }
 
+    collectAdditionalHeartbeatMetrics(req, resp);
+
     if (req.isSetConfigNodeEndPoints()) {
       if (ConfigNodeInfo.getInstance()
           .updateConfigNodeList(new ArrayList<>(req.getConfigNodeEndPoints()))) {
@@ -2575,6 +2645,10 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
 
     return resp;
   }
+
+  /** Collects optional metrics after pipe metadata and before processing heartbeat updates. */
+  private void collectAdditionalHeartbeatMetrics(
+      TDataNodeHeartbeatReq req, TDataNodeHeartbeatResp resp) {}
 
   @Override
   public TSStatus updateRegionCache(TRegionRouteReq req) {
@@ -2900,15 +2974,34 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     String queryId = req.getQueryId();
     String allowedUsername = req.getAllowedUsername();
     if (queryId == null) {
-      coordinator.getAllQueryExecutions().stream()
+      // Look up discovery first so a concurrent handoff cannot hide the query from both maps.
+      List<MPPQueryContext> discoveries = coordinator.getPivotDiscoveryContexts();
+      List<IQueryExecution> executions = coordinator.getAllQueryExecutions();
+      // Snapshot both registries before notifying listeners. A later publication is cancelled
+      // by setQueryExecution and cannot also be in this broadcast's execution snapshot.
+      QueryExecution.CancellationBatch cancelOnce = new QueryExecution.CancellationBatch();
+      discoveries.stream()
+          .filter(MPPQueryContext::isQuery)
+          .filter(
+              context -> allowedUsername == null || allowedUsername.equals(context.getUsername()))
+          .forEach(context -> context.cancelQueryWith(cancelOnce));
+      executions.stream()
           .filter(
               iQueryExecution ->
                   allowedUsername == null || allowedUsername.equals(iQueryExecution.getUser()))
-          .forEach(IQueryExecution::cancel);
+          .forEach(cancelOnce);
     } else {
+      MPPQueryContext discovery = coordinator.getPivotDiscoveryContext(queryId);
+      if (discovery != null && discovery.isQuery()) {
+        if (allowedUsername != null && !allowedUsername.equals(discovery.getUsername())) {
+          return new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode());
+        }
+        discovery.cancelQuery();
+        return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+      }
       Optional<IQueryExecution> queryExecution =
           coordinator.getAllQueryExecutions().stream()
-              .filter(iQueryExecution -> iQueryExecution.getQueryId().equals(queryId))
+              .filter(execution -> execution.getQueryId().equals(queryId))
               .findAny();
       if (queryExecution.isPresent()) {
         if (allowedUsername != null && !allowedUsername.equals(queryExecution.get().getUser())) {
@@ -3199,11 +3292,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                         location.getDataNodeId(),
                         getConsensusEndPoint(location, regionId)))
             .collect(Collectors.toList());
-    TSStatus status = createNewRegion(regionId, req.getStorageGroup());
-    if (!isSucceed(status)) {
-      return status;
-    }
-    return createNewRegionPeer(regionId, peers);
+    return regionManager.createNewRegionAndCreatePeer(
+        regionId, req.getStorageGroup(), () -> createNewRegionPeer(regionId, peers));
   }
 
   @Override
@@ -3299,10 +3389,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     }
     RegionMigrateService.getInstance().notifyRegionMigration(req);
     return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-  }
-
-  private TSStatus createNewRegion(ConsensusGroupId regionId, String database) {
-    return regionManager.createNewRegion(regionId, database);
   }
 
   @Override
@@ -3492,10 +3578,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
               .setMessage(e.getMessage()),
           Collections.emptyList());
     }
-  }
-
-  private boolean isSucceed(TSStatus status) {
-    return status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode();
   }
 
   private TSStatus createNewRegionPeer(ConsensusGroupId regionId, List<Peer> peers) {

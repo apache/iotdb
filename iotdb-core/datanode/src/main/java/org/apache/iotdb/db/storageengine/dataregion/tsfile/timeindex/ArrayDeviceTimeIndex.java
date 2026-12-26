@@ -23,20 +23,17 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.utils.TimePartitionUtils;
 import org.apache.iotdb.db.exception.load.PartitionViolationException;
-import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.utils.CommonUtils;
 
-import com.google.common.collect.Sets;
-import com.google.common.util.concurrent.RateLimiter;
+import org.apache.ratis.thirdparty.com.google.common.collect.Sets;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.IDeviceID.Deserializer;
 import org.apache.tsfile.utils.FilePathUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -54,7 +51,13 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(ArrayDeviceTimeIndex.class);
 
-  private static final Logger logger = LoggerFactory.getLogger(ArrayDeviceTimeIndex.class);
+  private static final long INTEGER_SIZE = RamUsageEstimator.shallowSizeOfInstance(Integer.class);
+  // Both ConcurrentHashMap.Node and HashMap.Node hold a hash and three references.
+  private static final long MAP_NODE_SIZE =
+      RamUsageEstimator.alignObjectSize(
+          RamUsageEstimator.NUM_BYTES_OBJECT_HEADER
+              + Integer.BYTES
+              + 3L * RamUsageEstimator.NUM_BYTES_OBJECT_REF);
 
   public static final int INIT_ARRAY_SIZE = 64;
 
@@ -130,7 +133,7 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
     }
 
     for (int i = 0; i < deviceNum; i++) {
-      IDeviceID deviceID = deserializer.deserializeFrom(inputStream);
+      IDeviceID deviceID = normalizeDeviceId(deserializer.deserializeFrom(inputStream));
       int index = ReadWriteIOUtils.readInt(inputStream);
       deviceToIndex.put(deviceID, index);
     }
@@ -151,7 +154,8 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
     }
 
     for (int i = 0; i < deviceNum; i++) {
-      IDeviceID deviceID = Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(buffer);
+      IDeviceID deviceID =
+          normalizeDeviceId(Deserializer.DEFAULT_DESERIALIZER.deserializeFrom(buffer));
       int index = buffer.getInt();
       deviceToIndex.put(deviceID, index);
     }
@@ -235,11 +239,38 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
 
   @Override
   public long calculateRamSize() {
+    int count = deviceToIndex.size();
+    long deviceIdBytes = calculateDeviceIdRamBytes();
+    // Capacity is an estimate: map implementations do not expose their backing array.
+    // ConcurrentHashMap grows at the threshold; HashMap grows on the next insertion.
+    boolean concurrent = deviceToIndex instanceof ConcurrentHashMap;
+    long requiredSlots = (4L * count - (concurrent ? 0 : 1)) / 3;
+    long buckets =
+        count == 0 ? 0 : Math.min(1L << 30, Math.max(16L, Long.highestOneBit(requiredSlots) << 1));
+    long tableSize = buckets == 0 ? 0 : RamUsageEstimator.sizeOfObjectArray((int) buckets);
     return INSTANCE_SIZE
-        + RamUsageEstimator.sizeOfMap(
-            deviceToIndex, RamUsageEstimator.shallowSizeOfInstance(Integer.class))
+        + (concurrent
+            ? RamUsageEstimator.SHALLOW_SIZE_OF_CONCURRENT_HASHMAP
+            : RamUsageEstimator.SHALLOW_SIZE_OF_HASHMAP)
+        + tableSize
+        + count * MAP_NODE_SIZE
+        + deviceIdBytes
+        // Indices are contiguous from zero. Integer.valueOf shares at least the first 128.
+        + Math.max(0, count - 128) * INTEGER_SIZE
         + RamUsageEstimator.sizeOf(startTimes)
         + RamUsageEstimator.sizeOf(endTimes);
+  }
+
+  protected IDeviceID normalizeDeviceId(IDeviceID deviceId) {
+    return deviceId;
+  }
+
+  protected long calculateDeviceIdRamBytes() {
+    long deviceIdBytes = 0;
+    for (IDeviceID device : deviceToIndex.keySet()) {
+      deviceIdBytes += device.ramBytesUsed();
+    }
+    return deviceIdBytes;
   }
 
   private int getDeviceIndex(IDeviceID deviceId) {
@@ -252,7 +283,7 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
         startTimes = enLargeArray(startTimes, Long.MAX_VALUE);
         endTimes = enLargeArray(endTimes, Long.MIN_VALUE);
       }
-      deviceToIndex.put(deviceId, index);
+      deviceToIndex.put(normalizeDeviceId(deviceId), index);
     }
     return index;
   }
@@ -415,19 +446,6 @@ public class ArrayDeviceTimeIndex implements ITimeIndex {
   @Override
   public long getMaxEndTime() {
     return maxEndTime;
-  }
-
-  @Override
-  public int compareDegradePriority(ITimeIndex timeIndex) {
-    if (timeIndex instanceof ArrayDeviceTimeIndex) {
-      return Long.compare(getMinStartTime(), timeIndex.getMinStartTime());
-    } else if (timeIndex instanceof FileTimeIndex) {
-      return -1;
-    } else {
-      logger.error(StorageEngineMessages.WRONG_TIME_INDEX_TYPE_LOG, timeIndex.getClass().getName());
-      throw new RuntimeException(
-          StorageEngineMessages.WRONG_TIME_INDEX_TYPE + timeIndex.getClass().getName());
-    }
   }
 
   @Override

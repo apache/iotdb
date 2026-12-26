@@ -18,6 +18,7 @@
  */
 package org.apache.iotdb.db.it;
 
+import org.apache.iotdb.db.it.schema.IoTDBDisableAutoCreateSchemaTestBase;
 import org.apache.iotdb.isession.ISession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
@@ -56,7 +57,7 @@ import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({LocalStandaloneIT.class, ClusterIT.class})
-public class IoTDBPartialInsertionIT {
+public class IoTDBPartialInsertionIT extends IoTDBDisableAutoCreateSchemaTestBase {
   private final Logger logger = LoggerFactory.getLogger(IoTDBPartialInsertionIT.class);
 
   @BeforeClass

@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.commons.utils.RetryUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.exception.load.LoadFileException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.protocol.session.IClientSession;
@@ -51,17 +52,21 @@ import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 
 public class LoadUtil {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(LoadUtil.class);
+
+  private static final double PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN = 0.05;
 
   private static volatile ILoadDiskSelector loadDiskSelector = updateLoadDiskSelector();
 
@@ -213,16 +218,20 @@ public class LoadUtil {
       final Map<String, String> loadAttributes,
       final List<String> files,
       final boolean isDeleteAfterLoad)
-      throws IOException {
+      throws IOException, DiskSpaceInsufficientException {
     if (files == null || files.isEmpty()) {
       return true;
     }
 
     final File targetFilePath;
+    final double minimumFreeRatio = getActiveLoadMinimumFreeRatio();
     try {
       final File file = new File(files.get(0));
       targetFilePath =
-          loadDiskSelector.selectTargetDirectory(file.getParentFile(), file.getName(), false, 0);
+          loadDiskSelector.selectTargetDirectory(
+              file.getParentFile(), file.getName(), false, 0, minimumFreeRatio);
+    } catch (DiskSpaceInsufficientException e) {
+      throw e;
     } catch (Exception e) {
       LOGGER.warn(StorageEngineMessages.FAIL_TO_LOAD_DISK_SPACE, files.get(0), e);
       return false;
@@ -238,7 +247,8 @@ public class LoadUtil {
 
     final List<File> sourceFiles = new ArrayList<>(files.size());
     for (final String file : files) {
-      sourceFiles.add(new File(file));
+      final File sourceFile = new File(file);
+      sourceFiles.add(sourceFile);
     }
     // The main TsFile must be valid before any TsFile or sidecar is transferred. Pipe acknowledges
     // this method immediately, so deferring validation to the active loader is too late.
@@ -250,6 +260,10 @@ public class LoadUtil {
                 sourceFile.getAbsolutePath()));
       }
     }
+    if (JVMCommonUtils.getDiskFreeRatio(targetFilePath.getAbsolutePath()) <= minimumFreeRatio) {
+      throw new DiskSpaceInsufficientException(
+          Collections.singletonList(targetFilePath.getAbsolutePath()));
+    }
     sourceFiles.sort(Comparator.comparing(LoadUtil::isTsFile));
     transferFilesToActiveDir(
         targetDir,
@@ -257,6 +271,27 @@ public class LoadUtil {
         isDeleteAfterLoad,
         attributes.get(ActiveLoadPathHelper.PIPE_CONVERSION_TASK_ID_KEY));
     return true;
+  }
+
+  /**
+   * Selects an active loading directory with the current load disk selector and the free-space
+   * margin of {@link #loadFilesToActiveDir}, without a source file. Callers that prepare a file for
+   * a hand-over use it to place that file next to an active loading directory, so they follow hot
+   * reloads of {@code load_active_listening_dirs} and the configured disk strategy instead of a
+   * directory captured at startup.
+   *
+   * @return the selected directory, or null when no active loading directory is set
+   * @throws DiskSpaceInsufficientException when no active loading directory has enough free space
+   */
+  public static File selectActiveLoadDirectory()
+      throws DiskSpaceInsufficientException, LoadFileException {
+    return loadDiskSelector.selectTargetDirectory(
+        null, null, false, 0, getActiveLoadMinimumFreeRatio());
+  }
+
+  private static double getActiveLoadMinimumFreeRatio() {
+    return CommonDescriptor.getInstance().getConfig().getDiskSpaceWarningThreshold()
+        + PIPE_ASYNC_LOAD_DISK_SPACE_SAFETY_MARGIN;
   }
 
   static void transferFilesToActiveDir(
@@ -468,16 +503,43 @@ public class LoadUtil {
 
     final FolderManager finalFolderManager = folderManager;
     final DiskSpaceInsufficientException finalException = exception;
+    final AtomicInteger nextLoadDirectoryIndex = new AtomicInteger();
+    final ILoadDiskSelector.DiskDirectorySelector selector =
+        new ILoadDiskSelector.DiskDirectorySelector() {
+          @Override
+          public File selectDirectory(
+              final File sourceDirectory, final String fileName, final int tierLevel)
+              throws DiskSpaceInsufficientException {
+            return selectDirectory(sourceDirectory, fileName, tierLevel, 0.0);
+          }
+
+          @Override
+          public File selectDirectory(
+              final File sourceDirectory,
+              final String fileName,
+              final int tierLevel,
+              final double minimumFreeRatio)
+              throws DiskSpaceInsufficientException {
+            if (finalException != null) {
+              throw finalException;
+            }
+            if (minimumFreeRatio <= 0) {
+              return new File(finalFolderManager.getNextFolder());
+            }
+            final int firstDirectoryIndex =
+                nextLoadDirectoryIndex.getAndUpdate(index -> (index + 1) % dirs.length);
+            for (int i = 0; i < dirs.length; i++) {
+              final String folder = dirs[(firstDirectoryIndex + i) % dirs.length];
+              if (JVMCommonUtils.getDiskFreeRatio(folder) > minimumFreeRatio) {
+                return new File(folder);
+              }
+            }
+            throw new DiskSpaceInsufficientException(Arrays.asList(dirs));
+          }
+        };
     ILoadDiskSelector loadDiskSelector =
         ILoadDiskSelector.initDiskSelector(
-            IoTDBDescriptor.getInstance().getConfig().getLoadDiskSelectStrategy(),
-            dirs,
-            (sourceDir, fileName, tierLevel) -> {
-              if (finalException != null) {
-                throw finalException;
-              }
-              return new File(finalFolderManager.getNextFolder());
-            });
+            IoTDBDescriptor.getInstance().getConfig().getLoadDiskSelectStrategy(), dirs, selector);
 
     LoadUtil.loadDiskSelector = loadDiskSelector;
     return loadDiskSelector;

@@ -26,9 +26,10 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.QuerySchemaFetchFailedException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.exception.BatchProcessException;
+import org.apache.iotdb.db.exception.DatabaseNotReadyException;
 import org.apache.iotdb.db.exception.QueryInBatchStatementException;
-import org.apache.iotdb.db.exception.StorageGroupNotReadyException;
 import org.apache.iotdb.db.exception.query.QueryTimeoutRuntimeException;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.protocol.thrift.OperationType;
@@ -107,53 +108,58 @@ public class ErrorHandlingUtils {
   public static TSStatus onQueryException(Exception e, String operation, TSStatusCode statusCode) {
     TSStatus status = tryCatchQueryException(e);
     if (status != null) {
-      // ignore logging sg not ready exception
-      if (status.getCode() != TSStatusCode.STORAGE_ENGINE_NOT_READY.getStatusCode()) {
-        String message =
-            String.format(
-                DataNodeMiscMessages
-                    .EXCEPTION_STATUS_CODE_ARG_QUERY_STATEMENT_ARG_FAILED_BECAUSE_ARG_3BC781BF,
-                status.getCode(),
-                operation,
-                status.getMessage());
-        if (status.getCode() == TSStatusCode.SQL_PARSE_ERROR.getStatusCode()
-            || status.getCode() == TSStatusCode.SEMANTIC_ERROR.getStatusCode()
-            || status.getCode() == TSStatusCode.NO_PERMISSION.getStatusCode()
-            || (status.getCode() >= TSStatusCode.LBAC_ACCESS_DENIED.getStatusCode()
-                && status.getCode() <= TSStatusCode.INVALID_LABEL_VALUE.getStatusCode())
-            || status.getCode() == TSStatusCode.ILLEGAL_PATH.getStatusCode()
-            || status.getCode() == TSStatusCode.NUMERIC_VALUE_OUT_OF_RANGE.getStatusCode()
-            || status.getCode() == TSStatusCode.DIVISION_BY_ZERO.getStatusCode()
-            || status.getCode() == TSStatusCode.DATE_OUT_OF_RANGE.getStatusCode()
-            || status.getCode() == TSStatusCode.TABLE_NOT_EXISTS.getStatusCode()
-            || status.getCode() == TSStatusCode.TABLE_ALREADY_EXISTS.getStatusCode()
-            || status.getCode() == TSStatusCode.COLUMN_NOT_EXISTS.getStatusCode()
-            || status.getCode() == TSStatusCode.COLUMN_ALREADY_EXISTS.getStatusCode()
-            || status.getCode() == TSStatusCode.UDF_LOAD_CLASS_ERROR.getStatusCode()
-            || status.getCode() == TSStatusCode.PLAN_FAILED_NETWORK_PARTITION.getStatusCode()
-            || status.getCode() == TSStatusCode.SYNC_CONNECTION_ERROR.getStatusCode()
-            || status.getCode() == TSStatusCode.NO_AVAILABLE_REPLICA.getStatusCode()
-            || status.getCode() == TSStatusCode.CANNOT_FETCH_FI_STATE.getStatusCode()
-            || status.getCode() == TSStatusCode.QUERY_EXECUTION_MEMORY_NOT_ENOUGH.getStatusCode()
-            || status.getCode() == TSStatusCode.EXECUTE_UDF_ERROR.getStatusCode()
-            || status.getCode() == TSStatusCode.TEMPLATE_INCOMPATIBLE.getStatusCode()
-            || status.getCode() == TSStatusCode.PATH_ALREADY_EXIST.getStatusCode()
-            || status.getCode() == TSStatusCode.PIPE_NOT_EXIST_ERROR.getStatusCode()
-            || status.getCode() == TSStatusCode.QUERY_TIMEOUT.getStatusCode()
-            || status.getCode() == TSStatusCode.CANNOT_READ_TSFILE.getStatusCode()
-            || status.getCode() == TSStatusCode.COPY_TO_WRITE_ERROR.getStatusCode()
-            || status.getCode() == TSStatusCode.METADATA_LEASE_FENCED.getStatusCode()
-            || status.getCode()
-                == TSStatusCode.METADATA_LEASE_FENCED_RETRY_REQUIRED.getStatusCode()) {
-          LOGGER.info(message);
-        } else {
-          LOGGER.warn(message, e);
-        }
-      }
+      String message =
+          String.format(
+              DataNodeMiscMessages
+                  .EXCEPTION_STATUS_CODE_ARG_QUERY_STATEMENT_ARG_FAILED_BECAUSE_ARG_3BC781BF,
+              status.getCode(),
+              operation,
+              status.getMessage());
+      logQueryException(LOGGER, message, status.getCode(), e);
       status.setNeedRetry(needRetry(status));
       return status;
     } else {
       return onNpeOrUnexpectedException(e, operation, statusCode);
+    }
+  }
+
+  /** Logs expected query errors without stack traces and retains traces for unexpected errors. */
+  public static void logQueryException(Logger logger, String message, int statusCode, Exception e) {
+    // ignore logging sg not ready exception
+    if (statusCode == TSStatusCode.STORAGE_ENGINE_NOT_READY.getStatusCode()) {
+      return;
+    }
+    if (statusCode == TSStatusCode.SQL_PARSE_ERROR.getStatusCode()
+        || statusCode == TSStatusCode.SEMANTIC_ERROR.getStatusCode()
+        || statusCode == TSStatusCode.NO_PERMISSION.getStatusCode()
+        || (statusCode >= TSStatusCode.LBAC_ACCESS_DENIED.getStatusCode()
+            && statusCode <= TSStatusCode.INVALID_LABEL_VALUE.getStatusCode())
+        || statusCode == TSStatusCode.ILLEGAL_PATH.getStatusCode()
+        || statusCode == TSStatusCode.NUMERIC_VALUE_OUT_OF_RANGE.getStatusCode()
+        || statusCode == TSStatusCode.DIVISION_BY_ZERO.getStatusCode()
+        || statusCode == TSStatusCode.DATE_OUT_OF_RANGE.getStatusCode()
+        || statusCode == TSStatusCode.TABLE_NOT_EXISTS.getStatusCode()
+        || statusCode == TSStatusCode.TABLE_ALREADY_EXISTS.getStatusCode()
+        || statusCode == TSStatusCode.COLUMN_NOT_EXISTS.getStatusCode()
+        || statusCode == TSStatusCode.COLUMN_ALREADY_EXISTS.getStatusCode()
+        || statusCode == TSStatusCode.UDF_LOAD_CLASS_ERROR.getStatusCode()
+        || statusCode == TSStatusCode.PLAN_FAILED_NETWORK_PARTITION.getStatusCode()
+        || statusCode == TSStatusCode.SYNC_CONNECTION_ERROR.getStatusCode()
+        || statusCode == TSStatusCode.NO_AVAILABLE_REPLICA.getStatusCode()
+        || statusCode == TSStatusCode.CANNOT_FETCH_FI_STATE.getStatusCode()
+        || statusCode == TSStatusCode.QUERY_EXECUTION_MEMORY_NOT_ENOUGH.getStatusCode()
+        || statusCode == TSStatusCode.EXECUTE_UDF_ERROR.getStatusCode()
+        || statusCode == TSStatusCode.TEMPLATE_INCOMPATIBLE.getStatusCode()
+        || statusCode == TSStatusCode.PATH_ALREADY_EXIST.getStatusCode()
+        || statusCode == TSStatusCode.PIPE_NOT_EXIST_ERROR.getStatusCode()
+        || statusCode == TSStatusCode.QUERY_TIMEOUT.getStatusCode()
+        || statusCode == TSStatusCode.CANNOT_READ_TSFILE.getStatusCode()
+        || statusCode == TSStatusCode.COPY_TO_WRITE_ERROR.getStatusCode()
+        || statusCode == TSStatusCode.METADATA_LEASE_FENCED.getStatusCode()
+        || statusCode == TSStatusCode.METADATA_LEASE_FENCED_RETRY_REQUIRED.getStatusCode()) {
+      logger.info(message);
+    } else {
+      logger.warn(message, e);
     }
   }
 
@@ -168,7 +174,7 @@ public class ErrorHandlingUtils {
   private static TSStatus tryCatchQueryException(Exception e) {
     Throwable rootCause = ErrorHandlingCommonUtils.getRootCause(e);
     // ignore logging sg not ready exception
-    if (rootCause instanceof StorageGroupNotReadyException) {
+    if (rootCause instanceof DatabaseNotReadyException) {
       return RpcUtils.getStatus(TSStatusCode.STORAGE_ENGINE_NOT_READY, rootCause.getMessage());
     }
 
@@ -220,6 +226,10 @@ public class ErrorHandlingUtils {
           ((IoTDBException) rootCause).getErrorCode(), rootCause.getMessage());
     }
 
+    if (RegexUtils.isPatternAccessThresholdExceeded(rootCause)) {
+      return RpcUtils.getStatus(TSStatusCode.SEMANTIC_ERROR, rootCause.getMessage());
+    }
+
     return null;
   }
 
@@ -253,7 +263,7 @@ public class ErrorHandlingUtils {
     } else if (e instanceof IoTDBException) {
       Throwable rootCause = ErrorHandlingCommonUtils.getRootCause(e);
       // ignore logging sg not ready exception
-      if (!(rootCause instanceof StorageGroupNotReadyException)) {
+      if (!(rootCause instanceof DatabaseNotReadyException)) {
         LOGGER.warn(message, e);
       }
       return RpcUtils.getStatus(((IoTDBException) e).getErrorCode(), rootCause.getMessage());

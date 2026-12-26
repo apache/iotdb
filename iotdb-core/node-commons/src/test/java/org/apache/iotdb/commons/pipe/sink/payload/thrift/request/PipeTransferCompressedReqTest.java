@@ -19,8 +19,10 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressor;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressorFactory;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferIntegrityUtils;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.tsfile.utils.BytesUtils;
@@ -73,6 +75,28 @@ public class PipeTransferCompressedReqTest {
   }
 
   @Test
+  public void testDetectsNestedCompressedRequest() throws IOException {
+    final TPipeTransferReq originalReq = new TPipeTransferReq();
+    originalReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
+    originalReq.type = PipeRequestType.TRANSFER_TABLET_BINARY.getType();
+    originalReq.body = ByteBuffer.wrap(new byte[] {1, 2, 3, 4});
+
+    final TPipeTransferReq innerCompressedReq =
+        PipeTransferCompressedReq.toTPipeTransferReq(originalReq, Collections.emptyList());
+    final TPipeTransferReq outerCompressedReq =
+        PipeTransferCompressedReq.toTPipeTransferReq(innerCompressedReq, Collections.emptyList());
+    final TPipeTransferReq decompressedReq =
+        PipeTransferCompressedReq.fromTPipeTransferReq(outerCompressedReq);
+
+    Assert.assertFalse(
+        PipeTransferCompressedReq.isNestedCompressedRequest(outerCompressedReq.getType(), 0));
+    Assert.assertTrue(
+        PipeTransferCompressedReq.isNestedCompressedRequest(decompressedReq.getType(), 1));
+    Assert.assertFalse(
+        PipeTransferCompressedReq.isNestedCompressedRequest(originalReq.getType(), 1));
+  }
+
+  @Test
   public void testAdditionalDecompressedLengthExcludesTransferFrameBody() throws IOException {
     final TPipeTransferReq originalReq = new TPipeTransferReq();
     originalReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
@@ -96,6 +120,62 @@ public class PipeTransferCompressedReqTest {
         maxDecompressedLength - compressedBodySize,
         PipeTransferCompressedReq.getMaxAdditionalDecompressedLengthInBytes(compressedReq));
     Assert.assertEquals(0, compressedReq.body.position());
+  }
+
+  @Test
+  public void testRejectsDecompressedLengthAboveConfiguredLimit() throws IOException {
+    final TPipeTransferReq originalReq = new TPipeTransferReq();
+    originalReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
+    originalReq.type = PipeRequestType.TRANSFER_TABLET_BINARY.getType();
+    originalReq.body = ByteBuffer.wrap(new byte[128]);
+    final TPipeTransferReq compressedReq =
+        PipeTransferCompressedReq.toTPipeTransferReq(
+            originalReq,
+            Collections.singletonList(
+                PipeCompressorFactory.getCompressor(
+                    PipeCompressor.PipeCompressionType.GZIP.getIndex())));
+
+    final int originalMaxLength =
+        CommonDescriptor.getInstance().getConfig().getPipeReceiverReqDecompressedMaxLengthInBytes();
+    try {
+      CommonDescriptor.getInstance().getConfig().setPipeReceiverReqDecompressedMaxLengthInBytes(1);
+
+      Assert.assertThrows(
+          IllegalArgumentException.class,
+          () -> PipeTransferCompressedReq.getMaxDecompressedLengthInBytes(compressedReq));
+      Assert.assertThrows(
+          IllegalArgumentException.class,
+          () -> PipeTransferCompressedReq.fromTPipeTransferReq(compressedReq));
+    } finally {
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setPipeReceiverReqDecompressedMaxLengthInBytes(originalMaxLength);
+    }
+  }
+
+  @Test
+  public void testCompressedRequestRecalculatesCrcForCompressedFrame() throws IOException {
+    final TPipeTransferReq originalReq = new TPipeTransferReq();
+    originalReq.version = IoTDBSinkRequestVersion.VERSION_1.getVersion();
+    originalReq.type = PipeRequestType.TRANSFER_TABLET_BINARY.getType();
+    originalReq.body = ByteBuffer.wrap(new byte[] {1, 2, 3, 4});
+    PipeTransferIntegrityUtils.setCrc32(originalReq);
+
+    final TPipeTransferReq compressedReq =
+        PipeTransferCompressedReq.toTPipeTransferReq(
+            originalReq,
+            Collections.singletonList(
+                PipeCompressorFactory.getCompressor(
+                    PipeCompressor.PipeCompressionType.GZIP.getIndex())));
+
+    Assert.assertTrue(compressedReq.isSetCrc32());
+    Assert.assertEquals(
+        PipeTransferIntegrityUtils.calculateCrc32(compressedReq), compressedReq.getCrc32());
+    final TPipeTransferReq decompressedReq =
+        PipeTransferCompressedReq.fromTPipeTransferReq(compressedReq);
+    Assert.assertTrue(decompressedReq.isSetCrc32());
+    Assert.assertEquals(
+        PipeTransferIntegrityUtils.calculateCrc32(decompressedReq), decompressedReq.getCrc32());
   }
 
   @Test

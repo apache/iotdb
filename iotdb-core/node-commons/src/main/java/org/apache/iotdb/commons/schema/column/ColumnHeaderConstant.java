@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.commons.schema.column;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.enums.TSDataType;
 
 import java.util.List;
@@ -137,7 +137,13 @@ public class ColumnHeaderConstant {
   public static final String TAG_FILTER_STATUS = "TagFilterStatus";
   public static final String TAG_FILTER_MESSAGE = "TagFilterMessage";
   public static final String TOPIC = "Topic";
+  public static final String CREATE_DEVICE_TEMPLATE = "Create Device Template";
   public static final String CREATE_TOPIC = "Create Topic";
+  public static final String CREATE_FUNCTION = "Create Function";
+  public static final String CREATE_TRIGGER = "Create Trigger";
+  public static final String CREATE_PIPE_PLUGIN = "Create PipePlugin";
+  public static final String CQ_ID = "CQId";
+  public static final String CREATE_CONTINUOUS_QUERY = "Create Continuous Query";
 
   // column names for show subscriptions statement
   public static final String CONSUMER_GROUP_NAME = "ConsumerGroupName";
@@ -157,6 +163,7 @@ public class ColumnHeaderConstant {
   public static final String LAST_CONSUMER_ID = "LastConsumerId";
   public static final String SEEK_GENERATION = "SeekGeneration";
   public static final String READY_ON_DNS = "ready_on_dns";
+  public static final String QUEUES_BOUND_ON_DNS = "queues_bound_on_dns";
 
   // show cluster status
   public static final String NODE_TYPE_CONFIG_NODE = "ConfigNode";
@@ -543,7 +550,7 @@ public class ColumnHeaderConstant {
   public static final List<ColumnHeader> countTimeSeriesColumnHeaders =
       ImmutableList.of(new ColumnHeader(COUNT_TIMESERIES, TSDataType.INT64));
 
-  public static final List<ColumnHeader> countStorageGroupColumnHeaders =
+  public static final List<ColumnHeader> countDatabaseColumnHeaders =
       ImmutableList.of(new ColumnHeader(COUNT_DATABASE, TSDataType.INT32));
 
   public static final List<ColumnHeader> showRegionColumnHeaders =
@@ -665,6 +672,11 @@ public class ColumnHeaderConstant {
   public static final List<ColumnHeader> showSchemaTemplateHeaders =
       ImmutableList.of(new ColumnHeader(TEMPLATE_NAME, TSDataType.TEXT));
 
+  public static final List<ColumnHeader> showCreateDeviceTemplateColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(TEMPLATE_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_DEVICE_TEMPLATE, TSDataType.TEXT));
+
   public static final List<ColumnHeader> showPipeSinkTypeColumnHeaders =
       ImmutableList.of(new ColumnHeader(TYPE, TSDataType.TEXT));
 
@@ -687,6 +699,17 @@ public class ColumnHeaderConstant {
           new ColumnHeader(ESTIMATED_REMAINING_SECONDS, TSDataType.TEXT),
           new ColumnHeader(IS_DEGRADED, TSDataType.BOOLEAN),
           new ColumnHeader(RECENT_FAILURES, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showDeleteTimeSeriesProgressColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader("ProcedureId", TSDataType.INT64),
+          new ColumnHeader(QUERY_ID, TSDataType.TEXT),
+          new ColumnHeader(PATHS, TSDataType.TEXT),
+          new ColumnHeader(STATE, TSDataType.TEXT),
+          new ColumnHeader("Progress", TSDataType.TEXT),
+          new ColumnHeader("ErrorMessage", TSDataType.TEXT),
+          new ColumnHeader("WrittenModFileCount", TSDataType.INT64),
+          new ColumnHeader("RemainingModFileCount", TSDataType.INT64));
 
   public static final List<ColumnHeader> showRepairDataPartitionTableProgressColumnHeaders =
       ImmutableList.of(
@@ -740,7 +763,8 @@ public class ColumnHeaderConstant {
           new ColumnHeader(LAST_POLL_TIME, TSDataType.INT64),
           new ColumnHeader(LAST_CONSUMER_ID, TSDataType.TEXT),
           new ColumnHeader(SEEK_GENERATION, TSDataType.INT64),
-          new ColumnHeader(READY_ON_DNS, TSDataType.TEXT));
+          new ColumnHeader(READY_ON_DNS, TSDataType.TEXT),
+          new ColumnHeader(QUEUES_BOUND_ON_DNS, TSDataType.TEXT));
 
   public static final List<ColumnHeader> selectIntoColumnHeaders =
       ImmutableList.of(
@@ -891,6 +915,26 @@ public class ColumnHeaderConstant {
   public static final List<ColumnHeader> showCreateViewColumnHeaders =
       ImmutableList.of(
           new ColumnHeader(VIEW, TSDataType.TEXT), new ColumnHeader(CREATE_VIEW, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreateFunctionColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(FUNCTION_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_FUNCTION, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreateTriggerColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(TRIGGER_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_TRIGGER, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreatePipePluginColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(PLUGIN_NAME, TSDataType.TEXT),
+          new ColumnHeader(CREATE_PIPE_PLUGIN, TSDataType.TEXT));
+
+  public static final List<ColumnHeader> showCreateContinuousQueryColumnHeaders =
+      ImmutableList.of(
+          new ColumnHeader(CQ_ID, TSDataType.TEXT),
+          new ColumnHeader(CREATE_CONTINUOUS_QUERY, TSDataType.TEXT));
 
   public static final List<ColumnHeader> showCreateTableColumnHeaders =
       ImmutableList.of(

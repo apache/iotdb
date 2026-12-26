@@ -32,6 +32,7 @@ import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.executable.ExecutableManager;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
@@ -57,7 +58,6 @@ import org.apache.iotdb.db.audit.PasswordChangeAuditContext;
 import org.apache.iotdb.db.audit.PasswordChangeAuditTask;
 import org.apache.iotdb.db.audit.UserRoleModificationAuditContext;
 import org.apache.iotdb.db.auth.AuthorityChecker;
-import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
@@ -73,6 +73,10 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.RemoveData
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowAvailableUrlsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowClusterIdTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowClusterTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateContinuousQueryTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreatePipePluginTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateTriggerTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowFunctionsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowPipePluginsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowRegionTask;
@@ -222,9 +226,13 @@ import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCluster;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowClusterId;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfigNodes;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowConfiguration;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateContinuousQuery;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateDatabase;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateFunction;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipe;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreatePipePlugin;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTopic;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCreateTrigger;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentDatabase;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentSqlDialect;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.ShowCurrentTimestamp;
@@ -269,6 +277,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.sys.StopRepairDataStatemen
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.subscription.columnfilter.ColumnFilterParser;
 import org.apache.iotdb.db.subscription.tagfilter.TagFilterParser;
+import org.apache.iotdb.isession.util.TableModelDatabaseUtils;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
@@ -293,8 +302,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 
-import static com.google.common.util.concurrent.Futures.immediateFuture;
-import static org.apache.iotdb.commons.conf.IoTDBConstant.MAX_DATABASE_NAME_LENGTH;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.TTL_INFINITE;
 import static org.apache.iotdb.commons.executable.ExecutableManager.getUnTrustedUriErrorMsg;
 import static org.apache.iotdb.commons.executable.ExecutableManager.isUriTrusted;
@@ -310,7 +317,8 @@ import static org.apache.iotdb.db.queryengine.plan.execution.config.metadata.rel
 import static org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.CreateDBTask.MAX_SCHEMA_REGION_GROUP_NUM_KEY;
 import static org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.CreateDBTask.TIME_PARTITION_INTERVAL_KEY;
 import static org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.CreateDBTask.TTL_KEY;
-import static org.apache.tsfile.common.constant.TsFileConstant.PATH_SEPARATOR;
+import static org.apache.iotdb.isession.util.TableModelDatabaseUtils.MAX_DATABASE_NAME_LENGTH;
+import static org.apache.ratis.thirdparty.com.google.common.util.concurrent.Futures.immediateFuture;
 
 public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryContext> {
 
@@ -319,6 +327,16 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
 
   private static final ColumnFilterParser COLUMN_FILTER_PARSER = new ColumnFilterParser();
   private static final TagFilterParser TAG_FILTER_PARSER = new TagFilterParser();
+
+  private static final Set<String> PIPE_AUTHENTICATION_KEYS =
+      Set.of(
+          PipeSourceConstant.SOURCE_KEY,
+          PipeSourceConstant.EXTRACTOR_KEY,
+          PipeSinkConstant.SINK_KEY,
+          PipeSinkConstant.CONNECTOR_KEY,
+          "user",
+          "username",
+          "password");
 
   private final IClientSession clientSession;
 
@@ -951,14 +969,11 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   }
 
   public static void validateDatabaseName(final String dbName) throws SemanticException {
-    // Check database length here
-    if (dbName.contains(PATH_SEPARATOR)
-        || !IoTDBConfig.DATABASE_PATTERN.matcher(dbName).matches()
-        || dbName.length() > MAX_DATABASE_NAME_LENGTH) {
+    if (!TableModelDatabaseUtils.isValidDatabaseName(dbName, MAX_DATABASE_NAME_LENGTH)) {
       throw new SemanticException(
           new IllegalPathException(
               dbName,
-              dbName.length() > MAX_DATABASE_NAME_LENGTH
+              dbName != null && dbName.length() > MAX_DATABASE_NAME_LENGTH
                   ? DataNodeQueryMessages.THE_LENGTH_OF_DATABASE_NAME_SHALL_NOT_EXCEED
                       + MAX_DATABASE_NAME_LENGTH
                   : DataNodeQueryMessages
@@ -1356,7 +1371,8 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       final Map<String, String> replacedSourceAttributes,
       final UserEntity userEntity,
       final boolean isAlter) {
-    final PipeParameters sourceParameters = new PipeParameters(replacedSourceAttributes);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(new PipeParameters(replacedSourceAttributes));
     final String pluginName =
         sourceParameters
             .getStringOrDefault(
@@ -1439,7 +1455,8 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       final Map<String, String> connectorAttributes,
       final UserEntity userEntity,
       final boolean isAlter) {
-    final PipeParameters connectorParameters = new PipeParameters(connectorAttributes);
+    final PipeParameters connectorParameters =
+        PipePluginAgent.normalizeSinkParameters(new PipeParameters(connectorAttributes));
     final String pluginName =
         connectorParameters
             .getStringOrDefault(
@@ -1537,9 +1554,30 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
     return new AlterPipeTask(node, userName);
   }
 
+  private static PipeParameters getPipeAuthenticationParameters(
+      final Map<String, String> attributes) {
+    // A partial update may omit the plugin name. Leave other keys to the executor, which knows
+    // whether the existing plugin treats them as case-sensitive.
+    if (attributes == null || attributes.isEmpty()) {
+      return new PipeParameters(attributes);
+    }
+    final Map<String, String> parameters = new HashMap<>();
+    for (final Map.Entry<String, String> entry : attributes.entrySet()) {
+      final String key = entry.getKey();
+      if (key != null
+          && PIPE_AUTHENTICATION_KEYS.contains(
+              PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT)))) {
+        parameters.put(key, entry.getValue());
+      }
+    }
+    return new PipeParameters(parameters);
+  }
+
   public static void markSourceAuthenticationAsExplicitIfNecessary(
       final Map<String, String> sourceAttributes) {
-    final PipeParameters sourceParameters = new PipeParameters(sourceAttributes);
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            getPipeAuthenticationParameters(sourceAttributes));
     if (sourceParameters.hasAnyAttributes(
         PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
         PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
@@ -1562,7 +1600,8 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
 
   public static void markSinkAuthenticationAsExplicitIfNecessary(
       final Map<String, String> sinkAttributes) {
-    final PipeParameters sinkParameters = new PipeParameters(sinkAttributes);
+    final PipeParameters sinkParameters =
+        PipePluginAgent.normalizeSinkParameters(getPipeAuthenticationParameters(sinkAttributes));
     if (sinkParameters.hasAnyAttributes(
         PipeSinkConstant.CONNECTOR_IOTDB_USER_KEY,
         PipeSinkConstant.SINK_IOTDB_USER_KEY,
@@ -1638,7 +1677,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   public IConfigTask visitCreatePipePlugin(CreatePipePlugin node, MPPQueryContext context) {
     context.setQueryType(QueryType.OTHER);
     accessControl.checkUserGlobalSysPrivilege(context);
-    if (node.getUriString() != null && isUriTrusted(node.getUriString())) {
+    if (node.getUriString() == null || isUriTrusted(node.getUriString())) {
       // 1. user specified uri and that uri is trusted
       // 2. user doesn't specify uri
       return new CreatePipePluginTask(node);
@@ -1660,6 +1699,13 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
     context.setQueryType(QueryType.READ);
     accessControl.checkUserGlobalSysPrivilege(context);
     return new ShowPipePluginsTask(node);
+  }
+
+  @Override
+  public IConfigTask visitShowCreatePipePlugin(ShowCreatePipePlugin node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    accessControl.checkUserGlobalSysPrivilege(context);
+    return new ShowCreatePipePluginTask(Model.TABLE, node.getPluginName());
   }
 
   @Override
@@ -1905,10 +1951,32 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   }
 
   @Override
+  public IConfigTask visitShowCreateFunction(ShowCreateFunction node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    return new ShowCreateFunctionTask(Model.TABLE, node.getFunctionName());
+  }
+
+  @Override
+  public IConfigTask visitShowCreateTrigger(ShowCreateTrigger node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    accessControl.checkUserGlobalSysPrivilege(
+        context, AuditLogOperation.QUERY, node::getTriggerName);
+    return new ShowCreateTriggerTask(node.getTriggerName());
+  }
+
+  @Override
+  public IConfigTask visitShowCreateContinuousQuery(
+      ShowCreateContinuousQuery node, MPPQueryContext context) {
+    context.setQueryType(QueryType.READ);
+    accessControl.checkUserGlobalSysPrivilege(context, AuditLogOperation.QUERY, node::getCqId);
+    return new ShowCreateContinuousQueryTask(node.getCqId());
+  }
+
+  @Override
   public IConfigTask visitDropFunction(DropFunction node, MPPQueryContext context) {
     context.setQueryType(QueryType.OTHER);
     accessControl.checkUserGlobalSysPrivilege(context, AuditLogOperation.DDL, node::getUdfName);
-    return new DropFunctionTask(Model.TABLE, node.getUdfName());
+    return new DropFunctionTask(Model.TABLE, node.getUdfName(), node.hasIfExistsCondition());
   }
 
   @Override

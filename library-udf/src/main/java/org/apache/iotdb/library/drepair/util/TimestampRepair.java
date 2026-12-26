@@ -84,50 +84,38 @@ public class TimestampRepair {
     repaired = new long[n0];
     repairedValue = new double[n0];
     int m0 = this.n;
-    long[][] f = new long[n0 + 1][m0 + 1];
-    int[][] steps = new int[n0 + 1][m0 + 1];
-    // dynamic programming
-    int addCostRatio = 100000;
-    for (int i = 0; i < n0 + 1; i++) {
-      f[i][0] = (long) addCostRatio * i;
+    // Price a missing observation in units of the sampling period, independent of the
+    // timestamp precision. Keep only one row of costs and the path for backtracking.
+    double gapCost = Math.max(1L, deltaT / 2);
+    double[] cost = new double[m0 + 1];
+    byte[][] steps = new byte[n0 + 1][m0 + 1];
+    for (int j = 1; j <= m0; j++) {
+      cost[j] = gapCost * j;
+    }
+    for (int i = 1; i <= n0; i++) {
+      long grid = start0 + (i - 1L) * deltaT;
+      double diagonal = cost[0];
+      cost[0] = gapCost * i;
       steps[i][0] = 1;
-    }
-    for (int i = 0; i < m0 + 1; i++) {
-      f[0][i] = (long) addCostRatio * i;
-      steps[0][i] = 2;
-    }
-
-    for (int i = 1; i < n0 + 1; i++) {
-      for (int j = 1; j < m0 + 1; j++) {
-
-        if (time[j - 1] == start0 + (i - 1) * deltaT) {
-          // if timestamps are equal, then temporary minimum operation time equals to matched
-          // operations before these points
-          f[i][j] = f[i - 1][j - 1];
-          steps[i][j] = 0;
+      for (int j = 1; j <= m0; j++) {
+        double above = cost[j];
+        double left = cost[j - 1];
+        double edit = Math.min(above, left) + gapCost;
+        double move = diagonal + Math.abs(time[j - 1] - grid);
+        if (time[j - 1] == grid || move < edit) {
+          cost[j] = move;
         } else {
-          // addition or deletion
-          if (f[i - 1][j] < f[i][j - 1]) {
-            f[i][j] = f[i - 1][j] + addCostRatio * 1;
-            steps[i][j] = 1;
-          } else {
-            f[i][j] = f[i][j - 1] + addCostRatio * 1;
-            steps[i][j] = 2;
-          }
-          // replacement
-          long modifyResult = f[i - 1][j - 1] + Math.abs(time[j - 1] - start0 - (i - 1) * deltaT);
-          if (modifyResult < f[i][j]) {
-            f[i][j] = modifyResult;
-            steps[i][j] = 0;
-          }
+          cost[j] = edit;
+          steps[i][j] = (byte) (above < left ? 1 : 2);
         }
+        diagonal = above;
       }
     }
 
     int i = n0;
     int j = m0;
 
-    while (i >= 1 && j >= 1) {
+    while (i >= 1) {
       long ps = start0 + (i - 1) * deltaT;
       if (steps[i][j] == 0) {
         repaired[i - 1] = ps;

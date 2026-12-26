@@ -57,6 +57,7 @@ import org.apache.iotdb.db.exception.load.LoadReadOnlyException;
 import org.apache.iotdb.db.exception.runtime.StorageEngineFailureException;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
+import org.apache.iotdb.db.pipe.consensus.deletion.DeletionResourceManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeDataRegionAssigner.CompletionToken;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeInsertionDataNodeListener;
 import org.apache.iotdb.db.queryengine.plan.analyze.cache.schema.DataNodeTTLCache;
@@ -75,6 +76,8 @@ import org.apache.iotdb.db.storageengine.dataregion.flush.CompressionRatio;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy.DirectFlushPolicy;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
+import org.apache.iotdb.db.storageengine.dataregion.utils.tableDiskUsageIndex.TableDiskUsageIndex;
 import org.apache.iotdb.db.storageengine.dataregion.wal.WALManager;
 import org.apache.iotdb.db.storageengine.dataregion.wal.exception.WALException;
 import org.apache.iotdb.db.storageengine.dataregion.wal.io.WALFormatException;
@@ -211,6 +214,21 @@ public class StorageEngine implements IService {
     return isReadyForReadAndWrite.get();
   }
 
+  public boolean enforceActiveLoadFailureDirectoryMaxSize(
+      final File failDirectory, final File newestGroup) {
+    return activeLoadAgent
+        .loader()
+        .enforceFailureDirectoryMaxSizeWithIndexInvalidation(failDirectory, newestGroup);
+  }
+
+  public boolean publishActiveLoadFailureDirectoryGroup(
+      final File stagingDirectory, final File failDirectory, final File targetDirectory)
+      throws IOException {
+    return activeLoadAgent
+        .loader()
+        .publishStagedFailureGroup(stagingDirectory, failDirectory, targetDirectory);
+  }
+
   @SuppressWarnings("BooleanMethodIsAlwaysInverted")
   public boolean isReadyForNonReadWriteFunctions() {
     return isReadyForNonReadWriteFunctions.get();
@@ -267,15 +285,15 @@ public class StorageEngine implements IService {
     WALRecoverManager.getInstance()
         .setAllDataRegionScannedLatch(new ExceptionalCountDownLatch(recoverDataRegionNum));
     for (Map.Entry<String, List<DataRegionId>> entry : localDataRegionInfo.entrySet()) {
-      String sgName = entry.getKey();
+      String databaseName = entry.getKey();
       for (DataRegionId dataRegionId : entry.getValue()) {
         Callable<Void> recoverDataRegionTask =
             () -> {
               DataRegion dataRegion;
               try {
-                dataRegion = buildNewDataRegion(sgName, dataRegionId);
+                dataRegion = buildNewDataRegion(databaseName, dataRegionId);
               } catch (DataRegionException e) {
-                handleDataRegionRecoverFailure(sgName, dataRegionId, e);
+                handleDataRegionRecoverFailure(databaseName, dataRegionId, e);
                 return null;
               }
               dataRegionMap.put(dataRegionId, dataRegion);
@@ -292,10 +310,11 @@ public class StorageEngine implements IService {
   }
 
   void handleDataRegionRecoverFailure(
-      String sgName, DataRegionId dataRegionId, DataRegionException e) throws DataRegionException {
+      String databaseName, DataRegionId dataRegionId, DataRegionException e)
+      throws DataRegionException {
     LOGGER.error(
         StorageEngineMessages.STORAGE_LOG_FAILED_TO_RECOVER_DATA_REGION_804B162D,
-        sgName,
+        databaseName,
         dataRegionId.getId(),
         e);
     WALRecoverManager.getInstance()
@@ -309,24 +328,24 @@ public class StorageEngine implements IService {
   /** get StorageGroup -> DataRegionIdList map from data/system directory. */
   public Map<String, List<DataRegionId>> getLocalDataRegionInfo() {
     File system = SystemFileFactory.INSTANCE.getFile(systemDir);
-    File[] sgDirs = system.listFiles();
+    File[] databaseDirs = system.listFiles();
     Map<String, List<DataRegionId>> localDataRegionInfo = new HashMap<>();
-    if (sgDirs == null) {
+    if (databaseDirs == null) {
       return localDataRegionInfo;
     }
-    for (File sgDir : sgDirs) {
-      if (!sgDir.isDirectory()) {
+    for (File databaseDir : databaseDirs) {
+      if (!databaseDir.isDirectory()) {
         continue;
       }
-      String sgName = sgDir.getName();
+      String databaseName = databaseDir.getName();
       List<DataRegionId> dataRegionIdList = new ArrayList<>();
-      for (File dataRegionDir : Objects.requireNonNull(sgDir.listFiles())) {
+      for (File dataRegionDir : Objects.requireNonNull(databaseDir.listFiles())) {
         if (!dataRegionDir.isDirectory()) {
           continue;
         }
         dataRegionIdList.add(new DataRegionId(Integer.parseInt(dataRegionDir.getName())));
       }
-      localDataRegionInfo.put(sgName, dataRegionIdList);
+      localDataRegionInfo.put(databaseName, dataRegionIdList);
     }
     return localDataRegionInfo;
   }
@@ -537,12 +556,80 @@ public class StorageEngine implements IService {
             String.valueOf(dataRegionId.getId()),
             fileFlushPolicy,
             databaseName);
-    WRITING_METRICS.createFlushingMemTableStatusMetrics(dataRegionId);
-    WRITING_METRICS.createDataRegionMemoryCostMetrics(dataRegion);
-    WRITING_METRICS.createActiveMemtableCounterMetrics(dataRegionId);
-    dataRegion.setCustomFlushListeners(customFlushListeners);
-    dataRegion.setCustomCloseFileListeners(customCloseFileListeners);
-    return dataRegion;
+    boolean deletionResourceManagerNotified = false;
+    boolean pipeInsertionListenerNotified = false;
+    try {
+      WRITING_METRICS.createFlushingMemTableStatusMetrics(dataRegionId);
+      WRITING_METRICS.createDataRegionMemoryCostMetrics(dataRegion);
+      WRITING_METRICS.createActiveMemtableCounterMetrics(dataRegionId);
+      dataRegion.setCustomFlushListeners(customFlushListeners);
+      dataRegion.setCustomCloseFileListeners(customCloseFileListeners);
+      // The previous region's cleanup has completed before a new storage lifecycle starts.
+      DeletionResourceManager.onRegionCreated(dataRegionId.getId());
+      deletionResourceManagerNotified = true;
+      PipeInsertionDataNodeListener.getInstance().onRegionCreated(dataRegionId.getId());
+      pipeInsertionListenerNotified = true;
+      return dataRegion;
+    } catch (RuntimeException | Error e) {
+      cleanUpFailedDataRegionCreation(dataRegion, dataRegionId, e);
+      if (deletionResourceManagerNotified) {
+        runCleanupOnFailure(
+            e, () -> DeletionResourceManager.markRegionDeleted(dataRegionId.getId()));
+      }
+      if (pipeInsertionListenerNotified) {
+        runCleanupOnFailure(
+            e,
+            () ->
+                PipeInsertionDataNodeListener.getInstance()
+                    .releaseDataRegion(dataRegionId.getId()));
+      }
+      throw e;
+    }
+  }
+
+  private void cleanUpFailedDataRegionCreation(
+      DataRegion dataRegion, DataRegionId dataRegionId, Throwable failure) {
+    runCleanupOnFailure(failure, dataRegion::markDeleted);
+    runCleanupOnFailure(failure, dataRegion::abortCompaction);
+    runCleanupOnFailure(failure, dataRegion::closeAllResources);
+    if (dataRegion.isTableModel()) {
+      runCleanupOnFailure(
+          failure,
+          () ->
+              TableDiskUsageIndex.getInstance()
+                  .remove(dataRegion.getDatabaseName(), dataRegionId.getId()));
+    }
+    runCleanupOnFailure(
+        failure,
+        () ->
+            FileTimeIndexCacheRecorder.getInstance()
+                .removeFileTimeIndexCache(dataRegionId.getId()));
+    runCleanupOnFailure(
+        failure, () -> WRITING_METRICS.removeDataRegionMemoryCostMetrics(dataRegionId));
+    runCleanupOnFailure(
+        failure, () -> WRITING_METRICS.removeFlushingMemTableStatusMetrics(dataRegionId));
+    runCleanupOnFailure(
+        failure, () -> WRITING_METRICS.removeActiveMemtableCounterMetrics(dataRegionId));
+    runCleanupOnFailure(
+        failure,
+        () ->
+            FileMetrics.getInstance()
+                .deleteRegion(dataRegion.getDatabaseName(), dataRegion.getDataRegionIdString()));
+    runCleanupOnFailure(
+        failure,
+        () ->
+            CompressionRatio.getInstance()
+                .removeDataRegionRatio(String.valueOf(dataRegionId.getId())));
+  }
+
+  private static void runCleanupOnFailure(Throwable failure, Runnable cleanup) {
+    try {
+      cleanup.run();
+    } catch (RuntimeException | Error cleanupFailure) {
+      if (cleanupFailure != failure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+    }
   }
 
   /** This function is just for unit test. */
@@ -864,13 +951,21 @@ public class StorageEngine implements IService {
   // the local storage before adding the corresponding consensusGroup to the consensus layer
   public void createDataRegion(DataRegionId regionId, String databaseName)
       throws DataRegionException {
+    createDataRegionAndReportNew(regionId, databaseName);
+  }
+
+  public boolean createDataRegionAndReportNew(DataRegionId regionId, String databaseName)
+      throws DataRegionException {
     makeSureNoOldRegion(regionId);
     AtomicReference<DataRegionException> exceptionAtomicReference = new AtomicReference<>(null);
+    AtomicBoolean created = new AtomicBoolean(false);
     dataRegionMap.computeIfAbsent(
         regionId,
         region -> {
           try {
-            return buildNewDataRegion(databaseName, region);
+            DataRegion dataRegion = buildNewDataRegion(databaseName, region);
+            created.set(true);
+            return dataRegion;
           } catch (DataRegionException e) {
             exceptionAtomicReference.set(e);
           }
@@ -880,6 +975,7 @@ public class StorageEngine implements IService {
     if (exceptionAtomicReference.get() != null) {
       throw exceptionAtomicReference.get();
     }
+    return created.get();
   }
 
   public TSStatus deleteDataRegion(DataRegionId regionId) {
@@ -892,11 +988,15 @@ public class StorageEngine implements IService {
       LOGGER.info(StorageEngineMessages.REMOVING_DATA_REGION, regionId);
       region.markDeleted();
       try {
+        // Install the creation barrier before draining tasks. Do not hold the DAL lock while
+        // waiting for receivers/assigners, whose in-flight work may access the manager.
+        DeletionResourceManager.markRegionDeleted(regionId.getId());
+        PipeDataNodeAgent.receiver().iotConsensusV2().releaseReceiverResource(regionId);
+        PipeInsertionDataNodeListener.getInstance().releaseDataRegion(regionId.getId());
         region.abortCompaction();
         region.syncDeleteDataFiles();
         region.deleteFolder(systemDir);
         region.deleteDALFolderAndClose();
-        PipeDataNodeAgent.receiver().iotConsensusV2().releaseReceiverResource(regionId);
         switch (CONFIG.getDataRegionConsensusProtocolClass()) {
           case ConsensusFactory.IOT_CONSENSUS:
           case ConsensusFactory.IOT_CONSENSUS_V2:

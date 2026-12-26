@@ -22,11 +22,12 @@ package org.apache.iotdb.db.queryengine.execution;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.util.concurrent.ListenableFuture;
-import com.google.common.util.concurrent.SettableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.SettableFuture;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -34,7 +35,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static com.google.common.util.concurrent.MoreExecutors.directExecutor;
+import static org.apache.ratis.thirdparty.com.google.common.util.concurrent.MoreExecutors.directExecutor;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -191,6 +192,19 @@ public class QueryStateMachineTest {
     assertSame(original, stateMachine.getFailureStatus());
     assertFalse(stateMachine.isFailureCausedByInterruption(original));
     assertFalse(stateMachine.isFailureCausedByInterruption(interruption));
+  }
+
+  @Test
+  public void testPatternAccessThresholdExceededMapsToSemanticError() {
+    QueryStateMachine stateMachine =
+        new QueryStateMachine(genQueryId(), mock(ExecutorService.class));
+    stateMachine.transitionToFailed(
+        new IllegalStateException(
+            UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728));
+    TSStatus status = stateMachine.getFailureStatus();
+    assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), status.getCode());
+    assertEquals(
+        UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728, status.getMessage());
   }
 
   private QueryStateMachine genQueryStateMachine() {

@@ -19,8 +19,10 @@
 
 package org.apache.iotdb.db.storageengine.dataregion;
 
+import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.service.metric.enums.Metric;
 import org.apache.iotdb.commons.service.metric.enums.Tag;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.ResidentSeriesCounter;
 import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
 import org.apache.iotdb.metrics.utils.MetricLevel;
@@ -48,23 +50,49 @@ public class DataRegionMetrics implements IMetricSet {
 
   @Override
   public void bindTo(AbstractMetricService metricService) {
+    metricService.createAutoGauge(
+        Metric.RESIDENT_MEMTABLE_SERIES_COUNT.toString(),
+        MetricLevel.IMPORTANT,
+        dataRegion.getResidentSeriesCounter(),
+        ResidentSeriesCounter::getSeriesCount,
+        Tag.REGION.toString(),
+        new DataRegionId(dataRegion.getDataRegionId()).toString());
     synchronized (DATABASE_TO_DATA_REGIONS) {
       Set<DataRegion> dataRegions =
           DATABASE_TO_DATA_REGIONS.computeIfAbsent(
               databaseName, database -> ConcurrentHashMap.newKeySet());
-      dataRegions.add(dataRegion);
-      metricService.createAutoGauge(
-          Metric.MEM.toString(),
-          MetricLevel.IMPORTANT,
-          dataRegions,
-          regions -> regions.stream().mapToLong(DataRegion::getMemCost).sum(),
-          Tag.NAME.toString(),
-          "database_" + databaseName);
+      boolean regionAdded = dataRegions.add(dataRegion);
+      try {
+        metricService.createAutoGauge(
+            Metric.MEM.toString(),
+            MetricLevel.IMPORTANT,
+            dataRegions,
+            regions -> regions.stream().mapToLong(DataRegion::getMemCost).sum(),
+            Tag.NAME.toString(),
+            "database_" + databaseName);
+      } catch (RuntimeException | Error e) {
+        // A failed gauge registration must not leave the region reachable from the static map.
+        if (regionAdded) {
+          try {
+            unbindFrom(metricService);
+          } catch (RuntimeException | Error cleanupException) {
+            if (cleanupException != e) {
+              e.addSuppressed(cleanupException);
+            }
+          }
+        }
+        throw e;
+      }
     }
   }
 
   @Override
   public void unbindFrom(AbstractMetricService metricService) {
+    metricService.remove(
+        MetricType.AUTO_GAUGE,
+        Metric.RESIDENT_MEMTABLE_SERIES_COUNT.toString(),
+        Tag.REGION.toString(),
+        new DataRegionId(dataRegion.getDataRegionId()).toString());
     synchronized (DATABASE_TO_DATA_REGIONS) {
       Set<DataRegion> dataRegions = DATABASE_TO_DATA_REGIONS.get(databaseName);
       if (Objects.nonNull(dataRegions)) {

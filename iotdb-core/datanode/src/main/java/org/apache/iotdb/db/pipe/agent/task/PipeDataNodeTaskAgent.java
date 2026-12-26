@@ -70,6 +70,7 @@ import org.apache.iotdb.db.pipe.source.dataregion.realtime.PipeRealtimeDataRegio
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.listener.PipeInsertionDataNodeListener;
 import org.apache.iotdb.db.pipe.source.schemaregion.IoTDBSchemaRegionSource;
 import org.apache.iotdb.db.pipe.source.schemaregion.SchemaRegionListeningFilter;
+import org.apache.iotdb.db.pipe.source.schemaregion.SchemaRegionListeningQueue;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
@@ -107,9 +108,10 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -215,6 +217,8 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
         CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS() * 2L / 3)) {
       return null;
     }
+    final PipeTaskStartupWaitContext startupWaitContext = beginPipeTaskStartupWait();
+    final List<TPushPipeMetaRespExceptionMessage> exceptionMessages;
     try {
       // Reconciliation and alter-progress reuse need one complete view under the same write lock.
       // Resolve replacements using the keeper's name/visibility identity, including new versions
@@ -242,10 +246,12 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
           fullPipeMetaList.add(localMeta);
         }
       }
-      return handlePipeMetaChangesInternal(fullPipeMetaList);
+      exceptionMessages = handlePipeMetaChangesInternal(fullPipeMetaList);
     } finally {
+      endPipeTaskStartupWait(startupWaitContext);
       releaseWriteLock();
     }
+    return awaitFirstExecutionAfterMetaChanges(startupWaitContext, exceptionMessages);
   }
 
   @Override
@@ -457,10 +463,14 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
     }
 
     schemaRegionId2ListeningQueueNewFirstIndex.forEach(
-        (schemaRegionId, listeningQueueNewFirstIndex) ->
-            PipeDataNodeAgent.runtime()
-                .schemaListener(new SchemaRegionId(schemaRegionId))
-                .removeBefore(listeningQueueNewFirstIndex));
+        (schemaRegionId, listeningQueueNewFirstIndex) -> {
+          final SchemaRegionListeningQueue listeningQueue =
+              PipeDataNodeAgent.runtime()
+                  .schemaListenerIfPresent(new SchemaRegionId(schemaRegionId));
+          if (listeningQueue != null) {
+            listeningQueue.removeBefore(listeningQueueNewFirstIndex);
+          }
+        });
 
     return schemaRegionId2ListeningQueueNewFirstIndex.keySet();
   }
@@ -700,7 +710,7 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   // to the pipe's runtime metadata, and is selected by the pipe's source parameters. This expected
   // set is used instead of the already-created PipeTask map so that a failed task initialization is
   // not silently treated as a completed region.
-  private Set<Integer> getExpectedDataRegionIds(final PipeMeta pipeMeta) {
+  Set<Integer> getExpectedDataRegionIds(final PipeMeta pipeMeta) {
     final PipeStaticMeta staticMeta = pipeMeta.getStaticMeta();
     final PipeParameters sourceParameters = staticMeta.getSourceParameters();
     final Set<Integer> localDataRegionIds =
@@ -808,6 +818,59 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   }
 
   /**
+   * Returns the DataRegion IDs expected to be transferred by this DataNode for the given pipe, or
+   * {@link Optional#empty()} if the task read lock is currently contended and completion cannot be
+   * proven yet. If the pipe metadata is absent (for example in unit tests without registered
+   * metadata), returns an empty set.
+   */
+  public Optional<Set<Integer>> getExpectedDataRegionIds(
+      final String pipeName, final long creationTime) {
+    if (pipeName == null) {
+      return Optional.of(Collections.emptySet());
+    }
+    if (!tryReadLockWithTimeOutInMs(10)) {
+      return Optional.empty();
+    }
+    try {
+      final PipeMeta pipeMeta =
+          creationTime == 0
+              ? pipeMetaKeeper.getPipeMeta(pipeName)
+              : pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
+      return pipeMeta == null
+          ? Optional.of(Collections.emptySet())
+          : Optional.of(getExpectedDataRegionIds(pipeMeta));
+    } finally {
+      releaseReadLock();
+    }
+  }
+
+  /**
+   * Returns {@code true} if the given subscription pipe exists in {@link PipeStatus#RUNNING} state,
+   * expects zero local DataRegions on this DataNode, and owns zero local {@link PipeTask}s (for
+   * example, all DataRegions of the subscribed data reside on remote DataNodes).
+   */
+  public boolean isRunningSubscriptionPipeWithoutLocalTasks(
+      final String pipeName, final boolean isTableModel) {
+    if (!tryReadLockWithTimeOutInMs(10)) {
+      return false;
+    }
+    try {
+      final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(pipeName, isTableModel);
+      if (Objects.isNull(pipeMeta)
+          || pipeMeta.getRuntimeMeta().getStatus().get() != PipeStatus.RUNNING
+          || pipeMeta.isTaskInstallationIncomplete()) {
+        return false;
+      }
+      final Map<Integer, PipeTask> pipeTasks =
+          pipeTaskManager.getPipeTasks(pipeMeta.getStaticMeta());
+      return (Objects.isNull(pipeTasks) || pipeTasks.isEmpty())
+          && getExpectedDataRegionIds(pipeMeta).isEmpty();
+    } finally {
+      releaseReadLock();
+    }
+  }
+
+  /**
    * Returns current realtime DataRegion sources keyed by region ID. The left value is true only for
    * a supported, running, healthy Pipe whose expected DataRegion tasks are all present and ready. A
    * false value means completion is unproven; the map may be partial or empty and must not be
@@ -906,18 +969,56 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
   @Override
   public void runPipeTasks(
       final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
-    final Set<Future<?>> pipeFuture = new HashSet<>();
+    final List<Future<?>> pipeFutures = new ArrayList<>(pipeTasks.size());
+    Throwable failure = null;
 
-    pipeTasks.forEach(
-        pipeTask -> pipeFuture.add(pipeExecutor.submit(() -> runSingle.accept(pipeTask))));
-
-    for (final Future<?> future : pipeFuture) {
+    for (final PipeTask pipeTask : pipeTasks) {
       try {
-        future.get();
-      } catch (final ExecutionException | InterruptedException e) {
-        LOGGER.warn(DataNodePipeMessages.EXCEPTION_OCCURS_WHEN_EXECUTING_PIPE_TASK, e);
-        throw new PipeException(e.toString());
+        pipeFutures.add(pipeExecutor.submit(() -> runSingle.accept(pipeTask)));
+      } catch (final RuntimeException | Error e) {
+        failure = e;
+        break;
       }
+    }
+
+    boolean interrupted = false;
+    for (final Future<?> future : pipeFutures) {
+      boolean completed = false;
+      while (!completed) {
+        try {
+          future.get();
+          completed = true;
+        } catch (final ExecutionException e) {
+          if (failure == null) {
+            failure = e;
+          } else if (failure != e) {
+            failure.addSuppressed(e);
+          }
+          completed = true;
+        } catch (final InterruptedException e) {
+          if (failure == null) {
+            failure = e;
+          } else if (failure != e) {
+            failure.addSuppressed(e);
+          }
+          interrupted = true;
+        }
+      }
+    }
+
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
+
+    if (failure != null) {
+      LOGGER.warn(DataNodePipeMessages.EXCEPTION_OCCURS_WHEN_EXECUTING_PIPE_TASK, failure);
+      if (failure instanceof RuntimeException) {
+        throw (RuntimeException) failure;
+      }
+      if (failure instanceof Error) {
+        throw (Error) failure;
+      }
+      throw new PipeException(failure.toString());
     }
   }
 
@@ -932,82 +1033,96 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
   public boolean persistAllProgressIndex(final long timeoutInMs) {
     final long normalizedTimeoutInMs = Math.max(1L, timeoutInMs);
-    final long startTime = System.currentTimeMillis();
-    final AtomicBoolean isConfirmed = new AtomicBoolean(false);
-    final Thread persistThread =
-        new Thread(
-            () -> isConfirmed.set(persistAllProgressIndexInternal()),
-            ThreadName.PIPE_RUNTIME_META_SYNCER.getName() + "-Shutdown-Persist");
-    persistThread.setDaemon(true);
+    final int pipeCount = getPipeCount();
+    final long collectStartTime = System.currentTimeMillis();
+    final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
+    try {
+      collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
+    } catch (final Exception e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+          e);
+      return false;
+    }
+    final int pipeMetaCount = resp.getPipeMetaList().size();
+    final int pipeMetaSizeInBytes =
+        resp.getPipeMetaList().stream()
+            .filter(Objects::nonNull)
+            .mapToInt(ByteBuffer::remaining)
+            .sum();
+    LOGGER.info(
+        DataNodePipeMessages.COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST,
+        pipeCount,
+        pipeMetaCount,
+        pipeMetaSizeInBytes,
+        System.currentTimeMillis() - collectStartTime);
+
+    if (resp.getPipeMetaList().isEmpty()) {
+      if (pipeCount != 0) {
+        LOGGER.info(DataNodePipeMessages.COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN, pipeCount);
+        return false;
+      }
+      return true;
+    }
 
     LOGGER.info(
         DataNodePipeMessages.START_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-        getPipeCount(),
+        pipeCount,
         normalizedTimeoutInMs);
+    final FutureTask<Boolean> persistTask =
+        new FutureTask<>(
+            () ->
+                persistAllProgressIndexInternal(
+                    resp, pipeCount, pipeMetaCount, pipeMetaSizeInBytes));
+    final Thread persistThread =
+        new Thread(
+            persistTask, ThreadName.PIPE_RUNTIME_META_SYNCER.getName() + "-Shutdown-Persist");
+    persistThread.setDaemon(true);
+    final long startNanos = System.nanoTime();
     persistThread.start();
     try {
-      final long deadlineInMs = startTime + normalizedTimeoutInMs;
-      while (persistThread.isAlive()) {
-        final long remainingTimeInMs = deadlineInMs - System.currentTimeMillis();
-        if (remainingTimeInMs <= 0) {
-          break;
-        }
-        persistThread.join(remainingTimeInMs);
+      final boolean isConfirmed =
+          persistTask.get(
+              TimeUnit.MILLISECONDS.toNanos(normalizedTimeoutInMs)
+                  - (System.nanoTime() - startNanos),
+              TimeUnit.NANOSECONDS);
+      if (!isConfirmed) {
+        LOGGER.warn(
+            DataNodePipeMessages.FAILED_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+            TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
       }
+      return isConfirmed;
     } catch (final InterruptedException e) {
       Thread.currentThread().interrupt();
       LOGGER.info(
           DataNodePipeMessages
               .INTERRUPTED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN);
       return false;
-    }
-
-    if (persistThread.isAlive()) {
+    } catch (final TimeoutException e) {
       LOGGER.warn(
           DataNodePipeMessages.TIMED_OUT_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-          System.currentTimeMillis() - startTime);
+          TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos));
+      return false;
+    } catch (final ExecutionException e) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .EXCEPTION_OCCURRED_WHILE_PERSISTING_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
+          e.getCause());
       return false;
     }
-
-    if (!isConfirmed.get()) {
-      LOGGER.warn(
-          DataNodePipeMessages.FAILED_TO_PERSIST_ALL_PIPE_PROGRESS_INDEXES_DURING_SHUTDOWN,
-          System.currentTimeMillis() - startTime);
-    }
-    return isConfirmed.get();
   }
 
   public void persistAllProgressIndex() {
     persistAllProgressIndex(getShutdownProgressPersistTimeoutInMs());
   }
 
-  private boolean persistAllProgressIndexInternal() {
-    final long collectStartTime = System.currentTimeMillis();
-    final int pipeCount = getPipeCount();
+  private boolean persistAllProgressIndexInternal(
+      final TPipeHeartbeatResp resp,
+      final int pipeCount,
+      final int pipeMetaCount,
+      final int pipeMetaSizeInBytes) {
     try {
-      final TPipeHeartbeatResp resp = new TPipeHeartbeatResp(new ArrayList<>());
-      collectPipeMetaList(new TPipeHeartbeatReq(Long.MIN_VALUE), resp);
-      final int pipeMetaCount = resp.getPipeMetaList().size();
-      final int pipeMetaSizeInBytes =
-          resp.getPipeMetaList().stream()
-              .filter(Objects::nonNull)
-              .mapToInt(ByteBuffer::remaining)
-              .sum();
-      LOGGER.info(
-          DataNodePipeMessages.COLLECTED_PIPE_METAS_FOR_SHUTDOWN_PROGRESS_PERSIST,
-          pipeCount,
-          pipeMetaCount,
-          pipeMetaSizeInBytes,
-          System.currentTimeMillis() - collectStartTime);
-
-      if (resp.getPipeMetaList().isEmpty()) {
-        if (pipeCount != 0) {
-          LOGGER.info(DataNodePipeMessages.COLLECTED_EMPTY_PIPE_METAS_DURING_SHUTDOWN, pipeCount);
-          return false;
-        }
-        return true;
-      }
-
       try (final ConfigNodeClient configNodeClient =
           ConfigNodeClientManager.getInstance().borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
         LOGGER.info(

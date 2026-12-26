@@ -28,7 +28,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 /**
  * The data model used to record the Event and the data model of the DataRegion corresponding to the
@@ -68,6 +68,27 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
   protected String tableModelDatabaseName; // lazy initialization
   protected boolean shouldParse4Privilege = false;
 
+  // A processor can skip just the parent when splitting it. A source barrier applies to the
+  // entire chain, even when only the last generated tablet enters the commit queue.
+  private volatile boolean shouldReportGeneratedEventsOnCommit = true;
+
+  public PipeInsertionEvent skipReportOnCommitAndGeneratedEvents() {
+    shouldReportGeneratedEventsOnCommit = false;
+    skipReportOnCommit();
+    return this;
+  }
+
+  public boolean shouldReportGeneratedEventsOnCommit() {
+    return shouldReportGeneratedEventsOnCommit;
+  }
+
+  protected void inheritProgressReportPolicy(final EnrichedEvent source) {
+    if (source instanceof PipeInsertionEvent
+        && !((PipeInsertionEvent) source).shouldReportGeneratedEventsOnCommit()) {
+      skipReportOnCommitAndGeneratedEvents();
+    }
+  }
+
   protected PipeInsertionEvent(
       final String pipeName,
       final long creationTime,
@@ -76,7 +97,7 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
       final TablePattern tablePattern,
       final String userId,
       final String userName,
-      final String clientHostname,
+      final String cliHostname,
       final boolean skipIfNoPrivileges,
       final long startTime,
       final long endTime,
@@ -92,7 +113,7 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
         tablePattern,
         userId,
         userName,
-        clientHostname,
+        cliHostname,
         skipIfNoPrivileges,
         startTime,
         endTime);
@@ -112,7 +133,7 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
       final TablePattern tablePattern,
       final String userId,
       final String userName,
-      final String clientHostname,
+      final String cliHostname,
       final boolean skipIfNoPrivileges,
       final long startTime,
       final long endTime,
@@ -126,7 +147,7 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
         tablePattern,
         userId,
         userName,
-        clientHostname,
+        cliHostname,
         skipIfNoPrivileges,
         startTime,
         endTime,
@@ -177,7 +198,7 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
         : tableModelDatabaseName;
   }
 
-  public void renameTableModelDatabase(@NotNull final String tableModelDatabaseName) {
+  public void renameTableModelDatabase(@Nonnull final String tableModelDatabaseName) {
     // Please note that if you parse TsFile, you need to use TreeModelDatabaseName, so you need to
     // rename TreeModelDatabaseName as well.
     this.tableModelDatabaseName = tableModelDatabaseName.toLowerCase();

@@ -525,7 +525,8 @@ jobs:
           PKG_UNPACK="${TEMP_BASE}/client-cpp-package"
           rm -rf "${PKG_UNPACK}"
           mkdir -p "${PKG_UNPACK}"
-          unzip -q -o "${PKG_TARBALL}" -d "${PKG_UNPACK}"
+          # Use Windows bsdtar because Git Bash no longer bundles unzip.
+          /c/Windows/System32/tar.exe -xf "${PKG_TARBALL}" -C "${PKG_UNPACK}"
           PKG_ROOT=$(find "${PKG_UNPACK}" -mindepth 1 -maxdepth 1 -type d -name 'iotdb-session-cpp-*' -print -quit)
           test -n "${PKG_ROOT}"
           EXAMPLE_BUILD="${TEMP_BASE}/client-cpp-example-smoke"

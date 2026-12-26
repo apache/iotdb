@@ -86,7 +86,7 @@ public class ReadTsFileTableFunction implements TableFunction {
     String tableName = getOptionalStringArgument(arguments, TABLE_NAME_PARAMETER_NAME);
     List<String> tsFilePaths =
         parseTsFilePaths(getRequiredStringArgument(arguments, PATHS_PARAMETER_NAME));
-    checkTsFilePathsAreOutsideDataDirs(tsFilePaths);
+    checkTsFilePathsAreAllowed(tsFilePaths);
     TsFileSchemaCollector schemaCollector =
         new TsFileSchemaCollector(tableName.isEmpty() ? null : tableName, mppQueryContext);
     schemaCollector.collect(tsFilePaths);
@@ -200,21 +200,46 @@ public class ReadTsFileTableFunction implements TableFunction {
     return paths;
   }
 
-  private static void checkTsFilePathsAreOutsideDataDirs(List<String> tsFilePaths) {
+  private static void checkTsFilePathsAreAllowed(List<String> tsFilePaths) {
     List<Path> dataDirs =
         Arrays.stream(IoTDBDescriptor.getInstance().getConfig().getDataDirs())
             .map(ReadTsFileTableFunction::normalizePath)
             .collect(Collectors.toList());
+    List<Path> allowedDirs =
+        Arrays.stream(IoTDBDescriptor.getInstance().getConfig().getReadTsFileAllowedDirs())
+            .map(ReadTsFileTableFunction::normalizePath)
+            .collect(Collectors.toList());
     for (String tsFilePath : tsFilePaths) {
-      Path normalizedTsFilePath = normalizePath(tsFilePath);
+      Path normalizedTsFilePath;
+      try {
+        normalizedTsFilePath = Paths.get(tsFilePath).toAbsolutePath().normalize().toRealPath();
+      } catch (IOException e) {
+        throw pathNotExistOrNotAllowed(tsFilePath);
+      }
       for (Path dataDir : dataDirs) {
         if (normalizedTsFilePath.startsWith(dataDir) || dataDir.startsWith(normalizedTsFilePath)) {
-          throw new UDFArgumentNotValidException(
-              String.format(
-                  DataNodeQueryMessages.READ_TSFILE_PATH_IS_NOT_ALLOWED, tsFilePath, dataDir));
+          throw pathNotExistOrNotAllowed(tsFilePath);
         }
       }
+      boolean allowed = false;
+      for (Path allowedDir : allowedDirs) {
+        if (normalizedTsFilePath.startsWith(allowedDir)) {
+          allowed = true;
+          break;
+        }
+      }
+      if (!allowed) {
+        throw pathNotExistOrNotAllowed(tsFilePath);
+      }
     }
+  }
+
+  private static UDFArgumentNotValidException pathNotExistOrNotAllowed(String tsFilePath) {
+    return new UDFArgumentNotValidException(
+        String.format(
+            DataNodeQueryMessages
+                .READTSFILE_PATH_ARG_DOES_NOT_EXIST_OR_IS_NOT_IN_AN_ALLOWED_DIRECTORY_79968D82,
+            tsFilePath));
   }
 
   private static Path normalizePath(String path) {

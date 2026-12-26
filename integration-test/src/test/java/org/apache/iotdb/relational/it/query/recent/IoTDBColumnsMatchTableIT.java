@@ -20,24 +20,22 @@
 package org.apache.iotdb.relational.it.query.recent;
 
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.TableClusterIT;
-import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.relational.it.query.view.recent.IoTDBColumnsMatchTableViewBase;
+import org.apache.iotdb.relational.it.query.view.recent.IoTDBNullValueTableViewBase;
 
-import org.junit.AfterClass;
-import org.junit.BeforeClass;
 import org.junit.Test;
-import org.junit.experimental.categories.Category;
-import org.junit.runner.RunWith;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.prepareTableData;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableAssertTestFail;
 import static org.apache.iotdb.db.it.utils.TestUtils.tableResultSetEqualTest;
+import static org.junit.Assert.fail;
 
-@RunWith(IoTDBTestRunner.class)
-@Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBColumnsMatchTableIT {
-  private static final String DATABASE_NAME = "test";
+public abstract class IoTDBColumnsMatchTableIT extends IoTDBNullValueTableViewBase {
+  private static final String DATABASE_NAME = "columns_match_table";
   private static final String[] createSqls =
       new String[] {
         "CREATE DATABASE " + DATABASE_NAME,
@@ -48,16 +46,9 @@ public class IoTDBColumnsMatchTableIT {
         "INSERT INTO table1(time,device_id,s1) values(3,'d3',3)"
       };
 
-  @BeforeClass
-  public static void setUp() throws Exception {
-    EnvFactory.getEnv().getConfig().getCommonConfig().setEnableCrossSpaceCompaction(false);
-    EnvFactory.getEnv().initClusterEnvironment();
+  static void prepareColumnsMatchFixture() throws Exception {
     prepareTableData(createSqls);
-  }
-
-  @AfterClass
-  public static void tearDown() throws Exception {
-    EnvFactory.getEnv().cleanClusterEnvironment();
+    IoTDBColumnsMatchTableViewBase.prepareViewData();
   }
 
   @Test
@@ -89,6 +80,37 @@ public class IoTDBColumnsMatchTableIT {
     // case 4: invalid input of regex
     tableAssertTestFail(
         "SELECT COLUMNS('*b') FROM table1 order by s1", "701: Invalid regex '*b'", DATABASE_NAME);
+  }
+
+  @Test
+  public void columnsNestedQuantifierBoundedTest() {
+    final String table = "columns_regex_bounded_table";
+    final String longColumn = "a".repeat(30) + "b";
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute(
+          "CREATE TABLE " + table + "(device_id STRING TAG, " + longColumn + " INT32 FIELD)");
+      statement.execute(
+          "INSERT INTO " + table + "(time, device_id, " + longColumn + ") VALUES (1, 'd1', 1)");
+    } catch (SQLException e) {
+      fail(e.getMessage());
+    }
+
+    try {
+      tableAssertTestFail(
+          "SELECT COLUMNS('((a*)*)*s') FROM " + table,
+          "701: Pattern access threshold exceeded",
+          DATABASE_NAME);
+    } finally {
+      try (Connection connection = EnvFactory.getEnv().getTableConnection();
+          Statement statement = connection.createStatement()) {
+        statement.execute("USE " + DATABASE_NAME);
+        statement.execute("DROP TABLE IF EXISTS " + table);
+      } catch (SQLException ignored) {
+        // best-effort cleanup
+      }
+    }
   }
 
   @Test

@@ -20,6 +20,7 @@
 package org.apache.iotdb.relational.it.schema;
 
 import org.apache.iotdb.commons.utils.MetadataUtils;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.db.utils.SchemaUtils;
 import org.apache.iotdb.isession.ISession;
 import org.apache.iotdb.isession.ITableSession;
@@ -316,7 +317,7 @@ public class IoTDBAlterColumnTypeIT {
 
     } finally {
       try (ITableSession session = EnvFactory.getEnv().getTableSessionConnectionWithDB("test")) {
-        session.executeNonQueryStatement("DROP TABLE write_and_alter_column_type");
+        TestUtils.dropTable(session, "test", "write_and_alter_column_type");
       }
     }
   }
@@ -388,7 +389,7 @@ public class IoTDBAlterColumnTypeIT {
       standardAccumulatorQueryByTimeInvolveAllDataTypeTest(session, from, to);
     } finally {
       try (ITableSession session = EnvFactory.getEnv().getTableSessionConnectionWithDB("test")) {
-        session.executeNonQueryStatement("DROP TABLE write_and_alter_column_type_write");
+        TestUtils.dropTable(session, "test", "write_and_alter_column_type_write");
       }
     }
   }
@@ -470,7 +471,7 @@ public class IoTDBAlterColumnTypeIT {
 
       assertFalse(dataSet.hasNext());
 
-      session.executeNonQueryStatement("DROP TABLE just_alter_column_type");
+      TestUtils.dropTable(session, "test", "just_alter_column_type");
     }
   }
 
@@ -517,7 +518,7 @@ public class IoTDBAlterColumnTypeIT {
   }
 
   @Test
-  public void testDropAndAlter() throws IoTDBConnectionException, StatementExecutionException {
+  public void testDropAndAlter() throws Exception {
     try (ITableSession session = EnvFactory.getEnv().getTableSessionConnectionWithDB("test")) {
       session.executeNonQueryStatement("SET CONFIGURATION enable_unseq_space_compaction='false'");
       session.executeNonQueryStatement("SET CONFIGURATION enable_seq_space_compaction='false'");
@@ -549,6 +550,7 @@ public class IoTDBAlterColumnTypeIT {
       tablet.reset();
 
       session.executeNonQueryStatement("ALTER TABLE drop_and_alter DROP COLUMN s1");
+      TestUtils.waitForColumnDeletion(EnvFactory.getEnv(), "test", "drop_and_alter", "s1");
 
       // time=3 and time=4 are STRING
       tablet =
@@ -1087,7 +1089,6 @@ public class IoTDBAlterColumnTypeIT {
     };
 
     String[] createTableSqls = {
-      "CREATE DATABASE test",
       "USE test",
       "CREATE VIEW view1 (battery TAG, voltage INT32 FIELD, current FLOAT FIELD) as root.db.battery.**",
     };
@@ -1147,7 +1148,7 @@ public class IoTDBAlterColumnTypeIT {
     }
 
     try (ISession session = EnvFactory.getEnv().getSessionConnection()) {
-      session.executeNonQueryStatement("DELETE TIMESERIES root.db.battery.**");
+      TestUtils.deleteTimeSeries(session, "DELETE TIMESERIES root.db.battery.**");
     }
   }
 
@@ -1332,7 +1333,7 @@ public class IoTDBAlterColumnTypeIT {
             resourceFile.delete();
           });
       filesToLoad.clear();
-      session.executeNonQueryStatement("DELETE TIMESERIES root.sg1.d1.s1");
+      TestUtils.deleteTimeSeries(session, "DELETE TIMESERIES root.sg1.d1.s1");
     }
   }
 
@@ -1442,7 +1443,7 @@ public class IoTDBAlterColumnTypeIT {
         accumulatorQueryTestForDateType(session, to);
       }
 
-      session.executeNonQueryStatement("DROP TABLE construct_and_alter_column_type");
+      TestUtils.dropTable(session, "test", "construct_and_alter_column_type");
     }
   }
 
@@ -1546,7 +1547,7 @@ public class IoTDBAlterColumnTypeIT {
         accumulatorQueryTestForDateType(session, to);
       }
 
-      session.executeNonQueryStatement("DROP TABLE construct_and_alter_column_type");
+      TestUtils.dropTable(session, "test", "construct_and_alter_column_type");
     }
   }
 
@@ -1651,7 +1652,7 @@ public class IoTDBAlterColumnTypeIT {
         accumulatorQueryTestForDateType(session, to);
       }
 
-      session.executeNonQueryStatement("DROP TABLE construct_and_alter_column_type");
+      TestUtils.dropTable(session, "test", "construct_and_alter_column_type");
     }
   }
 

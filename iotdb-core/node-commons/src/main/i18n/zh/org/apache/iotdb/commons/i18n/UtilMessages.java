@@ -77,6 +77,9 @@ public final class UtilMessages {
       "创建硬链接 %s 失败（源文件 %s）：无法创建父目录 %s";
   public static final String FAILED_TO_COPY_FILE_PARENT_DIR =
       "复制文件 %s 到 %s 失败：无法创建父目录 %s";
+  public static final String
+      LOG_FAILED_TO_CREATE_THE_HARDLINK_OF_THE_FILE_ARG_TO_ARG_FALLING_BACK_TO_COPYING_THE_FILE_89FED96B =
+          "为文件 {} 创建到 {} 的硬链接失败，改为拷贝该文件";
   public static final String DELETED_DUPLICATE_FILE =
       "已删除文件 {}，因为目标目录 {} 中已存在同名文件";
   public static final String FAILED_TO_CREATE_TARGET_DIRECTORY =
@@ -264,7 +267,12 @@ public final class UtilMessages {
       EXCEPTION_IN_WINDOWS_SYSTEM_THE_PATH_SHALL_NOT_CONTAIN_ARG_OR_ASCII_CONTROL_CHARACTERS_EQUALS_ONE_OF_ARG_WITH_OR_WITHOUT_AN_EXTENSION_OR_ENDS_WITH_OR_B3B92470 =
           "在 Windows 系统中，路径不能包含 %s 或 ASCII 控制字符，不能与 %s 中任一名称相同（无论是否带扩展名），也不能以 '.' 或 ' ' 结尾。";
 
+  public static final String
+      EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336 =
+          "去除首尾空格并统一大小写后，Pipe 属性键重复：%s";
   public static final String EXCEPTION_FROM_ARG_TO_ARG_D2758D41 = "从 %s 到 %s";
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "文件通道写入未取得进展";
+  public static final String EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728 =
+      "正则表达式模式匹配访问次数超过阈值";
 }

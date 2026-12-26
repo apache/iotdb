@@ -39,7 +39,7 @@ import org.apache.iotdb.db.queryengine.transformation.dag.udf.UDTFContext;
 import org.apache.iotdb.db.utils.TypeServices;
 import org.apache.iotdb.db.utils.datastructure.TimeSelector;
 
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
@@ -101,9 +101,11 @@ public class TransformOperator implements ProcessOperator {
     this.operatorContext = operatorContext;
     this.inputOperator = inputOperator;
     this.keepNull = keepNull;
-    // use DriverTaskID().getFullId() to ensure that udtfQueryId for each TransformOperator is
-    // unique
-    this.udtfQueryId = operatorContext.getDriverContext().getDriverTaskID().getFullId();
+    // One driver can contain multiple TransformOperators, each owning its UDF resources.
+    this.udtfQueryId =
+        operatorContext.getDriverContext().getDriverTaskID().getFullId()
+            + "_"
+            + operatorContext.getOperatorId();
 
     initInputLayer(inputDataTypes);
     initUdtfContext(outputExpressions, zoneId);

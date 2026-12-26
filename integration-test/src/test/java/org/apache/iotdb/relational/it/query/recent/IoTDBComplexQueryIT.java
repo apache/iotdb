@@ -25,10 +25,11 @@ import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.relational.it.query.view.recent.IoTDBComplexQueryTableViewBase;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import org.apache.ratis.thirdparty.com.google.gson.JsonElement;
+import org.apache.ratis.thirdparty.com.google.gson.JsonObject;
+import org.apache.ratis.thirdparty.com.google.gson.JsonParser;
 import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -45,7 +46,7 @@ import static org.junit.Assert.assertTrue;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({TableLocalStandaloneIT.class, TableClusterIT.class})
-public class IoTDBComplexQueryIT {
+public class IoTDBComplexQueryIT extends IoTDBComplexQueryTableViewBase {
   protected static final String DATABASE_NAME = "test_db";
   protected static final String[] createSqls =
       new String[] {
@@ -72,6 +73,7 @@ public class IoTDBComplexQueryIT {
   public static void setUp() throws Exception {
     EnvFactory.getEnv().initClusterEnvironment();
     prepareTableData(createSqls);
+    prepareViewData();
   }
 
   @AfterClass
@@ -98,6 +100,53 @@ public class IoTDBComplexQueryIT {
         "SELECT CAST(1 AS TIMESTAMP) AS time, 1 AS v ORDER BY v, time",
         new String[] {"time", "v"},
         new String[] {"1970-01-01T00:00:00.001Z,1,"},
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testTimeInAndOrAcrossPartitions() throws Exception {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute("CREATE TABLE time_points(device STRING TAG, v INT32 FIELD)");
+      try {
+        // 12 and 604800020 are in different weekly partitions. Keep a nonmatching row in between.
+        statement.execute(
+            "INSERT INTO time_points(time, device, v) VALUES "
+                + "(-12, 'd1', 7), (12, 'd1', 84), (16, 'd1', 8), (20, 'd1', 9), (604800020, 'd2', 164)");
+        assertTimePointQueries();
+        statement.execute("FLUSH " + DATABASE_NAME);
+        assertTimePointQueries();
+      } finally {
+        statement.execute("DROP TABLE time_points");
+      }
+    }
+  }
+
+  private static void assertTimePointQueries() {
+    String first = "1970-01-01T00:00:00.012Z,d1,84,";
+    String second = "1970-01-08T00:00:00.020Z,d2,164,";
+    assertTimePoints("time = 12 OR time = 604800020", first, second);
+    assertTimePoints("time IN (12, 604800020)", first, second);
+    assertTimePoints("time IN (604800020, 12)", first, second);
+    assertTimePoints("time IN (604800020, 12) AND time < 100", first);
+    assertTimePoints(
+        "time IN (20, -12) OR time < 0",
+        "1969-12-31T23:59:59.988Z,d1,7,",
+        "1970-01-01T00:00:00.020Z,d1,9,");
+  }
+
+  private static void assertTimePoints(String predicate, String... rows) {
+    String from = " FROM time_points WHERE " + predicate;
+    tableResultSetEqualTest(
+        "SELECT time, device, v" + from + " ORDER BY time",
+        new String[] {"time", "device", "v"},
+        rows,
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT count(*) AS row_count" + from,
+        new String[] {"row_count"},
+        new String[] {rows.length + ","},
         DATABASE_NAME);
   }
 

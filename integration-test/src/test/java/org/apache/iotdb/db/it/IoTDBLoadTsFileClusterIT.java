@@ -19,10 +19,16 @@
 
 package org.apache.iotdb.db.it;
 
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
+import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
+import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
+import org.apache.iotdb.confignode.rpc.thrift.TRegionRouteMapResp;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModificationFile;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TreeDeletionEntry;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -78,6 +84,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -142,7 +149,10 @@ public class IoTDBLoadTsFileClusterIT {
         .setSchemaRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS)
         .setDataRegionConsensusProtocolClass(ConsensusFactory.IOT_CONSENSUS)
         .setSchemaReplicationFactor(REPLICATION_FACTOR)
-        .setDataReplicationFactor(REPLICATION_FACTOR);
+        .setDataReplicationFactor(REPLICATION_FACTOR)
+        // Keep this functional fixture's WAL/Region budget independent of the host CPU count.
+        .setDataRegionPerDataNode(1)
+        .setDefaultDataRegionGroupNumPerDatabase(1);
     // Keep every kind of merge off for this class: the restart case hard-links the replicas'
     // TsFiles out of the DataNode directory and compares their points while the restarted DataNode
     // catches up, so compaction must not rewrite those files in the meantime.
@@ -188,8 +198,8 @@ public class IoTDBLoadTsFileClusterIT {
 
     try (final Connection connection = EnvFactory.getEnv().getConnection();
         final Statement statement = connection.createStatement()) {
-      statement.execute("delete database " + DATABASE);
-    } catch (final Exception ignored) {
+      TestUtils.deleteDatabaseWithRetry(statement, DATABASE);
+      TestUtils.waitForDatabasesAbsent(statement, Collections.singletonList(DATABASE));
     }
     awaitDatabaseDataRegionsDeleted();
 
@@ -234,7 +244,7 @@ public class IoTDBLoadTsFileClusterIT {
     }
   }
 
-  /** Concurrent LOADs on separate files must not interfere with each other. */
+  /** Four concurrent LOADs on separate time partitions must expose their combined point count. */
   @Test
   public void testLoadConcurrently() throws Exception {
     final int fileCount = 4;
@@ -286,15 +296,11 @@ public class IoTDBLoadTsFileClusterIT {
     try (final Connection connection = EnvFactory.getEnv().getConnection();
         final Statement statement = connection.createStatement()) {
       final long expected = expectedPointCount;
-      long actualPointCount = queryPointCount(statement);
-      for (int retry = 0; actualPointCount < expected && retry < 30; retry++) {
-        Thread.sleep(1_000L);
-        actualPointCount = queryPointCount(statement);
-      }
-      Assert.assertEquals(expected, actualPointCount);
+      Assert.assertEquals(expected, awaitPointCountAtLeast(statement, expected));
     }
   }
 
+  /** A load through the remaining DataNodes preserves data while one DataNode is stopped. */
   @Test
   public void testLoadAfterOneDataNodeDown() throws Exception {
     final long firstPointCount = generateTsFile(tmpDir, "load-first.tsfile", 5_000, 1L);
@@ -323,12 +329,8 @@ public class IoTDBLoadTsFileClusterIT {
       statement.execute("load \"" + secondDir.getAbsolutePath() + "\"");
 
       final long expectedPointCount = firstPointCount + secondPointCount;
-      long actualPointCount = queryPointCount(statement);
-      for (int retry = 0; actualPointCount < expectedPointCount && retry < 30; retry++) {
-        Thread.sleep(1_000L);
-        actualPointCount = queryPointCount(statement);
-      }
-      Assert.assertEquals(expectedPointCount, actualPointCount);
+      Assert.assertEquals(
+          expectedPointCount, awaitPointCountAtLeast(statement, expectedPointCount));
     }
   }
 
@@ -397,13 +399,13 @@ public class IoTDBLoadTsFileClusterIT {
 
     // A pinned connection may still read from another replica, so check the restarted node's own
     // replicas before letting it answer the query.
-    awaitRestartedLocalReplicasHaveTheLoadedFile(restartedDataNode);
+    awaitRestartedLocalReplicasHaveTheLoadedFile(restartedDataNode, expectedPointCount);
     awaitPointCount(restartedDataNode, expectedPointCount);
   }
 
   /**
-   * Waits until every data region replica on the given DataNode holds as many points as the other
-   * replicas of that region.
+   * Waits until every DataRegion replica, including the restarted DataNode, holds all loaded
+   * points.
    *
    * <p>A replica that did not replay the LOAD keeps its pre-LOAD data, but the replicas that stayed
    * up may keep the same points in more physical TsFiles than the restarted one, so on-disk sizes
@@ -411,7 +413,7 @@ public class IoTDBLoadTsFileClusterIT {
    * back point by point instead.
    */
   private static void awaitRestartedLocalReplicasHaveTheLoadedFile(
-      final DataNodeWrapper restartedDataNode) {
+      final DataNodeWrapper restartedDataNode, final long expectedPointCount) {
     Awaitility.await()
         .atMost(5, TimeUnit.MINUTES)
         .pollInterval(5, TimeUnit.SECONDS)
@@ -423,6 +425,7 @@ public class IoTDBLoadTsFileClusterIT {
                   "the loaded database must have data regions", regionReplicas.isEmpty());
 
               final Map<Integer, DataNodeWrapper> dataNodesById = new HashMap<>();
+              final int restartedDataNodeId;
               try (final Connection connection = EnvFactory.getEnv().getConnection();
                   final Statement statement = connection.createStatement()) {
                 for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
@@ -430,6 +433,7 @@ public class IoTDBLoadTsFileClusterIT {
                       EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex);
                   dataNodesById.put(dataNodeId(statement, dataNode), dataNode);
                 }
+                restartedDataNodeId = dataNodeId(statement, restartedDataNode);
               }
 
               // Create the snapshots beside the DataNode directories, so that the hard links stay
@@ -441,6 +445,21 @@ public class IoTDBLoadTsFileClusterIT {
                       .toFile();
               try {
                 for (final Map.Entry<Integer, Set<Integer>> region : regionReplicas.entrySet()) {
+                  Assert.assertEquals(
+                      "region "
+                          + region.getKey()
+                          + " must have a replica on every DataNode: "
+                          + region.getValue(),
+                      DATA_NODE_NUM,
+                      region.getValue().size());
+                  Assert.assertTrue(
+                      "region "
+                          + region.getKey()
+                          + " must include the restarted DataNode "
+                          + restartedDataNodeId
+                          + ": "
+                          + region.getValue(),
+                      region.getValue().contains(restartedDataNodeId));
                   final Map<Integer, Integer> pointCounts = new TreeMap<>();
                   for (final int dataNodeId : region.getValue()) {
                     final DataNodeWrapper dataNode = dataNodesById.get(dataNodeId);
@@ -454,7 +473,7 @@ public class IoTDBLoadTsFileClusterIT {
                         dataNodeId,
                         readLocalReplicaPointCount(dataNode, region.getKey(), snapshotRoot));
                   }
-                  assertSamePointCounts(region.getKey(), pointCounts);
+                  assertSamePointCounts(region.getKey(), pointCounts, expectedPointCount);
                 }
               } finally {
                 Assert.assertTrue(
@@ -481,6 +500,44 @@ public class IoTDBLoadTsFileClusterIT {
       }
     }
     return regionReplicas;
+  }
+
+  /** The first routed peer receives LOAD commands for an IoTConsensus DataRegion. */
+  private static int firstDataRegionWritePeerNodeId() throws Exception {
+    final Set<Integer> dataRegionIds = dataRegionReplicas().keySet();
+    Assert.assertFalse("the loaded database must have data regions", dataRegionIds.isEmpty());
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
+      final TRegionRouteMapResp routeMap = client.getLatestRegionRouteMap();
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(), routeMap.getStatus().getCode());
+      Assert.assertNotNull(routeMap.getRegionRouteMap());
+      for (final Map.Entry<TConsensusGroupId, TRegionReplicaSet> entry :
+          routeMap.getRegionRouteMap().entrySet()) {
+        final TConsensusGroupId regionId = entry.getKey();
+        if (regionId.getType() == TConsensusGroupType.DataRegion
+            && dataRegionIds.contains(regionId.getId())) {
+          Assert.assertFalse(
+              "the DataRegion route must have replicas",
+              entry.getValue().getDataNodeLocations().isEmpty());
+          return entry.getValue().getDataNodeLocations().get(0).getDataNodeId();
+        }
+      }
+    }
+    throw new AssertionError("cannot find the loaded database's DataRegion route");
+  }
+
+  private static int dataNodeIndexForId(final int dataNodeId) throws SQLException {
+    try (final Connection connection = EnvFactory.getEnv().getConnection();
+        final Statement statement = connection.createStatement()) {
+      for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
+        if (dataNodeId(statement, EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex))
+            == dataNodeId) {
+          return dataNodeIndex;
+        }
+      }
+    }
+    throw new AssertionError("cannot find DataNode " + dataNodeId + " in the test environment");
   }
 
   /**
@@ -623,14 +680,17 @@ public class IoTDBLoadTsFileClusterIT {
    * not replay the LOAD keeps its pre-LOAD data and stays behind.
    */
   private static void assertSamePointCounts(
-      final int regionId, final Map<Integer, Integer> pointCounts) {
-    if (new HashSet<>(pointCounts.values()).size() <= 1) {
+      final int regionId, final Map<Integer, Integer> pointCounts, final long expectedPointCount) {
+    if (new HashSet<>(pointCounts.values()).size() <= 1
+        && pointCounts.values().stream().allMatch(pointCount -> pointCount == expectedPointCount)) {
       return;
     }
     Assert.fail(
         "region "
             + regionId
-            + " holds a different number of points on its replicas: "
+            + " expected "
+            + expectedPointCount
+            + " points on every replica but found: "
             + pointCounts);
   }
 
@@ -764,6 +824,23 @@ public class IoTDBLoadTsFileClusterIT {
         .untilAsserted(() -> Assert.assertEquals(expectedPointCount, queryPointCount(statement)));
   }
 
+  /** Waits until every DataRegion has a replica on every DataNode before stopping two nodes. */
+  private static void awaitAllReplicasAllocated() {
+    Awaitility.await()
+        .atMost(2, TimeUnit.MINUTES)
+        .pollInterval(1, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              final Map<Integer, Set<Integer>> regionReplicas = dataRegionReplicas();
+              Assert.assertFalse(
+                  "the loaded database must have data regions", regionReplicas.isEmpty());
+              for (final Set<Integer> replicas : regionReplicas.values()) {
+                Assert.assertEquals(DATA_NODE_NUM, replicas.size());
+              }
+            });
+  }
+
   /** Waits until the points of every loaded file are queryable through the given DataNode. */
   private static void awaitPointCount(
       final DataNodeWrapper dataNode, final long expectedPointCount) {
@@ -788,15 +865,24 @@ public class IoTDBLoadTsFileClusterIT {
     try (final Connection connection = EnvFactory.getEnv().getConnection();
         final Statement statement = connection.createStatement()) {
       createDatabaseAndSchema(statement);
+      statement.execute("insert into " + DEVICES.get(0) + "(time,s1,s2,s3,s4) values(0,0,0,0,0)");
     }
+    awaitAllReplicasAllocated();
 
-    EnvFactory.getEnv().getDataNodeWrapper(1).stop();
-    EnvFactory.getEnv().getDataNodeWrapper(2).stop();
+    final int writePeerIndex = dataNodeIndexForId(firstDataRegionWritePeerNodeId());
+    final int survivingDataNodeIndex = (writePeerIndex + 1) % DATA_NODE_NUM;
+    for (int dataNodeIndex = 0; dataNodeIndex < DATA_NODE_NUM; dataNodeIndex++) {
+      if (dataNodeIndex != survivingDataNodeIndex) {
+        EnvFactory.getEnv().getDataNodeWrapper(dataNodeIndex).stop();
+      }
+    }
 
     try (final Connection connection =
             DriverManager.getConnection(
                 Config.IOTDB_URL_PREFIX
-                    + EnvFactory.getEnv().getDataNodeWrapper(0).getIpAndPortString(),
+                    + EnvFactory.getEnv()
+                        .getDataNodeWrapper(survivingDataNodeIndex)
+                        .getIpAndPortString(),
                 SessionConfig.DEFAULT_USER,
                 SessionConfig.DEFAULT_PASSWORD);
         final Statement statement = connection.createStatement()) {
@@ -1068,6 +1154,17 @@ public class IoTDBLoadTsFileClusterIT {
                 return true;
               }
             });
+  }
+
+  // Keep the JDBC statement on the calling thread while preserving the 30-second retry window.
+  private long awaitPointCountAtLeast(final Statement statement, final long expectedPointCount)
+      throws Exception {
+    return Awaitility.await()
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(100, TimeUnit.MILLISECONDS)
+        .atMost(30, TimeUnit.SECONDS)
+        .until(() -> queryPointCount(statement), pointCount -> pointCount >= expectedPointCount);
   }
 
   private static boolean deleteRecursively(final File file) {

@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.db.queryengine.common.DataNodeEndPoints;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
@@ -1321,6 +1322,196 @@ public class PipelineBuilderTest {
     assertEquals(3, context.getExchangeSumNum());
   }
 
+  /**
+   * TimeJoin - [LocalExchange0, LocalExchange1, RemoteExchange0] with dop = 2.
+   *
+   * <p>Same-node ExchangeNodes use LocalSourceHandle whose memory is charged to the upstream
+   * FragmentInstance, so only the remote one should be counted into exchangeSumNum.
+   */
+  @Test
+  public void testConsumeAllChildrenPipelineBuilderNotCountLocalExchangeAtHead()
+      throws IllegalPathException {
+    TypeProvider typeProvider = new TypeProvider();
+    FullOuterTimeJoinNode fullOuterTimeJoinNode =
+        new FullOuterTimeJoinNode(new PlanNodeId("TimeJoinNode"), Ordering.ASC);
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange0", true));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange1", true));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("RemoteExchange0", false));
+    LocalExecutionPlanContext context =
+        createLocalExecutionPlanContextWithQueryId(
+            typeProvider, new QueryId("test_not_count_local_exchange_at_head"));
+    context.setDegreeOfParallelism(2);
+
+    List<Operator> childrenOperator =
+        operatorTreeGenerator.dealWithConsumeAllChildrenPipelineBreaker(
+            fullOuterTimeJoinNode, context);
+    assertEquals(3, childrenOperator.size());
+    for (Operator operator : childrenOperator) {
+      assertEquals(ExchangeOperator.class, operator.getClass());
+    }
+    assertEquals(1, context.getExchangeSumNum());
+  }
+
+  /**
+   * TimeJoin - [SeriesScan0, LocalExchange0, RemoteExchange0] with dop = 4.
+   *
+   * <p>dop > localChildrenSize, SeriesScan0 is put into a new pipeline (one exchange), the local
+   * ExchangeNode should not be counted and the remote one should be counted.
+   */
+  @Test
+  public void testConsumeAllChildrenPipelineBuilderNotCountLocalExchangeWithLargeDop()
+      throws IllegalPathException {
+    TypeProvider typeProvider = new TypeProvider();
+    FullOuterTimeJoinNode fullOuterTimeJoinNode =
+        new FullOuterTimeJoinNode(new PlanNodeId("TimeJoinNode"), Ordering.ASC);
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 0));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange0", true));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("RemoteExchange0", false));
+    LocalExecutionPlanContext context =
+        createLocalExecutionPlanContextWithQueryId(
+            typeProvider, new QueryId("test_not_count_local_exchange_with_large_dop"));
+    context.setDegreeOfParallelism(4);
+
+    List<Operator> childrenOperator =
+        operatorTreeGenerator.dealWithConsumeAllChildrenPipelineBreaker(
+            fullOuterTimeJoinNode, context);
+    assertEquals(1, context.getPipelineNumber());
+    assertEquals(3, childrenOperator.size());
+    assertEquals(2, context.getExchangeSumNum());
+  }
+
+  /**
+   * TimeJoin - [SeriesScan0, RemoteExchange0, LocalExchange0, SeriesScan1, SeriesScan2] with dop =
+   * 2.
+   *
+   * <p>The first group [SeriesScan0, RemoteExchange0, LocalExchange0] stays in the parent pipeline
+   * and the second group [SeriesScan1, SeriesScan2] is put into a new pipeline. The remote exchange
+   * in the first group must be counted, the local one must not be counted.
+   */
+  @Test
+  public void testConsumeAllChildrenPipelineBuilderCountRemoteExchangeInParentPipeline()
+      throws IllegalPathException {
+    TypeProvider typeProvider = new TypeProvider();
+    FullOuterTimeJoinNode fullOuterTimeJoinNode =
+        new FullOuterTimeJoinNode(new PlanNodeId("TimeJoinNode"), Ordering.ASC);
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 0));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("RemoteExchange0", false));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange0", true));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 1));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 2));
+    LocalExecutionPlanContext context =
+        createLocalExecutionPlanContextWithQueryId(
+            typeProvider, new QueryId("test_count_remote_exchange_in_parent_pipeline"));
+    context.setDegreeOfParallelism(2);
+
+    List<Operator> childrenOperator =
+        operatorTreeGenerator.dealWithConsumeAllChildrenPipelineBreaker(
+            fullOuterTimeJoinNode, context);
+    assertEquals(1, context.getPipelineNumber());
+    assertEquals(4, childrenOperator.size());
+    assertEquals(SeriesScanOperator.class, childrenOperator.get(0).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(1).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(2).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(3).getClass());
+    // RemoteExchange0 + the exchange of the new pipeline
+    assertEquals(2, context.getExchangeSumNum());
+  }
+
+  /**
+   * TimeJoin - [LocalExchange0, RemoteExchange0, SeriesScan0, SeriesScan1, SeriesScan2] with dop =
+   * 2.
+   *
+   * <p>dop <= localChildrenSize, the ExchangeNodes at head stay in the parent pipeline, the first
+   * group [SeriesScan0] stays in the parent pipeline and the second group [SeriesScan1,
+   * SeriesScan2] is put into a new pipeline. Only the remote exchange at head and the exchange of
+   * the new pipeline should be counted.
+   */
+  @Test
+  public void testConsumeAllChildrenPipelineBuilderCountExchangeAtHeadWithSmallDop()
+      throws IllegalPathException {
+    TypeProvider typeProvider = new TypeProvider();
+    FullOuterTimeJoinNode fullOuterTimeJoinNode =
+        new FullOuterTimeJoinNode(new PlanNodeId("TimeJoinNode"), Ordering.ASC);
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange0", true));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("RemoteExchange0", false));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 0));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 1));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 2));
+    LocalExecutionPlanContext context =
+        createLocalExecutionPlanContextWithQueryId(
+            typeProvider, new QueryId("test_count_exchange_at_head_with_small_dop"));
+    context.setDegreeOfParallelism(2);
+
+    List<Operator> childrenOperator =
+        operatorTreeGenerator.dealWithConsumeAllChildrenPipelineBreaker(
+            fullOuterTimeJoinNode, context);
+    assertEquals(1, context.getPipelineNumber());
+    assertEquals(4, childrenOperator.size());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(0).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(1).getClass());
+    assertEquals(SeriesScanOperator.class, childrenOperator.get(2).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(3).getClass());
+    // RemoteExchange0 + the exchange of the new pipeline
+    assertEquals(2, context.getExchangeSumNum());
+  }
+
+  /**
+   * TimeJoin - [SeriesScan0, SeriesScan1, LocalExchange0, RemoteExchange0, SeriesScan2] with dop =
+   * 2.
+   *
+   * <p>The first group [SeriesScan0] stays in the parent pipeline and the second group
+   * [SeriesScan1, LocalExchange0, RemoteExchange0, SeriesScan2] is put into a new pipeline. The
+   * remote exchange inside the new pipeline and the exchange of the new pipeline should be counted,
+   * the local one should not be counted.
+   */
+  @Test
+  public void testConsumeAllChildrenPipelineBuilderCountExchangeInChildPipeline()
+      throws IllegalPathException {
+    TypeProvider typeProvider = new TypeProvider();
+    FullOuterTimeJoinNode fullOuterTimeJoinNode =
+        new FullOuterTimeJoinNode(new PlanNodeId("TimeJoinNode"), Ordering.ASC);
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 0));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 1));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("LocalExchange0", true));
+    fullOuterTimeJoinNode.addChild(createExchangeNode("RemoteExchange0", false));
+    fullOuterTimeJoinNode.addChild(createSeriesScanNode(typeProvider, 2));
+    LocalExecutionPlanContext context =
+        createLocalExecutionPlanContextWithQueryId(
+            typeProvider, new QueryId("test_count_exchange_in_child_pipeline"));
+    context.setDegreeOfParallelism(2);
+
+    List<Operator> childrenOperator =
+        operatorTreeGenerator.dealWithConsumeAllChildrenPipelineBreaker(
+            fullOuterTimeJoinNode, context);
+    assertEquals(1, context.getPipelineNumber());
+    assertEquals(2, childrenOperator.size());
+    assertEquals(SeriesScanOperator.class, childrenOperator.get(0).getClass());
+    assertEquals(ExchangeOperator.class, childrenOperator.get(1).getClass());
+    // RemoteExchange0 + the exchange of the new pipeline
+    assertEquals(2, context.getExchangeSumNum());
+  }
+
+  private ExchangeNode createExchangeNode(String planNodeId, boolean isSameNode) {
+    ExchangeNode exchangeNode = new ExchangeNode(new PlanNodeId(planNodeId));
+    exchangeNode.setUpstream(
+        isSameNode
+            ? DataNodeEndPoints.LOCAL_HOST_DATA_BLOCK_ENDPOINT
+            : new TEndPoint("127.0.0.2", 6667),
+        new FragmentInstanceId(new PlanFragmentId("upstream_" + planNodeId.toLowerCase(), 0), "ds"),
+        new PlanNodeId("upstream_" + planNodeId));
+    return exchangeNode;
+  }
+
+  private SeriesScanNode createSeriesScanNode(TypeProvider typeProvider, int index)
+      throws IllegalPathException {
+    SeriesScanNode seriesScanNode =
+        new SeriesScanNode(
+            new PlanNodeId(String.format("SeriesScanNode%d", index)),
+            new MeasurementPath(String.format("root.sg.d%d.s1", index), TSDataType.INT32));
+    typeProvider.setTreeModelType(seriesScanNode.getSeriesPath().toString(), TSDataType.INT32);
+    return seriesScanNode;
+  }
+
   @Test
   public void testIdentitySinkNodeMemoryEstimatorWithDop1() throws IllegalPathException {
     TypeProvider typeProvider = new TypeProvider();
@@ -1592,7 +1783,7 @@ public class PipelineBuilderTest {
     fragmentInstanceContext.setDataRegion(dataRegion);
 
     return new LocalExecutionPlanContext(
-        typeProvider, fragmentInstanceContext, new DataNodeQueryContext(1));
+        typeProvider, fragmentInstanceContext, new DataNodeQueryContext());
   }
 
   private LocalExecutionPlanContext createLocalExecutionPlanContextWithQueryId(
@@ -1610,7 +1801,7 @@ public class PipelineBuilderTest {
     fragmentInstanceContext.setDataRegion(dataRegion);
 
     return new LocalExecutionPlanContext(
-        typeProvider, fragmentInstanceContext, new DataNodeQueryContext(1));
+        typeProvider, fragmentInstanceContext, new DataNodeQueryContext());
   }
 
   /**

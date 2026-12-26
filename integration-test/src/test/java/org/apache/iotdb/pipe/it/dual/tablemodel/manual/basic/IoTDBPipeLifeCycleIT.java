@@ -21,13 +21,16 @@ package org.apache.iotdb.pipe.it.dual.tablemodel.manual.basic;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.db.it.utils.TestUtils;
+import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTableManualBasic;
+import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.tablemodel.TableModelUtils;
-import org.apache.iotdb.pipe.it.dual.tablemodel.manual.AbstractPipeTableModelDualManualIT;
+import org.apache.iotdb.pipe.it.dual.tablemodel.manual.AbstractPipeTableModelSharedClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
@@ -40,7 +43,6 @@ import org.junit.runner.RunWith;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.assertTableNonQueryTestFail;
@@ -49,7 +51,23 @@ import static org.apache.iotdb.db.it.utils.TestUtils.executeNonQueryWithRetry;
 
 @RunWith(IoTDBTestRunner.class)
 @Category({MultiClusterIT2DualTableManualBasic.class})
-public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelDualManualIT {
+public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelSharedClusterIT {
+
+  @Override
+  protected void setupConfig() {
+    super.setupConfig();
+    // Acknowledged writes must survive fast process stops in the restart scenarios.
+    senderEnv.getConfig().getCommonConfig().setWalMode("SYNC");
+    receiverEnv.getConfig().getCommonConfig().setWalMode("SYNC");
+    senderEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+    receiverEnv
+        .getConfig()
+        .getDataNodeConfig()
+        .setMetricReporterType(Collections.singletonList("JMX"));
+  }
 
   @Override
   @Before
@@ -345,6 +363,7 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelDualManualIT {
     }
   }
 
+  // Transfer 200 rows, restart both clusters, then require all 300 rows after another write.
   @Test
   public void testLifeCycleWithClusterRestart() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
@@ -392,13 +411,9 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelDualManualIT {
       TableModelUtils.assertCountData("test", "test", 200, receiverEnv, handleFailure);
     }
 
-    try {
-      TestUtils.restartCluster(receiverEnv);
-      TestUtils.restartCluster(senderEnv);
-    } catch (final Throwable e) {
-      e.printStackTrace();
-      return;
-    }
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
 
     try (final SyncConfigNodeIServiceClient ignored =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -450,41 +465,20 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelDualManualIT {
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe("p1").getCode());
 
-      final AtomicInteger succeedNum = new AtomicInteger(0);
-      final Thread t =
-          new Thread(
-              () -> {
-                try {
-                  for (int i = 100; i < 200; ++i) {
-                    if (TableModelUtils.insertDataNotThrowError(
-                        "test", "test", i, i + 1, senderEnv)) {
-                      succeedNum.incrementAndGet();
-                    }
-                    Thread.sleep(100);
-                  }
-                } catch (InterruptedException ignored) {
-                }
-              });
-      t.start();
+      TableModelUtils.assertCountData("test", "test", 100, receiverEnv, handleFailure);
+      TestUtils.executeNonQuery(receiverEnv, "flush");
 
-      try {
-        TestUtils.restartCluster(receiverEnv);
-      } catch (final Throwable e) {
-        e.printStackTrace();
-        try {
-          t.interrupt();
-          t.join();
-        } catch (Throwable ignored) {
-        }
-        return;
-      }
+      // Queue a known batch while the receiver is offline, as in the tree-model test.
+      receiverEnv.shutdownAllDataNodes();
+      receiverEnv.shutdownAllConfigNodes();
+      TableModelUtils.insertData("test", "test", 100, 200, senderEnv);
+      receiverEnv.startAllConfigNodes();
+      receiverEnv.startAllDataNodes();
+      ((AbstractEnv) receiverEnv).checkClusterStatusWithoutUnknown();
+      TestUtils.awaitAllRegionsRunning(receiverEnv);
 
-      t.join();
-      client.stopPipe("p1");
-      client.startPipe("p1");
       TestUtils.executeNonQuery(senderEnv, "flush", null);
-      TableModelUtils.assertCountData(
-          "test", "test", 100 + succeedNum.get(), receiverEnv, handleFailure);
+      TableModelUtils.assertCountData("test", "test", 200, receiverEnv, handleFailure);
     }
   }
 
@@ -634,22 +628,21 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelDualManualIT {
 
     TableModelUtils.assertData("test", "test", 0, 400, receiverEnv, handleFailure);
 
-    try {
-      TestUtils.restartCluster(senderEnv);
-      TestUtils.restartCluster(receiverEnv);
-    } catch (final Throwable e) {
-      e.printStackTrace();
-      return;
-    }
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
+    TestUtils.restartCluster(receiverEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(receiverEnv, "p1", SqlDialect.TABLE);
 
     TableModelUtils.insertData("test", "test", 400, 500, receiverEnv);
 
     TableModelUtils.assertData("test", "test", 0, 500, receiverEnv, handleFailure);
   }
 
+  // An unprivileged user may list pipes but cannot manage pipes/plugins; after granting SYSTEM,
+  // lifecycle operations succeed and plugin installation still validates its URI.
   @Test
   public void testPermission() {
-    createUser(senderEnv, "test", "test123123456");
+    createUser(senderEnv, "test", "IoTDB!Test2024");
 
     assertTableNonQueryTestFail(
         senderEnv,
@@ -661,28 +654,28 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelDualManualIT {
             + ")",
         "803: Access Denied: No permissions for this operation, please add privilege SYSTEM",
         "test",
-        "test123123456",
+        "IoTDB!Test2024",
         null);
     assertTableNonQueryTestFail(
         senderEnv,
         "drop pipe testPipe",
         "803: Access Denied: No permissions for this operation, please add privilege SYSTEM",
         "test",
-        "test123123456",
+        "IoTDB!Test2024",
         null);
     assertTableNonQueryTestFail(
         senderEnv,
         "start pipe testPipe",
         "803: Access Denied: No permissions for this operation, please add privilege SYSTEM",
         "test",
-        "test123123456",
+        "IoTDB!Test2024",
         null);
     assertTableNonQueryTestFail(
         senderEnv,
         "stop pipe testPipe",
         "803: Access Denied: No permissions for this operation, please add privilege SYSTEM",
         "test",
-        "test123123456",
+        "IoTDB!Test2024",
         null);
 
     assertTableNonQueryTestFail(
@@ -690,14 +683,14 @@ public class IoTDBPipeLifeCycleIT extends AbstractPipeTableModelDualManualIT {
         "create pipePlugin TestProcessor as 'org.apache.iotdb.db.pipe.example.TestProcessor' USING URI 'xxx'",
         "803: Access Denied: No permissions for this operation, please add privilege SYSTEM",
         "test",
-        "test123123456",
+        "IoTDB!Test2024",
         null);
     assertTableNonQueryTestFail(
         senderEnv,
         "drop pipePlugin TestProcessor",
         "803: Access Denied: No permissions for this operation, please add privilege SYSTEM",
         "test",
-        "test123123456",
+        "IoTDB!Test2024",
         null);
   }
 }

@@ -42,7 +42,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.CreateFunc
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.CreatePipePluginTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.CreateTriggerTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.DatabaseSchemaTask;
-import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.DeleteStorageGroupTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.DeleteDatabaseTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.DeleteTimeSeriesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.DropContinuousQueryTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.DropFunctionTask;
@@ -62,6 +62,11 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCluste
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowClusterTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowConfigNodesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowContinuousQueriesTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateContinuousQueryTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateFunctionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreatePipePluginTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateTreeDatabaseTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowCreateTriggerTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowDataNodesTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowDatabaseTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.ShowFunctionsTask;
@@ -88,11 +93,13 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.region.Ext
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.region.MigrateRegionTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.region.ReconstructRegionTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.region.RemoveRegionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.relational.ShowCreatePipeTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.AlterSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.CreateSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.DeactivateSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.DropSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.SetSchemaTemplateTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowCreateSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowNodesInSchemaTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowPathSetTemplateTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.metadata.template.ShowSchemaTemplateTask;
@@ -113,6 +120,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.sys.RepairDataParti
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.SetConfigurationTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.SetSystemStatusTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowConfigurationTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowDeleteTimeSeriesProgressTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowRepairDataPartitionTableProgressTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.StartRepairDataTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.StopRepairDataTask;
@@ -131,6 +139,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.sys.subscription.Al
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.subscription.CreateTopicTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.subscription.DropSubscriptionTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.subscription.DropTopicTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.sys.subscription.ShowCreateTopicTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.subscription.ShowSubscriptionsTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.subscription.ShowTopicsTask;
 import org.apache.iotdb.db.queryengine.plan.statement.AuthorType;
@@ -162,6 +171,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterIdStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDataNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowFunctionsStatement;
@@ -189,6 +202,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipePl
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipePluginStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.StartPipeStatement;
@@ -201,6 +216,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.Alte
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.CreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropSubscriptionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropTopicStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowSubscriptionsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowTopicsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.AlterSchemaTemplateStatement;
@@ -208,6 +224,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSc
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.SetSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathSetTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowSchemaTemplateStatement;
@@ -228,6 +245,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.sys.SetSystemStatusStateme
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowConfigurationStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowCurrentSqlDialectStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowCurrentUserStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowDeleteTimeSeriesProgressStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowRepairDataPartitionTableProgressStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.StartRepairDataStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.StopRepairDataStatement;
@@ -282,12 +300,18 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   @Override
   public IConfigTask visitDeleteDatabase(
       DeleteDatabaseStatement statement, MPPQueryContext context) {
-    return new DeleteStorageGroupTask(statement);
+    return new DeleteDatabaseTask(statement);
   }
 
   @Override
   public IConfigTask visitShowDatabase(ShowDatabaseStatement statement, MPPQueryContext context) {
     return new ShowDatabaseTask(statement);
+  }
+
+  @Override
+  public IConfigTask visitShowCreateDatabase(
+      ShowCreateDatabaseStatement statement, MPPQueryContext context) {
+    return new ShowCreateTreeDatabaseTask(statement);
   }
 
   @Override
@@ -437,6 +461,12 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   }
 
   @Override
+  public IConfigTask visitShowDeleteTimeSeriesProgress(
+      ShowDeleteTimeSeriesProgressStatement statement, MPPQueryContext context) {
+    return new ShowDeleteTimeSeriesProgressTask();
+  }
+
+  @Override
   public IConfigTask visitShowRepairDataPartitionTableProgress(
       ShowRepairDataPartitionTableProgressStatement showRepairDataPartitionTableProgressStatement,
       MPPQueryContext context) {
@@ -484,13 +514,22 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   @Override
   public IConfigTask visitDropFunction(
       DropFunctionStatement dropFunctionStatement, MPPQueryContext context) {
-    return new DropFunctionTask(Model.TREE, dropFunctionStatement.getUdfName());
+    return new DropFunctionTask(
+        Model.TREE,
+        dropFunctionStatement.getUdfName(),
+        dropFunctionStatement.hasIfExistsCondition());
   }
 
   @Override
   public IConfigTask visitShowFunctions(
       ShowFunctionsStatement showFunctionsStatement, MPPQueryContext context) {
     return new ShowFunctionsTask(Model.TREE);
+  }
+
+  @Override
+  public IConfigTask visitShowCreateFunction(
+      ShowCreateFunctionStatement statement, MPPQueryContext context) {
+    return new ShowCreateFunctionTask(Model.TREE, statement.getFunctionName());
   }
 
   @Override
@@ -518,6 +557,12 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   public IConfigTask visitShowTriggers(
       ShowTriggersStatement showTriggersStatement, MPPQueryContext context) {
     return new ShowTriggersTask();
+  }
+
+  @Override
+  public IConfigTask visitShowCreateTrigger(
+      ShowCreateTriggerStatement statement, MPPQueryContext context) {
+    return new ShowCreateTriggerTask(statement.getTriggerName());
   }
 
   @Override
@@ -554,8 +599,8 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   @Override
   public IConfigTask visitCreatePipePlugin(
       CreatePipePluginStatement createPipePluginStatement, MPPQueryContext context) {
-    if (createPipePluginStatement.getUriString() != null
-        && isUriTrusted(createPipePluginStatement.getUriString())) {
+    if (createPipePluginStatement.getUriString() == null
+        || isUriTrusted(createPipePluginStatement.getUriString())) {
       // 1. user specified uri and that uri is trusted
       // 2. user doesn't specify uri
       return new CreatePipePluginTask(createPipePluginStatement);
@@ -579,6 +624,18 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   }
 
   @Override
+  public IConfigTask visitShowCreatePipePlugin(
+      ShowCreatePipePluginStatement statement, MPPQueryContext context) {
+    return new ShowCreatePipePluginTask(Model.TREE, statement.getPluginName());
+  }
+
+  @Override
+  public IConfigTask visitShowCreatePipe(
+      ShowCreatePipeStatement statement, MPPQueryContext context) {
+    return new ShowCreatePipeTask(statement.getPipeName(), context.getUsername(), Model.TREE);
+  }
+
+  @Override
   public IConfigTask visitShowRegion(
       ShowRegionStatement showRegionStatement, MPPQueryContext context) {
     return new ShowRegionTask(showRegionStatement, false);
@@ -595,6 +652,13 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
       ShowNodesInSchemaTemplateStatement showNodesInSchemaTemplateStatement,
       MPPQueryContext context) {
     return new ShowNodesInSchemaTemplateTask(showNodesInSchemaTemplateStatement);
+  }
+
+  @Override
+  public IConfigTask visitShowCreateSchemaTemplate(
+      ShowCreateSchemaTemplateStatement showCreateSchemaTemplateStatement,
+      MPPQueryContext context) {
+    return new ShowCreateSchemaTemplateTask(showCreateSchemaTemplateStatement);
   }
 
   @Override
@@ -826,6 +890,12 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   }
 
   @Override
+  public IConfigTask visitShowCreateTopic(
+      ShowCreateTopicStatement statement, MPPQueryContext context) {
+    return new ShowCreateTopicTask(statement.getTopicName(), Model.TREE);
+  }
+
+  @Override
   public IConfigTask visitShowSubscriptions(
       ShowSubscriptionsStatement showSubscriptionsStatement, MPPQueryContext context) {
     return new ShowSubscriptionsTask(showSubscriptionsStatement);
@@ -956,6 +1026,12 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
   public IConfigTask visitShowContinuousQueries(
       ShowContinuousQueriesStatement showContinuousQueriesStatement, MPPQueryContext context) {
     return new ShowContinuousQueriesTask();
+  }
+
+  @Override
+  public IConfigTask visitShowCreateContinuousQuery(
+      ShowCreateContinuousQueryStatement statement, MPPQueryContext context) {
+    return new ShowCreateContinuousQueryTask(statement.getCqId());
   }
 
   @Override

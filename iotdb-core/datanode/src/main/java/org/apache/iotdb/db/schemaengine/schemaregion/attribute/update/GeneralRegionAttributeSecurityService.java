@@ -114,7 +114,7 @@ public class GeneralRegionAttributeSecurityService extends AbstractPeriodicalSer
       final Pair<Long, Map<TDataNodeLocation, byte[]>> currentResult =
           regionLeader.getAttributeUpdateInfo(limit, hasRemaining);
       if (currentResult.getRight().isEmpty()) {
-        break;
+        continue;
       }
       attributeUpdateCommitMap.put(regionLeader.getSchemaRegionId(), currentResult);
     }

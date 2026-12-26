@@ -69,6 +69,10 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterIdStat
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowClusterStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowConfigNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowContinuousQueriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateContinuousQueryStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateDatabaseStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateFunctionStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCreateTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowCurrentTimestampStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDataNodesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowDatabaseStatement;
@@ -99,6 +103,8 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipePl
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipePluginStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.DropPipeStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipePluginStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowCreatePipeStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipeMemoryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipePluginsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.ShowPipesStatement;
@@ -112,6 +118,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.Alte
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.CreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropSubscriptionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.DropTopicStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowCreateTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowSubscriptionsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.ShowTopicsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ActivateTemplateStatement;
@@ -121,6 +128,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSc
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.SetSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowCreateSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathSetTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowPathsUsingTemplateStatement;
@@ -147,6 +155,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.sys.SetSystemStatusStateme
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowConfigurationStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowCurrentSqlDialectStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowCurrentUserStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowDeleteTimeSeriesProgressStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowDiskUsageStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowQueriesStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.sys.ShowReceiversStatement;
@@ -278,6 +287,10 @@ public abstract class StatementVisitor<R, C> {
     return visitStatement(showFunctionsStatement, context);
   }
 
+  public R visitShowCreateFunction(ShowCreateFunctionStatement statement, C context) {
+    return visitStatement(statement, context);
+  }
+
   // Trigger
   public R visitCreateTrigger(CreateTriggerStatement createTriggerStatement, C context) {
     return visitStatement(createTriggerStatement, context);
@@ -289,6 +302,10 @@ public abstract class StatementVisitor<R, C> {
 
   public R visitShowTriggers(ShowTriggersStatement showTriggersStatement, C context) {
     return visitStatement(showTriggersStatement, context);
+  }
+
+  public R visitShowCreateTrigger(ShowCreateTriggerStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   // ExternalService
@@ -328,6 +345,14 @@ public abstract class StatementVisitor<R, C> {
 
   public R visitShowPipePlugins(ShowPipePluginsStatement showPipePluginsStatement, C context) {
     return visitStatement(showPipePluginsStatement, context);
+  }
+
+  public R visitShowCreatePipePlugin(ShowCreatePipePluginStatement statement, C context) {
+    return visitStatement(statement, context);
+  }
+
+  public R visitShowCreatePipe(ShowCreatePipeStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   // Create Logical View
@@ -438,6 +463,10 @@ public abstract class StatementVisitor<R, C> {
     return visitStatement(showDatabaseStatement, context);
   }
 
+  public R visitShowCreateDatabase(ShowCreateDatabaseStatement statement, C context) {
+    return visitStatement(statement, context);
+  }
+
   public R visitShowTimeSeries(ShowTimeSeriesStatement showTimeSeriesStatement, C context) {
     return visitStatement(showTimeSeriesStatement, context);
   }
@@ -530,6 +559,11 @@ public abstract class StatementVisitor<R, C> {
     return visitStatement(repairDataPartitionTable, context);
   }
 
+  public R visitShowDeleteTimeSeriesProgress(
+      ShowDeleteTimeSeriesProgressStatement statement, C context) {
+    return visitStatement(statement, context);
+  }
+
   public R visitShowRepairDataPartitionTableProgress(
       ShowRepairDataPartitionTableProgressStatement showRepairDataPartitionTableProgressStatement,
       C context) {
@@ -599,6 +633,11 @@ public abstract class StatementVisitor<R, C> {
   public R visitShowSchemaTemplate(
       ShowSchemaTemplateStatement showSchemaTemplateStatement, C context) {
     return visitStatement(showSchemaTemplateStatement, context);
+  }
+
+  public R visitShowCreateSchemaTemplate(
+      ShowCreateSchemaTemplateStatement showCreateSchemaTemplateStatement, C context) {
+    return visitStatement(showCreateSchemaTemplateStatement, context);
   }
 
   public R visitSetSchemaTemplate(
@@ -672,6 +711,10 @@ public abstract class StatementVisitor<R, C> {
 
   public R visitShowTopics(ShowTopicsStatement showTopicsStatement, C context) {
     return visitStatement(showTopicsStatement, context);
+  }
+
+  public R visitShowCreateTopic(ShowCreateTopicStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   public R visitShowSubscriptions(
@@ -748,6 +791,10 @@ public abstract class StatementVisitor<R, C> {
   public R visitShowContinuousQueries(
       ShowContinuousQueriesStatement showContinuousQueriesStatement, C context) {
     return visitStatement(showContinuousQueriesStatement, context);
+  }
+
+  public R visitShowCreateContinuousQuery(ShowCreateContinuousQueryStatement statement, C context) {
+    return visitStatement(statement, context);
   }
 
   public R visitUnsetSchemaTemplate(

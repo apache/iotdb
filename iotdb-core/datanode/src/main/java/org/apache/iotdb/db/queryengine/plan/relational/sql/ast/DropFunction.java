@@ -26,29 +26,39 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NodeLocation
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
 import java.util.List;
 import java.util.Objects;
 
-import static com.google.common.base.MoreObjects.toStringHelper;
 import static java.util.Objects.requireNonNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.MoreObjects.toStringHelper;
 
 public class DropFunction extends Statement {
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(DropFunction.class);
 
   private final String udfName;
+  private final boolean ifExistsCondition;
 
   public DropFunction(NodeLocation location, String udfName) {
+    this(location, udfName, false);
+  }
+
+  public DropFunction(NodeLocation location, String udfName, boolean ifExistsCondition) {
     super(requireNonNull(location, DataNodeQueryMessages.EXCEPTION_LOCATION_IS_NULL_F134D388));
     this.udfName =
         requireNonNull(udfName, DataNodeQueryMessages.EXCEPTION_UDFNAME_IS_NULL_83E9039B);
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   public String getUdfName() {
     return udfName;
+  }
+
+  public boolean hasIfExistsCondition() {
+    return ifExistsCondition;
   }
 
   @Override
@@ -70,17 +80,20 @@ public class DropFunction extends Statement {
       return false;
     }
     DropFunction that = (DropFunction) o;
-    return Objects.equals(udfName, that.udfName);
+    return Objects.equals(udfName, that.udfName) && ifExistsCondition == that.ifExistsCondition;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(udfName);
+    return Objects.hash(udfName, ifExistsCondition);
   }
 
   @Override
   public String toString() {
-    return toStringHelper(this).add("udfName", udfName).toString();
+    return toStringHelper(this)
+        .add("udfName", udfName)
+        .add("ifExistsCondition", ifExistsCondition)
+        .toString();
   }
 
   @Override

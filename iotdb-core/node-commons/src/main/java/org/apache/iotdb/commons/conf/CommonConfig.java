@@ -31,7 +31,7 @@ import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.commons.utils.KillPoint.KillPoint;
 import org.apache.iotdb.rpc.RpcUtils;
 
-import com.google.common.util.concurrent.RateLimiter;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 import org.apache.tsfile.fileSystem.FSType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +48,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.conf.IoTDBConstant.KB;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.MB;
@@ -61,6 +62,7 @@ public class CommonConfig {
   public static final String SYSTEM_CONFIG_TEMPLATE_NAME = "iotdb-system.properties.template";
   private static final Logger logger = LoggerFactory.getLogger(CommonConfig.class);
   public static final long DEFAULT_TIME_PARTITION_INTERVAL = 604_800_000L;
+  private static final double DEFAULT_PIPE_SEND_TSFILE_RATE_LIMIT_BYTES_PER_SECOND = 32 * MB;
   public static final boolean SUBSCRIPTION_ENABLED = false;
 
   // The authorizer provider class which extends BasicAuthorizer
@@ -327,7 +329,8 @@ public class CommonConfig {
       Math.max(16, Runtime.getRuntime().availableProcessors());
   private boolean printLogWhenEncounterException = false;
 
-  private double pipeSendTsFileRateLimitBytesPerSecond = 32 * MB;
+  private double pipeSendTsFileRateLimitBytesPerSecond =
+      DEFAULT_PIPE_SEND_TSFILE_RATE_LIMIT_BYTES_PER_SECOND;
   private double pipeAllSinksRateLimitBytesPerSecond = -1;
   private int rateLimiterHotReloadCheckIntervalMs = 1000;
 
@@ -350,6 +353,7 @@ public class CommonConfig {
   private double pipeReceiverActualToEstimatedMemoryRatio = 3;
 
   private int pipeReceiverReqDecompressedMaxLengthInBytes = 1073741824; // 1GB
+  private int pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes = 64 * 1024;
   // Align with default thrift frame size calculation.
   private int pipeAirGapReceiverMaxPayloadSizeInBytes =
       Math.min(
@@ -377,6 +381,7 @@ public class CommonConfig {
   private volatile long pipeCheckMemoryEnoughIntervalMs = 10L;
   private volatile float pipeLeaderCacheMemoryUsagePercentage = 0.1F;
   private volatile long pipeMaxReaderChunkSize = 16 * MB; // 16MB;
+  private volatile int pipeParserInputBufferSize = 256 * 1024; // 256KB
   private volatile long pipeListeningQueueTransferSnapshotThreshold = 1000;
   private volatile int pipeSnapshotExecutionMaxBatchSize = 1000;
   private volatile long pipeRemainingTimeCommitRateAutoSwitchSeconds = 30;
@@ -465,7 +470,7 @@ public class CommonConfig {
 
   private long subscriptionConsensusWatermarkIntervalMs = 1000;
 
-  private long subscriptionConsensusIdleSafeTimeBarrierIntervalMs = 1_000;
+  private long subscriptionConsensusIdleSafeTimeBarrierIntervalMs = 10_000;
 
   /** Whether to use persistent schema mode. */
   private String schemaEngineMode = "Memory";
@@ -579,8 +584,16 @@ public class CommonConfig {
   /** Max number of rows for cte materialization */
   private int maxRowsInCteBuffer = 1000;
 
+  private int pivotLimit = 100000;
+  private long pivotInputBufferSizeInBytes = 64L * 1024 * 1024;
+  private int pivotInputMaxRows = 1000000;
+
   CommonConfig() {
     // Empty constructor
+  }
+
+  public static CommonConfig createDefaultConfig() {
+    return new CommonConfig();
   }
 
   public void updatePath(String homeDir) {
@@ -1318,7 +1331,9 @@ public class CommonConfig {
     } finally {
       if (fPipeSinkTransferTimeoutMs != this.pipeSinkTransferTimeoutMs) {
         logger.info(
-            ConfigMessages.CONFIG_SET_TO, "pipeSinkTransferTimeoutMs", pipeSinkTransferTimeoutMs);
+            ConfigMessages.CONFIG_SET_TO,
+            "pipeSinkTransferTimeoutMs",
+            this.pipeSinkTransferTimeoutMs);
       }
     }
   }
@@ -1354,7 +1369,7 @@ public class CommonConfig {
   }
 
   public void setPipeSinkRPCThriftCompressionEnabled(boolean pipeSinkRPCThriftCompressionEnabled) {
-    if (this.isPipeSinkReadFileBufferMemoryControlEnabled == pipeSinkRPCThriftCompressionEnabled) {
+    if (this.pipeSinkRPCThriftCompressionEnabled == pipeSinkRPCThriftCompressionEnabled) {
       return;
     }
     this.pipeSinkRPCThriftCompressionEnabled = pipeSinkRPCThriftCompressionEnabled;
@@ -1448,10 +1463,11 @@ public class CommonConfig {
   }
 
   public void setPipeAsyncSinkRetryProbeIntervalMs(long pipeAsyncSinkRetryProbeIntervalMs) {
-    if (this.pipeAsyncSinkRetryProbeIntervalMs == pipeAsyncSinkRetryProbeIntervalMs) {
+    final long validated = Math.max(1L, pipeAsyncSinkRetryProbeIntervalMs);
+    if (this.pipeAsyncSinkRetryProbeIntervalMs == validated) {
       return;
     }
-    this.pipeAsyncSinkRetryProbeIntervalMs = Math.max(1, pipeAsyncSinkRetryProbeIntervalMs);
+    this.pipeAsyncSinkRetryProbeIntervalMs = validated;
     logger.info(
         ConfigMessages.LOG_PIPEASYNCSINKRETRYPROBEINTERVALMS_IS_SET_TO_ARG_A1E9AF45,
         this.pipeAsyncSinkRetryProbeIntervalMs);
@@ -1724,7 +1740,7 @@ public class CommonConfig {
     this.pipeRetryLocallyForParallelOrUserConflict = pipeRetryLocallyForParallelOrUserConflict;
     logger.info(
         ConfigMessages.LOG_PIPERETRYLOCALLYFORPARALLELORUSERCONFLICT_SET_ARG_368926E5,
-        pipeSubtaskExecutorMaxThreadNum);
+        pipeRetryLocallyForParallelOrUserConflict);
   }
 
   public long getPipeSinkSubtaskSleepIntervalInitMs() {
@@ -1995,6 +2011,20 @@ public class CommonConfig {
         pipeAirGapReceiverMaxPayloadSizeInBytes);
   }
 
+  public void setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+      int pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes) {
+    final int normalizedValue =
+        Math.max(0, pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes);
+    if (this.pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes == normalizedValue) {
+      return;
+    }
+    this.pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes = normalizedValue;
+    logger.info(
+        ConfigMessages
+            .LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_IS_SET_TO_ARG_3B1763E7,
+        normalizedValue);
+  }
+
   public boolean isPipeReceiverLoadConversionEnabled() {
     return pipeReceiverLoadConversionEnabled;
   }
@@ -2060,6 +2090,10 @@ public class CommonConfig {
 
   public int getPipeAirGapReceiverMaxPayloadSizeInBytes() {
     return pipeAirGapReceiverMaxPayloadSizeInBytes;
+  }
+
+  public int getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes() {
+    return pipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes;
   }
 
   public int getPipeAirGapReceiverUdpSocketBufferSizeInBytes() {
@@ -2249,6 +2283,19 @@ public class CommonConfig {
 
   public long getPipeMaxReaderChunkSize() {
     return pipeMaxReaderChunkSize;
+  }
+
+  public int getPipeParserInputBufferSize() {
+    return pipeParserInputBufferSize;
+  }
+
+  public void setPipeParserInputBufferSize(final int pipeParserInputBufferSize) {
+    if (this.pipeParserInputBufferSize == pipeParserInputBufferSize) {
+      return;
+    }
+    this.pipeParserInputBufferSize = pipeParserInputBufferSize;
+    logger.info(
+        ConfigMessages.CONFIG_SET_TO, "pipeParserInputBufferSize", pipeParserInputBufferSize);
   }
 
   public void setPipeMaxReaderChunkSize(long pipeMaxReaderChunkSize) {
@@ -2472,8 +2519,9 @@ public class CommonConfig {
     }
     this.pipeTsFileResourceSegmentLockNum = pipeTsFileResourceSegmentLockNum;
     logger.info(
-        ConfigMessages.LOG_PIPECHECKSYNCALLCLIENTLIVETIMEINTERVALMS_SET_ARG_246CE0EB,
-        pipeCheckAllSyncClientLiveTimeIntervalMs);
+        ConfigMessages.CONFIG_SET_TO,
+        "pipeTsFileResourceSegmentLockNum",
+        pipeTsFileResourceSegmentLockNum);
   }
 
   public double getPipeSendTsFileRateLimitBytesPerSecond() {
@@ -3243,12 +3291,10 @@ public class CommonConfig {
   }
 
   public String getAuditableOperationTypeInStr() {
-    StringBuilder result = new StringBuilder();
-    for (AuditLogOperation operation : auditableOperationType) {
-      result.append(operation.name()).append(",");
+    if (auditableOperationType == null || auditableOperationType.isEmpty()) {
+      return "";
     }
-    result.deleteCharAt(result.length() - 1);
-    return result.toString();
+    return auditableOperationType.stream().map(Enum::name).collect(Collectors.joining(","));
   }
 
   public List<AuditLogOperation> getAuditableOperationType() {
@@ -3369,5 +3415,29 @@ public class CommonConfig {
 
   public int getMaxRowsInCteBuffer() {
     return maxRowsInCteBuffer;
+  }
+
+  public int getPivotLimit() {
+    return pivotLimit;
+  }
+
+  public void setPivotLimit(int pivotLimit) {
+    this.pivotLimit = pivotLimit;
+  }
+
+  public long getPivotInputBufferSizeInBytes() {
+    return pivotInputBufferSizeInBytes;
+  }
+
+  public void setPivotInputBufferSizeInBytes(long pivotInputBufferSizeInBytes) {
+    this.pivotInputBufferSizeInBytes = pivotInputBufferSizeInBytes;
+  }
+
+  public int getPivotInputMaxRows() {
+    return pivotInputMaxRows;
+  }
+
+  public void setPivotInputMaxRows(int pivotInputMaxRows) {
+    this.pivotInputMaxRows = pivotInputMaxRows;
   }
 }

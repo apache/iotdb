@@ -24,8 +24,7 @@ import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import jakarta.validation.constraints.NotNull;
-
+import javax.annotation.Nonnull;
 import javax.annotation.concurrent.NotThreadSafe;
 
 import java.io.ByteArrayInputStream;
@@ -80,7 +79,7 @@ public class FakeCRC32Deserializer<T> implements IDeserializer<T> {
 
   private static class ConfigurableDataInputStream extends DataInputStream {
 
-    private ConfigurableDataInputStream(@NotNull InputStream in) {
+    private ConfigurableDataInputStream(@Nonnull InputStream in) {
       super(in);
     }
 

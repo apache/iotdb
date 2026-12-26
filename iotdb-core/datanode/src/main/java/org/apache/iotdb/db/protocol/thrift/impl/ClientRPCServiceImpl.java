@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.protocol.thrift.impl;
 
+import org.apache.iotdb.calc.exception.QueryProcessException;
 import org.apache.iotdb.common.rpc.thrift.TAggregationType;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
@@ -28,6 +29,7 @@ import org.apache.iotdb.common.rpc.thrift.TShowConfigurationTemplateResp;
 import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogFields;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
+import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.conf.CommonConfig;
@@ -36,6 +38,8 @@ import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBException;
+import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
@@ -49,9 +53,11 @@ import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.parameter.InputLocation;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Identifier;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Query;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.parser.ParsingException;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.audit.DNAuditLogger;
@@ -60,6 +66,7 @@ import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.protocol.basic.BasicOpenSessionResp;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
@@ -88,6 +95,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.schema.ClusterSchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.execution.IQueryExecution;
+import org.apache.iotdb.db.queryengine.plan.execution.MaterializedResultExecution;
 import org.apache.iotdb.db.queryengine.plan.execution.config.session.PreparedStatementHelper;
 import org.apache.iotdb.db.queryengine.plan.parser.ASTVisitor;
 import org.apache.iotdb.db.queryengine.plan.parser.StatementGenerator;
@@ -110,6 +118,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.DeleteDataStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertMultiTabletsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsOfOneDeviceStatement;
@@ -142,6 +151,7 @@ import org.apache.iotdb.db.utils.QueryDataSetUtils;
 import org.apache.iotdb.db.utils.SchemaUtils;
 import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.db.utils.TypeServices;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.stmt.PreparedParameterSerde;
@@ -200,9 +210,12 @@ import org.apache.iotdb.service.rpc.thrift.TSQueryTemplateResp;
 import org.apache.iotdb.service.rpc.thrift.TSRawDataQueryReq;
 import org.apache.iotdb.service.rpc.thrift.TSSetSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSSetTimeZoneReq;
+import org.apache.iotdb.service.rpc.thrift.TSTestInsertReq;
+import org.apache.iotdb.service.rpc.thrift.TSTestInsertResp;
 import org.apache.iotdb.service.rpc.thrift.TSUnsetSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSyncIdentityInfo;
 import org.apache.iotdb.service.rpc.thrift.TSyncTransportMetaInfo;
+import org.apache.iotdb.service.rpc.thrift.TestInsertStage;
 
 import io.airlift.units.Duration;
 import org.apache.thrift.TException;
@@ -246,6 +259,7 @@ import static org.apache.iotdb.commons.partition.DataPartition.NOT_ASSIGNED;
 import static org.apache.iotdb.db.queryengine.common.DataNodeEndPoints.isSameNode;
 import static org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil.initTimeRangeIterator;
 import static org.apache.iotdb.db.queryengine.plan.Coordinator.recordQueries;
+import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.DATABASE_NOT_SPECIFIED;
 import static org.apache.iotdb.db.utils.CommonUtils.getContentOfRequest;
 import static org.apache.iotdb.db.utils.CommonUtils.getContentOfTSFastLastDataQueryForOneDeviceReq;
 import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onIoTDBException;
@@ -253,6 +267,7 @@ import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onQueryException;
 import static org.apache.iotdb.db.utils.QueryDataSetUtils.convertTsBlockByFetchSize;
 import static org.apache.iotdb.rpc.RpcUtils.TIME_PRECISION;
 import static org.apache.iotdb.rpc.TSStatusCode.QUERY_WAS_KILLED;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkState;
 
 public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
 
@@ -274,6 +289,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   public static final String ERROR_CODE = DataNodeMiscMessages.ERROR_CODE;
   private static final String USE_ENCRYPTED_PASSWORD_KEY = "use_encrypted_password";
   private static final String ENABLE_AUTO_CREATE_SCHEMA_KEY = "enable_auto_create_schema";
+  private static final String ENABLE_RESULT_CHUNKING_KEY = "enable_result_chunking";
 
   private static final TSProtocolVersion CURRENT_RPC_VERSION =
       TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3;
@@ -303,24 +319,146 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   @FunctionalInterface
   public interface SelectResult {
 
-    boolean apply(TSExecuteStatementResp resp, IQueryExecution queryExecution, int fetchSize)
+    boolean apply(
+        TSExecuteStatementResp resp,
+        IQueryExecution queryExecution,
+        int fetchSize,
+        int maxPayloadSize)
         throws IoTDBException, IOException;
   }
 
   private static final SelectResult SELECT_RESULT =
-      (resp, queryExecution, fetchSize) -> {
-        Pair<List<ByteBuffer>, Boolean> pair =
-            QueryDataSetUtils.convertQueryResultByFetchSize(queryExecution, fetchSize);
-        resp.setQueryResult(pair.left);
-        return pair.right;
-      };
+      (resp, queryExecution, fetchSize, maxPayloadSize) ->
+          fillQueryResult(resp, fetchResultChunk(queryExecution, fetchSize, 0, maxPayloadSize));
 
   private static final SelectResult OLD_SELECT_RESULT =
-      (resp, queryExecution, fetchSize) -> {
+      (resp, queryExecution, fetchSize, maxPayloadSize) -> {
         Pair<TSQueryDataSet, Boolean> pair = convertTsBlockByFetchSize(queryExecution, fetchSize);
         resp.setQueryDataSet(pair.left);
         return pair.right;
       };
+
+  /**
+   * Fetches one response-worth of query results. Fragmentation is disabled when {@code
+   * maxPayloadSize} is not positive, i.e. the client cannot assemble fragments.
+   */
+  private static QueryDataSetUtils.ResultChunk fetchResultChunk(
+      IQueryExecution queryExecution, int fetchSize, int requestOffset, int maxPayloadSize)
+      throws IoTDBException {
+    if (maxPayloadSize > 0) {
+      return QueryDataSetUtils.convertQueryResultByFetchSize(
+          queryExecution, fetchSize, requestOffset, maxPayloadSize);
+    }
+    Pair<List<ByteBuffer>, Boolean> pair =
+        QueryDataSetUtils.convertQueryResultByFetchSize(queryExecution, fetchSize);
+    return QueryDataSetUtils.ResultChunk.complete(pair.left, pair.right);
+  }
+
+  private static boolean fillQueryResult(
+      TSExecuteStatementResp resp, QueryDataSetUtils.ResultChunk chunk) {
+    resp.setQueryResult(chunk.getQueryResult());
+    if (chunk.hasNextOffset()) {
+      resp.setOffset(chunk.getNextOffset());
+      if (chunk.hasTotalLength()) {
+        resp.setTotalLength(chunk.getTotalLength());
+      }
+    }
+    return chunk.isFinished();
+  }
+
+  private static boolean fillQueryResult(
+      TSFetchResultsResp resp, QueryDataSetUtils.ResultChunk chunk) {
+    resp.setQueryResult(chunk.getQueryResult());
+    if (chunk.hasNextOffset()) {
+      resp.setOffset(chunk.getNextOffset());
+      if (chunk.hasTotalLength()) {
+        resp.setTotalLength(chunk.getTotalLength());
+      }
+    }
+    return chunk.isFinished();
+  }
+
+  /**
+   * The last element being a fragment means the block just starts, so it is charged by {@code
+   * totalLength}: its tails sent by the following responses are not charged again.
+   */
+  private static long chargedResultBytes(TSExecuteStatementResp resp) {
+    List<ByteBuffer> blocks = resp.getQueryResult();
+    if (blocks == null) {
+      return 0L;
+    }
+    long size = 0L;
+    for (int i = 0, last = blocks.size() - 1; i <= last; i++) {
+      if (resp.isSetOffset() && i == last) {
+        size += resp.isSetTotalLength() ? resp.getTotalLength() : 0L;
+      } else {
+        size += blocks.get(i).remaining();
+      }
+    }
+    return size;
+  }
+
+  /**
+   * Returns the maximum payload size of one response carrying query results, or 0 if the session's
+   * client cannot assemble fragmented results. The payload bound is shared with the MPP data
+   * exchange RPC response, see mpp_data_exchange_max_payload_size_in_bytes.
+   */
+  private static int getMaxResultPayloadSize(IClientSession clientSession) {
+    return clientSession.isEnableResultChunking()
+        ? config.getMppDataExchangeMaxPayloadSizeInBytes()
+        : 0;
+  }
+
+  private static boolean canFitInOneResponse(ByteBuffer cachedResult, int maxPayloadSize) {
+    return cachedResult == null
+        || maxPayloadSize <= 0
+        || cachedResult.remaining() <= maxPayloadSize;
+  }
+
+  /**
+   * Transfers an oversized materialized result in fragments; the registered execution lets {@code
+   * fetchResultsV2} continue from the pending fragment.
+   *
+   * @param maxPayloadSize the bound read once by the caller, so that the decision to fragment and
+   *     the transfer use the same hot-reloadable value
+   */
+  private TSExecuteStatementResp respondWithFragmentedResult(
+      long queryId,
+      ByteBuffer cachedResult,
+      int fetchSize,
+      long timeout,
+      int maxPayloadSize,
+      String sql,
+      IClientSession clientSession)
+      throws IoTDBException, IOException {
+    MaterializedResultExecution execution =
+        new MaterializedResultExecution(
+            COORDINATOR.createQueryId(),
+            cachedResult,
+            DatasetHeaderFactory.getLastQueryHeader(),
+            StatementType.FAST_LAST_QUERY.name(),
+            sql,
+            timeout,
+            clientSession.getUsername(),
+            clientSession.getClientAddress());
+    COORDINATOR.registerQueryExecution(queryId, execution);
+    try {
+      TSExecuteStatementResp resp =
+          createResponse(DatasetHeaderFactory.getLastQueryHeader(), queryId);
+      resp.setStatus(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, ""));
+      boolean finished = SELECT_RESULT.apply(resp, execution, fetchSize, maxPayloadSize);
+      // the cached result exceeds the payload bound, so the first response is always a fragment
+      checkState(
+          !finished,
+          DataNodeMiscMessages
+              .EXCEPTION_THE_FIRST_RESPONSE_OF_A_FRAGMENTED_FAST_LAST_RESULT_MUST_NOT_BE_COMPLETE_DEF121D5);
+      resp.setMoreData(true);
+      return resp;
+    } catch (Throwable t) {
+      COORDINATOR.cleanupQueryExecution(queryId);
+      throw t;
+    }
+  }
 
   public ClientRPCServiceImpl() {
     partitionFetcher = ClusterPartitionFetcher.getInstance();
@@ -495,10 +633,15 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
           statementType = statementType == null ? StatementType.QUERY : statementType;
           resp = createResponse(queryExecution.getDatasetHeader(), queryId);
           resp.setStatus(result.status);
-          finished = setResult.apply(resp, queryExecution, request.getFetchSize());
+          finished =
+              setResult.apply(
+                  resp,
+                  queryExecution,
+                  request.getFetchSize(),
+                  getMaxResultPayloadSize(clientSession));
           resp.setMoreData(!finished);
           if (quota != null) {
-            quota.addReadResult(resp.getQueryResult());
+            quota.addReadResult(chargedResultBytes(resp));
           }
           // Should return SUCCESS_MESSAGE for insert into query
           if (queryExecution.getQueryType() == QueryType.READ_WRITE) {
@@ -586,6 +729,19 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       Throwable t) {
     COORDINATOR.cleanupQueryExecution(queryId, req, t);
     clientSession.removeQueryId(statementId, queryId);
+  }
+
+  /** Runs a query to its end and discards its result. */
+  private static void consumeResult(IQueryExecution queryExecution) throws IoTDBException {
+    if (queryExecution == null) {
+      // only queries are registered, any other statement has already been executed
+      return;
+    }
+    while (queryExecution.hasNextResult()) {
+      if (!queryExecution.getBatchResult().isPresent()) {
+        break;
+      }
+    }
   }
 
   /** Adapter that wraps TSExecuteStatementReq to implement NativeStatementRequest. */
@@ -768,9 +924,11 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         if (queryExecution.isQuery()) {
           resp = createResponse(queryExecution.getDatasetHeader(), queryId);
           resp.setStatus(result.status);
-          finished = setResult.apply(resp, queryExecution, req.fetchSize);
+          finished =
+              setResult.apply(
+                  resp, queryExecution, req.fetchSize, getMaxResultPayloadSize(clientSession));
           resp.setMoreData(!finished);
-          quota.addReadResult(resp.getQueryResult());
+          quota.addReadResult(chargedResultBytes(resp));
         } else {
           resp = RpcUtils.getTSExecuteStatementResp(result.status);
         }
@@ -864,9 +1022,11 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         if (queryExecution.isQuery()) {
           resp = createResponse(queryExecution.getDatasetHeader(), queryId);
           resp.setStatus(result.status);
-          finished = setResult.apply(resp, queryExecution, req.fetchSize);
+          finished =
+              setResult.apply(
+                  resp, queryExecution, req.fetchSize, getMaxResultPayloadSize(clientSession));
           resp.setMoreData(!finished);
-          quota.addReadResult(resp.getQueryResult());
+          quota.addReadResult(chargedResultBytes(resp));
         } else {
           resp = RpcUtils.getTSExecuteStatementResp(result.status);
         }
@@ -962,9 +1122,11 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         if (queryExecution.isQuery()) {
           resp = createResponse(queryExecution.getDatasetHeader(), queryId);
           resp.setStatus(result.status);
-          finished = setResult.apply(resp, queryExecution, req.fetchSize);
+          finished =
+              setResult.apply(
+                  resp, queryExecution, req.fetchSize, getMaxResultPayloadSize(clientSession));
           resp.setMoreData(!finished);
-          quota.addReadResult(resp.getQueryResult());
+          quota.addReadResult(chargedResultBytes(resp));
         } else {
           resp = RpcUtils.getTSExecuteStatementResp(result.status);
         }
@@ -1229,14 +1391,24 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         }
       }
 
+      ByteBuffer cachedResult = builder.isEmpty() ? null : serde.serialize(builder.build());
+      int maxPayloadSize = getMaxResultPayloadSize(clientSession);
+      if (!canFitInOneResponse(cachedResult, maxPayloadSize)) {
+        return respondWithFragmentedResult(
+            queryId,
+            cachedResult,
+            req.isSetFetchSize() ? req.getFetchSize() : -1,
+            req.isSetTimeout() ? req.getTimeout() : config.getQueryTimeoutThreshold(),
+            maxPayloadSize,
+            String.format("SELECT LAST %s.**", String.join(".", req.getPrefixes())),
+            clientSession);
+      }
+
       final TSExecuteStatementResp resp =
           createResponse(DatasetHeaderFactory.getLastQueryHeader(), queryId);
       resp.setStatus(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, ""));
-      if (builder.isEmpty()) {
-        resp.setQueryResult(Collections.emptyList());
-      } else {
-        resp.setQueryResult(Collections.singletonList(serde.serialize(builder.build())));
-      }
+      resp.setQueryResult(
+          cachedResult == null ? Collections.emptyList() : Collections.singletonList(cachedResult));
 
       resp.setMoreData(false);
 
@@ -1406,14 +1578,25 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         }
         // cache hit
         if (allCached) {
+          ByteBuffer cachedResult = builder.isEmpty() ? null : serde.serialize(builder.build());
+          int maxPayloadSize = getMaxResultPayloadSize(clientSession);
+          if (!canFitInOneResponse(cachedResult, maxPayloadSize)) {
+            return respondWithFragmentedResult(
+                queryId,
+                cachedResult,
+                req.isSetFetchSize() ? req.getFetchSize() : -1,
+                req.isSetTimeout() ? req.getTimeout() : config.getQueryTimeoutThreshold(),
+                maxPayloadSize,
+                String.format("SELECT LAST %s", String.join(", ", convert(req).getPaths())),
+                clientSession);
+          }
           TSExecuteStatementResp resp =
               createResponse(DatasetHeaderFactory.getLastQueryHeader(), queryId);
           resp.setStatus(RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, ""));
-          if (builder.isEmpty()) {
-            resp.setQueryResult(Collections.emptyList());
-          } else {
-            resp.setQueryResult(Collections.singletonList(serde.serialize(builder.build())));
-          }
+          resp.setQueryResult(
+              cachedResult == null
+                  ? Collections.emptyList()
+                  : Collections.singletonList(cachedResult));
           finished = true;
           resp.setMoreData(false);
           sampleForCacheHitFastLastDataQueryForOneDevice(req);
@@ -1455,9 +1638,11 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
                   regionReplicaSets.get(regionReplicaSets.size() - 1).dataNodeLocations.get(0),
                   clientSession.isInternalRpcSession()));
           resp.setStatus(tsstatus);
-          finished = SELECT_RESULT.apply(resp, queryExecution, req.fetchSize);
+          finished =
+              SELECT_RESULT.apply(
+                  resp, queryExecution, req.fetchSize, getMaxResultPayloadSize(clientSession));
           resp.setMoreData(!finished);
-          quota.addReadResult(resp.getQueryResult());
+          quota.addReadResult(chargedResultBytes(resp));
         } else {
           resp = RpcUtils.getTSExecuteStatementResp(result.status);
         }
@@ -1570,14 +1755,17 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       statementType = queryExecution.getStatementType();
 
       try (SetThreadName queryName = new SetThreadName(queryExecution.getQueryId())) {
-        Pair<List<ByteBuffer>, Boolean> pair =
-            QueryDataSetUtils.convertQueryResultByFetchSize(queryExecution, req.fetchSize);
-        List<ByteBuffer> result = pair.left;
-        finished = pair.right;
-        boolean hasResultSet = !result.isEmpty();
-        resp.setHasResultSet(hasResultSet);
+        // decide by the session capability, so a continuation without offset fails the offset
+        // check instead of silently dropping the tail of a pending fragment
+        QueryDataSetUtils.ResultChunk chunk =
+            fetchResultChunk(
+                queryExecution,
+                req.fetchSize,
+                req.isSetOffset() ? req.getOffset() : 0,
+                getMaxResultPayloadSize(clientSession));
+        finished = fillQueryResult(resp, chunk);
+        resp.setHasResultSet(!chunk.getQueryResult().isEmpty());
         resp.setIsAlign(true);
-        resp.setQueryResult(result);
         resp.setMoreData(!finished);
         return resp;
       }
@@ -1634,11 +1822,13 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         clientSession.setDatabaseName(database.get().toLowerCase(Locale.ENGLISH));
       }
       clientSession.setEnableAutoCreateSchema(parseEnableAutoCreateSchema(req));
+      clientSession.setEnableResultChunking(parseEnableResultChunking(req));
     }
     TSOpenSessionResp resp = new TSOpenSessionResp(tsStatus, CURRENT_RPC_VERSION);
     Map<String, String> configuration = new HashMap<>();
     configuration.put(
         TIME_PRECISION, CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    configuration.put(SessionConfig.SUPPORTS_DATABASE_SCOPED_TABLET, Boolean.TRUE.toString());
     return resp.setSessionId(openSessionResp.getSessionId()).setConfiguration(configuration);
   }
 
@@ -1708,6 +1898,12 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         || Boolean.parseBoolean(configuration.get(ENABLE_AUTO_CREATE_SCHEMA_KEY));
   }
 
+  private boolean parseEnableResultChunking(TSOpenSessionReq req) {
+    Map<String, String> configuration = req.configuration;
+    return configuration != null
+        && Boolean.parseBoolean(configuration.get(ENABLE_RESULT_CHUNKING_KEY));
+  }
+
   @Override
   public TSStatus closeSession(TSCloseSessionReq req) {
     return new TSStatus(
@@ -1769,17 +1965,12 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       String sql = req.getSql();
       String statementName = req.getStatementName();
 
-      org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement statement =
-          relationSqlParser.createStatement(sql, clientSession.getZoneId(), clientSession);
-
-      if (statement == null) {
-        return new TSPrepareResp(
-            RpcUtils.getStatus(
-                TSStatusCode.SQL_PARSE_ERROR,
-                String.format(
-                    DataNodeMiscMessages.EXCEPTION_FAILED_TO_PARSE_SQL_ARG_20075759,
-                    Objects.toString(sql))));
-      }
+      Query statement =
+          relationSqlParser.createQueryStatement(
+              sql,
+              clientSession.getZoneId(),
+              clientSession,
+              DataNodeQueryMessages.EXCEPTION_PREPARE_ONLY_SUPPORTS_QUERY_STATEMENTS_ED0809F1);
 
       int parameterCount = ParameterExtractor.getParameterCount(statement);
 
@@ -1797,7 +1988,8 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
 
   @Override
   public TSExecuteStatementResp executePreparedStatement(TSExecutePreparedReq req) {
-    return executeStatementInternal(new TSExecutePreparedReqAdapter(req), setResultForPrepared);
+    // Use V2 format (queryResult) to match IoTDBTablePreparedStatement client
+    return executeStatementInternal(new TSExecutePreparedReqAdapter(req), SELECT_RESULT);
   }
 
   @Override
@@ -1817,15 +2009,6 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
           TSStatusCode.INTERNAL_SERVER_ERROR);
     }
   }
-
-  private final SelectResult setResultForPrepared =
-      (resp, queryExecution, fetchSize) -> {
-        // Use V2 format (queryResult) to match IoTDBTablePreparedStatement client
-        Pair<List<ByteBuffer>, Boolean> pair =
-            QueryDataSetUtils.convertQueryResultByFetchSize(queryExecution, fetchSize);
-        resp.setQueryResult(pair.left);
-        return pair.right;
-      };
 
   // ========================= End PreparedStatement RPC Methods =========================
 
@@ -1878,7 +2061,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   }
 
   @Override
-  public TSStatus setStorageGroup(long sessionId, String storageGroup) {
+  public TSStatus setStorageGroup(long sessionId, String database) {
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       if (!SESSION_MANAGER.checkLogin(clientSession)) {
@@ -1886,7 +2069,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
 
       // Step 1: Create SetStorageGroupStatement
-      DatabaseSchemaStatement statement = StatementGenerator.createStatement(storageGroup);
+      DatabaseSchemaStatement statement = StatementGenerator.createStatement(database);
       // permission check
       TSStatus status =
           AuthorityChecker.checkAuthority(
@@ -2190,8 +2373,9 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         long t2 = System.nanoTime();
         String type = null;
         OperationQuota quota = null;
+        Long queryId = null;
+        Throwable t = null;
         try {
-          long queryId;
           ExecutionResult result;
           if (clientSession.getSqlDialect() == SqlDialect.TREE) {
             Statement s = StatementGenerator.createStatement(statement, clientSession.getZoneId());
@@ -2311,8 +2495,18 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
             }
           }
 
+          if (result.status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+              && result.status.getCode() != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+            isAllSuccessful = false;
+          } else if (queryId != null) {
+            // A batch returns no result set, so nobody fetches the result of a statement that is a
+            // query. Without a consumer such a statement is not run to its end, which matters for
+            // the ones that write, such as SELECT INTO.
+            consumeResult(COORDINATOR.getQueryExecution(queryId));
+          }
           results.add(result.status);
         } catch (Exception e) {
+          t = e;
           LOGGER.warn(DataNodeMiscMessages.ERROR_EXECUTING_BATCH_STATEMENT, e);
           TSStatus status =
               onQueryException(
@@ -2320,6 +2514,10 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
           isAllSuccessful = false;
           results.add(status);
         } finally {
+          if (queryId != null) {
+            // Nobody can fetch or close the query of this statement once the batch has returned.
+            COORDINATOR.cleanupQueryExecution(queryId, req, t);
+          }
           CommonUtils.addStatementExecutionLatency(
               OperationType.EXECUTE_STATEMENT, type, System.nanoTime() - t2);
           if (quota != null) {
@@ -2345,6 +2543,11 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
       return res;
     } else {
+      if (useDatabase || isDatabaseSetBefore && Objects.isNull(clientSession.getDatabaseName())) {
+        // Keep the JDBC connection's cached database synchronized after a partially failed batch.
+        results.add(
+            RpcUtils.getStatus(TSStatusCode.USE_OR_DROP_DB, clientSession.getDatabaseName()));
+      }
       return RpcUtils.getStatus(results);
     }
   }
@@ -2732,23 +2935,27 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       }
       PathUtils.checkIsLegalSingleMeasurementListsAndUpdateInPlace(req.getMeasurementsList());
 
+      InsertMultiTabletsStatement authorizationStatement =
+          StatementGenerator.createStatementForAuthorization(req);
+      if (!authorizationStatement.isEmpty()) {
+        TSStatus status =
+            AuthorityChecker.checkAuthority(
+                authorizationStatement,
+                new TreeAccessCheckContext(
+                    clientSession.getUserId(),
+                    clientSession.getUsername(),
+                    clientSession.getClientAddress()));
+        if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          return status;
+        }
+      }
+
       // Step 1: transfer from TSInsertTabletsReq to Statement
-      InsertMultiTabletsStatement statement = StatementGenerator.createStatement(req);
+      InsertMultiTabletsStatement statement =
+          StatementGenerator.createStatement(req, authorizationStatement);
       // return success when this statement is empty because server doesn't need to execute it
       if (statement.isEmpty()) {
         return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
-      }
-
-      // permission check
-      TSStatus status =
-          AuthorityChecker.checkAuthority(
-              statement,
-              new TreeAccessCheckContext(
-                  clientSession.getUserId(),
-                  clientSession.getUsername(),
-                  clientSession.getClientAddress()));
-      if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
       }
 
       quota =
@@ -2799,25 +3006,48 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         PathUtils.checkIsLegalSingleMeasurementsAndUpdateInPlace(req.getMeasurements());
       }
 
+      boolean shouldCheckAuthorization =
+          req.isWriteToTable()
+              ? StatementGenerator.shouldCheckTableModelTabletAuthorization(req)
+              : StatementGenerator.shouldCheckTabletAuthorization(req);
+      InsertTabletStatement statement = StatementGenerator.createStatementForAuthorization(req);
+
+      if (shouldCheckAuthorization) {
+        if (req.isWriteToTable()) {
+          String databaseName = statement.getDatabaseName().orElse(clientSession.getDatabaseName());
+          if (databaseName == null) {
+            throw new SemanticException(DATABASE_NOT_SPECIFIED);
+          }
+          statement.toLowerCaseForDevicePath();
+          AuthorityChecker.getAccessControl()
+              .checkCanInsertIntoTable(
+                  clientSession.getUsername(),
+                  new QualifiedObjectName(
+                      PathUtils.unQualifyDatabaseName(databaseName), statement.getTableName()),
+                  new UserEntity(
+                      clientSession.getUserId(),
+                      clientSession.getUsername(),
+                      clientSession.getClientAddress()));
+          statement.setTableModelAuthorizedBeforeDecoding(true);
+        } else {
+          TSStatus status =
+              AuthorityChecker.checkAuthority(
+                  statement,
+                  new TreeAccessCheckContext(
+                      clientSession.getUserId(),
+                      clientSession.getUsername(),
+                      clientSession.getClientAddress()));
+          if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+            return status;
+          }
+        }
+      }
+
       // Step 1: transfer from TSInsertTabletReq to Statement
-      InsertTabletStatement statement = StatementGenerator.createStatement(req);
+      statement = StatementGenerator.createStatement(req, statement);
       // return success when this statement is empty because server doesn't need to execute it
       if (statement.isEmpty()) {
         return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
-      }
-
-      // permission check for tree model, table model does this in the analysis stage
-      if (!req.isWriteToTable()) {
-        TSStatus status =
-            AuthorityChecker.checkAuthority(
-                statement,
-                new TreeAccessCheckContext(
-                    clientSession.getUserId(),
-                    clientSession.getUsername(),
-                    clientSession.getClientAddress()));
-        if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-          return status;
-        }
       }
 
       quota =
@@ -2932,6 +3162,123 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
   public TSStatus testInsertTablet(TSInsertTabletReq req) {
     LOGGER.debug(DataNodeMiscMessages.TEST_INSERT_BATCH_RECEIVE);
     return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+  }
+
+  @Override
+  public TSTestInsertResp testInsert(TSTestInsertReq req) {
+    try {
+      IClientSession session = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
+      if (!SESSION_MANAGER.checkLogin(session)) {
+        return new TSTestInsertResp(getNotLoggedInStatus(), 0);
+      }
+      TestInsertStage stage = TestInsertStage.findByValue(req.getStage());
+      if (stage == null || !hasExactlyOneInsertPayload(req)) {
+        return new TSTestInsertResp(
+            RpcUtils.getStatus(
+                TSStatusCode.ILLEGAL_PARAMETER,
+                DataNodeMiscMessages
+                    .MESSAGE_TEST_INSERTION_REQUIRES_A_KNOWN_STAGE_AND_EXACTLY_ONE_INSERTION_PAYLOAD_B0F3D171),
+            0);
+      }
+      if (stage == TestInsertStage.UNTIL_RPC_PROCESSED) {
+        return new TSTestInsertResp(
+            RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS), req.getStage());
+      }
+      InsertBaseStatement statement = decodeTestInsert(req);
+      if (stage == TestInsertStage.UNTIL_DECODED || statement.isEmpty()) {
+        return new TSTestInsertResp(
+            RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS), req.getStage());
+      }
+      if (!statement.isWriteToTable()) {
+        TSStatus permission =
+            AuthorityChecker.checkAuthority(
+                statement,
+                new TreeAccessCheckContext(
+                    session.getUserId(), session.getUsername(), session.getClientAddress()));
+        if (permission.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          return new TSTestInsertResp(permission, 0);
+        }
+      }
+      TSStatus status =
+          COORDINATOR.testInsert(
+              statement,
+              stage,
+              SESSION_MANAGER.requestQueryId(),
+              SESSION_MANAGER.getSessionInfo(session),
+              relationSqlParser,
+              metadata,
+              partitionFetcher,
+              schemaFetcher);
+      return new TSTestInsertResp(
+          status,
+          status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode() ? req.getStage() : 0);
+    } catch (Exception e) {
+      return new TSTestInsertResp(
+          onQueryException(e, "testInsert", TSStatusCode.EXECUTE_STATEMENT_ERROR), 0);
+    } finally {
+      SESSION_MANAGER.updateIdleTime();
+    }
+  }
+
+  private static boolean hasExactlyOneInsertPayload(TSTestInsertReq req) {
+    int payloadCount =
+        (req.isSetTablet() ? 1 : 0)
+            + (req.isSetTablets() ? 1 : 0)
+            + (req.isSetRecord() ? 1 : 0)
+            + (req.isSetStringRecord() ? 1 : 0)
+            + (req.isSetRecords() ? 1 : 0)
+            + (req.isSetRecordsOfOneDevice() ? 1 : 0)
+            + (req.isSetStringRecords() ? 1 : 0);
+    return payloadCount == 1;
+  }
+
+  private static InsertBaseStatement decodeTestInsert(TSTestInsertReq req)
+      throws MetadataException, QueryProcessException {
+    if (req.isSetTablet()) {
+      TSInsertTabletReq tablet = req.getTablet();
+      if (!tablet.isWriteToTable()) {
+        tablet.setMeasurements(
+            PathUtils.checkIsLegalSingleMeasurementsAndUpdate(tablet.getMeasurements()));
+      }
+      return StatementGenerator.createStatement(tablet);
+    }
+    if (req.isSetTablets()) {
+      TSInsertTabletsReq tablets = req.getTablets();
+      tablets.setMeasurementsList(
+          PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(tablets.getMeasurementsList()));
+      return StatementGenerator.createStatement(tablets);
+    }
+    if (req.isSetRecord()) {
+      TSInsertRecordReq record = req.getRecord();
+      if (!record.isIsWriteToTable()) {
+        record.setMeasurements(
+            PathUtils.checkIsLegalSingleMeasurementsAndUpdate(record.getMeasurements()));
+      }
+      return StatementGenerator.createStatement(record);
+    }
+    if (req.isSetStringRecord()) {
+      TSInsertStringRecordReq record = req.getStringRecord();
+      record.setMeasurements(
+          PathUtils.checkIsLegalSingleMeasurementsAndUpdate(record.getMeasurements()));
+      return StatementGenerator.createStatement(record);
+    }
+    if (req.isSetRecords()) {
+      TSInsertRecordsReq records = req.getRecords();
+      records.setMeasurementsList(
+          PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(records.getMeasurementsList()));
+      return StatementGenerator.createStatement(records);
+    }
+    if (req.isSetRecordsOfOneDevice()) {
+      TSInsertRecordsOfOneDeviceReq records = req.getRecordsOfOneDevice();
+      records.setMeasurementsList(
+          PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(records.getMeasurementsList()));
+      return StatementGenerator.createStatement(records);
+    }
+    // The caller has verified that exactly one payload is set.
+    TSInsertStringRecordsReq records = req.getStringRecords();
+    records.setMeasurementsList(
+        PathUtils.checkIsLegalSingleMeasurementListsAndUpdate(records.getMeasurementsList()));
+    return StatementGenerator.createStatement(records);
   }
 
   @Override
@@ -3217,6 +3564,8 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
       Statement statement, TSQueryTemplateReq req, TSQueryTemplateResp resp) {
     long startTime = System.nanoTime();
     OperationQuota quota = null;
+    Long queryId = null;
+    Throwable t = null;
     try {
       IClientSession clientSession = SESSION_MANAGER.getCurrSessionAndUpdateIdleTime();
       // permission check
@@ -3236,7 +3585,7 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
           DataNodeThrottleQuotaManager.getInstance()
               .checkQuota(SESSION_MANAGER.getCurrSession().getUsername(), statement);
 
-      long queryId = SESSION_MANAGER.requestQueryId();
+      queryId = SESSION_MANAGER.requestQueryId();
       // create and cache dataset
       ExecutionResult executionResult =
           COORDINATOR.executeForTreeModel(
@@ -3283,10 +3632,15 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
         return resp;
       }
     } catch (Exception e) {
+      t = e;
       resp.setStatus(
           onQueryException(e, "\"" + statement + "\". " + OperationType.EXECUTE_STATEMENT));
       return null;
     } finally {
+      if (queryId != null) {
+        // The whole result is part of the response, so nobody can fetch or close the query later.
+        COORDINATOR.cleanupQueryExecution(queryId, req, t);
+      }
       CommonUtils.addStatementExecutionLatency(
           OperationType.EXECUTE_STATEMENT,
           statement.getType().name(),
@@ -3677,6 +4031,9 @@ public class ClientRPCServiceImpl implements IClientRPCServiceWithHandler {
     resp.setIgnoreTimeStamp(header.isIgnoreTimestamp());
     resp.setColumnIndex2TsBlockColumnIndexList(header.getColumnIndex2TsBlockColumnIndexList());
     resp.setQueryId(queryId);
+    if (header.getTimeZoneInSql().isPresent()) {
+      resp.setTimeZoneInSql(header.getTimeZoneInSql().get().getId());
+    }
     resp.setTableModel(
         SESSION_MANAGER.getCurrSessionAndUpdateIdleTime().getSqlDialect() == SqlDialect.TABLE);
     return resp;

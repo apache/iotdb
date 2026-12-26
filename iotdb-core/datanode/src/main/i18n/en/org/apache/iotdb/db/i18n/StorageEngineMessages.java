@@ -30,10 +30,17 @@ public final class StorageEngineMessages {
       "Precalculated chunk staging is not supported by the file encryption policy";
   public static final String EXCEPTION_MULTIPLE_FILE_ENCRYPTION_PARAMETER_PROVIDERS_ARE_CONFIGURED_5E7DDA5B =
       "Multiple file encryption parameter providers are configured";
+  public static final String EXCEPTION_CANNOT_RECOVER_WAL_FILE_ARG_BECAUSE_A_CHECKPOINT_VERSION_GAP_LEAVES_THE_FLUSH_STATUS_OF_MEMTABLE_ARG_UNKNOWN_ECC37DA9 =
+      "Cannot recover WAL file %s because a checkpoint version gap leaves the flush status of memtable %d unknown";
+  public static final String EXCEPTION_CANNOT_CHECK_ARG_FOR_WAL_RECORDS_AFFECTED_BY_A_CHECKPOINT_VERSION_GAP_3B9B7385 =
+      "Cannot check %s for WAL records affected by a checkpoint version gap";
   public static final String EXCEPTION_UNSUPPORTED_OR_UNAVAILABLE_WAL_FORMAT_4629CFE4 =
       "Unsupported or unavailable WAL format";
   public static final String EXCEPTION_MULTIPLE_WAL_FORMAT_PROVIDERS_ARE_CONFIGURED_DD78877D =
       "Multiple WAL format providers are configured";
+  public static final String
+      EXCEPTION_THE_CURRENT_ALIGNED_OUTPUT_PAGE_HAS_NO_REMAINING_POINTS_0B41EFF8 =
+          "The current aligned output page has no remaining points";
   public static final String EXCEPTION_INVALID_WAL_LOGICAL_POSITION_8CF34AFE =
       "Invalid WAL logical position";
 
@@ -62,6 +69,14 @@ public final class StorageEngineMessages {
 
   public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_4E6289F3 =
       "Failed to iterate tablets while loading TsFile.";
+  public static final String EXCEPTION_FAILED_TO_ITERATE_TABLETS_WHILE_LOADING_TSFILE_ARG_5DB691BC =
+      "Failed to iterate tablets while loading TsFile: %s.";
+  public static final String
+      EXCEPTION_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_IN_TSFILE_ARG_EXPECTED_ARG_POINTS_BUT_FOUND_ARG_29CEF09B =
+          "Point-count mismatch for device %s, measurement %s in TsFile %s: expected %d points but found %d.";
+  public static final String
+      EXCEPTION_QUERY_FALLBACK_POINT_COUNT_MISMATCH_FOR_DEVICE_ARG_MEASUREMENT_ARG_EXPECTED_ARG_POINTS_BUT_RECOVERED_ARG_POINTS_0BEC4004 =
+          "Query fallback point count mismatch for device %s, measurement %s: expected %d points, but recovered %d points.";
   public static final String EXCEPTION_USAGE_WALPRINTTOOL_FILE_11D2FB79 =
       "Usage: WALPrintTool <file>";
   public static final String MESSAGE_ARG_ARG_GET_FLUSHQUERYLOCK_WRITE_LOCK_687C85BC =
@@ -672,8 +687,6 @@ public final class StorageEngineMessages {
   public static final String FAILED_TO_CREATE_TSFILE_DIR_AFTER_RETRIES = "Failed to create tsfile directory after retries";
   public static final String FAILED_TO_CREATE_DIR_AFTER_RETRIES = "Failed to create directory after retries";
   public static final String TSFILE_NAME_FORMAT_INCORRECT = "tsfile file name format is incorrect:";
-  public static final String WRONG_TIME_INDEX_TYPE_LOG = "Wrong timeIndex type {}";
-  public static final String WRONG_TIME_INDEX_TYPE = "Wrong timeIndex type ";
   public static final String ERROR_RECORD_FILE_TIME_INDEX_CACHE = "Meet error when record FileTimeIndexCache: {}";
   public static final String ERROR_RECORD_FILE_TIME_INDEX_CACHE_NO_DETAIL = "Meet error when record FileTimeIndexCache";
   public static final String ERROR_COMPACT_FILE_TIME_INDEX_CACHE = "Meet error when compact FileTimeIndexCache: {}";
@@ -721,6 +734,18 @@ public final class StorageEngineMessages {
       "Preparing LOAD TsFile {}: {} pieces, {} bytes of staged resources.";
   public static final String LOG_COMMITTING_LOAD_TSFILE_ARG_LOADING_PREPARED_RESOURCES_INTO_DATAREGION_EA1D6335 =
       "Committing LOAD TsFile {}: loading prepared resources into DataRegion.";
+  public static final String LOG_STAGED_PIECE_ARG_OF_LOAD_TASK_ARG_ARG_BYTES_8F1C2D7F =
+      "Staged piece {} of LOAD task {} ({} bytes).";
+  public static final String LOG_LOAD_SPLIT_STAGE_SPLITTING_TSFILE_ARG_ARG_BYTES_651D7C32 =
+      "Load - Split Stage: splitting tsfile {} ({} bytes).";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_PARSED_ARG_ARG_BYTES_PROGRESS_ARG_PERCENT_3469A493 =
+      "Load - Split Stage: tsfile {} parsed {}/{} bytes, progress: {}%.";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_DISPATCHED_ARG_ARG_BYTES_IN_ARG_PIECES_PROGRESS_ARG_PERCENT_9BCD218E =
+      "Load - Split Stage: tsfile {} dispatched {}/{} bytes in {} pieces, progress: {}%.";
+  public static final String LOG_LOAD_SPLIT_STAGE_TSFILE_ARG_FINISHED_ARG_PIECES_ARG_BYTES_ARG_REGIONS_IN_ARG_MS_B2F8219C =
+      "Load - Split Stage: tsfile {} finished, {} pieces, {} bytes, {} regions, in {} ms.";
+  public static final String LOG_LOAD_LOADING_STAGE_TSFILE_ARG_COMMITTED_ARG_ARG_REGIONS_PROGRESS_ARG_PERCENT_23980B14 =
+      "Load - Loading Stage: tsfile {} committed {}/{} regions, progress: {}%.";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_ARG_C36E832B =
       "Receive LOAD TsFile node: {}.";
   public static final String LOG_RECEIVE_LOAD_TSFILE_NODE_SUCCESS_ARG_27F8ECD6 =
@@ -807,6 +832,8 @@ public final class StorageEngineMessages {
   public static final String USER_IN_ACTIVE_LOAD_PATH_DOES_NOT_EXIST =
       "The user in the active load path does not exist";
   public static final String ERROR_MOVING_FILE_TO_FAIL_DIR = "Error occurred during moving file {} to fail directory.";
+  public static final String LOG_FAILED_TO_READ_ACTIVE_LOAD_FAILURE_METADATA_ARG_E152544E =
+      "Failed to read active LOAD failure metadata {}";
   public static final String FAILED_COUNT_FILES_IN_FAIL_DIR = "Failed to count failed files in fail directory.";
 
   public static final String STRING_NOT_LEGAL_REPAIR_LOG = "String '%s' is not a legal repair log";
@@ -940,6 +967,11 @@ public final class StorageEngineMessages {
       "Fail to recover unsealed TsFile {}, skip it.";
   public static final String STORAGE_LOG_REMOTE_REQUEST_CONFIG_NODE_FAILED_THAT_JUDGMENT_IF_TABLE_25FE3602 =
       "Remote request config node failed that judgment if table is exist, occur exception. {}";
+  public static final String EXCEPTION_FAILED_TO_DESCRIBE_TABLE_ARG_ARG_FROM_CONFIGNODE_BFBC7FBC =
+      "Failed to describe table %s.%s from ConfigNode";
+  public static final String
+      EXCEPTION_FAILED_TO_OBTAIN_A_STABLE_TABLE_SCHEMA_FOR_TSFILE_REGISTRATION_24F0C44B =
+          "Failed to obtain a stable table schema for TsFile registration";
   public static final String STORAGE_LOG_DUE_TSTABLE_IS_NULL_TABLE_SCHEMA_CAN_T_BE_GOT_LEADER_NODE_C3EF524D =
       "Due tsTable is null, table schema can't be got, leader node occur special situation need to "
           + "resolve.";
@@ -1014,8 +1046,6 @@ public final class StorageEngineMessages {
       "[Deletion] Deletion with {} in workMemTable, {} points deleted";
   public static final String STORAGE_LOG_SYNC_CLOSE_FILE_WILL_FIRSTLY_ASYNC_CLOSE_IT_34588A7D =
       "Sync close file: {}, will firstly async close it";
-  public static final String STORAGE_LOG_ASYNC_FLUSH_A_MEMTABLE_TO_TSFILE_00ED383A =
-      "Async flush a memtable to tsfile: {}";
   public static final String STORAGE_LOG_THIS_NORMAL_MEMTABLE_IS_EMPTY_SKIP_FLUSH_6C195557 =
       "This normal memtable is empty, skip flush. {}: {}";
   public static final String STORAGE_LOG_IS_CLOSED_DURING_FLUSH_ABANDON_FLUSH_TASK_DD47632F =
@@ -1032,8 +1062,6 @@ public final class StorageEngineMessages {
       "{} meet error when flush FileMetadata to {}, retry it again";
   public static final String STORAGE_LOG_ASYNC_CLOSE_FAILED_BECAUSE_C5B63B78 =
       "{}: {} async close failed, because";
-  public static final String STORAGE_LOG_ADD_A_MEMTABLE_INTO_FLUSHING_LIST_FAILED_30FA8E58 =
-      "{}: {} add a memtable into flushing list failed";
   public static final String STORAGE_LOG_MEET_ERROR_WHEN_FLUSHING_A_MEMTABLE_CHANGE_SYSTEM_MODE_TO_0C6D5025 =
       "{}: {} meet error when flushing a memtable, change system mode to error";
   public static final String STORAGE_LOG_IOTASK_MEETS_ERROR_TRUNCATE_THE_CORRUPTED_DATA_E9041D54 =
@@ -1371,6 +1399,8 @@ public final class StorageEngineMessages {
       "The search index of next WAL entry should be {}, but actually it's {}";
   public static final String STORAGE_LOG_SKIP_FROM_TO_IT_S_A_DANGEROUS_OPERATION_BECAUSE_INSERT_PLAN_9283DC91 =
       "Skip from {} to {}, it's a dangerous operation because insert plan {} may have been lost.";
+  public static final String LOG_SKIPPING_UNREADABLE_WAL_FILE_ARG_WHILE_COLLECTING_SEARCH_INDEX_ARG_REPLICATION_WILL_CONTINUE_WITH_THE_AVAILABLE_FRAGMENTS_AND_MAY_OMIT_DATA_B8B2B230 =
+      "Skipping unreadable WAL file {} while collecting search index {}. Replication will continue with the available fragments and may omit data.";
   public static final String STORAGE_LOG_FAIL_TO_READ_WAL_FROM_WAL_FILE_SKIP_THIS_FILE_06A3B079 =
       "Fail to read wal from wal file {}, skip this file.";
   public static final String STORAGE_LOG_FAIL_TO_TRIGGER_ROLLING_WAL_NODE_S_WAL_FILE_LOG_WRITER_D1E595DC =
@@ -1525,6 +1555,12 @@ public final class StorageEngineMessages {
   public static final String STORAGE_LOG_DEGRADE_LASTFLUSHTIMEMAP_OF_OLD_TIMEPARTITIONINFO_MEM_SIZE_BED053EE =
       "[{}]degrade LastFlushTimeMap of old TimePartitionInfo-{}, mem size is {}, remaining mem "
           + "cost is {}";
+  public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_2B2924D0 =
+      "[{}]Failed to degrade LastFlushTimeMap of TimePartitionInfo-{}, keep it registered so "
+          + "that its memory is still accounted";
+  public static final String STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_47B56998 =
+      "[{}]Failed to degrade LastFlushTimeMap of replaced TimePartitionInfo-{}, keep its memory "
+          + "accounted";
   public static final String STORAGE_LOG_LIMIT_OF_ARRAY_DEQUE_SIZE_UPDATED_05DBA95E =
       "limit of {} array deque size updated: {} -> {}";
   public static final String STORAGE_LOG_LIMITUPDATETHRESHOLD_OF_PRIMITIVEARRAYMANAGER_UPDATED_394801AE =
@@ -1904,4 +1940,6 @@ public final class StorageEngineMessages {
       "source files are cleaned up";
 
   public static final String EXCEPTION_TASK_FINISHED_A075ACB1 = "task finished";
+  public static final String EXCEPTION_TSFILE_STRUCTURE_CORRUPTION_TSFILE_ARG_IS_STRUCTURALLY_CORRUPTED_AT_OFFSET_ARG_1_MEANS_UNKNOWN_SHA_256_ARG_ARG_71F6105D =
+      "[TSFILE_STRUCTURE_CORRUPTION] TsFile %s is structurally corrupted at offset %d (-1 means unknown; SHA-256: %s): %s";
 }

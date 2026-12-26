@@ -28,6 +28,7 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.ReadChunkCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSerialID;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.log.CompactionLogger;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionTestFileWriter;
@@ -115,7 +116,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
       for (int deviceIndex = 0; deviceIndex < 10; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -124,7 +125,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         for (int i = 0; i < measurementNum; i++) {
           timeseriesPath.add(
               new MeasurementPath(
-                  COMPACTION_TEST_SG
+                  COMPACTION_TEST_DB
                       + PATH_SEPARATOR
                       + "d"
                       + deviceIndex
@@ -145,11 +146,11 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             600);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -167,7 +168,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
       for (int deviceIndex = 0; deviceIndex < 12; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -176,7 +177,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         for (int i = 0; i < 5; i++) {
           timeseriesPath.add(
               new MeasurementPath(
-                  COMPACTION_TEST_SG
+                  COMPACTION_TEST_DB
                       + PATH_SEPARATOR
                       + "d"
                       + deviceIndex
@@ -198,11 +199,11 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             900);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2000);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -220,7 +221,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         readSourceFiles(createTimeseries(maxDeviceNum, maxMeasurementNum, false), tsDataTypes);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
 
     task.start();
 
@@ -243,7 +249,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -279,11 +285,11 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -304,7 +310,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -331,11 +337,11 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1800);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2500);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -357,7 +363,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -392,11 +398,11 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             2801);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             4300);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -417,7 +423,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         readSourceFiles(createTimeseries(maxDeviceNum, maxMeasurementNum, true), tsDataTypes);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
 
     task.start();
 
@@ -445,7 +456,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -471,7 +487,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -529,7 +550,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -578,7 +604,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -627,7 +658,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -685,7 +721,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(0, tsFileManager.getTsFileList(true).size());
   }
@@ -713,7 +754,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
     seqResources.add(seqFile3);
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new ReadChunkCompactionPerformer(), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new ReadChunkCompactionPerformer(),
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
     Assert.assertEquals(1, tsFileManager.getTsFileList(true).size());
   }
@@ -747,7 +793,12 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
 
     InnerSpaceCompactionTask task =
         new InnerSpaceCompactionTask(
-            0, tsFileManager, seqResources, true, new FastCompactionPerformer(false), 0);
+            0,
+            tsFileManager,
+            seqResources,
+            true,
+            new FastCompactionPerformer(false),
+            CompactionTaskSerialID.ZERO);
     Assert.assertFalse(task.start());
     Assert.assertFalse(
         new File(
@@ -775,7 +826,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
       for (int deviceIndex = 0; deviceIndex < deviceNum; deviceIndex++) {
         tsFileIOWriter.startChunkGroup(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex));
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex));
 
         List<TSDataType> dataTypes = createDataType(measurementNum);
         List<TSEncoding> encodings = createEncodingType(measurementNum);
@@ -807,11 +858,11 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
         tsFileIOWriter.endChunkGroup();
         resource.updateStartTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             0);
         resource.updateEndTime(
             IDeviceID.Factory.DEFAULT_FACTORY.create(
-                COMPACTION_TEST_SG + PATH_SEPARATOR + "d" + deviceIndex),
+                COMPACTION_TEST_DB + PATH_SEPARATOR + "d" + deviceIndex),
             1400);
         timeserisPathList.addAll(timeseriesPath);
         tsDataTypes.addAll(dataTypes);
@@ -839,7 +890,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
             Collections.singletonList(seqResources.get(0)),
             true,
             new ReadChunkCompactionPerformer(),
-            0);
+            CompactionTaskSerialID.ZERO);
     Assert.assertTrue(task.start());
 
     validateSeqFiles(true);
@@ -869,7 +920,7 @@ public class ReadChunkInnerCompactionTest extends AbstractCompactionTest {
             Collections.singletonList(source),
             true,
             new TestReadChunkCompactionPerformer(latch1, latch2),
-            0);
+            CompactionTaskSerialID.ZERO);
     new Thread(
             () -> {
               try {

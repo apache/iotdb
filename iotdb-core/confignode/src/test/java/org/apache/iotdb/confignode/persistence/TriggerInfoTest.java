@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.trigger.TriggerInformation;
+import org.apache.iotdb.commons.trigger.exception.TriggerManagementException;
 import org.apache.iotdb.confignode.consensus.request.write.trigger.AddTriggerInTablePlan;
 import org.apache.iotdb.confignode.rpc.thrift.TTriggerState;
 import org.apache.iotdb.trigger.api.enums.FailureStrategy;
@@ -69,6 +70,7 @@ public class TriggerInfoTest {
 
   @Test
   public void testSnapshot() throws TException, IOException, IllegalPathException {
+    triggerInfo.clear();
     TriggerInformation triggerInformation =
         new TriggerInformation(
             new PartialPath("root.test.**"),
@@ -122,5 +124,36 @@ public class TriggerInfoTest {
         triggerInfoSaveBefore.getRawTriggerTable(), triggerInfo.getRawTriggerTable());
     Assert.assertEquals(
         triggerInfoSaveBefore.getRawExistedJarToMD5(), triggerInfo.getRawExistedJarToMD5());
+  }
+
+  @Test
+  public void testValidateBeforeDropping() throws IllegalPathException {
+    triggerInfo.clear();
+
+    Assert.assertTrue(triggerInfo.validateBeforeDropping("missing", true));
+    try {
+      triggerInfo.validateBeforeDropping("missing", false);
+      Assert.fail("Expected an exception when dropping a missing trigger without IF EXISTS.");
+    } catch (TriggerManagementException ignored) {
+      // Expected for a regular DROP TRIGGER statement.
+    }
+
+    TriggerInformation triggerInformation =
+        new TriggerInformation(
+            new PartialPath("root.test.**"),
+            "existing",
+            "test.class",
+            false,
+            null,
+            null,
+            TriggerEvent.AFTER_INSERT,
+            TTriggerState.INACTIVE,
+            false,
+            null,
+            FailureStrategy.OPTIMISTIC,
+            null);
+    triggerInfo.addTriggerInTable(new AddTriggerInTablePlan(triggerInformation, null));
+    Assert.assertFalse(triggerInfo.validateBeforeDropping("existing", true));
+    triggerInfo.clear();
   }
 }

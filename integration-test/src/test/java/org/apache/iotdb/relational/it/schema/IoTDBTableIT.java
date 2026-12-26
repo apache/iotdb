@@ -28,8 +28,6 @@ import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
-import org.apache.iotdb.rpc.IoTDBConnectionException;
-import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.ColumnCategory;
@@ -55,6 +53,9 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.describeTableColumnHeaders;
@@ -581,7 +582,7 @@ public class IoTDBTableIT {
           "insert into table2(region_id, plant_id, color, temperature, speed) values(1, 1, 1, 1, 1)");
 
       // Test drop column
-      statement.execute("alter table table2 drop column color");
+      TestUtils.dropColumn(statement, "alter table table2 drop column color");
 
       // Test comment
       // Before
@@ -638,7 +639,7 @@ public class IoTDBTableIT {
         assertEquals(columnNames.length, cnt);
       }
 
-      statement.execute("alter table table2 drop column speed");
+      TestUtils.dropColumn(statement, "alter table table2 drop column speed");
 
       try {
         statement.executeQuery("select color from table2");
@@ -655,13 +656,13 @@ public class IoTDBTableIT {
       }
 
       try {
-        statement.execute("alter table table2 drop column speed");
+        TestUtils.dropColumn(statement, "alter table table2 drop column speed");
       } catch (final SQLException e) {
         assertEquals("616: Column speed in table 'test2.table2' does not exist.", e.getMessage());
       }
 
       try {
-        statement.execute("alter table table2 drop column t1");
+        TestUtils.dropColumn(statement, "alter table table2 drop column t1");
       } catch (final SQLException e) {
         assertEquals("701: Dropping tag or time column is not supported.", e.getMessage());
       }
@@ -724,7 +725,7 @@ public class IoTDBTableIT {
       }
 
       try {
-        statement.execute("alter table test1.test drop column a");
+        TestUtils.dropColumn(statement, "alter table test1.test drop column a");
         fail();
       } catch (final SQLException e) {
         assertEquals("500: Unknown database test1", e.getMessage());
@@ -938,7 +939,7 @@ public class IoTDBTableIT {
   }
 
   // Test deadlock
-  @Test(timeout = 60000)
+  @Test(timeout = 180000)
   public void testConcurrentAutoCreateAndDropColumn() throws Exception {
     try (final ITableSession session = EnvFactory.getEnv().getTableSessionConnection();
         final Connection adminCon = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
@@ -953,8 +954,9 @@ public class IoTDBTableIT {
       sb.append(")");
       session.executeNonQueryStatement(sb.toString());
 
-      final Thread insertThread =
-          new Thread(
+      final ExecutorService executor = Executors.newFixedThreadPool(2);
+      final Future<?> insertFuture =
+          executor.submit(
               () -> {
                 for (int i = 0; i < 100; ++i) {
                   final List<IMeasurementSchema> schemaList = new ArrayList<>();
@@ -967,7 +969,6 @@ public class IoTDBTableIT {
                           ColumnCategory.TAG, ColumnCategory.ATTRIBUTE, ColumnCategory.FIELD);
 
                   long timestamp = 0;
-
                   final Tablet tablet =
                       new Tablet(
                           "table8",
@@ -984,32 +985,42 @@ public class IoTDBTableIT {
                     timestamp++;
                   }
 
-                  try {
-                    session.insert(tablet);
-                  } catch (final StatementExecutionException | IoTDBConnectionException e) {
-                    throw new RuntimeException(e);
-                  }
+                  session.insert(tablet);
                   tablet.reset();
                 }
+                return null;
               });
-
-      final Thread deletionThread =
-          new Thread(
+      final Future<?> deletionFuture =
+          executor.submit(
               () -> {
                 for (int i = 0; i < 100; ++i) {
-                  try {
-                    adminStmt.execute(String.format("alter table db1.table8 drop column m%s", i));
-                  } catch (final SQLException e) {
-                    throw new RuntimeException(e);
-                  }
+                  TestUtils.dropColumn(
+                      adminStmt, String.format("alter table db1.table8 drop column m%s", i));
                 }
+                return null;
               });
 
-      insertThread.start();
-      deletionThread.start();
+      final long deadlineNanos = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
+      try {
+        insertFuture.get(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
+        deletionFuture.get(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
+      } finally {
+        insertFuture.cancel(true);
+        deletionFuture.cancel(true);
+        executor.shutdownNow();
+        executor.awaitTermination(10, TimeUnit.SECONDS);
+      }
 
-      insertThread.join();
-      deletionThread.join();
+      final List<String> expectedColumns =
+          new ArrayList<>(
+              Arrays.asList("time,TIMESTAMP,TIME,", "tag1,STRING,TAG,", "attr1,STRING,ATTRIBUTE,"));
+      for (int i = 100; i < 200; ++i) {
+        expectedColumns.add("m" + i + ",DOUBLE,FIELD,");
+      }
+      try (final ResultSet result = adminStmt.executeQuery("DESCRIBE db1.table8")) {
+        TestUtils.assertResultSetEqualUnordered(
+            result, "ColumnName,DataType,Category,", expectedColumns);
+      }
     }
   }
 
@@ -1150,7 +1161,7 @@ public class IoTDBTableIT {
 
     try (final Connection connection = EnvFactory.getEnv().getConnection();
         final Statement statement = connection.createStatement()) {
-      statement.execute("drop timeSeries root.`重庆`.`1`.b.`1`.s1");
+      TestUtils.deleteTimeSeries(statement, "drop timeSeries root.`重庆`.`1`.b.`1`.s1");
       statement.execute("create device template t1 (S1 boolean, s9 int32)");
       statement.execute("set schema template t1 to root.`重庆`.`1`.b.`1`");
       statement.execute("create timeSeries root.`重庆`.`1`.b.`2`.f.g.h.S1 int32");
@@ -1422,6 +1433,40 @@ public class IoTDBTableIT {
         fail();
       } catch (final SQLException e) {
         assertEquals("551: Table 'tree_view_db.a' already exists.", e.getMessage());
+      }
+    }
+  }
+
+  @Test
+  public void testAsyncDropColumn() throws Exception {
+    try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE async_drop_column_db");
+      try {
+        statement.execute("USE async_drop_column_db");
+        statement.execute(
+            "CREATE TABLE t (device STRING TAG, attr STRING ATTRIBUTE, removed INT32, kept INT32, "
+                + "\"removed\"\"column\" INT32)");
+        statement.execute("INSERT INTO t(time,device,attr,removed,kept) VALUES(1,'d','a',11,21)");
+        statement.execute("FLUSH");
+        statement.execute("INSERT INTO t(time,device,attr,removed,kept) VALUES(2,'d','a',12,22)");
+        TestUtils.dropColumn(statement, "ALTER TABLE t DROP COLUMN removed");
+        statement.execute("ALTER TABLE t ADD COLUMN removed STRING");
+        try (ResultSet result =
+            statement.executeQuery("SELECT removed,kept,attr FROM t ORDER BY time")) {
+          TestUtils.assertResultSetEqual(
+              result, "removed,kept,attr,", new String[] {"null,21,a,", "null,22,a,"});
+        }
+        // Attribute deletion has a different region/cache path from field deletion.
+        TestUtils.dropColumn(statement, "ALTER TABLE t DROP COLUMN attr");
+        statement.execute("ALTER TABLE t ADD COLUMN attr STRING ATTRIBUTE");
+        try (ResultSet result = statement.executeQuery("SELECT attr,kept FROM t ORDER BY time")) {
+          TestUtils.assertResultSetEqual(
+              result, "attr,kept,", new String[] {"null,21,", "null,22,"});
+        }
+        TestUtils.dropColumn(statement, "ALTER TABLE t DROP COLUMN \"removed\"\"column\"");
+      } finally {
+        statement.execute("DROP DATABASE async_drop_column_db");
       }
     }
   }

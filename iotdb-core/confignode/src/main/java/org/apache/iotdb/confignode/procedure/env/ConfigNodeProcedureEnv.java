@@ -407,14 +407,13 @@ public class ConfigNodeProcedureEnv {
         new DataNodeAsyncRequestContext<>(CnToDnAsyncRequestType.CREATE_SCHEMA_REGION);
 
     int requestId = 0;
-    for (Map.Entry<String, List<TRegionReplicaSet>> sgRegionsEntry :
+    for (Map.Entry<String, List<TRegionReplicaSet>> databaseRegionsEntry :
         createRegionGroupsPlan.getRegionGroupMap().entrySet()) {
-      String storageGroup = sgRegionsEntry.getKey();
-      List<TRegionReplicaSet> regionReplicaSets = sgRegionsEntry.getValue();
+      String database = databaseRegionsEntry.getKey();
+      List<TRegionReplicaSet> regionReplicaSets = databaseRegionsEntry.getValue();
       for (TRegionReplicaSet regionReplicaSet : regionReplicaSets) {
         for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
-          clientHandler.putRequest(
-              requestId, genCreateSchemaRegionReq(storageGroup, regionReplicaSet));
+          clientHandler.putRequest(requestId, genCreateSchemaRegionReq(database, regionReplicaSet));
           clientHandler.putNodeLocation(requestId, dataNodeLocation);
           requestId += 1;
         }
@@ -430,14 +429,13 @@ public class ConfigNodeProcedureEnv {
         new DataNodeAsyncRequestContext<>(CnToDnAsyncRequestType.CREATE_DATA_REGION);
 
     int requestId = 0;
-    for (Map.Entry<String, List<TRegionReplicaSet>> sgRegionsEntry :
+    for (Map.Entry<String, List<TRegionReplicaSet>> databaseRegionsEntry :
         createRegionGroupsPlan.getRegionGroupMap().entrySet()) {
-      String storageGroup = sgRegionsEntry.getKey();
-      List<TRegionReplicaSet> regionReplicaSets = sgRegionsEntry.getValue();
+      String database = databaseRegionsEntry.getKey();
+      List<TRegionReplicaSet> regionReplicaSets = databaseRegionsEntry.getValue();
       for (TRegionReplicaSet regionReplicaSet : regionReplicaSets) {
         for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
-          clientHandler.putRequest(
-              requestId, genCreateDataRegionReq(storageGroup, regionReplicaSet));
+          clientHandler.putRequest(requestId, genCreateDataRegionReq(database, regionReplicaSet));
           clientHandler.putNodeLocation(requestId, dataNodeLocation);
           requestId += 1;
         }
@@ -448,17 +446,17 @@ public class ConfigNodeProcedureEnv {
   }
 
   private TCreateSchemaRegionReq genCreateSchemaRegionReq(
-      String storageGroup, TRegionReplicaSet regionReplicaSet) {
+      String database, TRegionReplicaSet regionReplicaSet) {
     TCreateSchemaRegionReq req = new TCreateSchemaRegionReq();
-    req.setStorageGroup(storageGroup);
+    req.setStorageGroup(database);
     req.setRegionReplicaSet(regionReplicaSet);
     return req;
   }
 
   private TCreateDataRegionReq genCreateDataRegionReq(
-      String storageGroup, TRegionReplicaSet regionReplicaSet) {
+      String database, TRegionReplicaSet regionReplicaSet) {
     TCreateDataRegionReq req = new TCreateDataRegionReq();
-    req.setStorageGroup(storageGroup);
+    req.setStorageGroup(database);
     req.setRegionReplicaSet(regionReplicaSet);
     return req;
   }
@@ -533,8 +531,8 @@ public class ConfigNodeProcedureEnv {
                 .collect(Collectors.toList()));
   }
 
-  public List<TRegionReplicaSet> getAllReplicaSets(String storageGroup) {
-    return getPartitionManager().getAllReplicaSets(storageGroup);
+  public List<TRegionReplicaSet> getAllReplicaSets(String database) {
+    return getPartitionManager().getAllReplicaSets(database);
   }
 
   public List<TSStatus> createTriggerOnDataNodes(
@@ -759,6 +757,17 @@ public class ConfigNodeProcedureEnv {
   }
 
   public List<TSStatus> pushSingleTopicOnDataNode(ByteBuffer topicMeta) {
+    return pushSingleTopicMetaRequest(topicMeta).getResponseList().stream()
+        .map(TPushTopicMetaResp::getStatus)
+        .collect(Collectors.toList());
+  }
+
+  public Map<Integer, TPushTopicMetaResp> pushSingleTopicMetaToDataNodes(ByteBuffer topicMeta) {
+    return pushSingleTopicMetaRequest(topicMeta).getResponseMap();
+  }
+
+  private DataNodeAsyncRequestContext<TPushSingleTopicMetaReq, TPushTopicMetaResp>
+      pushSingleTopicMetaRequest(ByteBuffer topicMeta) {
     final Map<Integer, TDataNodeLocation> dataNodeLocationMap =
         configManager.getNodeManager().getRegisteredDataNodeLocations();
     final TPushSingleTopicMetaReq request = new TPushSingleTopicMetaReq().setTopicMeta(topicMeta);
@@ -769,20 +778,33 @@ public class ConfigNodeProcedureEnv {
     final long timeoutInMs = getRequiredSubscriptionMetadataRequestTimeoutInMs();
     sendRequiredMetadataRequest(clientHandler, timeoutInMs);
     fillMissingTopicPushMetaResponses(clientHandler, timeoutInMs);
-    return clientHandler.getResponseList().stream()
+    return clientHandler;
+  }
+
+  public List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop) {
+    return dropSingleTopicMetaRequest(topicNameToDrop, null).getResponseList().stream()
         .map(TPushTopicMetaResp::getStatus)
         .collect(Collectors.toList());
   }
 
-  public List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop) {
-    return dropSingleTopicOnDataNode(topicNameToDrop, null);
-  }
-
   public List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop, boolean isTableModel) {
-    return dropSingleTopicOnDataNode(topicNameToDrop, Boolean.valueOf(isTableModel));
+    return dropSingleTopicMetaRequest(topicNameToDrop, isTableModel).getResponseList().stream()
+        .map(TPushTopicMetaResp::getStatus)
+        .collect(Collectors.toList());
   }
 
-  private List<TSStatus> dropSingleTopicOnDataNode(String topicNameToDrop, Boolean isTableModel) {
+  public Map<Integer, TPushTopicMetaResp> dropSingleTopicMetaFromDataNodes(String topicNameToDrop) {
+    return dropSingleTopicMetaRequest(topicNameToDrop, null).getResponseMap();
+  }
+
+  public Map<Integer, TPushTopicMetaResp> dropSingleTopicMetaFromDataNodes(
+      String topicNameToDrop, boolean isTableModel) {
+    return dropSingleTopicMetaRequest(topicNameToDrop, Boolean.valueOf(isTableModel))
+        .getResponseMap();
+  }
+
+  private DataNodeAsyncRequestContext<TPushSingleTopicMetaReq, TPushTopicMetaResp>
+      dropSingleTopicMetaRequest(String topicNameToDrop, Boolean isTableModel) {
     final Map<Integer, TDataNodeLocation> dataNodeLocationMap =
         configManager.getNodeManager().getRegisteredDataNodeLocations();
     final TPushSingleTopicMetaReq request =
@@ -797,9 +819,7 @@ public class ConfigNodeProcedureEnv {
     final long timeoutInMs = getRequiredSubscriptionMetadataRequestTimeoutInMs();
     sendRequiredMetadataRequest(clientHandler, timeoutInMs);
     fillMissingTopicPushMetaResponses(clientHandler, timeoutInMs);
-    return clientHandler.getResponseList().stream()
-        .map(TPushTopicMetaResp::getStatus)
-        .collect(Collectors.toList());
+    return clientHandler;
   }
 
   public Map<Integer, TPushTopicMetaResp> pushMultiTopicMetaToDataNodes(
@@ -921,9 +941,16 @@ public class ConfigNodeProcedureEnv {
   }
 
   public Map<Integer, TPullCommitProgressResp> pullCommitProgressFromDataNodesBestEffort() {
+    return pullCommitProgressFromDataNodesBestEffort(false);
+  }
+
+  public Map<Integer, TPullCommitProgressResp> pullCommitProgressFromDataNodesBestEffort(
+      final boolean includeConsensusQueueReadiness) {
     final Map<Integer, TDataNodeLocation> dataNodeLocationMap =
         configManager.getNodeManager().getRegisteredDataNodeLocations();
-    final TPullCommitProgressReq request = new TPullCommitProgressReq();
+    final TPullCommitProgressReq request =
+        new TPullCommitProgressReq()
+            .setIncludeConsensusQueueReadiness(includeConsensusQueueReadiness);
 
     final DataNodeAsyncRequestContext<TPullCommitProgressReq, TPullCommitProgressResp>
         clientHandler =
@@ -1120,11 +1147,12 @@ public class ConfigNodeProcedureEnv {
                     .putIfAbsent(
                         dataNodeId,
                         new TPushTopicMetaResp(
-                            createMetadataTimeoutStatus(
-                                clientHandler.getRequestType(),
-                                dataNodeId,
-                                TSStatusCode.TOPIC_PUSH_META_ERROR,
-                                timeoutInMs))));
+                            DataNodeTransportFailureUtils.markTransportFailure(
+                                createMetadataTimeoutStatus(
+                                    clientHandler.getRequestType(),
+                                    dataNodeId,
+                                    TSStatusCode.TOPIC_PUSH_META_ERROR,
+                                    timeoutInMs)))));
   }
 
   private static void fillMissingConsumerGroupPushMetaResponses(
@@ -1159,11 +1187,12 @@ public class ConfigNodeProcedureEnv {
                     .putIfAbsent(
                         dataNodeId,
                         new TPullCommitProgressResp(
-                            createMetadataTimeoutStatus(
-                                clientHandler.getRequestType(),
-                                dataNodeId,
-                                TSStatusCode.EXECUTE_STATEMENT_ERROR,
-                                timeoutInMs))));
+                            DataNodeTransportFailureUtils.markTransportFailure(
+                                createMetadataTimeoutStatus(
+                                    clientHandler.getRequestType(),
+                                    dataNodeId,
+                                    TSStatusCode.EXECUTE_STATEMENT_ERROR,
+                                    timeoutInMs)))));
   }
 
   private static void fillMissingSubscriptionRuntimeResponses(

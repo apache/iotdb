@@ -29,6 +29,8 @@ import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
 import org.apache.iotdb.confignode.client.async.DataNodeTransportFailureUtils;
 import org.apache.iotdb.confignode.client.async.handlers.rpc.PipePushMetaRPCHandler;
 import org.apache.iotdb.confignode.client.async.handlers.rpc.subscription.ConsumerGroupPushMetaRPCHandler;
+import org.apache.iotdb.confignode.client.async.handlers.rpc.subscription.PullCommitProgressRPCHandler;
+import org.apache.iotdb.confignode.client.async.handlers.rpc.subscription.TopicPushMetaRPCHandler;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
@@ -41,10 +43,12 @@ import org.apache.iotdb.confignode.procedure.impl.pipe.task.DropPipeProcedureV2;
 import org.apache.iotdb.confignode.procedure.impl.subscription.consumer.AlterConsumerGroupProcedure;
 import org.apache.iotdb.confignode.procedure.store.ProcedureFactory;
 import org.apache.iotdb.confignode.rpc.thrift.TUnsubscribeReq;
+import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPushConsumerGroupMetaResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPushConsumerGroupMetaRespExceptionMessage;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaRespExceptionMessage;
+import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -157,6 +161,38 @@ public class DropSubscriptionProcedureTest {
       assertEquals(
           TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
           consumerGroupResponses.get(1).getStatus().getCode());
+
+      final Map<Integer, TPushTopicMetaResp> topicResponses = new HashMap<>();
+      new TopicPushMetaRPCHandler(
+              CnToDnAsyncRequestType.TOPIC_PUSH_SINGLE_META,
+              1,
+              target,
+              targetMap,
+              topicResponses,
+              new CountDownLatch(1))
+          .onError(exception);
+      assertEquals(
+          expectedTransportFailure,
+          DataNodeTransportFailureUtils.isTransportFailure(topicResponses.get(1).getStatus()));
+      assertEquals(
+          TSStatusCode.TOPIC_PUSH_META_ERROR.getStatusCode(),
+          topicResponses.get(1).getStatus().getCode());
+
+      final Map<Integer, TPullCommitProgressResp> progressResponses = new HashMap<>();
+      new PullCommitProgressRPCHandler(
+              CnToDnAsyncRequestType.PULL_COMMIT_PROGRESS,
+              1,
+              target,
+              targetMap,
+              progressResponses,
+              new CountDownLatch(1))
+          .onError(exception);
+      assertEquals(
+          expectedTransportFailure,
+          DataNodeTransportFailureUtils.isTransportFailure(progressResponses.get(1).getStatus()));
+      assertEquals(
+          TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(),
+          progressResponses.get(1).getStatus().getCode());
     }
   }
 
@@ -401,6 +437,32 @@ public class DropSubscriptionProcedureTest {
         Collections.emptyList(),
         readyDataNodeTracker.getReadyDataNodeIds(
             "topic", "group", existingMeta.visibleUnder(true), Collections.singleton(1)));
+  }
+
+  @Test
+  public void alterConsumerGroupShouldIgnoreOfflineTransportFailure() throws Exception {
+    final ConsumerGroupMeta existingMeta =
+        new ConsumerGroupMeta("group", 1, new ConsumerMeta("consumer", 1, Collections.emptyMap()));
+    final AlterConsumerGroupProcedure procedure = new AlterConsumerGroupProcedure();
+    procedure.setExistingConsumerGroupMeta(existingMeta);
+    procedure.setUpdatedConsumerGroupMeta(existingMeta.deepCopy());
+
+    final ConfigNodeProcedureEnv env = mockEnvWithNodeStatus(NodeStatus.Unknown);
+    final SubscriptionManager subscriptionManager = Mockito.mock(SubscriptionManager.class);
+    Mockito.when(env.getConfigManager().getSubscriptionManager()).thenReturn(subscriptionManager);
+    Mockito.when(subscriptionManager.getSubscriptionReadyDataNodeTracker())
+        .thenReturn(Mockito.mock(SubscriptionReadyDataNodeTracker.class));
+    Mockito.when(env.pushSingleConsumerGroupOnDataNode(Mockito.any(ByteBuffer.class)))
+        .thenReturn(
+            Collections.singletonMap(
+                1,
+                new TPushConsumerGroupMetaResp(
+                    transportFailureStatus(
+                        TSStatusCode.CONSUMER_PUSH_META_ERROR.getStatusCode(),
+                        "Connection refused"))));
+
+    procedure.executeFromOperateOnDataNodes(env);
+    procedure.rollbackFromOperateOnDataNodes(env);
   }
 
   @Test

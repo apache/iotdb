@@ -27,7 +27,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
-import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexAndFlushManager;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 
@@ -94,6 +94,8 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
     overridingProgressIndex = bindOverridingProgressIndex(originalEvents);
     bindTsFileDedupScopeID(anyOfOriginalEvents.getTsFileDedupScopeID());
     setTsFileParser(anyOfOriginalEvents.getTsFileParser());
+    setTsFileParserPreAllocatedMemorySizeInBytes(
+        anyOfOriginalEvents.getTsFileParserPreAllocatedMemorySizeInBytes());
   }
 
   private static boolean bindIsWithMod(Set<PipeTsFileInsertionEvent> originalEvents) {
@@ -190,7 +192,7 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
   public void eliminateProgressIndex() {
     if (Objects.isNull(overridingProgressIndex) && Objects.nonNull(getTsFileDedupScopeID())) {
       for (final String originFilePath : originFilePaths) {
-        PipeTsFileEpochProgressIndexKeeper.getInstance()
+        PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
             .eliminateProgressIndex(dataRegionId, getTsFileDedupScopeID(), originFilePath);
       }
     }

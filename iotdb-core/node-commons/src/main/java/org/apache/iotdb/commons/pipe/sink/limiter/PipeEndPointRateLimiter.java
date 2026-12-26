@@ -23,9 +23,8 @@ import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 
-import com.google.common.util.concurrent.RateLimiter;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 
-import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
@@ -55,6 +54,14 @@ public class PipeEndPointRateLimiter {
     PipeEndPointRateLimiter.taskAgent = taskAgent;
   }
 
+  public static boolean isPipeAlive(final String pipeName, final long creationTime) {
+    final PipeTaskAgent finalTaskAgent = taskAgent;
+    // A processor can generate an event without the source Pipe's metadata.
+    return pipeName == null
+        || finalTaskAgent == null
+        || finalTaskAgent.isPipeAlive(pipeName, creationTime);
+  }
+
   public void acquire(final TEndPoint endPoint, long bytes) {
     if (endPoint == null) {
       return;
@@ -82,9 +89,7 @@ public class PipeEndPointRateLimiter {
         bytes,
         PipeConfig.getInstance().getRateLimiterHotReloadCheckIntervalMs(),
         TimeUnit.MILLISECONDS)) {
-      final PipeTaskAgent finalTaskAgent = taskAgent;
-      if (Objects.nonNull(finalTaskAgent)
-          && !finalTaskAgent.isPipeExisted(pipeName, creationTime)) {
+      if (!isPipeAlive(pipeName, creationTime)) {
         return false;
       }
     }

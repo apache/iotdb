@@ -24,18 +24,20 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.IConfigTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.executor.IConfigTaskExecutor;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropTriggerStatement;
 
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 
 public class DropTriggerTask implements IConfigTask {
   private final String triggerName;
+  private final boolean ifExistsCondition;
 
   public DropTriggerTask(DropTriggerStatement dropTriggerStatement) {
     this.triggerName = dropTriggerStatement.getTriggerName();
+    this.ifExistsCondition = dropTriggerStatement.hasIfExistsCondition();
   }
 
   @Override
   public ListenableFuture<ConfigTaskResult> execute(IConfigTaskExecutor configTaskExecutor)
       throws InterruptedException {
-    return configTaskExecutor.dropTrigger(triggerName);
+    return configTaskExecutor.dropTrigger(triggerName, ifExistsCondition);
   }
 }

@@ -96,7 +96,7 @@ public class TimestampInterval {
   private long getIntervalByCluster() {
     // get array of timestamp intervals
     long maxInterval = 0;
-    long minInterval = 9999999;
+    long minInterval = Long.MAX_VALUE;
     long[] intervals = new long[n];
     for (int i = 0; i < n - 1; i++) {
       intervals[i] = time[i + 1] - time[i];
@@ -110,7 +110,8 @@ public class TimestampInterval {
     int k = 3;
     long[] means = new long[k];
     for (int i = 0; i < k; i++) {
-      means[i] = minInterval + (i + 1) * (maxInterval - minInterval) / (k + 1);
+      long range = maxInterval - minInterval;
+      means[i] = minInterval + (i + 1) * (range / (k + 1)) + (i + 1) * (range % (k + 1)) / (k + 1);
     }
     long[][] distance = new long[n - 1][k];
     int[] results = new int[n - 1];
@@ -123,7 +124,7 @@ public class TimestampInterval {
     while (changed) {
       changed = false;
       for (int i = 0; i < n - 1; i++) {
-        long minDis = 99999999;
+        long minDis = Long.MAX_VALUE;
         int minDisId = 0;
         for (int j = 0; j < k; j++) {
           distance[i][j] = Math.abs(intervals[i] - means[j]);

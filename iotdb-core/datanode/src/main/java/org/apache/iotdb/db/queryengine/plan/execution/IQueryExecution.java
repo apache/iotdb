@@ -33,6 +33,18 @@ public interface IQueryExecution {
 
   void start();
 
+  /**
+   * Starts this execution and runs {@code beforeDispatch} before fragment instance dispatch begins.
+   * Implementations that separate planning from dispatch invoke the callback immediately before
+   * scheduler dispatch; the default implementation invokes it immediately before {@link #start()}.
+   */
+  default void startWithPreDispatch(Runnable beforeDispatch) {
+    if (beforeDispatch != null) {
+      beforeDispatch.run();
+    }
+    start();
+  }
+
   void stop(Throwable t);
 
   void stopAndCleanup(Throwable t);
@@ -44,6 +56,19 @@ public interface IQueryExecution {
   Optional<TsBlock> getBatchResult() throws IoTDBException;
 
   Optional<ByteBuffer> getByteBufferBatchResult() throws IoTDBException;
+
+  /**
+   * Returns whether {@link #getByteBufferBatchResult()} can provide a batch without waiting for the
+   * producer. Executions whose results are already materialized never block, hence the default.
+   */
+  default boolean isResultAvailable() {
+    return true;
+  }
+
+  /** Returns the pending fragment holder, or null if this execution does not fragment results. */
+  default PendingResultFragment getPendingResultFragment() {
+    return null;
+  }
 
   boolean hasNextResult();
 
@@ -82,6 +107,8 @@ public interface IQueryExecution {
    * finishes. On the other hand, if there is no active RPC, it means that the client has finished
    * fetching results or has not started fetching results yet, and the QueryExecution can be safely
    * cleaned up.
+   *
+   * @return true if an RPC of this query is in progress, false otherwise
    */
   boolean isActive();
 

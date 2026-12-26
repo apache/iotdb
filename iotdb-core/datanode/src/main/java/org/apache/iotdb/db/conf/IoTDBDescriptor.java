@@ -95,6 +95,7 @@ import java.nio.file.FileStore;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.ServiceLoader;
@@ -525,6 +526,18 @@ public class IoTDBDescriptor {
                     .getProperty(
                         "copy_to_allowed_export_dirs",
                         String.join(",", conf.getCopyToAllowedExportDirs()))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        String.join(",", conf.getReadTsFileAllowedDirs()))
                     .trim()
                     .split(","))
             .map(String::trim)
@@ -987,13 +1000,7 @@ public class IoTDBDescriptor {
         .setDfsClientFailoverProxyProvider(
             properties.getProperty(
                 "dfs_client_failover_proxy_provider", conf.getDfsClientFailoverProxyProvider()));
-    TSFileDescriptor.getInstance()
-        .getConfig()
-        .setPatternMatchingThreshold(
-            Integer.parseInt(
-                properties.getProperty(
-                    "pattern_matching_threshold",
-                    String.valueOf(conf.getPatternMatchingThreshold()))));
+    conf.setPatternMatchingThreshold(commonDescriptor.loadPatternMatchingThreshold(properties));
     TSFileDescriptor.getInstance()
         .getConfig()
         .setUseKerberos(
@@ -1067,6 +1074,9 @@ public class IoTDBDescriptor {
     // Timed flush memtable
     loadTimedService(properties);
 
+    // TVList block container pre-allocation
+    loadTVListProps(properties);
+
     // Set tsfile-format config
     loadTsFileProps(properties);
 
@@ -1131,6 +1141,8 @@ public class IoTDBDescriptor {
       commonConfig.setMaxRowsInCteBuffer(maxRowsInCteBuffer);
     }
 
+    loadPivotConfiguration(properties);
+
     loadFixedSizeLimitForQuery(
         properties, "mods_cache_size_limit_per_fi_in_bytes", conf::setModsCacheSizeLimitPerFI);
 
@@ -1192,6 +1204,30 @@ public class IoTDBDescriptor {
             properties.getProperty(
                 "schema_thread_count", Integer.toString(conf.getSchemaThreadCount()))));
 
+    // Sending policy is a startup setting. Decoding is always available for in-flight requests.
+    String compression = properties.getProperty("data_region_iot_log_compression", "NONE").trim();
+    try {
+      String normalizedCompression = compression.toUpperCase(Locale.ROOT);
+      switch (normalizedCompression) {
+        case "NONE":
+          conf.setIotLogCompressionType(CompressionType.UNCOMPRESSED);
+          break;
+        case "LZ4":
+        case "SNAPPY":
+        case "ZSTD":
+          conf.setIotLogCompressionType(CompressionType.valueOf(normalizedCompression));
+          break;
+        default:
+          throw new IllegalArgumentException();
+      }
+    } catch (IllegalArgumentException e) {
+      throw new IOException(
+          String.format(
+              DataNodeMiscMessages
+                  .EXCEPTION_INVALID_IOTCONSENSUS_LOG_COMPRESSION_CODEC_ARG_2B9C27F7,
+              compression),
+          e);
+    }
     loadIoTConsensusProps(properties);
     loadIoTConsensusV2Props(properties);
 
@@ -1720,11 +1756,7 @@ public class IoTDBDescriptor {
     if (newConfigCompactionThreadCount == conf.getCompactionThreadCount()) {
       return false;
     }
-    conf.setCompactionThreadCount(
-        Integer.parseInt(
-            properties.getProperty(
-                "compaction_thread_count",
-                ConfigurationFileUtils.getConfigurationDefaultValue("compaction_thread_count"))));
+    conf.setCompactionThreadCount(newConfigCompactionThreadCount);
     return true;
   }
 
@@ -2127,6 +2159,35 @@ public class IoTDBDescriptor {
       conf.setMqttMaxMessageSize(
           Integer.parseInt(properties.getProperty(IoTDBConstant.MQTT_MAX_MESSAGE_SIZE).trim()));
     }
+
+    if (properties.getProperty(IoTDBConstant.MQTT_TSFILE_TOPIC_PREFIX) != null) {
+      conf.setMqttTsFileTopicPrefix(
+          properties.getProperty(IoTDBConstant.MQTT_TSFILE_TOPIC_PREFIX).trim());
+    }
+
+    if (properties.getProperty(IoTDBConstant.MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES)
+        != null) {
+      conf.setMqttTsFileTabletConversionThresholdBytes(
+          Long.parseLong(
+              properties
+                  .getProperty(IoTDBConstant.MQTT_TSFILE_TABLET_CONVERSION_THRESHOLD_BYTES)
+                  .trim()));
+    }
+  }
+
+  /** Loads the pre-allocation switch; read on every list creation for hot reload. */
+  private void loadTVListProps(TrimProperties properties) {
+    String enableBlockPreallocation = properties.getProperty("enable_tvlist_block_preallocation");
+    if (enableBlockPreallocation == null) {
+      enableBlockPreallocation = "true";
+    }
+    conf.setEnableTVListBlockPreallocation(Boolean.parseBoolean(enableBlockPreallocation.trim()));
+
+    String ewmaWeight = properties.getProperty("tvlist_preallocation_ewma_weight");
+    if (ewmaWeight == null) {
+      ewmaWeight = "0.25";
+    }
+    conf.setTvListPreallocationEwmaWeight(Double.parseDouble(ewmaWeight.trim()));
   }
 
   // timed flush memtable
@@ -2186,11 +2247,15 @@ public class IoTDBDescriptor {
     }
   }
 
-  private String[][] parseDataDirs(String dataDirs) {
+  public static String[][] parseDataDirs(String dataDirs) {
     String[] tiers = dataDirs.split(IoTDBConstant.TIER_SEPARATOR);
     String[][] tierDataDirs = new String[tiers.length][];
     for (int i = 0; i < tiers.length; ++i) {
-      tierDataDirs[i] = tiers[i].split(",");
+      // keep the last empty string if the last tier is empty, so use split(",", -1)
+      // String[] tiers = "hot,;cold".split(";", -1); // ["hot,", "cold"]
+      // String[] firstTier = tiers[0].split(",", -1); // ["hot", ""]
+      // empty string means using IOTDB_HOME
+      tierDataDirs[i] = tiers[i].split(",", -1);
       for (int j = 0; j < tierDataDirs[i].length; j++) {
         tierDataDirs[i][j] = tierDataDirs[i][j].trim();
       }
@@ -2223,6 +2288,8 @@ public class IoTDBDescriptor {
       // update timed flush & close conf
       loadTimedService(properties);
       StorageEngine.getInstance().rebootTimedService();
+      // update TVList block container pre-allocation
+      loadTVListProps(properties);
       // update params of creating schema automatically
       boolean startUp = false;
       loadAutoCreateSchemaProps(properties, startUp);
@@ -2342,6 +2409,9 @@ public class IoTDBDescriptor {
       JVMCommonUtils.setDiskSpaceWarningThreshold(
           commonDescriptor.loadHotModifiedDiskSpaceWarningThreshold(properties));
 
+      // update pattern_matching_threshold in both IoTDBConfig and TSFileConfig
+      conf.setPatternMatchingThreshold(commonDescriptor.loadPatternMatchingThreshold(properties));
+
       commonDescriptor
           .getConfig()
           .setTimestampPrecisionCheckEnabled(
@@ -2415,6 +2485,8 @@ public class IoTDBDescriptor {
         commonConfig.setMaxRowsInCteBuffer(maxRowsInCteBuffer);
       }
 
+      loadPivotConfiguration(properties);
+
       // max sub-task num for information table scan
       int maxSubTaskNumForInformationTableScan =
           Integer.parseInt(
@@ -2449,11 +2521,73 @@ public class IoTDBDescriptor {
   // in both the startup (loadProperties) and hot-reload (loadHotModifiedProps) paths, so that
   // local *and* remote `show configuration` (which reads each node's own map over RPC) stay
   // correct.
+  private void loadPivotConfiguration(Properties properties) {
+    commonConfig.setPivotLimit(
+        parsePositivePivotInt(properties, "pivot_limit", commonConfig.getPivotLimit()));
+    commonConfig.setPivotInputBufferSizeInBytes(
+        parsePositivePivotLong(
+            properties,
+            "pivot_input_buffer_size_in_bytes",
+            commonConfig.getPivotInputBufferSizeInBytes()));
+    commonConfig.setPivotInputMaxRows(
+        parsePositivePivotInt(
+            properties, "pivot_input_max_rows", commonConfig.getPivotInputMaxRows()));
+  }
+
+  private int parsePositivePivotInt(Properties properties, String key, int previous) {
+    String value = properties.getProperty(key);
+    if (value == null) {
+      return previous;
+    }
+    try {
+      int parsed = Integer.parseInt(value.trim());
+      if (parsed > 0) {
+        return parsed;
+      }
+    } catch (NumberFormatException ignored) {
+      // A malformed or overflowing value does not replace the current effective value.
+    }
+    LOGGER.warn(
+        DataNodeMiscMessages.LOG_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_KEEPING_ARG_FCB21FF0,
+        key,
+        value,
+        previous);
+    return previous;
+  }
+
+  private long parsePositivePivotLong(Properties properties, String key, long previous) {
+    String value = properties.getProperty(key);
+    if (value == null) {
+      return previous;
+    }
+    try {
+      long parsed = Long.parseLong(value.trim());
+      if (parsed > 0) {
+        return parsed;
+      }
+    } catch (NumberFormatException ignored) {
+      // A malformed or overflowing value does not replace the current effective value.
+    }
+    LOGGER.warn(
+        DataNodeMiscMessages.LOG_INVALID_PIVOT_CONFIGURATION_VALUE_FOR_ARG_ARG_KEEPING_ARG_FCB21FF0,
+        key,
+        value,
+        previous);
+    return previous;
+  }
+
   private void overlayEffectiveConfigurationValues() {
     ConfigurationFileUtils.updateAppliedProperties(
         "cte_buffer_size_in_bytes", Long.toString(commonConfig.getCteBufferSize()));
     ConfigurationFileUtils.updateAppliedProperties(
         "max_rows_in_cte_buffer", Integer.toString(commonConfig.getMaxRowsInCteBuffer()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "pivot_limit", Integer.toString(commonConfig.getPivotLimit()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "pivot_input_buffer_size_in_bytes",
+        Long.toString(commonConfig.getPivotInputBufferSizeInBytes()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "pivot_input_max_rows", Integer.toString(commonConfig.getPivotInputMaxRows()));
     ConfigurationFileUtils.updateAppliedProperties(
         "max_sub_task_num_for_information_table_scan",
         Integer.toString(conf.getMaxSubTaskNumForInformationTableScan()));
@@ -2470,6 +2604,12 @@ public class IoTDBDescriptor {
         Integer.toString(conf.getMppDataExchangeMaxPayloadSizeInBytes()));
     ConfigurationFileUtils.updateAppliedProperties(
         DEFAULT_WAL_THRESHOLD_NAME[1], Long.toString(conf.getThrottleThreshold()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "enable_tvlist_block_preallocation",
+        Boolean.toString(conf.isEnableTVListBlockPreallocation()));
+    ConfigurationFileUtils.updateAppliedProperties(
+        "tvlist_preallocation_ewma_weight",
+        Double.toString(conf.getTvListPreallocationEwmaWeight()));
   }
 
   private void loadQuerySampleThroughput(TrimProperties properties) throws IOException {
@@ -2661,6 +2801,11 @@ public class IoTDBDescriptor {
     conf.setLoadActiveListeningFailDir(
         properties.getProperty(
             "load_active_listening_fail_dir", conf.getLoadActiveListeningFailDir()));
+    conf.setLoadActiveListeningFailDirMaxSizeInBytes(
+        Long.parseLong(
+            properties.getProperty(
+                "load_active_listening_fail_dir_max_size_in_bytes",
+                Long.toString(conf.getLoadActiveListeningFailDirMaxSizeInBytes()))));
     conf.setLoadActiveListeningPipeDir(
         properties.getProperty(
             "load_active_listening_pipe_dir", conf.getLoadActiveListeningPipeDir()));
@@ -2671,6 +2816,18 @@ public class IoTDBDescriptor {
                     .getProperty(
                         "copy_to_allowed_export_dirs",
                         String.join(",", conf.getCopyToAllowedExportDirs()))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        String.join(",", conf.getReadTsFileAllowedDirs()))
                     .trim()
                     .split(","))
             .map(String::trim)
@@ -2834,6 +2991,11 @@ public class IoTDBDescriptor {
         properties.getProperty(
             "load_active_listening_fail_dir",
             ConfigurationFileUtils.getConfigurationDefaultValue("load_active_listening_fail_dir")));
+    conf.setLoadActiveListeningFailDirMaxSizeInBytes(
+        Long.parseLong(
+            properties.getProperty(
+                "load_active_listening_fail_dir_max_size_in_bytes",
+                Long.toString(conf.getLoadActiveListeningFailDirMaxSizeInBytes()))));
     conf.setLoadActiveListeningPipeDir(
         properties.getProperty(
             "load_active_listening_pipe_dir", conf.getLoadActiveListeningPipeDir()));
@@ -2845,6 +3007,18 @@ public class IoTDBDescriptor {
                         "copy_to_allowed_export_dirs",
                         ConfigurationFileUtils.getConfigurationDefaultValue(
                             "copy_to_allowed_export_dirs"))
+                    .trim()
+                    .split(","))
+            .map(String::trim)
+            .filter(dir -> !dir.isEmpty())
+            .toArray(String[]::new));
+    conf.setReadTsFileAllowedDirs(
+        Arrays.stream(
+                properties
+                    .getProperty(
+                        "read_tsfile_allowed_dirs",
+                        ConfigurationFileUtils.getConfigurationDefaultValue(
+                            "read_tsfile_allowed_dirs"))
                     .trim()
                     .split(","))
             .map(String::trim)

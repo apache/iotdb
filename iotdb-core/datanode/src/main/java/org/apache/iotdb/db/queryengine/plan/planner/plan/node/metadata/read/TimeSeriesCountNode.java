@@ -32,10 +32,10 @@ import org.apache.iotdb.commons.schema.filter.SchemaFilter;
 import org.apache.iotdb.commons.schema.template.Template;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 
-import com.google.common.collect.Maps;
+import org.apache.ratis.thirdparty.com.google.common.collect.Maps;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
-import jakarta.validation.constraints.NotNull;
+import javax.annotation.Nonnull;
 
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -60,8 +60,8 @@ public class TimeSeriesCountNode extends SchemaQueryScanNode {
       PartialPath partialPath,
       boolean isPrefixPath,
       SchemaFilter schemaFilter,
-      @NotNull Map<Integer, Template> templateMap,
-      @NotNull PathPatternTree scope,
+      @Nonnull Map<Integer, Template> templateMap,
+      @Nonnull PathPatternTree scope,
       boolean includeSystemDatabase,
       boolean includeAuditDatabase) {
     super(id, partialPath, isPrefixPath, scope);

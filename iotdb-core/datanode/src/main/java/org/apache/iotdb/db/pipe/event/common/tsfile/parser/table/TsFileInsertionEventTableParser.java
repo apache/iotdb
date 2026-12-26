@@ -21,23 +21,24 @@ package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
+import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParser;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryBlock;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileInsertionEventParserMemoryManager;
-import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.TsFileParserType;
+import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.storageengine.load.converter.LoadTsFileDataTypeConverter;
-import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
-import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.File;
@@ -48,11 +49,6 @@ import java.util.Objects;
 
 public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser {
   private TsFileInsertionEventTableParserTabletIterator activeTabletIterator;
-
-  private final long startTime;
-  private final long endTime;
-  private final TablePattern tablePattern;
-  private final boolean isWithMod;
 
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForBatchData;
   private final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForChunk;
@@ -113,18 +109,12 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
         isWithMod,
         memoryManager);
 
-    this.isWithMod = isWithMod;
     try {
-      currentModifications =
-          isWithMod
-              ? ModsOperationUtil.loadModificationsFromTsFile(tsFile)
-              : PatternTreeMapFactory.getModsPatternTreeMap();
-      allocatedMemoryBlockForModifications =
-          allocateTabletMemory(
-              TsFileInsertionEventTableParser.class.getSimpleName() + "#modifications",
-              currentModifications.ramBytesUsed());
+      initializeModifications(isWithMod);
       this.allocatedMemoryBlockForChunk =
-          allocateTabletMemory(TsFileInsertionEventTableParser.class.getSimpleName() + "#chunk", 0);
+          allocateWithPreAllocationFallback(
+              TsFileInsertionEventTableParser.class.getSimpleName() + "#chunk",
+              tsFileParserPreAllocatedMemorySizeInBytes);
       this.allocatedMemoryBlockForBatchData =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#batchData", 0);
@@ -134,13 +124,7 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
       this.allocatedMemoryBlockForTableSchemas =
           allocateTabletMemory(
               TsFileInsertionEventTableParser.class.getSimpleName() + "#tableSchemas", 0);
-
-      this.startTime = startTime;
-      this.endTime = endTime;
-      this.tablePattern = pattern;
-
-      this.entity = entity;
-      tsFileSequenceReader = new TsFileSequenceReader(tsFile.getPath(), true, true);
+      openDataReader(false);
     } catch (final Exception e) {
       close();
       throw e;
@@ -195,6 +179,39 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
   }
 
   @Override
+  protected void recordParseStructure(final String taskID) {
+    if (activeTabletIterator == null) {
+      super.recordParseStructure(taskID);
+      return;
+    }
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseStructure(
+            taskID,
+            activeTabletIterator.getChunkCount(),
+            activeTabletIterator.getPageCount(),
+            activeTabletIterator.getSubsetCount(),
+            activeTabletIterator.getMaxSubsetColumns(),
+            activeTabletIterator.getMaxSubsetChunkMemory(),
+            activeTabletIterator.getMaxSubsetPageMemory(),
+            activeTabletIterator.getMaxSubsetTablets());
+  }
+
+  @Override
+  protected TsFileInsertionEventParserMemoryBlock getChunkMemoryBlock() {
+    return allocatedMemoryBlockForChunk;
+  }
+
+  @Override
+  protected TsFileInsertionEventParserMemoryBlock getPageMemoryBlock() {
+    return allocatedMemoryBlockForBatchData;
+  }
+
+  @Override
+  protected TsFileParserType getParserType() {
+    return TsFileParserType.TABLE;
+  }
+
+  @Override
   public Iterable<TabletInsertionEvent> toTabletInsertionEvents() {
     if (tabletInsertionIterable == null) {
       tabletInsertionIterable =
@@ -202,36 +219,157 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
               new Iterator<TabletInsertionEvent>() {
 
                 private TsFileInsertionEventTableParserTabletIterator tabletIterator;
-                private PipeRawTabletInsertionEvent nextEvent;
-                private Tablet currentTablet;
-                private Tablet bufferedTablet;
-                private boolean iterationClosed = false;
+                private PipeRawTabletInsertionEvent readyEvent;
+                private Tablet pendingTablet;
+                private RuntimeException deferredException;
+                private boolean iterationClosed;
 
                 @Override
                 public boolean hasNext() {
+                  if (readyEvent != null) {
+                    return true;
+                  }
+                  throwIfDeferredException();
+                  if (iterationClosed) {
+                    return false;
+                  }
                   try {
-                    if (nextEvent != null) {
+                    while (true) {
+                      if (pendingTablet != null) {
+                        final Tablet tablet = pendingTablet;
+                        pendingTablet = null;
+                        if (PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
+                          recordEmptyTablet();
+                          releaseTabletMemoryBlock();
+                          continue;
+                        }
+                        readyEvent = finalizeTablet(tablet);
+                        return true;
+                      }
+                      ensureTabletIterator();
+                      recordParseStartTime();
+                      if (!tabletIterator.hasNext()) {
+                        closeIteration();
+                        return false;
+                      }
+                      final Tablet tablet = tabletIterator.next();
+                      if (PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
+                        recordEmptyTablet();
+                        releaseTabletMemoryBlock();
+                        continue;
+                      }
+                      recordTabletMetrics(tablet, tabletIterator.getLastTabletBuildTimeNanos());
+                      readyEvent = finalizeTablet(tablet);
                       return true;
                     }
-
-                    if (currentTablet == null) {
-                      currentTablet = pollNextNonEmptyTablet();
-                    }
-                    if (currentTablet == null) {
-                      return false;
-                    }
-
-                    nextEvent =
-                        buildTabletInsertionEvent(currentTablet, !prepareNextNonEmptyTablet());
-                    currentTablet = null;
-                    return true;
-                  } catch (Exception e) {
+                  } catch (final PipeRuntimeOutOfMemoryCriticalException
+                      | LoadRuntimeOutOfMemoryException e) {
+                    throw e;
+                  } catch (final Exception e) {
                     if (!isMemoryPressureException(e)) {
-                      close();
+                      recordParseFailure(e);
+                      closeIterationOnFailure();
                     }
                     throw new PipeException(
                         DataNodePipeMessages.ERROR_WHILE_PARSING_TSFILE_INSERTION_EVENT, e);
                   }
+                }
+
+                @Override
+                public TabletInsertionEvent next() {
+                  if (!hasNext()) {
+                    throw new NoSuchElementException();
+                  }
+                  final PipeRawTabletInsertionEvent event = readyEvent;
+                  readyEvent = null;
+                  return event;
+                }
+
+                private PipeRawTabletInsertionEvent finalizeTablet(final Tablet tablet) {
+                  final boolean hasMore;
+                  try {
+                    hasMore = tabletIterator.hasNext();
+                  } catch (final PipeRuntimeOutOfMemoryCriticalException
+                      | LoadRuntimeOutOfMemoryException e) {
+                    pendingTablet = tablet;
+                    throw e;
+                  } catch (final RuntimeException e) {
+                    if (isMemoryPressureException(e)) {
+                      pendingTablet = tablet;
+                      throw e;
+                    }
+                    deferredException = e;
+                    return emitAndReleaseTablet(tablet, false);
+                  }
+                  final PipeRawTabletInsertionEvent event = emitAndReleaseTablet(tablet, !hasMore);
+                  if (!hasMore) {
+                    closeIteration();
+                  }
+                  return event;
+                }
+
+                private PipeRawTabletInsertionEvent emitAndReleaseTablet(
+                    final Tablet tablet, final boolean isLast) {
+                  try {
+                    return buildTabletInsertionEvent(tablet, true, isLast);
+                  } finally {
+                    releaseTabletMemoryBlock();
+                  }
+                }
+
+                private void ensureTabletIterator() throws IOException {
+                  if (tabletIterator != null) {
+                    return;
+                  }
+                  tabletIterator =
+                      new TsFileInsertionEventTableParserTabletIterator(
+                          tsFileSequenceReader,
+                          getMetadataReader(),
+                          entry ->
+                              (Objects.isNull(tablePattern)
+                                      || tablePattern.matchesTable(entry.getKey()))
+                                  && hasTablePrivilege(entry.getKey()),
+                          allocatedMemoryBlockForTablet,
+                          allocatedMemoryBlockForBatchData,
+                          allocatedMemoryBlockForChunk,
+                          allocatedMemoryBlockForChunkMeta,
+                          allocatedMemoryBlockForTableSchemas,
+                          currentModifications,
+                          startTime,
+                          endTime);
+                  activeTabletIterator = tabletIterator;
+                }
+
+                private void throwIfDeferredException() {
+                  if (deferredException == null) {
+                    return;
+                  }
+                  final RuntimeException failure = deferredException;
+                  deferredException = null;
+                  recordParseFailure(failure);
+                  closeIterationOnFailure();
+                  throw failure;
+                }
+
+                private void closeIteration() {
+                  if (iterationClosed) {
+                    return;
+                  }
+                  if (parseStartTimeRecorded && !parseEndTimeRecorded) {
+                    recordParseEndTime();
+                  }
+                  close();
+                  iterationClosed = true;
+                }
+
+                private void closeIterationOnFailure() {
+                  if (iterationClosed) {
+                    return;
+                  }
+                  pendingTablet = null;
+                  readyEvent = null;
+                  close();
+                  iterationClosed = true;
                 }
 
                 private boolean hasTablePrivilege(final String tableName) {
@@ -256,113 +394,6 @@ public class TsFileInsertionEventTableParser extends TsFileInsertionEventParser 
                             tableName));
                   }
                   return false;
-                }
-
-                private Tablet pollNextNonEmptyTablet() throws Exception {
-                  if (!prepareNextNonEmptyTablet()) {
-                    return null;
-                  }
-
-                  final Tablet tablet = bufferedTablet;
-                  bufferedTablet = null;
-                  return tablet;
-                }
-
-                private boolean prepareNextNonEmptyTablet() throws Exception {
-                  if (bufferedTablet != null) {
-                    return true;
-                  }
-                  if (iterationClosed) {
-                    return false;
-                  }
-
-                  if (tabletIterator == null) {
-                    tabletIterator =
-                        new TsFileInsertionEventTableParserTabletIterator(
-                            tsFileSequenceReader,
-                            entry ->
-                                (Objects.isNull(tablePattern)
-                                        || tablePattern.matchesTable(entry.getKey()))
-                                    && hasTablePrivilege(entry.getKey()),
-                            allocatedMemoryBlockForTablet,
-                            allocatedMemoryBlockForBatchData,
-                            allocatedMemoryBlockForChunk,
-                            allocatedMemoryBlockForChunkMeta,
-                            allocatedMemoryBlockForTableSchemas,
-                            currentModifications,
-                            startTime,
-                            endTime);
-                    activeTabletIterator = tabletIterator;
-                  }
-
-                  while (tabletIterator.hasNext()) {
-                    if (!parseStartTimeRecorded) {
-                      recordParseStartTime();
-                    }
-
-                    final Tablet tablet = tabletIterator.next();
-                    recordTabletMetrics(tablet);
-                    releaseTabletMemoryBlock();
-                    if (!PipeRawTabletInsertionEvent.isTabletEmpty(tablet)) {
-                      bufferedTablet = tablet;
-                      return true;
-                    }
-                  }
-
-                  closeIteration();
-                  return false;
-                }
-
-                private void closeIteration() {
-                  if (iterationClosed) {
-                    return;
-                  }
-
-                  if (parseStartTimeRecorded && !parseEndTimeRecorded) {
-                    recordParseEndTime();
-                  }
-                  close();
-                  iterationClosed = true;
-                }
-
-                private PipeRawTabletInsertionEvent buildTabletInsertionEvent(
-                    final Tablet tablet, final boolean needToReport) {
-                  return sourceEvent == null
-                      ? new PipeRawTabletInsertionEvent(
-                          Boolean.TRUE,
-                          null,
-                          null,
-                          null,
-                          tablet,
-                          true,
-                          null,
-                          0,
-                          pipeTaskMeta,
-                          sourceEvent,
-                          needToReport)
-                      : new PipeRawTabletInsertionEvent(
-                          Boolean.TRUE,
-                          sourceEvent.getSourceDatabaseNameFromDataRegion(),
-                          sourceEvent.getRawTableModelDataBase(),
-                          sourceEvent.getRawTreeModelDataBase(),
-                          tablet,
-                          true,
-                          sourceEvent.getPipeName(),
-                          sourceEvent.getCreationTime(),
-                          pipeTaskMeta,
-                          sourceEvent,
-                          needToReport);
-                }
-
-                @Override
-                public TabletInsertionEvent next() {
-                  if (!hasNext()) {
-                    throw new NoSuchElementException();
-                  }
-
-                  final TabletInsertionEvent next = nextEvent;
-                  nextEvent = null;
-                  return next;
                 }
               };
     }

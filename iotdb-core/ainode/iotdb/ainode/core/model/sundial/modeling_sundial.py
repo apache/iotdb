@@ -622,15 +622,21 @@ class SundialForPrediction(SundialPreTrainedModel, TSGenerationMixin):
             # 3 - Otherwise (past_length >= (input_ids.shape[1] // self.config.input_token_len)), let's assume input_ids only has unprocessed tokens.
 
         position_ids = kwargs.get("position_ids", None)
-        if attention_mask is not None and position_ids is None:
-            # create position_ids on the fly for batch generation
-            position_ids = attention_mask.long().cumsum(-1) - 1
-            position_ids.masked_fill_(attention_mask == 0, 1)
+        if attention_mask is not None:
+            # Transformers 5 may provide raw-sample positions from cache_position.
+            # Sundial embeds patches, so its positions must follow the patch-level
+            # attention mask prepared by TSGenerationMixin instead.
+            if (
+                position_ids is None
+                or position_ids.shape[-1] != attention_mask.shape[-1]
+            ):
+                position_ids = attention_mask.long().cumsum(-1) - 1
+                position_ids.masked_fill_(attention_mask == 0, 1)
             if past_key_values:
                 token_num = (
                     input_ids.shape[1] + self.config.input_token_len - 1
                 ) // self.config.input_token_len
-                position_ids = position_ids[:, -token_num:]
+                position_ids = position_ids[..., -token_num:]
 
         # if `inputs_embeds` are passed, we only want to use them in the 1st generation step
         if inputs_embeds is not None and past_key_values is None:

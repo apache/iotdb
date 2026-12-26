@@ -68,6 +68,8 @@ public class IoTDBMetricManager extends AbstractMetricManager {
     DistributionStatisticConfig distributionStatisticConfig =
         DistributionStatisticConfig.builder()
             .percentiles(0.5, 0.99)
+            // The +Inf bucket exposes the rolling observation count in Micrometer snapshots.
+            .serviceLevelObjectives(Double.POSITIVE_INFINITY)
             .bufferLength(2)
             .build()
             .merge(defaultHistogramConfig);

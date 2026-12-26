@@ -26,10 +26,13 @@ import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchem
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.TableSchema;
 import org.apache.iotdb.commons.queryengine.utils.cte.CteDataStore;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.db.queryengine.common.PivotInputStore;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.execution.operator.source.relational.CteScanOperator;
+import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
+import org.apache.iotdb.db.queryengine.plan.planner.memory.NotThreadSafeMemoryReservationManager;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
@@ -168,7 +171,42 @@ public class CteScanOperatorTest {
   }
 
   @Test
+  public void testPivotReservationSpansAllScans() throws Exception {
+    LocalExecutionPlanner planner = LocalExecutionPlanner.getInstance();
+    long before = planner.getFreeMemoryForOperators();
+    CteDataStore data = new CteDataStore(createTestTableSchema(), List.of(0, 1, 2), 4096, 10);
+    TsBlock block = createTestTsBlocks().get(0);
+    assertTrue(data.addTsBlock(block));
+    long valueBytes = 128;
+    assertTrue(data.tryReserveExtraBytes(valueBytes));
+    long bytes = block.getRetainedSizeInBytes() + valueBytes;
+    NotThreadSafeMemoryReservationManager reservation =
+        new NotThreadSafeMemoryReservationManager(queryId, PivotInputStore.class.getName());
+    reservation.reserveMemoryImmediately(bytes);
+    PivotInputStore input = new PivotInputStore(data, List.of(), List.of(), List.of(), reservation);
+    try {
+      assertEquals(before - bytes, planner.getFreeMemoryForOperators());
+      try (CteScanOperator first =
+              new CteScanOperator(operatorContext, planNodeId, input.getData(), queryId);
+          CteScanOperator second =
+              new CteScanOperator(operatorContext, planNodeId, input.getData(), queryId)) {
+        assertEquals(2, data.getCount());
+        assertEquals(before - bytes, planner.getFreeMemoryForOperators());
+        assertTrue(first.hasNext());
+        assertTrue(second.hasNext());
+      }
+      assertEquals(0, data.getCount());
+      assertEquals(before - bytes, planner.getFreeMemoryForOperators());
+    } finally {
+      input.clear();
+    }
+    assertEquals(before, planner.getFreeMemoryForOperators());
+  }
+
+  @Test
   public void testMultipleCteScanOperators() throws Exception {
+    LocalExecutionPlanner planner = LocalExecutionPlanner.getInstance();
+    long before = planner.getFreeMemoryForOperators();
     // Test reference counting with multiple operators
     CteScanOperator operator1 =
         new CteScanOperator(operatorContext, planNodeId, cteDataStore, queryId);
@@ -177,7 +215,8 @@ public class CteScanOperatorTest {
         new CteScanOperator(operatorContext, planNodeId, cteDataStore, queryId);
     assertEquals(2, cteDataStore.getCount());
 
-    assertEquals(904, cteDataStore.ramBytesUsed());
+    assertEquals(920, cteDataStore.ramBytesUsed());
+    assertEquals(before - cteDataStore.ramBytesUsed(), planner.getFreeMemoryForOperators());
 
     // Both operators should be able to read data
     assertTrue(operator1.hasNext());
@@ -185,7 +224,9 @@ public class CteScanOperatorTest {
 
     // Clean up
     operator1.close();
+    assertEquals(before - cteDataStore.ramBytesUsed(), planner.getFreeMemoryForOperators());
     operator2.close();
+    assertEquals(before, planner.getFreeMemoryForOperators());
   }
 
   private TableSchema createTestTableSchema() {

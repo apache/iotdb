@@ -391,4 +391,34 @@ public final class LibraryUdfMessages {
 
   public static final String EXCEPTION_PARAMETER_Q1_SHOULD_BE_SMALLER_THAN_Q3_74CEA186 =
       "参数 $q1$ 应小于 $q3$";
+
+  public static final String EXCEPTION_CHARACTER_TO_BE_ESCAPED_IS_MISSING_C97FB1AB =
+      "缺少待转义字符";
+
+  public static final String EXCEPTION_ILLEGAL_GROUP_REFERENCE_72F92CDE = "非法的分组引用";
+
+  public static final String EXCEPTION_NAMED_CAPTURING_GROUP_IS_MISSING_TRAILING_5B98E9CA =
+      "命名捕获组缺少右花括号 '}'";
+  public static final String EXCEPTION_INVALID_ARGUMENTS_FOR_ARG_EXPECTED_ARG_08860FCB = "%s 的参数无效。应为 %s。";
+  public static final String EXCEPTION_INVALID_ARG_VALUE_FOR_ARG_458DA099 = "参数 %s 的值无效，函数为 %s。";
+  public static final String EXCEPTION_FUNCTION_ARG_REQUIRES_STRICTLY_INCREASING_NON_NULL_TIMESTAMPS_IN_EACH_PARTITION_3C4D4D26 = "函数 %s 要求每个分区内的时间戳严格递增且非空。";
+  public static final String EXCEPTION_FUNCTION_ARG_EXCEEDED_THE_LIMIT_OF_ARG_ARG_REDUCE_THE_INPUT_RANGE_OR_PARTITION_SIZE_0F0B5A27 = "函数 %s 超过了 %d %s 的上限。请缩小输入范围或分区大小。";
+  public static final String EXCEPTION_CANNOT_EVALUATE_ARG_FOR_ARG_INPUT_ROWS_7CE48D1C = "无法计算 %s，输入行数为 %d。";
+  public static final String EXCEPTION_DUPLICATE_TIMESTAMP_ARG_IN_ARG_GROUP_BY_ALL_DEVICE_KEYS_DBFCDF24 = "时间戳 %d 在 %s 中重复。请按全部设备键分组。";
+  public static final String EXCEPTION_INVALID_SERIALIZED_STATE_FOR_ARG_ARG_BYTES_9F0EBF65 = "%s 的序列化状态无效（%d 字节）。";
+  public static final String EXCEPTION_ROWS_DF347A37 = "行";
+  public static final String EXCEPTION_CELLS_5C203840 = "单元格";
+  public static final String EXCEPTION_OUTPUT_ROWS_1F73947F = "输出行";
+  public static final String EXCEPTION_SAMPLES_6EF9161B = "样本";
+  public static final String EXCEPTION_ARG_REQUIRES_BETWEEN_ARG_AND_ARG_VALUE_COLUMNS_31C5395D = "%s 需要 %d 到 %d 列输入值。";
+  public static final String EXCEPTION_ARG_NEEDS_ONE_TIMESTAMP_OR_INT64_ORDERING_COLUMN_OUTSIDE_PARTITION_BY_E09FFD81 = "%s 需要一个不在 PARTITION BY 中的 TIMESTAMP 或 INT64 排序列。";
+  public static final String EXCEPTION_ARG_REQUIRES_A_PARTITION_OF_AT_LEAST_ARG_SAMPLES_573976D3 = "%s 要求每个分区至少包含 %d 个样本。";
+  public static final String EXCEPTION_INVALID_INPUT_SHAPE_OR_PARAMETER_COMBINATION_FOR_ARG_396272F6 = "%s 的输入形状或参数组合无效。";
+  public static final String EXCEPTION_ARG_EXPECTS_NUMERIC_VALUES_AND_AN_EXPLICIT_TIMESTAMP_OR_INT64_TIME_ARGUMENT_F2735D07 = "%s 需要数值输入和显式的 TIMESTAMP 或 INT64 时间参数。";
+  public static final String EXCEPTION_ARG_REQUIRES_A_CONSTANT_FLAG_WITHIN_A_GROUP_F211881C = "%s 要求同一组内的标志参数保持不变。";
+  public static final String EXCEPTION_ARG_CANNOT_USE_PARTITION_COLUMN_ARG_AS_AN_OUTPUT_COLUMN_23896A53 = "%s 不能将分区列 %s 用作输出列。";
+  public static final String EXCEPTION_FUNCTION_ARG_REQUIRES_EXACTLY_ARG_VALUE_COLUMNS_BUT_GOT_ARG_54137F37 = "函数 %s 需要 %d 个值列，实际有 %d 个。";
+  public static final String EXCEPTION_LSGREEDY_DID_NOT_CONVERGE_WITHIN_ARG_UPDATES_CHECK_CENTER_AND_SIGMA_OR_REDUCE_THE_INPUT_RANGE_EDC9089E = "LsGreedy 在 %d 次更新内未收敛。请检查 center 和 sigma，或缩小输入范围。";
+  public static final String EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_MIN_SPEED_AND_MAX_SPEED_WHEN_SPEEDS_VARY_BUT_THEIR_MAD_IS_WITHIN_ROUNDING_ERROR_EA8A0A3D = "速度存在变化但其 MAD 在舍入误差范围内时，valuerepair 需要显式指定 MIN_SPEED 和 MAX_SPEED。";
+  public static final String EXCEPTION_VALUEREPAIR_NEEDS_EXPLICIT_SIGMA_WHEN_THE_MAD_OF_SPEED_CHANGES_IS_WITHIN_ROUNDING_ERROR_EFA49B69 = "速度变化量的 MAD 在舍入误差范围内时，valuerepair 需要显式指定 SIGMA。";
 }

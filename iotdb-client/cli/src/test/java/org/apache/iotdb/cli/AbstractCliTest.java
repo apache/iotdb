@@ -20,6 +20,7 @@
 package org.apache.iotdb.cli;
 
 import org.apache.iotdb.cli.AbstractCli.OperationResult;
+import org.apache.iotdb.cli.i18n.CliMessages;
 import org.apache.iotdb.cli.type.ExitType;
 import org.apache.iotdb.cli.utils.CliContext;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
@@ -114,6 +115,65 @@ public class AbstractCliTest {
         assertTrue(output.contains(status.getMessage()));
         assertFalse(output.contains("The statement is executed successfully"));
       }
+    }
+  }
+
+  @Test
+  public void testServerMessageIsAppendedToSuccessMessage() throws Exception {
+    String sql = "DROP TABLE test_table";
+    String statusMessage =
+        "Table deletion task 123 has been submitted for asynchronous execution. "
+            + "Query information_schema.drop_table_procedures to check its progress.";
+    when(connection.getParams())
+        .thenReturn(new IoTDBConnectionParams("jdbc:iotdb://localhost:6667/"));
+    when(connection.getLastStatementMessage()).thenReturn(statusMessage);
+    Statement statement = mock(Statement.class);
+    when(connection.createStatement()).thenReturn(statement);
+    when(statement.execute(sql)).thenReturn(false);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (PrintStream printer = new PrintStream(out, true, StandardCharsets.UTF_8.name())) {
+      CliContext ctx = new CliContext(System.in, printer, System.err, ExitType.EXCEPTION);
+
+      AbstractCli.handleInputCmd(ctx, sql, connection);
+
+      String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
+      assertEquals(
+          String.format(
+                  CliMessages.LOG_MSG_ARG_240992E0,
+                  CliMessages.EXCEPTION_THE_STATEMENT_IS_EXECUTED_SUCCESSFULLY_B07F8CCB
+                      + " "
+                      + statusMessage)
+              + System.lineSeparator(),
+          output);
+    }
+  }
+
+  @Test
+  public void testNoOpServerMessageIsAppendedToSuccessMessage() throws Exception {
+    String sql = "DROP TABLE IF EXISTS missing_table";
+    String statusMessage =
+        "Table deletion is asynchronous. The specified table does not exist; no task was submitted.";
+    when(connection.getParams())
+        .thenReturn(new IoTDBConnectionParams("jdbc:iotdb://localhost:6667/"));
+    when(connection.getLastStatementMessage()).thenReturn(statusMessage);
+    Statement statement = mock(Statement.class);
+    when(connection.createStatement()).thenReturn(statement);
+    when(statement.execute(sql)).thenReturn(false);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    try (PrintStream printer = new PrintStream(out, true, StandardCharsets.UTF_8.name())) {
+      CliContext ctx = new CliContext(System.in, printer, System.err, ExitType.EXCEPTION);
+
+      AbstractCli.handleInputCmd(ctx, sql, connection);
+
+      String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
+      assertEquals(
+          String.format(
+                  CliMessages.LOG_MSG_ARG_240992E0,
+                  CliMessages.EXCEPTION_THE_STATEMENT_IS_EXECUTED_SUCCESSFULLY_B07F8CCB
+                      + " "
+                      + statusMessage)
+              + System.lineSeparator(),
+          output);
     }
   }
 

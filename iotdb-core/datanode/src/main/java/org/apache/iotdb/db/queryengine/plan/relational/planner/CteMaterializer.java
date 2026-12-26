@@ -55,7 +55,7 @@ import org.apache.iotdb.db.queryengine.statistics.StatisticLine;
 import org.apache.iotdb.mpp.rpc.thrift.TFetchFragmentInstanceStatisticsResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.type.TypeFactory;
@@ -128,7 +128,8 @@ public class CteMaterializer {
                   query.getFill(),
                   query.getOrderBy(),
                   query.getOffset(),
-                  query.getLimit());
+                  query.getLimit(),
+                  query.getTz());
         }
       }
       final ExecutionResult executionResult =
@@ -143,6 +144,7 @@ public class CteMaterializer {
                   table.getName()),
               LocalExecutionPlanner.getInstance().metadata,
               context.getCteQueries(),
+              context.getPivotInputStores(),
               context.getExplainType(),
               context.getExplainOutputFormat(),
               context.getTimeOut(),
@@ -212,7 +214,7 @@ public class CteMaterializer {
     return null;
   }
 
-  private TableSchema getTableSchema(DatasetHeader datasetHeader, String cteName) {
+  static TableSchema getTableSchema(DatasetHeader datasetHeader, String cteName) {
     final List<String> columnNames = datasetHeader.getRespColumns();
     final List<TSDataType> columnDataTypes = datasetHeader.getRespDataTypes();
     if (columnNames.size() != columnDataTypes.size()) {
@@ -254,7 +256,7 @@ public class CteMaterializer {
    * @param originalIndexList original column index list
    * @return adjusted column index list with sorted values preserving original positions
    */
-  private List<Integer> adjustColumnIndexMapping(List<Integer> originalIndexList) {
+  private static List<Integer> adjustColumnIndexMapping(List<Integer> originalIndexList) {
     if (originalIndexList == null || originalIndexList.isEmpty()) {
       return originalIndexList;
     }

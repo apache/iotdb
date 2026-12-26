@@ -35,13 +35,14 @@ import org.apache.iotdb.commons.path.IFullPath;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.DeviceContext;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
-import org.apache.iotdb.db.queryengine.common.QueryId;
+import org.apache.iotdb.db.queryengine.execution.schedule.DriverTaskAbortedException;
 import org.apache.iotdb.db.queryengine.metric.DriverSchedulerMetricSet;
 import org.apache.iotdb.db.queryengine.metric.QueryRelatedResourceMetricSet;
 import org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet;
@@ -106,6 +107,7 @@ import static org.apache.iotdb.db.queryengine.metric.DriverSchedulerMetricSet.RE
 import static org.apache.iotdb.db.storageengine.dataregion.VirtualDataRegion.EMPTY_QUERY_DATA_SOURCE;
 import static org.apache.iotdb.db.storageengine.dataregion.VirtualDataRegion.UNFINISHED_QUERY_DATA_SOURCE;
 import static org.apache.iotdb.rpc.TSStatusCode.DATE_OUT_OF_RANGE;
+import static org.apache.iotdb.rpc.TSStatusCode.SEMANTIC_ERROR;
 
 public class FragmentInstanceContext extends QueryContext {
 
@@ -162,9 +164,10 @@ public class FragmentInstanceContext extends QueryContext {
   // empty for zero time partitions
   private List<Long> timePartitions;
 
-  // An optimization during restart changes the time index from FILE TIME INDEX
-  // to DEVICE TIME INDEX, which may cause a related validation false positive.
-  private boolean ignoreNotExistsDevice = false;
+  // Queries can start before the data regions finish recovering after a restart. During that
+  // window the time index may still change from FILE TIME INDEX to DEVICE TIME INDEX, so an
+  // absent device must not be treated as corruption or remembered as absent.
+  private boolean isStorageEngineRecovering = false;
 
   private QueryDataSourceType queryDataSourceType = QueryDataSourceType.SERIES_SCAN;
 
@@ -182,8 +185,10 @@ public class FragmentInstanceContext extends QueryContext {
 
   // Outer query deadline (startTime + timeout) for IoTDBLocal UDF
   private long outerQueryDeadlineMs = -1L;
+  private long exchangeDeadlineMs = -1L;
 
-  private final Map<QueryId, DataNodeQueryContext> dataNodeQueryContextMap;
+  private QueryAttemptRegistry.Registration queryAttemptRegistration;
+  private boolean executionInitialized;
   private DataNodeQueryContext dataNodeQueryContext;
 
   // Used for EXPLAIN ANALYZE to cache statistics result when the FI is finished,
@@ -244,7 +249,7 @@ public class FragmentInstanceContext extends QueryContext {
       SessionInfo sessionInfo,
       IDataRegionForQuery dataRegion,
       TimePredicate globalTimePredicate,
-      Map<QueryId, DataNodeQueryContext> dataNodeQueryContextMap,
+      DataNodeQueryContext dataNodeQueryContext,
       long outerQueryDeadlineMs,
       boolean debug,
       boolean isVerbose) {
@@ -255,7 +260,7 @@ public class FragmentInstanceContext extends QueryContext {
             sessionInfo,
             dataRegion,
             globalTimePredicate,
-            dataNodeQueryContextMap,
+            dataNodeQueryContext,
             outerQueryDeadlineMs,
             debug,
             isVerbose);
@@ -265,6 +270,7 @@ public class FragmentInstanceContext extends QueryContext {
   }
 
   public static FragmentInstanceContext createFragmentInstanceContextForCompaction(long queryId) {
+    // Compaction is scheduled after this region's file resources have recovered.
     return new FragmentInstanceContext(queryId, null, null, null, false, false);
   }
 
@@ -359,7 +365,7 @@ public class FragmentInstanceContext extends QueryContext {
       SessionInfo sessionInfo,
       IDataRegionForQuery dataRegion,
       TimePredicate globalTimePredicate,
-      Map<QueryId, DataNodeQueryContext> dataNodeQueryContextMap,
+      DataNodeQueryContext dataNodeQueryContext,
       long outerQueryDeadlineMs,
       boolean debug,
       boolean verbose) {
@@ -375,8 +381,7 @@ public class FragmentInstanceContext extends QueryContext {
             ? null
             : globalTimePredicate.convertPredicateToTimeFilter(
                 sessionInfo.getZoneId(), TimestampPrecisionUtils.currPrecision);
-    this.dataNodeQueryContextMap = dataNodeQueryContextMap;
-    this.dataNodeQueryContext = dataNodeQueryContextMap.get(id.getQueryId());
+    this.dataNodeQueryContext = dataNodeQueryContext;
     this.memoryReservationManager =
         new ThreadSafeMemoryReservationManager(id.getQueryId(), this.getClass().getName());
   }
@@ -392,7 +397,6 @@ public class FragmentInstanceContext extends QueryContext {
     this.stateMachine = stateMachine;
     this.executionEndTime.set(END_TIME_INITIAL_VALUE);
     this.sessionInfo = sessionInfo;
-    this.dataNodeQueryContextMap = null;
     this.dataNodeQueryContext = null;
     this.memoryReservationManager =
         new ThreadSafeMemoryReservationManager(id.getQueryId(), this.getClass().getName());
@@ -410,7 +414,6 @@ public class FragmentInstanceContext extends QueryContext {
     this.stateMachine = stateMachine;
     this.executionEndTime.set(END_TIME_INITIAL_VALUE);
     this.sessionInfo = sessionInfo;
-    this.dataNodeQueryContextMap = null;
     this.dataNodeQueryContext = null;
     this.memoryReservationManager = memoryReservationManager;
   }
@@ -430,7 +433,6 @@ public class FragmentInstanceContext extends QueryContext {
     this.sessionInfo = sessionInfo;
     this.dataRegion = dataRegion;
     this.globalTimeFilter = globalTimeFilter;
-    this.dataNodeQueryContextMap = null;
     this.memoryReservationManager =
         new ThreadSafeMemoryReservationManager(id.getQueryId(), this.getClass().getName());
   }
@@ -452,7 +454,6 @@ public class FragmentInstanceContext extends QueryContext {
     this.queryId = queryId;
     this.id = null;
     this.stateMachine = null;
-    this.dataNodeQueryContextMap = null;
     this.dataNodeQueryContext = null;
     this.dataRegion = dataRegion;
     this.globalTimeFilter = timeFilter;
@@ -461,7 +462,7 @@ public class FragmentInstanceContext extends QueryContext {
 
   public void start() {
     long now = System.currentTimeMillis();
-    ignoreNotExistsDevice = !StorageEngine.getInstance().isReadyForNonReadWriteFunctions();
+    isStorageEngineRecovering = !StorageEngine.getInstance().isReadyForNonReadWriteFunctions();
     executionStartTime.compareAndSet(null, now);
     startNanos.compareAndSet(0, System.nanoTime());
 
@@ -533,6 +534,11 @@ public class FragmentInstanceContext extends QueryContext {
 
   private void updateStatsIfDone(FragmentInstanceState newState) {
     if (newState.isDone()) {
+      if (newState.isFailed() && dataNodeQueryContext != null) {
+        // A LAST query that declared last-cache entries may have thrown before putting back a
+        // valid value. Drop the whole entries of the devices declared by this query attempt.
+        dataNodeQueryContext.invalidateDeclaredLastCaches();
+      }
       long now = System.currentTimeMillis();
 
       // before setting the end times, make sure a start has been recorded
@@ -547,12 +553,6 @@ public class FragmentInstanceContext extends QueryContext {
       executionEndTime.compareAndSet(END_TIME_INITIAL_VALUE, now);
       endNanos.compareAndSet(0, System.nanoTime());
 
-      // release some query resource in FragmentInstanceContext
-      // why not release them in releaseResourceWhenAllDriversAreClosed() together?
-      // because we may have no chane to run the releaseResourceWhenAllDriversAreClosed which is
-      // called in callback of FragmentInstanceExecution
-      // FragmentInstanceExecution won't be created if we meet some errors like MemoryNotEnough
-      releaseDataNodeQueryContext();
       sourcePaths = null;
     }
   }
@@ -649,6 +649,9 @@ public class FragmentInstanceContext extends QueryContext {
       } else if (failure instanceof DateTimeParseException) {
         status = new TSStatus(DATE_OUT_OF_RANGE.getStatusCode());
         status.setMessage(failure.getMessage());
+      } else if (RegexUtils.isPatternAccessThresholdExceeded(failure)) {
+        status = new TSStatus(SEMANTIC_ERROR.getStatusCode());
+        status.setMessage(failure.getMessage());
       } else {
         LOGGER.warn(DataNodeQueryMessages.UNKNOWN_EXCEPTION, failure);
       }
@@ -673,12 +676,33 @@ public class FragmentInstanceContext extends QueryContext {
     return outerQueryDeadlineMs;
   }
 
+  void setExchangeDeadlineMs(long deadlineMs) {
+    exchangeDeadlineMs = deadlineMs;
+  }
+
+  public long getExchangeDeadlineMs() {
+    // Legacy coordinators only send the remaining FI timeout. Also honor an earlier local FI limit.
+    if (exchangeDeadlineMs < 0 || outerQueryDeadlineMs < 0) {
+      return Math.max(exchangeDeadlineMs, outerQueryDeadlineMs);
+    }
+    return Math.min(outerQueryDeadlineMs, exchangeDeadlineMs);
+  }
+
   public Optional<Throwable> getFailureCause() {
-    return Optional.ofNullable(
-        stateMachine.getFailureCauses().stream()
-            .filter(e -> e instanceof IoTDBException || e instanceof IoTDBRuntimeException)
-            .findFirst()
-            .orElse(stateMachine.getFailureCauses().peek()));
+    Throwable firstNonAborted = null;
+    Throwable first = null;
+    for (Throwable cause : stateMachine.getFailureCauses()) {
+      if (first == null) {
+        first = cause;
+      }
+      if (cause instanceof IoTDBException || cause instanceof IoTDBRuntimeException) {
+        return Optional.of(cause);
+      }
+      if (firstNonAborted == null && !(cause instanceof DriverTaskAbortedException)) {
+        firstNonAborted = cause;
+      }
+    }
+    return Optional.ofNullable(firstNonAborted != null ? firstNonAborted : first);
   }
 
   public Filter getGlobalTimeFilter() {
@@ -1352,7 +1376,15 @@ public class FragmentInstanceContext extends QueryContext {
    * be decreased.
    */
   public synchronized void releaseResource() {
-    finalizeUDFQuery();
+    try {
+      finalizeUDFQuery();
+      releaseResourceInternal();
+    } finally {
+      releaseDataNodeQueryContext();
+    }
+  }
+
+  private void releaseResourceInternal() {
     try {
       getQueryChunkReaders().close();
     } catch (IOException e) {
@@ -1486,16 +1518,24 @@ public class FragmentInstanceContext extends QueryContext {
         .recordExecutionCost(QUERY_RESOURCE_INIT, getInitQueryDataSourceCost());
   }
 
-  private void releaseDataNodeQueryContext() {
-    if (dataNodeQueryContextMap == null) {
-      // this process is in fetch schema, nothing need to release
-      return;
-    }
+  void setQueryAttemptRegistration(QueryAttemptRegistry.Registration registration) {
+    this.queryAttemptRegistration = registration;
+  }
 
-    if (dataNodeQueryContext.decreaseDataNodeFINum() == 0) {
-      dataNodeQueryContext = null;
-      dataNodeQueryContextMap.remove(id.getQueryId());
+  void setExecutionInitialized() {
+    executionInitialized = true;
+  }
+
+  boolean isExecutionInitialized() {
+    return executionInitialized;
+  }
+
+  synchronized void releaseDataNodeQueryContext() {
+    if (queryAttemptRegistration != null) {
+      queryAttemptRegistration.close();
+      queryAttemptRegistration = null;
     }
+    dataNodeQueryContext = null;
   }
 
   synchronized void adoptUDFQueryScope(UDFClassLoaderManager.QueryScope transferredScope) {
@@ -1637,8 +1677,9 @@ public class FragmentInstanceContext extends QueryContext {
     return unclosedSeqFileNum.get();
   }
 
-  public boolean ignoreNotExistsDevice() {
-    return ignoreNotExistsDevice;
+  @Override
+  public boolean isStorageEngineRecovering() {
+    return isStorageEngineRecovering;
   }
 
   /**

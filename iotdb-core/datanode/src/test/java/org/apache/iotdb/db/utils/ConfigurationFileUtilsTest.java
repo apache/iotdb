@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.utils;
 
+import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.db.utils.constant.TestConstant;
@@ -87,6 +88,21 @@ public class ConfigurationFileUtilsTest {
           "The format of configuration item [" + key + "] is incorrect",
           value.effectiveMode == ConfigurationFileUtils.EffectiveModeType.UNKNOWN);
     }
+  }
+
+  @Test
+  public void checkReadTsFileAllowedDirsIsHotReloadableAndSecurityProtected() throws IOException {
+    Assert.assertEquals(
+        ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD,
+        ConfigurationFileUtils.getConfigurationItemsFromTemplate(false)
+            .get("read_tsfile_allowed_dirs")
+            .effectiveMode);
+    Assert.assertEquals(
+        PrivilegeType.SECURITY,
+        ConfigurationFileUtils.getConfigurationItemPrivilege("read_tsfile_allowed_dirs"));
+    Assert.assertEquals(
+        ConfigurationFileUtils.getConfigurationItemPrivilege("copy_to_allowed_export_dirs"),
+        ConfigurationFileUtils.getConfigurationItemPrivilege("read_tsfile_allowed_dirs"));
   }
 
   /**

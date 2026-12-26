@@ -24,14 +24,12 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.ICoreQueryPla
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.IPlanVisitor;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
-import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeType;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.process.MultiChildProcessNode;
-import org.apache.iotdb.commons.queryengine.plan.relational.function.TableFunctionFactory;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganizationSpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.udf.api.relational.table.TableFunctionHandle;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
 import java.io.DataOutputStream;
@@ -42,8 +40,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static java.util.Objects.requireNonNull;
+import static org.apache.ratis.thirdparty.com.google.common.base.Preconditions.checkArgument;
 
 public class TableFunctionNode extends MultiChildProcessNode {
 
@@ -144,105 +142,25 @@ public class TableFunctionNode extends MultiChildProcessNode {
 
   @Override
   protected void serializeAttributes(ByteBuffer byteBuffer) {
-    PlanNodeType.TABLE_FUNCTION_NODE.serialize(byteBuffer);
-    ReadWriteIOUtils.write(name, byteBuffer);
-    byte[] bytes = tableFunctionHandle.serialize();
-    ReadWriteIOUtils.write(bytes.length, byteBuffer);
-    ReadWriteIOUtils.write(ByteBuffer.wrap(bytes), byteBuffer);
-    ReadWriteIOUtils.write(properOutputs.size(), byteBuffer);
-    properOutputs.forEach(symbol -> Symbol.serialize(symbol, byteBuffer));
-    ReadWriteIOUtils.write(tableArgumentProperties.size(), byteBuffer);
-    tableArgumentProperties.forEach(
-        properties -> {
-          ReadWriteIOUtils.write(properties.getArgumentName(), byteBuffer);
-          ReadWriteIOUtils.write(properties.isRowSemantics(), byteBuffer);
-          properties.getPassThroughSpecification().serialize(byteBuffer);
-          ReadWriteIOUtils.write(properties.getRequiredColumns().size(), byteBuffer);
-          properties.getRequiredColumns().forEach(symbol -> Symbol.serialize(symbol, byteBuffer));
-          ReadWriteIOUtils.write(
-              properties.getDataOrganizationSpecification().isPresent(), byteBuffer);
-          properties
-              .getDataOrganizationSpecification()
-              .ifPresent(specification -> specification.serialize(byteBuffer));
-          ReadWriteIOUtils.write(properties.isRequireRecordSnapshot(), byteBuffer);
-        });
+    throw unsupportedSerialization();
   }
 
   @Override
   protected void serializeAttributes(DataOutputStream stream) throws IOException {
-    PlanNodeType.TABLE_FUNCTION_NODE.serialize(stream);
-    ReadWriteIOUtils.write(name, stream);
-    byte[] bytes = tableFunctionHandle.serialize();
-    ReadWriteIOUtils.write(bytes.length, stream);
-    ReadWriteIOUtils.write(ByteBuffer.wrap(bytes), stream);
-    ReadWriteIOUtils.write(properOutputs.size(), stream);
-    for (Symbol symbol : properOutputs) {
-      Symbol.serialize(symbol, stream);
-    }
-    ReadWriteIOUtils.write(tableArgumentProperties.size(), stream);
-    for (TableArgumentProperties properties : tableArgumentProperties) {
-      ReadWriteIOUtils.write(properties.getArgumentName(), stream);
-      ReadWriteIOUtils.write(properties.isRowSemantics(), stream);
-      properties.getPassThroughSpecification().serialize(stream);
-      ReadWriteIOUtils.write(properties.getRequiredColumns().size(), stream);
-      for (Symbol symbol : properties.getRequiredColumns()) {
-        Symbol.serialize(symbol, stream);
-      }
-      ReadWriteIOUtils.write(properties.getDataOrganizationSpecification().isPresent(), stream);
-      if (properties.getDataOrganizationSpecification().isPresent()) {
-        properties.getDataOrganizationSpecification().get().serialize(stream);
-      }
-      ReadWriteIOUtils.write(properties.isRequireRecordSnapshot(), stream);
-    }
+    throw unsupportedSerialization();
   }
 
   public static TableFunctionNode deserialize(ByteBuffer byteBuffer) {
-    String name = ReadWriteIOUtils.readString(byteBuffer);
-    int size = ReadWriteIOUtils.readInt(byteBuffer);
-    byte[] bytes = ReadWriteIOUtils.readBytes(byteBuffer, size);
-    TableFunctionHandle tableFunctionHandle =
-        TableFunctionFactory.getTableFunction(name).createTableFunctionHandle();
-    tableFunctionHandle.deserialize(bytes);
-    size = ReadWriteIOUtils.readInt(byteBuffer);
-    ImmutableList.Builder<Symbol> properOutputs = ImmutableList.builder();
-    for (int i = 0; i < size; i++) {
-      properOutputs.add(Symbol.deserialize(byteBuffer));
-    }
-    size = ReadWriteIOUtils.readInt(byteBuffer);
-    ImmutableList.Builder<TableArgumentProperties> tableArgumentProperties =
-        ImmutableList.builder();
-    for (int i = 0; i < size; i++) {
-      String argumentName = ReadWriteIOUtils.readString(byteBuffer);
-      boolean rowSemantics = ReadWriteIOUtils.readBoolean(byteBuffer);
-      PassThroughSpecification passThroughSpecification =
-          PassThroughSpecification.deserialize(byteBuffer);
-      int requiredColumnsSize = ReadWriteIOUtils.readInt(byteBuffer);
-      ImmutableList.Builder<Symbol> requiredColumns = ImmutableList.builder();
-      for (int j = 0; j < requiredColumnsSize; j++) {
-        requiredColumns.add(Symbol.deserialize(byteBuffer));
-      }
-      Optional<DataOrganizationSpecification> dataOrganizationSpecification = Optional.empty();
-      if (ReadWriteIOUtils.readBoolean(byteBuffer)) {
-        dataOrganizationSpecification =
-            Optional.of(DataOrganizationSpecification.deserialize(byteBuffer));
-      }
-      boolean requireRecordSnapshot = ReadWriteIOUtils.readBoolean(byteBuffer);
-      tableArgumentProperties.add(
-          new TableArgumentProperties(
-              argumentName,
-              rowSemantics,
-              passThroughSpecification,
-              requiredColumns.build(),
-              dataOrganizationSpecification,
-              requireRecordSnapshot));
-    }
-    PlanNodeId planNodeId = PlanNodeId.deserialize(byteBuffer);
-    return new TableFunctionNode(
-        planNodeId,
-        name,
-        tableFunctionHandle,
-        properOutputs.build(),
-        tableArgumentProperties.build());
+    throw unsupportedSerialization();
+  }
+
+  private static UnsupportedOperationException unsupportedSerialization() {
+    return new UnsupportedOperationException(
+        QueryMessages
+            .EXCEPTION_LOGICAL_PLAN_NODE_ARG_MUST_BE_REWRITTEN_AS_ARG_BEFORE_SERIALIZATION_F8C080FA
+            .formatted(
+                TableFunctionNode.class.getSimpleName(),
+                TableFunctionProcessorNode.class.getSimpleName()));
   }
 
   @Override

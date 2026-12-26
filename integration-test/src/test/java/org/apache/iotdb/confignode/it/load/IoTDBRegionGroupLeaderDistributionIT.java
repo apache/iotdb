@@ -35,7 +35,6 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowRegionResp;
 import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.it.env.EnvFactory;
-import org.apache.iotdb.it.env.cluster.EnvUtils;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -109,10 +108,10 @@ public class IoTDBRegionGroupLeaderDistributionIT {
             new TSeriesPartitionSlot(1),
             new TTimeSlotList()
                 .setTimePartitionSlots(Collections.singletonList(new TTimePartitionSlot(100))));
-        Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> sgSlotsMap = new HashMap<>();
-        sgSlotsMap.put(DATABASE + i, seriesSlotMap);
+        Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> databaseSlotsMap = new HashMap<>();
+        databaseSlotsMap.put(DATABASE + i, seriesSlotMap);
         TDataPartitionTableResp dataPartitionTableResp =
-            client.getOrCreateDataPartitionTable(new TDataPartitionReq(sgSlotsMap));
+            client.getOrCreateDataPartitionTable(new TDataPartitionReq(databaseSlotsMap));
         Assert.assertEquals(
             TSStatusCode.SUCCESS_STATUS.getStatusCode(),
             dataPartitionTableResp.getStatus().getCode());
@@ -142,10 +141,10 @@ public class IoTDBRegionGroupLeaderDistributionIT {
             new TSeriesPartitionSlot(1),
             new TTimeSlotList()
                 .setTimePartitionSlots(Collections.singletonList(new TTimePartitionSlot(100))));
-        Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> sgSlotsMap = new HashMap<>();
-        sgSlotsMap.put(DATABASE + i, seriesSlotMap);
+        Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> databaseSlotsMap = new HashMap<>();
+        databaseSlotsMap.put(DATABASE + i, seriesSlotMap);
         TDataPartitionTableResp dataPartitionTableResp =
-            client.getOrCreateDataPartitionTable(new TDataPartitionReq(sgSlotsMap));
+            client.getOrCreateDataPartitionTable(new TDataPartitionReq(databaseSlotsMap));
         Assert.assertEquals(
             TSStatusCode.SUCCESS_STATUS.getStatusCode(),
             dataPartitionTableResp.getStatus().getCode());
@@ -159,7 +158,7 @@ public class IoTDBRegionGroupLeaderDistributionIT {
       EnvFactory.getEnv()
           .ensureNodeStatus(
               Collections.singletonList(EnvFactory.getEnv().getDataNodeWrapper(0)),
-              Collections.singletonList(EnvUtils.getNodeStatusAfterLocalStop()));
+              Collections.singletonList(NodeStatus.Stopped));
 
       // Only the two Running DataNodes keep RegionGroup leaders, and they share them evenly.
       awaitBalancedLeaderDistribution(client, TEST_DATA_NODE_NUM - 1);
@@ -184,10 +183,10 @@ public class IoTDBRegionGroupLeaderDistributionIT {
             new TSeriesPartitionSlot(1),
             new TTimeSlotList()
                 .setTimePartitionSlots(Collections.singletonList(new TTimePartitionSlot(100))));
-        Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> sgSlotsMap = new HashMap<>();
-        sgSlotsMap.put(DATABASE + i, seriesSlotMap);
+        Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> databaseSlotsMap = new HashMap<>();
+        databaseSlotsMap.put(DATABASE + i, seriesSlotMap);
         TDataPartitionTableResp dataPartitionTableResp =
-            client.getOrCreateDataPartitionTable(new TDataPartitionReq(sgSlotsMap));
+            client.getOrCreateDataPartitionTable(new TDataPartitionReq(databaseSlotsMap));
         Assert.assertEquals(
             TSStatusCode.SUCCESS_STATUS.getStatusCode(),
             dataPartitionTableResp.getStatus().getCode());

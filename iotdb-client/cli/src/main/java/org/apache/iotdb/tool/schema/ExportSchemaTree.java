@@ -32,15 +32,36 @@ import org.apache.tsfile.read.common.RowRecord;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.LongAdder;
 
 import static org.apache.iotdb.commons.schema.SchemaConstant.AUDIT_DATABASE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.SYSTEM_DATABASE;
 
 public class ExportSchemaTree extends AbstractExportSchema {
 
-  private static final IoTPrinter ioTPrinter = new IoTPrinter(System.out);
-  private static Session session;
+  /** Replaced by the tests, so that the summary an export prints can be asserted. */
+  static IoTPrinter ioTPrinter = new IoTPrinter(System.out);
+
+  /**
+   * Replaced by the tests with a mocked session, so that one SHOW TIMESERIES response can be fed.
+   */
+  static Session session;
+
+  /** The records the export had to leave out because a Tags or Attributes cell was not JSON. */
+  static final LongAdder skippedRecordNum = new LongAdder();
+
+  /**
+   * The status of the export.
+   *
+   * @return {@link Constants#CODE_ERROR} when at least one record could not be exported, so that a
+   *     lossy export never reports success
+   */
+  static int exportStatus() {
+    return skippedRecordNum.sum() == 0 ? Constants.CODE_OK : Constants.CODE_ERROR;
+  }
 
   public void init()
       throws InterruptedException, IoTDBConnectionException, StatementExecutionException {
@@ -72,9 +93,21 @@ public class ExportSchemaTree extends AbstractExportSchema {
     try {
       SessionDataSet sessionDataSet =
           session.executeQueryStatement("show timeseries " + pathPattern, timeout);
-      writeCsvFile(sessionDataSet, path, sessionDataSet.getColumnNames(), linesPerFile);
+      int skippedRecords =
+          writeCsvFile(sessionDataSet, path, sessionDataSet.getColumnNames(), linesPerFile);
       sessionDataSet.closeOperationHandle();
-      ioTPrinter.println(Constants.EXPORT_COMPLETELY);
+      if (skippedRecords > 0) {
+        // The file is incomplete, so neither this file nor the run may report success.
+        skippedRecordNum.add(skippedRecords);
+        ioTPrinter.println(
+            String.format(
+                CliMessages
+                    .MESSAGE_ARG_ARG_RECORDS_COULD_NOT_BE_EXPORTED_BECAUSE_THEIR_TAGS_OR_ATTRIBUTES_ARE_NOT_VALID_JSON_THE_EXPORT_IS_INCOMPLETE_4E2349AB,
+                path,
+                String.valueOf(skippedRecords)));
+      } else {
+        ioTPrinter.println(Constants.EXPORT_COMPLETELY);
+      }
     } catch (StatementExecutionException | IoTDBConnectionException | IOException e) {
       ioTPrinter.println(
           String.format(
@@ -83,12 +116,19 @@ public class ExportSchemaTree extends AbstractExportSchema {
     }
   }
 
-  private static void writeCsvFile(
+  /**
+   * Writes the records of one query into chunk files.
+   *
+   * @return the number of records that were left out because a Tags or Attributes cell could not be
+   *     parsed, so that the caller does not report a complete export
+   */
+  static int writeCsvFile(
       SessionDataSet sessionDataSet, String filePath, List<String> headers, int linesPerFile)
       throws IOException, IoTDBConnectionException, StatementExecutionException {
     int viewTypeIndex = headers.indexOf(Constants.HEADER_VIEW_TYPE);
     int timeseriesIndex = headers.indexOf(Constants.HEADER_TIMESERIES);
 
+    int skippedRecords = 0;
     int fileIndex = 0;
     boolean hasNext = true;
     while (hasNext) {
@@ -98,25 +138,20 @@ public class ExportSchemaTree extends AbstractExportSchema {
       while (i++ < linesPerFile) {
         if (sessionDataSet.hasNext()) {
           if (i == 1) {
-            csvPrinterWrapper.printRecord(Constants.HEAD_COLUMNS);
+            csvPrinterWrapper.printRecord(Constants.HEAD_COLUMNS_V2);
           }
           RowRecord rowRecord = sessionDataSet.next();
           List<Field> fields = rowRecord.getFields();
-          if (fields.get(timeseriesIndex).getStringValue().startsWith(SYSTEM_DATABASE + ".")
-              || fields.get(timeseriesIndex).getStringValue().startsWith(AUDIT_DATABASE + ".")
-              || !fields.get(viewTypeIndex).getStringValue().equals(Constants.BASE_VIEW_TYPE)) {
+          String timeseries = fields.get(timeseriesIndex).getStringValue();
+          if (timeseries.startsWith(SYSTEM_DATABASE + ".")
+              || timeseries.startsWith(AUDIT_DATABASE + ".")
+              || !Constants.BASE_VIEW_TYPE.equals(fields.get(viewTypeIndex).getStringValue())) {
             continue;
           }
-          Constants.HEAD_COLUMNS.forEach(
-              column -> {
-                Field field = fields.get(headers.indexOf(column));
-                String fieldStringValue = field.getStringValue();
-                if (!"null".equals(field.getStringValue())) {
-                  csvPrinterWrapper.print(fieldStringValue);
-                } else {
-                  csvPrinterWrapper.print("");
-                }
-              });
+          if (!printRecord(csvPrinterWrapper, headers, fields, timeseries)) {
+            skippedRecords++;
+            continue;
+          }
           csvPrinterWrapper.println();
         } else {
           hasNext = false;
@@ -127,5 +162,46 @@ public class ExportSchemaTree extends AbstractExportSchema {
       csvPrinterWrapper.flush();
       csvPrinterWrapper.close();
     }
+    return skippedRecords;
+  }
+
+  /**
+   * Writes the cells of one {@code SHOW TIMESERIES} record.
+   *
+   * @return {@code false} when the record must be skipped because a Tags or Attributes cell could
+   *     not be parsed, in which case nothing has been written for it
+   */
+  static boolean printRecord(
+      CSVPrinterWrapper csvPrinterWrapper,
+      List<String> headers,
+      List<Field> fields,
+      String timeseries) {
+    List<String> cells = new ArrayList<>(Constants.HEAD_COLUMNS_V2.size());
+    for (String column : Constants.HEAD_COLUMNS_V2) {
+      int index = headers.indexOf(column);
+      Field field = index < 0 ? null : fields.get(index);
+      String fieldStringValue = field == null ? null : field.getStringValue();
+      if (Constants.HEADER_TAGS.equals(column) || Constants.HEADER_ATTRIBUTES.equals(column)) {
+        Map<String, String> tags;
+        try {
+          tags = parseJsonCell(fieldStringValue);
+        } catch (RuntimeException e) {
+          ioTPrinter.println(
+              String.format(
+                  CliMessages
+                      .MESSAGE_FAILED_TO_PARSE_THE_ARG_COLUMN_OF_TIMESERIES_ARG_AS_JSON_THE_RECORD_IS_SKIPPED_ARG_35D898C8,
+                  column,
+                  timeseries,
+                  String.valueOf(e.getMessage())));
+          return false;
+        }
+        cells.add(toJsonCell(tags));
+      } else {
+        cells.add(
+            "null".equals(fieldStringValue) || fieldStringValue == null ? "" : fieldStringValue);
+      }
+    }
+    cells.forEach(csvPrinterWrapper::print);
+    return true;
   }
 }

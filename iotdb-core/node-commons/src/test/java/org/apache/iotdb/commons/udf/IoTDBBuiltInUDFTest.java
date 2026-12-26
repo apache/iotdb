@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.udf.builtin.UDTFAcos;
 import org.apache.iotdb.commons.udf.builtin.UDTFAsin;
 import org.apache.iotdb.commons.udf.builtin.UDTFAtan;
 import org.apache.iotdb.commons.udf.builtin.UDTFCeil;
+import org.apache.iotdb.commons.udf.builtin.UDTFCommonDerivative;
 import org.apache.iotdb.commons.udf.builtin.UDTFCos;
 import org.apache.iotdb.commons.udf.builtin.UDTFCosh;
 import org.apache.iotdb.commons.udf.builtin.UDTFDegrees;
@@ -31,6 +32,7 @@ import org.apache.iotdb.commons.udf.builtin.UDTFExp;
 import org.apache.iotdb.commons.udf.builtin.UDTFFloor;
 import org.apache.iotdb.commons.udf.builtin.UDTFLog;
 import org.apache.iotdb.commons.udf.builtin.UDTFLog10;
+import org.apache.iotdb.commons.udf.builtin.UDTFNonNegativeDerivative;
 import org.apache.iotdb.commons.udf.builtin.UDTFRadians;
 import org.apache.iotdb.commons.udf.builtin.UDTFSign;
 import org.apache.iotdb.commons.udf.builtin.UDTFSin;
@@ -46,7 +48,7 @@ import org.apache.iotdb.udf.api.customizer.parameter.UDFParameterValidator;
 import org.apache.iotdb.udf.api.customizer.parameter.UDFParameters;
 import org.apache.iotdb.udf.api.type.Type;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Assert;
@@ -173,6 +175,35 @@ public class IoTDBBuiltInUDFTest {
   @After
   public void cleanAttributes() {
     udfParametersList.forEach(udfParameters -> udfParameters.getAttributes().clear());
+  }
+
+  @Test
+  public void testDerivativesAtNanosecondPrecision() throws Exception {
+    assertDerivativeAtNanosecondPrecision(new UDTFCommonDerivative(), -0.001);
+    assertDerivativeAtNanosecondPrecision(new UDTFNonNegativeDerivative(), 0.001);
+  }
+
+  private void assertDerivativeAtNanosecondPrecision(UDTF udf, double expectedDecrease)
+      throws Exception {
+    long start = 1_700_000_000_000_000_000L;
+    PointCollector collector = Mockito.mock(PointCollector.class);
+    udf.beforeStart(udfParametersList.get(0), udtfConfigurations);
+    udf.transform(intRow(start, 1), collector);
+    udf.transform(intRow(start + 1, 3), collector);
+    udf.transform(intRow(start + 1001, 2), collector);
+    udf.transform(intRow(start + 1002, 2), collector);
+
+    Mockito.verify(collector).putDouble(start + 1, 2.0);
+    Mockito.verify(collector).putDouble(start + 1001, expectedDecrease);
+    Mockito.verify(collector).putDouble(start + 1002, 0.0);
+    Mockito.verifyNoMoreInteractions(collector);
+  }
+
+  private static Row intRow(long time, int value) throws IOException {
+    Row row = Mockito.mock(Row.class);
+    Mockito.when(row.getTime()).thenReturn(time);
+    Mockito.when(row.getInt(0)).thenReturn(value);
+    return row;
   }
 
   @Test

@@ -22,13 +22,18 @@ import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.db.exception.WriteProcessException;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTabletNode;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.PrimitiveMemTable;
 
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
+import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.datapoint.BooleanDataPoint;
 import org.apache.tsfile.write.record.datapoint.DataPoint;
@@ -39,12 +44,43 @@ import org.apache.tsfile.write.record.datapoint.LongDataPoint;
 import org.apache.tsfile.write.record.datapoint.StringDataPoint;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Test;
 
+import javax.management.ObjectName;
+
+import java.io.File;
+import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 
 public class MemUtilsTest {
+
+  // Binary record estimates include the retained reference width, while payload bytes are optional.
+  @Test
+  public void testFilePathRamBytes() throws Exception {
+    Assert.assertEquals(0, MemUtils.getFilePathRamBytes(null));
+    Assume.assumeTrue(
+        ManagementFactory.getPlatformMBeanServer()
+            .isRegistered(new ObjectName("com.sun.management:type=HotSpotDiagnostic")));
+    Field storage = String.class.getDeclaredField("value");
+    Assume.assumeTrue(storage.trySetAccessible());
+    for (String path :
+        new String[] {
+          "target/data/0123456789.tsfile",
+          "target/café/données.tsfile",
+          "target/数据/0123456789.tsfile"
+        }) {
+      long bytes =
+          RamUsageEstimator.shallowSizeOf(path)
+              + RamUsageEstimator.shallowSizeOf(storage.get(path));
+      Assert.assertEquals(bytes, MemUtils.getFilePathRamBytes(path));
+      File file = new File(path);
+      Assert.assertEquals(
+          RamUsageEstimator.shallowSizeOf(file) + bytes, MemUtils.getFileRamBytes(file));
+    }
+  }
 
   @Test
   public void getRecordSizeTest() {
@@ -52,9 +88,11 @@ public class MemUtilsTest {
     Assert.assertEquals(16, MemUtils.getRecordSize(TSDataType.INT64, 10, true));
     Assert.assertEquals(12, MemUtils.getRecordSize(TSDataType.FLOAT, 10.0, true));
     Assert.assertEquals(16, MemUtils.getRecordSize(TSDataType.DOUBLE, 10.0, true));
-    Assert.assertEquals(8, MemUtils.getRecordSize(TSDataType.TEXT, "10", false));
+    Assert.assertEquals(16, MemUtils.getRecordSize(TSDataType.TEXT, "10", false));
   }
 
+  // Non-aligned row estimates include fixed-width values and Binary reference width but defer
+  // Binary payload bytes to the separate text-data reservation.
   @Test
   public void getRecordSizeWithInsertRowNodeTest() {
     Object[] row = {1, 2L, 3.0f, 4.0d, new Binary("5", TSFileConfig.STRING_CHARSET)};
@@ -69,7 +107,7 @@ public class MemUtilsTest {
     dataTypes.add(TSDataType.DOUBLE);
     sizeSum += 8 + TSDataType.DOUBLE.getDataTypeSize();
     dataTypes.add(TSDataType.TEXT);
-    sizeSum += 8;
+    sizeSum += 8 + TSDataType.TEXT.getDataTypeSize();
     Assert.assertEquals(sizeSum, MemUtils.getRowRecordSize(dataTypes, row));
   }
 
@@ -205,8 +243,11 @@ public class MemUtilsTest {
     Assert.assertEquals(sizeSum, MemUtils.getTabletSize(insertNode, 0, 1));
   }
 
+  // Aligned inserts account for time and fixed-width fields here. Binary payloads are charged
+  // by TsFileProcessor before the MemTable write.
   @Test
-  public void getRecordSizeWithInsertAlignedTableNodeTest() throws IllegalPathException {
+  public void alignedTabletMemSizeExcludesBinaryPayload()
+      throws IllegalPathException, WriteProcessException {
     PartialPath device = new PartialPath("root.sg.d1");
     String[] measurements = {"s1", "s2", "s3", "s4", "s5"};
     Object[] columns = {
@@ -227,7 +268,6 @@ public class MemUtilsTest {
     dataTypes[3] = TSDataType.DOUBLE;
     sizeSum += TSDataType.DOUBLE.getDataTypeSize();
     dataTypes[4] = TSDataType.TEXT;
-    sizeSum += TSDataType.TEXT.getDataTypeSize();
     // time and index size
     sizeSum += 8 + 4;
     InsertTabletNode insertNode =
@@ -249,11 +289,15 @@ public class MemUtilsTest {
           new MeasurementSchema("s4", TSDataType.DOUBLE),
           new MeasurementSchema("s5", TSDataType.TEXT)
         });
-    Assert.assertEquals(sizeSum, MemUtils.getAlignedTabletSize(insertNode, 0, 1, null));
+    IMemTable table = new PrimitiveMemTable("root.sg", "0");
+    table.insertAlignedTablet(insertNode, 0, 1, null);
+    Assert.assertEquals(sizeSum, table.memSize());
   }
 
+  // A failed first measurement leaves only the second field and the two time/index pairs.
   @Test
-  public void getAlignedTabletSizeWithMarkedFailedMeasurementTest() throws IllegalPathException {
+  public void alignedTabletMemSizeSkipsFailedMeasurement()
+      throws IllegalPathException, WriteProcessException {
     PartialPath device = new PartialPath("root.sg.d1");
     String[] measurements = {"s1", "s2"};
     Object[] columns = {new int[] {1, 2}, new long[] {3, 4}};
@@ -278,7 +322,9 @@ public class MemUtilsTest {
 
     long sizeSum = 2L * TSDataType.INT64.getDataTypeSize();
     sizeSum += 2L * (8L + 4L);
-    Assert.assertEquals(sizeSum, MemUtils.getAlignedTabletSize(insertNode, 0, 2, null));
+    IMemTable table = new PrimitiveMemTable("root.sg", "0");
+    table.insertAlignedTablet(insertNode, 0, 2, null);
+    Assert.assertEquals(sizeSum, table.memSize());
   }
 
   @Test
@@ -300,6 +346,30 @@ public class MemUtilsTest {
 
     long sizeSum = 8 + TSDataType.INT32.getDataTypeSize();
     Assert.assertEquals(sizeSum, MemUtils.getTabletSize(insertNode, 0, 1));
+  }
+
+  // A bitmap-null non-aligned cell is compacted away and contributes neither value nor timestamp.
+  @Test
+  public void getTabletSizeIgnoresBitmapNullValueAndTimestamp() throws IllegalPathException {
+    PartialPath device = new PartialPath("root.sg.d1");
+    InsertTabletNode insertNode =
+        new InsertTabletNode(
+            new PlanNodeId(""),
+            device,
+            false,
+            new String[] {"s1"},
+            new TSDataType[] {TSDataType.INT32},
+            new long[] {1, 2, 3},
+            null,
+            new Object[] {new int[] {1, 2, 3}},
+            3);
+    insertNode.setMeasurementSchemas(
+        new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.INT32)});
+    BitMap nullValues = new BitMap(3);
+    nullValues.mark(1);
+    insertNode.setBitMaps(new BitMap[] {nullValues});
+
+    Assert.assertEquals(2 * (Long.BYTES + Integer.BYTES), MemUtils.getTabletSize(insertNode, 0, 3));
   }
 
   /** This method tests MemUtils.getStringMem() and MemUtils.getDataPointMem() */

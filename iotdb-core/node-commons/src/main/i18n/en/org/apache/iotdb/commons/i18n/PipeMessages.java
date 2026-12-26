@@ -204,6 +204,9 @@ public final class PipeMessages {
       "PipeReceiverReqDecompressedMaxLengthInBytes: {}";
   public static final String CONFIG_PIPE_AIR_GAP_RECEIVER_MAX_PAYLOAD_SIZE_IN_BYTES =
       "PipeAirGapReceiverMaxPayloadSizeInBytes: {}";
+  public static final String
+      CONFIG_PIPE_AIR_GAP_RECEIVER_PRE_AUTH_COMPRESSED_MAX_DECOMPRESSED_LENGTH_IN_BYTES =
+          "PipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes: {}";
   public static final String CONFIG_PIPE_RECEIVER_LOAD_CONVERSION_ENABLED =
       "PipeReceiverLoadConversionEnabled: {}";
   public static final String CONFIG_PIPE_PERIODICAL_LOG_MIN_INTERVAL_SECONDS =
@@ -400,6 +403,12 @@ public final class PipeMessages {
       "The subtask {} is already registered.";
   public static final String SUBTASK_NOT_REGISTERED = "The subtask {} is not registered.";
   public static final String SUBTASK_ALREADY_RUNNING = "The subtask {} is already running.";
+  public static final String
+      EXCEPTION_TIMED_OUT_AFTER_ARG_MS_WAITING_FOR_THE_FIRST_EXECUTION_OF_SUBTASK_ARG_71E546A8 =
+          "Timed out after %d ms waiting for the first execution of subtask %s";
+  public static final String
+      LOG_FIRST_EXECUTION_OF_SUBTASK_ARG_DID_NOT_START_BEFORE_THE_PIPE_TASK_STARTUP_DEADLINE_AE1C5F39 =
+          "First execution of subtask {} did not start before the pipe task startup deadline.";
   public static final String SUBTASK_STARTED = "The subtask {} is started to submit self.";
   public static final String SUBTASK_CLOSED = "The subtask {} is closed successfully.";
   public static final String
@@ -525,6 +534,8 @@ public final class PipeMessages {
   public static final String SSL_KEY_STORE_PATH_AND_PASSWORD_MUST_BE_SPECIFIED_TOGETHER =
       "SSL key-store path and password must be specified together under the same "
           + "alias: %s and %s, %s and %s, or %s and %s";
+  public static final String EXCEPTION_IOTDB_ASYNC_CLIENT_MANAGER_HAS_BEEN_CLOSED_8AD35373 =
+      "IoTDB async client manager has been closed";
   public static final String SYNC_CLIENT_MANAGER_CLOSED =
       "IoTDB sync client manager has been closed";
   public static final String REDIRECT_FILE_POSITION = "Redirect file position to {}.";
@@ -1121,6 +1132,8 @@ public final class PipeMessages {
   public static final String LOG_PIPE_ARG_ARG_ENCOUNTERED_AN_UNEXPECTED_HYBRIDPROGRESSINDEX_IN_ARG_PROGRESS_INDEX_ARG_7C578B17 =
       "Pipe {}@{} encountered an unexpected HybridProgressIndex in {}. Progress index: {}.";
   public static final String EXCEPTION_DECOMPRESSED_LENGTH_SHOULD_BETWEEN_0_ARG_BUT_GOT_ARG_488B3073 = "Decompressed length should be between 0 and %d, but got %d.";
+  public static final String MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889 = "Nested compressed pipe transfer requests are not supported.";
+  public static final String MESSAGE_NESTED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_BD9FE947 = "Nested pipe transfer requests are not supported.";
   public static final String EXCEPTION_COMMA_50AD1C01 = ", ";
   public static final String MESSAGE_NO_DATAPARTITIONTABLE_GENERATION_TASK_FOUND_4414BE55 = "No DataPartitionTable generation task found";
   public static final String MESSAGE_DATAPARTITIONTABLE_GENERATION_IN_PROGRESS_ARGPCTPCT_F433CBA8 = "DataPartitionTable generation in progress: %.1f%%";

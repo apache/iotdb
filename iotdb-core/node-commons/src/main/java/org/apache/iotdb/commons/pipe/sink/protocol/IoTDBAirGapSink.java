@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapELanguageConstant;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapOneByteResponse;
 import org.apache.iotdb.commons.pipe.sink.payload.airgap.AirGapUdpProtocol;
@@ -63,6 +64,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.CRC32;
@@ -71,6 +73,7 @@ import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CON
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_AIR_GAP_E_LANGUAGE_ENABLE_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_AIR_GAP_HANDSHAKE_TIMEOUT_MS_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_AIR_GAP_HANDSHAKE_TIMEOUT_MS_KEY;
+import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_AIR_GAP_STRICT_UDP_PACKET_SIZE_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_AIR_GAP_STRICT_UNIDIRECTIONAL_DEFAULT_VALUE;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_AIR_GAP_STRICT_UNIDIRECTIONAL_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_AIR_GAP_TRANSPORT_DEFAULT_VALUE;
@@ -181,7 +184,7 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
 
   protected static final PipeConfig PIPE_CONFIG = PipeConfig.getInstance();
 
-  protected final List<AirGapSocket> sockets = new ArrayList<>();
+  protected final List<AirGapSocket> sockets = new CopyOnWriteArrayList<>();
   protected final List<Boolean> isSocketAlive = new ArrayList<>();
   private long lastCheckClientStatusTimestamp = 0L;
 
@@ -327,7 +330,9 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
     udpPacketSizeInBytes =
         parameters.getIntOrDefault(
             Arrays.asList(CONNECTOR_AIR_GAP_UDP_PACKET_SIZE_KEY, SINK_AIR_GAP_UDP_PACKET_SIZE_KEY),
-            CONNECTOR_AIR_GAP_UDP_PACKET_SIZE_DEFAULT_VALUE);
+            strictUnidirectional
+                ? CONNECTOR_AIR_GAP_STRICT_UDP_PACKET_SIZE_DEFAULT_VALUE
+                : CONNECTOR_AIR_GAP_UDP_PACKET_SIZE_DEFAULT_VALUE);
     strictUdpSendIntervalNanos =
         TimeUnit.MILLISECONDS.toNanos(
             parameters.getIntOrDefault(
@@ -463,6 +468,9 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
     long position = 0;
     try (final RandomAccessFile reader = new RandomAccessFile(file, "r")) {
       while (true) {
+        if (!PipeEndPointRateLimiter.isPipeAlive(pipeName, creationTime)) {
+          return;
+        }
         final int readLength = reader.read(readBuffer);
         if (readLength == -1) {
           break;
@@ -533,7 +541,11 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
       final String pipeName, final long creationTime, final AirGapSocket socket, byte[] bytes)
       throws IOException {
     bytes = compressIfNeeded(bytes);
-    rateLimitIfNeeded(pipeName, creationTime, socket.getEndPoint(), bytes.length);
+    if (!rateLimitIfNeededAndCheckPipeAlive(
+        pipeName, creationTime, socket.getEndPoint(), bytes.length)) {
+      // A dropped Pipe is intentionally discarded, not a receiver error.
+      return true;
+    }
     return sendBytes(socket, bytes);
   }
 
@@ -750,6 +762,23 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
             AirGapELanguageConstant.E_LANGUAGE_PREFIX,
             bytes,
             AirGapELanguageConstant.E_LANGUAGE_SUFFIX));
+  }
+
+  @Override
+  public void abortTransfers() {
+    final List<AirGapSocket> activeSockets = new ArrayList<>(sockets);
+    for (int i = 0; i < activeSockets.size(); ++i) {
+      final AirGapSocket socket = activeSockets.get(i);
+      if (socket == null) {
+        continue;
+      }
+
+      try {
+        socket.close();
+      } catch (final Exception e) {
+        LOGGER.warn(PipeMessages.FAILED_TO_CLOSE_CLIENT, i, e);
+      }
+    }
   }
 
   @Override

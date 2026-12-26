@@ -26,7 +26,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchem
 import org.apache.iotdb.db.queryengine.execution.operator.OperatorContext;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.utils.RamUsageEstimator;
@@ -71,11 +71,11 @@ public class TreeToTableViewAdaptorOperator implements ProcessOperator {
         columnsIndexArray,
         columnSchemas,
         currentDeviceEntry,
-        idColumnIndex -> getNthIdColumnValue(currentDeviceEntry, idColumnIndex));
+        tagColumnIndex -> getNthTagColumnValue(currentDeviceEntry, tagColumnIndex));
   }
 
-  private String getNthIdColumnValue(DeviceEntry deviceEntry, int idColumnIndex) {
-    return (String) extractor.extract(deviceEntry.getDeviceID(), idColumnIndex);
+  private String getNthTagColumnValue(DeviceEntry deviceEntry, int tagColumnIndex) {
+    return (String) extractor.extract(deviceEntry.getDeviceID(), tagColumnIndex);
   }
 
   @Override

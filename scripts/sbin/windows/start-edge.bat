@@ -81,7 +81,7 @@ if EXIST "%IOTDB_CONF%\windows\edge-env.bat" (
 	exit /b 1
 )
 
-set illegal_access_params=--add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED
+set illegal_access_params=--add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --enable-native-access=ALL-UNNAMED
 
 set CLASSPATH=%IOTDB_HOME%\lib\*
 set MAIN_CLASS=org.apache.iotdb.edge.EdgeNode

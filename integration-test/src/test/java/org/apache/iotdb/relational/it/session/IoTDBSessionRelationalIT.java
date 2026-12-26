@@ -20,6 +20,7 @@ package org.apache.iotdb.relational.it.session;
 
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.db.it.utils.TSDataTypeTestUtils;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertRowsNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertTabletNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.WALEntry;
@@ -68,6 +69,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
@@ -174,6 +176,68 @@ public class IoTDBSessionRelationalIT {
         cnt++;
       }
       assertEquals(30, cnt);
+    }
+  }
+
+  @Test
+  public void testInsertTabletIntoSpecifiedDatabase()
+      throws IoTDBConnectionException, StatementExecutionException {
+    try (ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
+      session.executeNonQueryStatement(
+          "CREATE TABLE db1.tablet_database (tag1 STRING TAG, m1 DOUBLE FIELD)");
+      session.executeNonQueryStatement(
+          "CREATE TABLE db2.tablet_database (tag1 STRING TAG, m1 DOUBLE FIELD)");
+
+      List<String> columnNames = Arrays.asList("tag1", "m1");
+      List<TSDataType> dataTypes = Arrays.asList(TSDataType.STRING, TSDataType.DOUBLE);
+      List<ColumnCategory> columnCategories =
+          Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD);
+      Tablet tablet = new Tablet("tablet_database", columnNames, dataTypes, columnCategories, 2);
+      for (int row = 0; row < 2; row++) {
+        tablet.addTimestamp(row, row);
+        tablet.addValue("tag1", row, "tag:" + row);
+        tablet.addValue("m1", row, row * 1.0);
+      }
+
+      session.insert(tablet, "db1");
+      session.executeNonQueryStatement("USE db1");
+      session.insert(tablet, "db2");
+      Tablet currentDatabaseTablet =
+          new Tablet("tablet_database", columnNames, dataTypes, columnCategories, 1);
+      currentDatabaseTablet.addTimestamp(0, 2);
+      currentDatabaseTablet.addValue("tag1", 0, "tag:2");
+      currentDatabaseTablet.addValue("m1", 0, 2.0);
+      session.insert(currentDatabaseTablet, null);
+
+      try (SessionDataSet dataSet =
+          session.executeQueryStatement("SELECT * FROM db1.tablet_database")) {
+        assertTrue(dataSet.hasNext());
+        dataSet.next();
+        assertTrue(dataSet.hasNext());
+        dataSet.next();
+        assertTrue(dataSet.hasNext());
+        dataSet.next();
+        assertFalse(dataSet.hasNext());
+      }
+      try (SessionDataSet dataSet =
+          session.executeQueryStatement("SELECT * FROM db2.tablet_database")) {
+        assertTrue(dataSet.hasNext());
+        dataSet.next();
+        assertTrue(dataSet.hasNext());
+        dataSet.next();
+        assertFalse(dataSet.hasNext());
+      }
+      try (SessionDataSet dataSet = session.executeQueryStatement("SHOW CURRENT_DATABASE")) {
+        assertTrue(dataSet.hasNext());
+        assertEquals("db1", dataSet.next().getField(0).getStringValue());
+      }
+
+      for (String invalidDatabase : Arrays.asList("", " ", "a.b", "root.treedb", "ROOT.treedb")) {
+        StatementExecutionException exception =
+            assertThrows(
+                StatementExecutionException.class, () -> session.insert(tablet, invalidDatabase));
+        assertEquals(TSStatusCode.ILLEGAL_PATH.getStatusCode(), exception.getStatusCode());
+      }
     }
   }
 
@@ -1468,50 +1532,41 @@ public class IoTDBSessionRelationalIT {
   }
 
   private void testOneCastWithTablet(
-      TSDataType from, TSDataType to, int testNum, boolean partialInsert)
+      ITableSession session,
+      TSDataType from,
+      TSDataType to,
+      String tableName,
+      boolean partialInsert)
       throws IoTDBConnectionException, StatementExecutionException {
-    try (ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
-      session.executeNonQueryStatement("USE \"db1\"");
-      // create a column with type of "to"
-      session.executeNonQueryStatement(
-          "CREATE TABLE table"
-              + testNum
-              + " (tag1 string tag,"
-              + "m1 "
-              + to.toString()
-              + " field)");
-      if (partialInsert) {
-        session.executeNonQueryStatement("SET CONFIGURATION enable_partial_insert='true'");
-      } else {
-        session.executeNonQueryStatement("SET CONFIGURATION enable_partial_insert='false'");
-      }
+    // create a column with type of "to"
+    session.executeNonQueryStatement(
+        "CREATE TABLE " + tableName + " (tag1 string tag," + "m1 " + to.toString() + " field)");
+    // insert a tablet with type of "from"
+    List<IMeasurementSchema> schemaList = new ArrayList<>();
+    schemaList.add(new MeasurementSchema("tag1", TSDataType.STRING));
+    schemaList.add(new MeasurementSchema("m1", from));
+    final List<ColumnCategory> columnTypes =
+        Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD);
+    Tablet tablet =
+        new Tablet(
+            tableName,
+            IMeasurementSchema.getMeasurementNameList(schemaList),
+            IMeasurementSchema.getDataTypeList(schemaList),
+            columnTypes,
+            15);
 
-      // insert a tablet with type of "from"
-      List<IMeasurementSchema> schemaList = new ArrayList<>();
-      schemaList.add(new MeasurementSchema("tag1", TSDataType.STRING));
-      schemaList.add(new MeasurementSchema("m1", from));
-      final List<ColumnCategory> columnTypes =
-          Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD);
-      Tablet tablet =
-          new Tablet(
-              "table" + testNum,
-              IMeasurementSchema.getMeasurementNameList(schemaList),
-              IMeasurementSchema.getDataTypeList(schemaList),
-              columnTypes,
-              15);
-
-      tablet.addTimestamp(0, 0);
-      tablet.addTimestamp(1, 1);
-      tablet.addValue(0, 0, "d1");
-      tablet.addValue(1, 0, "d1");
-      // the field in the first row is null
-      tablet.addValue("m1", 1, genValue(from, 1));
-      if (to.isCompatible(from)) {
-        // can cast, insert and check the result
-        session.insert(tablet);
-        // time, tag1, m1
-        SessionDataSet dataSet =
-            session.executeQueryStatement("select * from table" + testNum + " order by time");
+    tablet.addTimestamp(0, 0);
+    tablet.addTimestamp(1, 1);
+    tablet.addValue(0, 0, "d1");
+    tablet.addValue(1, 0, "d1");
+    // the field in the first row is null
+    tablet.addValue("m1", 1, genValue(from, 1));
+    if (to.isCompatible(from)) {
+      // can cast, insert and check the result
+      session.insert(tablet);
+      // time, tag1, m1
+      try (SessionDataSet dataSet =
+          session.executeQueryStatement("select * from " + tableName + " order by time")) {
         RowRecord rec = dataSet.next();
         assertEquals(0, rec.getFields().get(0).getLongV());
         assertEquals("d1", rec.getFields().get(1).toString());
@@ -1521,62 +1576,46 @@ public class IoTDBSessionRelationalIT {
         assertEquals("d1", rec.getFields().get(1).toString());
 
         switch (to) {
-          case BLOB:
-            assertEquals(genValue(to, 1), rec.getFields().get(2).getBinaryV());
-            break;
-          case DATE:
-            assertEquals(genValue(to, 1), rec.getFields().get(2).getDateV());
-            break;
-          case FLOAT:
-            assertEquals(genValue(to, 1), rec.getFields().get(2).getFloatV());
-            break;
-          case DOUBLE:
-            assertEquals(genValue(to, 1), rec.getFields().get(2).getDoubleV());
-            break;
-          case STRING:
-          case TEXT:
-            if (from == TSDataType.DATE) {
+          case BLOB -> assertEquals(genValue(to, 1), rec.getFields().get(2).getBinaryV());
+          case DATE -> assertEquals(genValue(to, 1), rec.getFields().get(2).getDateV());
+          case FLOAT -> assertEquals(genValue(to, 1), rec.getFields().get(2).getFloatV());
+          case DOUBLE -> assertEquals(genValue(to, 1), rec.getFields().get(2).getDoubleV());
+          case STRING, TEXT ->
               assertEquals(
                   new Binary(genValue(from, 1).toString(), StandardCharsets.UTF_8),
                   rec.getFields().get(2).getBinaryV());
-            } else {
-              assertEquals(
-                  new Binary(genValue(from, 1).toString(), StandardCharsets.UTF_8),
-                  rec.getFields().get(2).getBinaryV());
-            }
-            break;
-          default:
-            assertEquals(String.valueOf(genValue(from, 1)), rec.getFields().get(2).toString());
+          case BOOLEAN, INT32, INT64, TIMESTAMP ->
+              assertEquals(String.valueOf(genValue(from, 1)), rec.getFields().get(2).toString());
+          case VECTOR, UNKNOWN, OBJECT ->
+              throw new IllegalArgumentException("Unsupported data type: " + to);
         }
         assertFalse(dataSet.hasNext());
+      }
+    } else {
+      if (partialInsert) {
+        // cannot cast, but partial insert
+        try {
+          session.insert(tablet);
+          fail("Exception expected: from=" + from + ", to=" + to);
+        } catch (StatementExecutionException e) {
+          assertEquals(
+              "507: No column other than Time present, please check the request", e.getMessage());
+        }
+        // time, tag1, m1
+        try (SessionDataSet dataSet =
+            session.executeQueryStatement("select * from " + tableName + " order by time")) {
+          assertFalse(dataSet.hasNext());
+        }
       } else {
-        if (partialInsert) {
-          // cannot cast, but partial insert
-          try {
-            session.insert(tablet);
-            fail("Exception expected: from=" + from + ", to=" + to);
-          } catch (StatementExecutionException e) {
-            assertEquals(
-                "507: No column other than Time present, please check the request", e.getMessage());
-          }
-          // time, tag1, m1
-          try (SessionDataSet dataSet =
-              session.executeQueryStatement("select * from table" + testNum + " order by time")) {
-            assertFalse(dataSet.hasNext());
-          }
-        } else {
-          // cannot cast, expect an exception
-          try {
-            session.insert(tablet);
-            fail("Exception expected");
-          } catch (StatementExecutionException e) {
-            assertEquals(
-                "614: Incompatible data type of column m1: " + from + "/" + to, e.getMessage());
-          }
+        // cannot cast, expect an exception
+        try {
+          session.insert(tablet);
+          fail("Exception expected");
+        } catch (StatementExecutionException e) {
+          assertEquals(
+              "614: Incompatible data type of column m1: " + from + "/" + to, e.getMessage());
         }
       }
-
-      session.executeNonQueryStatement("DROP TABLE table" + testNum);
     }
   }
 
@@ -1697,25 +1736,40 @@ public class IoTDBSessionRelationalIT {
     }
   }
 
-  @Test
-  public void insertRelationalTabletWithAutoCastTest()
+  private void testAllCastsWithTablet(int testNum)
       throws IoTDBConnectionException, StatementExecutionException {
-    int testNum = 14;
     Set<TSDataType> dataTypes = TSDataTypeTestUtils.getSupportedTypes();
-    try {
-      for (TSDataType from : dataTypes) {
-        for (TSDataType to : dataTypes) {
-          System.out.println("from: " + from + ", to: " + to);
-          testOneCastWithTablet(from, to, testNum, false);
-          System.out.println("partial insert");
-          testOneCastWithTablet(from, to, testNum, true);
+    try (ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
+      session.executeNonQueryStatement("USE db1");
+      // Keep the complete matrix, but change cluster-wide configuration only once per mode.
+      for (boolean partialInsert : new boolean[] {false, true}) {
+        session.executeNonQueryStatement(
+            "SET CONFIGURATION enable_partial_insert='" + partialInsert + "'");
+        for (TSDataType from : dataTypes) {
+          for (TSDataType to : dataTypes) {
+            // Avoid waiting for asynchronous deletion before reusing a table name.
+            String tableName =
+                ("table" + testNum + "_" + partialInsert + "_" + from + "_" + to)
+                    .toLowerCase(Locale.ROOT);
+            testOneCastWithTablet(session, from, to, tableName, partialInsert);
+          }
         }
       }
     } finally {
+      // Configuration is global to this shared cluster, including when an assertion fails.
       try (ISession session = EnvFactory.getEnv().getSessionConnection()) {
+        // Tree SQL requires quoted configuration keys and values, unlike Table SQL above.
         session.executeNonQueryStatement("SET CONFIGURATION \"enable_partial_insert\"=\"true\"");
       }
     }
+    // Per-method teardown removes the databases and every matrix table in one operation.
+  }
+
+  // Check every supported type pair, null rows and both partial-insert modes through tablets.
+  @Test
+  public void insertRelationalTabletWithAutoCastTest()
+      throws IoTDBConnectionException, StatementExecutionException {
+    testAllCastsWithTablet(14);
   }
 
   @Test
@@ -1730,7 +1784,7 @@ public class IoTDBSessionRelationalIT {
       session.executeNonQueryStatement(
           "INSERT INTO table" + testNum + " (time, tag1, m1) VALUES (1, 'd1', 1)");
 
-      session.executeNonQueryStatement("DROP TABLE table" + testNum);
+      TestUtils.dropTable(session, "db1", "table" + testNum);
 
       session.executeNonQueryStatement(
           "CREATE TABLE table" + testNum + " (tag1 string tag, m1 double field)");
@@ -1791,24 +1845,11 @@ public class IoTDBSessionRelationalIT {
     }
   }
 
+  // Preserve this regression matrix of tablet casts, null rows and both partial-insert modes.
   @Test
   public void insertRelationalRowWithAutoCastTest()
       throws IoTDBConnectionException, StatementExecutionException {
-    int testNum = 17;
-    Set<TSDataType> dataTypes = TSDataTypeTestUtils.getSupportedTypes();
-
-    for (TSDataType from : dataTypes) {
-      for (TSDataType to : dataTypes) {
-        System.out.println("from: " + from + ", to: " + to);
-        testOneCastWithTablet(from, to, testNum, false);
-        System.out.println("partial insert");
-        testOneCastWithTablet(from, to, testNum, true);
-      }
-    }
-
-    try (ISession session = EnvFactory.getEnv().getSessionConnection()) {
-      session.executeNonQueryStatement("SET CONFIGURATION \"enable_partial_insert\"=\"true\"");
-    }
+    testAllCastsWithTablet(17);
   }
 
   @Test

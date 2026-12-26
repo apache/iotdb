@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.util;
 
 import org.apache.iotdb.commons.exception.IllegalPathException;
+import org.apache.iotdb.commons.path.AlignedPath;
 import org.apache.iotdb.commons.path.PatternTreeMap;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.utils.CompactionPathUtils;
@@ -34,6 +35,7 @@ import org.apache.tsfile.file.metadata.IDeviceID;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
@@ -90,7 +92,7 @@ public class ModsOperationUtil {
       long endTime,
       PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       boolean isTableModel) {
-    if (modifications == null) {
+    if (modifications == null || modifications.isEmpty()) {
       return false;
     }
 
@@ -101,19 +103,15 @@ public class ModsOperationUtil {
     }
 
     // Different logic for tree model and table model
-    if (isTableModel) {
-      // For table model: check if any modification affects the device and covers the time range
-      return mods.stream()
-          .anyMatch(
-              modification ->
-                  modification.getTimeRange().contains(startTime, endTime)
-                      && modification.affects(deviceID)
-                      && modification.affects(measurementID));
-    } else {
-      // For tree model: check if any modification covers the time range
-      return mods.stream()
-          .anyMatch(modification -> modification.getTimeRange().contains(startTime, endTime));
+    final List<ModEntry> relevant = new ArrayList<>();
+    for (final ModEntry modification : mods) {
+      if (isTableModel
+          && (!modification.affects(deviceID) || !modification.affects(measurementID))) {
+        continue;
+      }
+      relevant.add(modification);
     }
+    return coversRange(relevant, startTime, endTime);
   }
 
   /**
@@ -131,7 +129,14 @@ public class ModsOperationUtil {
       PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
       boolean isTableModel) {
 
-    List<ModsInfo> modsInfos = new ArrayList<>(measurements.size());
+    final List<ModsInfo> modsInfos = new ArrayList<>(measurements.size());
+    if (modifications == null || modifications.isEmpty()) {
+      // No modifications: every column gets an empty one, without building a path per column
+      for (int i = 0; i < measurements.size(); ++i) {
+        modsInfos.add(new ModsInfo(Collections.emptyList(), 0));
+      }
+      return modsInfos;
+    }
 
     for (final String measurement : measurements) {
       final List<ModEntry> mods =
@@ -158,10 +163,45 @@ public class ModsOperationUtil {
         filteredMods = mods;
       }
       // Store sorted mods and start index
-      modsInfos.add(new ModsInfo(ModificationUtils.sortAndMerge(filteredMods), 0));
+      modsInfos.add(new ModsInfo(sortAndMergeByTime(filteredMods), 0));
     }
 
     return modsInfos;
+  }
+
+  /**
+   * Initialize the mods of the time column of a device, which are the deletions that are not
+   * restricted to some measurements and thus delete the rows as a whole. The parser drops the rows
+   * deleted like this, exactly like a query on the TsFile, which applies those mods to the time
+   * column and filters the rows by the time column, does not return them either.
+   *
+   * @param deviceID device ID
+   * @param modifications modification records
+   * @param isTableModel whether the device belongs to table model
+   * @return mods information of the time column, whose mods list is empty if no row is deleted
+   */
+  public static ModsInfo initializeTimeMods(
+      final IDeviceID deviceID,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty()) {
+      return new ModsInfo(Collections.emptyList(), 0);
+    }
+
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, AlignedPath.VECTOR_PLACEHOLDER, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return new ModsInfo(Collections.emptyList(), 0);
+    }
+
+    // A modification that is restricted to some measurements only deletes cells of the rows, so
+    // only the modifications that affect every measurement are kept for the time column
+    final List<ModEntry> filteredMods =
+        mods.stream()
+            .filter(modification -> modification.affectsAll(deviceID))
+            .collect(Collectors.toList());
+    return new ModsInfo(
+        filteredMods.isEmpty() ? Collections.emptyList() : sortAndMergeByTime(filteredMods), 0);
   }
 
   private static List<ModEntry> getOverlappedMods(
@@ -175,6 +215,105 @@ public class ModsOperationUtil {
     } catch (final IllegalPathException e) {
       throw new PipeException(e.getMessage(), e);
     }
+  }
+
+  /**
+   * Whether the modification ranges cover every point of {@code [rangeStart, rangeEnd]} inside the
+   * query window. The modification list is sorted and merged, so a binary search finds the first
+   * overlapping range and the walk only needs to follow consecutive ranges.
+   */
+  public static boolean isRangeFullyDeleted(
+      final ModsInfo info,
+      final long rangeStart,
+      final long rangeEnd,
+      final long startTime,
+      final long endTime) {
+    if (info == null || info.getMods().isEmpty()) {
+      return false;
+    }
+    final long from = Math.max(rangeStart, startTime);
+    final long to = Math.min(rangeEnd, endTime);
+    if (from > to) {
+      return false;
+    }
+    final List<ModEntry> mods = info.getMods();
+    int low = 0;
+    int high = mods.size();
+    while (low < high) {
+      final int middle = (low + high) >>> 1;
+      if (mods.get(middle).getTimeRange().getMax() < from) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    long next = from;
+    for (int i = low; i < mods.size(); ++i) {
+      final var range = mods.get(i).getTimeRange();
+      if (range.getMin() > next) {
+        return false;
+      }
+      if (range.getMax() >= to) {
+        return true;
+      }
+      next = range.getMax() + 1;
+    }
+    return false;
+  }
+
+  /**
+   * Whether any modification overlaps the given series. Runs on the in-memory pattern map and does
+   * not read chunk metadata from the TsFile.
+   */
+  public static boolean hasOverlappingMods(
+      final IDeviceID deviceID,
+      final String measurementID,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty()) {
+      return false;
+    }
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, measurementID, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return false;
+    }
+    if (!isTableModel) {
+      return true;
+    }
+    for (final ModEntry mod : mods) {
+      if (mod.affects(deviceID) && mod.affects(measurementID)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Whether a modification deletes every measurement over the whole range, so the chunk can be
+   * skipped.
+   */
+  public static boolean isAllDeletedByTimeMods(
+      final IDeviceID deviceID,
+      final long startTime,
+      final long endTime,
+      final PatternTreeMap<ModEntry, PatternTreeMapFactory.ModsSerializer> modifications,
+      final boolean isTableModel) {
+    if (modifications == null || modifications.isEmpty() || startTime > endTime) {
+      return false;
+    }
+    final List<ModEntry> mods =
+        getOverlappedMods(deviceID, AlignedPath.VECTOR_PLACEHOLDER, modifications, isTableModel);
+    if (mods == null || mods.isEmpty()) {
+      return false;
+    }
+    final List<ModEntry> relevant = new ArrayList<>(mods.size());
+    for (final ModEntry mod : mods) {
+      if (mod.affectsAll(deviceID)) {
+        relevant.add(mod);
+      }
+    }
+    return coversRange(relevant, startTime, endTime);
   }
 
   /**
@@ -217,7 +356,7 @@ public class ModsOperationUtil {
       }
     } else {
       // Current index is beyond array bounds, all mods have been processed
-      clearModsAndReset(modsInfo);
+      markModsProcessed(modsInfo);
       return false;
     }
   }
@@ -235,8 +374,8 @@ public class ModsOperationUtil {
       List<ModEntry> mods, long time, int startIndex, ModsInfo modsInfo) {
     int searchIndex = binarySearchMods(mods, time, startIndex);
     if (searchIndex >= mods.size()) {
-      // All mods checked, clear mods list and reset index to 0
-      clearModsAndReset(modsInfo);
+      // All mods checked
+      markModsProcessed(modsInfo);
       return false;
     }
 
@@ -252,14 +391,67 @@ public class ModsOperationUtil {
     return true;
   }
 
+  private static boolean coversRange(
+      final List<ModEntry> modifications, final long startTime, final long endTime) {
+    if (modifications.isEmpty()) {
+      return false;
+    }
+    // Both callers build a private filtered list; never sort the shared pattern-map result.
+    modifications.sort(Comparator.comparing(ModEntry::getTimeRange));
+    long covered = startTime;
+    for (final ModEntry modification : modifications) {
+      final long min = modification.getTimeRange().getMin();
+      final long max = modification.getTimeRange().getMax();
+      if (max < covered) {
+        continue;
+      }
+      if (min > covered) {
+        return false;
+      }
+      if (max >= endTime) {
+        return true;
+      }
+      covered = max + 1;
+    }
+    return false;
+  }
+
   /**
-   * Clear mods list and reset index to 0
+   * Sorts the modifications that were filtered for one cell by time and merges the ranges that
+   * overlap or touch. {@link ModificationUtils#sortAndMerge} keeps the ranges apart when their
+   * predicates differ, which leaves the maximum of the ranges non-monotonic, while the binary
+   * search of {@link ModsInfo} relies on it. Once filtered, every entry deletes the same cell, so
+   * the predicate does not need to be compared.
+   */
+  private static List<ModEntry> sortAndMergeByTime(final List<ModEntry> source) {
+    if (source.size() <= 1) {
+      return source;
+    }
+    // The list can come from a shared PatternTreeMap cache. Never sort it in place.
+    final List<ModEntry> modifications = new ArrayList<>(source);
+    modifications.sort(Comparator.comparing(ModEntry::getTimeRange));
+    final List<ModEntry> merged = new ArrayList<>(modifications.size());
+    ModEntry current = modifications.get(0).clone();
+    for (int i = 1; i < modifications.size(); ++i) {
+      final ModEntry next = modifications.get(i);
+      if (ModificationUtils.canMerge(current.getTimeRange(), next.getTimeRange())) {
+        current.getTimeRange().merge(next.getTimeRange());
+      } else {
+        merged.add(current);
+        current = next.clone();
+      }
+    }
+    merged.add(current);
+    return merged;
+  }
+
+  /**
+   * Moves the cursor past the end. The list is kept because later passes still need it.
    *
    * @param modsInfo mods information to update
    */
-  private static void clearModsAndReset(ModsInfo modsInfo) {
-    modsInfo.setMods(Collections.emptyList());
-    modsInfo.setCurrentIndex(0);
+  private static void markModsProcessed(final ModsInfo modsInfo) {
+    modsInfo.setCurrentIndex(modsInfo.getMods().size());
   }
 
   /**

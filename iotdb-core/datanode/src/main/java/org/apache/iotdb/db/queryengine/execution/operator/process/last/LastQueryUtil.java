@@ -26,7 +26,7 @@ import org.apache.iotdb.db.queryengine.execution.aggregation.MaxTimeDescAccumula
 import org.apache.iotdb.db.queryengine.execution.aggregation.TreeAggregator;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.AggregationStep;
 
-import com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.TimeValuePair;
@@ -153,6 +153,24 @@ public class LastQueryUtil {
     // dataType
     builder.getColumnBuilder(2).writeBinary(tsBlock.getColumn(2).getBinary(index));
     builder.declarePosition();
+  }
+
+  /**
+   * Appends rows of {@code tsBlock} starting from {@code startIndex} to {@code builder} until the
+   * builder is full (by max_tsblock_line_number or max_tsblock_size_in_bytes) or there is no more
+   * row in {@code tsBlock}. If the builder is empty, at least one row is appended, so that a single
+   * row larger than max_tsblock_size_in_bytes can still be returned.
+   *
+   * @return the index of the first row in {@code tsBlock} which has not been appended
+   */
+  public static int appendLastValueUntilFull(
+      TsBlockBuilder builder, TsBlock tsBlock, int startIndex) {
+    int index = startIndex;
+    int positionCount = tsBlock.getPositionCount();
+    while (index < positionCount && !builder.isFull()) {
+      appendLastValue(builder, tsBlock, index++);
+    }
+    return index;
   }
 
   public static int compareTimeSeries(

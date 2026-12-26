@@ -98,7 +98,7 @@ import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogReader;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogWriter;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanDeserializer;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanSerializer;
-import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowSGMemoryImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowDatabaseMemoryImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.IMemMNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.info.TableDeviceInfo;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.req.IShowDevicesPlan;
@@ -136,8 +136,8 @@ import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
 import org.apache.iotdb.db.utils.SchemaUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import com.google.common.collect.ImmutableList;
-import com.google.common.collect.ImmutableMap;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
@@ -223,7 +223,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   private final DataNodeSchemaQuotaManager schemaQuotaManager =
       DataNodeSchemaQuotaManager.getInstance();
 
-  private MTreeBelowSGMemoryImpl mTree;
+  private MTreeBelowDatabaseMemoryImpl mTree;
   private TagManager tagManager;
   private IDeviceAttributeStore deviceAttributeStore;
   private DeviceAttributeCacheUpdater deviceAttributeCacheUpdater;
@@ -260,63 +260,89 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
       return;
     }
 
-    if (!ratisLogAppenderBufferReserved
-        && config
+    boolean reservedBufferMemoryInThisInvocation = false;
+    try {
+      if (!ratisLogAppenderBufferReserved
+          && config
+              .getSchemaRegionConsensusProtocolClass()
+              .equals(ConsensusFactory.RATIS_CONSENSUS)) {
+        final long memCost = config.getSchemaRatisConsensusLogAppenderBufferSizeMax();
+        if (!SystemInfo.getInstance().addDirectBufferMemoryCost(memCost)) {
+          throw new MetadataException(
+              DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_EXCEEDED
+                  + (SystemInfo.getInstance().getDirectBufferMemoryCost() + memCost)
+                  + DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_LIMIT
+                  + SystemInfo.getInstance().getTotalDirectBufferMemorySizeLimit());
+        }
+        ratisLogAppenderBufferReserved = true;
+        reservedBufferMemoryInThisInvocation = true;
+      }
+
+      initDir();
+
+      try {
+        // do not write log when recover
+        isRecovering = true;
+
+        deviceAttributeStore = new DeviceAttributeStore(regionStatistics);
+        deviceAttributeCacheUpdater =
+            new DeviceAttributeCacheUpdater(
+                regionStatistics, PathUtils.unQualifyDatabaseName(databaseFullPath));
+        tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
+        mTree =
+            new MTreeBelowDatabaseMemoryImpl(
+                PartialPath.getQualifiedDatabasePartialPath(databaseFullPath),
+                tagManager::readTags,
+                tagManager::readAttributes,
+                regionStatistics,
+                metric);
+
+        if (!config
             .getSchemaRegionConsensusProtocolClass()
             .equals(ConsensusFactory.RATIS_CONSENSUS)) {
-      final long memCost = config.getSchemaRatisConsensusLogAppenderBufferSizeMax();
-      if (!SystemInfo.getInstance().addDirectBufferMemoryCost(memCost)) {
-        throw new MetadataException(
-            DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_EXCEEDED
-                + (SystemInfo.getInstance().getDirectBufferMemoryCost() + memCost)
-                + DataNodeSchemaMessages.DIRECT_BUFFER_MEMORY_LIMIT
-                + SystemInfo.getInstance().getTotalDirectBufferMemorySizeLimit());
+          usingMLog = true;
+          initMLog();
+        } else {
+          usingMLog = false;
+        }
+
+        isRecovering = false;
+      } catch (final IOException e) {
+        logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_SCHEMA_INFO, schemaRegionDirPath, e);
       }
-      ratisLogAppenderBufferReserved = true;
-    }
-
-    initDir();
-
-    try {
-      // do not write log when recover
-      isRecovering = true;
-
-      deviceAttributeStore = new DeviceAttributeStore(regionStatistics);
-      deviceAttributeCacheUpdater =
-          new DeviceAttributeCacheUpdater(
-              regionStatistics, PathUtils.unQualifyDatabaseName(databaseFullPath));
-      tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
-      mTree =
-          new MTreeBelowSGMemoryImpl(
-              PartialPath.getQualifiedDatabasePartialPath(databaseFullPath),
-              tagManager::readTags,
-              tagManager::readAttributes,
-              regionStatistics,
-              metric);
-
-      if (!config
-          .getSchemaRegionConsensusProtocolClass()
-          .equals(ConsensusFactory.RATIS_CONSENSUS)) {
-        usingMLog = true;
-        initMLog();
-      } else {
-        usingMLog = false;
+      initialized = true;
+    } catch (final MetadataException | RuntimeException | Error e) {
+      try {
+        clear();
+      } catch (final RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
       }
-
-      isRecovering = false;
-    } catch (final IOException e) {
-      logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_SCHEMA_INFO, schemaRegionDirPath, e);
+      if (reservedBufferMemoryInThisInvocation) {
+        try {
+          releaseRatisLogAppenderBuffer();
+        } catch (final RuntimeException | Error cleanupException) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      throw e;
     }
-    initialized = true;
+  }
+
+  private void releaseRatisLogAppenderBuffer() {
+    if (ratisLogAppenderBufferReserved) {
+      SystemInfo.getInstance()
+          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
+      ratisLogAppenderBufferReserved = false;
+    }
   }
 
   private void initDir() throws SchemaDirCreationFailureException {
-    final File sgSchemaFolder = SystemFileFactory.INSTANCE.getFile(databaseDirPath);
-    if (!sgSchemaFolder.exists()) {
-      if (sgSchemaFolder.mkdirs()) {
+    final File databaseSchemaFolder = SystemFileFactory.INSTANCE.getFile(databaseDirPath);
+    if (!databaseSchemaFolder.exists()) {
+      if (databaseSchemaFolder.mkdirs()) {
         logger.info(DataNodeSchemaMessages.CREATE_DATABASE_SCHEMA_FOLDER, databaseDirPath);
       } else {
-        if (!sgSchemaFolder.exists()) {
+        if (!databaseSchemaFolder.exists()) {
           logger.error(
               DataNodeSchemaMessages.CREATE_DATABASE_SCHEMA_FOLDER_FAILED, databaseDirPath);
           throw new SchemaDirCreationFailureException(databaseDirPath);
@@ -479,6 +505,12 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
     }
   }
 
+  @Override
+  public synchronized void clearAndReleaseResources() {
+    clear();
+    releaseRatisLogAppenderBuffer();
+  }
+
   // endregion
 
   // region Interfaces for schema region Info query and operation
@@ -501,11 +533,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
     // delete all the schema region files
     SchemaRegionUtils.deleteSchemaRegionFolder(
         schemaRegionDirPath, logger, RegionMigrationFileRemoveRateLimiter.getInstance()::acquire);
-    if (ratisLogAppenderBufferReserved) {
-      SystemInfo.getInstance()
-          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
-      ratisLogAppenderBufferReserved = false;
-    }
+    releaseRatisLogAppenderBuffer();
   }
 
   // currently, this method is only used for cluster-ratis mode
@@ -607,7 +635,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
 
       snapshotStartTime = System.currentTimeMillis();
       mTree =
-          MTreeBelowSGMemoryImpl.loadFromSnapshot(
+          MTreeBelowDatabaseMemoryImpl.loadFromSnapshot(
               latestSnapshotRootDir,
               databaseFullPath,
               regionStatistics,
@@ -1489,6 +1517,7 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   @Override
   public void createOrUpdateTableDevice(final CreateOrUpdateTableDeviceNode node)
       throws MetadataException {
+    boolean createdDevice = false;
     for (int i = 0; i < node.getDeviceIdList().size(); i++) {
       final String databaseName = databaseFullPath;
       final String tableName = node.getTableName();
@@ -1499,19 +1528,32 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
       final List<String> attributeNameList = node.getAttributeNameList();
       final Object[] attributeValueList = node.getAttributeValueList().get(i);
 
-      mTree.createOrUpdateTableDevice(
-          tableName,
-          deviceId,
-          () ->
-              deviceAttributeStore.createAttribute(
-                  attributeNameList, attributeValueList, node.getTableName()),
-          pointer -> {
-            updateAttribute(
-                databaseName, tableName, deviceId, pointer, attributeNameList, attributeValueList);
-            deviceAttributeCacheUpdater.afterUpdate();
-          });
+      final boolean created =
+          mTree.createOrUpdateTableDevice(
+              tableName,
+              deviceId,
+              () ->
+                  deviceAttributeStore.createAttribute(
+                      attributeNameList, attributeValueList, node.getTableName()),
+              pointer -> {
+                // An empty attribute list only needs an existence check, not cache propagation.
+                if (!attributeNameList.isEmpty()) {
+                  updateAttribute(
+                      databaseName,
+                      tableName,
+                      deviceId,
+                      pointer,
+                      attributeNameList,
+                      attributeValueList);
+                  deviceAttributeCacheUpdater.afterUpdate();
+                }
+              });
+      createdDevice |= created;
     }
-    writeToMLog(node);
+    // Persist only when the request created a device or contains actual attribute updates.
+    if (createdDevice || !node.getAttributeNameList().isEmpty()) {
+      writeToMLog(node);
+    }
   }
 
   private void updateAttribute(
@@ -1761,13 +1803,14 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   public void rollbackTableDevicesBlackList(
       final RollbackTableDevicesBlackListNode rollbackTableDevicesBlackListNode)
       throws MetadataException {
+    final String tableName = rollbackTableDevicesBlackListNode.getTableName();
     final List<PartialPath> paths =
         DeleteDevice.constructPaths(
             PathUtils.unQualifyDatabaseName(databaseFullPath),
-            rollbackTableDevicesBlackListNode.getTableName(),
+            tableName,
             rollbackTableDevicesBlackListNode.getPatternInfo());
     for (final PartialPath pattern : paths) {
-      mTree.rollbackTableDeviceBlackList(pattern);
+      mTree.rollbackTableDeviceBlackList(tableName, pattern);
     }
     writeToMLog(rollbackTableDevicesBlackListNode);
   }

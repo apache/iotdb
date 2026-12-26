@@ -72,7 +72,7 @@ import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogReader;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.SchemaLogWriter;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanDeserializer;
 import org.apache.iotdb.db.schemaengine.schemaregion.logfile.visitor.SchemaRegionPlanSerializer;
-import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.MTreeBelowSGCachedImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.MTreeBelowDatabaseCachedImpl;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.memory.ReleaseFlushMonitor;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.mnode.ICachedMNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.req.IShowDevicesPlan;
@@ -168,9 +168,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   private boolean isClearing = false;
   private boolean ratisLogAppenderBufferReserved = false;
 
-  private final String storageGroupDirPath;
+  private final String databaseDirPath;
   private final String schemaRegionDirPath;
-  private final String storageGroupFullPath;
+  private final String databaseFullPath;
   private final SchemaRegionId schemaRegionId;
 
   // the log file writer
@@ -184,17 +184,17 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   private final DataNodeSchemaQuotaManager schemaQuotaManager =
       DataNodeSchemaQuotaManager.getInstance();
 
-  private MTreeBelowSGCachedImpl mtree;
+  private MTreeBelowDatabaseCachedImpl mtree;
   private TagManager tagManager;
 
   // region Interfaces and Implementation of initialization, snapshot, recover and clear
   public SchemaRegionPBTreeImpl(ISchemaRegionParams schemaRegionParams) throws MetadataException {
 
-    storageGroupFullPath = schemaRegionParams.getDatabase();
+    databaseFullPath = schemaRegionParams.getDatabase();
     this.schemaRegionId = schemaRegionParams.getSchemaRegionId();
 
-    storageGroupDirPath = config.getSchemaDir() + File.separator + storageGroupFullPath;
-    schemaRegionDirPath = storageGroupDirPath + File.separator + schemaRegionId.getId();
+    databaseDirPath = config.getSchemaDir() + File.separator + databaseFullPath;
+    schemaRegionDirPath = databaseDirPath + File.separator + schemaRegionId.getId();
     this.regionStatistics =
         new CachedSchemaRegionStatistics(
             schemaRegionId.getId(), schemaRegionParams.getSchemaEngineStatistics());
@@ -209,6 +209,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       return;
     }
 
+    boolean reservedBufferMemoryInThisInvocation = false;
     if (!ratisLogAppenderBufferReserved
         && config
             .getSchemaRegionConsensusProtocolClass()
@@ -222,42 +223,63 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
                 + SystemInfo.getInstance().getTotalDirectBufferMemorySizeLimit());
       }
       ratisLogAppenderBufferReserved = true;
+      reservedBufferMemoryInThisInvocation = true;
     }
-
-    initDir();
 
     try {
-      // do not write log when recover
-      isRecovering = true;
+      initDir();
+      try {
+        // do not write log when recover
+        isRecovering = true;
 
-      tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
-      mtree =
-          new MTreeBelowSGCachedImpl(
-              new PartialPath(storageGroupFullPath),
-              tagManager::readTags,
-              tagManager::readAttributes,
-              this::flushCallback,
-              measurementInitProcess(),
-              deviceInitProcess(),
-              schemaRegionId.getId(),
-              regionStatistics,
-              metric);
+        tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
+        mtree =
+            new MTreeBelowDatabaseCachedImpl(
+                new PartialPath(databaseFullPath),
+                tagManager::readTags,
+                tagManager::readAttributes,
+                this::flushCallback,
+                measurementInitProcess(),
+                deviceInitProcess(),
+                schemaRegionId.getId(),
+                regionStatistics,
+                metric);
 
-      if (!config
-          .getSchemaRegionConsensusProtocolClass()
-          .equals(ConsensusFactory.RATIS_CONSENSUS)) {
-        usingMLog = true;
-        initMLog();
-      } else {
-        usingMLog = false;
+        if (!config
+            .getSchemaRegionConsensusProtocolClass()
+            .equals(ConsensusFactory.RATIS_CONSENSUS)) {
+          usingMLog = true;
+          initMLog();
+        } else {
+          usingMLog = false;
+        }
+
+        isRecovering = false;
+      } catch (IOException e) {
+        logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_MTREE, databaseFullPath, e);
+        DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
       }
-
-      isRecovering = false;
-    } catch (IOException e) {
-      logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_MTREE, storageGroupFullPath, e);
-      DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
+      initialized = true;
+    } catch (MetadataException | RuntimeException | Error e) {
+      try {
+        clear();
+      } catch (RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
+      } finally {
+        if (reservedBufferMemoryInThisInvocation) {
+          releaseRatisLogAppenderBuffer();
+        }
+      }
+      throw e;
     }
-    initialized = true;
+  }
+
+  private void releaseRatisLogAppenderBuffer() {
+    if (ratisLogAppenderBufferReserved) {
+      SystemInfo.getInstance()
+          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
+      ratisLogAppenderBufferReserved = false;
+    }
   }
 
   private Consumer<IMeasurementMNode<ICachedMNode>> measurementInitProcess() {
@@ -275,7 +297,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       } catch (IOException e) {
         logger.error(
             DataNodeSchemaMessages.FAILED_TO_RECOVER_TAG_INDEX,
-            storageGroupFullPath + PATH_SEPARATOR + measurementMNode.getFullPath(),
+            databaseFullPath + PATH_SEPARATOR + measurementMNode.getFullPath(),
             schemaRegionId);
       }
     };
@@ -307,15 +329,15 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   }
 
   private void initDir() throws SchemaDirCreationFailureException {
-    File sgSchemaFolder = SystemFileFactory.INSTANCE.getFile(storageGroupDirPath);
-    if (!sgSchemaFolder.exists()) {
-      if (sgSchemaFolder.mkdirs()) {
-        logger.info(DataNodeSchemaMessages.CREATE_DATABASE_SCHEMA_FOLDER, storageGroupDirPath);
+    File databaseSchemaFolder = SystemFileFactory.INSTANCE.getFile(databaseDirPath);
+    if (!databaseSchemaFolder.exists()) {
+      if (databaseSchemaFolder.mkdirs()) {
+        logger.info(DataNodeSchemaMessages.CREATE_DATABASE_SCHEMA_FOLDER, databaseDirPath);
       } else {
-        if (!sgSchemaFolder.exists()) {
+        if (!databaseSchemaFolder.exists()) {
           logger.error(
-              DataNodeSchemaMessages.CREATE_DATABASE_SCHEMA_FOLDER_FAILED, storageGroupDirPath);
-          throw new SchemaDirCreationFailureException(storageGroupDirPath);
+              DataNodeSchemaMessages.CREATE_DATABASE_SCHEMA_FOLDER_FAILED, databaseDirPath);
+          throw new SchemaDirCreationFailureException(databaseDirPath);
         }
       }
     }
@@ -419,11 +441,11 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
         logger.debug(
             DataNodeSchemaMessages.SPEND_TIME_DESERIALIZE_MTREE,
             System.currentTimeMillis() - time,
-            storageGroupFullPath);
+            databaseFullPath);
       } catch (Exception e) {
         throw new IOException(
             DataNodeSchemaMessages.FAILED_TO_PARSE_MLOG
-                + storageGroupFullPath
+                + databaseFullPath
                 + DataNodeSchemaMessages.MLOG_BIN_SUFFIX,
             e);
       }
@@ -478,7 +500,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
         logDescriptionWriter.close();
         logDescriptionWriter = null;
       }
-      tagManager.clear();
+      if (tagManager != null) {
+        tagManager.clear();
+      }
 
       isRecovering = true;
       initialized = false;
@@ -489,13 +513,19 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
     isClearing = false;
   }
 
+  @Override
+  public synchronized void clearAndReleaseResources() {
+    clear();
+    releaseRatisLogAppenderBuffer();
+  }
+
   // endregion
 
   // region Interfaces for schema region Info query and operation
 
   @Override
   public String getDatabaseFullPath() {
-    return storageGroupFullPath;
+    return databaseFullPath;
   }
 
   @Override
@@ -512,11 +542,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
     SchemaRegionUtils.deleteSchemaRegionFolder(
         schemaRegionDirPath, logger, RegionMigrationFileRemoveRateLimiter.getInstance()::acquire);
 
-    if (ratisLogAppenderBufferReserved) {
-      SystemInfo.getInstance()
-          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
-      ratisLogAppenderBufferReserved = false;
-    }
+    releaseRatisLogAppenderBuffer();
   }
 
   @Override
@@ -581,9 +607,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
 
       long mtreeSnapshotStartTime = System.currentTimeMillis();
       mtree =
-          MTreeBelowSGCachedImpl.loadFromSnapshot(
+          MTreeBelowDatabaseCachedImpl.loadFromSnapshot(
               latestSnapshotRootDir,
-              storageGroupFullPath,
+              databaseFullPath,
               schemaRegionId.getId(),
               regionStatistics,
               metric,

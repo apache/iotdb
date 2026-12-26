@@ -24,21 +24,27 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
 import org.apache.iotdb.db.queryengine.plan.execution.config.IConfigTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.executor.IConfigTaskExecutor;
 
-import com.google.common.util.concurrent.ListenableFuture;
+import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 
 public class DropFunctionTask implements IConfigTask {
 
   private final Model model;
   private final String udfName;
+  private final boolean ifExistsCondition;
 
   public DropFunctionTask(Model model, String udfName) {
+    this(model, udfName, false);
+  }
+
+  public DropFunctionTask(Model model, String udfName, boolean ifExistsCondition) {
     this.model = model;
     this.udfName = udfName;
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   @Override
   public ListenableFuture<ConfigTaskResult> execute(IConfigTaskExecutor configTaskExecutor)
       throws InterruptedException {
-    return configTaskExecutor.dropFunction(model, udfName);
+    return configTaskExecutor.dropFunction(model, udfName, ifExistsCondition);
   }
 }

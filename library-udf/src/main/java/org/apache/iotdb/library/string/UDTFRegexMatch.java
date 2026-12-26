@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.library.string;
 
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.library.i18n.LibraryUdfMessages;
 import org.apache.iotdb.udf.api.UDTF;
 import org.apache.iotdb.udf.api.access.Row;
@@ -119,7 +120,7 @@ public class UDTFRegexMatch implements UDTF {
   }
 
   private String findGroup(String value) {
-    Matcher matcher = pattern.matcher(value);
+    Matcher matcher = RegexUtils.matcher(pattern, value);
     if (!matcher.find() || matcher.groupCount() < group) {
       return null;
     }
