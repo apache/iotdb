@@ -56,7 +56,7 @@ public class TimeFilterForDeviceTTL {
       if (validStartTime > time) {
         return false;
       }
-      return timeFilter.satisfy(validStartTime, null);
+      return timeFilter.satisfy(time, null);
     }
     return timeFilter.satisfy(time, null);
   }
