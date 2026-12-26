@@ -29,6 +29,7 @@ import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.utils.PathUtils;
+import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
 import org.apache.iotdb.confignode.persistence.schema.mnode.IConfigMNode;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.db.utils.SchemaUtils;
@@ -405,6 +406,47 @@ public class ConfigMTreeTest {
       // currently, only construct the TsTable would not carry the time column
       assertEquals(3, table.getColumnNum());
     }
+  }
+
+  @Test
+  public void testPreCreateTableRejectsEmptyName() throws Exception {
+    final PartialPath database = new PartialPath("root.sg");
+    root.setDatabase(database);
+
+    final MetadataException exception =
+        Assert.assertThrows(
+            MetadataException.class, () -> root.preCreateTable(database, new TsTable("")));
+
+    assertEquals(
+        ConfigNodeMessages.EXCEPTION_TABLE_NAME_MUST_NOT_BE_EMPTY_89B81B31, exception.getMessage());
+    Assert.assertNull(root.getDatabaseNodeByDatabasePath(database).getAsMNode().getChild(""));
+  }
+
+  @Test
+  public void testPreCreateTableAcceptsNonEmptyDelimitedNames() throws Exception {
+    final PartialPath database = new PartialPath("root.sg");
+    root.setDatabase(database);
+
+    for (final String tableName : new String[] {"bad.name", "bad/name"}) {
+      root.preCreateTable(database, new TsTable(tableName));
+      Assert.assertNotNull(
+          root.getDatabaseNodeByDatabasePath(database).getAsMNode().getChild(tableName));
+    }
+  }
+
+  @Test
+  public void testPreCreateTableViewRejectsEmptyName() throws Exception {
+    final PartialPath database = new PartialPath("root.sg");
+    root.setDatabase(database);
+
+    final MetadataException exception =
+        Assert.assertThrows(
+            MetadataException.class,
+            () -> root.preCreateTableView(database, new TsTable(""), TableNodeStatus.PRE_CREATE));
+
+    assertEquals(
+        ConfigNodeMessages.EXCEPTION_TABLE_NAME_MUST_NOT_BE_EMPTY_89B81B31, exception.getMessage());
+    Assert.assertNull(root.getDatabaseNodeByDatabasePath(database).getAsMNode().getChild(""));
   }
 
   @Test

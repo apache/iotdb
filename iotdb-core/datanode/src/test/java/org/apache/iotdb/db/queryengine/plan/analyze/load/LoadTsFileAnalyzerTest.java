@@ -477,6 +477,82 @@ public class LoadTsFileAnalyzerTest {
   }
 
   @Test
+  public void testTableLoadRejectsEmptyTableNameBeforeCreatingSchema() throws Exception {
+    final boolean originalAutoCreateSchemaEnabled =
+        IoTDBDescriptor.getInstance().getConfig().isAutoCreateSchemaEnabled();
+    final boolean originalSkipFailedTableSchemaCheck =
+        IoTDBDescriptor.getInstance().getConfig().isSkipFailedTableSchemaCheck();
+    final long originalTabletConversionThresholdBytes =
+        IoTDBDescriptor.getInstance().getConfig().getLoadTabletConversionThresholdBytes();
+    final File tsFile = File.createTempFile("table-load-empty-table-name", ".tsfile");
+    final String database = "load_empty_table_name_test";
+    final ITableCache tableCache = DataNodeTableCache.getInstance();
+    writeTableTsFileWithEmptyTableName(tsFile);
+
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setAutoCreateSchemaEnabled(true);
+      IoTDBDescriptor.getInstance().getConfig().setSkipFailedTableSchemaCheck(true);
+      IoTDBDescriptor.getInstance().getConfig().setLoadTabletConversionThresholdBytes(-1);
+      tableCache.invalid(database);
+
+      final LoadTsFile statement =
+          LoadTsFile.createUnchecked(
+                  null,
+                  tsFile.getAbsolutePath(),
+                  Map.of(
+                      "tablet-conversion-threshold", "-1",
+                      "verify", "true",
+                      "auto-create-schema", "true"))
+              .setDatabase(database);
+      statement.setAutoCreateDatabase(false);
+      final MPPQueryContext context =
+          createTableQueryContext("load_empty_table_name", database, true);
+      try (final LoadTsFileAnalyzer analyzer = new LoadTsFileAnalyzer(statement, false, context)) {
+        final Analysis analysis = new Analysis();
+        analyzer.analyzeFileByFile(analysis);
+        Assert.assertTrue(analysis.isFailed());
+        final String message = analysis.getFailStatus().getMessage();
+        Assert.assertTrue(message.contains(tsFile.getPath()));
+        Assert.assertTrue(message.contains("Invalid table name ''"));
+        Assert.assertTrue(message.contains("table name must not be empty"));
+      } finally {
+        DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+      }
+
+      Assert.assertNull(tableCache.getTableInCache(database, ""));
+      Assert.assertTrue(statement.getResources().isEmpty());
+    } finally {
+      tableCache.invalid(database);
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setAutoCreateSchemaEnabled(originalAutoCreateSchemaEnabled);
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setSkipFailedTableSchemaCheck(originalSkipFailedTableSchemaCheck);
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setLoadTabletConversionThresholdBytes(originalTabletConversionThresholdBytes);
+      Assert.assertTrue(tsFile.delete());
+    }
+  }
+
+  @Test
+  public void testTableSchemaCacheAcceptsNonEmptyDelimitedTableNames() throws Exception {
+    final LoadTsFileTableSchemaCache schemaCache = createTableSchemaCache(true);
+    try {
+      schemaCache.setCurrentTsFilePath("non-empty-table-names.tsfile");
+      schemaCache.setTableSchemaMap(
+          new HashMap<>(
+              Map.of(
+                  "bad.name", createTsFileTableSchema("bad.name", false),
+                  "bad/name", createTsFileTableSchema("bad/name", false))));
+      schemaCache.validateTableSchemaMap();
+    } finally {
+      schemaCache.close();
+    }
+  }
+
+  @Test
   public void testTableSchemaCacheShouldThrowMismatchWhenVerifyingDataType() throws Exception {
     final LoadTsFileTableSchemaCache schemaCache = createTableSchemaCache(true);
     try {
@@ -794,6 +870,24 @@ public class LoadTsFileAnalyzerTest {
       writeDevice(writer, tableSchemaList, new String[] {"table1", "tagA"}, false);
       writeDevice(writer, tableSchemaList, new String[] {"table1", "tagB"}, true);
 
+      writer.endFile();
+    }
+  }
+
+  private void writeTableTsFileWithEmptyTableName(final File tsFile) throws Exception {
+    final List<IMeasurementSchema> tableSchemaList =
+        Arrays.asList(
+            new MeasurementSchema("tag1", TSDataType.STRING),
+            new MeasurementSchema("s1", TSDataType.INT64),
+            new MeasurementSchema("s2", TSDataType.DOUBLE));
+    final List<ColumnCategory> columnCategoryList =
+        Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD, ColumnCategory.FIELD);
+
+    final Schema schema = new Schema();
+    schema.registerTableSchema(new TableSchema("", tableSchemaList, columnCategoryList));
+    try (final TsFileIOWriter writer = new TsFileIOWriter(tsFile)) {
+      writer.setSchema(schema);
+      writeDevice(writer, tableSchemaList, new String[] {"", "tagA"}, false);
       writer.endFile();
     }
   }
