@@ -20,10 +20,13 @@
 package org.apache.iotdb.confignode.procedure.impl.pipe;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.procedure.Procedure;
 import org.apache.iotdb.confignode.procedure.impl.StateMachineProcedure;
+import org.apache.iotdb.confignode.procedure.impl.pipe.task.AlterPipeProcedureV2;
 import org.apache.iotdb.confignode.procedure.state.pipe.task.OperatePipeTaskState;
+import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaResp;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaRespExceptionMessage;
 import org.apache.iotdb.pipe.api.exception.PipeException;
@@ -33,6 +36,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Map;
 import java.util.Set;
@@ -56,6 +60,37 @@ public class AbstractOperatePipeProcedureV2Test {
 
     Assert.assertTrue(message.contains("DataNodeId: 1"));
     Assert.assertTrue(message.contains("Message: failed to close schema listening queue"));
+  }
+
+  @Test
+  public void testAlterIfExistsAfterConcurrentDropSucceedsSilently() throws Exception {
+    final AbstractOperatePipeProcedureV2 procedure =
+        new AlterPipeProcedureV2(
+            new TAlterPipeReq().setPipeName("removed").setIfExistsCondition(true));
+    procedure.pipeTaskInfo = new AtomicReference<>(new PipeTaskInfo());
+
+    Assert.assertEquals(
+        StateMachineProcedure.Flow.NO_MORE_STATE,
+        procedure.executeFromState(null, OperatePipeTaskState.VALIDATE_TASK));
+    Assert.assertFalse(procedure.isFailed());
+    Assert.assertNull(procedure.getResult());
+  }
+
+  @Test
+  public void testSkippedStartAndStopKeepTheirResult() throws Exception {
+    for (final PipeTaskOperation operation :
+        new PipeTaskOperation[] {PipeTaskOperation.START_PIPE, PipeTaskOperation.STOP_PIPE}) {
+      final TestOperatePipeProcedure procedure = new TestOperatePipeProcedure();
+      procedure.operation = operation;
+      procedure.skipValidation = true;
+      Assert.assertEquals(
+          StateMachineProcedure.Flow.NO_MORE_STATE,
+          procedure.executeFromState(null, OperatePipeTaskState.VALIDATE_TASK));
+      Assert.assertEquals(
+          ProcedureMessages
+              .MESSAGE_TRY_TO_START_A_RUNNING_PIPE_OR_STOP_A_STOPPED_PIPE_DO_NOTHING_EB6A38D3,
+          new String(procedure.getResult(), StandardCharsets.UTF_8));
+    }
   }
 
   @Test
@@ -144,6 +179,8 @@ public class AbstractOperatePipeProcedureV2Test {
 
     private int validateExecutionCount;
     private int calculateExecutionCount;
+    private PipeTaskOperation operation = PipeTaskOperation.START_PIPE;
+    private boolean skipValidation;
     private boolean failValidation;
     private boolean failCalculation;
 
@@ -161,7 +198,7 @@ public class AbstractOperatePipeProcedureV2Test {
 
     @Override
     protected PipeTaskOperation getOperation() {
-      return PipeTaskOperation.START_PIPE;
+      return operation;
     }
 
     @Override
@@ -172,7 +209,7 @@ public class AbstractOperatePipeProcedureV2Test {
       if (failValidation) {
         throw new PipeException("retry");
       }
-      return true;
+      return !skipValidation;
     }
 
     @Override

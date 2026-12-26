@@ -1584,9 +1584,8 @@ public final class ProcedureMessages {
   public static final String
       MESSAGE_UNEXPECTED_DATAPARTITIONTABLEINTEGRITYCHECKPROCEDURESTATE_ARG_WHEN_SHOWING_PROGRESS_D3C07BA1 =
           "非预期的 DataPartitionTableIntegrityCheckProcedureState {}（显示进度时）";
-  public static final String
-      MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_STUCK_AT_ARG_REASON_ARG_THE_PROCEDURE_IS_STILL_RUNNING_7EEAC50E =
-          "Pipe 操作 %s 超时（procedureId=%d）。卡在 %s。原因：%s。该 Procedure 仍在运行。";
+  public static final String MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_STUCK_AT_ARG_REASON_ARG_THE_PROCEDURE_IS_STILL_RUNNING_QUERY_SHOW_PIPE_PROCEDURES_TREE_MODEL_OR_INFORMATION_SCHEMA_PIPE_PROCEDURES_TABLE_MODEL_TO_CHECK_ITS_PROGRESS_EFCECC83 =
+      "Pipe 操作 %s 超时（procedureId=%d），停留在 %s。原因：%s。procedure 仍在运行。树模型请查询 SHOW PIPE PROCEDURES，表模型请查询 information_schema.pipe_procedures 查看进度。";
   public static final String
       MESSAGE_NO_PROCEDURE_WORKER_IS_CURRENTLY_AVAILABLE_WORKERS_MAY_BE_BUSY_OR_BLOCKED_BY_OTHER_PROCEDURES_AB0B1595 =
           "当前没有可用的 Procedure worker；worker 可能正忙或被其他 Procedure 阻塞。";

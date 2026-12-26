@@ -51,6 +51,12 @@ public class TimeseriesDeletionExecutionIntervalHotReloadTest {
 
     final ConfigurationFileUtils.DefaultConfigurationItem syncSchemaDeletionItem =
         items.get("enable_sync_schema_deletion");
+    assertEquals(
+        ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD,
+        items.get("pipe_operation_queue_capacity").effectiveMode);
+    assertEquals(
+        ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD,
+        items.get("pipe_operation_execution_interval_ms").effectiveMode);
     assertNotNull(intervalItem);
     assertEquals(ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD, intervalItem.effectiveMode);
     assertNotNull(queueCapacityItem);
@@ -59,6 +65,17 @@ public class TimeseriesDeletionExecutionIntervalHotReloadTest {
     assertNotNull(syncSchemaDeletionItem);
     assertEquals(
         ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD, syncSchemaDeletionItem.effectiveMode);
+  }
+
+  @Test
+  public void testPipeOperationQueueDefaultsAndLimits() {
+    final ConfigNodeConfig config = new ConfigNodeConfig();
+    assertEquals(1024, config.getPipeOperationQueueCapacity());
+    assertEquals(1000L, config.getPipeOperationExecutionIntervalMs());
+    assertThrows(IllegalArgumentException.class, () -> config.setPipeOperationQueueCapacity(0));
+    assertEquals(1024, config.getPipeOperationQueueCapacity());
+    config.setPipeOperationExecutionIntervalMs(-1);
+    assertEquals(0L, config.getPipeOperationExecutionIntervalMs());
   }
 
   @Test

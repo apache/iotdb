@@ -246,6 +246,7 @@ public class StartPipeProcedureV2Test {
     DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
 
     StartPipeProcedureV2 proc = new StartPipeProcedureV2("testPipe", true);
+    proc.markAsClientOperation();
 
     try {
       proc.serialize(outputStream);
@@ -255,6 +256,7 @@ public class StartPipeProcedureV2Test {
           (StartPipeProcedureV2) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc2);
+      assertTrue(proc2.isClientOperation());
     } catch (Exception e) {
       fail();
     }

@@ -73,6 +73,11 @@ public class StopPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
   }
 
   @Override
+  public String getPipeName() {
+    return pipeName;
+  }
+
+  @Override
   public boolean executeFromValidateTask(ConfigNodeProcedureEnv env) throws PipeException {
     LOGGER.info(ProcedureMessages.STOPPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK, pipeName);
 
@@ -118,6 +123,7 @@ public class StopPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (response.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(response.getMessage());
     }
+    markPipeMetaPersisted();
   }
 
   @Override
@@ -204,6 +210,7 @@ public class StopPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (isTableModelSet) {
       ReadWriteIOUtils.write(isTableModel, stream);
     }
+    serializeClientOperation(stream);
   }
 
   @Override
@@ -213,10 +220,11 @@ public class StopPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     // Legacy persisted procedures do not carry this field.
     isStoppedByRuntimeExceptionBeforeStop =
         byteBuffer.hasRemaining() && ReadWriteIOUtils.readBool(byteBuffer);
-    isTableModelSet = byteBuffer.hasRemaining();
+    isTableModelSet = byteBuffer.hasRemaining() && !hasClientOperationMarker(byteBuffer);
     if (isTableModelSet) {
       isTableModel = ReadWriteIOUtils.readBool(byteBuffer);
     }
+    deserializeClientOperation(byteBuffer);
   }
 
   @Override

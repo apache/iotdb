@@ -49,6 +49,7 @@ public class InformationSchema {
   public static final String TABLES = "tables";
   public static final String DROP_TABLE_PROCEDURES = "drop_table_procedures";
   public static final String DROP_TABLE_COLUMN_PROCEDURES = "drop_table_column_procedures";
+  public static final String PIPE_PROCEDURES = "pipe_procedures";
   public static final String COLUMNS = "columns";
   public static final String REGIONS = "regions";
   public static final String PIPES = "pipes";
@@ -153,6 +154,25 @@ public class InformationSchema {
 
     registerTableDeletionProceduresTable(DROP_TABLE_PROCEDURES, false);
     registerTableDeletionProceduresTable(DROP_TABLE_COLUMN_PROCEDURES, true);
+
+    final TsTable pipeProceduresTable = new TsTable(PIPE_PROCEDURES);
+    pipeProceduresTable.addColumnSchema(
+        new TagColumnSchema(ColumnHeaderConstant.PIPE_NAME_TABLE_MODEL, TSDataType.STRING));
+    pipeProceduresTable.addColumnSchema(
+        new AttributeColumnSchema(ColumnHeaderConstant.PROCEDURE_ID_TABLE_MODEL, TSDataType.INT64));
+    pipeProceduresTable.addColumnSchema(
+        new AttributeColumnSchema(
+            ColumnHeaderConstant.OPERATION.toLowerCase(Locale.ENGLISH), TSDataType.STRING));
+    pipeProceduresTable.addColumnSchema(
+        new AttributeColumnSchema(
+            ColumnHeaderConstant.STATE.toLowerCase(Locale.ENGLISH), TSDataType.STRING));
+    pipeProceduresTable.addColumnSchema(
+        new AttributeColumnSchema(ColumnHeaderConstant.PROGRESS_TABLE_MODEL, TSDataType.STRING));
+    pipeProceduresTable.addColumnSchema(
+        new AttributeColumnSchema(
+            ColumnHeaderConstant.ERROR_MESSAGE_TABLE_MODEL, TSDataType.STRING));
+    pipeProceduresTable.removeColumnSchema(TsTable.TIME_COLUMN_NAME);
+    schemaTables.put(PIPE_PROCEDURES, pipeProceduresTable);
 
     final TsTable columnTable = new TsTable(COLUMNS);
     columnTable.addColumnSchema(

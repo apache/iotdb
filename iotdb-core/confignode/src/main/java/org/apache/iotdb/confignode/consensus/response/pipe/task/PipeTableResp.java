@@ -35,6 +35,7 @@ import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.queryengine.utils.DateTimeUtils;
 import org.apache.iotdb.confignode.manager.pipe.source.ConfigRegionListeningFilter;
+import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TGetAllPipeInfoResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
@@ -130,11 +131,25 @@ public class PipeTableResp implements DataSet {
   }
 
   public boolean isVisible4User(final String userName, final PipeStaticMeta meta) {
+    return isVisible4User(userName, meta.getSourceParameters(), meta.getSinkParameters());
+  }
+
+  public boolean isVisible4User(final String userName, final TCreatePipeReq request) {
+    return isVisible4User(
+        userName,
+        new PipeParameters(request.getExtractorAttributes()),
+        new PipeParameters(request.getConnectorAttributes()));
+  }
+
+  private boolean isVisible4User(
+      final String userName,
+      final PipeParameters sourceParameters,
+      final PipeParameters sinkParameters) {
     try {
       return Objects.isNull(userName)
           || BasicAuthorizer.getInstance().getUser(userName).checkSysPrivilege(PrivilegeType.SYSTEM)
-          || isVisible4SourceUser(userName, meta.getSourceParameters())
-          || isVisible4SinkUser(userName, meta.getSinkParameters());
+          || isVisible4SourceUser(userName, sourceParameters)
+          || isVisible4SinkUser(userName, sinkParameters);
     } catch (final Exception e) {
       return false;
     }

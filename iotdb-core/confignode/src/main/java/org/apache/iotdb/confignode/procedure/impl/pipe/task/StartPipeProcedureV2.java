@@ -75,6 +75,11 @@ public class StartPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
   }
 
   @Override
+  public String getPipeName() {
+    return pipeName;
+  }
+
+  @Override
   public boolean executeFromValidateTask(ConfigNodeProcedureEnv env) throws PipeException {
     LOGGER.info(ProcedureMessages.STARTPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK, pipeName);
 
@@ -117,6 +122,7 @@ public class StartPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (response.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(response.getMessage());
     }
+    markPipeMetaPersisted();
   }
 
   @Override
@@ -237,16 +243,18 @@ public class StartPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (isTableModelSet) {
       ReadWriteIOUtils.write(isTableModel, stream);
     }
+    serializeClientOperation(stream);
   }
 
   @Override
   public void deserialize(ByteBuffer byteBuffer) {
     super.deserialize(byteBuffer);
     pipeName = ReadWriteIOUtils.readString(byteBuffer);
-    isTableModelSet = byteBuffer.hasRemaining();
+    isTableModelSet = byteBuffer.hasRemaining() && !hasClientOperationMarker(byteBuffer);
     if (isTableModelSet) {
       isTableModel = ReadWriteIOUtils.readBool(byteBuffer);
     }
+    deserializeClientOperation(byteBuffer);
   }
 
   @Override

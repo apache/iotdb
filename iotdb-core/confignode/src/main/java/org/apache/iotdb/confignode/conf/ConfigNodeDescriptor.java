@@ -438,6 +438,7 @@ public class ConfigNodeDescriptor {
             properties.getProperty(
                 "timeseries_deletion_max_concurrent_tasks",
                 String.valueOf(conf.getTimeseriesDeletionMaxConcurrentTasks()))));
+    loadPipeOperationConfig(properties);
 
     conf.setLoadStatisticsPublisherThreadCount(
         Integer.parseInt(
@@ -1098,6 +1099,22 @@ public class ConfigNodeDescriptor {
     conf.setProcedureCompletedCleanInterval(procedureCompletedCleanInterval);
     conf.setProcedureCompletedEvictTTL(procedureCompletedEvictTTL);
     conf.setTimeseriesDeletionExecutionIntervalMs(timeseriesDeletionExecutionIntervalMs);
+    loadPipeOperationConfig(properties);
+  }
+
+  private void loadPipeOperationConfig(TrimProperties properties) {
+    final int capacity =
+        Integer.parseInt(
+            properties.getProperty(
+                "pipe_operation_queue_capacity",
+                String.valueOf(conf.getPipeOperationQueueCapacity())));
+    final long intervalMs =
+        Long.parseLong(
+            properties.getProperty(
+                "pipe_operation_execution_interval_ms",
+                String.valueOf(conf.getPipeOperationExecutionIntervalMs())));
+    conf.setPipeOperationQueueCapacity(capacity);
+    conf.setPipeOperationExecutionIntervalMs(intervalMs);
   }
 
   private void loadPipeHotModifiedProp(TrimProperties properties) throws IOException {
