@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.treemodel.manual;
 
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.confignode.rpc.thrift.TDropPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
@@ -31,6 +32,7 @@ import org.apache.iotdb.it.env.MultiEnvFactory;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.awaitility.Awaitility;
 import org.junit.Before;
 import org.junit.ClassRule;
 import org.junit.rules.ExternalResource;
@@ -42,6 +44,7 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 
@@ -145,7 +148,37 @@ public abstract class AbstractPipeTreeModelManualSharedClusterIT
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, false);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, false);
     }
+  }
+
+  protected void awaitPipeRunning(final String pipeName) throws Exception {
+    Awaitility.await()
+        .alias("Pipe " + pipeName + " running")
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(500, TimeUnit.MILLISECONDS)
+        .atMost(120, TimeUnit.SECONDS)
+        .untilAsserted(
+            () -> {
+              try (final SyncConfigNodeIServiceClient client =
+                  (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
+                final TShowPipeResp response =
+                    client.showPipe(
+                        new TShowPipeReq()
+                            .setIsTableModel(false)
+                            .setUserName(SessionConfig.DEFAULT_USER));
+                assertEquals(
+                    TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+                final TShowPipeInfo pipe =
+                    response.getPipeInfoList().stream()
+                        .filter(info -> pipeName.equals(info.getId()))
+                        .findFirst()
+                        .orElseThrow(() -> new AssertionError("Missing pipe " + pipeName));
+                assertEquals(PipeStatus.RUNNING.name(), pipe.getState());
+                assertEquals("", pipe.getExceptionMessage());
+              }
+            });
   }
 
   private static void deleteUsersAndRoles(final BaseEnv env) throws SQLException {
