@@ -191,6 +191,7 @@ public class LoadTsFileSchedulerTest {
     Mockito.when(node.getTsFileResource()).thenReturn(tsFileResource);
     Mockito.when(tsFileResource.getTsFilePath()).thenReturn("partition-failed.tsfile");
     Mockito.when(node.isTsFileEmpty()).thenReturn(false);
+    Mockito.when(tsFileResource.getTsFileSize()).thenReturn(0L);
     Mockito.when(node.needDecodeTsFile(Mockito.any()))
         .thenAnswer(
             invocation -> {
@@ -254,6 +255,7 @@ public class LoadTsFileSchedulerTest {
     final LoadSingleTsFileNode node = mock(LoadSingleTsFileNode.class);
     final TsFileResource tsFileResource = mock(TsFileResource.class);
     Mockito.when(node.getTsFileResource()).thenReturn(tsFileResource);
+    Mockito.when(tsFileResource.getTsFileSize()).thenReturn(0L);
     Mockito.when(tsFileResource.getTsFilePath()).thenReturn("fallback-blocked.tsfile");
     Mockito.when(node.isTsFileEmpty()).thenReturn(false);
 
