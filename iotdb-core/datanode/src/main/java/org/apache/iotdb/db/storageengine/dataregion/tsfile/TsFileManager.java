@@ -356,17 +356,14 @@ public class TsFileManager {
       writeUnlock();
     }
 
-    // Currently disable
-    if (false) {
-      PipeDataNodeResourceManager.compaction()
-          .emitResult(
-              databaseName,
-              dataRegionId,
-              timePartition,
-              seqFileResources,
-              unseqFileResources,
-              targetFileResources);
-    }
+    PipeDataNodeResourceManager.compaction()
+        .emitResult(
+            databaseName,
+            dataRegionId,
+            timePartition,
+            seqFileResources,
+            unseqFileResources,
+            targetFileResources);
   }
 
   public boolean contains(TsFileResource tsFileResource, boolean sequence) {

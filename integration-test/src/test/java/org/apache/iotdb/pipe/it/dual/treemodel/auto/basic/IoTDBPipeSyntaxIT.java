@@ -838,7 +838,8 @@ public class IoTDBPipeSyntaxIT extends AbstractPipeTreeModelSharedClusterIT {
         Assert.assertEquals("show-create-pipe", resultSet.getString("Pipe"));
         createSql = resultSet.getString("Create Pipe");
         Assert.assertEquals(
-            "CREATE PIPE `show-create-pipe` WITH SINK ('sink'='do-nothing-sink')", createSql);
+            "CREATE PIPE `show-create-pipe` WITH SINK ('sink'='do-nothing-sink','sink.enable-compaction'='true')",
+            createSql);
         Assert.assertFalse(resultSet.next());
       }
 

@@ -37,6 +37,13 @@ public class PipeCommitQueue {
                 : MinimumProgressIndex.INSTANCE,
             event.getOnCommittedHooks(),
             event.getPipeTaskMeta());
+    if (interval.end <= lastCommitted) {
+      // A replacement event can reuse commit IDs from the source events it supersedes. The ID is
+      // already covered by the commit watermark, but this event's progress and hooks still need to
+      // be applied after its own transfer completes.
+      interval.onRemoved();
+      return;
+    }
     intervalManager.addInterval(interval);
     if (interval.start == lastCommitted + 1) {
       intervalManager.remove(interval);
