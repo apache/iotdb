@@ -320,6 +320,8 @@ public class IoTDBPipePermissionIT extends AbstractPipeTreeModelManualSharedClus
           "select count(pressure) from root.vehicle.plane",
           "count(root.vehicle.plane.pressure),",
           Collections.singleton("1,"));
+
+      statement.execute("drop pipe a2b");
     }
 
     testCountPointProcessorUsesSourceCredentials();
