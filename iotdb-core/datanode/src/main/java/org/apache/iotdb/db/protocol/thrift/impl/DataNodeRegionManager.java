@@ -30,13 +30,14 @@ import org.apache.iotdb.commons.consensus.SchemaRegionId;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
-import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.consensus.common.Peer;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.consensus.exception.ConsensusGroupAlreadyExistException;
+import org.apache.iotdb.consensus.exception.ConsensusGroupNotExistException;
 import org.apache.iotdb.db.consensus.DataRegionConsensusImpl;
 import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
 import org.apache.iotdb.db.exception.DataRegionException;
+import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.source.schemaregion.SchemaRegionListeningQueue;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
@@ -48,10 +49,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 
 /**
  * This class takes the responsibility of managing regions, executing PlanNode of write type on
@@ -68,6 +72,12 @@ public class DataNodeRegionManager {
       new ConcurrentHashMap<>();
   private final Map<DataRegionId, ReentrantReadWriteLock> dataRegionLockMap =
       new ConcurrentHashMap<>();
+  private final Map<ConsensusGroupId, RegionOperationLock> regionOperationLocks = new HashMap<>();
+
+  private static class RegionOperationLock {
+    private final ReentrantLock lock = new ReentrantLock();
+    private int users;
+  }
 
   private static class DataNodeRegionManagerHolder {
     private static final DataNodeRegionManager INSTANCE = new DataNodeRegionManager();
@@ -100,22 +110,55 @@ public class DataNodeRegionManager {
 
   private DataNodeRegionManager() {}
 
+  private <T> T withRegionOperationLock(
+      final ConsensusGroupId regionId, final Supplier<T> operation) {
+    final RegionOperationLock regionOperationLock;
+    synchronized (regionOperationLocks) {
+      regionOperationLock =
+          regionOperationLocks.computeIfAbsent(regionId, ignored -> new RegionOperationLock());
+      regionOperationLock.users++;
+    }
+    regionOperationLock.lock.lock();
+    try {
+      return operation.get();
+    } finally {
+      regionOperationLock.lock.unlock();
+      synchronized (regionOperationLocks) {
+        regionOperationLock.users--;
+        if (regionOperationLock.users == 0) {
+          regionOperationLocks.remove(regionId, regionOperationLock);
+        }
+      }
+    }
+  }
+
   public ReentrantReadWriteLock getRegionLock(ConsensusGroupId consensusGroupId) {
     return consensusGroupId instanceof DataRegionId
         ? dataRegionLockMap.get(consensusGroupId)
         : schemaRegionLockMap.get(consensusGroupId);
   }
 
-  public TSStatus createSchemaRegion(TRegionReplicaSet regionReplicaSet, String database) {
+  public TSStatus createSchemaRegion(
+      final TRegionReplicaSet regionReplicaSet, final String database) {
+    final SchemaRegionId schemaRegionId =
+        new SchemaRegionId(regionReplicaSet.getRegionId().getId());
+    return withRegionOperationLock(
+        schemaRegionId,
+        () -> createSchemaRegionWithLock(regionReplicaSet, database, schemaRegionId));
+  }
+
+  private TSStatus createSchemaRegionWithLock(
+      final TRegionReplicaSet regionReplicaSet,
+      final String database,
+      final SchemaRegionId schemaRegionId) {
     TSStatus tsStatus;
-    SchemaRegionId schemaRegionId = new SchemaRegionId(regionReplicaSet.getRegionId().getId());
+    boolean schemaRegionCreated = false;
     try {
-      PartialPath databasePartitionPath = new PartialPath(database);
-      schemaEngine.createSchemaRegion(databasePartitionPath, schemaRegionId);
-      schemaRegionLockMap.put(schemaRegionId, new ReentrantReadWriteLock(false));
-      List<Peer> peers = new ArrayList<>();
-      for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
-        TEndPoint endpoint =
+      schemaRegionCreated = schemaEngine.createSchemaRegionAndReportNew(database, schemaRegionId);
+      schemaRegionLockMap.putIfAbsent(schemaRegionId, new ReentrantReadWriteLock(false));
+      final List<Peer> peers = new ArrayList<>();
+      for (final TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
+        final TEndPoint endpoint =
             new TEndPoint(
                 dataNodeLocation.getSchemaRegionConsensusEndPoint().getIp(),
                 dataNodeLocation.getSchemaRegionConsensusEndPoint().getPort());
@@ -123,35 +166,52 @@ public class DataNodeRegionManager {
       }
       SchemaRegionConsensusImpl.getInstance().createLocalPeer(schemaRegionId, peers);
       tsStatus = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-    } catch (IllegalPathException e1) {
-      LOGGER.error("Create Schema Region {} failed because path is illegal.", database);
+    } catch (final IllegalPathException e1) {
+      LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_ILLEGAL_PATH, database);
       tsStatus = new TSStatus(TSStatusCode.ILLEGAL_PATH.getStatusCode());
-      tsStatus.setMessage("Create Schema Region failed because storageGroup path is illegal.");
-    } catch (MetadataException e2) {
+      tsStatus.setMessage(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_ILLEGAL_PATH_MSG);
+    } catch (final MetadataException e2) {
       if (LoggerPeriodicalLogReducer.shouldLog(
-          "Create Schema Region failed because of %s",
+          DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_FMT,
           e2.getClass().getName() + String.valueOf(e2.getMessage()))) {
-        LOGGER.error("Create Schema Region {} failed because {}", database, e2.getMessage());
+        LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, database, e2.getMessage());
       }
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(
-          String.format("Create Schema Region failed because of %s", e2.getMessage()));
-    } catch (ConsensusGroupAlreadyExistException e) {
+          String.format(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED_FMT, e2.getMessage()));
+    } catch (final ConsensusGroupAlreadyExistException e) {
       tsStatus = new TSStatus(TSStatusCode.REGION_ALREADY_EXISTS.getStatusCode());
-      tsStatus.setMessage(String.format("SchemaRegion %d already exists.", schemaRegionId.getId()));
-    } catch (ConsensusException e) {
+      tsStatus.setMessage(
+          String.format(
+              DataNodeMiscMessages.SCHEMA_REGION_ALREADY_EXISTS_FMT, schemaRegionId.getId()));
+    } catch (final ConsensusException e) {
+      if (schemaRegionCreated) {
+        rollbackSchemaRegionCreation(schemaRegionId, database, e);
+      }
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(e.getMessage());
+    } catch (final RuntimeException e) {
+      if (schemaRegionCreated) {
+        rollbackSchemaRegionCreation(schemaRegionId, database, e);
+      }
+      throw e;
     }
     return tsStatus;
   }
 
   public TSStatus createDataRegion(TRegionReplicaSet regionReplicaSet, String database) {
-    TSStatus tsStatus;
     DataRegionId dataRegionId = new DataRegionId(regionReplicaSet.getRegionId().getId());
+    return withRegionOperationLock(
+        dataRegionId, () -> createDataRegionWithLock(regionReplicaSet, database, dataRegionId));
+  }
+
+  private TSStatus createDataRegionWithLock(
+      TRegionReplicaSet regionReplicaSet, String database, DataRegionId dataRegionId) {
+    TSStatus tsStatus;
+    boolean dataRegionCreated = false;
     try {
-      storageEngine.createDataRegion(dataRegionId, database);
-      dataRegionLockMap.put(dataRegionId, new ReentrantReadWriteLock(false));
+      dataRegionCreated = storageEngine.createDataRegionAndReportNew(dataRegionId, database);
+      dataRegionLockMap.putIfAbsent(dataRegionId, new ReentrantReadWriteLock(false));
       List<Peer> peers = new ArrayList<>();
       for (TDataNodeLocation dataNodeLocation : regionReplicaSet.getDataNodeLocations()) {
         TEndPoint endpoint =
@@ -163,44 +223,173 @@ public class DataNodeRegionManager {
       DataRegionConsensusImpl.getInstance().createLocalPeer(dataRegionId, peers);
       tsStatus = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     } catch (DataRegionException e) {
-      LOGGER.error("Create Data Region {} failed because {}", database, e.getMessage());
+      LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, e.getMessage());
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
-      tsStatus.setMessage(String.format("Create Data Region failed because of %s", e.getMessage()));
+      tsStatus.setMessage(
+          String.format(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED_FMT, e.getMessage()));
     } catch (ConsensusGroupAlreadyExistException e) {
       tsStatus = new TSStatus(TSStatusCode.REGION_ALREADY_EXISTS.getStatusCode());
-      tsStatus.setMessage(String.format("DataRegion %d already exists.", dataRegionId.getId()));
+      tsStatus.setMessage(
+          String.format(DataNodeMiscMessages.DATA_REGION_ALREADY_EXISTS_FMT, dataRegionId.getId()));
     } catch (ConsensusException e) {
+      if (dataRegionCreated) {
+        rollbackDataRegionCreation(dataRegionId, database, e);
+      }
       tsStatus = new TSStatus(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
       tsStatus.setMessage(e.getMessage());
+    } catch (RuntimeException e) {
+      if (dataRegionCreated) {
+        rollbackDataRegionCreation(dataRegionId, database, e);
+      }
+      throw e;
     }
     return tsStatus;
   }
 
-  public TSStatus createNewRegion(ConsensusGroupId regionId, String database) {
-    TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-    LOGGER.info("start to create new region {}", regionId);
+  private void rollbackSchemaRegionCreation(
+      final SchemaRegionId schemaRegionId,
+      final String database,
+      final Throwable creationException) {
     try {
-      if (regionId instanceof DataRegionId) {
-        DataRegionId dataRegionId = (DataRegionId) regionId;
-        storageEngine.createDataRegion(dataRegionId, database);
-        dataRegionLockMap.put(dataRegionId, new ReentrantReadWriteLock(false));
-      } else {
-        SchemaRegionId schemaRegionId = (SchemaRegionId) regionId;
-        schemaEngine.createSchemaRegion(new PartialPath(database), schemaRegionId);
-        schemaRegionLockMap.put(schemaRegionId, new ReentrantReadWriteLock(false));
-      }
-    } catch (Exception e) {
-      LOGGER.error("create new region {} error", regionId, e);
-      status.setCode(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
-      status.setMessage("create new region " + regionId + "error,  exception:" + e.getMessage());
-      return status;
+      SchemaRegionConsensusImpl.getInstance().deleteLocalPeer(schemaRegionId);
+    } catch (final ConsensusGroupNotExistException ignored) {
+      // The local peer may not have been created before the failure.
+    } catch (final Exception e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, database, e.getMessage(), e);
+      // The peer may still be created after an interrupted Ratis request. Keep the region while
+      // consensus state is unknown so a late peer cannot outlive its local SchemaRegion.
+      return;
     }
-    status.setMessage("create new region " + regionId + " succeed");
-    LOGGER.info("succeed to create new region {}", regionId);
-    return status;
+    try {
+      final TSStatus rollbackStatus = deleteSchemaRegion(schemaRegionId);
+      if (rollbackStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          && rollbackStatus.getCode() != TSStatusCode.REGION_NOT_EXIST.getStatusCode()) {
+        LOGGER.error(
+            DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED,
+            database,
+            rollbackStatus.getMessage());
+      }
+    } catch (final Exception e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_SCHEMA_REGION_FAILED, database, e.getMessage(), e);
+    } finally {
+      if (schemaEngine.getSchemaRegion(schemaRegionId) == null) {
+        schemaRegionLockMap.remove(schemaRegionId);
+      }
+    }
   }
 
+  private void rollbackDataRegionCreation(
+      final DataRegionId dataRegionId, final String database, final Throwable creationException) {
+    try {
+      DataRegionConsensusImpl.getInstance().deleteLocalPeer(dataRegionId);
+    } catch (final ConsensusGroupNotExistException ignored) {
+      // The local peer may not have been created before the failure.
+    } catch (final Exception e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, e.getMessage(), e);
+      // The peer may still be created after an interrupted consensus request. Keep the region
+      // while consensus state is unknown so a late peer cannot outlive its local DataRegion.
+      return;
+    }
+    try {
+      final TSStatus rollbackStatus = deleteDataRegion(dataRegionId);
+      if (rollbackStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          && rollbackStatus.getCode() != TSStatusCode.REGION_NOT_EXIST.getStatusCode()) {
+        LOGGER.error(
+            DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, rollbackStatus.getMessage());
+      }
+    } catch (final Exception e) {
+      creationException.addSuppressed(e);
+      LOGGER.error(DataNodeMiscMessages.CREATE_DATA_REGION_FAILED, database, e.getMessage(), e);
+    } finally {
+      if (storageEngine.getDataRegion(dataRegionId) == null) {
+        dataRegionLockMap.remove(dataRegionId);
+      }
+    }
+  }
+
+  public TSStatus createNewRegion(final ConsensusGroupId regionId, final String database) {
+    return withRegionOperationLock(
+        regionId, () -> createNewRegionWithLock(regionId, database).status());
+  }
+
+  public TSStatus createNewRegionAndCreatePeer(
+      final ConsensusGroupId regionId,
+      final String database,
+      final Supplier<TSStatus> peerCreation) {
+    return withRegionOperationLock(
+        regionId,
+        () -> {
+          final RegionCreationResult creationResult = createNewRegionWithLock(regionId, database);
+          if (creationResult.status().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+            return creationResult.status();
+          }
+          try {
+            final TSStatus peerStatus = peerCreation.get();
+            if (peerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+                && creationResult.created()) {
+              rollbackRegionCreation(
+                  regionId, database, new IllegalStateException(peerStatus.getMessage()));
+            }
+            return peerStatus;
+          } catch (final RuntimeException e) {
+            if (creationResult.created()) {
+              rollbackRegionCreation(regionId, database, e);
+            }
+            throw e;
+          }
+        });
+  }
+
+  private RegionCreationResult createNewRegionWithLock(
+      final ConsensusGroupId regionId, final String database) {
+    final TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    boolean regionCreated = false;
+    LOGGER.info(DataNodeMiscMessages.START_CREATE_NEW_REGION, regionId);
+    try {
+      if (regionId instanceof DataRegionId) {
+        final DataRegionId dataRegionId = (DataRegionId) regionId;
+        regionCreated = storageEngine.createDataRegionAndReportNew(dataRegionId, database);
+        dataRegionLockMap.putIfAbsent(dataRegionId, new ReentrantReadWriteLock(false));
+      } else {
+        SchemaRegionId schemaRegionId = (SchemaRegionId) regionId;
+        regionCreated = schemaEngine.createSchemaRegionAndReportNew(database, schemaRegionId);
+        schemaRegionLockMap.putIfAbsent(schemaRegionId, new ReentrantReadWriteLock(false));
+      }
+    } catch (final Exception e) {
+      if (regionCreated) {
+        rollbackRegionCreation(regionId, database, e);
+      }
+      LOGGER.error(DataNodeMiscMessages.CREATE_NEW_REGION_ERROR, regionId, e);
+      status.setCode(TSStatusCode.CREATE_REGION_ERROR.getStatusCode());
+      status.setMessage(
+          String.format(
+              DataNodeMiscMessages.CREATE_NEW_REGION_ERROR_FMT, regionId, e.getMessage()));
+      return new RegionCreationResult(status, false);
+    }
+    status.setMessage(String.format(DataNodeMiscMessages.CREATE_NEW_REGION_SUCCEED_FMT, regionId));
+    LOGGER.info(DataNodeMiscMessages.SUCCEED_CREATE_NEW_REGION, regionId);
+    return new RegionCreationResult(status, regionCreated);
+  }
+
+  private void rollbackRegionCreation(
+      final ConsensusGroupId regionId, final String database, final Throwable creationException) {
+    if (regionId instanceof DataRegionId) {
+      rollbackDataRegionCreation((DataRegionId) regionId, database, creationException);
+    } else {
+      rollbackSchemaRegionCreation((SchemaRegionId) regionId, database, creationException);
+    }
+  }
+
+  private record RegionCreationResult(TSStatus status, boolean created) {}
+
   public TSStatus deleteDataRegion(DataRegionId dataRegionId) {
+    return withRegionOperationLock(dataRegionId, () -> deleteDataRegionWithLock(dataRegionId));
+  }
+
+  private TSStatus deleteDataRegionWithLock(final DataRegionId dataRegionId) {
     TSStatus status = storageEngine.deleteDataRegion(dataRegionId);
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       dataRegionLockMap.remove(dataRegionId);
@@ -209,6 +398,11 @@ public class DataNodeRegionManager {
   }
 
   public TSStatus deleteSchemaRegion(SchemaRegionId schemaRegionId) {
+    return withRegionOperationLock(
+        schemaRegionId, () -> deleteSchemaRegionWithLock(schemaRegionId));
+  }
+
+  private TSStatus deleteSchemaRegionWithLock(final SchemaRegionId schemaRegionId) {
     try {
       if (!schemaEngine.deleteSchemaRegion(schemaRegionId)) {
         return RpcUtils.getStatus(TSStatusCode.REGION_NOT_EXIST);
@@ -222,7 +416,7 @@ public class DataNodeRegionManager {
       schemaRegionLockMap.remove(schemaRegionId);
       return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
     } catch (MetadataException e) {
-      LOGGER.error("{}: MetaData error: ", IoTDBConstant.GLOBAL_DB_NAME, e);
+      LOGGER.error(DataNodeMiscMessages.METADATA_ERROR, IoTDBConstant.GLOBAL_DB_NAME, e);
       return RpcUtils.getStatus(TSStatusCode.METADATA_ERROR, e.getMessage());
     }
   }
