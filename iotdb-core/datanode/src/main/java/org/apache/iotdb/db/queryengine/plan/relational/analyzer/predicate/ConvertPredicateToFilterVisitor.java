@@ -573,6 +573,85 @@ public class ConvertPredicateToFilterVisitor
     TSDataType dataType = InternalTypeManager.getTSDataType(type);
     checkArgument(isLiteral(minValue) && isLiteral(maxValue));
 
+    boolean isNumericBound =
+        (minValue instanceof LongLiteral
+                || minValue instanceof DoubleLiteral
+                || minValue instanceof FloatLiteral)
+            && (maxValue instanceof LongLiteral
+                || maxValue instanceof DoubleLiteral
+                || maxValue instanceof FloatLiteral);
+
+    // the bounded literals could be the floatLiteral or the doubleLiteral,
+    // e.g. select * from table where s1 between 1.1 and 2.2
+    // when the columnDataType is INT32 or INT64, both the bounded literals have to be converted
+    // to the integer boundary of the column type
+    if (isNumericBound && (dataType == INT32 || dataType == INT64)) {
+      long lowerBound;
+      if (minValue instanceof LongLiteral) {
+        lowerBound = ((LongLiteral) minValue).getParsedValue();
+      } else {
+        double minFloatPoint;
+        if (minValue instanceof DoubleLiteral) {
+          minFloatPoint = ((DoubleLiteral) minValue).getValue();
+        } else {
+          minFloatPoint = (double) ((FloatLiteral) minValue).getValue();
+        }
+
+        // (double) Long.MAX_VALUE rounds to 2^63, so compare with 0x1p63 instead, otherwise the
+        // literal exactly equal to 2^63 would saturate to Long.MAX_VALUE
+        if (minFloatPoint >= 0x1p63) {
+          return new FalseLiteralFilter();
+        }
+        // the lower bound is rounded up, e.g. s1 between 1.1 and 2.9 means s1 between 2 and 2
+        lowerBound = (long) Math.ceil(minFloatPoint);
+      }
+
+      long upperBound;
+      if (maxValue instanceof LongLiteral) {
+        upperBound = ((LongLiteral) maxValue).getParsedValue();
+      } else {
+        double maxFloatPoint;
+        if (maxValue instanceof DoubleLiteral) {
+          maxFloatPoint = ((DoubleLiteral) maxValue).getValue();
+        } else {
+          maxFloatPoint = (double) ((FloatLiteral) maxValue).getValue();
+        }
+
+        if (maxFloatPoint < Long.MIN_VALUE) {
+          return new FalseLiteralFilter();
+        }
+        // the upper bound is rounded down, so that the values between the literals are kept
+        upperBound = (long) Math.floor(maxFloatPoint);
+      }
+
+      // no value can satisfy the predicate, e.g. s1 between 1.2 and 1.8
+      if (lowerBound > upperBound) {
+        return new FalseLiteralFilter();
+      }
+
+      if (dataType == INT32) {
+        if (upperBound < Integer.MIN_VALUE || lowerBound > Integer.MAX_VALUE) {
+          return new FalseLiteralFilter();
+        }
+        if (lowerBound == upperBound) {
+          return ValueFilterApi.eq(measurementIndex, (int) lowerBound, INT32);
+        }
+        if (lowerBound >= Integer.MIN_VALUE && upperBound <= Integer.MAX_VALUE) {
+          return ValueFilterApi.between(
+              measurementIndex, (int) lowerBound, (int) upperBound, INT32);
+        }
+
+        // the range is beyond INT32, use INT64 to avoid the boundary being truncated
+        return ValueFilterApi.between(measurementIndex, lowerBound, upperBound, INT64);
+
+      } else {
+        if (lowerBound == upperBound) {
+          return ValueFilterApi.eq(measurementIndex, lowerBound, INT64);
+        }
+        return ValueFilterApi.between(measurementIndex, lowerBound, upperBound, INT64);
+      }
+    }
+
     T min = getValue((Literal) minValue, type);
     T max = getValue((Literal) maxValue, type);
 
