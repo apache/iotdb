@@ -1201,6 +1201,9 @@ public class TypeServices {
                         try {
                           if (value instanceof FloatLiteral) {
                             floatSet.add(((FloatLiteral) value).getValue());
+                          } else if (value instanceof LongLiteral) {
+                            // Match the scan filter's conversion through double.
+                            floatSet.add((float) (double) ((LongLiteral) value).getParsedValue());
                           } else {
                             floatSet.add((float) ((DoubleLiteral) value).getValue());
                           }
@@ -1219,6 +1222,8 @@ public class TypeServices {
                         try {
                           if (value instanceof FloatLiteral) {
                             doubleSet.add((double) ((FloatLiteral) value).getValue());
+                          } else if (value instanceof LongLiteral) {
+                            doubleSet.add((double) ((LongLiteral) value).getParsedValue());
                           } else {
                             doubleSet.add(((DoubleLiteral) value).getValue());
                           }
