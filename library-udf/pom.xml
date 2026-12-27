@@ -113,6 +113,11 @@
                             <descriptorRefs>
                                 <descriptorRef>jar-with-dependencies</descriptorRef>
                             </descriptorRefs>
+                            <archive>
+                                <manifestEntries>
+                                    <Multi-Release>true</Multi-Release>
+                                </manifestEntries>
+                            </archive>
                             <finalName>${project.build.finalName}-jar-with-dependencies</finalName>
                             <appendAssemblyId>false</appendAssemblyId>
                         </configuration>
