@@ -317,6 +317,51 @@ public class IoTDBRoundDiffFunctionIT extends IoTDBDiffFunctionTestBase {
         "select change_points(s2),ROUND(s4,5) from root.round.**", intExpectedHeader, intRetArray);
   }
 
+  // ROUND returns finite, unshifted values when 10^places overflows, underflows, or is inexact.
+  @Test
+  public void testRoundWithLargePlaces() {
+    String[] expectedHeader =
+        new String[] {
+          TIMESTAMP_STR,
+          "ROUND(root.round.d1.s3,400)",
+          "ROUND(root.round.d1.s3,-400)",
+          "ROUND(root.round.d1.s3,18)"
+        };
+    String[] retArray =
+        new String[] {
+          "1,0.11234,0.0,0.11234,",
+          "2,10.11234,0.0,10.11234,",
+          "3,120.161234,0.0,120.161234,",
+          "4,101.131234,0.0,101.131234,",
+          "5,90.116234,0.0,90.116234,",
+          "1678695379764,120.511234,0.0,120.511234,",
+        };
+    resultSetEqualTest(
+        "select round(s3,400),round(s3,-400),round(s3,18) from root.round.**",
+        expectedHeader,
+        retArray);
+
+    // change_points moves ROUND to the UDTF transformer path
+    expectedHeader =
+        new String[] {
+          "Time,change_points(root.round.d1.s2),ROUND(root.round.d1.s3,400),ROUND(root.round.d1.s3,-400),ROUND(root.round.d1.s3,18)"
+        };
+    retArray =
+        new String[] {
+          "1,3,0.11234,0.0,0.11234,",
+          "2,4,10.11234,0.0,10.11234,",
+          "3,555,120.161234,0.0,120.161234,",
+          "4,12341234,101.131234,0.0,101.131234,",
+          "5,55678,90.116234,0.0,90.116234,",
+          "6,12355,null,null,null,",
+          "1678695379764,12345,120.511234,0.0,120.511234,",
+        };
+    resultSetEqualTest(
+        "select change_points(s2),round(s3,400),round(s3,-400),round(s3,18) from root.round.**",
+        expectedHeader,
+        retArray);
+  }
+
   // ROUND rejects BOOLEAN and TEXT series as unsupported input types.
   @Test
   public void testRoundBooleanAndText() {
