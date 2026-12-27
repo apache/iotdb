@@ -54,6 +54,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.utils.Pair;
@@ -164,6 +165,45 @@ public class ClusterSchemaManagerTest {
       conf.setSchemaRegionGroupExtensionPolicy(originalSchemaPolicy);
       conf.setDataRegionGroupExtensionPolicy(originalDataPolicy);
     }
+  }
+
+  @Test
+  public void testGetDatabaseNameByDeviceIgnoresTableModelRootDatabase() throws Exception {
+    final ClusterSchemaInfo schemaInfo = new ClusterSchemaInfo();
+    final IManager configManager = Mockito.mock(IManager.class);
+    final PartitionManager partitionManager = Mockito.mock(PartitionManager.class);
+    Mockito.when(configManager.getPartitionManager()).thenReturn(partitionManager);
+    final ClusterSchemaManager manager =
+        new ClusterSchemaManager(
+            configManager, schemaInfo, Mockito.mock(ClusterSchemaQuotaStatistics.class));
+
+    Assert.assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        schemaInfo
+            .createDatabase(
+                new DatabaseSchemaPlan(
+                    ConfigPhysicalPlanType.CreateDatabase,
+                    new TDatabaseSchema("root").setIsTableModel(true)))
+            .getCode());
+    Mockito.when(partitionManager.isDatabaseExist("root")).thenReturn(true);
+
+    final IDeviceID dbTreeDevice = IDeviceID.Factory.DEFAULT_FACTORY.create("root.db.d1");
+    final IDeviceID otherTreeDevice = IDeviceID.Factory.DEFAULT_FACTORY.create("root.other.d1");
+    Assert.assertEquals("", manager.getDatabaseNameByDevice(dbTreeDevice));
+    Assert.assertEquals("", manager.getDatabaseNameByDevice(otherTreeDevice));
+
+    Assert.assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        schemaInfo
+            .createDatabase(
+                new DatabaseSchemaPlan(
+                    ConfigPhysicalPlanType.CreateDatabase,
+                    new TDatabaseSchema("root.db").setIsTableModel(false)))
+            .getCode());
+    Mockito.when(partitionManager.isDatabaseExist("root.db")).thenReturn(true);
+
+    Assert.assertEquals("root.db", manager.getDatabaseNameByDevice(dbTreeDevice));
+    Assert.assertEquals("", manager.getDatabaseNameByDevice(otherTreeDevice));
   }
 
   @Test

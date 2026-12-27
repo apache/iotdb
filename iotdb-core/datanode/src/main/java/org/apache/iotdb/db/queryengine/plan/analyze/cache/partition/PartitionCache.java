@@ -227,7 +227,7 @@ public class PartitionCache {
    */
   private String getDatabaseName(final IDeviceID deviceID) {
     for (final String database : database2NeedLastCacheCache.keySet()) {
-      if (PathUtils.isStartWith(deviceID, database)) {
+      if (!PathUtils.isTableModelDatabase(database) && PathUtils.isStartWith(deviceID, database)) {
         return database;
       }
     }

@@ -244,6 +244,69 @@ public class PartitionCacheTest {
   }
 
   @Test
+  public void testTableModelRootDatabaseIgnoredForTreeDeviceLookup() {
+    final IDeviceID dbTreeDevice = Factory.DEFAULT_FACTORY.create("root.db.d1");
+    final IDeviceID otherTreeDevice = Factory.DEFAULT_FACTORY.create("root.sg0.d1");
+    final IDeviceID missingTreeDevice = Factory.DEFAULT_FACTORY.create("root.missing.d1");
+
+    // Only table-model database "root" is cached; tree devices must miss instead of matching it.
+    partitionCache.invalidAllCache();
+    partitionCache.updateDatabaseCache(Collections.singleton("root"));
+    assertTrue(
+        partitionCache
+            .getDatabaseToDevice(
+                Arrays.asList(dbTreeDevice, otherTreeDevice),
+                false,
+                false,
+                AuthorityChecker.SUPER_USER)
+            .isEmpty());
+    assertTrue(
+        partitionCache
+            .getDeviceToDatabase(
+                Arrays.asList(dbTreeDevice, otherTreeDevice),
+                false,
+                false,
+                AuthorityChecker.SUPER_USER)
+            .isEmpty());
+
+    // When table "root" and tree databases coexist, tree lookups resolve to the tree databases.
+    final Map<String, TDatabaseSchema> mixedSchemas = new HashMap<>();
+    mixedSchemas.put("root", new TDatabaseSchema("root").setIsTableModel(true));
+    mixedSchemas.put("root.db", new TDatabaseSchema("root.db").setIsTableModel(false));
+    mixedSchemas.put("root.sg0", new TDatabaseSchema("root.sg0").setIsTableModel(false));
+    partitionCache.updateDatabaseCache(mixedSchemas);
+
+    final Map<IDeviceID, String> deviceToDatabase =
+        partitionCache.getDeviceToDatabase(
+            Arrays.asList(dbTreeDevice, otherTreeDevice),
+            false,
+            false,
+            AuthorityChecker.SUPER_USER);
+    assertEquals(2, deviceToDatabase.size());
+    assertEquals("root.db", deviceToDatabase.get(dbTreeDevice));
+    assertEquals("root.sg0", deviceToDatabase.get(otherTreeDevice));
+
+    final Map<String, List<IDeviceID>> databaseToDevice =
+        partitionCache.getDatabaseToDevice(
+            Arrays.asList(dbTreeDevice, otherTreeDevice),
+            false,
+            false,
+            AuthorityChecker.SUPER_USER);
+    assertEquals(Collections.singletonList(dbTreeDevice), databaseToDevice.get("root.db"));
+    assertEquals(Collections.singletonList(otherTreeDevice), databaseToDevice.get("root.sg0"));
+    assertNull(databaseToDevice.get("root"));
+
+    assertTrue(
+        partitionCache
+            .getDeviceToDatabase(
+                Collections.singletonList(missingTreeDevice),
+                false,
+                false,
+                AuthorityChecker.SUPER_USER)
+            .isEmpty());
+  }
+
+  @Test
   public void testNeedLastCacheDefaultsToTrueWhenUnset() {
     final Map<String, TDatabaseSchema> databaseSchemaMap = new HashMap<>();
 
