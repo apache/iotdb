@@ -38,6 +38,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntFunction;
 
 import static org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil.appendAggregationResult;
 import static org.apache.iotdb.db.queryengine.execution.operator.AggregationUtil.calculateAggregationFromRawData;
@@ -72,6 +73,8 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
   /** Some special data types(like BLOB) cannot use statistics. */
   protected final boolean canUseStatistics;
 
+  private final boolean usesTimeStatistics;
+
   @SuppressWarnings("squid:S107")
   protected AbstractSeriesAggregationScanOperator(
       PlanNodeId sourceId,
@@ -99,6 +102,7 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
     this.maxReturnSize = maxReturnSize;
     this.outputEndTime = outputEndTime;
     this.canUseStatistics = canUseStatistics;
+    this.usesTimeStatistics = aggregators.stream().anyMatch(TreeAggregator::usesTimeStatistics);
   }
 
   @Override
@@ -256,6 +260,37 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
     }
   }
 
+  private boolean tryCalcFromStatistics(
+      Statistics timeStatistics, IntFunction<Statistics> getValueStatistics) {
+    if (!curTimeRange.contains(timeStatistics.getStartTime(), timeStatistics.getEndTime())) {
+      return false;
+    }
+
+    Statistics[] valueStatistics = new Statistics[subSensorSize];
+    for (int i = 0; i < subSensorSize; i++) {
+      valueStatistics[i] = getValueStatistics.apply(i);
+    }
+    if (!canUseTimeStatistics(usesTimeStatistics, timeStatistics, valueStatistics)) {
+      return false;
+    }
+    calcFromStatistics(timeStatistics, valueStatistics);
+    return true;
+  }
+
+  /**
+   * Whether the time-column count of {@code timeStatistics} provably equals the number of visible
+   * timestamps, so it may be used directly. An aligned time column can retain a physical timestamp
+   * after its last non-null value is deleted, so the time count can over-count; a measurement whose
+   * count equals the time count is non-null at every timestamp and proves the two counts agree.
+   * Aggregations that do not consume the time column never depend on this.
+   */
+  static boolean canUseTimeStatistics(
+      boolean usesTimeStatistics, Statistics timeStatistics, Statistics[] valueStatistics) {
+    return !usesTimeStatistics
+        || Arrays.stream(valueStatistics)
+            .anyMatch(s -> s != null && s.getCount() == timeStatistics.getCount());
+  }
+
   protected void calcFromStatistics(Statistics timeStatistics, Statistics[] valueStatistics) {
     long startTime = System.nanoTime();
     try {
@@ -293,13 +328,7 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
           }
         }
         // calc from fileMetaData
-        if (curTimeRange.contains(
-            fileTimeStatistics.getStartTime(), fileTimeStatistics.getEndTime())) {
-          Statistics[] statisticsList = new Statistics[subSensorSize];
-          for (int i = 0; i < subSensorSize; i++) {
-            statisticsList[i] = seriesScanUtil.currentFileStatistics(i);
-          }
-          calcFromStatistics(fileTimeStatistics, statisticsList);
+        if (tryCalcFromStatistics(fileTimeStatistics, seriesScanUtil::currentFileStatistics)) {
           seriesScanUtil.skipCurrentFile();
           if (isAllAggregatorsHasFinalResult(aggregators) && !isGroupByQuery) {
             return true;
@@ -341,14 +370,7 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
           }
         }
         // calc from chunkMetaData
-        if (curTimeRange.contains(
-            chunkTimeStatistics.getStartTime(), chunkTimeStatistics.getEndTime())) {
-          // calc from chunkMetaData
-          Statistics[] statisticsList = new Statistics[subSensorSize];
-          for (int i = 0; i < subSensorSize; i++) {
-            statisticsList[i] = seriesScanUtil.currentChunkStatistics(i);
-          }
-          calcFromStatistics(chunkTimeStatistics, statisticsList);
+        if (tryCalcFromStatistics(chunkTimeStatistics, seriesScanUtil::currentChunkStatistics)) {
           seriesScanUtil.skipCurrentChunk();
           if (isAllAggregatorsHasFinalResult(aggregators) && !isGroupByQuery) {
             return true;
@@ -384,13 +406,7 @@ public abstract class AbstractSeriesAggregationScanOperator extends AbstractData
             }
           }
           // can use pageHeader
-          if (curTimeRange.contains(
-              pageTimeStatistics.getStartTime(), pageTimeStatistics.getEndTime())) {
-            Statistics[] statisticsList = new Statistics[subSensorSize];
-            for (int i = 0; i < subSensorSize; i++) {
-              statisticsList[i] = seriesScanUtil.currentPageStatistics(i);
-            }
-            calcFromStatistics(pageTimeStatistics, statisticsList);
+          if (tryCalcFromStatistics(pageTimeStatistics, seriesScanUtil::currentPageStatistics)) {
             seriesScanUtil.skipCurrentPage();
             if (isAllAggregatorsHasFinalResult(aggregators) && !isGroupByQuery) {
               return true;
