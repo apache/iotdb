@@ -403,15 +403,7 @@ public class LogicalPlanBuilder {
   public static void updateTypeProviderByPartialAggregation(
       AggregationDescriptor aggregationDescriptor, TypeProvider typeProvider) {
     if (aggregationDescriptor.getAggregationType() == TAggregationType.UDAF) {
-      // Treat UDAF differently
-      String partialAggregationNames =
-          AggregationUtil.addPartialSuffix(aggregationDescriptor.getAggregationFuncName());
-      TSDataType aggregationType = TSDataType.TEXT;
-      // Currently UDAF only supports one input series
-      String inputExpressionStr =
-          aggregationDescriptor.getInputExpressions().get(0).getExpressionString();
-      typeProvider.setTreeModelType(
-          String.format("%s(%s)", partialAggregationNames, inputExpressionStr), aggregationType);
+      setTypeForPartialUDAF(aggregationDescriptor, typeProvider);
     } else {
       List<String> partialAggregationsNames =
           SchemaUtils.splitPartialBuiltinAggregation(aggregationDescriptor.getAggregationType());
@@ -419,6 +411,15 @@ public class LogicalPlanBuilder {
       partialAggregationsNames.forEach(
           x -> setTypeForPartialAggregation(typeProvider, x, inputExpressionStr));
     }
+  }
+
+  private static void setTypeForPartialUDAF(
+      AggregationDescriptor aggregationDescriptor, TypeProvider typeProvider) {
+    String partialAggregationName =
+        AggregationUtil.addPartialSuffix(aggregationDescriptor.getAggregationFuncName());
+    typeProvider.setTreeModelType(
+        partialAggregationName + "(" + aggregationDescriptor.getParametersString() + ")",
+        TSDataType.TEXT);
   }
 
   private static String getInputExpressionString(AggregationDescriptor aggregationDescriptor) {
@@ -443,30 +444,22 @@ public class LogicalPlanBuilder {
 
   public static void updateTypeProviderByPartialAggregation(
       CrossSeriesAggregationDescriptor aggregationDescriptor, TypeProvider typeProvider) {
+    if (aggregationDescriptor.getAggregationType() == TAggregationType.UDAF) {
+      setTypeForPartialUDAF(aggregationDescriptor, typeProvider);
+      return;
+    }
     List<String> partialAggregationsNames =
         SchemaUtils.splitPartialBuiltinAggregation(aggregationDescriptor.getAggregationType());
     if (!AccumulatorFactory.isMultiInputAggregation(aggregationDescriptor.getAggregationType())) {
-      if (aggregationDescriptor.getAggregationType() == TAggregationType.UDAF) {
-        // Treat UDAF differently
-        String partialAggregationNames =
-            AggregationUtil.addPartialSuffix(aggregationDescriptor.getAggregationFuncName());
-        TSDataType aggregationType = TSDataType.TEXT;
-        // Currently UDAF only supports one input series
-        String inputExpressionStr =
-            aggregationDescriptor.getInputExpressions().get(0).getExpressionString();
+      PartialPath path =
+          ((TimeSeriesOperand) aggregationDescriptor.getOutputExpressions().get(0)).getPath();
+      for (String partialAggregationName : partialAggregationsNames) {
         typeProvider.setTreeModelType(
-            String.format("%s(%s)", partialAggregationNames, inputExpressionStr), aggregationType);
-      } else {
-        PartialPath path =
-            ((TimeSeriesOperand) aggregationDescriptor.getOutputExpressions().get(0)).getPath();
-        for (String partialAggregationName : partialAggregationsNames) {
-          typeProvider.setTreeModelType(
-              String.format("%s(%s)", partialAggregationName, path.getFullPath()),
-              SchemaUtils.getSeriesTypeByPath(
-                  ((TimeSeriesOperand) aggregationDescriptor.getOutputExpressions().get(0))
-                      .getOperandType(),
-                  partialAggregationName));
-        }
+            String.format("%s(%s)", partialAggregationName, path.getFullPath()),
+            SchemaUtils.getSeriesTypeByPath(
+                ((TimeSeriesOperand) aggregationDescriptor.getOutputExpressions().get(0))
+                    .getOperandType(),
+                partialAggregationName));
       }
     } else {
       String inputExpressionStr = aggregationDescriptor.getOutputExpressionsAsBuilder().toString();
