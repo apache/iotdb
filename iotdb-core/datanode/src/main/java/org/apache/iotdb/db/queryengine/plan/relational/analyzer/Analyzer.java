@@ -113,6 +113,7 @@ public class Analyzer {
       analysis.setPivotInputPreparer(pivotInputPreparer, parameters);
       analysis.setInternalRpcSession(context.isInternalRpcSession());
       analysis.setSqlParser(statementAnalyzerFactory.getSqlParser());
+      analysis.setMetadataQueriesFirst(session.isMetadataQueriesFirst());
       // Register CTE passed by parent query.
       context
           .getCteQueries()
