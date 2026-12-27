@@ -1517,6 +1517,7 @@ public class IoTDBConfig implements DefaultEncodingProvider {
     }
     iotConsensusV2DeletionFileDir = addDataHomeDir(iotConsensusV2DeletionFileDir);
     mqttDir = addDataHomeDir(mqttDir);
+    mqttDataPath = addDataHomeDir(mqttDataPath);
     extPipeDir = addDataHomeDir(extPipeDir);
     queryDir = addDataHomeDir(queryDir);
     sortTmpDir = addDataHomeDir(sortTmpDir);
