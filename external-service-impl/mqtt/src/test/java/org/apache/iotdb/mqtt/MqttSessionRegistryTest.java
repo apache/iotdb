@@ -100,6 +100,21 @@ public class MqttSessionRegistryTest {
         connectTimeoutMillis);
   }
 
+  private MqttSessionRegistry createRegistry(int maxConnection) {
+    return createRegistry(maxConnection, 0L);
+  }
+
+  private MqttSessionRegistry createRegistry(int maxConnection, long cleanupDelayMillis) {
+    return new MqttSessionRegistry(
+        sessionManager,
+        SqlDialect.TREE,
+        null,
+        queryId -> {},
+        cleanupDelayMillis,
+        MqttSessionRegistry.DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS,
+        maxConnection);
+  }
+
   /** Simulates the fresh username String Netty decodes for every CONNECT. */
   private static String newConnectionToken(String username) {
     return new String(username);
@@ -159,6 +174,24 @@ public class MqttSessionRegistryTest {
   }
 
   @Test
+  public void maxConnectionLimitReleasesSlotOnDisconnectBeforeSessionCleanup() {
+    mockSuccessfulLogin();
+    registry = createRegistry(1, 500L);
+    String firstToken = newConnectionToken(USER);
+    String secondToken = newConnectionToken(OTHER_USER);
+
+    assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID);
+    assertFalse(registry.login(CLIENT_ID, secondToken, PASSWORD));
+
+    registry.logout(CLIENT_ID, firstToken);
+    assertTrue(registry.login(CLIENT_ID, secondToken, PASSWORD));
+    verify(sessionManager, timeout(2000)).closeSession(eq(firstSession), any(LongConsumer.class));
+
+    assertSame(secondToken, registry.getSession(CLIENT_ID, secondToken).getUsername());
+  }
+
+  @Test
   public void loginFailureDoesNotRegisterSession() {
     sessionManager = mock(SessionManager.class);
     BasicOpenSessionResp response = new BasicOpenSessionResp();
@@ -172,11 +205,21 @@ public class MqttSessionRegistryTest {
             any(ClientVersion.class),
             any(SqlDialect.class)))
         .thenReturn(response);
-    registry = createRegistry();
+    registry = createRegistry(1);
 
+    assertFalse(registry.login(CLIENT_ID, newConnectionToken(USER), PASSWORD));
     assertFalse(registry.login(CLIENT_ID, newConnectionToken(USER), PASSWORD));
     assertNull(registry.getSession(CLIENT_ID));
     verify(sessionManager, never()).registerSessionForMqtt(any());
+    verify(sessionManager, times(2))
+        .login(
+            any(IClientSession.class),
+            eq(USER),
+            eq(PASSWORD),
+            anyString(),
+            eq(TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3),
+            eq(ClientVersion.V_1_0),
+            eq(SqlDialect.TREE));
   }
 
   @Test

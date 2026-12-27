@@ -42,6 +42,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -85,8 +87,10 @@ public final class MqttSessionRegistry {
   private final LongConsumer queryCleanup;
   private final long cleanupDelayMillis;
   private final long connectCompletionTimeoutMillis;
+  private final int maxConnection;
   private final ScheduledExecutorService cleanupExecutor;
   private final AtomicLong nextGenerationId = new AtomicLong();
+  private final AtomicInteger connectionCount = new AtomicInteger();
   private final ConcurrentHashMap<String, ClientSessions> clientIdToSessions =
       new ConcurrentHashMap<>();
 
@@ -101,7 +105,8 @@ public final class MqttSessionRegistry {
         currentToken,
         queryId -> Coordinator.getInstance().cleanupQueryExecution(queryId),
         DEFAULT_CLEANUP_DELAY_MILLIS,
-        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS,
+        config.getMqttMaxConnection());
   }
 
   MqttSessionRegistry(
@@ -115,7 +120,8 @@ public final class MqttSessionRegistry {
         null,
         queryCleanup,
         cleanupDelayMillis,
-        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS,
+        Integer.MAX_VALUE);
   }
 
   MqttSessionRegistry(
@@ -125,12 +131,31 @@ public final class MqttSessionRegistry {
       LongConsumer queryCleanup,
       long cleanupDelayMillis,
       long connectCompletionTimeoutMillis) {
+    this(
+        sessionManager,
+        sqlDialect,
+        currentToken,
+        queryCleanup,
+        cleanupDelayMillis,
+        connectCompletionTimeoutMillis,
+        Integer.MAX_VALUE);
+  }
+
+  MqttSessionRegistry(
+      SessionManager sessionManager,
+      SqlDialect sqlDialect,
+      Function<String, String> currentToken,
+      LongConsumer queryCleanup,
+      long cleanupDelayMillis,
+      long connectCompletionTimeoutMillis,
+      int maxConnection) {
     this.sessionManager = sessionManager;
     this.sqlDialect = sqlDialect;
     this.currentToken = currentToken;
     this.queryCleanup = queryCleanup;
     this.cleanupDelayMillis = cleanupDelayMillis;
     this.connectCompletionTimeoutMillis = connectCompletionTimeoutMillis;
+    this.maxConnection = maxConnection;
     this.cleanupExecutor =
         Executors.newSingleThreadScheduledExecutor(
             runnable -> {
@@ -185,11 +210,22 @@ public final class MqttSessionRegistry {
    * for this login and must be the same reference that Moquette later passes to the interceptor
    * callbacks.
    *
-   * @return true if the session was created, false if the login failed
+   * @return true if the session was created, false if login failed or the MQTT connection limit was
+   *     reached
    */
   public boolean login(String clientId, String username, String password) {
-    MqttClientSession session = createAndLoginSession(clientId, username, password);
+    if (!tryAcquireConnectionSlot()) {
+      return false;
+    }
+    MqttClientSession session;
+    try {
+      session = createAndLoginSession(clientId, username, password);
+    } catch (RuntimeException | Error e) {
+      connectionCount.decrementAndGet();
+      throw e;
+    }
     if (session == null) {
+      connectionCount.decrementAndGet();
       return false;
     }
     AtomicReference<SessionGeneration> generationRef = new AtomicReference<>();
@@ -200,7 +236,8 @@ public final class MqttSessionRegistry {
           // Allocate the ID under the per-client compute lock so deque order, which callers treat
           // as generation order, always matches the monotonically increasing ID order.
           SessionGeneration newGeneration =
-              new SessionGeneration(nextGenerationId.incrementAndGet(), session, username);
+              new SessionGeneration(
+                  nextGenerationId.incrementAndGet(), session, username, connectionCount);
           result.add(newGeneration);
           generationRef.set(newGeneration);
           return result;
@@ -215,6 +252,17 @@ public final class MqttSessionRegistry {
       cleanupGeneration(clientId, generation);
       return false;
     }
+    return true;
+  }
+
+  private boolean tryAcquireConnectionSlot() {
+    int currentCount;
+    do {
+      currentCount = connectionCount.get();
+      if (currentCount >= maxConnection) {
+        return false;
+      }
+    } while (!connectionCount.compareAndSet(currentCount, currentCount + 1));
     return true;
   }
 
@@ -285,6 +333,7 @@ public final class MqttSessionRegistry {
             () -> reconcileConfirmed(clientId, sessions, List.of(candidate), null),
             connectCompletionTimeoutMillis);
       } else if (!candidate.matchesConnectToken(owner) && sessions.disconnectActive(candidate)) {
+        candidate.releaseConnectionSlot();
         scheduleCleanup(() -> cleanupGeneration(clientId, candidate));
       }
     }
@@ -346,6 +395,7 @@ public final class MqttSessionRegistry {
     if (generation == null) {
       return;
     }
+    generation.releaseConnectionSlot();
     scheduleCleanup(() -> cleanupGeneration(clientId, generation));
     // The replacement can disconnect before its own CONNECT callback is delivered.
     if (!generation.active) {
@@ -362,6 +412,7 @@ public final class MqttSessionRegistry {
           return sessions.isEmpty() ? null : sessions;
         });
     if (removed[0]) {
+      generation.releaseConnectionSlot();
       closeSession(generation.session);
     }
   }
@@ -407,13 +458,14 @@ public final class MqttSessionRegistry {
   /** Stops pending cleanup tasks and closes all remaining sessions. */
   public void shutdown() {
     cleanupExecutor.shutdownNow();
-    List<MqttClientSession> sessions = new ArrayList<>();
+    List<SessionGeneration> generations = new ArrayList<>();
     for (ClientSessions clientSessions : clientIdToSessions.values()) {
-      sessions.addAll(clientSessions.removeAll());
+      generations.addAll(clientSessions.removeAll());
     }
     clientIdToSessions.clear();
-    for (MqttClientSession session : sessions) {
-      closeSession(session);
+    for (SessionGeneration generation : generations) {
+      generation.releaseConnectionSlot();
+      closeSession(generation.session);
     }
   }
 
@@ -421,15 +473,25 @@ public final class MqttSessionRegistry {
     private final long id;
     private final MqttClientSession session;
     private final String connectToken;
+    private final AtomicInteger connectionCount;
+    private final AtomicBoolean connectionSlotReleased = new AtomicBoolean();
     private boolean active;
     private boolean disconnected;
     private boolean cleanDisconnectNotified;
     private boolean connectionLostNotified;
 
-    private SessionGeneration(long id, MqttClientSession session, String connectToken) {
+    private SessionGeneration(
+        long id, MqttClientSession session, String connectToken, AtomicInteger connectionCount) {
       this.id = id;
       this.session = session;
       this.connectToken = connectToken;
+      this.connectionCount = connectionCount;
+    }
+
+    private void releaseConnectionSlot() {
+      if (connectionSlotReleased.compareAndSet(false, true)) {
+        connectionCount.decrementAndGet();
+      }
     }
 
     private boolean matchesConnectToken(String token) {
@@ -571,13 +633,10 @@ public final class MqttSessionRegistry {
       return generations.isEmpty();
     }
 
-    private synchronized List<MqttClientSession> removeAll() {
-      List<MqttClientSession> sessions = new ArrayList<>(generations.size());
-      for (SessionGeneration generation : generations) {
-        sessions.add(generation.session);
-      }
+    private synchronized List<SessionGeneration> removeAll() {
+      List<SessionGeneration> result = new ArrayList<>(generations);
       generations.clear();
-      return sessions;
+      return result;
     }
   }
 }

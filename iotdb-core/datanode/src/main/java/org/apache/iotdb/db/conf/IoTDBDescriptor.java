@@ -2141,6 +2141,11 @@ public class IoTDBDescriptor {
               properties.getProperty(IoTDBConstant.MQTT_HANDLER_POOL_SIZE_NAME).trim()));
     }
 
+    if (properties.getProperty(IoTDBConstant.MQTT_MAX_CONNECTION_NAME) != null) {
+      conf.setMqttMaxConnection(
+          Integer.parseInt(properties.getProperty(IoTDBConstant.MQTT_MAX_CONNECTION_NAME).trim()));
+    }
+
     if (properties.getProperty(IoTDBConstant.MQTT_PAYLOAD_FORMATTER_NAME) != null) {
       conf.setMqttPayloadFormatter(
           properties.getProperty(IoTDBConstant.MQTT_PAYLOAD_FORMATTER_NAME).trim());

@@ -122,6 +122,9 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   /** The handler pool size for handing the mqtt messages. */
   private int mqttHandlerPoolSize = Math.max(1, Runtime.getRuntime().availableProcessors() >> 1);
 
+  /** The maximum number of simultaneous MQTT client connections. */
+  private int mqttMaxConnection = 1000;
+
   /** The mqtt message payload formatter. */
   private String mqttPayloadFormatter = "json";
 
@@ -2926,6 +2929,14 @@ public class IoTDBConfig implements DefaultEncodingProvider {
 
   public void setMqttHandlerPoolSize(int mqttHandlerPoolSize) {
     this.mqttHandlerPoolSize = mqttHandlerPoolSize;
+  }
+
+  public int getMqttMaxConnection() {
+    return mqttMaxConnection;
+  }
+
+  public void setMqttMaxConnection(int mqttMaxConnection) {
+    this.mqttMaxConnection = mqttMaxConnection;
   }
 
   public String getMqttTsFileTopicPrefix() {

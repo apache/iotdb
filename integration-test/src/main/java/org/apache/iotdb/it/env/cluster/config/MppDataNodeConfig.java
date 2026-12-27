@@ -159,6 +159,12 @@ public class MppDataNodeConfig extends MppBaseConfig implements DataNodeConfig {
   }
 
   @Override
+  public DataNodeConfig setMqttMaxConnection(int mqttMaxConnection) {
+    setProperty("mqtt_max_connection", String.valueOf(mqttMaxConnection));
+    return this;
+  }
+
+  @Override
   public DataNodeConfig setLoadLastCacheStrategy(String strategyName) {
     setProperty("last_cache_operation_on_load", strategyName);
     return this;

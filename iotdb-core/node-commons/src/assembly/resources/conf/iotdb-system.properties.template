@@ -2498,6 +2498,11 @@ mqtt_port=1883
 # Datatype: int
 mqtt_handler_pool_size=1
 
+# the maximum number of simultaneous mqtt client connections.
+# effectiveMode: restart
+# Datatype: int
+mqtt_max_connection=1000
+
 # the mqtt message payload formatter.
 # effectiveMode: restart
 # Options: [json, line]
