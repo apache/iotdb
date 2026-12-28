@@ -145,6 +145,59 @@ public class QueryDataSetUtilsTest {
                 bitmapsAndValues, new TSDataType[] {TSDataType.TEXT}, 1, 1)[0]);
   }
 
+  // The array-backed fast path must decode and charge exactly like the direct-buffer path,
+  // including a non-zero array offset and an empty payload.
+  @Test
+  public void testBinaryDecodeMatchesBetweenArrayAndDirectBuffers() {
+    TSDataType[] types = {TSDataType.TEXT};
+    Binary[] expected = {
+      new Binary("first", TSFileConfig.STRING_CHARSET),
+      new Binary(new byte[0]),
+      new Binary("a longer value", TSFileConfig.STRING_CHARSET)
+    };
+    int size = expected.length;
+    ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+    DataOutputStream out = new DataOutputStream(encoded);
+    try {
+      for (Binary value : expected) {
+        out.writeInt(value.getLength());
+        out.write(value.getValues());
+      }
+      out.flush();
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+    byte[] payload = encoded.toByteArray();
+
+    int prefix = 3;
+    ByteBuffer heap = ByteBuffer.allocate(prefix + payload.length);
+    heap.position(prefix);
+    heap.put(payload);
+    heap.position(prefix);
+    ByteBuffer heapView = heap.slice();
+
+    ByteBuffer direct = ByteBuffer.allocateDirect(payload.length);
+    direct.put(payload);
+    direct.flip();
+
+    QueryDataSetUtils.DecodedSizeBudget heapBudget =
+        new QueryDataSetUtils.DecodedSizeBudget(1 << 20);
+    QueryDataSetUtils.DecodedSizeBudget directBudget =
+        new QueryDataSetUtils.DecodedSizeBudget(1 << 20);
+    Binary[] fromHeap =
+        (Binary[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(heapView, types, 1, size, heapBudget)[0];
+    Binary[] fromDirect =
+        (Binary[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(direct, types, 1, size, directBudget)[0];
+
+    assertArrayEquals(expected, fromHeap);
+    assertArrayEquals(expected, fromDirect);
+    assertEquals(0, heapView.remaining());
+    assertEquals(0, direct.remaining());
+    assertEquals(heapBudget.getRemainingSize(), directBudget.getRemainingSize());
+  }
+
   // An invalid binary length is rejected before its declared byte array is allocated.
   @Test
   public void testReadTabletValuesRejectsBinaryLengthBeyondBuffer() {

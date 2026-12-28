@@ -43,7 +43,10 @@ import org.apache.tsfile.write.UnSupportedDataTypeException;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -656,6 +659,10 @@ public class QueryDataSetUtils {
     return values;
   }
 
+  private static final VarHandle BIG_ENDIAN_INT =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final byte[] EMPTY_BINARY = new byte[0];
+
   static Binary[] readBinaryValuesFromBuffer(
       ByteBuffer buffer, TSDataType type, int size, DecodedSizeBudget decodedSizeBudget) {
     // Charge each copied value before allocating it to avoid scanning binary payloads twice.
@@ -664,15 +671,63 @@ public class QueryDataSetUtils {
             + (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
     decodedSizeBudget.consumeDecodedAllocation(allocationSize);
     Binary[] values = new Binary[size];
+    // Keep both budgets local: each value otherwise re-reads them and pays a bounds check helper
+    // call for the length and for the payload. The running charge is committed once per column
+    // or as soon as it would exceed the remaining budget, which reports the same failure.
+    int remaining = buffer.remaining();
+    long budgetRemaining = decodedSizeBudget.remainingDecodedAllocation();
+    // The decoded payload of the column is bounded by the bytes left in the buffer. When the
+    // remaining buffer fits the budget, the per-value charge cannot fail, so the whole column can
+    // be read from the backing array and charged once. This keeps the hot loop to an int load, an
+    // allocation and a copy.
+    if (buffer.hasArray() && remaining <= budgetRemaining) {
+      byte[] source = buffer.array();
+      int base = buffer.arrayOffset() + buffer.position();
+      int position = base;
+      int end = base + remaining;
+      for (int rowIndex = 0; rowIndex < size; rowIndex++) {
+        if (end - position < Integer.BYTES) {
+          validateBufferSize(Integer.BYTES, end - position);
+        }
+        int binarySize = (int) BIG_ENDIAN_INT.get(source, position);
+        position += Integer.BYTES;
+        if (binarySize < 0 || binarySize > end - position) {
+          validateBufferSize(binarySize, end - position);
+        }
+        byte[] binaryValue = binarySize == 0 ? EMPTY_BINARY : new byte[binarySize];
+        if (binarySize != 0) {
+          System.arraycopy(source, position, binaryValue, 0, binarySize);
+          position += binarySize;
+        }
+        values[rowIndex] = new Binary(binaryValue);
+      }
+      int consumed = position - base;
+      buffer.position(buffer.position() + consumed);
+      decodedSizeBudget.consumeDecodedAllocation(consumed - (long) size * Integer.BYTES);
+      return values;
+    }
+    long charged = 0;
     for (int rowIndex = 0; rowIndex < size; rowIndex++) {
-      validateBufferSize(Integer.BYTES, buffer.remaining());
+      if (remaining < Integer.BYTES) {
+        validateBufferSize(Integer.BYTES, remaining);
+      }
       int binarySize = buffer.getInt();
-      validateBufferSize(binarySize, buffer.remaining());
-      decodedSizeBudget.consumeDecodedAllocation(binarySize);
-      byte[] binaryValue = new byte[binarySize];
-      buffer.get(binaryValue);
+      remaining -= Integer.BYTES;
+      if (binarySize < 0 || binarySize > remaining) {
+        validateBufferSize(binarySize, remaining);
+      }
+      remaining -= binarySize;
+      charged += binarySize;
+      if (charged > budgetRemaining) {
+        decodedSizeBudget.consumeDecodedAllocation(charged);
+      }
+      byte[] binaryValue = binarySize == 0 ? EMPTY_BINARY : new byte[binarySize];
+      if (binarySize != 0) {
+        buffer.get(binaryValue);
+      }
       values[rowIndex] = new Binary(binaryValue);
     }
+    decodedSizeBudget.consumeDecodedAllocation(charged);
     return values;
   }
 
@@ -766,6 +821,10 @@ public class QueryDataSetUtils {
 
     public long getRemainingSize() {
       return maximumSize - Math.max(uncompressedBufferSize, decodedAllocationSize);
+    }
+
+    long remainingDecodedAllocation() {
+      return maximumSize - decodedAllocationSize;
     }
 
     public void consumeUncompressedBuffer(long size) {
