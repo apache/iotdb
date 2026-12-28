@@ -597,19 +597,18 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
 
   protected boolean sendBytesWithRateLimitCheck(
       final AirGapSocket socket, byte[] bytes, final LongPredicate rateLimit) throws IOException {
-    if (!socket.isConnected()) {
-      throw new SocketException(
-          String.format(
-              PipeMessages.EXCEPTION_SOCKET_ARG_CLOSED_WILL_TRY_HANDSHAKE_02562BF1, socket));
-    }
-
     if (socket.isUdp()) {
+      // The UDP send paths evaluate the rate-limit / pipe-alive predicate before touching the
+      // socket, so a dropped Pipe is discarded instead of failing on a closed socket.
       return sendBytesByUdp(socket, bytes, rateLimit);
     }
 
     if (!rateLimit.test(bytes.length)) {
+      // A dropped Pipe is intentionally discarded, not a receiver error.
       return true;
     }
+    checkSocketConnected(socket);
+
     final BufferedOutputStream outputStream = new BufferedOutputStream(socket.getOutputStream());
     bytes = enrichWithLengthAndChecksum(bytes);
     outputStream.write(eLanguageEnable ? enrichWithELanguage(bytes) : bytes);
@@ -618,6 +617,14 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
     final byte[] response = new byte[1];
     new DataInputStream(socket.getInputStream()).readFully(response);
     return Arrays.equals(AirGapOneByteResponse.OK, response);
+  }
+
+  private static void checkSocketConnected(final AirGapSocket socket) throws SocketException {
+    if (!socket.isConnected()) {
+      throw new SocketException(
+          String.format(
+              PipeMessages.EXCEPTION_SOCKET_ARG_CLOSED_WILL_TRY_HANDSHAKE_02562BF1, socket));
+    }
   }
 
   private boolean sendBytesByUdp(
@@ -698,7 +705,7 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
       return sendStrictUdpDatagram(socket, datagramSocket, requestPacket, rateLimit);
     }
     return sendUdpDatagramWithAck(
-        datagramSocket, requestPacket, requestId, datagramBytes.length, rateLimit);
+        socket, datagramSocket, requestPacket, requestId, datagramBytes.length, rateLimit);
   }
 
   private byte[] createUdpDatagram(final TPipeTransferReq request, final long requestId)
@@ -752,6 +759,7 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
     if (!rateLimit.test(requestPacket.getLength())) {
       return true;
     }
+    checkSocketConnected(socket);
     if (strictUdpSendIntervalNanos > 0) {
       // No ACK supplies backpressure on a one-way link. Space all datagrams, including
       // consecutive slices of a large request, so a single event cannot flood the socket.
@@ -785,16 +793,17 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
   }
 
   private boolean sendUdpDatagramWithAck(
+      final AirGapSocket socket,
       final DatagramSocket datagramSocket,
       final DatagramPacket requestPacket,
       final long requestId,
       final int datagramSize,
       final LongPredicate rateLimit)
       throws IOException {
-    final int originalTimeoutMs = datagramSocket.getSoTimeout();
-    final int attempts = Math.max(1, Math.min(udpRequestCopyCount, originalTimeoutMs));
     long startTimeNanos = System.nanoTime();
-    final long timeoutNanos = TimeUnit.MILLISECONDS.toNanos(originalTimeoutMs);
+    int originalTimeoutMs = -1;
+    int attempts = 0;
+    long timeoutNanos = 0;
     try {
       for (int attempt = 1; ; attempt++) {
         final long beforeRateLimitNanos = System.nanoTime();
@@ -802,6 +811,14 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
           return true;
         }
         startTimeNanos += System.nanoTime() - beforeRateLimitNanos;
+        if (originalTimeoutMs < 0) {
+          // The pipe-alive check above runs before this connectivity guard, so a dropped Pipe is
+          // discarded instead of failing on a closed socket.
+          checkSocketConnected(socket);
+          originalTimeoutMs = datagramSocket.getSoTimeout();
+          attempts = Math.max(1, Math.min(udpRequestCopyCount, originalTimeoutMs));
+          timeoutNanos = TimeUnit.MILLISECONDS.toNanos(originalTimeoutMs);
+        }
         datagramSocket.send(requestPacket);
         final long deadlineNanos =
             originalTimeoutMs == 0
@@ -816,7 +833,9 @@ public abstract class IoTDBAirGapSink extends IoTDBSink {
         }
       }
     } finally {
-      datagramSocket.setSoTimeout(originalTimeoutMs);
+      if (originalTimeoutMs >= 0) {
+        datagramSocket.setSoTimeout(originalTimeoutMs);
+      }
     }
   }
 
