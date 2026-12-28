@@ -127,9 +127,10 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         && !sinkParameters.hasAnyAttributes(
             PipeSinkConstant.CONNECTOR_ENABLE_COMPACTION_KEY,
             PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY)) {
-      createPipeRequest
-          .getConnectorAttributes()
-          .put(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY, Boolean.TRUE.toString());
+      final Map<String, String> connectorAttributes =
+          new HashMap<>(createPipeRequest.getConnectorAttributes());
+      connectorAttributes.put(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY, Boolean.TRUE.toString());
+      createPipeRequest.setConnectorAttributes(connectorAttributes);
     }
     return createPipeRequest;
   }

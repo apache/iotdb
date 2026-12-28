@@ -92,6 +92,21 @@ public class CreatePipeProcedureV2Test {
   }
 
   @Test
+  public void testNormalizeCreatePipeRequestCopiesUnmodifiableConnectorAttributes() {
+    final Map<String, String> connectorAttributes =
+        Collections.singletonMap("connector", "iotdb-thrift-connector");
+
+    final TCreatePipeReq request =
+        CreatePipeProcedureV2.normalizeCreatePipeRequest(
+            new TCreatePipeReq("testPipe", connectorAttributes));
+
+    assertFalse(connectorAttributes.containsKey(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY));
+    assertEquals(
+        Boolean.TRUE.toString(),
+        request.getConnectorAttributes().get(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY));
+  }
+
+  @Test
   public void testValidateNormalizesSourceAttributesBeforeAuthentication() throws Exception {
     final Map<String, String> sourceAttributes = new HashMap<>();
     sourceAttributes.put(" SOURCE ", " IOTDB-SOURCE ");
