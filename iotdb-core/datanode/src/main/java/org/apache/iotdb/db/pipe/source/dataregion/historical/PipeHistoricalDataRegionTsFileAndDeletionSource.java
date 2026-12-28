@@ -924,7 +924,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
     final Map<Long, TsFileResourcesByPartition> snapshotsByPartition =
         groupTsFilesByPartition(sequenceTsFileResourceSnapshot, unsequenceTsFileResourceSnapshot);
     final List<TsFilePartitionExtractionResult> results =
-        extractTsFilesInPartitions(tsFileManager, snapshotsByPartition);
+        extractTsFilesInPartitions(tsFileManager, snapshotLifecycleVersion, snapshotsByPartition);
     validateTsFileSnapshotVersion(tsFileManager, snapshotLifecycleVersion, results);
     appendExtractedTsFiles(
         results,
@@ -961,13 +961,15 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
 
   private List<TsFilePartitionExtractionResult> extractTsFilesInPartitions(
       final TsFileManager tsFileManager,
+      final long snapshotLifecycleVersion,
       final Map<Long, TsFileResourcesByPartition> snapshotsByPartition) {
     final List<TsFilePartitionExtractionResult> results = new ArrayList<>();
     TsFilePartitionExtractionResult currentResult = null;
     try {
       for (Map.Entry<Long, TsFileResourcesByPartition> entry : snapshotsByPartition.entrySet()) {
         currentResult = extractTsFilesInPartition(entry.getValue());
-        throwIfTsFilePinFailed(tsFileManager, entry.getKey(), currentResult);
+        throwIfTsFilePinFailed(
+            tsFileManager, snapshotLifecycleVersion, entry.getKey(), currentResult);
         results.add(currentResult);
         currentResult = null;
       }
@@ -983,12 +985,14 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSource
 
   private void throwIfTsFilePinFailed(
       final TsFileManager tsFileManager,
+      final long snapshotLifecycleVersion,
       final long timePartition,
       final TsFilePartitionExtractionResult result) {
     if (result.statistics.missingTsFilePinFailedCount <= 0) {
       return;
     }
-    if (tsFileManager != null) {
+    if (tsFileManager != null
+        && tsFileManager.getTsFileLifecycleVersion() != snapshotLifecycleVersion) {
       throw new HistoricalTsFileSnapshotChangedException();
     }
     throw new PipeException(
