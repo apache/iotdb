@@ -2319,14 +2319,22 @@ public class TestUtils {
    */
   public static void awaitDatabaseRegionsRunningIfExists(
       final BaseEnv env, final String database, final boolean tableModel) throws SQLException {
+    final String showDatabasesQuery = tableModel ? "show databases" : "show databases " + database;
+    boolean databaseExists = false;
     try (final Connection connection = tableModel ? env.getTableConnection() : env.getConnection();
         final Statement statement = connection.createStatement();
-        final ResultSet databases = statement.executeQuery("show databases " + database)) {
-      if (!databases.next()) {
-        return;
+        final ResultSet databases = statement.executeQuery(showDatabasesQuery)) {
+      while (databases.next()) {
+        if (database.equalsIgnoreCase(databases.getString(ColumnHeaderConstant.DATABASE))) {
+          databaseExists = true;
+          break;
+        }
       }
     }
 
+    if (!databaseExists) {
+      return;
+    }
     awaitDatabaseRegionsRunning(env, database, tableModel);
   }
 

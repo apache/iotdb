@@ -109,6 +109,7 @@ public class IoTDBPipeAutoDropIT extends AbstractPipeTreeModelSharedClusterIT {
     try (final Connection connection = env.getConnection(BaseEnv.TABLE_SQL_DIALECT);
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, true);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, true);
     }
   }
 

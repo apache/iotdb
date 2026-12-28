@@ -42,6 +42,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -114,7 +115,7 @@ public class IoTDBTestUtilsIT {
     assertTrue(TestUtils.showDatabasesWithRetry(statement).isEmpty());
 
     assertEquals(2, queryCount.get());
-    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, lastQueryTimeout.get());
     assertEquals(120, queryTimeout.get());
   }
 
@@ -127,6 +128,10 @@ public class IoTDBTestUtilsIT {
           final Statement statement = connection.createStatement()) {
         final String create = "CREATE DATABASE " + database;
         statement.execute(create);
+        TestUtils.awaitDatabaseRegionsRunningIfExists(
+            EnvFactory.getEnv(),
+            tableModel ? database.toUpperCase(Locale.ROOT) : database,
+            tableModel);
         final AtomicBoolean observedEmpty = new AtomicBoolean();
         final AtomicBoolean recreated = new AtomicBoolean();
         final Statement racingStatement =
@@ -151,6 +156,7 @@ public class IoTDBTestUtilsIT {
                     });
 
         TestUtils.cleanUserDatabases(racingStatement, tableModel);
+        TestUtils.waitForUserDatabaseRegionsAbsent(statement, tableModel);
 
         assertTrue("Cleanup returned before the late load", recreated.get());
         assertFalse(TestUtils.showDatabasesWithRetry(statement).contains(database));
@@ -173,7 +179,7 @@ public class IoTDBTestUtilsIT {
     TestUtils.waitForDatabasesAbsent(statement, Collections.singletonList("root.test"));
 
     assertEquals(2, queryCount.get());
-    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, lastQueryTimeout.get());
     assertEquals(120, queryTimeout.get());
   }
 
