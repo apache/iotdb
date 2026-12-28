@@ -34,7 +34,6 @@ import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.IChunkWriter;
 import org.apache.tsfile.write.chunk.ValueChunkWriter;
 
-import java.util.Iterator;
 import java.util.List;
 import java.util.PriorityQueue;
 import java.util.Set;
@@ -195,18 +194,15 @@ public class MergeSortMultiAlignedTVListIterator extends MultiAlignedTVListItera
         }
       }
 
-      if (ignoreAllNullRows && bitMap.isAllMarked()) {
-        Iterator<Integer> it = probeIterators.iterator();
-        while (it.hasNext()) {
-          int idx = it.next();
+      if (ignoreAllNullRows && !tsDataTypeList.isEmpty() && bitMap.isAllMarked()) {
+        for (int idx : probeIterators) {
           AlignedTVList.AlignedTVListIterator iterator = alignedTvListIterators.get(idx);
           iterator.next();
           if (iterator.hasNextTimeValuePair()) {
             heap.add(new Pair<>(iterator.currentTime(), idx));
-          } else {
-            it.remove();
           }
         }
+        probeIterators.clear();
         hasNext = false;
       }
     }

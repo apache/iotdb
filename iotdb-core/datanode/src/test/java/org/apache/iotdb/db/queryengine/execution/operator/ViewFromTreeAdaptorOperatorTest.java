@@ -131,7 +131,6 @@ public class ViewFromTreeAdaptorOperatorTest {
               alignedPath,
               Ordering.ASC,
               getDefaultSeriesScanOptions(alignedPath),
-              false,
               null,
               -1);
       seriesScanOperator.initQueryDataSource(new QueryDataSource(seqResources, unSeqResources));

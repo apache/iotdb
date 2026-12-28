@@ -220,7 +220,6 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
             scanOrder,
             seriesScanOptions,
             ((OperatorContext) operatorContext).getInstanceContext(),
-            true,
             measurementColumnTSDataTypes);
   }
 

@@ -66,9 +66,8 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
   private final List<TimeRange> timeColumnDeletion;
   private final List<List<TimeRange>> valueColumnsDeletionList;
 
-  // time & values statistics
+  // time statistics
   private final List<Statistics<? extends Serializable>> timeStatisticsList;
-  private final List<Statistics<? extends Serializable>[]> valueStatisticsList;
 
   // AlignedTVList rowCount during query
   protected Map<TVList, Integer> alignedTvListQueryMap;
@@ -76,9 +75,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
   // For example, it stores time series [s1, s2, s3] in AlignedWritableMemChunk.
   // When we select two of time series [s1, s3], the column index list should be [0, 2]
   private final List<Integer> columnIndexList;
-
-  // Only used when StreamingQueryMemChunk is configured as false
-  private MemPointIterator nonStreamingTimeValuePairIterator;
 
   /**
    * The constructor for Aligned type.
@@ -106,7 +102,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
     this.timeColumnDeletion = timeColumnDeletion;
     this.valueColumnsDeletionList = valueColumnsDeletionList;
     this.timeStatisticsList = new ArrayList<>();
-    this.valueStatisticsList = new ArrayList<>();
     this.alignedTvListQueryMap = alignedTvListQueryMap;
     this.columnIndexList = columnIndexList;
     this.context.addTVListToSet(alignedTvListQueryMap.keySet());
@@ -146,84 +141,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
     }
   }
 
-  @Override
-  public void initChunkMetaFromTvLists(Filter globalTimeFilter) {
-    // init chunk meta
-    Statistics<? extends Serializable> chunkTimeStatistics =
-        Statistics.getStatsByType(TSDataType.VECTOR);
-    IChunkMetadata timeChunkMetadata =
-        new ChunkMetadata(timeChunkName, TSDataType.VECTOR, null, null, 0, chunkTimeStatistics);
-    Statistics<? extends Serializable>[] chunkValueStatistics = new Statistics[dataTypes.size()];
-    Type[] valueTypes = new Type[dataTypes.size()];
-    for (int column = 0; column < dataTypes.size(); column++) {
-      valueTypes[column] = Type.fromTsDataType(dataTypes.get(column));
-      chunkValueStatistics[column] = Statistics.getStatsByType(dataTypes.get(column));
-    }
-
-    nonStreamingTimeValuePairIterator = createMemPointIterator(Ordering.ASC, globalTimeFilter);
-    nonStreamingTimeValuePairIterator.setStreamingQueryMemChunk(false);
-
-    while (nonStreamingTimeValuePairIterator.hasNextBatch()) {
-      // create pageTimeStatistics and pageValueStatistics for new page
-      Statistics<? extends Serializable> pageTimeStatistics =
-          Statistics.getStatsByType(TSDataType.VECTOR);
-      pageTimeStatistics.setEmpty(false);
-      timeStatisticsList.add(pageTimeStatistics);
-
-      Statistics<? extends Serializable>[] pageValueStatistics = new Statistics[dataTypes.size()];
-      for (int column = 0; column < dataTypes.size(); column++) {
-        pageValueStatistics[column] = Statistics.getStatsByType(dataTypes.get(column));
-      }
-      valueStatisticsList.add(pageValueStatistics);
-
-      TsBlock tsBlock = nonStreamingTimeValuePairIterator.nextBatch();
-      // time column
-      for (int i = 0; i < tsBlock.getPositionCount(); i++) {
-        pageTimeStatistics.update(tsBlock.getTimeByIndex(i));
-        chunkTimeStatistics.update(tsBlock.getTimeByIndex(i));
-      }
-      // value columns
-      for (int column = 0; column < tsBlock.getValueColumnCount(); column++) {
-        Statistics<? extends Serializable> pageValueStats = pageValueStatistics[column];
-        Type valueType = valueTypes[column];
-        for (int i = 0; i < tsBlock.getPositionCount(); i++) {
-          if (tsBlock.getColumn(column).isNull(i)) {
-            continue;
-          }
-          valueType.update(pageValueStats, tsBlock, column, i);
-          valueType.update(chunkValueStatistics[column], tsBlock, column, i);
-        }
-        pageValueStatistics[column] = pageValueStats.isEmpty() ? null : pageValueStats;
-      }
-    }
-
-    // aligned chunk meta
-    List<IChunkMetadata> valueChunkMetadataList = new ArrayList<>();
-    for (int column = 0; column < dataTypes.size(); column++) {
-      if (!chunkValueStatistics[column].isEmpty()) {
-        IChunkMetadata valueChunkMetadata =
-            new ChunkMetadata(
-                valueChunkNames.get(column),
-                dataTypes.get(column),
-                null,
-                null,
-                0,
-                chunkValueStatistics[column]);
-        valueChunkMetadataList.add(valueChunkMetadata);
-      } else {
-        valueChunkMetadataList.add(null);
-      }
-    }
-
-    IChunkMetadata alignedChunkMetadata =
-        context.isIgnoreAllNullRows()
-            ? new AlignedChunkMetadata(timeChunkMetadata, valueChunkMetadataList)
-            : new TableDeviceChunkMetadata(timeChunkMetadata, valueChunkMetadataList);
-    alignedChunkMetadata.setChunkLoader(new MemAlignedChunkLoader(context, this));
-    alignedChunkMetadata.setVersion(Long.MAX_VALUE);
-    cachedMetaData = alignedChunkMetadata;
-  }
-
   // To avoid loading too much data from disk when the time range is too large during query, we
   // segment the data according to the time range and construct false statistics.
   @Override
@@ -248,12 +165,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
       long pageStartTime = pageTimeRange[0];
       long pageEndTime = pageTimeRange[1];
 
-      Statistics<? extends Serializable>[] pageValueStatistics = new Statistics[dataTypes.size()];
-      for (int column = 0; column < dataTypes.size(); column++) {
-        pageValueStatistics[column] =
-            generateFakeStatistics(dataTypes.get(column), pageStartTime, pageEndTime);
-      }
-      valueStatisticsList.add(pageValueStatistics);
       Statistics<? extends Serializable> pageTimeStatistics =
           generateFakeStatistics(TSDataType.VECTOR, pageStartTime, pageEndTime);
       timeStatisticsList.add(pageTimeStatistics);
@@ -291,7 +202,7 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
         context.isIgnoreAllNullRows()
             ? new AlignedChunkMetadata(timeChunkMetadata, valueChunkMetadataList)
             : new TableDeviceChunkMetadata(timeChunkMetadata, valueChunkMetadataList);
-    alignedChunkMetadata.setChunkLoader(new MemAlignedChunkLoader(context, this, true));
+    alignedChunkMetadata.setChunkLoader(new MemAlignedChunkLoader(context, this));
     alignedChunkMetadata.setVersion(Long.MAX_VALUE);
     // By setting Modified to true, we can prevent these fake statistics from being used.
     alignedChunkMetadata.setModified(true);
@@ -398,15 +309,6 @@ public class AlignedReadOnlyMemChunk extends ReadOnlyMemChunk {
 
   public List<Statistics<? extends Serializable>> getTimeStatisticsList() {
     return timeStatisticsList;
-  }
-
-  public List<Statistics<? extends Serializable>[]> getValuesStatisticsList() {
-    return valueStatisticsList;
-  }
-
-  @Override
-  public MemPointIterator getMemPointIterator() {
-    return nonStreamingTimeValuePairIterator;
   }
 
   @Override

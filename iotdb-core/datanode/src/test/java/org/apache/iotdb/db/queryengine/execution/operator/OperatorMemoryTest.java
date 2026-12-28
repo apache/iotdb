@@ -202,7 +202,6 @@ public class OperatorMemoryTest {
               alignedPath,
               Ordering.ASC,
               SeriesScanOptions.getDefaultSeriesScanOptions(alignedPath),
-              false,
               null,
               -1);
 

@@ -177,17 +177,7 @@ public abstract class MultiTVListIterator extends MemPointIterator {
 
     // There is no need to process pushDownFilter here because it has been applied when
     // constructing the tsBlock
-    TsBlock tsBlock = paginationController.applyTsBlock(builder.build());
-    addTsBlock(tsBlock);
-    return tsBlock;
-  }
-
-  @Override
-  public TsBlock getBatch(int tsBlockIndex) {
-    if (tsBlockIndex < 0 || tsBlockIndex >= tsBlocks.size()) {
-      return null;
-    }
-    return tsBlocks.get(tsBlockIndex);
+    return paginationController.applyTsBlock(builder.build());
   }
 
   @Override

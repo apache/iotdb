@@ -68,7 +68,6 @@ public class ExternalTsFileTableScanOperator extends TableScanOperator {
             scanOrder,
             seriesScanOptions,
             ((OperatorContext) operatorContext).getInstanceContext(),
-            true,
             measurementColumnTSDataTypes,
             this::loadTimeSeriesMetadata);
   }

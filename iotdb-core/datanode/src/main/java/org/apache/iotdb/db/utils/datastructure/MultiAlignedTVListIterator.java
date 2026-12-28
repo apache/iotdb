@@ -286,16 +286,7 @@ public abstract class MultiAlignedTVListIterator extends MemPointIterator
     } else {
       tsBlock = paginationController.applyTsBlock(tsBlock);
     }
-    addTsBlock(tsBlock);
     return tsBlock;
-  }
-
-  @Override
-  public TsBlock getBatch(int tsBlockIndex) {
-    if (tsBlockIndex < 0 || tsBlockIndex >= tsBlocks.size()) {
-      return null;
-    }
-    return tsBlocks.get(tsBlockIndex);
   }
 
   @Override

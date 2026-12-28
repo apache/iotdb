@@ -98,7 +98,7 @@ public class OrderedMultiAlignedTVListIterator extends MultiAlignedTVListIterato
           bitMap.mark(columnIndex);
         }
       }
-      if (ignoreAllNullRows && bitMap.isAllMarked()) {
+      if (ignoreAllNullRows && !tsDataTypeList.isEmpty() && bitMap.isAllMarked()) {
         iterator.next();
         hasNext = false;
       }
@@ -146,7 +146,7 @@ public class OrderedMultiAlignedTVListIterator extends MultiAlignedTVListIterato
 
   @Override
   protected int currentIteratorIndex(int columnIndex) {
-    return iteratorIndex;
+    return bitMap.isMarked(columnIndex) ? -1 : iteratorIndex;
   }
 
   @Override
