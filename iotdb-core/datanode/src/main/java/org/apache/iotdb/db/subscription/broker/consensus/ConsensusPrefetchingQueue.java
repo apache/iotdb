@@ -52,6 +52,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.node.WALNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
+import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionCommitManager.CommittedProgressSnapshot;
 import org.apache.iotdb.db.subscription.columnfilter.ColumnFilterMatcher;
 import org.apache.iotdb.db.subscription.event.SubscriptionEvent;
 import org.apache.iotdb.db.subscription.metric.ConsensusSubscriptionPrefetchingQueueMetrics;
@@ -191,6 +192,10 @@ public class ConsensusPrefetchingQueue {
    * value is copied into commit contexts so stale events cannot be committed after a later seek.
    */
   private final AtomicLong seekGeneration;
+
+  // The queue generation also fences deactivation and runtime refresh. Only user seeks change
+  // the persisted epoch shared with client checkpoints.
+  private volatile long seekEpoch = RegionProgress.UNKNOWN_SEEK_EPOCH;
 
   /** Internal WAL reader cursor used only for local replay positioning and deduplication. */
   private final AtomicLong nextExpectedSearchIndex;
@@ -414,6 +419,9 @@ public class ConsensusPrefetchingQueue {
 
   /** Fallback committed region progress from local persisted state. */
   private final RegionProgress fallbackCommittedRegionProgress;
+
+  /** Whether an empty committed frontier represents prior state that needs WAL replay. */
+  private final boolean startFromBeginningWhenEmpty;
 
   /** Recovery-time per-writer frontiers used to skip already committed entries after restart. */
   private final Map<WriterId, WriterProgress> recoveryWriterProgressByWriter =
@@ -652,6 +660,7 @@ public class ConsensusPrefetchingQueue {
     private final RegionProgress committedRegionProgress;
     private final String seekReason;
     private final boolean explicitSeek;
+    private final boolean emptyReplayStartsFromBeginning;
     private final boolean previousPrefetchInitialized;
     private final long previousSeekGeneration;
     private final long targetSeekGeneration;
@@ -664,6 +673,7 @@ public class ConsensusPrefetchingQueue {
         final RegionProgress committedRegionProgress,
         final String seekReason,
         final boolean explicitSeek,
+        final boolean emptyReplayStartsFromBeginning,
         final boolean previousPrefetchInitialized,
         final long previousSeekGeneration,
         final long targetSeekGeneration) {
@@ -671,6 +681,7 @@ public class ConsensusPrefetchingQueue {
       this.committedRegionProgress = committedRegionProgress;
       this.seekReason = seekReason;
       this.explicitSeek = explicitSeek;
+      this.emptyReplayStartsFromBeginning = emptyReplayStartsFromBeginning;
       this.previousPrefetchInitialized = previousPrefetchInitialized;
       this.previousSeekGeneration = previousSeekGeneration;
       this.targetSeekGeneration = targetSeekGeneration;
@@ -753,7 +764,8 @@ public class ConsensusPrefetchingQueue {
         tailStartSearchIndex,
         initialRuntimeVersion,
         initialActive,
-        false);
+        false,
+        true);
   }
 
   public ConsensusPrefetchingQueue(
@@ -770,6 +782,38 @@ public class ConsensusPrefetchingQueue {
       final long initialRuntimeVersion,
       final boolean initialActive,
       final boolean replaceDetachedRetention) {
+    this(
+        consumerGroupId,
+        topicName,
+        orderMode,
+        consensusGroupId,
+        serverImpl,
+        retentionPolicy,
+        converter,
+        commitManager,
+        fallbackCommittedRegionProgress,
+        tailStartSearchIndex,
+        initialRuntimeVersion,
+        initialActive,
+        replaceDetachedRetention,
+        true);
+  }
+
+  public ConsensusPrefetchingQueue(
+      final String consumerGroupId,
+      final String topicName,
+      final String orderMode,
+      final ConsensusGroupId consensusGroupId,
+      final IoTConsensusServerImpl serverImpl,
+      final SubscriptionWalRetentionPolicy retentionPolicy,
+      final ConsensusLogToTabletConverter converter,
+      final ConsensusSubscriptionCommitManager commitManager,
+      final RegionProgress fallbackCommittedRegionProgress,
+      final long tailStartSearchIndex,
+      final long initialRuntimeVersion,
+      final boolean initialActive,
+      final boolean replaceDetachedRetention,
+      final boolean startFromBeginningWhenEmpty) {
     this.consumerGroupId = consumerGroupId;
     this.topicName = topicName;
     this.consensusGroupId = consensusGroupId;
@@ -784,6 +828,7 @@ public class ConsensusPrefetchingQueue {
     this.subscriptionMemoryHandle = subscriptionMemoryManager.registerQueue();
     this.subscriptionMemoryHandle.setActive(initialActive);
     this.fallbackCommittedRegionProgress = fallbackCommittedRegionProgress;
+    this.startFromBeginningWhenEmpty = startFromBeginningWhenEmpty;
     this.fallbackTailSearchIndex = tailStartSearchIndex;
     this.runtimeVersion = initialRuntimeVersion;
     this.isActive = initialActive;
@@ -1064,11 +1109,20 @@ public class ConsensusPrefetchingQueue {
     return poll(
         consumerId,
         regionProgress,
+        null,
         new PollTimer(System.currentTimeMillis(), SubscriptionAgent.receiver().remainingMs()));
   }
 
   public SubscriptionEvent poll(
       final String consumerId, final RegionProgress regionProgress, final PollTimer timer) {
+    return poll(consumerId, regionProgress, null, timer);
+  }
+
+  public SubscriptionEvent poll(
+      final String consumerId,
+      final RegionProgress regionProgress,
+      final RegionProgress clientCommittedRegionProgress,
+      final PollTimer timer) {
     timer.update();
     if (timer.isExpired()) {
       return null;
@@ -1106,7 +1160,7 @@ public class ConsensusPrefetchingQueue {
       if (Objects.nonNull(walReplayError)) {
         return generateErrorResponse(walReplayError, true);
       }
-      if (!prefetchInitialized && !initPrefetch(regionProgress)) {
+      if (!prefetchInitialized && !initPrefetch(clientCommittedRegionProgress)) {
         return null;
       }
       if (pendingSeekRequest != null) {
@@ -1144,76 +1198,98 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
-  private boolean initPrefetch(final RegionProgress regionProgress) {
+  private boolean initPrefetch(final RegionProgress clientCommittedRegionProgress) {
     synchronized (prefetchInitializationLock) {
-      return initPrefetchUnderInitializationLock(regionProgress);
+      return initPrefetchUnderInitializationLock(clientCommittedRegionProgress);
     }
   }
 
-  private boolean initPrefetchUnderInitializationLock(final RegionProgress regionProgress) {
+  private boolean initPrefetchUnderInitializationLock(
+      final RegionProgress clientCommittedRegionProgress) {
     if (prefetchInitialized) {
       return true; // double-check under synchronization
     }
 
+    commitManager.mergeConfirmedProgress(
+        consumerGroupId, topicName, consensusGroupId, fallbackCommittedRegionProgress);
+    commitManager.mergeClientCommittedProgress(
+        consumerGroupId, topicName, consensusGroupId, clientCommittedRegionProgress);
     if (!commitManager.refreshPendingInitialProgress(
         consumerGroupId, topicName, consensusGroupId)) {
       return false;
     }
 
-    final boolean configNodeProgressAvailable =
-        commitManager.isConfigNodeProgressAvailable(consumerGroupId, topicName, consensusGroupId);
-    final boolean hasPersistedState =
-        commitManager.hasPersistedState(consumerGroupId, topicName, consensusGroupId);
     // Claim transient commit ownership and discard any stale in-flight state left by a previous
     // queue or deactivation cycle before snapshotting committed progress and starting replay.
     commitManager.claimTransientInFlightState(
         consumerGroupId, topicName, consensusGroupId, transientCommitOwnerToken);
     prefetchSuperseded = false;
-    final RegionProgress committedRegionProgress = resolveCommittedRegionProgressForInit();
-    final boolean useConsumerHint =
-        !configNodeProgressAvailable
-            && shouldUseConsumerRegionProgressHint(regionProgress, committedRegionProgress);
-    final RegionProgress recoveryRegionProgress =
-        useConsumerHint
-            ? mergeRecoveryRegionProgress(committedRegionProgress, regionProgress)
-            : committedRegionProgress;
-    final String progressSource =
-        useConsumerHint
-            ? Objects.nonNull(committedRegionProgress)
-                    && !committedRegionProgress.getWriterPositions().isEmpty()
-                ? DataNodePipeMessages
-                    .MESSAGE_MERGED_COMMITTED_REGION_PROGRESS_WITH_CONSUMER_TOPIC_PROGRESS_HINT_55C07BE8
-                : DataNodePipeMessages.MESSAGE_CONSUMER_TOPIC_PROGRESS_HINT_BC1EAE8F
-            : DataNodePipeMessages.MESSAGE_COMMITTED_REGION_PROGRESS_FALLBACK_237C42FD;
-    final ReplayLocateDecision resolvedStart =
-        resolveInitReplayStartDecision(
-            recoveryRegionProgress,
-            progressSource,
-            configNodeProgressAvailable || hasPersistedState);
-    if (resolvedStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
-      // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
-      // repeats the lookup before installing recovery frontiers or advancing the replay cursor.
-      return false;
-    }
+    // The legacy poll progress map contains delivered positions, including positions with no ACK.
+    // Only the separate client-confirmed map has already been merged into the commit manager.
+    ReplayLocateDecision resolvedStart;
+    while (true) {
+      final CommittedProgressSnapshot snapshot =
+          commitManager.getCommittedProgressSnapshot(consumerGroupId, topicName, consensusGroupId);
+      final boolean effectiveStartFromBeginningWhenEmpty =
+          snapshot.hasEmptyReplayStartMode()
+              ? snapshot.isEmptyReplayStartsFromBeginning()
+              : startFromBeginningWhenEmpty;
+      final boolean usePersistedTailSearchIndex =
+          !effectiveStartFromBeginningWhenEmpty
+              && snapshot.hasEmptyReplayStartAnchor()
+              && snapshot.getEmptyReplayStartSearchIndex() >= FIRST_CONSENSUS_SEARCH_INDEX;
+      final RegionProgress committedRegionProgress = snapshot.getRegionProgress();
+      final RegionProgress recoveryRegionProgress =
+          committedRegionProgress.getWriterPositions().isEmpty()
+                  && !effectiveStartFromBeginningWhenEmpty
+                  && snapshot.hasEmptyReplayStartAnchor()
+                  && !usePersistedTailSearchIndex
+              ? snapshot.getEmptyReplayStartRegionProgress()
+              : committedRegionProgress;
+      final ReplayLocateDecision candidateStart =
+          resolveInitReplayStartDecision(
+              recoveryRegionProgress,
+              DataNodePipeMessages.MESSAGE_COMMITTED_REGION_PROGRESS_FALLBACK_237C42FD,
+              effectiveStartFromBeginningWhenEmpty,
+              usePersistedTailSearchIndex ? snapshot.getEmptyReplayStartSearchIndex() : -1L);
+      if (candidateStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
+        // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
+        // repeats the lookup before installing recovery frontiers or advancing the replay cursor.
+        return false;
+      }
 
-    clearRecoveryWriterProgress();
-    final RegionProgress effectiveRecoveryRegionProgress =
-        resolvedStart.getRecoveryRegionProgress();
-    if (Objects.nonNull(effectiveRecoveryRegionProgress)
-        && !effectiveRecoveryRegionProgress.getWriterPositions().isEmpty()) {
-      installRecoveryWriterProgress(effectiveRecoveryRegionProgress);
+      if (!commitManager.runIfCommittedProgressUnchanged(
+          consumerGroupId,
+          topicName,
+          consensusGroupId,
+          snapshot.getRevision(),
+          () -> {
+            clearRecoveryWriterProgress();
+            final RegionProgress effectiveRecoveryRegionProgress =
+                candidateStart.getRecoveryRegionProgress();
+            if (Objects.nonNull(effectiveRecoveryRegionProgress)
+                && !effectiveRecoveryRegionProgress.getWriterPositions().isEmpty()) {
+              installRecoveryWriterProgress(effectiveRecoveryRegionProgress);
+            }
+            this.nextExpectedSearchIndex.set(candidateStart.getStartSearchIndex());
+            this.seekEpoch = committedRegionProgress.getSeekEpoch();
+            // Use the same factory as cursor resets. The default implementation still returns null
+            // for readers without WAL support.
+            resetSubscriptionWALPosition(candidateStart.getStartSearchIndex());
+            this.prefetchInitialized = true;
+            timeTracker.start();
+            this.observedSeekGeneration = seekGeneration.get();
+            discardBatch(this.lingerBatch);
+            resetBatchWriterProgress();
+            refreshCommittedWalRetentionBoundAndNotify();
+          })) {
+        // A commit or confirmed client checkpoint arrived during WAL lookup. Leave initialization
+        // dormant so the next poll resolves a replay start from a fresh snapshot.
+        return false;
+      }
+      resolvedStart = candidateStart;
+      break;
     }
-
-    this.nextExpectedSearchIndex.set(resolvedStart.getStartSearchIndex());
-    // Use the same factory as cursor resets; the default implementation still returns null for
-    // readers without WAL support.
-    resetSubscriptionWALPosition(resolvedStart.getStartSearchIndex());
-    this.prefetchInitialized = true;
-    timeTracker.start();
-    this.observedSeekGeneration = seekGeneration.get();
-    discardBatch(this.lingerBatch);
-    resetBatchWriterProgress();
-    refreshCommittedWalRetentionBoundAndNotify();
 
     LOGGER.info(
         DataNodePipeMessages
@@ -1230,11 +1306,18 @@ public class ConsensusPrefetchingQueue {
   private ReplayLocateDecision resolveInitReplayStartDecision(
       final RegionProgress recoveryRegionProgress,
       final String progressSource,
-      final boolean startFromBeginningWhenEmpty) {
+      final boolean startFromBeginningWhenEmpty,
+      final long emptyFrontierTailStartSearchIndex) {
     if (Objects.isNull(recoveryRegionProgress)
         || recoveryRegionProgress.getWriterPositions().isEmpty()) {
+      final long emptyFrontierStartSearchIndex =
+          startFromBeginningWhenEmpty
+              ? FIRST_CONSENSUS_SEARCH_INDEX
+              : emptyFrontierTailStartSearchIndex >= FIRST_CONSENSUS_SEARCH_INDEX
+                  ? Math.min(emptyFrontierTailStartSearchIndex, fallbackTailSearchIndex)
+                  : fallbackTailSearchIndex;
       return ReplayLocateDecision.found(
-          startFromBeginningWhenEmpty ? FIRST_CONSENSUS_SEARCH_INDEX : fallbackTailSearchIndex,
+          emptyFrontierStartSearchIndex,
           new RegionProgress(Collections.emptyMap()),
           String.format(
               DataNodePipeMessages.MESSAGE_ARG_TAIL_START_WITHOUT_PROGRESS_F2F00AE5,
@@ -1277,85 +1360,6 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
-  private boolean shouldUseConsumerRegionProgressHint(
-      final RegionProgress regionProgress, final RegionProgress committedRegionProgress) {
-    if (Objects.isNull(regionProgress) || regionProgress.getWriterPositions().isEmpty()) {
-      return false;
-    }
-    if (Objects.isNull(committedRegionProgress)
-        || committedRegionProgress.getWriterPositions().isEmpty()) {
-      return true;
-    }
-    for (final Map.Entry<WriterId, WriterProgress> entry :
-        regionProgress.getWriterPositions().entrySet()) {
-      if (Objects.isNull(entry.getKey()) || Objects.isNull(entry.getValue())) {
-        continue;
-      }
-      final WriterProgress committedWriterProgress =
-          committedRegionProgress.getWriterPositions().get(entry.getKey());
-      if (Objects.isNull(committedWriterProgress)
-          || compareWriterProgress(entry.getValue(), committedWriterProgress) > 0) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private RegionProgress mergeRecoveryRegionProgress(
-      final RegionProgress committedRegionProgress, final RegionProgress consumerRegionProgress) {
-    if (Objects.isNull(committedRegionProgress)
-        || committedRegionProgress.getWriterPositions().isEmpty()) {
-      return consumerRegionProgress;
-    }
-    if (Objects.isNull(consumerRegionProgress)
-        || consumerRegionProgress.getWriterPositions().isEmpty()) {
-      return committedRegionProgress;
-    }
-
-    final Map<WriterId, WriterProgress> mergedWriterProgress = new LinkedHashMap<>();
-    committedRegionProgress
-        .getWriterPositions()
-        .forEach(
-            (writerId, writerProgress) -> {
-              if (Objects.nonNull(writerId) && Objects.nonNull(writerProgress)) {
-                mergedWriterProgress.put(writerId, writerProgress);
-              }
-            });
-    consumerRegionProgress
-        .getWriterPositions()
-        .forEach(
-            (writerId, writerProgress) -> {
-              if (Objects.isNull(writerId) || Objects.isNull(writerProgress)) {
-                return;
-              }
-              mergedWriterProgress.merge(
-                  writerId,
-                  writerProgress,
-                  (committedWriterProgress, consumerWriterProgress) ->
-                      compareWriterProgress(consumerWriterProgress, committedWriterProgress) > 0
-                          ? consumerWriterProgress
-                          : committedWriterProgress);
-            });
-    return new RegionProgress(mergedWriterProgress);
-  }
-
-  protected RegionProgress resolveCommittedRegionProgressForInit() {
-    commitManager.getOrCreateState(consumerGroupId, topicName, consensusGroupId);
-    final RegionProgress latestCommittedRegionProgress =
-        commitManager.getCommittedRegionProgress(consumerGroupId, topicName, consensusGroupId);
-    if (Objects.nonNull(latestCommittedRegionProgress)
-        && (!latestCommittedRegionProgress.getWriterPositions().isEmpty()
-            || commitManager.isConfigNodeProgressAvailable(
-                consumerGroupId, topicName, consensusGroupId)
-            || commitManager.hasPersistedState(consumerGroupId, topicName, consensusGroupId))) {
-      return latestCommittedRegionProgress;
-    }
-    return Objects.nonNull(fallbackCommittedRegionProgress)
-            && !fallbackCommittedRegionProgress.getWriterPositions().isEmpty()
-        ? fallbackCommittedRegionProgress
-        : null;
-  }
-
   private void installRecoveryWriterProgress(final RegionProgress regionProgress) {
     recoveryWriterProgressByWriter.clear();
     recoveryWriterProgressByWriter.putAll(regionProgress.getWriterPositions());
@@ -1363,6 +1367,17 @@ public class ConsensusPrefetchingQueue {
         .getWriterPositions()
         .keySet()
         .forEach(writerId -> trackWriterState(writerId.getNodeId()));
+  }
+
+  private RegionProgress mergeRecoveryRegionProgress(
+      final RegionProgress first, final RegionProgress second) {
+    if (Objects.isNull(first)) {
+      return second;
+    }
+    if (Objects.isNull(second)) {
+      return first;
+    }
+    return ConsensusSubscriptionCommitManager.mergeRegionProgress(first, second);
   }
 
   private void clearRecoveryWriterProgress() {
@@ -3734,13 +3749,15 @@ public class ConsensusPrefetchingQueue {
 
     final SubscriptionEvent event =
         new SubscriptionEvent(
-            SubscriptionPollResponseType.TABLETS.getType(),
-            payload,
-            commitContext,
-            SubscriptionAgent.broker()
-                .getColumnFilterMatcher(topicName, tableModel)
-                .isTimeSelected(),
-            getTimeSelectedByTable(converter.getDatabaseName(), tablets));
+            new SubscriptionPollResponse(
+                SubscriptionPollResponseType.TABLETS.getType(),
+                payload,
+                commitContext,
+                SubscriptionAgent.broker()
+                    .getColumnFilterMatcher(topicName, tableModel)
+                    .isTimeSelected(),
+                getTimeSelectedByTable(converter.getDatabaseName(), tablets),
+                seekEpoch));
 
     // Install the ownership record before exposing the event to concurrent poll/ack threads.
     retainEventMemory(event, retainedBytes);
@@ -5051,6 +5068,11 @@ public class ConsensusPrefetchingQueue {
             committedRegionProgress,
             seekReason,
             explicitSeek,
+            explicitSeek
+                && ("beginning".equals(seekReason)
+                    || ("regionProgress".equals(seekReason)
+                        && (Objects.isNull(committedRegionProgress)
+                            || committedRegionProgress.getWriterPositions().isEmpty()))),
             previousPrefetchInitialized,
             previousSeekGeneration,
             previousSeekGeneration + 1);
@@ -5206,6 +5228,7 @@ public class ConsensusPrefetchingQueue {
             request.committedRegionProgress,
             request.explicitSeek,
             progress -> {
+              seekEpoch = progress.getSeekEpoch();
               if (!progress.getWriterPositions().isEmpty()) {
                 installRecoveryWriterProgress(progress);
               }
@@ -5216,6 +5239,15 @@ public class ConsensusPrefetchingQueue {
       reconcileRetainedTabletMemoryAfterCleanup();
       resetBatchWriterProgress();
       return false;
+    }
+    if (request.explicitSeek) {
+      commitManager.setEmptyReplayStartMode(
+          consumerGroupId,
+          topicName,
+          consensusGroupId,
+          request.emptyReplayStartsFromBeginning,
+          committedRegionProgress,
+          request.targetSearchIndex);
     }
 
     prefetchSuperseded = false;

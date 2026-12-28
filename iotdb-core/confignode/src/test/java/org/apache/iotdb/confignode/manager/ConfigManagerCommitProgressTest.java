@@ -145,6 +145,27 @@ public class ConfigManagerCommitProgressTest {
   }
 
   @Test
+  public void testCommitProgressMergeKeepsNewestSeekEpoch() throws Exception {
+    final int regionId = 5;
+    final String regionIdString = new DataRegionId(regionId).toString();
+    final WriterId oldWriter = new WriterId(regionIdString, 1);
+    final WriterId newWriter = new WriterId(regionIdString, 2);
+    final Map<String, ByteBuffer> progressMap = new LinkedHashMap<>();
+    progressMap.put(
+        CommitProgressKeeper.generateKey("cg", "topic", regionIdString, 1),
+        serialize(createRegionProgress(oldWriter, new WriterProgress(100L, 1L)).withSeekEpoch(1L)));
+    progressMap.put(
+        CommitProgressKeeper.generateKey("cg", "topic", regionIdString, 2),
+        serialize(createRegionProgress(newWriter, new WriterProgress(200L, 2L)).withSeekEpoch(2L)));
+
+    final RegionProgress merged =
+        ConfigManager.mergeCommitProgress(progressMap, "cg", "topic", regionId);
+    assertEquals(2L, merged.getSeekEpoch());
+    assertEquals(new WriterProgress(200L, 2L), merged.getWriterPositions().get(newWriter));
+    assertFalse(merged.getWriterPositions().containsKey(oldWriter));
+  }
+
+  @Test
   public void testLegacyProgressIsUsedWhenVersionedProgressIsAbsent() throws Exception {
     final int regionId = 2;
     final String regionIdString = new DataRegionId(regionId).toString();
