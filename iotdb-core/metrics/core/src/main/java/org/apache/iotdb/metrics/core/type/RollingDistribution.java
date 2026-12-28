@@ -22,14 +22,14 @@ package org.apache.iotdb.metrics.core.type;
 import org.apache.iotdb.metrics.core.i18n.MetricsCoreMessages;
 import org.apache.iotdb.metrics.type.HistogramSnapshot;
 
+import org.HdrHistogram.ConcurrentDoubleHistogram;
 import org.HdrHistogram.DoubleHistogram;
-import org.HdrHistogram.DoubleRecorder;
+import org.HdrHistogram.WriterReaderPhaser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.DoubleSupplier;
 import java.util.function.LongConsumer;
@@ -45,19 +45,24 @@ final class RollingDistribution {
   private final LongConsumer addToTotal;
   private final LongAdder count = new LongAdder();
   private final long startMillis;
-  private final AtomicReference<Buckets> active =
-      new AtomicReference<>(
-          new Buckets(
-              0,
-              new DoubleRecorder(PRECISION),
-              new DoubleRecorder(PRECISION),
-              new AtomicLong(),
-              new AtomicLong()));
+  // One phase covers both writes. Readers publish the replacement buckets before waiting
+  // for writers that could still hold the retired buckets, just as DoubleRecorder does.
+  private final WriterReaderPhaser phaser = new WriterReaderPhaser();
+  private volatile Buckets active =
+      new Buckets(
+          0,
+          new ConcurrentDoubleHistogram(PRECISION),
+          new ConcurrentDoubleHistogram(PRECISION),
+          new AtomicLong(),
+          new AtomicLong());
+  private ConcurrentDoubleHistogram rotationSpare;
+  private ConcurrentDoubleHistogram idleSpare;
 
-  // Only snapshots drain recorders and merge intervals. Writers never take the snapshot lock.
-  private final DoubleHistogram interval = new DoubleHistogram(PRECISION);
-  private final DoubleHistogram window = new DoubleHistogram(PRECISION);
+  // A scrape owns its detached interval while merging, so even a boundary writer can
+  // rotate without waiting for the merge or percentile scans.
+  private ConcurrentDoubleHistogram interval;
   private long snapshotStep;
+  private final DoubleHistogram window = new DoubleHistogram(PRECISION);
   private volatile boolean dirty;
 
   RollingDistribution(LongSupplier clockMillis, LongConsumer addToTotal) {
@@ -71,18 +76,31 @@ final class RollingDistribution {
   }
 
   void record(long value) {
-    Buckets buckets = currentBuckets();
-    recordValue(buckets.current, value);
-    recordValue(buckets.next, value);
-    dirty = true;
-    updateMax(buckets.max, value);
-    updateMax(buckets.nextMax, value);
-    // Don't publish a partial total while the writer is rotating or recording into HDR.
-    addToTotal.accept(value);
-    count.increment();
+    long step = step();
+    if (step > active.step) {
+      phaser.readerLock();
+      try {
+        rotate(step);
+      } finally {
+        phaser.readerUnlock();
+      }
+    }
+    long phase = phaser.writerCriticalSectionEnter();
+    try {
+      Buckets buckets = active;
+      recordValue(buckets.current, value);
+      recordValue(buckets.next, value);
+      updateMax(buckets.max, value);
+      updateMax(buckets.nextMax, value);
+      count.increment();
+      addToTotal.accept(value);
+      dirty = true;
+    } finally {
+      phaser.writerCriticalSectionExit(phase);
+    }
   }
 
-  private static void recordValue(DoubleRecorder recorder, long value) {
+  private static void recordValue(ConcurrentDoubleHistogram recorder, long value) {
     try {
       recorder.recordValue(value);
     } catch (IndexOutOfBoundsException ignored) {
@@ -96,52 +114,84 @@ final class RollingDistribution {
     }
   }
 
-  private Buckets currentBuckets() {
-    long step = (clockMillis.getAsLong() - startMillis) / STEP_MILLIS;
-    Buckets buckets = active.get();
-    while (step > buckets.step) {
-      Buckets rotated = buckets.advance(step);
-      if (active.compareAndSet(buckets, rotated)) {
-        return rotated;
-      }
-      buckets = active.get();
-    }
-    return buckets;
+  private long step() {
+    return (clockMillis.getAsLong() - startMillis) / STEP_MILLIS;
   }
 
-  // Publish both overlapping buckets together. Never reset a recorder that a writer or scrape
-  // may still be using. A late write to the shared bucket survives the rotation.
-  private record Buckets(
-      long step, DoubleRecorder current, DoubleRecorder next, AtomicLong max, AtomicLong nextMax) {
-    Buckets advance(long newStep) {
-      long minutes = newStep / 2 - step / 2;
-      return new Buckets(
-          newStep,
-          newStep == step + 1 ? next : new DoubleRecorder(PRECISION),
-          new DoubleRecorder(PRECISION),
-          minutes == 0 ? max : minutes == 1 ? nextMax : new AtomicLong(),
-          minutes == 0 ? nextMax : new AtomicLong());
+  // Called under the reader lock. A long idle gap expires both buckets in a single flip.
+  private void rotate(long step) {
+    Buckets old = active;
+    if (step <= old.step) {
+      return;
     }
+    boolean adjacent = step == old.step + 1;
+    if (rotationSpare == null) {
+      rotationSpare = new ConcurrentDoubleHistogram(old.next);
+    }
+    if (!adjacent && idleSpare == null) {
+      idleSpare = new ConcurrentDoubleHistogram(old.current);
+    }
+    long minutes = step / 2 - old.step / 2;
+    active =
+        new Buckets(
+            step,
+            adjacent ? old.next : idleSpare,
+            rotationSpare,
+            minutes == 0 ? old.max : minutes == 1 ? old.nextMax : new AtomicLong(),
+            minutes == 0 ? old.nextMax : new AtomicLong());
+    phaser.flipPhase();
+    rotationSpare = old.current;
+    rotationSpare.reset();
+    if (!adjacent) {
+      idleSpare = old.next;
+      idleSpare.reset();
+    }
+    dirty = true;
   }
+
+  private record Buckets(
+      long step,
+      ConcurrentDoubleHistogram current,
+      ConcurrentDoubleHistogram next,
+      AtomicLong max,
+      AtomicLong nextMax) {}
 
   HistogramSnapshot snapshot(DoubleSupplier total, double scale) {
     ArrayIndexOutOfBoundsException failure = null;
     HistogramSnapshot result;
+    long step = step();
     synchronized (this) {
-      Buckets buckets = currentBuckets();
+      Buckets buckets;
+      boolean drain;
+      phaser.readerLock();
+      try {
+        rotate(step);
+        buckets = active;
+        drain = dirty;
+        if (drain) {
+          dirty = false;
+          if (interval == null) {
+            // Like DoubleRecorder, copy the range settings but not the samples.
+            interval = new ConcurrentDoubleHistogram(buckets.current);
+          }
+          active = new Buckets(buckets.step, interval, buckets.next, buckets.max, buckets.nextMax);
+          phaser.flipPhase();
+          interval = buckets.current;
+        }
+      } finally {
+        phaser.readerUnlock();
+      }
       if (snapshotStep != buckets.step) {
         window.reset();
         snapshotStep = buckets.step;
-        dirty = true;
       }
-      if (dirty) {
-        dirty = false;
-        buckets.current.getIntervalHistogramInto(interval);
+      if (drain) {
         try {
           window.add(interval);
         } catch (ArrayIndexOutOfBoundsException e) {
-          // Individual intervals can fit HDR even when their combined range does not.
           failure = e;
+        } finally {
+          interval.reset();
         }
       }
       long samples = count();

@@ -187,6 +187,51 @@ public class RollingDistributionTest {
     }
   }
 
+  @Test
+  public void testRepeatedReuseAfterIdle() {
+    AtomicLong clock = new AtomicLong();
+    IoTDBHistogram histogram = new IoTDBHistogram(clock::get);
+    for (int i = 1; i <= 12; i++) {
+      histogram.update(2);
+      assertEquals(2, histogram.get99thPercentile(), 0);
+      clock.addAndGet(30_000);
+      assertEquals(2, histogram.get50thPercentile(), 0);
+      histogram.update(10);
+      assertEquals(10.375, histogram.get99thPercentile(), 0);
+      clock.addAndGet(120_000);
+      assertFalse(histogram.takeSnapshot().hasSamples());
+      assertEquals(0, histogram.getMax(), 0);
+    }
+    assertEquals(24, histogram.getCount());
+  }
+
+  @Test
+  public void testRotationDuringSnapshotExport() throws Exception {
+    AtomicLong clock = new AtomicLong();
+    AtomicLong total = new AtomicLong();
+    RollingDistribution distribution = new RollingDistribution(clock::get, total::addAndGet);
+    distribution.record(10);
+    PausingClock export = new PausingClock();
+    export.pauseNext.set(true);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<HistogramSnapshot> scrape =
+          pool.submit(() -> distribution.snapshot(export::getAsLong, 1));
+      assertTrue(export.paused.await(10, TimeUnit.SECONDS));
+      clock.set(30_000);
+      pool.submit(() -> distribution.record(2)).get(10, TimeUnit.SECONDS);
+      export.resume.countDown();
+      assertEquals(10, scrape.get(10, TimeUnit.SECONDS).getValue(0.99), 0);
+      clock.set(60_000);
+      HistogramSnapshot result = distribution.snapshot(total::get, 1);
+      assertEquals(2, result.getValue(0.99), 0);
+      assertEquals(12, result.getSum(), 0);
+    } finally {
+      export.resume.countDown();
+      pool.shutdownNow();
+    }
+  }
+
   private static final class PausingClock implements LongSupplier {
     private final AtomicLong now = new AtomicLong();
     private final AtomicBoolean pauseNext = new AtomicBoolean();
