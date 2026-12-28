@@ -226,7 +226,6 @@ public abstract class IntTVList extends TVList {
         }
         idx += internalRemaining;
         rowCount += internalRemaining;
-        checkExpansion();
       }
     }
   }
@@ -237,6 +236,8 @@ public abstract class IntTVList extends TVList {
    */
   private void putIntsWithNullBitmap(long[] time, int[] value, BitMap bitMap, int start, int end) {
     int oldRowCount = rowCount;
+    int localRowCount = rowCount;
+    long localMaxTime = maxTime;
     long lastOldTime = oldRowCount == 0 ? 0 : getTime(oldRowCount - 1);
     long inPutMinTime = Long.MAX_VALUE;
     boolean inputSorted = true;
@@ -246,8 +247,8 @@ public abstract class IntTVList extends TVList {
     long prevKeptTime = 0;
     boolean hasKept = false;
     byte[] marked = bitMap.getByteArray();
-    int arrayIdx = rowCount / ARRAY_SIZE;
-    int elementIdx = rowCount % ARRAY_SIZE;
+    int arrayIdx = localRowCount / ARRAY_SIZE;
+    int elementIdx = localRowCount % ARRAY_SIZE;
     long[] timeBlock = timestamps.get(arrayIdx);
     int[] valueBlock = values.get(arrayIdx);
     int[] indexBlock = indices == null ? null : indices.get(arrayIdx);
@@ -257,7 +258,6 @@ public abstract class IntTVList extends TVList {
         continue;
       }
       if (elementIdx == ARRAY_SIZE) {
-        checkExpansion();
         arrayIdx++;
         elementIdx = 0;
         timeBlock = timestamps.get(arrayIdx);
@@ -268,12 +268,12 @@ public abstract class IntTVList extends TVList {
       timeBlock[elementIdx] = timeValue;
       valueBlock[elementIdx] = value[vIdx];
       if (indexBlock != null) {
-        indexBlock[elementIdx] = rowCount;
+        indexBlock[elementIdx] = localRowCount;
       }
       elementIdx++;
-      rowCount++;
+      localRowCount++;
       inPutMinTime = Math.min(inPutMinTime, timeValue);
-      maxTime = Math.max(maxTime, timeValue);
+      localMaxTime = Math.max(localMaxTime, timeValue);
       if (inputSorted) {
         if (hasKept && prevKeptTime > timeValue) {
           inputSorted = false;
@@ -287,6 +287,8 @@ public abstract class IntTVList extends TVList {
       }
       prevKeptTime = timeValue;
     }
+    rowCount = localRowCount;
+    maxTime = localMaxTime;
     minTime = Math.min(minTime, inPutMinTime);
     if (sorted && (oldRowCount == 0 || (end - start > nullCnt) && firstKeptTime >= lastOldTime)) {
       seqRowCount += inputSeqRowCount;
