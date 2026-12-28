@@ -46,6 +46,7 @@ import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -569,7 +570,7 @@ public class SubscriptionTopicAgent {
   }
 
   private TSStatus checkTreeTopicReadPermission(final String username, final TopicMeta topicMeta) {
-    for (final PartialPath path : getTopicReadPermissionPaths(username, topicMeta)) {
+    for (final PartialPath path : getTopicReadPermissionPaths(topicMeta)) {
       if (!AuthorityChecker.checkFullPathOrPatternPermission(
           username, path, PrivilegeType.READ_DATA)) {
         return AuthorityChecker.getTSStatus(false, path, PrivilegeType.READ_DATA);
@@ -578,19 +579,30 @@ public class SubscriptionTopicAgent {
     return RpcUtils.SUCCESS_STATUS;
   }
 
-  static List<PartialPath> getTopicReadPermissionPaths(
-      final String username, final TopicMeta topicMeta) {
+  static List<PartialPath> getTopicReadPermissionPaths(final TopicMeta topicMeta) {
+    final PipeParameters rawSourceParameters =
+        topicMeta.getConfig().isIncrementalMode()
+            ? new PipeParameters(
+                    new HashMap<>(topicMeta.getConfig().getAttributesWithSourcePathOrPattern()))
+                .addOrReplaceEquivalentAttributes(
+                    new PipeParameters(topicMeta.getConfig().getAttributesWithSourcePrefix()))
+            : new PipeParameters(topicMeta.generateExtractorAttributes(null));
     final PipeParameters sourceParameters =
-        PipePluginAgent.normalizeSourceParameters(
-            new PipeParameters(topicMeta.generateExtractorAttributes(username)));
-
-    // Exclusions narrow what a topic delivers. Check all inclusion paths to keep the permission
-    // check conservative while using Pipe's parser for comma-separated paths and pattern formats.
-    sourceParameters.getAttribute().keySet().removeIf(TREE_PATTERN_EXCLUSION_KEYS::contains);
-
+        PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
     final TreePattern treePattern =
         TreePattern.parsePipePatternFromSourceParameters(sourceParameters);
-    return treePattern.getBaseInclusionPaths();
+    try {
+      return treePattern.getBaseInclusionPaths();
+    } catch (final UnsupportedOperationException ignored) {
+      // Exclusion patterns narrow the delivered data. Check all inclusion paths to remain
+      // conservative because TreePattern does not expose the base paths of an exclusion pattern.
+      final Map<String, String> inclusionOnlyAttributes =
+          new HashMap<>(sourceParameters.getAttribute());
+      inclusionOnlyAttributes.keySet().removeIf(TREE_PATTERN_EXCLUSION_KEYS::contains);
+      return TreePattern.parsePipePatternFromSourceParameters(
+              new PipeParameters(inclusionOnlyAttributes))
+          .getBaseInclusionPaths();
+    }
   }
 
   private TSStatus checkTableTopicReadPermission(final String username, final TopicMeta topicMeta) {
