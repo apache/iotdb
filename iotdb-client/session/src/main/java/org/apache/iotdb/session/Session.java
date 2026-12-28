@@ -67,6 +67,7 @@ import org.apache.iotdb.session.rpccompress.TabletEncoder;
 import org.apache.iotdb.session.template.MeasurementNode;
 import org.apache.iotdb.session.template.TemplateQueryType;
 import org.apache.iotdb.session.util.SessionUtils;
+import org.apache.iotdb.session.util.TabletValueBuffer;
 import org.apache.iotdb.session.util.ThreadUtils;
 
 import org.apache.thrift.TException;
@@ -197,6 +198,18 @@ public class Session implements ISession {
   private static final double CONVERT_THRESHOLD = 0.5;
   private static final double SAMPLE_PROPORTION = 0.05;
   private static final int MIN_RECORDS_SIZE = 40;
+
+  /**
+   * One encoding buffer per thread is reused across single-tablet requests because the request is
+   * serialized before this thread can build the next one. Larger buffers are not retained.
+   */
+  private static final ThreadLocal<TabletValueBuffer> VALUE_BUFFER =
+      ThreadLocal.withInitial(TabletValueBuffer::new);
+
+  private static final ThreadLocal<ByteBuffer> TIME_BUFFER =
+      ThreadLocal.withInitial(() -> ByteBuffer.allocate(0));
+
+  private static final int MAX_REUSABLE_VALUE_BUFFER_BYTES = 4 * 1024 * 1024;
   private static final String UNSPECIFIED_DATABASE_KEY = "";
 
   @SuppressWarnings("squid:S3077") // Non-primitive fields should not be "volatile"
@@ -3577,8 +3590,25 @@ public class Session implements ISession {
       request.setCompressType(compressionType.serialize());
       request.setEncodingTypes(encodingTypes);
     }
-    request.setTimestamps(encoder.encodeTime(filtered));
-    request.setValues(encoder.encodeValues(filtered));
+    // The generated binary setters deep-copy the buffer. The request is serialized on this
+    // thread before the value buffer can be reused, and the bytes are not mutated afterwards, so
+    // hand the buffers over directly instead of copying up to a megabyte per tablet.
+    int timeBytes = filtered.getRowSize() * Long.BYTES;
+    ByteBuffer timeBuffer = TIME_BUFFER.get();
+    if (timeBuffer.capacity() < timeBytes) {
+      timeBuffer = ByteBuffer.allocate(timeBytes);
+      TIME_BUFFER.set(timeBuffer);
+    }
+    request.timestamps = encoder.encodeTime(filtered, timeBuffer);
+    if (timeBuffer.capacity() > MAX_REUSABLE_VALUE_BUFFER_BYTES) {
+      TIME_BUFFER.remove();
+    }
+    TabletValueBuffer valueBuffer = VALUE_BUFFER.get();
+    ByteBuffer values = encoder.encodeValues(filtered, valueBuffer);
+    if (valueBuffer.buffer().length > MAX_REUSABLE_VALUE_BUFFER_BYTES) {
+      VALUE_BUFFER.remove();
+    }
+    request.values = values;
 
     request.setSize(filtered.getRowSize());
     return request;

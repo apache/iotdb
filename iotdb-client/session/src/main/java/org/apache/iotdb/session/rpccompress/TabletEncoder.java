@@ -20,6 +20,7 @@
 package org.apache.iotdb.session.rpccompress;
 
 import org.apache.iotdb.session.util.SessionUtils;
+import org.apache.iotdb.session.util.TabletValueBuffer;
 
 import org.apache.tsfile.compress.ICompressor;
 import org.apache.tsfile.encoding.encoder.Encoder;
@@ -27,6 +28,7 @@ import org.apache.tsfile.encoding.encoder.TSEncodingBuilder;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.PublicBAOS;
@@ -36,7 +38,10 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 
@@ -58,6 +63,30 @@ public class TabletEncoder {
       // the same bytes as PlainEncoder (big-endian longs), written in one go
       return compressBuffer(SessionUtils.getTimeBuffer(tablet));
     }
+    return encodeTimeNonPlain(tablet);
+  }
+
+  /**
+   * Encodes the time column into a caller-provided buffer for PLAIN encoding. Other encodings
+   * ignore the buffer and allocate their own. The returned buffer aliases {@code reusable}.
+   */
+  public ByteBuffer encodeTime(Tablet tablet, ByteBuffer reusable) {
+    if (encodingList.get(0) == TSEncoding.PLAIN) {
+      int rows = tablet.getRowSize();
+      if (reusable.capacity() < rows * Long.BYTES) {
+        throw new IllegalArgumentException("reusable time buffer is too small");
+      }
+      reusable.clear();
+      for (int i = 0; i < rows; i++) {
+        reusable.putLong(tablet.getTimestamp(i));
+      }
+      reusable.flip();
+      return compressBuffer(reusable);
+    }
+    return encodeTimeNonPlain(tablet);
+  }
+
+  private ByteBuffer encodeTimeNonPlain(Tablet tablet) {
     Encoder encoder =
         TSEncodingBuilder.getEncodingBuilder(encodingList.get(0)).getEncoder(TSDataType.INT64);
     PublicBAOS baos = new PublicBAOS();
@@ -76,11 +105,31 @@ public class TabletEncoder {
 
   public ByteBuffer encodeValues(Tablet tablet) {
     List<IMeasurementSchema> schemas = tablet.getSchemas();
-    PublicBAOS baos = newValueStream(tablet, schemas);
+    return encodeValues(tablet, newValueStream(tablet, schemas));
+  }
+
+  /**
+   * Encodes into a caller-provided buffer. The returned {@link ByteBuffer} aliases the buffer, so
+   * the caller must not reuse it until the request carrying it has been serialized.
+   */
+  public ByteBuffer encodeValues(Tablet tablet, TabletValueBuffer baos) {
+    List<IMeasurementSchema> schemas = tablet.getSchemas();
+    baos.setLength(0);
+    long estimate = estimateValueStreamSize(tablet, schemas);
+    if (estimate <= Integer.MAX_VALUE - 8) {
+      baos.ensureSize((int) estimate);
+    }
     for (int j = 0, schemasSize = schemas.size(); j < schemasSize; j++) {
       TSDataType dataType = schemas.get(j).getType();
       TSEncoding encoding = encodingList.get(j + 1);
       if (encoding == TSEncoding.PLAIN) {
+        if (dataType.isBinary()) {
+          // Write the payload directly into the stream buffer. Going through an OutputStream
+          // costs a capacity check and copy per cell, and pre-sizing by scanning the column
+          // would read every Binary twice.
+          encodePlainBinary(tablet, j, baos);
+          continue;
+        }
         // not through PlainEncoder, which writes INT32 as a var int
         SessionUtils.encodePlainValue(dataType, tablet, j, baos);
       } else {
@@ -100,25 +149,83 @@ public class TabletEncoder {
    * after them, so that the stream does not have to double for the last few bytes. Other encodings
    * and binary values let the stream grow, as does a size that does not fit in an array.
    */
-  private PublicBAOS newValueStream(Tablet tablet, List<IMeasurementSchema> schemas) {
+  private TabletValueBuffer newValueStream(Tablet tablet, List<IMeasurementSchema> schemas) {
+    long size = estimateValueStreamSize(tablet, schemas);
+    // stay clear of the VM's array size limit
+    return size <= Integer.MAX_VALUE - 8
+        ? new TabletValueBuffer((int) size)
+        : new TabletValueBuffer();
+  }
+
+  private long estimateValueStreamSize(Tablet tablet, List<IMeasurementSchema> schemas) {
     int rows = tablet.getRowSize();
     long size = 0;
+    BitMap[] bitMaps = tablet.getBitMaps();
     for (int j = 0, schemasSize = schemas.size(); j < schemasSize; j++) {
       if (encodingList.get(j + 1) == TSEncoding.PLAIN) {
-        size += (long) rows * SessionUtils.getPlainRowSize(schemas.get(j).getType());
+        TSDataType type = schemas.get(j).getType();
+        // A TEXT-like cell also carries its payload, whose total is unknown up front. A short
+        // average keeps the estimate near the real size for typical columns; the buffer grows
+        // geometrically if a column turns out larger.
+        size += (long) rows * (SessionUtils.getPlainRowSize(type) + (type.isBinary() ? 16 : 0));
       }
     }
-    if (size == 0) {
-      return new PublicBAOS();
-    }
-    BitMap[] bitMaps = tablet.getBitMaps();
     if (bitMaps != null) {
       // at most a marker byte and the truncated bit map per column
       size += bitMaps.length * (1L + rows / Byte.SIZE + 1);
     }
-    // stay clear of the VM's array size limit
-    return size <= Integer.MAX_VALUE - 8 ? new PublicBAOS((int) size) : new PublicBAOS();
+    return size;
   }
+
+  private static final VarHandle BIG_ENDIAN_INT =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+
+  private static void encodePlainBinary(Tablet tablet, int columnIndex, TabletValueBuffer out) {
+    Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
+    int rows = tablet.getRowSize();
+    BitMap bitMap = tablet.getBitMaps() == null ? null : tablet.getBitMaps()[columnIndex];
+    byte[] bits = bitMap == null || bitMap.isAllUnmarked(rows) ? null : bitMap.getByteArray();
+    // Keep the destination array and position in locals: reading them back from the stream for
+    // every row costs a virtual call and a field load on a path that is otherwise a memcpy.
+    byte[] buffer = out.buffer();
+    int position = out.length();
+    if (bits == null) {
+      for (int row = 0; row < rows; row++) {
+        Binary value = values[row];
+        byte[] payload = value == null ? EMPTY_PAYLOAD : value.getValues();
+        int length = payload.length;
+        int required = position + Integer.BYTES + length;
+        if (required > buffer.length) {
+          out.ensureSize(required);
+          buffer = out.buffer();
+        }
+        BIG_ENDIAN_INT.set(buffer, position, length);
+        if (length != 0) {
+          System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+        }
+        position = required;
+      }
+    } else {
+      for (int row = 0; row < rows; row++) {
+        boolean isNull = (bits[row >>> 3] & (1 << (row & 7))) != 0 || values[row] == null;
+        byte[] payload = isNull ? EMPTY_PAYLOAD : values[row].getValues();
+        int length = payload.length;
+        int required = position + Integer.BYTES + length;
+        if (required > buffer.length) {
+          out.ensureSize(required);
+          buffer = out.buffer();
+        }
+        BIG_ENDIAN_INT.set(buffer, position, length);
+        if (length != 0) {
+          System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+        }
+        position = required;
+      }
+    }
+    out.setLength(position);
+  }
+
+  private static final byte[] EMPTY_PAYLOAD = new byte[0];
 
   private void encodeBitMap(Tablet tablet, ByteArrayOutputStream baos) {
     BitMap[] bitMaps = tablet.getBitMaps();
