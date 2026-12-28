@@ -69,35 +69,6 @@ https://github.com/takari/maven-wrapper) and code from BoringSSL
 
 ----------------------------------------------------------------------------
 
-Micrometer
-Copyright (c) 2017-Present VMware, Inc. All Rights Reserved.
-
-This product contains a modified portion of 'io.netty.util.internal.logging',
-in the Netty/Common library distributed by The Netty Project:
-  * Copyright 2013 The Netty Project
-  * License: Apache License v2.0
-  * Homepage: https://netty.io
-
-This product contains a modified portion of 'StringUtils.isBlank()',
-in the Commons Lang library distributed by The Apache Software Foundation:
-  * Copyright 2001-2019 The Apache Software Foundation
-  * License: Apache License v2.0
-  * Homepage: https://commons.apache.org/proper/commons-lang/
-
-This product contains a modified portion of 'JsonUtf8Writer',
-in the Moshi library distributed by Square, Inc:
-  * Copyright 2010 Google Inc.
-  * License: Apache License v2.0
-  * Homepage: https://github.com/square/moshi
-
-This product contains a modified portion of the 'org.springframework.lang'
-package in the Spring Framework library, distributed by VMware, Inc:
-  * Copyright 2002-2019 the original author or authors.
-  * License: Apache License v2.0
-  * Homepage: https://spring.io/projects/spring-framework
-
-----------------------------------------------------------------------------
-
 Jackson JSON processor
 Copyright 2007-, Tatu Saloranta (tatu.saloranta@iki.fi)
 
