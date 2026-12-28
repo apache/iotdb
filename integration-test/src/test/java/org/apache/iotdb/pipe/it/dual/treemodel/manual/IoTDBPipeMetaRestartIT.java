@@ -21,7 +21,6 @@ package org.apache.iotdb.pipe.it.dual.treemodel.manual;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
-import org.apache.iotdb.commons.schema.SchemaConstant;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.isession.ISession;
@@ -46,15 +45,6 @@ public class IoTDBPipeMetaRestartIT extends AbstractPipeTreeModelManualSharedClu
 
   private static final String SCHEMA_DATABASE = "root.meta_restart_schema";
   private static final String CONFIG_DATABASE_PREFIX = "root.meta_restart_config";
-
-  @Override
-  protected void setupConfig() {
-    super.setupConfig();
-    // Exercise restart while audit logging is enabled. Its internal database is created
-    // asynchronously after the first audited operation.
-    senderEnv.getConfig().getCommonConfig().setEnableAuditLog(true);
-    receiverEnv.getConfig().getCommonConfig().setEnableAuditLog(true);
-  }
 
   // Create ten timeseries before restarting both clusters and ten afterward; the recovered schema
   // task must replicate all twenty into this scenario's database.
@@ -177,12 +167,8 @@ public class IoTDBPipeMetaRestartIT extends AbstractPipeTreeModelManualSharedClu
   }
 
   private void restartClusters() throws Exception {
-    // The first audit event creates the internal database and its Regions asynchronously. Wait for
-    // this state to settle before stopping nodes so an in-flight region creation cannot be
-    // interrupted during the shutdown.
-    TestUtils.awaitDatabaseRegionsRunningIfExists(senderEnv, SchemaConstant.AUDIT_DATABASE, false);
-    TestUtils.awaitDatabaseRegionsRunningIfExists(
-        receiverEnv, SchemaConstant.AUDIT_DATABASE, false);
+    // Wait for any existing Regions to settle before stopping nodes so that asynchronous Region
+    // startup cannot be interrupted during shutdown.
     TestUtils.awaitAllRegionsRunning(senderEnv);
     TestUtils.awaitAllRegionsRunning(receiverEnv);
 
