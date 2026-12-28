@@ -1439,18 +1439,14 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
         return true;
       }
 
-      if (list.rowCount() > 0) {
-        BitMap allValueColDeletedMap = list.getAllValueColDeletedMap();
-        if (allValueColDeletedMap == null || !allValueColDeletedMap.isAllMarked()) {
-          return false;
-        }
+      // A list is non-empty when any row keeps a value in any column. Probing that directly
+      // stops at the first such block instead of building the all-columns-null row bitmap.
+      if (list.rowCount() > 0 && list.hasAnyNonNullValue()) {
+        return false;
       }
       for (AlignedTVList alignedTvList : sortedList) {
-        if (alignedTvList.rowCount() > 0) {
-          BitMap allValueColDeletedMap = alignedTvList.getAllValueColDeletedMap();
-          if (allValueColDeletedMap == null || !allValueColDeletedMap.isAllMarked()) {
-            return false;
-          }
+        if (alignedTvList.rowCount() > 0 && alignedTvList.hasAnyNonNullValue()) {
+          return false;
         }
       }
       return true;

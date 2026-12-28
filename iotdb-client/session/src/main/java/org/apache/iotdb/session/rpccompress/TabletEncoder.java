@@ -20,6 +20,7 @@
 package org.apache.iotdb.session.rpccompress;
 
 import org.apache.iotdb.session.util.SessionUtils;
+import org.apache.iotdb.session.util.TabletValueBuffer;
 
 import org.apache.tsfile.compress.ICompressor;
 import org.apache.tsfile.encoding.encoder.Encoder;
@@ -77,7 +78,7 @@ public class TabletEncoder {
 
   public ByteBuffer encodeValues(Tablet tablet) {
     List<IMeasurementSchema> schemas = tablet.getSchemas();
-    TabletByteBuffer baos = newValueStream(tablet, schemas);
+    TabletValueBuffer baos = newValueStream(tablet, schemas);
     for (int j = 0, schemasSize = schemas.size(); j < schemasSize; j++) {
       TSDataType dataType = schemas.get(j).getType();
       TSEncoding encoding = encodingList.get(j + 1);
@@ -108,7 +109,7 @@ public class TabletEncoder {
    * after them, so that the stream does not have to double for the last few bytes. Other encodings
    * and binary values let the stream grow, as does a size that does not fit in an array.
    */
-  private TabletByteBuffer newValueStream(Tablet tablet, List<IMeasurementSchema> schemas) {
+  private TabletValueBuffer newValueStream(Tablet tablet, List<IMeasurementSchema> schemas) {
     int rows = tablet.getRowSize();
     long size = 0;
     BitMap[] bitMaps = tablet.getBitMaps();
@@ -127,23 +128,29 @@ public class TabletEncoder {
     }
     // stay clear of the VM's array size limit
     return size <= Integer.MAX_VALUE - 8
-        ? new TabletByteBuffer((int) size)
-        : new TabletByteBuffer();
+        ? new TabletValueBuffer((int) size)
+        : new TabletValueBuffer();
   }
 
-  private static void encodePlainBinary(Tablet tablet, int columnIndex, TabletByteBuffer out) {
+  private static void encodePlainBinary(Tablet tablet, int columnIndex, TabletValueBuffer out) {
     Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
     int rows = tablet.getRowSize();
     BitMap bitMap = tablet.getBitMaps() == null ? null : tablet.getBitMaps()[columnIndex];
     byte[] bits = bitMap == null ? null : bitMap.getByteArray();
+    // Keep the destination array and position in locals: reading them back from the stream for
+    // every row costs a virtual call and a field load on a path that is otherwise a memcpy.
+    byte[] buffer = out.buffer();
+    int position = out.length();
     for (int row = 0; row < rows; row++) {
       boolean isNull =
           (bits != null && (bits[row >>> 3] & (1 << (row & 7))) != 0) || values[row] == null;
       byte[] payload = isNull ? EMPTY_PAYLOAD : values[row].getValues();
       int length = payload.length;
-      int position = out.length();
-      out.ensureSize(position + Integer.BYTES + length);
-      byte[] buffer = out.buffer();
+      int required = position + Integer.BYTES + length;
+      if (required > buffer.length) {
+        out.ensureSize(required);
+        buffer = out.buffer();
+      }
       buffer[position] = (byte) (length >>> 24);
       buffer[position + 1] = (byte) (length >>> 16);
       buffer[position + 2] = (byte) (length >>> 8);
@@ -151,46 +158,12 @@ public class TabletEncoder {
       if (length != 0) {
         System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
       }
-      out.setLength(position + Integer.BYTES + length);
+      position = required;
     }
+    out.setLength(position);
   }
 
   private static final byte[] EMPTY_PAYLOAD = new byte[0];
-
-  /**
-   * A {@link PublicBAOS} that lets the PLAIN Binary writer fill the stream buffer directly instead
-   * of copying each cell through {@code write(byte[], int, int)}.
-   */
-  private static final class TabletByteBuffer extends PublicBAOS {
-
-    TabletByteBuffer() {
-      super();
-    }
-
-    TabletByteBuffer(int size) {
-      super(size);
-    }
-
-    byte[] buffer() {
-      return buf;
-    }
-
-    int length() {
-      return count;
-    }
-
-    void setLength(int length) {
-      count = length;
-    }
-
-    void ensureSize(int minCapacity) {
-      if (minCapacity <= buf.length) {
-        return;
-      }
-      long grown = Math.max((long) buf.length * 2, minCapacity);
-      buf = Arrays.copyOf(buf, (int) Math.min(grown, Integer.MAX_VALUE - 8));
-    }
-  }
 
   private void encodeBitMap(Tablet tablet, ByteArrayOutputStream baos) {
     BitMap[] bitMaps = tablet.getBitMaps();

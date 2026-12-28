@@ -198,7 +198,7 @@ public class SessionUtils {
    * big-endian (INT32 not as a var int), binary values with an int length prefix.
    */
   public static void encodePlainValue(
-      TSDataType dataType, Tablet tablet, int i, ByteArrayOutputStream outputStream) {
+      TSDataType dataType, Tablet tablet, int i, TabletValueBuffer outputStream) {
     SessionTypeServices.tabletPlainValueWriter(dataType).write(tablet, i, outputStream);
   }
 

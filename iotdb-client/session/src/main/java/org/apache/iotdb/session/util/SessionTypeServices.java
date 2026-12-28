@@ -28,6 +28,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -289,79 +290,101 @@ final class SessionTypeServices {
       type ->
           switch (type.getTypeEnum()) {
             case INT32 ->
-                (tablet, columnIndex, outputStream) -> {
+                (tablet, columnIndex, out) -> {
                   int[] values = (int[]) tablet.getValues()[columnIndex];
-                  ByteBuffer buffer = ByteBuffer.allocate(tablet.getRowSize() * Integer.BYTES);
-                  for (int index = 0; index < tablet.getRowSize(); index++) {
-                    buffer.putInt(values[index]);
+                  int rows = tablet.getRowSize();
+                  int position = reserve(out, rows, Integer.BYTES);
+                  byte[] buffer = out.buffer();
+                  for (int index = 0; index < rows; index++) {
+                    putInt(buffer, position + index * Integer.BYTES, values[index]);
                   }
-                  writeTo(buffer, outputStream);
+                  out.setLength(position + rows * Integer.BYTES);
                 };
             case DATE ->
-                (tablet, columnIndex, outputStream) -> {
+                (tablet, columnIndex, out) -> {
                   LocalDate[] values = (LocalDate[]) tablet.getValues()[columnIndex];
-                  ByteBuffer buffer = ByteBuffer.allocate(tablet.getRowSize() * Integer.BYTES);
-                  for (int index = 0; index < tablet.getRowSize(); index++) {
-                    buffer.putInt(
-                        tablet.isNull(index, columnIndex)
-                            ? 0
-                            : DateUtils.parseDateExpressionToInt(values[index]));
+                  int rows = tablet.getRowSize();
+                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  int position = reserve(out, rows, Integer.BYTES);
+                  byte[] buffer = out.buffer();
+                  for (int index = 0; index < rows; index++) {
+                    int value =
+                        isNull(bits, index) ? 0 : DateUtils.parseDateExpressionToInt(values[index]);
+                    putInt(buffer, position + index * Integer.BYTES, value);
                   }
-                  writeTo(buffer, outputStream);
+                  out.setLength(position + rows * Integer.BYTES);
                 };
             case INT64, TIMESTAMP ->
-                (tablet, columnIndex, outputStream) -> {
+                (tablet, columnIndex, out) -> {
                   long[] values = (long[]) tablet.getValues()[columnIndex];
-                  ByteBuffer buffer = ByteBuffer.allocate(tablet.getRowSize() * Long.BYTES);
+                  int rows = tablet.getRowSize();
+                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  int position = reserve(out, rows, Long.BYTES);
+                  byte[] buffer = out.buffer();
                   long lastNonNullValue = 0;
-                  for (int index = 0; index < tablet.getRowSize(); index++) {
-                    if (!tablet.isNull(index, columnIndex)) {
+                  for (int index = 0; index < rows; index++) {
+                    if (!isNull(bits, index)) {
                       lastNonNullValue = values[index];
                     }
-                    buffer.putLong(lastNonNullValue);
+                    putLong(buffer, position + index * Long.BYTES, lastNonNullValue);
                   }
-                  writeTo(buffer, outputStream);
+                  out.setLength(position + rows * Long.BYTES);
                 };
             case FLOAT ->
-                (tablet, columnIndex, outputStream) -> {
+                (tablet, columnIndex, out) -> {
                   float[] values = (float[]) tablet.getValues()[columnIndex];
-                  ByteBuffer buffer = ByteBuffer.allocate(tablet.getRowSize() * Float.BYTES);
+                  int rows = tablet.getRowSize();
+                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  int position = reserve(out, rows, Float.BYTES);
+                  byte[] buffer = out.buffer();
                   float lastNonNullValue = 0.0f;
-                  for (int index = 0; index < tablet.getRowSize(); index++) {
-                    if (!tablet.isNull(index, columnIndex)) {
+                  for (int index = 0; index < rows; index++) {
+                    if (!isNull(bits, index)) {
                       lastNonNullValue = values[index];
                     }
                     // floatToIntBits like PlainEncoder, which collapses NaN payloads
-                    buffer.putInt(Float.floatToIntBits(lastNonNullValue));
+                    putInt(
+                        buffer,
+                        position + index * Float.BYTES,
+                        Float.floatToIntBits(lastNonNullValue));
                   }
-                  writeTo(buffer, outputStream);
+                  out.setLength(position + rows * Float.BYTES);
                 };
             case DOUBLE ->
-                (tablet, columnIndex, outputStream) -> {
+                (tablet, columnIndex, out) -> {
                   double[] values = (double[]) tablet.getValues()[columnIndex];
-                  ByteBuffer buffer = ByteBuffer.allocate(tablet.getRowSize() * Double.BYTES);
+                  int rows = tablet.getRowSize();
+                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  int position = reserve(out, rows, Double.BYTES);
+                  byte[] buffer = out.buffer();
                   double lastNonNullValue = 0.0;
-                  for (int index = 0; index < tablet.getRowSize(); index++) {
-                    if (!tablet.isNull(index, columnIndex)) {
+                  for (int index = 0; index < rows; index++) {
+                    if (!isNull(bits, index)) {
                       lastNonNullValue = values[index];
                     }
                     // doubleToLongBits like PlainEncoder, which collapses NaN payloads
-                    buffer.putLong(Double.doubleToLongBits(lastNonNullValue));
+                    putLong(
+                        buffer,
+                        position + index * Double.BYTES,
+                        Double.doubleToLongBits(lastNonNullValue));
                   }
-                  writeTo(buffer, outputStream);
+                  out.setLength(position + rows * Double.BYTES);
                 };
             case BOOLEAN ->
-                (tablet, columnIndex, outputStream) -> {
+                (tablet, columnIndex, out) -> {
                   boolean[] values = (boolean[]) tablet.getValues()[columnIndex];
-                  byte[] bytes = new byte[tablet.getRowSize()];
+                  int rows = tablet.getRowSize();
+                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  int position = reserve(out, rows, Byte.BYTES);
+                  byte[] buffer = out.buffer();
                   boolean lastNonNullValue = false;
-                  for (int index = 0; index < bytes.length; index++) {
-                    if (!tablet.isNull(index, columnIndex)) {
+                  for (int index = 0; index < rows; index++) {
+                    if (!isNull(bits, index)) {
                       lastNonNullValue = values[index];
                     }
-                    bytes[index] = BytesUtils.boolToByte(lastNonNullValue);
+                    buffer[position + index] = BytesUtils.boolToByte(lastNonNullValue);
                   }
-                  outputStream.write(bytes, 0, bytes.length);
+                  out.setLength(position + rows);
                 };
             case TEXT, STRING, BLOB, OBJECT ->
                 (tablet, columnIndex, outputStream) -> {
@@ -381,6 +404,43 @@ final class SessionTypeServices {
                   throw unsupportedTabletDataType(type.getTypeEnum());
                 };
           };
+
+  /** Reserves {@code rows * width} bytes after the current end and returns the write position. */
+  private static int reserve(TabletValueBuffer out, int rows, int width) {
+    int position = out.length();
+    out.ensureSize(position + rows * width);
+    return position;
+  }
+
+  private static byte[] bitmapBytes(Tablet tablet, int columnIndex) {
+    BitMap[] bitMaps = tablet.getBitMaps();
+    if (bitMaps == null || bitMaps[columnIndex] == null) {
+      return null;
+    }
+    return bitMaps[columnIndex].getByteArray();
+  }
+
+  private static boolean isNull(byte[] bits, int index) {
+    return bits != null && (bits[index >>> 3] & (1 << (index & 7))) != 0;
+  }
+
+  private static void putInt(byte[] buffer, int position, int value) {
+    buffer[position] = (byte) (value >>> 24);
+    buffer[position + 1] = (byte) (value >>> 16);
+    buffer[position + 2] = (byte) (value >>> 8);
+    buffer[position + 3] = (byte) value;
+  }
+
+  private static void putLong(byte[] buffer, int position, long value) {
+    buffer[position] = (byte) (value >>> 56);
+    buffer[position + 1] = (byte) (value >>> 48);
+    buffer[position + 2] = (byte) (value >>> 40);
+    buffer[position + 3] = (byte) (value >>> 32);
+    buffer[position + 4] = (byte) (value >>> 24);
+    buffer[position + 5] = (byte) (value >>> 16);
+    buffer[position + 6] = (byte) (value >>> 8);
+    buffer[position + 7] = (byte) value;
+  }
 
   /**
    * Bytes per row of a column in the PLAIN layout of {@link #TABLET_PLAIN_VALUE_WRITER_SERVICE}, to
@@ -522,10 +582,6 @@ final class SessionTypeServices {
     return ((String) value).getBytes(TSFileConfig.STRING_CHARSET);
   }
 
-  private static void writeTo(ByteBuffer buffer, ByteArrayOutputStream outputStream) {
-    outputStream.write(buffer.array(), 0, buffer.position());
-  }
-
   private static IoTDBConnectionException unsupportedDataType(Object dataType) {
     return new IoTDBConnectionException(Session.MSG_UNSUPPORTED_DATA_TYPE + dataType);
   }
@@ -567,7 +623,7 @@ final class SessionTypeServices {
 
   @FunctionalInterface
   interface TabletPlainValueWriter {
-    void write(Tablet tablet, int columnIndex, ByteArrayOutputStream outputStream);
+    void write(Tablet tablet, int columnIndex, TabletValueBuffer outputStream);
   }
 
   @FunctionalInterface

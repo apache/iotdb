@@ -2950,6 +2950,46 @@ public abstract class AlignedTVList extends TVList {
     return getAllValueColDeletedMap(rowCount);
   }
 
+  /**
+   * Whether any row retains a value in at least one column, i.e. whether {@link
+   * #getAllValueColDeletedMap()} would be {@code null} or not all marked. Callers that only need
+   * that yes/no answer avoid building the row bitmap; a column block with a value and no null
+   * marker proves the answer immediately.
+   */
+  public boolean hasAnyNonNullValue() {
+    if (rowCount <= 0) {
+      return false;
+    }
+    int blockCount = (rowCount + ARRAY_SIZE - 1) / ARRAY_SIZE;
+    // The open block may hold an implicitly null tail, which is limited to blockLastRow.
+    int openBlockIndex = timestamps.size() - 1;
+    for (int columnIndex = 0; columnIndex < values.size(); columnIndex++) {
+      List<Object> columnValues = values.get(columnIndex);
+      if (columnValues == null) {
+        continue;
+      }
+      List<BitMap> columnBitMaps = bitMaps == null ? null : bitMaps.get(columnIndex);
+      for (int blockIndex = 0; blockIndex < blockCount; blockIndex++) {
+        if (columnValues.get(blockIndex) == null) {
+          continue;
+        }
+        int blockRows = Math.min(rowCount - blockIndex * ARRAY_SIZE, ARRAY_SIZE);
+        int materializedRows =
+            blockIndex == openBlockIndex && isTouched(columnIndex)
+                ? Math.min(blockLastRow[columnIndex], blockRows)
+                : blockRows;
+        if (materializedRows <= 0) {
+          continue;
+        }
+        BitMap bitMap = columnBitMaps == null ? null : columnBitMaps.get(blockIndex);
+        if (bitMap == null || !bitMap.isRangeAllMarked(0, materializedRows)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public BitMap getAllValueColDeletedMap(int rowCount) {
     if (rowCount <= 0) {
       return null;

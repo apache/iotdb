@@ -1119,6 +1119,50 @@ public class AlignedTVListTest {
   }
 
   @Test
+  public void testHasAnyNonNullValueMatchesAllValueDeletedMap() {
+    // Every implicit-null shape must agree with the row bitmap: all-null rows only.
+    AlignedTVList allNull =
+        AlignedTVList.newAlignedList(Arrays.asList(TSDataType.INT64, TSDataType.INT64));
+    for (int i = 0; i <= ARRAY_SIZE; i++) {
+      allNull.putAlignedValue(i, new Object[] {null, null});
+    }
+    Assert.assertFalse(allNull.hasAnyNonNullValue());
+    Assert.assertTrue(allNull.getAllValueColDeletedMap().isAllMarked());
+
+    allNull.putAlignedValue(ARRAY_SIZE + 1L, new Object[] {1L, null});
+    Assert.assertTrue(allNull.hasAnyNonNullValue());
+
+    // Mixed nulls across columns and an implicitly null open-block tail.
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            Arrays.asList(TSDataType.INT64, TSDataType.TEXT, TSDataType.INT64));
+    int rowCount = ARRAY_SIZE * 2 + 7;
+    for (int row = 0; row < rowCount; row++) {
+      tvList.putAlignedValue(
+          row,
+          new Object[] {
+            row % 3 == 0 ? null : (long) row,
+            row % 5 == 0 ? null : new Binary("v" + row, TSFileConfig.STRING_CHARSET),
+            row < ARRAY_SIZE || row % 7 == 0 ? null : (long) row
+          });
+    }
+    BitMap allValueDeletedMap = tvList.getAllValueColDeletedMap();
+    Assert.assertEquals(
+        allValueDeletedMap != null && !allValueDeletedMap.isAllMarked(),
+        tvList.hasAnyNonNullValue());
+
+    // Deleting every value leaves no non-null cell even though the rows remain.
+    tvList.delete(tvList.getTime(0), tvList.getTime(rowCount - 1));
+    for (int row = 0; row < rowCount; row++) {
+      for (int column = 0; column < 3; column++) {
+        Assert.assertTrue(tvList.isNullValue(row, column));
+      }
+    }
+    Assert.assertFalse(tvList.hasAnyNonNullValue());
+    Assert.assertTrue(tvList.getAllValueColDeletedMap().isAllMarked());
+  }
+
+  @Test
   public void testNullPrimitiveArrayCanBeClonedAndSerialized() throws IOException {
     // Entirely null blocks must remain lazy during cloning and retain WAL placeholders.
     AlignedTVList tvList =

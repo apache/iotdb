@@ -387,6 +387,33 @@ public class AlignedWritableMemChunkTest {
   }
 
   @Test
+  public void testIsEmptyIgnoringAllNullRowsMatchesValues() {
+    MeasurementSchema first = new MeasurementSchema("s0", TSDataType.INT64);
+    MeasurementSchema second = new MeasurementSchema("s1", TSDataType.INT64);
+    AlignedWritableMemChunk chunk =
+        new AlignedWritableMemChunk(new ArrayList<>(Arrays.asList(first, second)));
+    try {
+      AlignedTVList list = chunk.getWorkingTVList();
+      list.putAlignedValue(0, new Object[] {null, null});
+      list.putAlignedValue(1, new Object[] {null, null});
+      // Rows exist, but no row keeps a value.
+      Assert.assertTrue(chunk.isEmpty(true));
+      Assert.assertFalse(chunk.isEmpty(false));
+
+      list.putAlignedValue(2, new Object[] {5L, null});
+      Assert.assertFalse(chunk.isEmpty(true));
+      Assert.assertEquals(2L, chunk.getMaxTime(true));
+
+      // Deleting the only value leaves rows behind that are all null.
+      list.delete(0, 2);
+      Assert.assertTrue(chunk.isEmpty(true));
+      Assert.assertEquals(Long.MIN_VALUE, chunk.getMaxTime(true));
+    } finally {
+      chunk.release();
+    }
+  }
+
+  @Test
   public void testPointsExtendColumnsAfterRemovalAndHandover() {
     IMeasurementSchema original = new MeasurementSchema("original", TSDataType.INT64);
     IMeasurementSchema added = new MeasurementSchema("added", TSDataType.INT32);
