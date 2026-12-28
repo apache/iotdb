@@ -101,12 +101,12 @@ public class ExplainJsonCliOutputIT extends AbstractScriptIT {
         "table",
         "ALTER TABLE " + tableDatabase + ".drop_column_table DROP COLUMN v",
         "Column deletion",
-        "Query information_schema.drop_table_column_procedures to check its progress.");
+        "Run SELECT * FROM information_schema.drop_table_column_procedures WHERE procedure_id = %s to check its progress.");
     assertAsyncServerMessage(
         "table",
         "DROP TABLE " + tableDatabase + ".drop_table_table",
         "Table deletion",
-        "Query information_schema.drop_table_procedures to check its progress.");
+        "Run SELECT * FROM information_schema.drop_table_procedures WHERE procedure_id = %s to check its progress.");
 
     String treeDatabase = "root.test_cli_server_message_tree";
     String treeSetupSql =
@@ -121,7 +121,7 @@ public class ExplainJsonCliOutputIT extends AbstractScriptIT {
         "tree",
         "DELETE TIMESERIES " + treeDatabase + ".device.s1",
         "Timeseries deletion",
-        "Use SHOW DELETE TIMESERIES PROGRESS to check its progress.");
+        "Run SHOW DELETE TIMESERIES PROGRESS WHERE ProcedureId = %s to check its progress.");
   }
 
   @Override
@@ -391,7 +391,8 @@ public class ExplainJsonCliOutputIT extends AbstractScriptIT {
   }
 
   private void assertAsyncServerMessage(
-      String sqlDialect, String sql, String taskName, String progressMessage) throws Exception {
+      String sqlDialect, String sql, String taskName, String progressMessageFormat)
+      throws Exception {
     ProcessBuilder builder = createCliCommandBuilder(sqlDialect, sql);
     builder.environment().put("IOTDB_HOME", homePath);
     builder.redirectErrorStream(true);
@@ -405,13 +406,21 @@ public class ExplainJsonCliOutputIT extends AbstractScriptIT {
 
     String successAndTaskPrefix =
         "Msg: The statement is executed successfully. " + taskName + " task ";
-    String taskSuffix = " has been submitted for asynchronous execution. " + progressMessage;
+    String[] progressMessageParts = progressMessageFormat.split(Pattern.quote("%s"), -1);
+    assertEquals(
+        "Expected one procedure ID placeholder in the progress message.",
+        2,
+        progressMessageParts.length);
+    String taskSuffixPrefix =
+        " has been submitted for asynchronous execution. " + progressMessageParts[0];
     Pattern expectedOutputLine =
         Pattern.compile(
             "(?m)^"
                 + Pattern.quote(successAndTaskPrefix)
                 + "\\d+"
-                + Pattern.quote(taskSuffix)
+                + Pattern.quote(taskSuffixPrefix)
+                + "\\d+"
+                + Pattern.quote(progressMessageParts[1])
                 + "$");
     assertTrue(
         "Expected the success and asynchronous status messages on one line. Full output:\n"
