@@ -710,6 +710,9 @@ public class TsFileProcessor {
         throw e;
       }
       memIncrements.add(splitMemIncrements);
+      if (deviceEndPosList.size() == 1) {
+        memIncrements.binaryColumnBytes = splitMemIncrements.binaryColumnBytes;
+      }
 
       splitStart = splitEnd;
     }
