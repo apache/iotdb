@@ -1668,32 +1668,59 @@ public abstract class AlignedTVList extends TVList {
       int internalRemaining = ARRAY_SIZE - elementIdx;
       if (internalRemaining >= inputRemaining) {
         // the remaining inputs can fit the last array, copy all remaining inputs into last array
+        boolean resultsContainFailure =
+            results != null && containsFailedStatus(results, idx, inputRemaining);
         System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, inputRemaining);
-        arrayCopy(value, bitMaps, results, destColumns, idx, arrayIdx, elementIdx, inputRemaining);
-        for (int i = 0; i < inputRemaining; i++) {
-          if (indices != null) {
-            indices.get(arrayIdx)[elementIdx + i] = rowCount;
-          }
-          rowCount++;
-        }
+        arrayCopy(
+            value,
+            bitMaps,
+            results,
+            destColumns,
+            idx,
+            arrayIdx,
+            elementIdx,
+            inputRemaining,
+            resultsContainFailure);
+        advanceRowCount(arrayIdx, elementIdx, inputRemaining);
         markNullBitmapRange(
-            value, bitMaps, results, destColumns, idx, elementIdx, inputRemaining, arrayIdx);
+            value,
+            bitMaps,
+            results,
+            destColumns,
+            idx,
+            elementIdx,
+            inputRemaining,
+            arrayIdx,
+            resultsContainFailure);
         recordWrittenSegment(destColumns, arrayIdx, elementIdx, inputRemaining);
         break;
       } else {
         // the remaining inputs cannot fit the last array, fill the last array and create a new
         // one and enter the next loop
+        boolean resultsContainFailure =
+            results != null && containsFailedStatus(results, idx, internalRemaining);
         System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, internalRemaining);
         arrayCopy(
-            value, bitMaps, results, destColumns, idx, arrayIdx, elementIdx, internalRemaining);
-        for (int i = 0; i < internalRemaining; i++) {
-          if (indices != null) {
-            indices.get(arrayIdx)[elementIdx + i] = rowCount;
-          }
-          rowCount++;
-        }
+            value,
+            bitMaps,
+            results,
+            destColumns,
+            idx,
+            arrayIdx,
+            elementIdx,
+            internalRemaining,
+            resultsContainFailure);
+        advanceRowCount(arrayIdx, elementIdx, internalRemaining);
         markNullBitmapRange(
-            value, bitMaps, results, destColumns, idx, elementIdx, internalRemaining, arrayIdx);
+            value,
+            bitMaps,
+            results,
+            destColumns,
+            idx,
+            elementIdx,
+            internalRemaining,
+            arrayIdx,
+            resultsContainFailure);
         recordWrittenSegment(destColumns, arrayIdx, elementIdx, internalRemaining);
         idx += internalRemaining;
         checkExpansion();
@@ -1871,6 +1898,18 @@ public abstract class AlignedTVList extends TVList {
     return destColumns == null ? position : destColumns[position];
   }
 
+  /** Advances the row count, recording the original row position when indices are materialized. */
+  private void advanceRowCount(int arrayIndex, int elementIndex, int length) {
+    if (indices == null) {
+      rowCount += length;
+      return;
+    }
+    int[] indexArray = indices.get(arrayIndex);
+    for (int i = 0; i < length; i++) {
+      indexArray[elementIndex + i] = rowCount++;
+    }
+  }
+
   private void markNullBitmapRange(
       Object[] inputValues,
       BitMap[] bitMaps,
@@ -1879,13 +1918,12 @@ public abstract class AlignedTVList extends TVList {
       int idx,
       int elementIdx,
       int len,
-      int arrayIndex) {
+      int arrayIndex,
+      boolean resultsContainFailure) {
 
     /* 1. Build result-level bitmap (1 = failure row) */
     BitMap resultBitMap =
-        results != null && containsFailedStatus(results, idx, len)
-            ? buildResultBitMap(results, idx, elementIdx, len)
-            : null;
+        resultsContainFailure ? buildResultBitMap(results, idx, elementIdx, len) : null;
 
     int columnCount = getColumnCount(destColumns);
     for (int j = 0; j < columnCount; j++) {
@@ -1959,10 +1997,12 @@ public abstract class AlignedTVList extends TVList {
       int idx,
       int arrayIndex,
       int elementIndex,
-      int remaining) {
+      int remaining,
+      boolean resultsContainFailure) {
     int columnCount = getColumnCount(destColumns);
     for (int i = 0; i < columnCount; i++) {
-      if (value[i] == null || !containsNonNullValue(bitMaps, results, i, idx, remaining)) {
+      if (value[i] == null
+          || !containsNonNullValue(bitMaps, results, i, idx, remaining, resultsContainFailure)) {
         continue;
       }
       int columnIndex = getColumnIndex(destColumns, i);
@@ -1971,7 +2011,7 @@ public abstract class AlignedTVList extends TVList {
         BitMap inputBitMap = bitMaps == null ? null : bitMaps[i];
         Binary[] binaryValues = (Binary[]) targetArray;
         if ((inputBitMap == null || !inputBitMap.isRangeAnyMarked(idx, remaining))
-            && (results == null || !containsFailedStatus(results, idx, remaining))) {
+            && !resultsContainFailure) {
           System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
           for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
             if (binaryValues[elementIndex + valueIndex] != null) {
@@ -1984,7 +2024,10 @@ public abstract class AlignedTVList extends TVList {
           for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
             int inputIndex = idx + valueIndex;
             boolean isNull = inputBitMap != null && inputBitMap.isMarked(inputIndex);
-            boolean isFailed = results != null && containsFailedStatus(results, inputIndex, 1);
+            boolean isFailed =
+                results != null
+                    && results[inputIndex] != null
+                    && results[inputIndex].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
             if (isNull || isFailed) {
               binaryValues[elementIndex + valueIndex] = null;
             } else {
@@ -2003,18 +2046,28 @@ public abstract class AlignedTVList extends TVList {
   }
 
   private static boolean containsNonNullValue(
-      BitMap[] bitMaps, TSStatus[] results, int columnIndex, int start, int length) {
-    BitMap bitMap = bitMaps == null ? null : bitMaps[columnIndex];
-    boolean containsNull = bitMap != null && bitMap.isRangeAnyMarked(start, length);
-    boolean containsFailure = results != null && containsFailedStatus(results, start, length);
-    if (!containsNull && !containsFailure) {
+      BitMap[] bitMaps,
+      TSStatus[] results,
+      int columnIndex,
+      int start,
+      int length,
+      boolean resultsContainFailure) {
+    if (length <= 0) {
       return true;
+    }
+    BitMap bitMap = bitMaps == null ? null : bitMaps[columnIndex];
+    if (!resultsContainFailure) {
+      // Without failures a position is null exactly when its bitmap bit is set, so the range has
+      // a non-null value unless every bit is marked. isRangeAllMarked scans bytes, not rows.
+      return bitMap == null || !bitMap.isRangeAllMarked(start, length);
+    }
+    if (bitMap != null && bitMap.isRangeAllMarked(start, length)) {
+      return false;
     }
     for (int i = start; i < start + length; i++) {
       boolean isNull =
           (bitMap != null && bitMap.isMarked(i))
-              || (results != null
-                  && results[i] != null
+              || (results[i] != null
                   && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode());
       if (!isNull) {
         return true;

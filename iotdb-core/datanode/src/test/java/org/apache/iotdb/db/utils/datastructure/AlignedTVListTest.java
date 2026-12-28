@@ -766,6 +766,85 @@ public class AlignedTVListTest {
   }
 
   @Test
+  public void testAllNullBitmapRangeDoesNotMaterializeValuesOrOverwriteExistingBlock() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(
+            new ArrayList<>(Arrays.asList(TSDataType.INT64, TSDataType.INT64)));
+    // Fill a full block first so the target arrays and bitmap exist.
+    long[] times = new long[ARRAY_SIZE];
+    long[][] values = new long[2][ARRAY_SIZE];
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+      times[i] = i;
+      values[0][i] = i + 100L;
+      values[1][i] = i + 200L;
+    }
+    tvList.putAlignedValues(times, values, null, 0, ARRAY_SIZE, null);
+
+    // Append a range where every row is marked null: no value should be copied and no value
+    // array should be materialized for the partially written column.
+    int nullRows = 10;
+    long[] nullTimes = new long[nullRows];
+    long[][] nullValues = new long[2][nullRows];
+    BitMap[] nullBitMaps = {new BitMap(nullRows), new BitMap(nullRows)};
+    for (int i = 0; i < nullRows; i++) {
+      nullTimes[i] = ARRAY_SIZE + i;
+      nullBitMaps[0].mark(i);
+      nullBitMaps[1].mark(i);
+    }
+    tvList.putAlignedValues(nullTimes, nullValues, nullBitMaps, 0, nullRows, null);
+
+    Assert.assertEquals(ARRAY_SIZE + nullRows, tvList.rowCount());
+    Assert.assertNull(tvList.getValues().get(0).get(1));
+    Assert.assertNull(tvList.getValues().get(1).get(1));
+    Assert.assertNull(tvList.getBitMaps());
+    for (int i = 0; i < nullRows; i++) {
+      Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE + i, 0));
+      Assert.assertTrue(tvList.isNullValue(ARRAY_SIZE + i, 1));
+    }
+    // Existing rows keep their values and bitmap bits.
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+      Assert.assertFalse(tvList.isNullValue(i, 0));
+      Assert.assertEquals(i + 100L, tvList.getLongByValueIndex(i, 0));
+    }
+  }
+
+  @Test
+  public void testMixedBitmapRangeAfterExistingDataKeepsNonNullValues() {
+    AlignedTVList tvList =
+        AlignedTVList.newAlignedList(new ArrayList<>(Arrays.asList(TSDataType.INT64)));
+    long[] times = new long[ARRAY_SIZE];
+    long[][] values = new long[1][ARRAY_SIZE];
+    for (int i = 0; i < ARRAY_SIZE; i++) {
+      times[i] = i;
+      values[0][i] = i;
+    }
+    tvList.putAlignedValues(times, values, null, 0, ARRAY_SIZE, null);
+
+    int appendedRows = 20;
+    long[] appendedTimes = new long[appendedRows];
+    long[][] appendedValues = new long[1][appendedRows];
+    BitMap[] bitMaps = {new BitMap(appendedRows)};
+    for (int i = 0; i < appendedRows; i++) {
+      appendedTimes[i] = ARRAY_SIZE + i;
+      appendedValues[0][i] = 1000L + i;
+      if (i % 2 == 0) {
+        bitMaps[0].mark(i);
+      }
+    }
+    tvList.putAlignedValues(appendedTimes, appendedValues, bitMaps, 0, appendedRows, null);
+
+    for (int i = 0; i < appendedRows; i++) {
+      int row = ARRAY_SIZE + i;
+      if (i % 2 == 0) {
+        Assert.assertTrue(tvList.isNullValue(row, 0));
+      } else {
+        Assert.assertFalse(tvList.isNullValue(row, 0));
+        Assert.assertEquals(1000L + i, tvList.getLongByValueIndex(row, 0));
+      }
+    }
+  }
+
+  @Test
   public void testPrimitiveArraysAreAllocatedOnFirstWrite() {
     AlignedTVList tvList =
         AlignedTVList.newAlignedList(
