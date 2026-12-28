@@ -125,7 +125,6 @@ public class AutoScalingBufferReadTransport extends NonOpenTransport {
     if (pos != limit) {
       return 0;
     }
-    temporaryBuffer = null;
     pos = 0;
     limit = 0;
     return buf.trimToInitialCapacity();

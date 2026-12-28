@@ -139,7 +139,6 @@ public class AutoScalingBufferWriteTransport extends NonOpenTransport {
     if (pos != 0) {
       return 0;
     }
-    temporaryBuffer = null;
     return buf.trimToInitialCapacity();
   }
 }
