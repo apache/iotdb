@@ -81,7 +81,20 @@ public class TabletEncoder {
 
   public ByteBuffer encodeValues(Tablet tablet) {
     List<IMeasurementSchema> schemas = tablet.getSchemas();
-    TabletValueBuffer baos = newValueStream(tablet, schemas);
+    return encodeValues(tablet, newValueStream(tablet, schemas));
+  }
+
+  /**
+   * Encodes into a caller-provided buffer. The returned {@link ByteBuffer} aliases the buffer, so
+   * the caller must not reuse it until the request carrying it has been serialized.
+   */
+  public ByteBuffer encodeValues(Tablet tablet, TabletValueBuffer baos) {
+    List<IMeasurementSchema> schemas = tablet.getSchemas();
+    baos.setLength(0);
+    long estimate = estimateValueStreamSize(tablet, schemas);
+    if (estimate <= Integer.MAX_VALUE - 8) {
+      baos.ensureSize((int) estimate);
+    }
     for (int j = 0, schemasSize = schemas.size(); j < schemasSize; j++) {
       TSDataType dataType = schemas.get(j).getType();
       TSEncoding encoding = encodingList.get(j + 1);
@@ -113,6 +126,14 @@ public class TabletEncoder {
    * and binary values let the stream grow, as does a size that does not fit in an array.
    */
   private TabletValueBuffer newValueStream(Tablet tablet, List<IMeasurementSchema> schemas) {
+    long size = estimateValueStreamSize(tablet, schemas);
+    // stay clear of the VM's array size limit
+    return size <= Integer.MAX_VALUE - 8
+        ? new TabletValueBuffer((int) size)
+        : new TabletValueBuffer();
+  }
+
+  private long estimateValueStreamSize(Tablet tablet, List<IMeasurementSchema> schemas) {
     int rows = tablet.getRowSize();
     long size = 0;
     BitMap[] bitMaps = tablet.getBitMaps();
@@ -129,10 +150,7 @@ public class TabletEncoder {
       // at most a marker byte and the truncated bit map per column
       size += bitMaps.length * (1L + rows / Byte.SIZE + 1);
     }
-    // stay clear of the VM's array size limit
-    return size <= Integer.MAX_VALUE - 8
-        ? new TabletValueBuffer((int) size)
-        : new TabletValueBuffer();
+    return size;
   }
 
   private static final VarHandle BIG_ENDIAN_INT =

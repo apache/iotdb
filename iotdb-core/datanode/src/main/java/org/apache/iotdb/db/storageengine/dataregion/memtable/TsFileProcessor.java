@@ -820,10 +820,14 @@ public class TsFileProcessor {
           }
           throw e;
         }
-        for (int i = start; i < end; i++) {
-          if (results[i] == null
-              || results[i].getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-            results[i] = RpcUtils.SUCCESS_STATUS;
+        if (!noFailure) {
+          // With failures the statuses of this range may have been left unset; DataRegion
+          // pre-fills a successful request with SUCCESS_STATUS already.
+          for (int i = start; i < end; i++) {
+            if (results[i] == null
+                || results[i].getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+              results[i] = RpcUtils.SUCCESS_STATUS;
+            }
           }
         }
 
