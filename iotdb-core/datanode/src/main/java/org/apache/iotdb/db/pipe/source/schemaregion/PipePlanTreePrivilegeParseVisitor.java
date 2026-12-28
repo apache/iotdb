@@ -343,7 +343,8 @@ public class PipePlanTreePrivilegeParseVisitor
       return null;
     }
     final Set<Integer> deniedIndexSet = new HashSet<>(deniedIndexes);
-    final List<T> filteredValues = new ArrayList<>(values.size() - deniedIndexes.size());
+    final List<T> filteredValues =
+        new ArrayList<>(Math.max(values.size() - deniedIndexes.size(), 0));
     for (int index = 0; index < values.size(); index++) {
       if (!deniedIndexSet.contains(index)) {
         filteredValues.add(values.get(index));

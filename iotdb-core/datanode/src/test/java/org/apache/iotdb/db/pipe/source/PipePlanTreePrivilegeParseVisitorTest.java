@@ -186,6 +186,41 @@ public class PipePlanTreePrivilegeParseVisitorTest {
   }
 
   @Test
+  public void testAlignedTimeSeriesWithEmptyTagsAndAttributesIsTrimmed() throws Exception {
+    final String username = "pipeAlignedTimeSeriesSchemaUser";
+    final PartialPath authorizedPath = new PartialPath("root.sg.d.authorized");
+    final User user = new User(username, "password");
+    user.addPathPrivilege(authorizedPath, PrivilegeType.READ_SCHEMA.ordinal(), false);
+    AuthorityChecker.getAuthorityFetcher().getAuthorCache().putUserCache(username, user);
+
+    try {
+      final CreateAlignedTimeSeriesNode planNode =
+          new CreateAlignedTimeSeriesNode(
+              new PlanNodeId("aligned-time-series"),
+              new PartialPath("root.sg.d"),
+              Arrays.asList("authorized", "denied"),
+              Arrays.asList(TSDataType.INT32, TSDataType.INT64),
+              Arrays.asList(TSEncoding.PLAIN, TSEncoding.PLAIN),
+              Arrays.asList(CompressionType.UNCOMPRESSED, CompressionType.UNCOMPRESSED),
+              null,
+              Collections.emptyList(),
+              Collections.emptyList());
+
+      final Optional<PlanNode> result =
+          new PipePlanTreePrivilegeParseVisitor(true).process(planNode, username);
+
+      Assert.assertTrue(result.isPresent());
+      final CreateAlignedTimeSeriesNode filteredNode = (CreateAlignedTimeSeriesNode) result.get();
+      Assert.assertEquals(Collections.singletonList("authorized"), filteredNode.getMeasurements());
+      Assert.assertEquals(Collections.singletonList(TSDataType.INT32), filteredNode.getDataTypes());
+      Assert.assertTrue(filteredNode.getTagsList().isEmpty());
+      Assert.assertTrue(filteredNode.getAttributesList().isEmpty());
+    } finally {
+      AuthorityChecker.invalidateCache(username, null);
+    }
+  }
+
+  @Test
   public void testLogicalViewSourcePathsRequireReadSchemaPrivilege() throws Exception {
     final String username = "pipeLogicalViewSourceUser";
     final User user = new User(username, "password");
