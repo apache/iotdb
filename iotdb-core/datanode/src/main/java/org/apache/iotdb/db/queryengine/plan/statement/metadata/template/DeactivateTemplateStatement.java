@@ -28,6 +28,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementVisitor;
 import org.apache.iotdb.db.schemaengine.template.ClusterTemplateManager;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import java.util.Collections;
 import java.util.List;
@@ -36,6 +37,8 @@ import java.util.stream.Collectors;
 import static org.apache.iotdb.commons.conf.IoTDBConstant.ONE_LEVEL_PATH_WILDCARD;
 
 public class DeactivateTemplateStatement extends Statement implements IConfigStatement {
+
+  private boolean ifExistsCondition;
 
   private String templateName;
 
@@ -71,6 +74,13 @@ public class DeactivateTemplateStatement extends Statement implements IConfigSta
         return Collections.emptyList();
       }
     } catch (IoTDBException e) {
+      if (ifExistsCondition
+          && e.getStatus() != null
+          && e.getErrorCode() == TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode()) {
+        return pathPatternList.stream()
+            .map(path -> path.concatAsMeasurementPath(ONE_LEVEL_PATH_WILDCARD))
+            .collect(Collectors.toList());
+      }
       throw new RuntimeException(e);
     }
 
@@ -78,6 +88,14 @@ public class DeactivateTemplateStatement extends Statement implements IConfigSta
         .flatMap(
             path -> template.getSchemaMap().keySet().stream().map(path::concatAsMeasurementPath))
         .collect(Collectors.toList());
+  }
+
+  public boolean hasIfExistsCondition() {
+    return ifExistsCondition;
+  }
+
+  public void setIfExists(boolean ifExistsCondition) {
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   public String getTemplateName() {

@@ -56,12 +56,14 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.CreateTimeSeriesS
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DatabaseSchemaStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteDatabaseStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DeleteTimeSeriesStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropContinuousQueryStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropFunctionStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.DropTriggerStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.GetRegionIdStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.subscription.AlterTopicStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.BatchActivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.CreateSchemaTemplateStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DeactivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.DropSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.ShowNodesInSchemaTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.template.UnsetSchemaTemplateStatement;
@@ -798,6 +800,68 @@ public class StatementGeneratorTest {
                 "DROP TRIGGER IF EXISTS test_trigger", ZoneId.systemDefault());
     assertEquals("test_trigger", dropTrigger.getTriggerName());
     assertTrue(dropTrigger.hasIfExistsCondition());
+  }
+
+  @Test
+  public void testIfExistsForCqAndTemplateCleanup() {
+    DropContinuousQueryStatement dropCQ =
+        (DropContinuousQueryStatement)
+            StatementGenerator.createStatement("DROP CQ IF EXISTS test_cq", ZoneId.systemDefault());
+    assertEquals("test_cq", dropCQ.getCqId());
+    assertTrue(dropCQ.hasIfExistsCondition());
+
+    DropContinuousQueryStatement dropContinuousQuery =
+        (DropContinuousQueryStatement)
+            StatementGenerator.createStatement(
+                "DROP CONTINUOUS QUERY IF EXISTS test_cq", ZoneId.systemDefault());
+    assertTrue(dropContinuousQuery.hasIfExistsCondition());
+
+    DropSchemaTemplateStatement dropTemplate =
+        (DropSchemaTemplateStatement)
+            StatementGenerator.createStatement(
+                "DROP SCHEMA TEMPLATE IF EXISTS test_template", ZoneId.systemDefault());
+    assertEquals("test_template", dropTemplate.getTemplateName());
+    assertTrue(dropTemplate.hasIfExistsCondition());
+
+    DropSchemaTemplateStatement dropDeviceTemplate =
+        (DropSchemaTemplateStatement)
+            StatementGenerator.createStatement(
+                "DROP DEVICE TEMPLATE IF EXISTS test_template", ZoneId.systemDefault());
+    assertTrue(dropDeviceTemplate.hasIfExistsCondition());
+
+    UnsetSchemaTemplateStatement unsetTemplate =
+        (UnsetSchemaTemplateStatement)
+            StatementGenerator.createStatement(
+                "UNSET DEVICE TEMPLATE IF EXISTS test_template FROM root.db",
+                ZoneId.systemDefault());
+    assertTrue(unsetTemplate.hasIfExistsCondition());
+
+    DeactivateTemplateStatement deactivateTemplate =
+        (DeactivateTemplateStatement)
+            StatementGenerator.createStatement(
+                "DEACTIVATE DEVICE TEMPLATE IF EXISTS test_template FROM root.db",
+                ZoneId.systemDefault());
+    assertTrue(deactivateTemplate.hasIfExistsCondition());
+
+    DeactivateTemplateStatement dropTemplateTimeseries =
+        (DeactivateTemplateStatement)
+            StatementGenerator.createStatement(
+                "DROP TIMESERIES OF DEVICE TEMPLATE IF EXISTS test_template FROM root.db",
+                ZoneId.systemDefault());
+    assertTrue(dropTemplateTimeseries.hasIfExistsCondition());
+
+    DeactivateTemplateStatement deleteTemplateTimeseries =
+        (DeactivateTemplateStatement)
+            StatementGenerator.createStatement(
+                "DELETE TIMESERIES OF SCHEMA TEMPLATE IF EXISTS FROM root.db",
+                ZoneId.systemDefault());
+    assertTrue(deleteTemplateTimeseries.hasIfExistsCondition());
+
+    DeactivateTemplateStatement deactivateSchemaTemplate =
+        (DeactivateTemplateStatement)
+            StatementGenerator.createStatement(
+                "DEACTIVATE SCHEMA TEMPLATE IF EXISTS FROM root.db", ZoneId.systemDefault());
+    assertTrue(deactivateSchemaTemplate.hasIfExistsCondition());
   }
 
   @Test

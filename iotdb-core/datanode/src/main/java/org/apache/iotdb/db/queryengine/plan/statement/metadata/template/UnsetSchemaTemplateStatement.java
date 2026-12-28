@@ -31,6 +31,8 @@ import java.util.List;
 
 public class UnsetSchemaTemplateStatement extends Statement implements IConfigStatement {
 
+  private boolean ifExistsCondition;
+
   private String templateName;
   private PartialPath path;
 
@@ -39,6 +41,14 @@ public class UnsetSchemaTemplateStatement extends Statement implements IConfigSt
     statementType = StatementType.UNSET_TEMPLATE;
     this.templateName = templateName;
     this.path = path;
+  }
+
+  public boolean hasIfExistsCondition() {
+    return ifExistsCondition;
+  }
+
+  public void setIfExists(boolean ifExistsCondition) {
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   public String getTemplateName() {

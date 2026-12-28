@@ -202,6 +202,53 @@ public class IoTDBSchemaTemplateIT extends AbstractSchemaIT {
   }
 
   @Test
+  public void testIfExistsForTemplateCleanup() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("DROP DEVICE TEMPLATE IF EXISTS absent_template");
+      SQLException missingTemplate =
+          Assert.assertThrows(
+              SQLException.class, () -> statement.execute("DROP DEVICE TEMPLATE absent_template"));
+      Assert.assertTrue(
+          missingTemplate.getMessage(),
+          missingTemplate
+              .getMessage()
+              .startsWith(TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode() + ":"));
+
+      statement.execute("UNSET DEVICE TEMPLATE IF EXISTS t1 FROM root.sg1.d1");
+      SQLException templateNotSet =
+          Assert.assertThrows(
+              SQLException.class,
+              () -> statement.execute("UNSET DEVICE TEMPLATE t1 FROM root.sg1.d1"));
+      Assert.assertTrue(
+          templateNotSet.getMessage(),
+          templateNotSet
+              .getMessage()
+              .startsWith(TSStatusCode.TEMPLATE_NOT_SET.getStatusCode() + ":"));
+      statement.execute("UNSET DEVICE TEMPLATE IF EXISTS absent_template FROM root.sg1.d1");
+
+      statement.execute("SET DEVICE TEMPLATE t1 TO root.sg1.d1");
+      statement.execute("CREATE TIMESERIES OF DEVICE TEMPLATE ON root.sg1.d1");
+      SQLException templateInUseByTimeseries =
+          Assert.assertThrows(
+              SQLException.class,
+              () -> statement.execute("UNSET DEVICE TEMPLATE IF EXISTS t1 FROM root.sg1.d1"));
+      Assert.assertTrue(
+          templateInUseByTimeseries.getMessage(),
+          templateInUseByTimeseries
+              .getMessage()
+              .startsWith(TSStatusCode.TEMPLATE_IS_IN_USE.getStatusCode() + ":"));
+
+      SQLException templateInUse =
+          Assert.assertThrows(
+              SQLException.class, () -> statement.execute("DROP DEVICE TEMPLATE IF EXISTS t1"));
+      Assert.assertTrue(
+          templateInUse.getMessage(),
+          templateInUse.getMessage().startsWith(TSStatusCode.METADATA_ERROR.getStatusCode() + ":"));
+    }
+  }
+
+  @Test
   public void testCreateAndSetSchemaTemplate() throws SQLException {
     // test create device template repeatedly
     try (Connection connection = EnvFactory.getEnv().getConnection();

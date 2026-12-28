@@ -622,8 +622,14 @@ public class IoTDBCQIT {
         assertEquals(cqIds.length, cnt);
       }
 
-      statement.execute("DROP CQ drop_cq_2");
-      statement.execute("DROP CQ drop_cq_3");
+      statement.execute("DROP CQ IF EXISTS drop_cq_2");
+      statement.execute("DROP CONTINUOUS QUERY IF EXISTS drop_cq_3");
+      statement.execute("DROP CQ IF EXISTS absent_drop_cq");
+      SQLException missingCQ =
+          assertThrows(SQLException.class, () -> statement.execute("DROP CQ drop_cq_2"));
+      assertTrue(
+          missingCQ.getMessage(),
+          missingCQ.getMessage().startsWith(TSStatusCode.NO_SUCH_CQ.getStatusCode() + ":"));
 
       int[] resultIndex = {0, 3};
 

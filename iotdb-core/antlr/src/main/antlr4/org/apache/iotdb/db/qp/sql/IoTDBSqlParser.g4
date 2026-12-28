@@ -296,12 +296,12 @@ createTimeseriesUsingSchemaTemplate
 
 // ---- Drop Device Template
 dropSchemaTemplate
-    : DROP (SCHEMA | DEVICE) TEMPLATE templateName=identifier
+    : DROP (SCHEMA | DEVICE) TEMPLATE (IF EXISTS)? templateName=identifier
     ;
 
 // ---- Drop Timeseries of Device Template
 dropTimeseriesOfSchemaTemplate
-    : ((DELETE | DROP) TIMESERIES OF | DEACTIVATE) (SCHEMA | DEVICE) TEMPLATE (templateName=identifier) ? FROM prefixPath (COMMA prefixPath)*
+    : ((DELETE | DROP) TIMESERIES OF | DEACTIVATE) (SCHEMA | DEVICE) TEMPLATE (IF EXISTS)? (templateName=identifier)? FROM prefixPath (COMMA prefixPath)*
     ;
 
 // ---- Show Device Template
@@ -335,7 +335,7 @@ setSchemaTemplate
 
 // ---- Unset Device Template
 unsetSchemaTemplate
-    : UNSET (SCHEMA | DEVICE) TEMPLATE templateName=identifier FROM prefixPath
+    : UNSET (SCHEMA | DEVICE) TEMPLATE (IF EXISTS)? templateName=identifier FROM prefixPath
     ;
 
 alterSchemaTemplate
@@ -512,7 +512,7 @@ timeoutPolicyClause
 
 // ---- Drop Continuous Query
 dropContinuousQuery
-    : DROP (CONTINUOUS QUERY|CQ) cqId=identifier
+    : DROP (CONTINUOUS QUERY|CQ) (IF EXISTS)? cqId=identifier
     ;
 
 // ---- Show Continuous Queries

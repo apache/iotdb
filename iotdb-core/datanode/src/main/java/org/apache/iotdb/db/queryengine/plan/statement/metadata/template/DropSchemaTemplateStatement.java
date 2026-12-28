@@ -31,12 +31,22 @@ import java.util.List;
 
 public class DropSchemaTemplateStatement extends Statement implements IConfigStatement {
 
+  private boolean ifExistsCondition;
+
   private String templateName;
 
   public DropSchemaTemplateStatement(String templateName) {
     super();
     this.templateName = templateName;
     this.statementType = StatementType.DROP_TEMPLATE;
+  }
+
+  public boolean hasIfExistsCondition() {
+    return ifExistsCondition;
+  }
+
+  public void setIfExists(boolean ifExistsCondition) {
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   public String getTemplateName() {

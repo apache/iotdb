@@ -28,15 +28,15 @@ import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableF
 
 public class DropContinuousQueryTask implements IConfigTask {
 
-  private final String cqId;
+  private final DropContinuousQueryStatement statement;
 
   public DropContinuousQueryTask(DropContinuousQueryStatement dropContinuousQueryStatement) {
-    this.cqId = dropContinuousQueryStatement.getCqId();
+    this.statement = dropContinuousQueryStatement;
   }
 
   @Override
   public ListenableFuture<ConfigTaskResult> execute(IConfigTaskExecutor configTaskExecutor)
       throws InterruptedException {
-    return configTaskExecutor.dropContinuousQuery(cqId);
+    return configTaskExecutor.dropContinuousQuery(statement);
   }
 }
