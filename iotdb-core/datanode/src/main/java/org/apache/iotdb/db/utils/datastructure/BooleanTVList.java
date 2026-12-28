@@ -276,8 +276,6 @@ public abstract class BooleanTVList extends TVList {
       }
       elementIdx++;
       localRowCount++;
-      inPutMinTime = Math.min(inPutMinTime, timeValue);
-      localMaxTime = Math.max(localMaxTime, timeValue);
       if (inputSorted) {
         if (hasKept && prevKeptTime > timeValue) {
           inputSorted = false;
@@ -290,6 +288,27 @@ public abstract class BooleanTVList extends TVList {
         hasKept = true;
       }
       prevKeptTime = timeValue;
+    }
+    if (inputSorted) {
+      if (hasKept) {
+        inPutMinTime = firstKeptTime;
+        if (prevKeptTime > localMaxTime) {
+          localMaxTime = prevKeptTime;
+        }
+      }
+    } else {
+      for (int vIdx = start; vIdx < end; vIdx++) {
+        if ((marked[vIdx >>> 3] & (1 << (vIdx & 7))) != 0) {
+          continue;
+        }
+        long timeValue = time[vIdx];
+        if (timeValue < inPutMinTime) {
+          inPutMinTime = timeValue;
+        }
+        if (timeValue > localMaxTime) {
+          localMaxTime = timeValue;
+        }
+      }
     }
     rowCount = localRowCount;
     maxTime = localMaxTime;
