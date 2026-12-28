@@ -312,17 +312,11 @@ final class SessionTypeServices {
                   byte[] buffer = out.buffer();
                   if (bits == null) {
                     for (int index = 0; index < rows; index++) {
-                      putInt(
-                          buffer,
-                          position + index * Integer.BYTES,
-                          DateUtils.parseDateExpressionToInt(values[index]));
+                      putInt(buffer, position + index * Integer.BYTES, dateToInt(values[index]));
                     }
                   } else {
                     for (int index = 0; index < rows; index++) {
-                      int value =
-                          isNull(bits, index)
-                              ? 0
-                              : DateUtils.parseDateExpressionToInt(values[index]);
+                      int value = isNull(bits, index) ? 0 : dateToInt(values[index]);
                       putInt(buffer, position + index * Integer.BYTES, value);
                     }
                   }
@@ -471,6 +465,22 @@ final class SessionTypeServices {
       return null;
     }
     return bitMap.getByteArray();
+  }
+
+  /**
+   * {@link DateUtils#parseDateExpressionToInt(LocalDate)} boxes its result and validates the year
+   * range on every call; most DATE values are in range, so avoid the boxing and only delegate for
+   * the null/invalid cases that need its exact exception.
+   */
+  private static int dateToInt(LocalDate value) {
+    if (value == null) {
+      return DateUtils.parseDateExpressionToInt(value);
+    }
+    int year = value.getYear();
+    if (year < 1000 || year > 9999) {
+      return DateUtils.parseDateExpressionToInt(value);
+    }
+    return year * 10000 + value.getMonthValue() * 100 + value.getDayOfMonth();
   }
 
   private static boolean isNull(byte[] bits, int index) {

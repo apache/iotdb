@@ -44,6 +44,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -99,6 +100,54 @@ public class TabletEncoderPlainTest {
             expectedValues(tablet),
             uncompress(compressionType, encoder.encodeValues(tablet)));
       }
+    }
+  }
+
+  @Test
+  public void dateEncodingKeepsYearValidationForBoundaryAndInvalidYears() {
+    List<IMeasurementSchema> schemas =
+        Collections.singletonList(new MeasurementSchema("date", TSDataType.DATE));
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Arrays.asList(TSEncoding.PLAIN, TSEncoding.PLAIN));
+
+    for (LocalDate date : new LocalDate[] {LocalDate.of(1000, 1, 1), LocalDate.of(9999, 12, 31)}) {
+      Tablet tablet =
+          new Tablet(
+              "root.sg.d1",
+              schemas,
+              new long[] {0L},
+              new Object[] {new LocalDate[] {date}},
+              null,
+              1);
+      ByteBuffer actual = encoder.encodeValues(tablet);
+      byte[] expected = new byte[Integer.BYTES];
+      ByteBuffer.wrap(expected).putInt(DateUtils.parseDateExpressionToInt(date));
+      byte[] encoded = new byte[actual.remaining()];
+      actual.duplicate().get(encoded);
+      Assert.assertArrayEquals(expected, encoded);
+    }
+
+    LocalDate invalid = LocalDate.of(999, 1, 1);
+    String expectedMessage = null;
+    try {
+      DateUtils.parseDateExpressionToInt(invalid);
+    } catch (DateTimeParseException e) {
+      expectedMessage = e.getMessage();
+    }
+    Tablet invalidTablet =
+        new Tablet(
+            "root.sg.d1",
+            schemas,
+            new long[] {0L},
+            new Object[] {new LocalDate[] {invalid}},
+            null,
+            1);
+    try {
+      encoder.encodeValues(invalidTablet);
+      Assert.fail("a year below 1000 must still be rejected");
+    } catch (DateTimeParseException e) {
+      Assert.assertEquals(expectedMessage, e.getMessage());
     }
   }
 
