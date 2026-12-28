@@ -84,6 +84,7 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
 
   protected BitMap[] bitMaps;
   protected Object[] columns;
+  protected long[] binaryColumnSizes;
 
   protected int rowCount = 0;
 
@@ -180,6 +181,14 @@ public class InsertTabletNode extends InsertNode implements WALEntryValue {
 
   public void setBitMaps(BitMap[] bitMaps) {
     this.bitMaps = bitMaps;
+  }
+
+  public long[] getBinaryColumnSizes() {
+    return binaryColumnSizes;
+  }
+
+  public void setBinaryColumnSizes(long[] binaryColumnSizes) {
+    this.binaryColumnSizes = binaryColumnSizes;
   }
 
   public Object[] getColumns() {

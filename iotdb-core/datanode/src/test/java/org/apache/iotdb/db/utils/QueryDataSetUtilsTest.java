@@ -198,6 +198,39 @@ public class QueryDataSetUtilsTest {
     assertEquals(heapBudget.getRemainingSize(), directBudget.getRemainingSize());
   }
 
+  // Decoding records the retained cost of non-empty binary cells, matching the later cost walk.
+  @Test
+  public void testBinaryDecodeRecordsRetainedCosts() {
+    TSDataType[] types = {TSDataType.TEXT};
+    Binary[] expected = {
+      new Binary("first", TSFileConfig.STRING_CHARSET),
+      new Binary(new byte[0]),
+      new Binary("a longer value", TSFileConfig.STRING_CHARSET)
+    };
+    ByteArrayOutputStream encoded = new ByteArrayOutputStream();
+    DataOutputStream out = new DataOutputStream(encoded);
+    try {
+      for (Binary value : expected) {
+        out.writeInt(value.getLength());
+        out.write(value.getValues());
+      }
+      out.flush();
+    } catch (IOException e) {
+      throw new IllegalStateException(e);
+    }
+    ByteBuffer buffer = ByteBuffer.wrap(encoded.toByteArray());
+    long[] sizes = {-1L};
+    QueryDataSetUtils.DecodedSizeBudget budget = new QueryDataSetUtils.DecodedSizeBudget(1 << 20);
+    Binary[] decoded =
+        (Binary[])
+            QueryDataSetUtils.readTabletValuesFromBuffer(
+                buffer, types, 1, expected.length, budget, sizes)[0];
+
+    assertArrayEquals(expected, decoded);
+    assertEquals(
+        MemUtils.getBinarySize(expected[0]) + MemUtils.getBinarySize(expected[2]), sizes[0]);
+  }
+
   // An invalid binary length is rejected before its declared byte array is allocated.
   @Test
   public void testReadTabletValuesRejectsBinaryLengthBeyondBuffer() {

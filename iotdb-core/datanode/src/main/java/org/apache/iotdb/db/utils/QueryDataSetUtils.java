@@ -38,6 +38,7 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.PublicBAOS;
+import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 import java.io.DataInputStream;
@@ -587,6 +588,21 @@ public class QueryDataSetUtils {
       int columns,
       int size,
       DecodedSizeBudget decodedSizeBudget) {
+    return readTabletValuesFromBuffer(buffer, types, columns, size, decodedSizeBudget, null);
+  }
+
+  /**
+   * Decodes tablet values and, when {@code binaryColumnSizes} is non-null and the finite budget
+   * path is taken, records the retained size of every non-empty Binary cell in that array. The
+   * caller can then reuse the result instead of walking the decoded binary columns again.
+   */
+  public static Object[] readTabletValuesFromBuffer(
+      ByteBuffer buffer,
+      TSDataType[] types,
+      int columns,
+      int size,
+      DecodedSizeBudget decodedSizeBudget,
+      long[] binaryColumnSizes) {
     if (columns != types.length) {
       throw new IllegalArgumentException(
           String.format(
@@ -600,7 +616,7 @@ public class QueryDataSetUtils {
       // RPC requests have a finite budget, so validate and account for each column before its
       // values are allocated. The unlimited overload validates the whole buffer before decoding.
       return readTabletValuesFromBufferWithIncrementalValidation(
-          buffer, types, columns, size, decodedSizeBudget);
+          buffer, types, columns, size, decodedSizeBudget, binaryColumnSizes);
     }
 
     long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
@@ -638,14 +654,17 @@ public class QueryDataSetUtils {
       TSDataType[] types,
       int columns,
       int size,
-      DecodedSizeBudget decodedSizeBudget) {
+      DecodedSizeBudget decodedSizeBudget,
+      long[] binaryColumnSizes) {
     decodedSizeBudget.consumeDecodedAllocation(
         getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE));
     Object[] values = new Object[columns];
     for (int columnIndex = 0; columnIndex < columns; columnIndex++) {
       TSDataType type = types[columnIndex];
       if (type.isBinary()) {
-        values[columnIndex] = readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget);
+        values[columnIndex] =
+            readBinaryValuesFromBuffer(
+                buffer, type, size, decodedSizeBudget, binaryColumnSizes, columnIndex);
       } else {
         long allocationSize = getTabletColumnArrayAllocationSize(type, size);
         validateBufferSize((long) size * getMinimumBytesPerValue(type), buffer.remaining());
@@ -663,14 +682,32 @@ public class QueryDataSetUtils {
       MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
   private static final byte[] EMPTY_BINARY = new byte[0];
 
+  private static long binaryValueSize(int length) {
+    return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER
+        + RamUsageEstimator.alignObjectSize(
+            RamUsageEstimator.NUM_BYTES_ARRAY_HEADER + (long) length);
+  }
+
   static Binary[] readBinaryValuesFromBuffer(
       ByteBuffer buffer, TSDataType type, int size, DecodedSizeBudget decodedSizeBudget) {
+    return readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget, null, -1);
+  }
+
+  static Binary[] readBinaryValuesFromBuffer(
+      ByteBuffer buffer,
+      TSDataType type,
+      int size,
+      DecodedSizeBudget decodedSizeBudget,
+      long[] binaryColumnSizes,
+      int columnIndex) {
     // Charge each copied value before allocating it to avoid scanning binary payloads twice.
     long allocationSize =
         getTabletColumnArrayAllocationSize(type, size)
             + (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
     decodedSizeBudget.consumeDecodedAllocation(allocationSize);
     Binary[] values = new Binary[size];
+    boolean collectBinaryCost = binaryColumnSizes != null;
+    long binaryCost = 0L;
     // Keep both budgets local: each value otherwise re-reads them and pays a bounds check helper
     // call for the length and for the payload. The running charge is committed once per column
     // or as soon as it would exceed the remaining budget, which reports the same failure.
@@ -701,11 +738,17 @@ public class QueryDataSetUtils {
           System.arraycopy(source, position, binaryValue, 0, binarySize);
           position += binarySize;
           values[rowIndex] = new Binary(binaryValue);
+          if (collectBinaryCost) {
+            binaryCost += binaryValueSize(binarySize);
+          }
         }
       }
       int consumed = position - base;
       buffer.position(buffer.position() + consumed);
       decodedSizeBudget.consumeDecodedAllocation(consumed - (long) size * Integer.BYTES);
+      if (collectBinaryCost) {
+        binaryColumnSizes[columnIndex] = binaryCost;
+      }
       return values;
     }
     long charged = 0;
@@ -729,9 +772,15 @@ public class QueryDataSetUtils {
         byte[] binaryValue = new byte[binarySize];
         buffer.get(binaryValue);
         values[rowIndex] = new Binary(binaryValue);
+        if (collectBinaryCost) {
+          binaryCost += binaryValueSize(binarySize);
+        }
       }
     }
     decodedSizeBudget.consumeDecodedAllocation(charged);
+    if (collectBinaryCost) {
+      binaryColumnSizes[columnIndex] = binaryCost;
+    }
     return values;
   }
 

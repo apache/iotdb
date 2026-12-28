@@ -1146,6 +1146,10 @@ public class TsFileProcessor {
     String[] measurements = tablet.getMeasurements();
     Object[] columns = tablet.getColumns();
     BitMap[] bitMaps = tablet.getBitMaps();
+    long[] decodedBinarySizes =
+        results == null && start == 0 && end == tablet.getRowCount()
+            ? tablet.getBinaryColumnSizes()
+            : null;
     for (int i = 0; types != null && i < types.length; i++) {
       if (!isWritableFieldMeasurement(
           measurements, types, columns, tablet.getColumnCategories(), i)) {
@@ -1164,7 +1168,11 @@ public class TsFileProcessor {
       }
       if (types[i].isBinary()) {
         long columnBytes =
-            MemUtils.getBinaryColumnSize((Binary[]) columns[i], start, end, results, nulls);
+            decodedBinarySizes != null
+                    && i < decodedBinarySizes.length
+                    && decodedBinarySizes[i] >= 0
+                ? decodedBinarySizes[i]
+                : MemUtils.getBinaryColumnSize((Binary[]) columns[i], start, end, results, nulls);
         delta.binaryBytes += columnBytes;
         if (binaryColumnBytes == null) {
           binaryColumnBytes = new long[types.length];
