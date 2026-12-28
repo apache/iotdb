@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.subscription.agent;
 
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
@@ -35,6 +36,32 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
 
 public class SubscriptionTopicAgentTest {
+
+  @Test
+  public void testReadPermissionPathsSupportMultiplePathsAndExclusions() throws Exception {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(TopicConstant.PATH_KEY, "root.sg1.**, root.sg2.**");
+    attributes.put("source.path.exclusion", "root.sg1.internal.**");
+    attributes.put("source.pattern.exclusion", "root.sg2.internal");
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.sg1.**"), new PartialPath("root.sg2.**")),
+        SubscriptionTopicAgent.getTopicReadPermissionPaths(
+            "subscriber", new TopicMeta("topic", 1L, attributes)));
+  }
+
+  @Test
+  public void testReadPermissionPathsSupportMultiplePrefixPatterns() throws Exception {
+    final TopicMeta topicMeta =
+        new TopicMeta("topic", 1L, Map.of(TopicConstant.PATTERN_KEY, "root.sg1, root.sg2"));
+
+    final List<PartialPath> paths =
+        SubscriptionTopicAgent.getTopicReadPermissionPaths("subscriber", topicMeta);
+
+    Assert.assertEquals(8, paths.size());
+    Assert.assertTrue(paths.contains(new PartialPath("root.sg1.**")));
+    Assert.assertTrue(paths.contains(new PartialPath("root.sg2.**")));
+  }
 
   @Test
   public void testRecycleIntervalUpdateAndFallback() {

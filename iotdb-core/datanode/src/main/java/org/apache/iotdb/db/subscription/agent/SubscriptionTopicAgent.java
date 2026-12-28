@@ -22,9 +22,9 @@ package org.apache.iotdb.db.subscription.agent;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
@@ -35,6 +35,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionSetupHandler;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaRespExceptionMessage;
 import org.apache.iotdb.mpp.rpc.thrift.TTopicOwnerLeaseEntry;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConfig;
@@ -57,6 +58,13 @@ import java.util.stream.Collectors;
 public class SubscriptionTopicAgent {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(SubscriptionTopicAgent.class);
+
+  private static final Set<String> TREE_PATTERN_EXCLUSION_KEYS =
+      Set.of(
+          PipeSourceConstant.EXTRACTOR_PATH_EXCLUSION_KEY,
+          PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY,
+          PipeSourceConstant.EXTRACTOR_PATTERN_EXCLUSION_KEY,
+          PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY);
 
   private final TopicMetaKeeper topicMetaKeeper;
 
@@ -561,20 +569,28 @@ public class SubscriptionTopicAgent {
   }
 
   private TSStatus checkTreeTopicReadPermission(final String username, final TopicMeta topicMeta) {
-    final TopicConfig topicConfig = topicMeta.getConfig();
-    final TreePattern treePattern =
-        topicConfig.getAttribute().containsKey(TopicConstant.PATTERN_KEY)
-            ? new PrefixTreePattern(topicConfig.getAttribute().get(TopicConstant.PATTERN_KEY))
-            : new IoTDBTreePattern(
-                topicConfig.getStringOrDefault(
-                    TopicConstant.PATH_KEY, TopicConstant.PATH_DEFAULT_VALUE));
-    for (final PartialPath path : treePattern.getBaseInclusionPaths()) {
+    for (final PartialPath path : getTopicReadPermissionPaths(username, topicMeta)) {
       if (!AuthorityChecker.checkFullPathOrPatternPermission(
           username, path, PrivilegeType.READ_DATA)) {
         return AuthorityChecker.getTSStatus(false, path, PrivilegeType.READ_DATA);
       }
     }
     return RpcUtils.SUCCESS_STATUS;
+  }
+
+  static List<PartialPath> getTopicReadPermissionPaths(
+      final String username, final TopicMeta topicMeta) {
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(
+            new PipeParameters(topicMeta.generateExtractorAttributes(username)));
+
+    // Exclusions narrow what a topic delivers. Check all inclusion paths to keep the permission
+    // check conservative while using Pipe's parser for comma-separated paths and pattern formats.
+    sourceParameters.getAttribute().keySet().removeIf(TREE_PATTERN_EXCLUSION_KEYS::contains);
+
+    final TreePattern treePattern =
+        TreePattern.parsePipePatternFromSourceParameters(sourceParameters);
+    return treePattern.getBaseInclusionPaths();
   }
 
   private TSStatus checkTableTopicReadPermission(final String username, final TopicMeta topicMeta) {
