@@ -21,10 +21,6 @@ package org.apache.iotdb.db.i18n;
 
 public final class DataNodePipeMessages {
 
-  public static final String
-      LOG_FAILED_TO_DISCARD_RECEIVER_RUNTIME_SESSIONS_OF_PIPE_ARG_IN_CONNECTOR_SUBTASK_ARG_7C172003 =
-          "Failed to discard receiver runtime sessions of pipe {} in connector subtask {}.";
-
   public static final String LOG_FAILED_TO_ABORT_ASYNC_TRANSFER_FOR_CLIENT_ARG_ARG_F71254AF =
       "Failed to abort async transfer for client {}:{}.";
 
