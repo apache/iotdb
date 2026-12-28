@@ -102,12 +102,14 @@ public class TElasticFramedTransport extends TTransport {
     this.copyBinary = copyBinary;
     alignUnderlyingConfiguration();
     try {
-      readBuffer = new AutoScalingBufferReadTransport(thriftDefaultBufferSize, maxReusableBufferSize);
+      readBuffer =
+          new AutoScalingBufferReadTransport(thriftDefaultBufferSize, maxReusableBufferSize);
       writeBuffer =
           new AutoScalingBufferWriteTransport(
               Math.min(
                   thriftDefaultBufferSize,
-                  Math.min(thriftMaxFrameSize, AutoResizingBuffer.MAX_ARRAY_SIZE)), maxReusableBufferSize);
+                  Math.min(thriftMaxFrameSize, AutoResizingBuffer.MAX_ARRAY_SIZE)),
+              maxReusableBufferSize);
     } catch (IOException e) {
       closeAllocatedBuffers();
       throw new TTransportException(e);
