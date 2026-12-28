@@ -47,6 +47,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** Shares fixed-topology clusters and resets tree data and authorization state between methods. */
 public abstract class AbstractPipeTreeModelManualSharedClusterIT
@@ -114,6 +115,8 @@ public abstract class AbstractPipeTreeModelManualSharedClusterIT
       // them.
       dropUserPipes(senderEnv);
       dropUserPipes(receiverEnv);
+      waitForUserPipesAbsent(senderEnv);
+      waitForUserPipesAbsent(receiverEnv);
       deleteTreeDatabases(senderEnv);
       deleteTreeDatabases(receiverEnv);
       deleteSchemaTemplates(senderEnv);
@@ -142,6 +145,34 @@ public abstract class AbstractPipeTreeModelManualSharedClusterIT
         }
       }
     }
+  }
+
+  private static void waitForUserPipesAbsent(final BaseEnv env) throws Exception {
+    Awaitility.await()
+        .alias("user tree pipes stopped")
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(500, TimeUnit.MILLISECONDS)
+        .atMost(120, TimeUnit.SECONDS)
+        .untilAsserted(
+            () -> {
+              try (final SyncConfigNodeIServiceClient client =
+                  (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
+                final TShowPipeResp response =
+                    client.showPipe(
+                        new TShowPipeReq()
+                            .setIsTableModel(false)
+                            .setUserName(SessionConfig.DEFAULT_USER));
+                assertEquals(
+                    TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+                final List<String> userPipeIds =
+                    response.getPipeInfoList().stream()
+                        .map(TShowPipeInfo::getId)
+                        .filter(id -> !id.startsWith(PipeStaticMeta.SYSTEM_PIPE_PREFIX))
+                        .toList();
+                assertTrue("User pipes are still present: " + userPipeIds, userPipeIds.isEmpty());
+              }
+            });
   }
 
   private static void deleteTreeDatabases(final BaseEnv env) throws SQLException {
