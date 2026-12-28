@@ -1829,6 +1829,7 @@ class Session(object):
             raise IoTDBConnectionException(
                 "Could not set time zone because: ", e
             ) from None
+        rpc_utils.verify_success(status)
         self.__zone_id = zone_id
 
     @staticmethod
