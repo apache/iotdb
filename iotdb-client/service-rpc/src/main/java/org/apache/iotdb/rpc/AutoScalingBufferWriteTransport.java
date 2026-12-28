@@ -75,7 +75,7 @@ public class AutoScalingBufferWriteTransport extends NonOpenTransport {
     // A small prefix during serialization does not indicate a small frame. Only the complete
     // frame size, supplied after flushing, may trigger shrinking.
     try {
-      ensureCapacity((int) requiredCapacity);
+      ensureCapacity((int) requiredCapacity, limit);
     } catch (IOException e) {
       throw new TTransportException(e);
     }
@@ -83,10 +83,14 @@ public class AutoScalingBufferWriteTransport extends NonOpenTransport {
     pos += len;
   }
 
-  // Framed callers keep capacity within their limit. A fitting write needs no further limit
-  // checks; compare remaining space rather than adding pos and len, which could overflow.
+  // Crossing the reuse threshold must switch to a temporary buffer even when the reusable array
+  // has room. Compare remaining array space to avoid overflowing pos + len for the capacity check.
   boolean tryWriteWithinCapacity(byte[] toWrite, int off, int len) {
     byte[] array = getBuffer();
+    long requiredCapacity = (long) pos + len;
+    if (temporaryBuffer == null && requiredCapacity > maxReusableBufferSize) {
+      return false;
+    }
     // A closed reusable buffer must reserve its memory again.
     if (buf.isClosed() || len > array.length - pos) {
       return false;
@@ -131,6 +135,11 @@ public class AutoScalingBufferWriteTransport extends NonOpenTransport {
   }
 
   private void ensureCapacity(int size) throws IOException {
+    ensureCapacity(size, AutoResizingBuffer.MAX_ARRAY_SIZE);
+  }
+
+  private void ensureCapacity(int size, int maxCapacity) throws IOException {
+    int limit = Math.min(maxCapacity, AutoResizingBuffer.MAX_ARRAY_SIZE);
     if (size > maxReusableBufferSize) {
       if (temporaryBuffer == null || temporaryBuffer.length < size) {
         // Preserve an unfinished frame when incremental serialization crosses the threshold.
@@ -138,13 +147,14 @@ public class AutoScalingBufferWriteTransport extends NonOpenTransport {
         int capacity =
             temporaryBuffer == null
                 ? size
-                : Math.max(size, temporaryBuffer.length + (temporaryBuffer.length >> 1));
+                : AutoResizingBuffer.calculateNewCapacity(temporaryBuffer.length, size);
+        capacity = Math.min(capacity, limit);
         byte[] newBuffer = Arrays.copyOf(getBuffer(), capacity);
         buf.resetToInitialCapacity();
         temporaryBuffer = newBuffer;
       }
     } else {
-      buf.ensureCapacity(size);
+      buf.ensureCapacity(size, limit);
     }
   }
 

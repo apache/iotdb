@@ -446,9 +446,6 @@ public class TElasticFramedTransport extends TTransport {
 
   @Override
   public void write(byte[] buf, int off, int len) throws TTransportException {
-    if (writeBuffer.tryWriteWithinCapacity(buf, off, len)) {
-      return;
-    }
     long size = (long) writeBuffer.getPos() + len;
     int maxSize = getMaxWriteBufferSize();
     if (size > maxSize) {
@@ -484,6 +481,9 @@ public class TElasticFramedTransport extends TTransport {
                 remoteAddress);
       }
       throw new TTransportException(TTransportException.CORRUPTED_DATA, message);
+    }
+    if (writeBuffer.tryWriteWithinCapacity(buf, off, len)) {
+      return;
     }
     writeBuffer.write(buf, off, len, maxSize);
   }
