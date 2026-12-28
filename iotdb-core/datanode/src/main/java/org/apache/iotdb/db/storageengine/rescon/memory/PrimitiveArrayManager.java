@@ -316,9 +316,29 @@ public class PrimitiveArrayManager {
   }
 
   private static Object createPrimitiveArray(TSDataType dataType) {
-    return TypeServices.StorageEngine.PRIMITIVE_ARRAY_ALLOCATOR_SERVICE
-        .call(Type.fromTsDataType(dataType))
-        .apply(ARRAY_SIZE);
+    switch (dataType) {
+      case BOOLEAN:
+        return new boolean[ARRAY_SIZE];
+      case INT32:
+      case DATE:
+        return new int[ARRAY_SIZE];
+      case INT64:
+      case TIMESTAMP:
+        return new long[ARRAY_SIZE];
+      case FLOAT:
+        return new float[ARRAY_SIZE];
+      case DOUBLE:
+        return new double[ARRAY_SIZE];
+      case TEXT:
+      case STRING:
+      case BLOB:
+      case OBJECT:
+        return new Binary[ARRAY_SIZE];
+      default:
+        return TypeServices.StorageEngine.PRIMITIVE_ARRAY_ALLOCATOR_SERVICE
+            .call(Type.fromTsDataType(dataType))
+            .apply(ARRAY_SIZE);
+    }
   }
 
   /**
