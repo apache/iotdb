@@ -365,6 +365,36 @@ public class ConsensusSubscriptionCommitStateTest {
   }
 
   @Test
+  public void testRegionCleanupRemovesInitialSearchIndex() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("regionInitialSearchIndexCleanup");
+    try {
+      final ConsensusSubscriptionCommitManager manager = newCommitManager(systemDir);
+      final DataRegionId removedRegion = new DataRegionId(35);
+      final DataRegionId retainedRegion = new DataRegionId(36);
+      assertTrue(manager.beginTopicSubscription("cg", "topic"));
+      assertEquals(
+          101L, manager.getOrCreateInitialSearchIndex("cg", "topic", removedRegion, 100L, true));
+      assertEquals(
+          101L, manager.getOrCreateInitialSearchIndex("cg", "topic", retainedRegion, 100L, true));
+
+      manager.removeAllStatesForRegion(removedRegion);
+
+      final ConsensusSubscriptionCommitManager recoveredManager = newCommitManager(systemDir);
+      assertEquals(
+          1L,
+          recoveredManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", removedRegion, 900L, false));
+      assertEquals(
+          101L,
+          recoveredManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", retainedRegion, 900L, false));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
   public void testAuthoritativeRefreshPreservesBroadcastDuringPendingTailProposal()
       throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();

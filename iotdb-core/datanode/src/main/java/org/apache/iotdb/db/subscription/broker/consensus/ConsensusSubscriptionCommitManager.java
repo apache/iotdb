@@ -1206,16 +1206,11 @@ public class ConsensusSubscriptionCommitManager {
     }
     recoverAllTopicSearchIndexesIfNeeded();
     for (final String topicFileKey : new HashSet<>(initializedTopicSearchIndexKeys)) {
-      final Map<String, InitialSearchPosition> regionIndexes =
-          topicInitialSearchIndexes.getOrDefault(topicFileKey, Collections.emptyMap());
-      if (!regionIndexes.containsKey(regionIdStr)) {
-        continue;
-      }
       synchronized (getTopicPersistLock(topicFileKey)) {
         final Map<String, InitialSearchPosition> mutableRegionIndexes =
             topicInitialSearchIndexes.get(topicFileKey);
-        if (Objects.nonNull(mutableRegionIndexes)) {
-          mutableRegionIndexes.remove(regionIdStr);
+        if (Objects.nonNull(mutableRegionIndexes)
+            && Objects.nonNull(mutableRegionIndexes.remove(regionIdStr))) {
           persistTopicSearchIndexesUnderLock(topicFileKey);
         }
       }
