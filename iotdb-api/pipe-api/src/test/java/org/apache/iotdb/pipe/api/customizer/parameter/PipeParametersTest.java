@@ -62,7 +62,10 @@ public class PipeParametersTest {
             .addOrReplaceEquivalentAttributesWithClone(
                 new PipeParameters(Map.of("processor", "custom-processor")));
     Assert.assertEquals(
-        Map.of("processor", "custom-processor", "mode", "Off"), cloned.getAttribute());
+        Map.of("processor", "custom-processor", "processor.mode", " ON ", "mode", "Off"),
+        cloned.getAttribute());
+    Assert.assertEquals(" ON ", cloned.getString("processor.mode"));
+    Assert.assertEquals("Off", cloned.getString("mode"));
 
     final PipeParameters updated =
         new PipeParameters(new HashMap<>(customPluginAttributes))
