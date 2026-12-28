@@ -43,7 +43,10 @@ import org.apache.tsfile.write.UnSupportedDataTypeException;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -656,6 +659,9 @@ public class QueryDataSetUtils {
     return values;
   }
 
+  private static final VarHandle BIG_ENDIAN_INT =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+
   static Binary[] readBinaryValuesFromBuffer(
       ByteBuffer buffer, TSDataType type, int size, DecodedSizeBudget decodedSizeBudget) {
     // Charge each copied value before allocating it to avoid scanning binary payloads twice.
@@ -682,11 +688,7 @@ public class QueryDataSetUtils {
         if (end - position < Integer.BYTES) {
           validateBufferSize(Integer.BYTES, end - position);
         }
-        int binarySize =
-            ((source[position] & 0xFF) << 24)
-                | ((source[position + 1] & 0xFF) << 16)
-                | ((source[position + 2] & 0xFF) << 8)
-                | (source[position + 3] & 0xFF);
+        int binarySize = (int) BIG_ENDIAN_INT.get(source, position);
         position += Integer.BYTES;
         if (binarySize < 0 || binarySize > end - position) {
           validateBufferSize(binarySize, end - position);

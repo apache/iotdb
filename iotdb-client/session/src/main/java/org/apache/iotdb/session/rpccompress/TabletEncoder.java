@@ -38,7 +38,10 @@ import org.apache.tsfile.write.schema.IMeasurementSchema;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.List;
 
@@ -132,6 +135,9 @@ public class TabletEncoder {
         : new TabletValueBuffer();
   }
 
+  private static final VarHandle BIG_ENDIAN_INT =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+
   private static void encodePlainBinary(Tablet tablet, int columnIndex, TabletValueBuffer out) {
     Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
     int rows = tablet.getRowSize();
@@ -151,10 +157,7 @@ public class TabletEncoder {
           out.ensureSize(required);
           buffer = out.buffer();
         }
-        buffer[position] = (byte) (length >>> 24);
-        buffer[position + 1] = (byte) (length >>> 16);
-        buffer[position + 2] = (byte) (length >>> 8);
-        buffer[position + 3] = (byte) length;
+        BIG_ENDIAN_INT.set(buffer, position, length);
         if (length != 0) {
           System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
         }
@@ -170,10 +173,7 @@ public class TabletEncoder {
           out.ensureSize(required);
           buffer = out.buffer();
         }
-        buffer[position] = (byte) (length >>> 24);
-        buffer[position + 1] = (byte) (length >>> 16);
-        buffer[position + 2] = (byte) (length >>> 8);
-        buffer[position + 3] = (byte) length;
+        BIG_ENDIAN_INT.set(buffer, position, length);
         if (length != 0) {
           System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
         }

@@ -37,7 +37,10 @@ import org.apache.tsfile.write.record.Tablet;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.LocalDate;
 
 /** Type-specific operations used by the Session record-value wire format. */
@@ -474,22 +477,17 @@ final class SessionTypeServices {
     return (bits[index >>> 3] & (1 << (index & 7))) != 0;
   }
 
+  private static final VarHandle BIG_ENDIAN_INT =
+      MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle BIG_ENDIAN_LONG =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
+
   private static void putInt(byte[] buffer, int position, int value) {
-    buffer[position] = (byte) (value >>> 24);
-    buffer[position + 1] = (byte) (value >>> 16);
-    buffer[position + 2] = (byte) (value >>> 8);
-    buffer[position + 3] = (byte) value;
+    BIG_ENDIAN_INT.set(buffer, position, value);
   }
 
   private static void putLong(byte[] buffer, int position, long value) {
-    buffer[position] = (byte) (value >>> 56);
-    buffer[position + 1] = (byte) (value >>> 48);
-    buffer[position + 2] = (byte) (value >>> 40);
-    buffer[position + 3] = (byte) (value >>> 32);
-    buffer[position + 4] = (byte) (value >>> 24);
-    buffer[position + 5] = (byte) (value >>> 16);
-    buffer[position + 6] = (byte) (value >>> 8);
-    buffer[position + 7] = (byte) value;
+    BIG_ENDIAN_LONG.set(buffer, position, value);
   }
 
   /**
