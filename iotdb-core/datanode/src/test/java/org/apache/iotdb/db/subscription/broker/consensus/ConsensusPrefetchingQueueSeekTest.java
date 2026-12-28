@@ -198,6 +198,90 @@ public class ConsensusPrefetchingQueueSeekTest {
     assertActivationProgress(false, false, true);
   }
 
+  @Test(timeout = 10_000L)
+  public void testRecoveredExplicitSeekStartsReplayFromBeginning() throws Exception {
+    final int originalPrefetchThreads =
+        config.getSubscriptionConsensusPrefetchExecutorMaxThreadNum();
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("recoveredExplicitSeek");
+    ConsensusSubscriptionPrefetchExecutor executor = null;
+    ConsensusPrefetchingQueue queue = null;
+    try {
+      config.setSubscriptionConsensusPrefetchExecutorMaxThreadNum(1);
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(systemDir.getAbsolutePath());
+      when(walNode.getCurrentSearchIndex()).thenReturn(10L);
+      when(walNode.getLogDirectory()).thenReturn(systemDir);
+      when(server.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+
+      final DataRegionId regionId = new DataRegionId(1);
+      final RegionProgress emptyProgress = new RegionProgress(Collections.emptyMap());
+      final ConsensusSubscriptionCommitManager initialCommitManager =
+          new ConsensusSubscriptionCommitManager(
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      assertTrue(initialCommitManager.beginTopicSubscription("consumerGroup", "topic"));
+      assertEquals(
+          11L,
+          initialCommitManager.getOrCreateInitialSearchIndex(
+              "consumerGroup", "topic", regionId, 10L, true));
+      initialCommitManager.getOrCreateState("consumerGroup", "topic", regionId);
+      initialCommitManager.resetState("consumerGroup", "topic", regionId, emptyProgress);
+
+      final ConsensusSubscriptionCommitManager recoveredCommitManager =
+          new ConsensusSubscriptionCommitManager(
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      assertFalse(
+          recoveredCommitManager.shouldStartFromBeginningWhenProgressIsAbsent(
+              "consumerGroup", "topic", regionId));
+
+      executor = new ConsensusSubscriptionPrefetchExecutor();
+      when(manager.getExecutor()).thenReturn(executor);
+      queue =
+          new ConsensusPrefetchingQueue(
+              "consumerGroup",
+              "topic",
+              TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+              regionId,
+              server,
+              new SubscriptionWalRetentionPolicy(
+                  "topic",
+                  SubscriptionWalRetentionPolicy.UNBOUNDED,
+                  SubscriptionWalRetentionPolicy.UNBOUNDED),
+              converter,
+              recoveredCommitManager,
+              emptyProgress,
+              11L,
+              1L,
+              true) {
+            @Override
+            protected ProgressWALIterator createSubscriptionWALIterator(
+                final long startSearchIndex) {
+              return new ProgressWALIterator(systemDir, startSearchIndex) {
+                @Override
+                boolean hasNext(final ScanBudget scanBudget) {
+                  return false;
+                }
+              };
+            }
+          };
+      queue.setSubscriptionMemoryManager(new SubscriptionMemoryManager(16L * 1024 * 1024));
+
+      queue.poll("consumer");
+
+      assertEquals(1L, queue.getCurrentReadSearchIndex());
+    } finally {
+      if (queue != null) {
+        queue.close();
+      }
+      if (executor != null) {
+        executor.shutdown();
+      }
+      config.setSubscriptionConsensusPrefetchExecutorMaxThreadNum(originalPrefetchThreads);
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
   @Test(timeout = 20_000L)
   public void testWorkerResetInstallsRecoveryFrontierAtomicallyWithBroadcast() throws Exception {
     assertActivationProgress(false, false, false, true);

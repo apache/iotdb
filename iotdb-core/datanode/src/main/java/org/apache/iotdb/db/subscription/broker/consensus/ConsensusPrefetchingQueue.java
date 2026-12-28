@@ -1188,7 +1188,8 @@ public class ConsensusPrefetchingQueue {
             recoveryRegionProgress,
             progressSource,
             commitManager.shouldStartFromBeginningWhenProgressIsAbsent(
-                consumerGroupId, topicName, consensusGroupId));
+                    consumerGroupId, topicName, consensusGroupId)
+                || commitManager.isExplicitSeekReset(consumerGroupId, topicName, consensusGroupId));
     if (resolvedStart.getStatus() == ReplayLocateStatus.RETRY_LATER) {
       // A rolling or temporarily unreadable WAL must leave initialization dormant. The next poll
       // repeats the lookup before installing recovery frontiers or advancing the replay cursor.
