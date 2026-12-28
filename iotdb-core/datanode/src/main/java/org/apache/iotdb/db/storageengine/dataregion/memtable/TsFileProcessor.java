@@ -603,8 +603,7 @@ public class TsFileProcessor {
         insertTabletNode.isAligned()
             && rangeList.size() == 1
             && deviceEndOffsetPairsList.get(0).size() == 1;
-    boolean shareBinaryColumnBytes =
-        singleDeviceRange && insertTabletNode.getColumnCategories() == null;
+    boolean shareBinaryColumnBytes = singleDeviceRange && hasOnlyFieldColumns(insertTabletNode);
     AlignedMemoryReservationState alignedMemoryReservationState =
         insertTabletNode.isAligned() && !singleDeviceRange
             ? new AlignedMemoryReservationState()
@@ -1339,6 +1338,20 @@ public class TsFileProcessor {
       }
     }
     return false;
+  }
+
+  /** Tree-model tablets carry FIELD categories for every column, so they are shareable too. */
+  private static boolean hasOnlyFieldColumns(InsertTabletNode tablet) {
+    TsTableColumnCategory[] columnCategories = tablet.getColumnCategories();
+    if (columnCategories == null) {
+      return true;
+    }
+    for (TsTableColumnCategory category : columnCategories) {
+      if (category != TsTableColumnCategory.FIELD) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private static boolean isWritableFieldMeasurement(
