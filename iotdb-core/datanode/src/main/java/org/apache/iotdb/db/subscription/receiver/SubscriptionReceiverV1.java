@@ -173,8 +173,6 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
   private boolean timeoutCleanupSuspended;
   private long observedNodeRetirementVersion = NODE_RETIREMENT_VERSION.get();
 
-  private static final String SQL_DIALECT_TABLE_VALUE = "table";
-
   @Override
   public final TPipeSubscribeResp handle(final TPipeSubscribeReq req) {
     final short reqType = req.getType();
@@ -1551,8 +1549,7 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
               .setConsumerId(consumerConfig.getConsumerId())
               .setConsumerGroupId(consumerConfig.getConsumerGroupId())
               .setTopicNames(topicNames)
-              .setIsTableModel(
-                  Objects.equals(consumerConfig.getSqlDialect(), SQL_DIALECT_TABLE_VALUE));
+              .setIsTableModel(isTableModel(consumerConfig));
       final TSStatus tsStatus = configNodeClient.createSubscription(req);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         LOGGER.warn(
@@ -1601,8 +1598,7 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
               .setConsumerId(consumerConfig.getConsumerId())
               .setConsumerGroupId(consumerConfig.getConsumerGroupId())
               .setTopicNames(topicNames)
-              .setIsTableModel(
-                  Objects.equals(consumerConfig.getSqlDialect(), SQL_DIALECT_TABLE_VALUE));
+              .setIsTableModel(isTableModel(consumerConfig));
       final TSStatus tsStatus = configNodeClient.dropSubscription(req);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         LOGGER.warn(
@@ -1689,6 +1685,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
   }
 
   private static boolean isTableModel(final ConsumerConfig consumerConfig) {
-    return SQL_DIALECT_TABLE_VALUE.equalsIgnoreCase(consumerConfig.getSqlDialect());
+    final String consumerGroupId = consumerConfig.getConsumerGroupId();
+    return Objects.nonNull(consumerGroupId)
+        && SubscriptionAgent.consumer().isTableModel(consumerGroupId);
   }
 }
