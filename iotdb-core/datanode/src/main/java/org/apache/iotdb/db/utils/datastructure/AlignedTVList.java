@@ -78,6 +78,7 @@ import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_ARRAY_HEADER;
 import static org.apache.tsfile.utils.RamUsageEstimator.NUM_BYTES_OBJECT_REF;
 
 public abstract class AlignedTVList extends TVList {
+  private static final int LARGE_APPEND_BLOCK_THRESHOLD = 8;
 
   // A fresh block has timestamps and the two array headers and references charged by
   // alignedTvListArrayMemCost. Value arrays are charged when their first value is written.
@@ -123,6 +124,8 @@ public abstract class AlignedTVList extends TVList {
   private int touchedColumnCount;
   // Whether this list may contain a null value at all. When false, readers skip all null handling.
   private boolean hasNull;
+  // Capacity hint for the current bulk append; 0 outside large appends.
+  private int appendBlockCapacityHint;
 
   /** A prepared partial clone; commit() only moves captured references. */
   public static final class PartialClonePlan {
@@ -1724,6 +1727,26 @@ public abstract class AlignedTVList extends TVList {
       // write would land in the previous block and the open-block tail would never be nulled.
       return;
     }
+    int appendedRows = end - start;
+    int targetBlocks = 0;
+    if (appendedRows >= LARGE_APPEND_BLOCK_THRESHOLD * ARRAY_SIZE) {
+      targetBlocks = (rowCount + appendedRows + ARRAY_SIZE - 1) / ARRAY_SIZE;
+    }
+    appendBlockCapacityHint = targetBlocks;
+    if (targetBlocks > 0) {
+      for (List<Object> columnValues : values) {
+        if (columnValues instanceof LazyBlockList) {
+          ((LazyBlockList<?>) columnValues).reserveCapacity(targetBlocks);
+        }
+      }
+      if (this.bitMaps != null) {
+        for (List<BitMap> columnBitMaps : this.bitMaps) {
+          if (columnBitMaps instanceof LazyBlockList) {
+            ((LazyBlockList<?>) columnBitMaps).reserveCapacity(targetBlocks);
+          }
+        }
+      }
+    }
     if (appendedBinaryBytes == null) {
       appendedBinaryBytes =
           computeAppendedBinaryBytes(value, bitMaps, destColumns, start, end, results);
@@ -1811,6 +1834,7 @@ public abstract class AlignedTVList extends TVList {
         }
       }
     }
+    appendBlockCapacityHint = 0;
   }
 
   private synchronized boolean hasMatchingTabletBounds(long[] time, int start, int end) {
@@ -2224,7 +2248,7 @@ public abstract class AlignedTVList extends TVList {
     // if the bitmap in columnIndex is null, init the bitmap of this column from the beginning
     if (bitMaps.get(columnIndex) == null) {
       // A bitmap column is mostly null, so its slots stay implicit like the value slots do.
-      bitMaps.set(columnIndex, new LazyBlockList<>(columnValues.size(), 0));
+      bitMaps.set(columnIndex, new LazyBlockList<>(columnValues.size(), appendBlockCapacityHint));
       invalidateStructureRamCost();
     }
 
