@@ -30,6 +30,7 @@ import org.apache.iotdb.confignode.manager.pipe.sink.payload.PipeTransferConfigN
 import org.apache.iotdb.confignode.manager.pipe.sink.payload.PipeTransferConfigNodeHandshakeV2Req;
 import org.apache.iotdb.confignode.manager.pipe.sink.payload.PipeTransferConfigPlanReq;
 import org.apache.iotdb.confignode.service.ConfigNode;
+import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferResp;
@@ -167,7 +168,7 @@ public class IoTDBConfigNodeReceiverTest {
 
     @Override
     protected TSStatus login() {
-      return org.apache.iotdb.rpc.RpcUtils.SUCCESS_STATUS;
+      return RpcUtils.SUCCESS_STATUS;
     }
   }
 }
