@@ -185,37 +185,20 @@ public abstract class DoubleTVList extends TVList {
   public synchronized void putDoubles(
       long[] time, double[] value, BitMap bitMap, int start, int end) {
     checkExpansion();
+    if (bitMap != null && !bitMap.isAllUnmarked()) {
+      putDoublesWithNullBitmap(time, value, bitMap, start, end);
+      return;
+    }
+    updateMinMaxTimeAndSorted(time, start, end);
 
     int idx = start;
-    // constraint: time.length + timeIdxOffset == value.length
-    int timeIdxOffset = 0;
-    if (bitMap != null && !bitMap.isAllUnmarked()) {
-      // time array is a reference, should clone necessary time array
-      long[] clonedTime = new long[end - start];
-      System.arraycopy(time, start, clonedTime, 0, end - start);
-      time = clonedTime;
-      timeIdxOffset = start;
-      // value array is a reference, should clone necessary value array
-      double[] clonedValue = new double[value.length];
-      System.arraycopy(value, 0, clonedValue, 0, value.length);
-      value = clonedValue;
-      // drop null at the end of value array
-      int nullCnt =
-          dropNullValThenUpdateMinMaxTimeAndSorted(time, value, bitMap, start, end, timeIdxOffset);
-      end -= nullCnt;
-    } else {
-      updateMinMaxTimeAndSorted(time, start, end);
-    }
-
     while (idx < end) {
       int inputRemaining = end - idx;
       int arrayIdx = rowCount / ARRAY_SIZE;
       int elementIdx = rowCount % ARRAY_SIZE;
       int internalRemaining = ARRAY_SIZE - elementIdx;
       if (internalRemaining >= inputRemaining) {
-        // the remaining inputs can fit the last array, copy all remaining inputs into last array
-        System.arraycopy(
-            time, idx - timeIdxOffset, timestamps.get(arrayIdx), elementIdx, inputRemaining);
+        System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, inputRemaining);
         System.arraycopy(value, idx, values.get(arrayIdx), elementIdx, inputRemaining);
         if (indices != null) {
           int[] indexes = IntStream.range(rowCount, rowCount + inputRemaining).toArray();
@@ -224,10 +207,7 @@ public abstract class DoubleTVList extends TVList {
         rowCount += inputRemaining;
         break;
       } else {
-        // the remaining inputs cannot fit the last array, fill the last array and create a new
-        // one and enter the next loop
-        System.arraycopy(
-            time, idx - timeIdxOffset, timestamps.get(arrayIdx), elementIdx, internalRemaining);
+        System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, internalRemaining);
         System.arraycopy(value, idx, values.get(arrayIdx), elementIdx, internalRemaining);
         if (indices != null) {
           int[] indexes = IntStream.range(rowCount, rowCount + internalRemaining).toArray();
@@ -240,46 +220,68 @@ public abstract class DoubleTVList extends TVList {
     }
   }
 
-  // move null values to the end of time array and value array, then return number of null values
-  int dropNullValThenUpdateMinMaxTimeAndSorted(
-      long[] time, double[] values, BitMap bitMap, int start, int end, int tIdxOffset) {
+  /**
+   * Appends the non-null cells of the input range directly into the destination arrays. The rows
+   * marked in the bitmap are skipped without cloning and compacting the input arrays first.
+   */
+  private void putDoublesWithNullBitmap(
+      long[] time, double[] value, BitMap bitMap, int start, int end) {
+    int oldRowCount = rowCount;
+    long lastOldTime = oldRowCount == 0 ? 0 : getTime(oldRowCount - 1);
     long inPutMinTime = Long.MAX_VALUE;
     boolean inputSorted = true;
-
-    int nullCnt = 0;
     int inputSeqRowCount = 0;
+    int nullCnt = 0;
+    long firstKeptTime = 0;
+    long prevKeptTime = 0;
+    boolean hasKept = false;
+    byte[] marked = bitMap.getByteArray();
+    int arrayIdx = rowCount / ARRAY_SIZE;
+    int elementIdx = rowCount % ARRAY_SIZE;
+    long[] timeBlock = timestamps.get(arrayIdx);
+    double[] valueBlock = values.get(arrayIdx);
+    int[] indexBlock = indices == null ? null : indices.get(arrayIdx);
     for (int vIdx = start; vIdx < end; vIdx++) {
-      if (bitMap.isMarked(vIdx)) {
+      if ((marked[vIdx >>> 3] & (1 << (vIdx & 7))) != 0) {
         nullCnt++;
         continue;
       }
-      // move value ahead to replace null
-      int tIdx = vIdx - tIdxOffset;
-      if (nullCnt != 0) {
-        time[tIdx - nullCnt] = time[tIdx];
-        values[vIdx - nullCnt] = values[vIdx];
+      if (elementIdx == ARRAY_SIZE) {
+        checkExpansion();
+        arrayIdx++;
+        elementIdx = 0;
+        timeBlock = timestamps.get(arrayIdx);
+        valueBlock = values.get(arrayIdx);
+        indexBlock = indices == null ? null : indices.get(arrayIdx);
       }
-      // update maxTime and sorted
-      tIdx = tIdx - nullCnt;
-      inPutMinTime = Math.min(inPutMinTime, time[tIdx]);
-      maxTime = Math.max(maxTime, time[tIdx]);
+      long timeValue = time[vIdx];
+      timeBlock[elementIdx] = timeValue;
+      valueBlock[elementIdx] = value[vIdx];
+      if (indexBlock != null) {
+        indexBlock[elementIdx] = rowCount;
+      }
+      elementIdx++;
+      rowCount++;
+      inPutMinTime = Math.min(inPutMinTime, timeValue);
+      maxTime = Math.max(maxTime, timeValue);
       if (inputSorted) {
-        if (tIdx > 0 && time[tIdx - 1] > time[tIdx]) {
+        if (hasKept && prevKeptTime > timeValue) {
           inputSorted = false;
         } else {
           inputSeqRowCount++;
         }
       }
+      if (!hasKept) {
+        firstKeptTime = timeValue;
+        hasKept = true;
+      }
+      prevKeptTime = timeValue;
     }
     minTime = Math.min(minTime, inPutMinTime);
-
-    if (sorted
-        && (rowCount == 0
-            || (end - start > nullCnt) && time[start - tIdxOffset] >= getTime(rowCount - 1))) {
+    if (sorted && (oldRowCount == 0 || (end - start > nullCnt) && firstKeptTime >= lastOldTime)) {
       seqRowCount += inputSeqRowCount;
     }
-    sorted = sorted && inputSorted && (rowCount == 0 || inPutMinTime >= getTime(rowCount - 1));
-    return nullCnt;
+    sorted = sorted && inputSorted && (oldRowCount == 0 || inPutMinTime >= lastOldTime);
   }
 
   @Override

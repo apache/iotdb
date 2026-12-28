@@ -126,8 +126,13 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
   }
 
   private IWritableMemChunk createMemChunkIfNotExistAndGet(IMeasurementSchema schema) {
+    String measurementName = schema.getMeasurementName();
+    IWritableMemChunk memChunk = memChunkMap.get(measurementName);
+    if (memChunk != null) {
+      return memChunk;
+    }
     return memChunkMap.computeIfAbsent(
-        schema.getMeasurementName(), k -> new WritableMemChunk(schema, encryptParameter));
+        measurementName, k -> new WritableMemChunk(schema, encryptParameter));
   }
 
   @Override
