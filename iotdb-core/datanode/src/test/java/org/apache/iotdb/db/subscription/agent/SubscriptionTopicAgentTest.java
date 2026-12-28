@@ -191,6 +191,22 @@ public class SubscriptionTopicAgentTest {
   }
 
   @Test
+  public void testReadPermissionPathsSupportTopicPathInclusionAndExclusionWrapper()
+      throws Exception {
+    final TopicMeta topicMeta =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "INCLUSION(root.sg1.**,root.sg2.**), EXCLUSION(root.sg1.internal.**)"));
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.sg1.**"), new PartialPath("root.sg2.**")),
+        SubscriptionTopicAgent.getTopicReadPermissionPaths(topicMeta));
+  }
+
+  @Test
   public void testReadPermissionPathsSupportMultiplePrefixPatterns() throws Exception {
     final TopicMeta topicMeta =
         new TopicMeta("topic", 1L, Map.of(TopicConstant.PATTERN_KEY, "root.sg1, root.sg2"));

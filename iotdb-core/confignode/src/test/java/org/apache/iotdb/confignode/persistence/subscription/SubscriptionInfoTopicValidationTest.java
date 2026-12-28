@@ -300,6 +300,35 @@ public class SubscriptionInfoTopicValidationTest {
   }
 
   @Test
+  public void testAuditOnlyValidationHandlesTopicPathInclusionAndExclusionWrapper() {
+    final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
+    final Map<String, String> attributes = new HashMap<>();
+
+    attributes.put(
+        TopicConstant.PATH_KEY, "INCLUSION(root.__audit.**), EXCLUSION(root.__audit.internal.**) ");
+    assertCreateRejected(subscriptionInfo, attributes, "only to the __audit database");
+
+    attributes.put(
+        TopicConstant.PATH_KEY,
+        "INCLUSION(root.__audit.**,root.user.**), EXCLUSION(root.__audit.internal.**) ");
+    assertCreateAccepted(subscriptionInfo, "tree_topic_with_user_path", attributes);
+
+    attributes.put(
+        TopicConstant.PATH_KEY,
+        "INCLUSION(root.__audit.**,root.user.**), EXCLUSION(root.user.**) ");
+    assertCreateRejected(subscriptionInfo, attributes, "only to the __audit database");
+
+    attributes.put("source.path", "root.user.**");
+    assertCreateAccepted(subscriptionInfo, "tree_topic_with_source_path_override", attributes);
+
+    attributes.put(
+        TopicConstant.PATH_KEY, "INCLUSION(root.user.**), EXCLUSION(root.user.secret.**) ");
+    attributes.put(
+        "source.path", "INCLUSION(root.__audit.**), EXCLUSION(root.__audit.internal.**) ");
+    assertCreateRejected(subscriptionInfo, attributes, "only to the __audit database");
+  }
+
+  @Test
   public void testRejectAlteringTopicToOnlySelectAuditDatabase() throws Exception {
     final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
     final Map<String, String> originalAttributes = new HashMap<>();

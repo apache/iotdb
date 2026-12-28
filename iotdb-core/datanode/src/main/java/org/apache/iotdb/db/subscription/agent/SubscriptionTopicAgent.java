@@ -23,13 +23,13 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
-import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMetaKeeper;
+import org.apache.iotdb.commons.subscription.meta.topic.TopicTreePatternUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
@@ -584,17 +584,8 @@ public class SubscriptionTopicAgent {
     final PipeParameters sourceParameters =
         PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
     final TreePattern treePattern =
-        TreePattern.parsePipePatternFromSourceParameters(sourceParameters);
-    try {
-      return treePattern.getBaseInclusionPaths();
-    } catch (final UnsupportedOperationException ignored) {
-      final Map<String, String> inclusionOnlyAttributes =
-          new HashMap<>(sourceParameters.getAttribute());
-      inclusionOnlyAttributes.keySet().removeIf(SubscriptionTopicAgent::isTreeExclusionAttribute);
-      return TreePattern.parsePipePatternFromSourceParameters(
-              new PipeParameters(inclusionOnlyAttributes))
-          .getBaseInclusionPaths();
-    }
+        TopicTreePatternUtils.parsePatternFromSourceParameters(sourceParameters);
+    return treePattern.getBaseInclusionPaths();
   }
 
   private TSStatus checkTableTopicReadPermission(final String username, final TopicMeta topicMeta) {
@@ -635,17 +626,6 @@ public class SubscriptionTopicAgent {
     final PipeParameters sourceParameters =
         PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
     return TablePattern.parsePipePatternFromSourceParameters(sourceParameters);
-  }
-
-  private static boolean isTreeExclusionAttribute(final String key) {
-    if (key == null) {
-      return false;
-    }
-    final String reducedKey = PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
-    return reducedKey.equals(
-            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY))
-        || reducedKey.equals(
-            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY));
   }
 
   private static boolean isRegexPattern(final String value) {

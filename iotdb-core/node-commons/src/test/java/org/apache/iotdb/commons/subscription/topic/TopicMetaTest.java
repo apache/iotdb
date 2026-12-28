@@ -19,16 +19,21 @@
 
 package org.apache.iotdb.commons.subscription.topic;
 
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.Visibility;
 import org.apache.iotdb.commons.pipe.datastructure.visibility.VisibilityUtils;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.commons.subscription.meta.topic.TopicTreePatternUtils;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
+import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
 
+import org.apache.tsfile.file.metadata.StringArrayDeviceID;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.junit.Assert;
 import org.junit.Test;
@@ -37,6 +42,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Map;
 
 public class TopicMetaTest {
@@ -208,6 +214,101 @@ public class TopicMetaTest {
         Assert.assertFalse(sinkAttributes.containsKey(selectorKey));
       }
     }
+  }
+
+  @Test
+  public void testTopicTreePatternParsesPathInclusionAndExclusionWrapper() throws Exception {
+    final TopicConfig topicConfig =
+        new TopicConfig(
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "INCLUSION(root.db.device1.**,root.db.device2.**), EXCLUSION(root.db.device2.private.**)",
+                "source.path.exclusion",
+                "root.db.device1.private.**"));
+
+    final TreePattern treePattern = TopicTreePatternUtils.parsePatternFromTopicConfig(topicConfig);
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.db.device1.**"), new PartialPath("root.db.device2.**")),
+        treePattern.getBaseInclusionPaths());
+    Assert.assertTrue(
+        treePattern.matchesMeasurement(new StringArrayDeviceID("root.db.device1"), "sensor"));
+    Assert.assertFalse(
+        treePattern.matchesMeasurement(
+            new StringArrayDeviceID("root.db.device2.private"), "sensor"));
+    Assert.assertFalse(
+        treePattern.matchesMeasurement(
+            new StringArrayDeviceID("root.db.device1.private"), "sensor"));
+  }
+
+  @Test
+  public void testTopicPathInclusionAndExclusionWrapperGeneratesValidPipeSourceAttributes()
+      throws Exception {
+    final TopicMeta topicMeta =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "INCLUSION(root.db.device1.**,root.db.device2.**), EXCLUSION(root.db.device2.private.**)",
+                "source.path.exclusion",
+                "root.db.device1.private.**"));
+
+    final Map<String, String> sourceAttributes = topicMeta.generateExtractorAttributes(null);
+    Assert.assertFalse(sourceAttributes.containsKey(TopicConstant.PATH_KEY));
+    Assert.assertEquals(
+        "root.db.device1.**,root.db.device2.**", sourceAttributes.get("source.path.inclusion"));
+
+    final TreePattern treePattern =
+        TreePattern.parsePipePatternFromSourceParameters(
+            PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes)));
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.db.device1.**"), new PartialPath("root.db.device2.**")),
+        treePattern.getBaseInclusionPaths());
+    Assert.assertFalse(
+        treePattern.matchesMeasurement(
+            new StringArrayDeviceID("root.db.device2.private"), "sensor"));
+    Assert.assertFalse(
+        treePattern.matchesMeasurement(
+            new StringArrayDeviceID("root.db.device1.private"), "sensor"));
+  }
+
+  @Test
+  public void testTopicTreePatternUsesEffectiveSourcePathOverride() throws Exception {
+    final TopicConfig topicConfig =
+        new TopicConfig(
+            Map.of(
+                TopicConstant.PATH_KEY,
+                "INCLUSION(root.__audit.**), EXCLUSION(root.__audit.tmp.**)",
+                "source.path",
+                "root.user.**"));
+
+    final TreePattern treePattern = TopicTreePatternUtils.parsePatternFromTopicConfig(topicConfig);
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.user.**")), treePattern.getBaseInclusionPaths());
+  }
+
+  @Test
+  public void testTopicTreePatternKeepsPrefixSemanticsForPatternWrapper() throws Exception {
+    final TopicConfig topicConfig =
+        new TopicConfig(
+            Map.of(
+                TopicConstant.PATTERN_KEY,
+                "INCLUSION(root.db.device1,root.db.device2), EXCLUSION(root.db.device2.private)",
+                "source.path.exclusion",
+                "root.db.device1.private.**"));
+
+    final TreePattern treePattern = TopicTreePatternUtils.parsePatternFromTopicConfig(topicConfig);
+
+    Assert.assertEquals(8, treePattern.getBaseInclusionPaths().size());
+    Assert.assertTrue(
+        treePattern.mayOverlapWithDevice(new StringArrayDeviceID("root.db.device1.child")));
+    Assert.assertFalse(
+        treePattern.mayOverlapWithDevice(new StringArrayDeviceID("root.db.device2.private.child")));
+    Assert.assertFalse(
+        treePattern.mayOverlapWithDevice(new StringArrayDeviceID("root.db.device1.private.child")));
   }
 
   @Test

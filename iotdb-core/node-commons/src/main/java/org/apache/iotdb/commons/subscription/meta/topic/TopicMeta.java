@@ -583,6 +583,7 @@ public class TopicMeta {
               }
             });
     putAllWithEquivalentKeys(extractorAttributes, sourceBackdoorAttributes);
+    TopicTreePatternUtils.normalizeTopicPathInclusionExclusion(extractorAttributes);
     return extractorAttributes;
   }
 

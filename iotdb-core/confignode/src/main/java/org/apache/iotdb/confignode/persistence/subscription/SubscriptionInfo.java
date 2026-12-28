@@ -35,6 +35,7 @@ import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMetaKeep
 import org.apache.iotdb.commons.subscription.meta.subscription.SubscriptionMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMetaKeeper;
+import org.apache.iotdb.commons.subscription.meta.topic.TopicTreePatternUtils;
 import org.apache.iotdb.confignode.conf.ConfigNodeConfig;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.AlterConsumerGroupPlan;
@@ -598,16 +599,8 @@ public class SubscriptionInfo implements SnapshotProcessor {
 
     try {
       final TreePattern treePattern =
-          TreePattern.parsePipePatternFromSourceParameters(new TopicConfig(sourceAttributes));
-      try {
-        return onlySelectsAuditTreePaths(treePattern);
-      } catch (final UnsupportedOperationException ignored) {
-        // Exclusions can only narrow the selected paths. Inspect the inclusion paths when the
-        // effective pattern cannot expose a finite base path list.
-        sourceAttributes.keySet().removeIf(SubscriptionInfo::isTreeExclusionAttribute);
-        return onlySelectsAuditTreePaths(
-            TreePattern.parsePipePatternFromSourceParameters(new TopicConfig(sourceAttributes)));
-      }
+          TopicTreePatternUtils.parsePatternFromSourceParameters(new TopicConfig(sourceAttributes));
+      return onlySelectsAuditTreePaths(treePattern);
     } catch (final PipeException ignored) {
       // Invalid patterns are reported by the existing Pipe source validation path.
       return false;
@@ -618,17 +611,6 @@ public class SubscriptionInfo implements SnapshotProcessor {
     final List<PartialPath> inclusionPaths = treePattern.getBaseInclusionPaths();
     return !inclusionPaths.isEmpty()
         && inclusionPaths.stream().allMatch(SubscriptionInfo::isAuditTreePath);
-  }
-
-  private static boolean isTreeExclusionAttribute(final String key) {
-    if (key == null) {
-      return false;
-    }
-    final String reducedKey = PipeParameters.KeyReducer.reduce(key.trim().toLowerCase(Locale.ROOT));
-    return reducedKey.equals(
-            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY))
-        || reducedKey.equals(
-            PipeParameters.KeyReducer.reduce(PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY));
   }
 
   private static void mergeSourcePrefixAttributes(
