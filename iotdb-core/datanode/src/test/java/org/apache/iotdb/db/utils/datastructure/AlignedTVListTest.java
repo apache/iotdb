@@ -684,6 +684,54 @@ public class AlignedTVListTest {
     Assert.assertEquals(times.length, tvList.rowCount());
   }
 
+  @Test
+  public void testPrecomputedBinaryBytesMatchPerValueAccounting() {
+    long[] times = new long[] {10, 20, 30, 40, 50};
+    Binary[] values =
+        new Binary[] {
+          new Binary("aaaa", TSFileConfig.STRING_CHARSET),
+          new Binary("bb", TSFileConfig.STRING_CHARSET),
+          new Binary("c", TSFileConfig.STRING_CHARSET),
+          new Binary("dddddd", TSFileConfig.STRING_CHARSET),
+          new Binary("eeeee", TSFileConfig.STRING_CHARSET)
+        };
+    BitMap[] bitMaps = new BitMap[] {new BitMap(times.length)};
+    bitMaps[0].mark(1);
+    TSStatus[] results = new TSStatus[times.length];
+    results[3] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+
+    // The reference path scans the column while appending.
+    AlignedTVList scanned = AlignedTVList.newAlignedList(new ArrayList<>(List.of(TSDataType.TEXT)));
+    long[] scannedBytes =
+        scanned.computeAppendedBinaryBytes(
+            new Object[] {values}, bitMaps, null, 0, times.length, results);
+    scanned.putAlignedValuesWithMemoryDelta(
+        times, new Object[] {values}, bitMaps, null, 0, times.length, results, null, scannedBytes);
+    long expected =
+        MemUtils.getBinarySize(values[0])
+            + MemUtils.getBinarySize(values[2])
+            + MemUtils.getBinarySize(values[4]);
+
+    Assert.assertEquals(1, scannedBytes.length);
+    Assert.assertEquals(expected, scannedBytes[0]);
+    Assert.assertEquals(expected, scanned.memoryBinaryChunkSize[0]);
+
+    // The same pass driven by the caller must add the identical retained payload bytes.
+    AlignedTVList shared = AlignedTVList.newAlignedList(new ArrayList<>(List.of(TSDataType.TEXT)));
+    long[] sharedBytes =
+        shared.computeAppendedBinaryBytes(
+            new Object[] {values}, bitMaps, null, 0, times.length, results);
+    shared.putAlignedValuesWithMemoryDelta(
+        times, new Object[] {values}, bitMaps, null, 0, times.length, results, null, sharedBytes);
+
+    Assert.assertEquals(expected, shared.memoryBinaryChunkSize[0]);
+    // Marked and failed cells are stored as null but remain rows.
+    Assert.assertNull(shared.getBinaryByValueIndex(1, 0));
+    Assert.assertNull(shared.getBinaryByValueIndex(3, 0));
+    Assert.assertEquals(values[2], shared.getBinaryByValueIndex(2, 0));
+    Assert.assertEquals(times.length, shared.rowCount());
+  }
+
   // Equal endpoints with a different interior timestamp must append because every timestamp is
   // checked before selecting the in-place path.
   @Test
