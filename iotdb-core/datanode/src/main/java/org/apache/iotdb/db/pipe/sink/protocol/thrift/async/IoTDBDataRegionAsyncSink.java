@@ -721,7 +721,10 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink implements PipeSinkWithS
                   pipeTransferTsFileHandler.transfer(transferTsFileClientManager, client);
                 } catch (final Exception ex) {
                   markSchedulingDelayIfHandshakeFailed(client);
-                  logOnClientException(client, ex);
+                  // The TsFile handler emits a detailed INFO for client-pool borrow timeouts.
+                  if (client != null || !PipeTransferTsFileHandler.isClientPoolBorrowTimeout(ex)) {
+                    logOnClientException(client, ex);
+                  }
                   pipeTransferTsFileHandler.onError(ex);
                 } finally {
                   transferTsFileCounter.decrementAndGet();

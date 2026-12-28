@@ -19,23 +19,33 @@
 
 package org.apache.iotdb.db.pipe.sink.protocol.thrift.async;
 
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkCriticalException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeSinkResourceException;
+import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
 import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
+import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
+import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeAsyncClientManager;
+import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.handler.PipeTransferTsFileHandler;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.apache.thrift.transport.TTransportException;
 import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.InOrder;
 import org.mockito.Mockito;
+import org.slf4j.LoggerFactory;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -43,6 +53,8 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.SocketException;
 import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.concurrent.ExecutorService;
 
 public class IoTDBDataRegionAsyncSinkTest {
 
@@ -67,6 +79,62 @@ public class IoTDBDataRegionAsyncSinkTest {
       inOrder.verify(event).increaseReferenceCount(IoTDBDataRegionAsyncSink.class.getName());
     } finally {
       sink.close();
+    }
+  }
+
+  @Test
+  public void testTsFileClientPoolBorrowTimeoutSkipsGenericSinkWarning() throws Exception {
+    final Logger sinkLogger = (Logger) LoggerFactory.getLogger(IoTDBDataRegionAsyncSink.class);
+    final ListAppender<ILoggingEvent> logAppender = new ListAppender<>();
+    final IoTDBDataRegionAsyncSink sink = new IoTDBDataRegionAsyncSink();
+    logAppender.start();
+    sinkLogger.addAppender(logAppender);
+    PipeLogger.setLogger(
+        (loggerFunction, rawMessage, formatter) ->
+            loggerFunction.accept(LoggerPeriodicalLogReducer.formatMessage(rawMessage, formatter)));
+
+    try {
+      final IoTDBDataNodeAsyncClientManager clientManager =
+          Mockito.mock(IoTDBDataNodeAsyncClientManager.class);
+      final ExecutorService executor = Mockito.mock(ExecutorService.class);
+      Mockito.when(clientManager.getExecutor()).thenReturn(executor);
+      Mockito.doAnswer(
+              invocation -> {
+                ((Runnable) invocation.getArgument(0)).run();
+                return null;
+              })
+          .when(executor)
+          .execute(Mockito.any(Runnable.class));
+      final ClientManagerException borrowTimeout =
+          new IoTDBDataNodeAsyncClientManager.ClientPoolBorrowException(
+              new TEndPoint("127.0.0.1", 9000),
+              new ClientManagerException(
+                  new NoSuchElementException(
+                      "Timeout waiting for idle object, borrowMaxWaitMillis=30000")));
+      Mockito.doThrow(borrowTimeout).when(clientManager).borrowClient();
+
+      final Field clientManagerField =
+          IoTDBDataRegionAsyncSink.class.getDeclaredField("transferTsFileClientManager");
+      clientManagerField.setAccessible(true);
+      clientManagerField.set(sink, clientManager);
+
+      final PipeTransferTsFileHandler handler = Mockito.mock(PipeTransferTsFileHandler.class);
+      final Method transferMethod =
+          IoTDBDataRegionAsyncSink.class.getDeclaredMethod(
+              "transfer", PipeTransferTsFileHandler.class);
+      transferMethod.setAccessible(true);
+      transferMethod.invoke(sink, handler);
+
+      Assert.assertTrue(logAppender.list.isEmpty());
+      Mockito.verify(handler).onError(borrowTimeout);
+    } finally {
+      try {
+        sink.close();
+      } finally {
+        sinkLogger.detachAppender(logAppender);
+        logAppender.stop();
+        PipeLogger.setLogger(LoggerPeriodicalLogReducer::log);
+      }
     }
   }
 

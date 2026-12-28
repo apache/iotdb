@@ -599,7 +599,7 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
     }
   }
 
-  static boolean isClientPoolBorrowTimeout(final Exception exception) {
+  public static boolean isClientPoolBorrowTimeout(final Exception exception) {
     for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
       if (cause instanceof ClientManagerException
           && cause.getCause() instanceof NoSuchElementException
