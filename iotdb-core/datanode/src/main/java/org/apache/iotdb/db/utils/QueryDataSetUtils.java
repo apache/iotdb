@@ -661,6 +661,7 @@ public class QueryDataSetUtils {
 
   private static final VarHandle BIG_ENDIAN_INT =
       MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final byte[] EMPTY_BINARY = new byte[0];
 
   static Binary[] readBinaryValuesFromBuffer(
       ByteBuffer buffer, TSDataType type, int size, DecodedSizeBudget decodedSizeBudget) {
@@ -693,9 +694,11 @@ public class QueryDataSetUtils {
         if (binarySize < 0 || binarySize > end - position) {
           validateBufferSize(binarySize, end - position);
         }
-        byte[] binaryValue = new byte[binarySize];
-        System.arraycopy(source, position, binaryValue, 0, binarySize);
-        position += binarySize;
+        byte[] binaryValue = binarySize == 0 ? EMPTY_BINARY : new byte[binarySize];
+        if (binarySize != 0) {
+          System.arraycopy(source, position, binaryValue, 0, binarySize);
+          position += binarySize;
+        }
         values[rowIndex] = new Binary(binaryValue);
       }
       int consumed = position - base;
@@ -718,8 +721,10 @@ public class QueryDataSetUtils {
       if (charged > budgetRemaining) {
         decodedSizeBudget.consumeDecodedAllocation(charged);
       }
-      byte[] binaryValue = new byte[binarySize];
-      buffer.get(binaryValue);
+      byte[] binaryValue = binarySize == 0 ? EMPTY_BINARY : new byte[binarySize];
+      if (binarySize != 0) {
+        buffer.get(binaryValue);
+      }
       values[rowIndex] = new Binary(binaryValue);
     }
     decodedSizeBudget.consumeDecodedAllocation(charged);

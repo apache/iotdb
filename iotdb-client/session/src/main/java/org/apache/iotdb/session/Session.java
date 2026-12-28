@@ -3587,13 +3587,16 @@ public class Session implements ISession {
       request.setCompressType(compressionType.serialize());
       request.setEncodingTypes(encodingTypes);
     }
-    request.setTimestamps(encoder.encodeTime(filtered));
+    // The generated binary setters deep-copy the buffer. The request is serialized on this
+    // thread before the value buffer can be reused, and the bytes are not mutated afterwards, so
+    // hand the buffers over directly instead of copying up to a megabyte per tablet.
+    request.timestamps = encoder.encodeTime(filtered);
     TabletValueBuffer valueBuffer = VALUE_BUFFER.get();
     ByteBuffer values = encoder.encodeValues(filtered, valueBuffer);
     if (valueBuffer.buffer().length > MAX_REUSABLE_VALUE_BUFFER_BYTES) {
       VALUE_BUFFER.remove();
     }
-    request.setValues(values);
+    request.values = values;
 
     request.setSize(filtered.getRowSize());
     return request;
