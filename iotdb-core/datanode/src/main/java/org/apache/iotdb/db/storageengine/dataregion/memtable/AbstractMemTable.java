@@ -583,6 +583,7 @@ public abstract class AbstractMemTable implements IMemTable {
           createAlignedMemChunkGroupIfNotExistAndGet(deviceID, schemaList);
       IWritableMemChunkGroup.MemSizeWriteResult deviceWriteResult =
           new IWritableMemChunkGroup.MemSizeWriteResult();
+      deviceWriteResult.setInputBinaryBytes(writeResult.inputBinaryBytes());
       memChunkGroup.writeTablet(
           insertTabletNode.getTimes(),
           writableColumns,
