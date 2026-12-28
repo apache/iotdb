@@ -2608,6 +2608,46 @@ public class TypeServices {
                       .setChecked(true);
             };
 
+    public static final TypeService<TVListArrayChunkWriter> TV_LIST_ARRAY_CHUNK_WRITER_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN ->
+                  (writer, time, valueArray, elementIndex) -> {
+                    writer.write(time, ((boolean[]) valueArray)[elementIndex]);
+                    return 8L + 1L;
+                  };
+              case INT32, DATE ->
+                  (writer, time, valueArray, elementIndex) -> {
+                    writer.write(time, ((int[]) valueArray)[elementIndex]);
+                    return 8L + 4L;
+                  };
+              case INT64, TIMESTAMP ->
+                  (writer, time, valueArray, elementIndex) -> {
+                    writer.write(time, ((long[]) valueArray)[elementIndex]);
+                    return 8L + 8L;
+                  };
+              case FLOAT ->
+                  (writer, time, valueArray, elementIndex) -> {
+                    writer.write(time, ((float[]) valueArray)[elementIndex]);
+                    return 8L + 4L;
+                  };
+              case DOUBLE ->
+                  (writer, time, valueArray, elementIndex) -> {
+                    writer.write(time, ((double[]) valueArray)[elementIndex]);
+                    return 8L + 8L;
+                  };
+              case TEXT, BLOB, STRING, OBJECT ->
+                  (writer, time, valueArray, elementIndex) -> {
+                    Binary value = ((Binary[]) valueArray)[elementIndex];
+                    writer.write(time, value);
+                    return 8L + MemUtils.getBinarySize(value);
+                  };
+              case ROW, UNKNOWN, VECTOR ->
+                  throw new UnSupportedDataTypeException(
+                          DataNodeMiscMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
+                      .setChecked(true);
+            };
+
     public static final TypeService<TVListBatchWriter> TV_LIST_BATCH_WRITER_SERVICE =
         type ->
             switch (type.getTypeEnum()) {
@@ -3257,6 +3297,7 @@ public class TypeServices {
       TV_LIST_OBJECT_WRITER_SERVICE.check();
       TV_LIST_PROVIDER_SERVICE.check();
       TV_LIST_CHUNK_WRITER_SERVICE.check();
+      TV_LIST_ARRAY_CHUNK_WRITER_SERVICE.check();
       TV_LIST_BATCH_WRITER_SERVICE.check();
       ALIGNED_TV_LIST_CHUNK_WRITER_SERVICE.check();
       VALUE_CHUNK_ARRAY_WRITER_SERVICE.check();
@@ -4331,6 +4372,11 @@ public class TypeServices {
   @FunctionalInterface
   public interface TVListChunkWriter {
     long write(ChunkWriterImpl writer, long time, TVList tvList, int index);
+  }
+
+  @FunctionalInterface
+  public interface TVListArrayChunkWriter {
+    long write(ChunkWriterImpl writer, long time, Object valueArray, int elementIndex);
   }
 
   @FunctionalInterface

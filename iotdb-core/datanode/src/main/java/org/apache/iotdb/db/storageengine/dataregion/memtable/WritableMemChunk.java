@@ -368,6 +368,10 @@ public class WritableMemChunk extends AbstractWritableMemChunk {
 
   public void encodeWorkingTVList(
       BlockingQueue<Object> ioTaskQueue, long maxNumberOfPointsInChunk, long targetChunkSize) {
+    if (workingListForFlush.getIndices() == null && workingListForFlush.getBitMap() == null) {
+      encodeIndexedWorkingTVList(ioTaskQueue, maxNumberOfPointsInChunk, targetChunkSize);
+      return;
+    }
 
     TSDataType tsDataType = schema.getType();
     ChunkWriterImpl chunkWriterImpl = createIChunkWriter();
@@ -411,6 +415,78 @@ public class WritableMemChunk extends AbstractWritableMemChunk {
         chunkWriterImpl = createIChunkWriter();
         dataSizeInCurrentChunk = 0;
         pointNumInCurrentChunk = 0;
+      }
+    }
+    if (pointNumInCurrentChunk != 0) {
+      chunkWriterImpl.sealCurrentPage();
+      chunkWriterImpl.clearPageWriter();
+      try {
+        ioTaskQueue.put(chunkWriterImpl);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+    }
+  }
+
+  /**
+   * Encodes a list whose physical row order already matches its value order and that has no deleted
+   * (bitmap-marked) cells. Reads the block arrays directly instead of going through the per-row
+   * {@code getValueIndex}/{@code isNullValue} accessors for every value.
+   */
+  private void encodeIndexedWorkingTVList(
+      BlockingQueue<Object> ioTaskQueue, long maxNumberOfPointsInChunk, long targetChunkSize) {
+    ChunkWriterImpl chunkWriterImpl = createIChunkWriter();
+    TypeServices.TVListArrayChunkWriter valueWriter =
+        TypeServices.StorageEngine.TV_LIST_ARRAY_CHUNK_WRITER_SERVICE.call(
+            Type.fromTsDataType(schema.getType()));
+    TVList tvList = workingListForFlush;
+    List<long[]> timestamps = tvList.getTimestamps();
+    int rowCount = tvList.rowCount();
+    long dataSizeInCurrentChunk = 0;
+    int pointNumInCurrentChunk = 0;
+    for (int arrayIndex = 0; arrayIndex < timestamps.size(); arrayIndex++) {
+      int blockStart = arrayIndex * PrimitiveArrayManager.ARRAY_SIZE;
+      int blockRows = Math.min(rowCount - blockStart, PrimitiveArrayManager.ARRAY_SIZE);
+      if (blockRows <= 0) {
+        break;
+      }
+      long[] timestampArray = timestamps.get(arrayIndex);
+      Object valueArray = tvList.getValueArray(arrayIndex);
+      long[] nextTimestampArray =
+          arrayIndex + 1 < timestamps.size() ? timestamps.get(arrayIndex + 1) : null;
+      for (int elementIndex = 0; elementIndex < blockRows; elementIndex++) {
+        long time = timestampArray[elementIndex];
+        int sortedRowIndex = blockStart + elementIndex;
+        // Skip duplicated data, keeping the last point of each timestamp.
+        if (elementIndex + 1 < blockRows) {
+          if (time == timestampArray[elementIndex + 1]) {
+            continue;
+          }
+        } else if (nextTimestampArray != null
+            && sortedRowIndex + 1 < rowCount
+            && time == nextTimestampArray[0]) {
+          continue;
+        }
+        // store last point for SDT
+        if (sortedRowIndex + 1 == rowCount) {
+          chunkWriterImpl.setLastPoint(true);
+        }
+        dataSizeInCurrentChunk +=
+            valueWriter.write(chunkWriterImpl, time, valueArray, elementIndex);
+        pointNumInCurrentChunk++;
+        if (pointNumInCurrentChunk > maxNumberOfPointsInChunk
+            || dataSizeInCurrentChunk > targetChunkSize) {
+          chunkWriterImpl.sealCurrentPage();
+          chunkWriterImpl.clearPageWriter();
+          try {
+            ioTaskQueue.put(chunkWriterImpl);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+          chunkWriterImpl = createIChunkWriter();
+          dataSizeInCurrentChunk = 0;
+          pointNumInCurrentChunk = 0;
+        }
       }
     }
     if (pointNumInCurrentChunk != 0) {

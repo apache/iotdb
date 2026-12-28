@@ -283,6 +283,11 @@ public abstract class FloatTVList extends TVList {
   }
 
   @Override
+  public Object getValueArray(int arrayIndex) {
+    return values.get(arrayIndex);
+  }
+
+  @Override
   public TSDataType getDataType() {
     return TSDataType.FLOAT;
   }
