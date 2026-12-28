@@ -534,6 +534,13 @@ public class DataRegion implements IDataRegionForQuery {
         }
       }
       try {
+        FileTimeIndexCacheRecorder.getInstance().removeFileTimeIndexCache(dataRegionId.getId());
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      }
+      try {
         FileMetrics.getInstance().deleteRegion(databaseName, dataRegionIdString);
       } catch (RuntimeException | Error cleanupException) {
         if (cleanupException != e) {
