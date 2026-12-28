@@ -21,6 +21,7 @@ package org.apache.iotdb.db.storageengine.dataregion.wal.buffer;
 
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.Arrays;
 
 /**
  * This ByteBuffer view provides blocking writing interface for wal to serialize huge object with
@@ -33,6 +34,19 @@ public abstract class IWALByteBufferView extends OutputStream {
 
   /** Like {@link ByteBuffer#put(byte[])}. */
   public abstract void put(byte[] src);
+
+  /**
+   * Like {@link ByteBuffer#put(byte[], int, int)}. The default implementation delegates to {@link
+   * #put(byte[])} after copying the slice; implementations backed by a contiguous buffer should
+   * override it to avoid the copy.
+   */
+  public void put(byte[] src, int offset, int length) {
+    if (offset == 0 && length == src.length) {
+      put(src);
+    } else {
+      put(Arrays.copyOfRange(src, offset, offset + length));
+    }
+  }
 
   /** Like {@link ByteBuffer#putChar(char)}. */
   public abstract void putChar(char value);

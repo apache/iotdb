@@ -41,7 +41,9 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 public class InsertTabletNodeSerdeTest {
@@ -285,6 +287,83 @@ public class InsertTabletNodeSerdeTest {
 
     InsertTabletNode tmpNode = InsertTabletNode.deserializeFromWAL(dataInputStream);
     Assert.assertArrayEquals(new String[0], tmpNode.getMeasurements());
+  }
+
+  @Test
+  public void testSerializeToWALWithBitmapRanges() throws Exception {
+    int rowCount = 37;
+    long[] times = new long[rowCount];
+    TSDataType[] dataTypes = {TSDataType.DOUBLE, TSDataType.INT32};
+    Object[] columns = {new double[rowCount], new int[rowCount]};
+    for (int i = 0; i < rowCount; i++) {
+      times[i] = 100L + i;
+      ((double[]) columns[0])[i] = i + 0.5;
+      ((int[]) columns[1])[i] = i;
+    }
+    InsertTabletNode node =
+        new InsertTabletNode(
+            new PlanNodeId("plannode ranges"),
+            new PartialPath("root.sg.d1"),
+            false,
+            new String[] {"s1", "s2"},
+            dataTypes,
+            times,
+            null,
+            columns,
+            rowCount);
+    node.setMeasurementSchemas(
+        new MeasurementSchema[] {
+          new MeasurementSchema("s1", TSDataType.DOUBLE),
+          new MeasurementSchema("s2", TSDataType.INT32)
+        });
+    BitMap[] bitMaps = new BitMap[2];
+    for (int c = 0; c < bitMaps.length; c++) {
+      BitMap bitMap = new BitMap(rowCount);
+      for (int r = 0; r < rowCount; r++) {
+        if ((r + c) % 3 == 0) {
+          bitMap.mark(r);
+        }
+      }
+      bitMaps[c] = bitMap;
+    }
+    node.setBitMaps(bitMaps);
+
+    List<int[]> ranges = new ArrayList<>();
+    ranges.add(new int[] {1, 4});
+    ranges.add(new int[] {4, 4});
+    ranges.add(new int[] {5, 9});
+    ranges.add(new int[] {10, rowCount});
+    int totalRows = 0;
+    List<Long> expectedTimes = new ArrayList<>();
+    List<Integer> expectedSourceRows = new ArrayList<>();
+    for (int[] range : ranges) {
+      totalRows += range[1] - range[0];
+      for (int r = range[0]; r < range[1]; r++) {
+        expectedTimes.add(times[r]);
+        expectedSourceRows.add(r);
+      }
+    }
+
+    int serializedSize = node.serializedSize(ranges);
+    byte[] bytes = new byte[serializedSize];
+    WALByteBufferForTest walBuffer = new WALByteBufferForTest(ByteBuffer.wrap(bytes));
+    node.serializeToWAL(walBuffer, ranges);
+    Assert.assertFalse(walBuffer.getBuffer().hasRemaining());
+
+    DataInputStream dataInputStream = new DataInputStream(new ByteArrayInputStream(bytes));
+    Assert.assertEquals(PlanNodeType.INSERT_TABLET.getNodeType(), dataInputStream.readShort());
+    InsertTabletNode deserialized = InsertTabletNode.deserializeFromWAL(dataInputStream);
+    Assert.assertEquals(totalRows, deserialized.getRowCount());
+    Assert.assertArrayEquals(
+        expectedTimes.stream().mapToLong(Long::longValue).toArray(), deserialized.getTimes());
+    for (int c = 0; c < bitMaps.length; c++) {
+      for (int i = 0; i < totalRows; i++) {
+        Assert.assertEquals(
+            "column " + c + ", row " + i,
+            bitMaps[c].isMarked(expectedSourceRows.get(i)),
+            deserialized.getBitMaps()[c].isMarked(i));
+      }
+    }
   }
 
   @Test
