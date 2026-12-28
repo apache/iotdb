@@ -2468,7 +2468,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()
           && !(unsetSchemaTemplateStatement.hasIfExistsCondition()
               && (tsStatus.getCode() == TSStatusCode.TEMPLATE_NOT_SET.getStatusCode()
-                  || tsStatus.getCode() == TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode()))) {
+                  || ClusterTemplateManager.isTemplateNotFoundStatus(
+                      tsStatus, unsetSchemaTemplateStatement.getTemplateName())))) {
         future.setException(new IoTDBException(tsStatus));
       } else {
         future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));

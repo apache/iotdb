@@ -77,7 +77,8 @@ public class TemplateTable {
     try {
       Template template = templateMap.get(name);
       if (template == null) {
-        throw new UndefinedTemplateException(name);
+        throw new MetadataException(
+            String.format(ConfigNodeMessages.TEMPLATE_DOES_NOT_EXIST, name));
       }
       return templateMap.get(name);
     } finally {

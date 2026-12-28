@@ -1255,6 +1255,15 @@ public class ClusterSchemaManager {
       templateInfoResp.setStatus(res);
     }
     if (templateInfoResp.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      if (templateInfoResp.getStatus().getCode() == TSStatusCode.METADATA_ERROR.getStatusCode()
+          && Objects.equals(
+              templateInfoResp.getStatus().getMessage(),
+              String.format(ConfigNodeMessages.TEMPLATE_DOES_NOT_EXIST, templateName))) {
+        return RpcUtils.getStatus(
+            TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode(),
+            String.format(
+                ManagerMessages.MESSAGE_UNDEFINED_TEMPLATE_NAME_ARG_35357209, templateName));
+      }
       return templateInfoResp.getStatus();
     } else if (templateInfoResp.getTemplateList() == null
         || templateInfoResp.getTemplateList().isEmpty()) {

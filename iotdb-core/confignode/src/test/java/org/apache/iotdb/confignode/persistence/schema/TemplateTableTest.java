@@ -39,6 +39,8 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.apache.iotdb.db.utils.constant.TestConstant.BASE_OUTPUT_PATH;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 public class TemplateTableTest {
 
@@ -109,6 +111,14 @@ public class TemplateTableTest {
     } catch (IllegalPathException e) {
       // do nothing
     }
+  }
+
+  @Test
+  public void testGetUndefinedTemplateKeepsExistingMetadataError() {
+    MetadataException exception =
+        assertThrows(MetadataException.class, () -> templateTable.getTemplate("absent_template"));
+
+    assertEquals("Template absent_template does not exist", exception.getMessage());
   }
 
   private Template newSchemaTemplate(String name) throws IllegalPathException {

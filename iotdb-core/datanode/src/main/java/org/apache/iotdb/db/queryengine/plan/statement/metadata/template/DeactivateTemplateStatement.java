@@ -28,7 +28,6 @@ import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementVisitor;
 import org.apache.iotdb.db.schemaengine.template.ClusterTemplateManager;
-import org.apache.iotdb.rpc.TSStatusCode;
 
 import java.util.Collections;
 import java.util.List;
@@ -75,8 +74,7 @@ public class DeactivateTemplateStatement extends Statement implements IConfigSta
       }
     } catch (IoTDBException e) {
       if (ifExistsCondition
-          && e.getStatus() != null
-          && e.getErrorCode() == TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode()) {
+          && ClusterTemplateManager.isTemplateNotFoundStatus(e.getStatus(), templateName)) {
         return pathPatternList.stream()
             .map(path -> path.concatAsMeasurementPath(ONE_LEVEL_PATH_WILDCARD))
             .collect(Collectors.toList());
