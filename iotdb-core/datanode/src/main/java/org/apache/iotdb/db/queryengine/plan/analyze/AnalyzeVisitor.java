@@ -2683,7 +2683,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     patternTree.appendFullPath(createTimeSeriesStatement.getPath());
     SchemaPartition schemaPartitionInfo =
         partitionFetcher.getOrCreateSchemaPartition(
-            patternTree, context.getSession().getUserName());
+            patternTree, context.getSession().getUserName(), context);
     analysis.setSchemaPartitionInfo(schemaPartitionInfo);
     return analysis;
   }
@@ -2788,7 +2788,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     SchemaPartition schemaPartitionInfo;
     schemaPartitionInfo =
         partitionFetcher.getOrCreateSchemaPartition(
-            pathPatternTree, context.getSession().getUserName());
+            pathPatternTree, context.getSession().getUserName(), context);
     analysis.setSchemaPartitionInfo(schemaPartitionInfo);
     return analysis;
   }
@@ -2816,7 +2816,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     SchemaPartition schemaPartitionInfo;
     schemaPartitionInfo =
         partitionFetcher.getOrCreateSchemaPartition(
-            pathPatternTree, context.getSession().getUserName());
+            pathPatternTree, context.getSession().getUserName(), context);
     analysis.setSchemaPartitionInfo(schemaPartitionInfo);
     return analysis;
   }
@@ -2841,7 +2841,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     final SchemaPartition schemaPartitionInfo;
     schemaPartitionInfo =
         partitionFetcher.getOrCreateSchemaPartition(
-            pathPatternTree, context.getSession().getUserName());
+            pathPatternTree, context.getSession().getUserName(), context);
     analysis.setSchemaPartitionInfo(schemaPartitionInfo);
     return analysis;
   }
@@ -2870,7 +2870,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     }
     final SchemaPartition schemaPartitionInfo =
         partitionFetcher.getOrCreateSchemaPartition(
-            patternTree, context.getSession().getUserName());
+            patternTree, context.getSession().getUserName(), context);
     analysis.setSchemaPartitionInfo(schemaPartitionInfo);
     return analysis;
   }
@@ -2938,16 +2938,9 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     analysis.setRealStatement(realInsertStatementHolder[0]);
 
     if (realInsertStatementHolder[0] instanceof InsertRowStatement) {
-      InsertRowStatement realInsertRowStatement = (InsertRowStatement) realInsertStatementHolder[0];
-      DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
-      dataPartitionQueryParam.setDeviceID(
-          realInsertRowStatement.getDevicePath().getIDeviceIDAsFullDevice());
-      dataPartitionQueryParam.setTimePartitionSlotList(
-          Collections.singletonList(realInsertRowStatement.getTimePartitionSlot()));
-
       AnalyzeUtils.analyzeDataPartition(
           analysis,
-          Collections.singletonList(dataPartitionQueryParam),
+          AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatementHolder[0], context),
           context.getSession().getUserName(),
           context.isTestInsert()
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
@@ -3096,15 +3089,9 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     analysis.setRealStatement(realInsertStatementHolder[0]);
 
     if (realInsertStatementHolder[0] instanceof InsertRowsOfOneDeviceStatement) {
-      InsertRowsOfOneDeviceStatement realStatement =
-          (InsertRowsOfOneDeviceStatement) realInsertStatementHolder[0];
-      DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
-      dataPartitionQueryParam.setDeviceID(realStatement.getDevicePath().getIDeviceIDAsFullDevice());
-      dataPartitionQueryParam.setTimePartitionSlotList(realStatement.getTimePartitionSlots());
-
       AnalyzeUtils.analyzeDataPartition(
           analysis,
-          Collections.singletonList(dataPartitionQueryParam),
+          AnalyzeUtils.computeTreeDataPartitionParams(realInsertStatementHolder[0], context),
           context.getSession().getUserName(),
           context.isTestInsert()
               ? ClusterPartitionFetcher.getInstance()::getDataPartitionForTestInsert
@@ -3942,7 +3929,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     patternTree.appendPathPattern(activatePath.concatNode(ONE_LEVEL_PATH_WILDCARD));
     SchemaPartition partition =
         partitionFetcher.getOrCreateSchemaPartition(
-            patternTree, context.getSession().getUserName());
+            patternTree, context.getSession().getUserName(), context);
 
     analysis.setSchemaPartitionInfo(partition);
 
@@ -3978,7 +3965,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     }
     SchemaPartition partition =
         partitionFetcher.getOrCreateSchemaPartition(
-            patternTree, context.getSession().getUserName());
+            patternTree, context.getSession().getUserName(), context);
 
     analysis.setSchemaPartitionInfo(partition);
 
@@ -4001,7 +3988,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     }
     SchemaPartition partition =
         partitionFetcher.getOrCreateSchemaPartition(
-            patternTree, context.getSession().getUserName());
+            patternTree, context.getSession().getUserName(), context);
 
     analysis.setSchemaPartitionInfo(partition);
 
@@ -4257,7 +4244,7 @@ public class AnalyzeVisitor extends StatementVisitor<Analysis, MPPQueryContext> 
     }
     SchemaPartition schemaPartitionInfo =
         partitionFetcher.getOrCreateSchemaPartition(
-            patternTree, context.getSession().getUserName());
+            patternTree, context.getSession().getUserName(), context);
     analysis.setSchemaPartitionInfo(schemaPartitionInfo);
 
     return analysis;

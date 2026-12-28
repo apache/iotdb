@@ -48,7 +48,10 @@ import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.analyze.cache.partition.PartitionCache;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryReader;
 import org.apache.iotdb.mpp.rpc.thrift.TRegionRouteReq;
@@ -152,25 +155,38 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
   @Override
   public SchemaPartition getOrCreateSchemaPartition(
       final PathPatternTree patternTree, final String userName) {
+    return getOrCreateSchemaPartition(patternTree, userName, null);
+  }
+
+  @Override
+  public SchemaPartition getOrCreateSchemaPartition(
+      final PathPatternTree patternTree, final String userName, final MPPQueryContext context) {
     patternTree.constructTree();
     final List<IDeviceID> deviceIDs = patternTree.getAllDevicePatterns();
     final Map<String, List<IDeviceID>> databaseToDeviceMap =
         partitionCache.getDatabaseToDevice(deviceIDs, true, true, userName);
     SchemaPartition schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
     if (null == schemaPartition) {
-      try (final ConfigNodeClient client =
-          configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-        final TSchemaPartitionTableResp schemaPartitionTableResp =
-            client.getOrCreateSchemaPartitionTable(constructSchemaPartitionReq(patternTree));
-        if (schemaPartitionTableResp.getStatus().getCode()
-            == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-          schemaPartition = parseSchemaPartitionTableResp(schemaPartitionTableResp);
-          partitionCache.updateSchemaPartitionCache(
-              schemaPartitionTableResp.getSchemaPartitionTable());
-        } else {
-          throw new IoTDBRuntimeException(
-              schemaPartitionTableResp.getStatus().getMessage(),
-              schemaPartitionTableResp.getStatus().getCode());
+      final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+      final boolean treeLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      final boolean tableLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      try {
+        try (final ConfigNodeClient client =
+            configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+          final TSchemaPartitionTableResp schemaPartitionTableResp =
+              client.getOrCreateSchemaPartitionTable(constructSchemaPartitionReq(patternTree));
+          if (schemaPartitionTableResp.getStatus().getCode()
+              == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+            schemaPartition = parseSchemaPartitionTableResp(schemaPartitionTableResp);
+            partitionCache.updateSchemaPartitionCache(
+                schemaPartitionTableResp.getSchemaPartitionTable());
+          } else {
+            throw new IoTDBRuntimeException(
+                schemaPartitionTableResp.getStatus().getMessage(),
+                schemaPartitionTableResp.getStatus().getCode());
+          }
         }
       } catch (final ClientManagerException | TException e) {
         throw new StatementAnalyzeException(
@@ -178,6 +194,13 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
                 DataNodeQueryMessages
                     .QUERY_EXCEPTION_AN_ERROR_OCCURRED_WHEN_EXECUTING_GETORCREATESCHEMAPARTITION_4D22BE9B,
                 e.getMessage()));
+      } finally {
+        if (treeLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+        }
+        if (tableLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+        }
       }
     }
     return schemaPartition;

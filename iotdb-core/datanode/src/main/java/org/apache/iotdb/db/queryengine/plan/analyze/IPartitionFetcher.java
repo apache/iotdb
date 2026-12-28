@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
 import org.apache.iotdb.commons.partition.SchemaNodeManagementPartition;
 import org.apache.iotdb.commons.partition.SchemaPartition;
 import org.apache.iotdb.commons.path.PathPatternTree;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.mpp.rpc.thrift.TRegionRouteReq;
 
@@ -54,6 +55,11 @@ public interface IPartitionFetcher {
    * schemaPartition does not exist, then automatically create.
    */
   SchemaPartition getOrCreateSchemaPartition(PathPatternTree patternTree, String userName);
+
+  default SchemaPartition getOrCreateSchemaPartition(
+      PathPatternTree patternTree, String userName, MPPQueryContext context) {
+    return getOrCreateSchemaPartition(patternTree, userName);
+  }
 
   /**
    * Get data partition, used in query scenarios.

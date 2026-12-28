@@ -454,20 +454,52 @@ public class AnalyzeUtilsTest {
   }
 
   @Test
+  public void testPartitionRevalidationClearsPreviousFailureStatus() {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("failure_status_revalidation"));
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final Analysis analysis = new Analysis();
+    analysis.setFailStatus(new TSStatus(TSStatusCode.METADATA_ERROR.getStatusCode()));
+
+    lockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    try {
+      AnalyzeUtils.analyzeDataPartition(
+          analysis,
+          Collections.emptyList(),
+          "user",
+          (params, userName) -> Mockito.mock(DataPartition.class),
+          context,
+          () -> {
+            assertNull(analysis.getFailStatus());
+            return Collections.emptyList();
+          });
+    } finally {
+      lockManager.releaseReadLock(context);
+    }
+
+    assertNull(analysis.getFailStatus());
+  }
+
+  @Test
   public void testNullMeasurementIsATreeSchemaCacheMiss() {
     assertNull(new TreeDeviceNormalSchema("root.sg", false).getSchemaCacheEntry(null));
   }
 
   @Test
   public void testTreePartitionParamsSupportRowStatements() throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("row_partition_params"));
+    final SessionInfo session = Mockito.mock(SessionInfo.class);
+    Mockito.when(session.getDatabaseName()).thenReturn(java.util.Optional.of("root.other"));
+    context.setSession(session);
+
     final InsertRowStatement row = new InsertRowStatement();
     row.setDevicePath(new PartialPath("root.sg.d1"));
     row.setTime(1L);
 
     final List<DataPartitionQueryParam> rowParams =
-        AnalyzeUtils.computeTreeDataPartitionParams(row, null);
+        AnalyzeUtils.computeTreeDataPartitionParams(row, context);
     assertEquals(1, rowParams.size());
     assertEquals(row.getDevicePath().getIDeviceIDAsFullDevice(), rowParams.get(0).getDeviceID());
+    assertNull(rowParams.get(0).getDatabaseName());
     assertEquals(
         Collections.singletonList(row.getTimePartitionSlot()),
         rowParams.get(0).getTimePartitionSlotList());
@@ -475,9 +507,10 @@ public class AnalyzeUtilsTest {
     final InsertRowsOfOneDeviceStatement rowsOfOneDevice = new InsertRowsOfOneDeviceStatement();
     rowsOfOneDevice.setInsertRowStatementList(Collections.singletonList(row));
     final List<DataPartitionQueryParam> rowsParams =
-        AnalyzeUtils.computeTreeDataPartitionParams(rowsOfOneDevice, null);
+        AnalyzeUtils.computeTreeDataPartitionParams(rowsOfOneDevice, context);
     assertEquals(1, rowsParams.size());
     assertEquals(row.getDevicePath().getIDeviceIDAsFullDevice(), rowsParams.get(0).getDeviceID());
+    assertNull(rowsParams.get(0).getDatabaseName());
     assertEquals(
         Collections.singletonList(row.getTimePartitionSlot()),
         rowsParams.get(0).getTimePartitionSlotList());

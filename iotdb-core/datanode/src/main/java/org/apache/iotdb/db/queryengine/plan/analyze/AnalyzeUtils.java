@@ -282,7 +282,7 @@ public class AnalyzeUtils {
       InsertBaseStatement statement, MPPQueryContext context) {
     if (statement instanceof InsertTabletStatement) {
       DataPartitionQueryParam dataPartitionQueryParam =
-          getTreeDataPartitionQueryParam((InsertTabletStatement) statement, context);
+          getTreeDataPartitionQueryParam((InsertTabletStatement) statement);
       return Collections.singletonList(dataPartitionQueryParam);
     } else if (statement instanceof InsertMultiTabletsStatement) {
       InsertMultiTabletsStatement insertMultiTabletsStatement =
@@ -296,8 +296,7 @@ public class AnalyzeUtils {
                 k -> new HashSet<>());
         timePartitionSlotSet.addAll(insertTabletStatement.getTimePartitionSlots());
       }
-      return computeDataPartitionParams(
-          dataPartitionQueryParamMap, getDatabaseName(statement, context));
+      return computeDataPartitionParams(dataPartitionQueryParamMap, null);
     } else if (statement instanceof InsertRowsStatement) {
       final InsertRowsStatement insertRowsStatement = (InsertRowsStatement) statement;
       Map<IDeviceID, Set<TTimePartitionSlot>> dataPartitionQueryParamMap = new HashMap<>();
@@ -309,11 +308,10 @@ public class AnalyzeUtils {
                 k -> new HashSet<>());
         timePartitionSlotSet.add(insertRowStatement.getTimePartitionSlot());
       }
-      return computeDataPartitionParams(
-          dataPartitionQueryParamMap, getDatabaseName(statement, context));
+      return computeDataPartitionParams(dataPartitionQueryParamMap, null);
     } else if (statement instanceof InsertRowStatement) {
       return Collections.singletonList(
-          getTreeDataPartitionQueryParam((InsertRowStatement) statement, context));
+          getTreeDataPartitionQueryParam((InsertRowStatement) statement));
     } else if (statement instanceof InsertRowsOfOneDeviceStatement) {
       final InsertRowsOfOneDeviceStatement insertRowsOfOneDeviceStatement =
           (InsertRowsOfOneDeviceStatement) statement;
@@ -322,7 +320,6 @@ public class AnalyzeUtils {
           insertRowsOfOneDeviceStatement.getDevicePath().getIDeviceIDAsFullDevice());
       dataPartitionQueryParam.setTimePartitionSlotList(
           insertRowsOfOneDeviceStatement.getTimePartitionSlots());
-      dataPartitionQueryParam.setDatabaseName(getDatabaseName(statement, context));
       return Collections.singletonList(dataPartitionQueryParam);
     }
     throw new UnsupportedOperationException(
@@ -330,21 +327,19 @@ public class AnalyzeUtils {
   }
 
   private static DataPartitionQueryParam getTreeDataPartitionQueryParam(
-      InsertTabletStatement statement, MPPQueryContext context) {
+      InsertTabletStatement statement) {
     DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
     dataPartitionQueryParam.setDeviceID(statement.getDevicePath().getIDeviceIDAsFullDevice());
     dataPartitionQueryParam.setTimePartitionSlotList(statement.getTimePartitionSlots());
-    dataPartitionQueryParam.setDatabaseName(getDatabaseName(statement, context));
     return dataPartitionQueryParam;
   }
 
   private static DataPartitionQueryParam getTreeDataPartitionQueryParam(
-      InsertRowStatement statement, MPPQueryContext context) {
+      InsertRowStatement statement) {
     DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
     dataPartitionQueryParam.setDeviceID(statement.getDevicePath().getIDeviceIDAsFullDevice());
     dataPartitionQueryParam.setTimePartitionSlotList(
         Collections.singletonList(statement.getTimePartitionSlot()));
-    dataPartitionQueryParam.setDatabaseName(getDatabaseName(statement, context));
     return dataPartitionQueryParam;
   }
 
@@ -519,6 +514,7 @@ public class AnalyzeUtils {
         if (restoreSchemaValidationState != null) {
           restoreSchemaValidationState.run();
         }
+        analysis.setFailStatus(null);
         final List<DataPartitionQueryParam> validatedQueryParams = schemaRevalidation.get();
         if (analysis.isFinishQueryAfterAnalyze()) {
           return;
