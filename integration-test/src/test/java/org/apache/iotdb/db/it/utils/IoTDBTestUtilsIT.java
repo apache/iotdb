@@ -42,7 +42,6 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -122,16 +121,21 @@ public class IoTDBTestUtilsIT {
   @Test
   public void testCleanUserDatabasesAfterLateRecreation() throws SQLException {
     for (final boolean tableModel : new boolean[] {false, true}) {
-      final String database = tableModel ? "reset_db" : "root.reset_db";
+      final String database = tableModel ? "RESET_DB" : "root.reset_db";
       final String dialect = tableModel ? BaseEnv.TABLE_SQL_DIALECT : BaseEnv.TREE_SQL_DIALECT;
       try (final Connection connection = EnvFactory.getEnv().getConnection(dialect);
           final Statement statement = connection.createStatement()) {
         final String create = "CREATE DATABASE " + database;
         statement.execute(create);
-        TestUtils.awaitDatabaseRegionsRunningIfExists(
-            EnvFactory.getEnv(),
-            tableModel ? database.toUpperCase(Locale.ROOT) : database,
-            tableModel);
+        if (tableModel) {
+          statement.execute(
+              "CREATE TABLE " + database + ".readings (device STRING TAG, value INT64 FIELD)");
+          statement.execute("INSERT INTO " + database + ".readings VALUES (1, 'device1', 1)");
+        } else {
+          statement.execute(
+              "CREATE TIMESERIES " + database + ".d1.s1 WITH DATATYPE=INT64, ENCODING=PLAIN");
+        }
+        TestUtils.awaitDatabaseRegionsRunningIfExists(EnvFactory.getEnv(), database, tableModel);
         final AtomicBoolean observedEmpty = new AtomicBoolean();
         final AtomicBoolean recreated = new AtomicBoolean();
         final Statement racingStatement =
