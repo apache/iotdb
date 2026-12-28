@@ -669,6 +669,38 @@ public class QueryDataSetUtils {
     // or as soon as it would exceed the remaining budget, which reports the same failure.
     int remaining = buffer.remaining();
     long budgetRemaining = decodedSizeBudget.remainingDecodedAllocation();
+    // The decoded payload of the column is bounded by the bytes left in the buffer. When the
+    // remaining buffer fits the budget, the per-value charge cannot fail, so the whole column can
+    // be read from the backing array and charged once. This keeps the hot loop to an int load, an
+    // allocation and a copy.
+    if (buffer.hasArray() && remaining <= budgetRemaining) {
+      byte[] source = buffer.array();
+      int base = buffer.arrayOffset() + buffer.position();
+      int position = base;
+      int end = base + remaining;
+      for (int rowIndex = 0; rowIndex < size; rowIndex++) {
+        if (end - position < Integer.BYTES) {
+          validateBufferSize(Integer.BYTES, end - position);
+        }
+        int binarySize =
+            ((source[position] & 0xFF) << 24)
+                | ((source[position + 1] & 0xFF) << 16)
+                | ((source[position + 2] & 0xFF) << 8)
+                | (source[position + 3] & 0xFF);
+        position += Integer.BYTES;
+        if (binarySize < 0 || binarySize > end - position) {
+          validateBufferSize(binarySize, end - position);
+        }
+        byte[] binaryValue = new byte[binarySize];
+        System.arraycopy(source, position, binaryValue, 0, binarySize);
+        position += binarySize;
+        values[rowIndex] = new Binary(binaryValue);
+      }
+      int consumed = position - base;
+      buffer.position(buffer.position() + consumed);
+      decodedSizeBudget.consumeDecodedAllocation(consumed - (long) size * Integer.BYTES);
+      return values;
+    }
     long charged = 0;
     for (int rowIndex = 0; rowIndex < size; rowIndex++) {
       if (remaining < Integer.BYTES) {

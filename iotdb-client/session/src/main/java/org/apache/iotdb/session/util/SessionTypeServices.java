@@ -304,13 +304,24 @@ final class SessionTypeServices {
                 (tablet, columnIndex, out) -> {
                   LocalDate[] values = (LocalDate[]) tablet.getValues()[columnIndex];
                   int rows = tablet.getRowSize();
-                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Integer.BYTES);
                   byte[] buffer = out.buffer();
-                  for (int index = 0; index < rows; index++) {
-                    int value =
-                        isNull(bits, index) ? 0 : DateUtils.parseDateExpressionToInt(values[index]);
-                    putInt(buffer, position + index * Integer.BYTES, value);
+                  if (bits == null) {
+                    for (int index = 0; index < rows; index++) {
+                      putInt(
+                          buffer,
+                          position + index * Integer.BYTES,
+                          DateUtils.parseDateExpressionToInt(values[index]));
+                    }
+                  } else {
+                    for (int index = 0; index < rows; index++) {
+                      int value =
+                          isNull(bits, index)
+                              ? 0
+                              : DateUtils.parseDateExpressionToInt(values[index]);
+                      putInt(buffer, position + index * Integer.BYTES, value);
+                    }
                   }
                   out.setLength(position + rows * Integer.BYTES);
                 };
@@ -318,15 +329,21 @@ final class SessionTypeServices {
                 (tablet, columnIndex, out) -> {
                   long[] values = (long[]) tablet.getValues()[columnIndex];
                   int rows = tablet.getRowSize();
-                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Long.BYTES);
                   byte[] buffer = out.buffer();
-                  long lastNonNullValue = 0;
-                  for (int index = 0; index < rows; index++) {
-                    if (!isNull(bits, index)) {
-                      lastNonNullValue = values[index];
+                  if (bits == null) {
+                    for (int index = 0; index < rows; index++) {
+                      putLong(buffer, position + index * Long.BYTES, values[index]);
                     }
-                    putLong(buffer, position + index * Long.BYTES, lastNonNullValue);
+                  } else {
+                    long lastNonNullValue = 0;
+                    for (int index = 0; index < rows; index++) {
+                      if (!isNull(bits, index)) {
+                        lastNonNullValue = values[index];
+                      }
+                      putLong(buffer, position + index * Long.BYTES, lastNonNullValue);
+                    }
                   }
                   out.setLength(position + rows * Long.BYTES);
                 };
@@ -334,19 +351,28 @@ final class SessionTypeServices {
                 (tablet, columnIndex, out) -> {
                   float[] values = (float[]) tablet.getValues()[columnIndex];
                   int rows = tablet.getRowSize();
-                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Float.BYTES);
                   byte[] buffer = out.buffer();
-                  float lastNonNullValue = 0.0f;
-                  for (int index = 0; index < rows; index++) {
-                    if (!isNull(bits, index)) {
-                      lastNonNullValue = values[index];
+                  if (bits == null) {
+                    for (int index = 0; index < rows; index++) {
+                      // floatToIntBits like PlainEncoder, which collapses NaN payloads
+                      putInt(
+                          buffer,
+                          position + index * Float.BYTES,
+                          Float.floatToIntBits(values[index]));
                     }
-                    // floatToIntBits like PlainEncoder, which collapses NaN payloads
-                    putInt(
-                        buffer,
-                        position + index * Float.BYTES,
-                        Float.floatToIntBits(lastNonNullValue));
+                  } else {
+                    float lastNonNullValue = 0.0f;
+                    for (int index = 0; index < rows; index++) {
+                      if (!isNull(bits, index)) {
+                        lastNonNullValue = values[index];
+                      }
+                      putInt(
+                          buffer,
+                          position + index * Float.BYTES,
+                          Float.floatToIntBits(lastNonNullValue));
+                    }
                   }
                   out.setLength(position + rows * Float.BYTES);
                 };
@@ -354,19 +380,28 @@ final class SessionTypeServices {
                 (tablet, columnIndex, out) -> {
                   double[] values = (double[]) tablet.getValues()[columnIndex];
                   int rows = tablet.getRowSize();
-                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Double.BYTES);
                   byte[] buffer = out.buffer();
-                  double lastNonNullValue = 0.0;
-                  for (int index = 0; index < rows; index++) {
-                    if (!isNull(bits, index)) {
-                      lastNonNullValue = values[index];
+                  if (bits == null) {
+                    for (int index = 0; index < rows; index++) {
+                      // doubleToLongBits like PlainEncoder, which collapses NaN payloads
+                      putLong(
+                          buffer,
+                          position + index * Double.BYTES,
+                          Double.doubleToLongBits(values[index]));
                     }
-                    // doubleToLongBits like PlainEncoder, which collapses NaN payloads
-                    putLong(
-                        buffer,
-                        position + index * Double.BYTES,
-                        Double.doubleToLongBits(lastNonNullValue));
+                  } else {
+                    double lastNonNullValue = 0.0;
+                    for (int index = 0; index < rows; index++) {
+                      if (!isNull(bits, index)) {
+                        lastNonNullValue = values[index];
+                      }
+                      putLong(
+                          buffer,
+                          position + index * Double.BYTES,
+                          Double.doubleToLongBits(lastNonNullValue));
+                    }
                   }
                   out.setLength(position + rows * Double.BYTES);
                 };
@@ -374,15 +409,21 @@ final class SessionTypeServices {
                 (tablet, columnIndex, out) -> {
                   boolean[] values = (boolean[]) tablet.getValues()[columnIndex];
                   int rows = tablet.getRowSize();
-                  byte[] bits = bitmapBytes(tablet, columnIndex);
+                  byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Byte.BYTES);
                   byte[] buffer = out.buffer();
-                  boolean lastNonNullValue = false;
-                  for (int index = 0; index < rows; index++) {
-                    if (!isNull(bits, index)) {
-                      lastNonNullValue = values[index];
+                  if (bits == null) {
+                    for (int index = 0; index < rows; index++) {
+                      buffer[position + index] = (byte) (values[index] ? 1 : 0);
                     }
-                    buffer[position + index] = BytesUtils.boolToByte(lastNonNullValue);
+                  } else {
+                    boolean lastNonNullValue = false;
+                    for (int index = 0; index < rows; index++) {
+                      if (!isNull(bits, index)) {
+                        lastNonNullValue = values[index];
+                      }
+                      buffer[position + index] = (byte) (lastNonNullValue ? 1 : 0);
+                    }
                   }
                   out.setLength(position + rows);
                 };
@@ -412,16 +453,25 @@ final class SessionTypeServices {
     return position;
   }
 
-  private static byte[] bitmapBytes(Tablet tablet, int columnIndex) {
+  /**
+   * The column null bitmap, or {@code null} when no row in {@code [0, rows)} is null. A writer can
+   * then skip every null test; the bitmap write that follows the values keeps the original
+   * column-null decision, so an all-unmarked map is still reported the same way.
+   */
+  private static byte[] nullMask(Tablet tablet, int columnIndex, int rows) {
     BitMap[] bitMaps = tablet.getBitMaps();
-    if (bitMaps == null || bitMaps[columnIndex] == null) {
+    if (bitMaps == null) {
       return null;
     }
-    return bitMaps[columnIndex].getByteArray();
+    BitMap bitMap = bitMaps[columnIndex];
+    if (bitMap == null || bitMap.isAllUnmarked(rows)) {
+      return null;
+    }
+    return bitMap.getByteArray();
   }
 
   private static boolean isNull(byte[] bits, int index) {
-    return bits != null && (bits[index >>> 3] & (1 << (index & 7))) != 0;
+    return (bits[index >>> 3] & (1 << (index & 7))) != 0;
   }
 
   private static void putInt(byte[] buffer, int position, int value) {

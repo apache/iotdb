@@ -136,29 +136,49 @@ public class TabletEncoder {
     Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
     int rows = tablet.getRowSize();
     BitMap bitMap = tablet.getBitMaps() == null ? null : tablet.getBitMaps()[columnIndex];
-    byte[] bits = bitMap == null ? null : bitMap.getByteArray();
+    byte[] bits = bitMap == null || bitMap.isAllUnmarked(rows) ? null : bitMap.getByteArray();
     // Keep the destination array and position in locals: reading them back from the stream for
     // every row costs a virtual call and a field load on a path that is otherwise a memcpy.
     byte[] buffer = out.buffer();
     int position = out.length();
-    for (int row = 0; row < rows; row++) {
-      boolean isNull =
-          (bits != null && (bits[row >>> 3] & (1 << (row & 7))) != 0) || values[row] == null;
-      byte[] payload = isNull ? EMPTY_PAYLOAD : values[row].getValues();
-      int length = payload.length;
-      int required = position + Integer.BYTES + length;
-      if (required > buffer.length) {
-        out.ensureSize(required);
-        buffer = out.buffer();
+    if (bits == null) {
+      for (int row = 0; row < rows; row++) {
+        Binary value = values[row];
+        byte[] payload = value == null ? EMPTY_PAYLOAD : value.getValues();
+        int length = payload.length;
+        int required = position + Integer.BYTES + length;
+        if (required > buffer.length) {
+          out.ensureSize(required);
+          buffer = out.buffer();
+        }
+        buffer[position] = (byte) (length >>> 24);
+        buffer[position + 1] = (byte) (length >>> 16);
+        buffer[position + 2] = (byte) (length >>> 8);
+        buffer[position + 3] = (byte) length;
+        if (length != 0) {
+          System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+        }
+        position = required;
       }
-      buffer[position] = (byte) (length >>> 24);
-      buffer[position + 1] = (byte) (length >>> 16);
-      buffer[position + 2] = (byte) (length >>> 8);
-      buffer[position + 3] = (byte) length;
-      if (length != 0) {
-        System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+    } else {
+      for (int row = 0; row < rows; row++) {
+        boolean isNull = (bits[row >>> 3] & (1 << (row & 7))) != 0 || values[row] == null;
+        byte[] payload = isNull ? EMPTY_PAYLOAD : values[row].getValues();
+        int length = payload.length;
+        int required = position + Integer.BYTES + length;
+        if (required > buffer.length) {
+          out.ensureSize(required);
+          buffer = out.buffer();
+        }
+        buffer[position] = (byte) (length >>> 24);
+        buffer[position + 1] = (byte) (length >>> 16);
+        buffer[position + 2] = (byte) (length >>> 8);
+        buffer[position + 3] = (byte) length;
+        if (length != 0) {
+          System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+        }
+        position = required;
       }
-      position = required;
     }
     out.setLength(position);
   }
