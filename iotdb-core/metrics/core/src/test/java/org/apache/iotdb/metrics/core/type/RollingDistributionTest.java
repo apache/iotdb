@@ -23,8 +23,15 @@ import org.apache.iotdb.metrics.type.HistogramSnapshot;
 
 import org.junit.Test;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.DoubleSupplier;
+import java.util.function.LongSupplier;
 import java.util.stream.IntStream;
 
 import static org.junit.Assert.assertEquals;
@@ -80,11 +87,14 @@ public class RollingDistributionTest {
     IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
     histogram.update(1);
     assertTrue(histogram.takeSnapshot().hasSamples());
-    histogram.update(Long.MAX_VALUE);
-    HistogramSnapshot snapshot = histogram.takeSnapshot();
-    assertEquals(2, histogram.getCount());
-    assertEquals((double) Long.MAX_VALUE, snapshot.getMax(), 0);
-    assertTrue(snapshot.hasSamples());
+    for (int i = 0; i < 8; i++) {
+      histogram.update(Long.MAX_VALUE);
+      HistogramSnapshot snapshot = histogram.takeSnapshot();
+      assertEquals(i + 2, histogram.getCount());
+      assertEquals((double) Long.MAX_VALUE, snapshot.getMax(), 0);
+      assertEquals(1, snapshot.getValue(0.99), 0);
+      assertTrue(snapshot.hasSamples());
+    }
   }
 
   @Test
@@ -102,5 +112,100 @@ public class RollingDistributionTest {
     assertEquals(10_000, histogram.getCount());
     assertEquals(30_000, histogram.takeSnapshot().getSum(), 0);
     assertEquals(3, histogram.get99thPercentile(), 0);
+  }
+
+  @Test
+  public void testPendingWritesDoNotInflateMean() throws Exception {
+    PausingClock histogramClock = new PausingClock();
+    IoTDBHistogram histogram = new IoTDBHistogram(histogramClock);
+    checkPendingWrite(histogramClock, () -> histogram.update(10), histogram::getMean);
+    PausingClock timerClock = new PausingClock();
+    IoTDBTimer timer = new IoTDBTimer(timerClock);
+    checkPendingWrite(timerClock, () -> timer.update(10, TimeUnit.SECONDS), timer::getMean);
+  }
+
+  private void checkPendingWrite(PausingClock clock, Runnable write, DoubleSupplier mean)
+      throws Exception {
+    write.run();
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      clock.pauseNext.set(true);
+      Future<?> pending = pool.submit(write);
+      assertTrue(clock.paused.await(10, TimeUnit.SECONDS));
+      assertEquals(10, mean.getAsDouble(), 0);
+      clock.resume.countDown();
+      pending.get(10, TimeUnit.SECONDS);
+      assertEquals(10, mean.getAsDouble(), 0);
+    } finally {
+      clock.resume.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testRotationWhileScrapeIsPaused() throws Exception {
+    PausingClock clock = new PausingClock();
+    IoTDBHistogram histogram = new IoTDBHistogram(clock);
+    histogram.update(10);
+    ExecutorService pool = Executors.newFixedThreadPool(9);
+    try {
+      clock.pauseNext.set(true);
+      Future<HistogramSnapshot> scrape = pool.submit(histogram::takeSnapshot);
+      assertTrue(clock.paused.await(10, TimeUnit.SECONDS));
+      clock.now.set(30_000);
+      CountDownLatch start = new CountDownLatch(1);
+      Future<?>[] writers = new Future<?>[8];
+      for (int i = 0; i < writers.length; i++) {
+        writers[i] =
+            pool.submit(
+                () -> {
+                  start.await();
+                  histogram.update(10);
+                  return null;
+                });
+      }
+      start.countDown();
+      for (Future<?> writer : writers) {
+        writer.get(10, TimeUnit.SECONDS);
+      }
+      clock.resume.countDown();
+      assertEquals(10, scrape.get(10, TimeUnit.SECONDS).getMean(), 0);
+      assertEquals(9, histogram.getCount());
+      assertEquals(90, histogram.takeSnapshot().getSum(), 0);
+      clock.now.set(60_000);
+      // The original sample expired. All eight writes must still occupy the lower half of the
+      // distribution.
+      for (int i = 0; i < 8; i++) {
+        histogram.update(16);
+      }
+      assertEquals(10, histogram.get50thPercentile(), 0);
+      clock.now.set(90_000);
+      assertEquals(16, histogram.get50thPercentile(), 0);
+    } finally {
+      clock.resume.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  private static final class PausingClock implements LongSupplier {
+    private final AtomicLong now = new AtomicLong();
+    private final AtomicBoolean pauseNext = new AtomicBoolean();
+    private final CountDownLatch paused = new CountDownLatch(1);
+    private final CountDownLatch resume = new CountDownLatch(1);
+
+    @Override
+    public long getAsLong() {
+      long time = now.get();
+      if (pauseNext.compareAndSet(true, false)) {
+        paused.countDown();
+        try {
+          assertTrue(resume.await(30, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          throw new AssertionError(e);
+        }
+      }
+      return time;
+    }
   }
 }

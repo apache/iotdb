@@ -43,14 +43,13 @@ public class IoTDBTimer extends AbstractMetricMBean implements Timer, IoTDBTimer
   }
 
   public IoTDBTimer(LongSupplier clockMillis) {
-    distribution = new RollingDistribution(clockMillis);
+    distribution = new RollingDistribution(clockMillis, totalNanos::add);
   }
 
   @Override
   public void update(long duration, TimeUnit unit) {
     if (duration >= 0) {
       long nanos = unit.toNanos(duration);
-      totalNanos.add(nanos);
       distribution.record(nanos);
     }
   }

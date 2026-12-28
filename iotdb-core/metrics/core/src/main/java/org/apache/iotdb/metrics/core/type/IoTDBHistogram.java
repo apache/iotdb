@@ -36,7 +36,7 @@ public class IoTDBHistogram extends AbstractMetricMBean implements Histogram, Io
   }
 
   public IoTDBHistogram(LongSupplier clockMillis) {
-    distribution = new RollingDistribution(clockMillis);
+    distribution = new RollingDistribution(clockMillis, total::add);
   }
 
   @Override
@@ -67,7 +67,6 @@ public class IoTDBHistogram extends AbstractMetricMBean implements Histogram, Io
   @Override
   public void update(long value) {
     if (value >= 0) {
-      total.add(value);
       distribution.record(value);
     }
   }
