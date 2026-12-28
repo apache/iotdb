@@ -1688,8 +1688,11 @@ public abstract class AlignedTVList extends TVList {
           }
         }
       } else {
+        // Bitmap-marked rows are read from the byte array directly; getByteArray() would also
+        // allocate a copy per cell for the long-backed implementation.
+        byte[] marked = anyMarked ? inputBitMap.getByteArray() : null;
         for (int rowIndex = start; rowIndex < end; rowIndex++) {
-          if ((anyMarked && inputBitMap.isMarked(rowIndex))
+          if ((marked != null && (marked[rowIndex >>> 3] & (1 << (rowIndex & 7))) != 0)
               || (anyFailure
                   && results[rowIndex] != null
                   && results[rowIndex].code != TSStatusCode.SUCCESS_STATUS.getStatusCode())) {

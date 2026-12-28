@@ -592,6 +592,7 @@ public class TsFileProcessor {
       List<int[]> rangeList,
       List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList,
       TSStatus[] results,
+      boolean noFailure,
       long[] infoForMetrics)
       throws WriteProcessException {
     long memControlStartTime = System.nanoTime();
@@ -607,6 +608,9 @@ public class TsFileProcessor {
             ? new AlignedMemoryReservationState()
             : null;
     try {
+      // Without failures the results array never changes the aligned cost estimates, so the
+      // checks can skip per-row status tests.
+      TSStatus[] costResults = noFailure ? null : results;
       for (int rangeIndex = 0; rangeIndex < rangeList.size(); ++rangeIndex) {
         int[] range = rangeList.get(rangeIndex);
         int start = range[0];
@@ -617,7 +621,7 @@ public class TsFileProcessor {
                 start,
                 end,
                 deviceEndOffsetPairsList.get(rangeIndex),
-                results,
+                costResults,
                 alignedMemoryReservationState);
         totalMemIncrements.add(memIncrements);
       }
@@ -731,7 +735,12 @@ public class TsFileProcessor {
 
     WriteMemoryDelta memIncrements =
         scheduleMemoryBlock(
-            insertTabletNode, rangeList, deviceEndOffsetPairsList, results, infoForMetrics);
+            insertTabletNode,
+            rangeList,
+            deviceEndOffsetPairsList,
+            results,
+            noFailure,
+            infoForMetrics);
 
     clearDataRegionReplicaSet(insertTabletNode);
     long startTime = System.nanoTime();
