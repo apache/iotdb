@@ -925,6 +925,11 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
 
     allValueColDeletedMap =
         ignoreAllNullRows ? alignedWorkingListForFlush.getAllValueColDeletedMap() : null;
+    if (allValueColDeletedMap != null && allValueColDeletedMap.isAllUnmarked()) {
+      // Every row keeps at least one value. The map would skip nothing and would force the
+      // row-major encoding path, so treat it as absent and allow the column-oriented fast path.
+      allValueColDeletedMap = null;
+    }
 
     boolean hasDuplicateTimestamp = false;
 
