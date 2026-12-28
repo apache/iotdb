@@ -330,9 +330,14 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     }
     // One pass over the Binary columns serves the chunk-group accounting, the TVList accounting
     // and the append itself; the overwrite path reads the replaced cells instead.
+    long[] sharedBinaryBytes = writeResult.inputBinaryBytes();
     long[] appendedBinaryBytes =
-        list.computeAppendedBinaryBytes(
-            columnValues, columnBitMaps, destColumns, start, end, results);
+        sharedBinaryBytes != null
+                && orderedColumns != null
+                && sharedBinaryBytes.length == columnValues.length
+            ? sharedBinaryBytes
+            : list.computeAppendedBinaryBytes(
+                columnValues, columnBitMaps, destColumns, start, end, results);
     long reclaimedPhysicalTextPayloadBytes =
         list.putAlignedValuesWithMemoryDelta(
             times,

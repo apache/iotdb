@@ -91,6 +91,7 @@ public interface IWritableMemChunkGroup extends WALEntryValue {
     private long reclaimedMemSizeTextPayloadBytes;
     private long chunkGroupMemSizeDelta;
     private long memTableMemSizeDelta;
+    private long[] inputBinaryBytes;
 
     public int pointsInserted() {
       return pointsInserted;
@@ -122,6 +123,14 @@ public interface IWritableMemChunkGroup extends WALEntryValue {
 
     void addChunkGroupMemSizeDelta(long memSizeDelta) {
       chunkGroupMemSizeDelta += memSizeDelta;
+    }
+
+    long[] inputBinaryBytes() {
+      return inputBinaryBytes;
+    }
+
+    void setInputBinaryBytes(long[] inputBinaryBytes) {
+      this.inputBinaryBytes = inputBinaryBytes;
     }
 
     public long memTableMemSizeDelta() {

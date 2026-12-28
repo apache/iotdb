@@ -603,6 +603,8 @@ public class TsFileProcessor {
         insertTabletNode.isAligned()
             && rangeList.size() == 1
             && deviceEndOffsetPairsList.get(0).size() == 1;
+    boolean shareBinaryColumnBytes =
+        singleDeviceRange && insertTabletNode.getColumnCategories() == null;
     AlignedMemoryReservationState alignedMemoryReservationState =
         insertTabletNode.isAligned() && !singleDeviceRange
             ? new AlignedMemoryReservationState()
@@ -624,6 +626,12 @@ public class TsFileProcessor {
                 costResults,
                 alignedMemoryReservationState);
         totalMemIncrements.add(memIncrements);
+        if (shareBinaryColumnBytes) {
+          totalMemIncrements.binaryColumnBytes = memIncrements.binaryColumnBytes;
+        }
+      }
+      if (!shareBinaryColumnBytes) {
+        totalMemIncrements.binaryColumnBytes = null;
       }
       return totalMemIncrements;
     } catch (final WriteProcessException e) {
@@ -788,6 +796,9 @@ public class TsFileProcessor {
     int pointInserted = 0;
     IWritableMemChunkGroup.MemSizeWriteResult alignedWriteResult =
         insertTabletNode.isAligned() ? new IWritableMemChunkGroup.MemSizeWriteResult() : null;
+    if (alignedWriteResult != null && memIncrements.binaryColumnBytes != null) {
+      alignedWriteResult.setInputBinaryBytes(memIncrements.binaryColumnBytes);
+    }
     try {
       for (int rangeIndex = 0; rangeIndex < rangeList.size(); rangeIndex++) {
         final int[] rangePair = rangeList.get(rangeIndex);
@@ -1128,6 +1139,7 @@ public class TsFileProcessor {
                 || (state.workingList.isSorted() && state.workingList.getIndices() == null));
     long appendBytes = estimateAppendedArrayBytes(tablet, start, end, results, state);
     long overwriteBytes = 0;
+    long[] binaryColumnBytes = null;
     TSDataType[] types = tablet.getDataTypes();
     String[] measurements = tablet.getMeasurements();
     Object[] columns = tablet.getColumns();
@@ -1149,10 +1161,16 @@ public class TsFileProcessor {
             estimateSuffixArrayBytes(state, measurement, start, end, nulls, results, arrayBytes);
       }
       if (types[i].isBinary()) {
-        delta.binaryBytes +=
+        long columnBytes =
             MemUtils.getBinaryColumnSize((Binary[]) columns[i], start, end, results, nulls);
+        delta.binaryBytes += columnBytes;
+        if (binaryColumnBytes == null) {
+          binaryColumnBytes = new long[types.length];
+        }
+        binaryColumnBytes[i] = columnBytes;
       }
     }
+    delta.binaryColumnBytes = binaryColumnBytes;
     // The index reservation must survive an overwrite if a later range triggers the sort.
     long sortIndexBytes = state.advanceTablet(tablet.getTimes(), start, end, mayOverwrite);
     delta.arrayBytes += Math.max(appendBytes, overwriteBytes) + sortIndexBytes;
@@ -1893,6 +1911,12 @@ public class TsFileProcessor {
     private long arrayBytes;
     private long binaryBytes;
     private long metadataBytes;
+
+    /**
+     * Per input-column retained Binary bytes, only populated when the tablet has a single range and
+     * a single device so the sums can be reused by the MemTable append.
+     */
+    private long[] binaryColumnBytes;
 
     private WriteMemoryDelta() {}
 
