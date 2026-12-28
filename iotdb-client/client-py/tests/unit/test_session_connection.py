@@ -18,12 +18,16 @@
 
 import importlib
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from thrift.transport import TTransport
 
+from iotdb.Session import Session
+from iotdb.SessionPool import PoolConfig, SessionPool
+from iotdb.table_session_pool import TableSessionPool, TableSessionPoolConfig
 from iotdb.thrift.common.ttypes import TSStatus
-from iotdb.utils.exception import StatementExecutionException
+from iotdb.utils.exception import IoTDBConnectionException, StatementExecutionException
 
 
 class FakeSocket:
@@ -114,3 +118,41 @@ def test_session_retries_transport_error(monkeypatch):
         session.open()
 
     assert FailingClient.open_session_calls == 1 + session.RETRY_NUM
+
+
+@pytest.mark.parametrize("dialect", ["tree", "table"])
+@pytest.mark.parametrize("max_retry", [0, 1, 5])
+def test_pool_honors_max_retry_on_open(monkeypatch, dialect, max_retry):
+    connect = Mock(side_effect=IoTDBConnectionException("offline"))
+    monkeypatch.setattr(Session, "init_connection", connect)
+    node_urls = ["127.0.0.1:6667"]
+    if dialect == "table":
+        pool = TableSessionPool(
+            TableSessionPoolConfig(node_urls=node_urls, max_retry=max_retry)
+        )
+    else:
+        config = PoolConfig(node_urls=node_urls, max_retry=max_retry)
+        pool = SessionPool(config, max_pool_size=1, wait_timeout_in_ms=1000)
+
+    with pytest.raises(IoTDBConnectionException):
+        pool.get_session()
+
+    assert connect.call_count == 1 + max_retry
+
+
+def test_reconnect_rounds_are_local_to_each_session(monkeypatch):
+    connect = Mock()
+    monkeypatch.setattr(Session, "init_connection", connect)
+    node_urls = ["127.0.0.1:6667", "127.0.0.1:6668"]
+    pool = SessionPool(PoolConfig(node_urls=node_urls, max_retry=1), 1, 1000)
+    default_pool = SessionPool(PoolConfig(node_urls=node_urls), 1, 1000)
+    pooled = pool.get_session()
+    default_pooled = default_pool.get_session()
+    standalone = Session.init_from_node_urls(node_urls)
+    standalone.open()
+
+    connect.side_effect = IoTDBConnectionException("offline")
+    for session, rounds in [(pooled, 1), (default_pooled, 3), (standalone, 3)]:
+        connect.reset_mock()
+        assert not session.reconnect()
+        assert connect.call_count == rounds * len(node_urls)
