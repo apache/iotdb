@@ -50,6 +50,7 @@ public class TopicMeta {
 
   private static final Set<String> SOURCE_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
       Set.of(
+          "source",
           "user",
           "username",
           "password",
@@ -58,7 +59,7 @@ public class TopicMeta {
           "skipif",
           SystemConstant.SQL_DIALECT_KEY);
   private static final Set<String> SINK_NON_OVERRIDABLE_ATTRIBUTE_KEYS =
-      Set.of("topic", "consumer-group");
+      Set.of("sink", "topic", "consumer-group");
 
   private String topicName;
   private long creationTime; // unit in ms

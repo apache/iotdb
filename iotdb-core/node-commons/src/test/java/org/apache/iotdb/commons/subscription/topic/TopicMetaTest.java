@@ -192,6 +192,25 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testGeneratedPipeSelectorsCannotBeOverriddenByBackdoorAttributes() {
+    for (final String selectorKey :
+        new String[] {"source.source", "extractor.source", "sink.sink", "connector.sink"}) {
+      final TopicMeta topic = new TopicMeta("topic", 1L, Map.of(selectorKey, "overridden-plugin"));
+
+      final Map<String, String> sourceAttributes = topic.generateExtractorAttributes("subscriber");
+      final Map<String, String> sinkAttributes = topic.generateConnectorAttributes("group");
+
+      Assert.assertEquals("iotdb-source", sourceAttributes.get("source"));
+      Assert.assertEquals("subscription-sink", sinkAttributes.get("sink"));
+      if (selectorKey.startsWith("source.") || selectorKey.startsWith("extractor.")) {
+        Assert.assertFalse(sourceAttributes.containsKey(selectorKey));
+      } else {
+        Assert.assertFalse(sinkAttributes.containsKey(selectorKey));
+      }
+    }
+  }
+
+  @Test
   public void testSourceDatabaseNameAliasesOverrideAndAlterGeneratedAttributes() {
     final TopicMeta original =
         new TopicMeta(
