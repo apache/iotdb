@@ -73,6 +73,7 @@ import org.mockito.Mockito;
 import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
@@ -451,7 +452,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
             System.currentTimeMillis(),
             extractedResources);
         Assert.fail("Expected a missing-TsFile extraction failure");
-      } catch (final java.lang.reflect.InvocationTargetException e) {
+      } catch (final InvocationTargetException e) {
         Assert.assertTrue(e.getCause() instanceof PipeException);
         Assert.assertEquals(
             String.format(
@@ -655,7 +656,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
             System.currentTimeMillis(),
             extractedResources);
         Assert.fail("Expected extraction to reject the second snapshot change");
-      } catch (final java.lang.reflect.InvocationTargetException e) {
+      } catch (final InvocationTargetException e) {
         Assert.assertTrue(e.getCause() instanceof PipeException);
         Assert.assertEquals(
             "HistoricalTsFileSnapshotChangedException",
@@ -1048,7 +1049,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       try {
         unpinMethod.invoke(source, resource);
         Assert.fail("Expected the TsFile path resolution to fail");
-      } catch (final java.lang.reflect.InvocationTargetException e) {
+      } catch (final InvocationTargetException e) {
         Assert.assertTrue(e.getCause() instanceof IOException);
       }
 
@@ -1117,7 +1118,7 @@ public class PipeHistoricalDataRegionTsFileAndDeletionSourceTest {
       try {
         unpinMethod.invoke(source, resource);
         Assert.fail("Expected the mod path resolution to fail");
-      } catch (final java.lang.reflect.InvocationTargetException e) {
+      } catch (final InvocationTargetException e) {
         Assert.assertTrue(e.getCause() instanceof IOException);
       }
 
