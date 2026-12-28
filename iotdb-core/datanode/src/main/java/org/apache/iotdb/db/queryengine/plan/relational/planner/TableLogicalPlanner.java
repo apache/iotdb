@@ -458,7 +458,8 @@ public class TableLogicalPlanner {
         metadata.getOrCreateSchemaPartition(
             statement.getDatabase(),
             node.getPartitionKeyList(),
-            queryContext.getSession().getUserName());
+            queryContext.getSession().getUserName(),
+            queryContext);
     analysis.setSchemaPartitionInfo(partition);
 
     return node;

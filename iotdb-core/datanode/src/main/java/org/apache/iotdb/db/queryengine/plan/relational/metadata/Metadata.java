@@ -202,6 +202,14 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
   SchemaPartition getOrCreateSchemaPartition(
       final String database, final List<IDeviceID> deviceIDList, final String userName);
 
+  default SchemaPartition getOrCreateSchemaPartition(
+      final String database,
+      final List<IDeviceID> deviceIDList,
+      final String userName,
+      final MPPQueryContext context) {
+    return getOrCreateSchemaPartition(database, deviceIDList, userName);
+  }
+
   /**
    * For data query with completed id.
    *

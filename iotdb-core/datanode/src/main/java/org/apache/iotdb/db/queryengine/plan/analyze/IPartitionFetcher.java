@@ -157,6 +157,14 @@ public interface IPartitionFetcher {
   SchemaPartition getOrCreateSchemaPartition(
       final String database, final List<IDeviceID> deviceIDs, final String userName);
 
+  default SchemaPartition getOrCreateSchemaPartition(
+      final String database,
+      final List<IDeviceID> deviceIDs,
+      final String userName,
+      final MPPQueryContext context) {
+    return getOrCreateSchemaPartition(database, deviceIDs, userName);
+  }
+
   /**
    * For data query with completed id.
    *

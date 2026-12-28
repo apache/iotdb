@@ -1772,6 +1772,15 @@ public class TableMetadataImpl implements Metadata {
     return partitionFetcher.getOrCreateSchemaPartition(database, deviceIDList, userName);
   }
 
+  @Override
+  public SchemaPartition getOrCreateSchemaPartition(
+      final String database,
+      final List<IDeviceID> deviceIDList,
+      final String userName,
+      final MPPQueryContext context) {
+    return partitionFetcher.getOrCreateSchemaPartition(database, deviceIDList, userName, context);
+  }
+
   @TableModel
   @Override
   public SchemaPartition getSchemaPartition(

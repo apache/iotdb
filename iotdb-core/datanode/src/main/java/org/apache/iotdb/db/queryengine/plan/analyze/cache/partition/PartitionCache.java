@@ -63,6 +63,9 @@ import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.schemaengine.lease.MetadataLeaseManager;
 import org.apache.iotdb.db.schemaengine.schemaregion.utils.MetaUtils;
@@ -592,9 +595,23 @@ public class PartitionCache {
   @TableModel
   public void checkAndAutoCreateDatabase(
       final String database, final boolean isAutoCreate, final String userName) {
+    checkAndAutoCreateDatabase(database, isAutoCreate, userName, null);
+  }
+
+  @TableModel
+  public void checkAndAutoCreateDatabase(
+      final String database,
+      final boolean isAutoCreate,
+      final String userName,
+      final MPPQueryContext context) {
     failIfMetadataLeaseFenced();
     boolean isExisted = containsDatabase(database);
     if (!isExisted) {
+      final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+      final boolean treeLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      final boolean tableLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
       try {
         // try to fetch database from config node when miss
         fetchDatabaseAndUpdateCache(true);
@@ -609,6 +626,13 @@ public class PartitionCache {
                 DataNodeQueryMessages
                     .QUERY_EXCEPTION_AN_ERROR_OCCURRED_WHEN_EXECUTING_GETDEVICETODATABASE_S_CCA611CC,
                 e.getMessage()));
+      } finally {
+        if (treeLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+        }
+        if (tableLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+        }
       }
     }
   }

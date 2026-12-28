@@ -68,6 +68,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -488,7 +489,7 @@ public class AnalyzeUtilsTest {
   public void testTreePartitionParamsSupportRowStatements() throws Exception {
     final MPPQueryContext context = new MPPQueryContext(new QueryId("row_partition_params"));
     final SessionInfo session = Mockito.mock(SessionInfo.class);
-    Mockito.when(session.getDatabaseName()).thenReturn(java.util.Optional.of("root.other"));
+    Mockito.when(session.getDatabaseName()).thenReturn(Optional.of("root.other"));
     context.setSession(session);
 
     final InsertRowStatement row = new InsertRowStatement();
