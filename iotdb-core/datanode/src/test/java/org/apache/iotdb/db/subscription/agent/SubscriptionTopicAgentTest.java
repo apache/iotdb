@@ -21,7 +21,12 @@ package org.apache.iotdb.db.subscription.agent;
 
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
+import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
+import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.subscription.config.ConsumerConfig;
+import org.apache.iotdb.rpc.subscription.config.ConsumerConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 
 import org.junit.Assert;
@@ -30,6 +35,7 @@ import org.junit.Test;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.spy;
@@ -162,6 +168,59 @@ public class SubscriptionTopicAgentTest {
 
     Assert.assertNotNull(
         agent.handleTopicMetaChanges(List.of(createOwnedTopicMeta(1L, "owner-2", 1L))));
+  }
+
+  @Test
+  public void testConsumerGroupModelOverridesClientDialectForTopicChecks() {
+    final String consumerGroupId = "table-group-" + UUID.randomUUID();
+    final String consumerId = "consumer-" + UUID.randomUUID();
+    final Map<String, String> persistedConsumerAttributes = new HashMap<>();
+    persistedConsumerAttributes.put(ConsumerConstant.CONSUMER_ID_KEY, consumerId);
+    persistedConsumerAttributes.put(ConsumerConstant.CONSUMER_GROUP_ID_KEY, consumerGroupId);
+    persistedConsumerAttributes.put(
+        ConsumerConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TABLE_VALUE);
+    final ConsumerGroupMeta consumerGroupMeta =
+        new ConsumerGroupMeta(
+            consumerGroupId,
+            System.currentTimeMillis(),
+            new ConsumerMeta(consumerId, System.currentTimeMillis(), persistedConsumerAttributes));
+    Assert.assertNull(
+        SubscriptionAgent.consumer().handleSingleConsumerGroupMetaChanges(consumerGroupMeta));
+
+    try {
+      final String topicName = "topic-" + UUID.randomUUID();
+      final SubscriptionTopicAgent agent = new SubscriptionTopicAgent();
+      final Map<String, String> treeTopicAttributes = new HashMap<>();
+      treeTopicAttributes.put(
+          SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE);
+      Assert.assertNull(
+          agent.handleSingleTopicMetaChanges(new TopicMeta(topicName, 1L, treeTopicAttributes)));
+
+      final Map<String, String> tableTopicAttributes = new HashMap<>();
+      tableTopicAttributes.put(
+          SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TABLE_VALUE);
+      final TopicMeta tableTopicMeta = new TopicMeta(topicName, 1L, tableTopicAttributes);
+      tableTopicMeta.transferOwner("owner-1", 1L);
+      Assert.assertNull(agent.handleSingleTopicMetaChanges(tableTopicMeta));
+
+      final Map<String, String> clientConsumerAttributes = new HashMap<>();
+      clientConsumerAttributes.put(ConsumerConstant.CONSUMER_ID_KEY, consumerId);
+      clientConsumerAttributes.put(ConsumerConstant.CONSUMER_GROUP_ID_KEY, consumerGroupId);
+      clientConsumerAttributes.put(
+          ConsumerConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE);
+      final ConsumerConfig clientConsumerConfig = new ConsumerConfig(clientConsumerAttributes);
+
+      Assert.assertEquals(
+          TSStatusCode.SUBSCRIPTION_OWNER_REQUIRED.getStatusCode(),
+          agent.checkTopicOwner(clientConsumerConfig, topicName).getCode());
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          agent
+              .checkTopicReadPermissions("root", clientConsumerConfig, List.of(topicName))
+              .getCode());
+    } finally {
+      SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
+    }
   }
 
   private static TopicMeta createOwnedTopicMeta(

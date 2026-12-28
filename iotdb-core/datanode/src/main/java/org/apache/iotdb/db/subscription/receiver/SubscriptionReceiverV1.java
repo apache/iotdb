@@ -156,6 +156,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
 
   private static final AtomicLong NODE_RETIREMENT_VERSION = new AtomicLong();
 
+  private final IClientManager<ConfigRegionId, ConfigNodeClient> subscriptionClientManager;
+
   private final ThreadLocal<ConsumerConfig> consumerConfigThreadLocal = new ThreadLocal<>();
   private final ThreadLocal<PollTimer> pollTimerThreadLocal = new ThreadLocal<>();
   private volatile String authenticatedUsername;
@@ -172,6 +174,15 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
   private boolean connectionExited;
   private boolean timeoutCleanupSuspended;
   private long observedNodeRetirementVersion = NODE_RETIREMENT_VERSION.get();
+
+  public SubscriptionReceiverV1() {
+    this(CONFIG_NODE_CLIENT_MANAGER);
+  }
+
+  SubscriptionReceiverV1(
+      final IClientManager<ConfigRegionId, ConfigNodeClient> subscriptionClientManager) {
+    this.subscriptionClientManager = subscriptionClientManager;
+  }
 
   @Override
   public final TPipeSubscribeResp handle(final TPipeSubscribeReq req) {
@@ -1540,10 +1551,10 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
     // TODO: broker TTL if no consumer in consumer group
   }
 
-  private void subscribe(final ConsumerConfig consumerConfig, final Set<String> topicNames)
+  void subscribe(final ConsumerConfig consumerConfig, final Set<String> topicNames)
       throws SubscriptionException {
     try (final ConfigNodeClient configNodeClient =
-        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+        subscriptionClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TSubscribeReq req =
           new TSubscribeReq()
               .setConsumerId(consumerConfig.getConsumerId())
@@ -1592,7 +1603,7 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
   void unsubscribe(final ConsumerConfig consumerConfig, final Set<String> topicNames)
       throws SubscriptionException {
     try (final ConfigNodeClient configNodeClient =
-        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+        subscriptionClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TUnsubscribeReq req =
           new TUnsubscribeReq()
               .setConsumerId(consumerConfig.getConsumerId())
