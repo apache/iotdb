@@ -77,6 +77,18 @@ public class TabletEncoderCompressionTest {
   }
 
   @Test
+  public void reusableTimeBufferMatchesFreshEncoding() {
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Arrays.asList(TSEncoding.PLAIN, TSEncoding.PLAIN));
+    Tablet tablet = randomLongTablet(64, new Random(5));
+    byte[] expected = sentBytes(encoder.encodeTime(tablet));
+    ByteBuffer buffer = ByteBuffer.allocate(tablet.getRowSize() * Long.BYTES);
+    Assert.assertArrayEquals(expected, sentBytes(encoder.encodeTime(tablet, buffer)));
+    Assert.assertArrayEquals(expected, sentBytes(encoder.encodeTime(tablet, buffer)));
+  }
+
+  @Test
   public void reusableValueBufferMatchesFreshEncoding() {
     TabletEncoder encoder = new TabletEncoder(CompressionType.UNCOMPRESSED, ALL_PLAIN);
     Tablet big = randomLongTablet(64, new Random(3));

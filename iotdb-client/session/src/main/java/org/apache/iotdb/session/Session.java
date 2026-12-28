@@ -206,6 +206,9 @@ public class Session implements ISession {
   private static final ThreadLocal<TabletValueBuffer> VALUE_BUFFER =
       ThreadLocal.withInitial(TabletValueBuffer::new);
 
+  private static final ThreadLocal<ByteBuffer> TIME_BUFFER =
+      ThreadLocal.withInitial(() -> ByteBuffer.allocate(0));
+
   private static final int MAX_REUSABLE_VALUE_BUFFER_BYTES = 4 * 1024 * 1024;
   private static final String UNSPECIFIED_DATABASE_KEY = "";
 
@@ -3590,7 +3593,16 @@ public class Session implements ISession {
     // The generated binary setters deep-copy the buffer. The request is serialized on this
     // thread before the value buffer can be reused, and the bytes are not mutated afterwards, so
     // hand the buffers over directly instead of copying up to a megabyte per tablet.
-    request.timestamps = encoder.encodeTime(filtered);
+    int timeBytes = filtered.getRowSize() * Long.BYTES;
+    ByteBuffer timeBuffer = TIME_BUFFER.get();
+    if (timeBuffer.capacity() < timeBytes) {
+      timeBuffer = ByteBuffer.allocate(timeBytes);
+      TIME_BUFFER.set(timeBuffer);
+    }
+    request.timestamps = encoder.encodeTime(filtered, timeBuffer);
+    if (timeBuffer.capacity() > MAX_REUSABLE_VALUE_BUFFER_BYTES) {
+      TIME_BUFFER.remove();
+    }
     TabletValueBuffer valueBuffer = VALUE_BUFFER.get();
     ByteBuffer values = encoder.encodeValues(filtered, valueBuffer);
     if (valueBuffer.buffer().length > MAX_REUSABLE_VALUE_BUFFER_BYTES) {

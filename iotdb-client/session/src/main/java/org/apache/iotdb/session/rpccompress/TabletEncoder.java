@@ -63,6 +63,30 @@ public class TabletEncoder {
       // the same bytes as PlainEncoder (big-endian longs), written in one go
       return compressBuffer(SessionUtils.getTimeBuffer(tablet));
     }
+    return encodeTimeNonPlain(tablet);
+  }
+
+  /**
+   * Encodes the time column into a caller-provided buffer for PLAIN encoding. Other encodings
+   * ignore the buffer and allocate their own. The returned buffer aliases {@code reusable}.
+   */
+  public ByteBuffer encodeTime(Tablet tablet, ByteBuffer reusable) {
+    if (encodingList.get(0) == TSEncoding.PLAIN) {
+      int rows = tablet.getRowSize();
+      if (reusable.capacity() < rows * Long.BYTES) {
+        throw new IllegalArgumentException("reusable time buffer is too small");
+      }
+      reusable.clear();
+      for (int i = 0; i < rows; i++) {
+        reusable.putLong(tablet.getTimestamp(i));
+      }
+      reusable.flip();
+      return compressBuffer(reusable);
+    }
+    return encodeTimeNonPlain(tablet);
+  }
+
+  private ByteBuffer encodeTimeNonPlain(Tablet tablet) {
     Encoder encoder =
         TSEncodingBuilder.getEncodingBuilder(encodingList.get(0)).getEncoder(TSDataType.INT64);
     PublicBAOS baos = new PublicBAOS();
