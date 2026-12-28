@@ -61,7 +61,10 @@ public enum Type {
   STRING((byte) 11),
 
   /* OBJECT */
-  OBJECT((byte) 12);
+  OBJECT((byte) 12),
+
+  /* VARIANT */
+  VARIANT((byte) 13);
 
   private final byte dataType;
 

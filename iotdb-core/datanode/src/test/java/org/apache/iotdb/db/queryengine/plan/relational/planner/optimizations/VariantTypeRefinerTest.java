@@ -30,14 +30,19 @@ import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedOb
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ResolvedFunction;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Assignments;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganizationSpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionProcessorNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticBinaryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
@@ -46,12 +51,20 @@ import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.execution.warnings.WarningCollector;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Analysis;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableArgumentAnalysis;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableFunctionInvocationAnalysis;
 import org.apache.iotdb.db.queryengine.plan.relational.execution.querystats.PlanOptimizersStatsCollector;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.TableMetadataImpl;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.IrTypeAnalyzer;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode;
+import org.apache.iotdb.udf.api.relational.TableFunction;
+import org.apache.iotdb.udf.api.relational.table.MapTableFunctionHandle;
+import org.apache.iotdb.udf.api.relational.table.TableFunctionAnalysis;
+import org.apache.iotdb.udf.api.relational.table.argument.Argument;
+import org.apache.iotdb.udf.api.relational.table.argument.ScalarArgument;
+import org.apache.iotdb.udf.api.relational.table.argument.TableArgument;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
@@ -122,9 +135,9 @@ public class VariantTypeRefinerTest {
       PlanNode plan, SymbolAllocator symbolAllocator, Analysis analysis) {
     PlannerContext plannerContext =
         new PlannerContext(new TableMetadataImpl(), new InternalTypeManager());
-    VariantTypeRefiner refiner =
-        new VariantTypeRefiner(plannerContext, new IrTypeAnalyzer(plannerContext));
+    VariantTypeRefiner refiner = new VariantTypeRefiner(new IrTypeAnalyzer(plannerContext));
     MPPQueryContext queryContext = new MPPQueryContext(new QueryId("variant_refiner"));
+    queryContext.setHasVariantColumn(true);
     return refiner.optimize(
         plan,
         new PlanOptimizer.Context(
@@ -153,6 +166,24 @@ public class VariantTypeRefinerTest {
             FunctionNullability.getAggregationFunctionNullability(signatureArgumentTypes.size()));
     return new AggregationNode.Aggregation(
         function, arguments, false, Optional.empty(), Optional.empty(), Optional.empty());
+  }
+
+  private static WindowNode.Function windowFunction(
+      String name,
+      FunctionKind kind,
+      List<Type> signatureArgumentTypes,
+      List<Expression> arguments) {
+    ResolvedFunction function =
+        new ResolvedFunction(
+            new BoundSignature(name, VARIANT, ImmutableList.copyOf(signatureArgumentTypes)),
+            new FunctionId(name),
+            kind,
+            true,
+            kind == FunctionKind.WINDOW
+                ? FunctionNullability.getWindowFunctionNullability(signatureArgumentTypes.size())
+                : FunctionNullability.getAggregationFunctionNullability(
+                    signatureArgumentTypes.size()));
+    return new WindowNode.Function(function, arguments, WindowNode.Frame.DEFAULT_FRAME, false);
   }
 
   @Test
@@ -292,5 +323,140 @@ public class VariantTypeRefinerTest {
           symbol == firstV || symbol == modeV ? TSDataType.VARIANT : TSDataType.INT64;
       assertEquals(symbol.getName(), expected, updatedHeaders.get(i).getColumnType());
     }
+  }
+
+  @Test
+  public void testWindowFunctionOutputsRefined() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol firstValue = new Symbol("first_value_v");
+    Symbol lagV = new Symbol("lag_v");
+    Symbol minV = new Symbol("min_v");
+    Symbol first = new Symbol("first_v");
+
+    Map<Symbol, WindowNode.Function> functions = new LinkedHashMap<>();
+    functions.put(
+        firstValue,
+        windowFunction(
+            "first_value",
+            FunctionKind.WINDOW,
+            List.of(VARIANT),
+            List.of(new SymbolReference("v"))));
+    functions.put(
+        lagV,
+        windowFunction(
+            "lag", FunctionKind.WINDOW, List.of(VARIANT), List.of(new SymbolReference("v"))));
+    functions.put(
+        minV,
+        windowFunction(
+            "min", FunctionKind.AGGREGATE, List.of(VARIANT), List.of(new SymbolReference("v"))));
+    functions.put(
+        first,
+        windowFunction(
+            "first", FunctionKind.AGGREGATE, List.of(VARIANT), List.of(new SymbolReference("v"))));
+
+    List<Symbol> outputs = new ArrayList<>(functions.keySet());
+    List<ColumnHeader> columnHeaders = new ArrayList<>(outputs.size());
+    for (Symbol symbol : outputs) {
+      symbolAllocator.newSymbol(symbol.getName(), VARIANT);
+      columnHeaders.add(new ColumnHeader(symbol.getName(), TSDataType.VARIANT));
+    }
+
+    DeviceTableScanNode scan = scanWithSummary(int64Summary());
+    WindowNode windowNode =
+        new WindowNode(
+            new PlanNodeId("window"),
+            scan,
+            new DataOrganizationSpecification(Collections.emptyList(), Optional.empty()),
+            functions,
+            Optional.empty(),
+            Collections.emptySet(),
+            0);
+    OutputNode output =
+        new OutputNode(
+            new PlanNodeId("output"),
+            windowNode,
+            outputs.stream().map(Symbol::getName).toList(),
+            outputs);
+    Analysis analysis = newAnalysis();
+    DatasetHeader header = new DatasetHeader(columnHeaders, false);
+    analysis.setRespDatasetHeader(header);
+
+    optimize(output, symbolAllocator, analysis);
+
+    // only the value-type aggregate window follows the refined column type
+    assertSame(INT64, symbolType(symbolAllocator, minV));
+    // the value window functions and the raw first aggregate keep the VARIANT value
+    assertSame(VARIANT, symbolType(symbolAllocator, firstValue));
+    assertSame(VARIANT, symbolType(symbolAllocator, lagV));
+    assertSame(VARIANT, symbolType(symbolAllocator, first));
+
+    List<ColumnHeader> updatedHeaders = header.getColumnHeaders();
+    for (int i = 0; i < outputs.size(); i++) {
+      TSDataType expected = outputs.get(i) == minV ? TSDataType.INT64 : TSDataType.VARIANT;
+      assertEquals(outputs.get(i).getName(), expected, updatedHeaders.get(i).getColumnType());
+    }
+  }
+
+  @Test
+  public void testTableFunctionReanalysisWithRefinedFieldTypes() throws Exception {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    DeviceTableScanNode scan = scanWithSummary(int64Summary());
+
+    // analyze-time arguments of sample(TABLE t, N => 4): v is still a VARIANT placeholder
+    TableArgument dataArgument =
+        new TableArgument(
+            List.of(Optional.of("time"), Optional.of("v")),
+            List.of(
+                org.apache.iotdb.udf.api.type.Type.TIMESTAMP,
+                org.apache.iotdb.udf.api.type.Type.VARIANT),
+            Collections.emptyList(),
+            Collections.emptyList(),
+            false);
+    Map<String, Argument> passedArguments = new LinkedHashMap<>();
+    passedArguments.put("DATA", dataArgument);
+    passedArguments.put("N", new ScalarArgument(org.apache.iotdb.udf.api.type.Type.INT32, 4));
+    TableFunction sample = TEST_MATADATA.getTableFunction("sample");
+    TableFunctionAnalysis analyzeTime = sample.analyze(passedArguments);
+
+    PlanNodeId nodeId = new PlanNodeId("sample");
+    Analysis analysis = newAnalysis();
+    analysis.setTableFunctionNodeAnalysis(
+        nodeId,
+        new TableFunctionInvocationAnalysis(
+            "sample",
+            passedArguments,
+            analyzeTime.getTableFunctionHandle(),
+            ImmutableList.of(
+                TableArgumentAnalysis.builder()
+                    .withArgumentName("DATA")
+                    .withRelation(new Table(QualifiedName.of("testdb", "table1")))
+                    .build()),
+            analyzeTime.getRequiredColumns(),
+            analyzeTime.getProperColumnSchema().get().getFields().size(),
+            false));
+
+    // the proper outputs carry the analyze-time schema: time TIMESTAMP, v VARIANT placeholder
+    Symbol outTime = symbolAllocator.newSymbol("out_time", TIMESTAMP);
+    Symbol outV = symbolAllocator.newSymbol("out_v", VARIANT);
+    TableFunctionProcessorNode node =
+        new TableFunctionProcessorNode(
+            nodeId,
+            "sample",
+            ImmutableList.of(outTime, outV),
+            Optional.of(scan),
+            Optional.empty(),
+            ImmutableList.of(TIME, V),
+            Optional.empty(),
+            false,
+            analyzeTime.getTableFunctionHandle(),
+            false);
+
+    optimize(node, symbolAllocator, analysis);
+
+    // the re-run analysis derives the proper output type and the handle's OUTPUT_TYPES from the
+    // refined field type
+    assertSame(INT64, symbolType(symbolAllocator, outV));
+    MapTableFunctionHandle handle = (MapTableFunctionHandle) node.getTableFunctionHandle();
+    assertEquals("TIMESTAMP,INT64", handle.getProperty("OUTPUT_TYPES"));
   }
 }

@@ -363,7 +363,7 @@ public class LogicalOptimizeFactory {
         simplifyOptimizer,
         // Re-infer VARIANT placeholder expression types from the superType recorded by
         // PushPredicateIntoTableScan's fetchSchema; no-op when the plan has no VARIANT column.
-        new VariantTypeRefiner(plannerContext, typeAnalyzer),
+        new VariantTypeRefiner(typeAnalyzer),
         new IterativeOptimizer(
             plannerContext,
             ruleStats,

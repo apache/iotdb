@@ -47,8 +47,10 @@ import static org.apache.iotdb.commons.i18n.CommonMessages.EXCEPTION_COLUMN_LACK
 import static org.apache.iotdb.commons.utils.CommonDateTimeUtils.saturateToLong;
 
 public class WindowTVFUtils {
+  // VARIANT is accepted as a placeholder at analyze time; the FE refiner re-runs the analysis
+  // with the column superType once it is known
   private static final Set<Type> ALLOWED_CALCULATION_TYPES =
-      Set.of(Type.DOUBLE, Type.FLOAT, Type.INT32, Type.INT64);
+      Set.of(Type.DOUBLE, Type.FLOAT, Type.INT32, Type.INT64, Type.VARIANT);
 
   private static final Set<Type> SUPPORTED_PARTITION_TYPES =
       new HashSet<>(
@@ -62,7 +64,8 @@ public class WindowTVFUtils {
               Type.TIMESTAMP,
               Type.DATE,
               Type.BLOB,
-              Type.STRING));
+              Type.STRING,
+              Type.VARIANT));
 
   /**
    * Find the index of the column in the table argument.

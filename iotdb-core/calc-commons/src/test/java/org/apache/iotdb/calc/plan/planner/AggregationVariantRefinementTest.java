@@ -207,4 +207,25 @@ public class AggregationVariantRefinementTest {
         List.of(TSDataType.VARIANT),
         resolve("min", List.of(VARIANT), List.of(ref("v")), false, provider));
   }
+
+  @Test
+  public void testWindowAggregateSharesAggregateRefinement() {
+    MapTypeProvider provider = new MapTypeProvider().put(new Symbol("v"), INT64);
+
+    // window aggregates have no DISTINCT and resolve the refined symbol type like group aggregates
+    assertEquals(
+        List.of(TSDataType.INT64),
+        TableOperatorGenerator.resolveAggregationArgumentTypes(
+            aggregation("sum", List.of(VARIANT), List.of(ref("v")), false).getResolvedFunction(),
+            List.of(ref("v")),
+            false,
+            provider));
+    assertEquals(
+        List.of(TSDataType.VARIANT),
+        TableOperatorGenerator.resolveAggregationArgumentTypes(
+            aggregation("first", List.of(VARIANT), List.of(ref("v")), false).getResolvedFunction(),
+            List.of(ref("v")),
+            false,
+            provider));
+  }
 }

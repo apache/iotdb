@@ -55,6 +55,13 @@ public class VariationTableFunction implements TableFunction {
   private static final String DELTA_PARAMETER_NAME = "DELTA";
   private static final String IGNORE_NULL_PARAMETER_NAME = "IGNORE_NULL";
 
+  // VARIANT is accepted as a placeholder at analyze time; the FE refiner re-runs the analysis
+  // with the column superType once it is known
+  private static final ImmutableSet<Type> VARIATION_ALL_TYPES =
+      ImmutableSet.<Type>builder().addAll(Type.allTypes()).add(Type.VARIANT).build();
+  private static final ImmutableSet<Type> VARIATION_NUMERIC_TYPES =
+      ImmutableSet.<Type>builder().addAll(Type.numericTypes()).add(Type.VARIANT).build();
+
   @Override
   public List<ParameterSpecification> getArgumentsSpecifications() {
     return Arrays.asList(
@@ -88,9 +95,7 @@ public class VariationTableFunction implements TableFunction {
           findColumnIndex(
               tableArgument,
               expectedFieldName,
-              delta == 0
-                  ? ImmutableSet.copyOf(Type.allTypes())
-                  : ImmutableSet.copyOf(Type.numericTypes()));
+              delta == 0 ? VARIATION_ALL_TYPES : VARIATION_NUMERIC_TYPES);
     } catch (UDFTypeMismatchException e) {
       // print more information for the exception
       throw new UDFTypeMismatchException(

@@ -112,6 +112,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.function.BoundSignat
 import org.apache.iotdb.commons.queryengine.plan.relational.function.FunctionKind;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.ITableFunctionFactory;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ResolvedFunction;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganizationSpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
@@ -1313,14 +1314,8 @@ public abstract class TableOperatorGenerator<
 
   private void validateVariantAggregation(AggregationNode node, ITableTypeProvider typeProvider) {
     for (AggregationNode.Aggregation aggregation : node.getAggregations().values()) {
-      List<Type> argumentTypes = new ArrayList<>(aggregation.getArguments().size());
-      for (Expression argument : aggregation.getArguments()) {
-        Symbol argumentSymbol = Symbol.from(argument);
-        argumentTypes.add(
-            typeProvider.isSymbolExist(argumentSymbol)
-                ? typeProvider.getTableModelType(argumentSymbol)
-                : null);
-      }
+      List<Type> argumentTypes =
+          resolveArgumentSymbolTypes(aggregation.getArguments(), typeProvider);
       String functionName = aggregation.getResolvedFunction().getSignature().getName();
       VariantOperatorValidator.validateAggregate(functionName, argumentTypes);
       // DISTINCT aggregation keys and approx_count_distinct values are hashed by type, like GROUP
@@ -1338,6 +1333,20 @@ public abstract class TableOperatorGenerator<
     }
   }
 
+  /** Resolves the declared (refined) symbol type of each aggregate argument, null if absent. */
+  private static List<Type> resolveArgumentSymbolTypes(
+      List<Expression> arguments, ITableTypeProvider typeProvider) {
+    List<Type> argumentTypes = new ArrayList<>(arguments.size());
+    for (Expression argument : arguments) {
+      Symbol argumentSymbol = Symbol.from(argument);
+      argumentTypes.add(
+          typeProvider.isSymbolExist(argumentSymbol)
+              ? typeProvider.getTableModelType(argumentSymbol)
+              : null);
+    }
+    return argumentTypes;
+  }
+
   /**
    * The aggregation signature carries the analyze-time VARIANT placeholder for VARIANT arguments;
    * the FE VariantTypeRefiner replaced the refined symbol type with the column superType, so the
@@ -1347,12 +1356,28 @@ public abstract class TableOperatorGenerator<
    */
   static List<TSDataType> resolveAggregationArgumentTypes(
       AggregationNode.Aggregation aggregation, ITableTypeProvider typeProvider) {
-    List<Type> signatureTypes = aggregation.getResolvedFunction().getSignature().getArgumentTypes();
-    List<Expression> arguments = aggregation.getArguments();
+    return resolveAggregationArgumentTypes(
+        aggregation.getResolvedFunction(),
+        aggregation.getArguments(),
+        aggregation.isDistinct(),
+        typeProvider);
+  }
+
+  /**
+   * Window aggregates share the aggregate argument refinement: the window function carries no
+   * DISTINCT and its accumulator is built from the same refined argument types.
+   */
+  static List<TSDataType> resolveAggregationArgumentTypes(
+      ResolvedFunction resolvedFunction,
+      List<Expression> arguments,
+      boolean distinct,
+      ITableTypeProvider typeProvider) {
+    String functionName = resolvedFunction.getSignature().getName();
+    List<Type> signatureTypes = resolvedFunction.getSignature().getArgumentTypes();
     List<TSDataType> argumentTypes = new ArrayList<>(signatureTypes.size());
     for (int i = 0; i < signatureTypes.size(); i++) {
       TSDataType signatureType = InternalTypeManager.getTSDataType(signatureTypes.get(i));
-      if (isRefinableVariantArgument(aggregation, i)
+      if (isRefinableVariantArgument(functionName, distinct, i)
           && signatureType == TSDataType.VARIANT
           && i < arguments.size()
           && arguments.get(i) instanceof SymbolReference) {
@@ -1376,13 +1401,12 @@ public abstract class TableOperatorGenerator<
    * max_by/min_by (argument 1) is compared like min/max, so it keeps the refined superType;
    * count/count_if never read the argument type unless DISTINCT hashes it.
    */
-  static boolean isRefinableVariantArgument(AggregationNode.Aggregation aggregation, int position) {
-    if (aggregation.isDistinct()) {
+  static boolean isRefinableVariantArgument(String functionName, boolean distinct, int position) {
+    if (distinct) {
       // DISTINCT hashes the argument by its type, like GROUP BY keys
       return true;
     }
-    String name =
-        aggregation.getResolvedFunction().getSignature().getName().toLowerCase(Locale.ENGLISH);
+    String name = functionName.toLowerCase(Locale.ENGLISH);
     if (VARIANT_RAW_VALUE_KEY_AGGREGATES.contains(name)) {
       return position == 1;
     }
@@ -2257,6 +2281,9 @@ public abstract class TableOperatorGenerator<
   @Override
   public Operator visitWindowFunction(WindowNode node, C context) {
     ITableTypeProvider typeProvider = context.getTableTypeProvider();
+    // Window partition and order keys are sorted by the GroupNode below the window node; validate
+    // here so the error names the window clause key instead of that internal ORDER BY.
+    validateVariantWindowKeys(node.getSpecification(), typeProvider);
     Operator child = node.getChild().accept(this, context);
     CommonOperatorContext operatorContext =
         addOperatorContext(
@@ -2345,15 +2372,19 @@ public abstract class TableOperatorGenerator<
         argumentChannels.add(childLayout.get(argumentSymbol));
       }
 
-      // Return value
-      Type returnType = resolvedFunction.getSignature().getReturnType();
-      windowFunctionOutputDataTypes.add(getTSDataType(returnType));
+      // Return value: the symbol type. Value-type aggregate windows carry the refined superType
+      // (the VariantTypeRefiner replaces the VARIANT placeholder); value window functions and raw
+      // aggregates (first/last/mode) keep VARIANT and preserve the row-level types.
+      Symbol symbol = entry.getKey();
+      windowFunctionOutputDataTypes.add(getTSDataType(typeProvider.getTableModelType(symbol)));
 
       // Window function
-      Symbol symbol = entry.getKey();
       WindowFunction windowFunction;
       FunctionKind functionKind = resolvedFunction.getFunctionKind();
       if (functionKind == FunctionKind.AGGREGATE) {
+        VariantOperatorValidator.validateAggregate(
+            resolvedFunction.getSignature().getName(),
+            resolveArgumentSymbolTypes(function.getArguments(), typeProvider));
         WindowAggregator tableWindowAggregator =
             buildWindowAggregator(
                 symbol,
@@ -2401,6 +2432,23 @@ public abstract class TableOperatorGenerator<
         sortChannels);
   }
 
+  private static void validateVariantWindowKeys(
+      DataOrganizationSpecification specification, ITableTypeProvider typeProvider) {
+    for (Symbol partitionSymbol : specification.getPartitionBy()) {
+      VariantOperatorValidator.validateKey(
+          typeProvider.getTableModelType(partitionSymbol), "PARTITION BY");
+    }
+    specification
+        .getOrderingScheme()
+        .ifPresent(
+            orderingScheme -> {
+              for (Symbol orderSymbol : orderingScheme.getOrderBy()) {
+                VariantOperatorValidator.validateKey(
+                    typeProvider.getTableModelType(orderSymbol), "ORDER BY");
+              }
+            });
+  }
+
   private WindowAggregator buildWindowAggregator(
       Symbol symbol,
       WindowNode.Function function,
@@ -2410,9 +2458,8 @@ public abstract class TableOperatorGenerator<
     // Create accumulator first
     String functionName = function.getResolvedFunction().getSignature().getName();
     List<TSDataType> originalArgumentTypes =
-        function.getResolvedFunction().getSignature().getArgumentTypes().stream()
-            .map(InternalTypeManager::getTSDataType)
-            .collect(Collectors.toList());
+        resolveAggregationArgumentTypes(
+            function.getResolvedFunction(), function.getArguments(), false, typeProvider);
     TableAccumulator accumulator =
         createBuiltinAccumulator(
             getAggregationTypeByFuncName(functionName),
@@ -2477,6 +2524,10 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitRowNumber(RowNumberNode node, C context) {
+    for (Symbol partitionSymbol : node.getPartitionBy()) {
+      VariantOperatorValidator.validateKey(
+          context.getTableTypeProvider().getTableModelType(partitionSymbol), "PARTITION BY");
+    }
     Operator child = node.getChild().accept(this, context);
     CommonOperatorContext operatorContext =
         addOperatorContext(context, node.getPlanNodeId(), RowNumberOperator.class.getSimpleName());
@@ -2513,6 +2564,7 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitTopKRanking(TopKRankingNode node, C context) {
+    validateVariantWindowKeys(node.getSpecification(), context.getTableTypeProvider());
     Operator child = node.getChild().accept(this, context);
     CommonOperatorContext operatorContext =
         addOperatorContext(

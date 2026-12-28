@@ -63,7 +63,7 @@ public class TableFunctionProcessorNode extends SingleChildProcessNode {
 
   private final boolean rowSemantic;
 
-  private final TableFunctionHandle tableFunctionHandle;
+  private TableFunctionHandle tableFunctionHandle;
 
   private final boolean requireRecordSnapshot;
 
@@ -140,6 +140,10 @@ public class TableFunctionProcessorNode extends SingleChildProcessNode {
 
   public TableFunctionHandle getTableFunctionHandle() {
     return tableFunctionHandle;
+  }
+
+  public void setTableFunctionHandle(TableFunctionHandle tableFunctionHandle) {
+    this.tableFunctionHandle = tableFunctionHandle;
   }
 
   public boolean isRequireRecordSnapshot() {

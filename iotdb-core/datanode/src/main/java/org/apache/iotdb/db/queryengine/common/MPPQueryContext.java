@@ -117,6 +117,10 @@ public class MPPQueryContext implements IAuditEntity {
   // Set by analyzers for write statements that persist UDF expressions in schema WAL.
   private boolean udfForbidden;
 
+  // Set when the indexScan of a table scan produced VARIANT column summaries, so that
+  // VariantTypeRefiner can skip traversing plans without any VARIANT column.
+  private boolean hasVariantColumn;
+
   /** the max executing time of query in ms. Unit: millisecond */
   private long timeOut;
 
@@ -535,6 +539,14 @@ public class MPPQueryContext implements IAuditEntity {
 
   public void setUdfForbidden(boolean udfForbidden) {
     this.udfForbidden = udfForbidden;
+  }
+
+  public boolean hasVariantColumn() {
+    return hasVariantColumn;
+  }
+
+  public void setHasVariantColumn(boolean hasVariantColumn) {
+    this.hasVariantColumn = hasVariantColumn;
   }
 
   public ResultNodeContext getResultNodeContext() {

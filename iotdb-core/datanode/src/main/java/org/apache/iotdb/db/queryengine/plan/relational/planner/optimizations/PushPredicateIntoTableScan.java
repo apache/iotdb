@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Assignments;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
@@ -807,7 +808,12 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
               variantColumns,
               queryContext,
               tableScanNode.getPlanNodeId());
-      tableScanNode.setVariantColumnSummaries(deviceEntryDataSetResult.getVariantColumnSummaries());
+      final List<VariantColumnSummary> variantColumnSummaries =
+          deviceEntryDataSetResult.getVariantColumnSummaries();
+      tableScanNode.setVariantColumnSummaries(variantColumnSummaries);
+      if (!variantColumnSummaries.isEmpty()) {
+        queryContext.setHasVariantColumn(true);
+      }
       final DeviceEntryDataSet deviceEntryDataSet = deviceEntryDataSetResult.getDataSet();
       boolean dataSetTransferred = false;
       try {

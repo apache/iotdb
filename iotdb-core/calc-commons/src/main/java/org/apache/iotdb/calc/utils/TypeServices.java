@@ -4651,7 +4651,10 @@ public class TypeServices {
             case TEXT, STRING, BLOB, OBJECT ->
                 (partition, channel, index, builder) ->
                     builder.writeBinary(partition.getBinary(channel, index));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT ->
+                (partition, channel, index, builder) ->
+                    builder.writeTsPrimitiveType(partition.getTsPrimitiveType(channel, index));
+            case ROW, UNKNOWN, VECTOR ->
                 throw new UnSupportedDataTypeException(
                         CalcMessages.UNSUPPORTED_DEFAULT_VALUE_DATA_TYPE_IN_LAG + type)
                     .setChecked(true);

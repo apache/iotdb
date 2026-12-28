@@ -25,24 +25,36 @@ import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ResolvedFunction;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionProcessorNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableArgumentAnalysis;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableFunctionInvocationAnalysis;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.IrTypeAnalyzer;
-import org.apache.iotdb.db.queryengine.plan.relational.planner.PlannerContext;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
+import org.apache.iotdb.udf.api.exception.UDFException;
+import org.apache.iotdb.udf.api.relational.table.TableFunctionAnalysis;
+import org.apache.iotdb.udf.api.relational.table.argument.Argument;
+import org.apache.iotdb.udf.api.relational.table.argument.DescribedSchema;
+import org.apache.iotdb.udf.api.relational.table.argument.TableArgument;
 
 import org.apache.tsfile.read.common.type.Type;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -65,26 +77,24 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
  *
  * <ol>
  *   <li>refines the scan column schema and symbol type of each VARIANT column with a resolvable
- *       superType, so the pushed-down predicate converts to the superType-corresponding typed
- *       TsFile Filter on the BE and expression transformers read the VariantColumn through the
- *       superType getters;
- *   <li>re-infers placeholder-typed project expressions bottom-up from the refined inputs and
- *       writes the refined output types into the TypeProvider ({@link SymbolAllocator});
- *   <li>refines the output of value-type aggregations (MIN/MAX/EXTREME/PERCENTILE/
- *       APPROX_PERCENTILE) to the argument superType (first/last/mode/*_by keep the raw VARIANT
- *       value and stay VARIANT);
+ *       superType, so the BE pushdown filter conversion and the expression transformers read the
+ *       column through the superType;
+ *   <li>re-infers placeholder-typed project expressions bottom-up from the refined inputs;
+ *   <li>refines the output of value-type aggregates (MIN/MAX/EXTREME/PERCENTILE/APPROX_PERCENTILE,
+ *       also as window functions) to the argument superType;
  *   <li>updates the response dataset header of refined output columns.
  * </ol>
  *
- * <p>Columns without a usable superType (mixed families, unresolved device types) stay VARIANT and
- * are rejected by the BE at operator build time. Plans without any refinable VARIANT column pass
- * through untouched, so pure scalar queries keep their plan byte-for-byte.
+ * <p>Columns without a usable superType stay VARIANT and are rejected by the BE at operator build
+ * time; plans without any VARIANT column (flagged in {@code MPPQueryContext} by the index scan) are
+ * skipped.
  */
 public class VariantTypeRefiner implements PlanOptimizer {
 
   /**
-   * Aggregates whose result is a value of the input column type (argument 0), so the output symbol
-   * type follows the refined superType of that argument.
+   * Aggregates whose result is a value of argument 0 (also used as window functions): the output
+   * type follows the refined superType of that argument. first/last/mode/*_by and the value window
+   * functions (first_value/last_value/nth_value/lead/lag) carry raw values and stay VARIANT.
    */
   private static final Set<String> VALUE_TYPE_AGGREGATES =
       Set.of(
@@ -94,49 +104,29 @@ public class VariantTypeRefiner implements PlanOptimizer {
           SqlConstant.PERCENTILE,
           SqlConstant.APPROX_PERCENTILE);
 
-  private final PlannerContext plannerContext;
   private final IrTypeAnalyzer typeAnalyzer;
 
-  public VariantTypeRefiner(PlannerContext plannerContext, IrTypeAnalyzer typeAnalyzer) {
-    this.plannerContext = requireNonNull(plannerContext);
+  public VariantTypeRefiner(IrTypeAnalyzer typeAnalyzer) {
     this.typeAnalyzer = requireNonNull(typeAnalyzer);
   }
 
   @Override
   public PlanNode optimize(PlanNode plan, Context context) {
-    // Front pruning: plans without a VARIANT scan column carrying a superType skip refinement.
-    if (!hasRefinableVariantColumn(plan)) {
-      return plan;
+    if (context.getQueryContext().hasVariantColumn()) {
+      plan.accept(new Refiner(context), null);
     }
-    new Refiner(context).refineTree(plan);
     return plan;
   }
 
-  private static boolean hasRefinableVariantColumn(PlanNode node) {
-    if (node instanceof TableScanNode scanNode) {
-      for (VariantColumnSummary summary : scanNode.getVariantColumnSummaries()) {
-        if (summary.getSuperType() != null) {
-          return true;
-        }
-      }
-    }
-    for (PlanNode child : node.getChildren()) {
-      if (hasRefinableVariantColumn(child)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private final class Refiner {
+  private final class Refiner implements PlanVisitor<Void, Void> {
 
     private final PlanOptimizer.Context context;
     private final SessionInfo session;
     private final SymbolAllocator symbolAllocator;
     private final TypeProvider typeProvider;
 
-    // Output symbols of computed expressions whose type was re-inferred; raw VARIANT column
-    // outputs keep the analyzed VARIANT type in the response header.
+    // Computed outputs whose type was re-inferred; raw VARIANT column outputs are not included
+    // and keep their analyzed VARIANT type in the response header.
     private final Set<Symbol> refinedSymbols = new HashSet<>();
 
     private Refiner(PlanOptimizer.Context context) {
@@ -146,55 +136,188 @@ public class VariantTypeRefiner implements PlanOptimizer {
       this.typeProvider = symbolAllocator.getTypes();
     }
 
-    private void refineTree(PlanNode node) {
-      for (PlanNode child : node.getChildren()) {
-        refineTree(child);
-      }
-      if (node instanceof TableScanNode scanNode) {
-        refineScan(scanNode);
-      } else if (node instanceof ProjectNode projectNode) {
-        refineProject(projectNode);
-      } else if (node instanceof AggregationNode aggregationNode) {
-        refineAggregation(aggregationNode);
-      } else if (node instanceof OutputNode outputNode) {
-        refineOutputHeader(outputNode);
-      }
+    @Override
+    public Void visitPlan(PlanNode node, Void ignored) {
+      node.getChildren().forEach(child -> child.accept(this, null));
+      return null;
+    }
+
+    @Override
+    public Void visitTableScan(TableScanNode scanNode, Void ignored) {
+      refineScan(scanNode);
+      return null;
+    }
+
+    @Override
+    public Void visitProject(ProjectNode projectNode, Void ignored) {
+      visitPlan(projectNode, null);
+      refineProject(projectNode);
+      return null;
+    }
+
+    @Override
+    public Void visitAggregation(AggregationNode aggregationNode, Void ignored) {
+      visitPlan(aggregationNode, null);
+      aggregationNode
+          .getAggregations()
+          .forEach(
+              (symbol, aggregation) ->
+                  refineValueTypedOutput(
+                      symbol, aggregation.getResolvedFunction(), aggregation.getArguments()));
+      return null;
+    }
+
+    @Override
+    public Void visitWindowFunction(WindowNode windowNode, Void ignored) {
+      visitPlan(windowNode, null);
+      windowNode
+          .getWindowFunctions()
+          .forEach(
+              (symbol, function) ->
+                  refineValueTypedOutput(
+                      symbol, function.getResolvedFunction(), function.getArguments()));
+      return null;
+    }
+
+    @Override
+    public Void visitOutput(OutputNode outputNode, Void ignored) {
+      visitPlan(outputNode, null);
+      refineOutputHeader(outputNode);
+      return null;
+    }
+
+    @Override
+    public Void visitTableFunctionProcessor(TableFunctionProcessorNode node, Void ignored) {
+      visitPlan(node, null);
+      refineTableFunction(node);
+      return null;
     }
 
     /**
-     * Refines the scan assignments of VARIANT columns with a known superType. This both updates the
-     * symbol type registered in the TypeProvider and lets the BE pushdown filter conversion read
-     * the superType from the column schema, producing the typed TsFile Filter directly.
+     * Re-runs the table function analysis with the refined types of the required VARIANT columns,
+     * so the derived proper output types and the type properties in the handle follow the column
+     * superType. Pass-through columns take no part in the computation and keep VARIANT.
      */
-    private void refineScan(TableScanNode scanNode) {
-      List<VariantColumnSummary> summaries = scanNode.getVariantColumnSummaries();
-      if (summaries.isEmpty()) {
+    private void refineTableFunction(TableFunctionProcessorNode node) {
+      TableFunctionInvocationAnalysis invocation =
+          context.getAnalysis().getTableFunctionNodeAnalysis(node.getPlanNodeId());
+      if (invocation == null) {
         return;
       }
-      Map<String, Type> superTypes = new HashMap<>(summaries.size());
-      for (VariantColumnSummary summary : summaries) {
+      Map<String, Argument> refinedArguments = refineTableFunctionArguments(invocation, node);
+      if (refinedArguments == null) {
+        return;
+      }
+      TableFunctionAnalysis analysis;
+      try {
+        analysis = context.getMetadata().getTableFunction(node.getName()).analyze(refinedArguments);
+      } catch (UDFException e) {
+        throw new SemanticException(e.getMessage());
+      }
+      analysis
+          .getProperColumnSchema()
+          .ifPresent(
+              schema -> {
+                List<DescribedSchema.Field> fields = schema.getFields();
+                List<Symbol> properOutputs = node.getProperOutputs();
+                for (int i = 0; i < properOutputs.size() && i < fields.size(); i++) {
+                  refineSymbol(
+                      properOutputs.get(i),
+                      UDFDataTypeTransformer.transformUDFDataTypeToReadType(
+                          fields.get(i).getType()),
+                      true);
+                }
+              });
+      node.setTableFunctionHandle(analysis.getTableFunctionHandle());
+    }
+
+    /**
+     * Replaces the VARIANT placeholder of a required table argument field with the UDF type of its
+     * refined superType; returns null when no field is refined.
+     */
+    private Map<String, Argument> refineTableFunctionArguments(
+        TableFunctionInvocationAnalysis invocation, TableFunctionProcessorNode node) {
+      Map<String, Argument> refined = new HashMap<>(invocation.getPassedArguments().size());
+      boolean changed = false;
+      int offset = 0;
+      // table arguments in declaration order, matching the flattened required symbols
+      for (TableArgumentAnalysis tableArgumentAnalysis : invocation.getTableArgumentAnalyses()) {
+        String argumentName = tableArgumentAnalysis.getArgumentName();
+        List<Integer> requiredIndexes = requiredColumnIndexes(invocation, argumentName);
+        if (!(invocation.getPassedArguments().get(argumentName)
+            instanceof TableArgument tableArgument)) {
+          continue;
+        }
+        List<org.apache.iotdb.udf.api.type.Type> fieldTypes =
+            new ArrayList<>(tableArgument.getFieldTypes());
+        boolean fieldChanged = false;
+        for (int j = 0; j < requiredIndexes.size(); j++) {
+          int fieldIndex = requiredIndexes.get(j);
+          int symbolIndex = offset + j;
+          if (fieldTypes.get(fieldIndex) != org.apache.iotdb.udf.api.type.Type.VARIANT
+              || symbolIndex >= node.getRequiredSymbols().size()) {
+            continue;
+          }
+          Type refinedType = symbolType(node.getRequiredSymbols().get(symbolIndex));
+          if (refinedType == null || VARIANT.equals(refinedType)) {
+            continue;
+          }
+          fieldTypes.set(
+              fieldIndex, UDFDataTypeTransformer.transformReadTypeToUDFDataType(refinedType));
+          fieldChanged = true;
+        }
+        offset += requiredIndexes.size();
+        changed |= fieldChanged;
+        refined.put(
+            argumentName,
+            fieldChanged
+                ? new TableArgument(
+                    tableArgument.getFieldNames(),
+                    fieldTypes,
+                    tableArgument.getPartitionBy(),
+                    tableArgument.getOrderBy(),
+                    tableArgument.isRowSemantics())
+                : tableArgument);
+      }
+      for (Map.Entry<String, Argument> entry : invocation.getPassedArguments().entrySet()) {
+        if (!(entry.getValue() instanceof TableArgument)) {
+          refined.put(entry.getKey(), entry.getValue());
+        }
+      }
+      return changed ? refined : null;
+    }
+
+    private static List<Integer> requiredColumnIndexes(
+        TableFunctionInvocationAnalysis invocation, String argumentName) {
+      List<Integer> indexes = invocation.getRequiredColumns().get(argumentName);
+      return indexes == null ? List.of() : indexes;
+    }
+
+    /**
+     * Refines the scan assignments of VARIANT columns with a resolvable superType. The refined
+     * column schema feeds the BE pushdown filter conversion and the expression transformers.
+     */
+    private void refineScan(TableScanNode scanNode) {
+      Map<String, Type> superTypes = new HashMap<>();
+      for (VariantColumnSummary summary : scanNode.getVariantColumnSummaries()) {
         if (summary.getSuperType() != null) {
           superTypes.put(summary.getColumnName(), summary.getSuperType());
         }
       }
-      if (superTypes.isEmpty()) {
-        return;
-      }
-
       Map<Symbol, ColumnSchema> assignments = scanNode.getAssignments();
-      Map<Symbol, ColumnSchema> refinedAssignments = new LinkedHashMap<>(assignments);
+      Map<Symbol, ColumnSchema> refined = new LinkedHashMap<>(assignments);
       boolean changed = false;
       for (Map.Entry<Symbol, ColumnSchema> entry : assignments.entrySet()) {
         ColumnSchema schema = entry.getValue();
-        if (!TsTableColumnCategory.FIELD.equals(schema.getColumnCategory())
-            || !VARIANT.equals(schema.getType())) {
-          continue;
-        }
-        Type superType = superTypes.get(schema.getName());
+        Type superType =
+            TsTableColumnCategory.FIELD.equals(schema.getColumnCategory())
+                    && VARIANT.equals(schema.getType())
+                ? superTypes.get(schema.getName())
+                : null;
         if (superType == null) {
           continue;
         }
-        refinedAssignments.put(
+        refined.put(
             entry.getKey(),
             new ColumnSchema(
                 schema.getName(), superType, schema.isHidden(), TsTableColumnCategory.FIELD));
@@ -204,94 +327,73 @@ public class VariantTypeRefiner implements PlanOptimizer {
         changed = true;
       }
       if (changed) {
-        scanNode.setAssignments(refinedAssignments);
+        scanNode.setAssignments(refined);
       }
     }
 
     /**
-     * Re-infers placeholder-typed projections from the already refined inputs. A pass-through
-     * {@link SymbolReference} to a VARIANT column already carries the refined symbol type and needs
-     * no re-inference.
+     * Re-infers placeholder-typed projections from the already refined inputs; a pass-through
+     * {@link SymbolReference} mirrors the refined input type.
      */
     private void refineProject(ProjectNode projectNode) {
-      for (Map.Entry<Symbol, Expression> entry : projectNode.getAssignments().getMap().entrySet()) {
-        Symbol symbol = entry.getKey();
-        Type currentType = symbolType(symbol);
-        if (!VARIANT.equals(currentType)) {
-          continue;
-        }
-        Expression expression = entry.getValue();
-        if (expression instanceof SymbolReference) {
-          // Alias of a refined symbol mirrors the input type; raw VARIANT column outputs keep
-          // their analyzed VARIANT type in the response header (not added to refinedSymbols).
-          Type inputType = symbolType(Symbol.from((SymbolReference) expression));
-          if (inputType != null && !VARIANT.equals(inputType)) {
-            symbolAllocator.setType(symbol, inputType);
-          }
-          continue;
-        }
-        Type refinedType = inferType(expression);
-        if (refinedType == null || VARIANT.equals(refinedType) || refinedType.equals(currentType)) {
-          continue;
-        }
-        symbolAllocator.setType(symbol, refinedType);
-        refinedSymbols.add(symbol);
-      }
+      projectNode
+          .getAssignments()
+          .getMap()
+          .forEach(
+              (symbol, expression) -> {
+                if (!VARIANT.equals(symbolType(symbol))) {
+                  return;
+                }
+                if (expression instanceof SymbolReference reference) {
+                  // an alias is not a computed output, so the response header keeps its analyzed
+                  // VARIANT type
+                  refineSymbol(symbol, symbolType(Symbol.from(reference)), false);
+                } else {
+                  refineSymbol(symbol, inferType(expression), true);
+                }
+              });
     }
 
-    /**
-     * Aggregates whose result is a value of the input column's type (MIN/MAX/EXTREME/PERCENTILE/
-     * APPROX_PERCENTILE) output the superType of the input column, so a placeholder VARIANT output
-     * is replaced by the refined argument type. first/last/mode/*_by keep the raw VARIANT value and
-     * stay VARIANT.
-     */
-    private void refineAggregation(AggregationNode aggregationNode) {
-      for (Map.Entry<Symbol, AggregationNode.Aggregation> entry :
-          aggregationNode.getAggregations().entrySet()) {
-        Symbol symbol = entry.getKey();
-        Type currentType = symbolType(symbol);
-        if (!VARIANT.equals(currentType)) {
-          continue;
-        }
-        AggregationNode.Aggregation aggregation = entry.getValue();
-        String functionName = aggregation.getResolvedFunction().getSignature().getName();
-        if (!VALUE_TYPE_AGGREGATES.contains(functionName.toLowerCase(Locale.ENGLISH))) {
-          continue;
-        }
-        Expression argument = aggregation.getArguments().get(0);
-        if (!(argument instanceof SymbolReference)) {
-          continue;
-        }
-        Type argumentType = symbolType(Symbol.from(argument));
-        if (argumentType == null || VARIANT.equals(argumentType)) {
-          continue;
-        }
-        symbolAllocator.setType(symbol, argumentType);
-        refinedSymbols.add(symbol);
-      }
-    }
-
-    /** Refreshes the response dataset header types of computed output columns. */
-    private void refineOutputHeader(OutputNode outputNode) {
-      if (refinedSymbols.isEmpty()) {
+    /** Refines a value-type aggregate output (also as window function) to argument 0's type. */
+    private void refineValueTypedOutput(
+        Symbol symbol, ResolvedFunction function, List<Expression> arguments) {
+      if (!VARIANT.equals(symbolType(symbol))
+          || !VALUE_TYPE_AGGREGATES.contains(
+              function.getSignature().getName().toLowerCase(Locale.ENGLISH))
+          || arguments.isEmpty()
+          || !(arguments.get(0) instanceof SymbolReference reference)) {
         return;
       }
+      refineSymbol(symbol, symbolType(Symbol.from(reference)), true);
+    }
+
+    /** Replaces a placeholder VARIANT symbol type with {@code refinedType}. */
+    private void refineSymbol(Symbol symbol, Type refinedType, boolean updateHeader) {
+      if (refinedType == null || VARIANT.equals(refinedType)) {
+        return;
+      }
+      symbolAllocator.setType(symbol, refinedType);
+      if (updateHeader) {
+        refinedSymbols.add(symbol);
+      }
+    }
+
+    /** Refreshes the response dataset header types of refined output columns. */
+    private void refineOutputHeader(OutputNode outputNode) {
       DatasetHeader header = context.getAnalysis().getRespDatasetHeader();
-      if (header == null) {
+      if (header == null || refinedSymbols.isEmpty()) {
         return;
       }
       List<Symbol> outputSymbols = outputNode.getOutputSymbols();
       List<ColumnHeader> columnHeaders = header.getColumnHeaders();
       for (int i = 0; i < outputSymbols.size() && i < columnHeaders.size(); i++) {
         Symbol symbol = outputSymbols.get(i);
-        if (!refinedSymbols.contains(symbol)) {
-          continue;
-        }
         Type refinedType = symbolType(symbol);
-        if (refinedType == null || VARIANT.equals(refinedType)) {
-          continue;
+        if (refinedSymbols.contains(symbol)
+            && refinedType != null
+            && !VARIANT.equals(refinedType)) {
+          header.updateColumnType(i, InternalTypeManager.getTSDataType(refinedType));
         }
-        header.updateColumnType(i, InternalTypeManager.getTSDataType(refinedType));
       }
     }
 
