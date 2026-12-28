@@ -21,6 +21,7 @@ package org.apache.iotdb.db.utils.datastructure;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
 import org.apache.iotdb.db.storageengine.rescon.memory.PrimitiveArrayManager;
+import org.apache.iotdb.db.utils.BitMapUtils;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
@@ -142,6 +143,24 @@ public abstract class BooleanTVList extends TVList {
     }
   }
 
+  private void preallocateBlocks(BitMap bitMap, boolean hasNull, int start, int end) {
+    int rows = end - start;
+    int kept = hasNull ? rows - BitMapUtils.countMarked(bitMap, start, rows) : rows;
+    int targetBlocks = PrimitiveArrayManager.getArrayRowCount(rowCount + kept);
+    ensureTimestampBlocks(targetBlocks);
+    ensureValueBlocks(targetBlocks);
+  }
+
+  private void ensureValueBlocks(int targetBlocks) {
+    int missing = targetBlocks - values.size();
+    if (missing > 0) {
+      Object[] arrays = PrimitiveArrayManager.allocateBatch(TSDataType.BOOLEAN, missing);
+      for (Object array : arrays) {
+        values.add((boolean[]) array);
+      }
+    }
+  }
+
   @Override
   public TimeValuePair getTimeValuePair(int index) {
     return new TimeValuePair(
@@ -177,8 +196,10 @@ public abstract class BooleanTVList extends TVList {
   @Override
   public synchronized void putBooleans(
       long[] time, boolean[] value, BitMap bitMap, int start, int end) {
+    boolean hasNull = bitMap != null && !bitMap.isAllUnmarked();
+    preallocateBlocks(bitMap, hasNull, start, end);
     checkExpansion();
-    if (bitMap != null && !bitMap.isAllUnmarked()) {
+    if (hasNull) {
       putBooleansWithNullBitmap(time, value, bitMap, start, end);
       return;
     }

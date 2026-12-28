@@ -402,12 +402,20 @@ public class StorageEngineMemoryMetrics implements IMetricSet {
     pamAllocationCounter.inc();
   }
 
+  public void incPamAllocation(long count) {
+    pamAllocationCounter.inc(count);
+  }
+
   public void incPamRelease() {
     pamReleaseCounter.inc();
   }
 
   public void incPamAllocationFailure() {
     pamAllocationFailureCounter.inc();
+  }
+
+  public void incPamAllocationFailure(long count) {
+    pamAllocationFailureCounter.inc(count);
   }
 
   public void incPamReleaseFailure() {

@@ -251,6 +251,60 @@ public class PrimitiveArrayManager {
     return array;
   }
 
+  /**
+   * Allocates {@code count} arrays of one type, borrowing as many as possible from the pool under
+   * one lock and charging the allocation metrics once per batch. The returned arrays are all {@link
+   * #ARRAY_SIZE} elements long.
+   */
+  public static Object[] allocateBatch(TSDataType dataType, int count) {
+    if (count <= 0) {
+      return new Object[0];
+    }
+    if (count == 1) {
+      return new Object[] {allocate(dataType)};
+    }
+    if (dataType.equals(TSDataType.VECTOR) || dataType.equals(TSDataType.UNKNOWN)) {
+      throw new UnSupportedDataTypeException(dataType.name());
+    }
+
+    if (TOTAL_ALLOCATION_REQUEST_COUNT.get() > limitUpdateThreshold) {
+      synchronized (TOTAL_ALLOCATION_REQUEST_COUNT) {
+        if (TOTAL_ALLOCATION_REQUEST_COUNT.get() > limitUpdateThreshold) {
+          updateLimits();
+        }
+      }
+    }
+
+    int order = dataType.serialize();
+    ALLOCATION_REQUEST_COUNTS[order].addAndGet(count);
+    TOTAL_ALLOCATION_REQUEST_COUNT.addAndGet(count);
+
+    Object[] arrays = new Object[count];
+    int filled = 0;
+    synchronized (POOLED_ARRAYS[order]) {
+      ArrayDeque<Object> pool = POOLED_ARRAYS[order];
+      while (filled < count) {
+        Object array = pool.poll();
+        if (array == null) {
+          break;
+        }
+        POOLED_ARRAY_BYTES[order] -= pooledArrayBytes(array, order);
+        arrays[filled++] = array;
+      }
+    }
+    int missing = count - filled;
+    while (filled < count) {
+      arrays[filled++] = createPrimitiveArray(dataType);
+    }
+
+    StorageEngineMemoryMetrics metrics = StorageEngineMemoryMetrics.getInstance();
+    metrics.incPamAllocation(count);
+    if (missing > 0) {
+      metrics.incPamAllocationFailure(missing);
+    }
+    return arrays;
+  }
+
   private static void updateLimits() {
     // we want to update LIMITS[i] according to ratios[i]
     double[] ratios = new double[ALLOCATION_REQUEST_COUNTS.length];
