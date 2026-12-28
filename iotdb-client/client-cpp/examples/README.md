@@ -41,7 +41,7 @@ user `root` / `root`).
 
 ## Which SDK zip to use
 
-Release CI ([client-cpp-package.yml](../../.github/workflows/client-cpp-package.yml))
+Release CI ([client-cpp-package.yml](../../../.github/workflows/client-cpp-package.yml))
 publishes one zip per platform/toolchain:
 `iotdb-session-cpp-<version>-<classifier>.zip` (package root contains `include/` and `lib/`).
 
@@ -57,7 +57,7 @@ The current build compiles Thrift 0.25 from source at CMake configure time.
 Legacy `-Diotdb-tools-thrift.version=...` flags applied to the **old**
 pre-built Thrift workflow only. Linux release packages are built in the
 `manylinux_2_28` container and require glibc 2.28 or newer. See
-[client-cpp README](../../iotdb-client/client-cpp/README.md).
+[client-cpp README](../README.md).
 
 ## SDK layout (after unpack)
 
