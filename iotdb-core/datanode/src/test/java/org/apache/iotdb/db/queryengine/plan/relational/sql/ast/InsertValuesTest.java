@@ -158,7 +158,7 @@ public class InsertValuesTest {
             assertEquals(TSDataType.INT32, types.get(0)[0]);
             assertEquals(TSDataType.DOUBLE, types.get(1)[0]);
             // The first device already has an INT64 binding.
-            request.setDataType4Device(0, 0, TSDataType.INT64);
+            request.setVariantColumnType(0, 0, TSDataType.INT64);
             request.validateVariantValues();
           }
         },
@@ -209,7 +209,7 @@ public class InsertValuesTest {
               ITableDeviceSchemaValidation request, MPPQueryContext context) {
             TSDataType[] types = request.getVariantColumnTypeList().get(0);
             assertEquals(TSDataType.INT32, types[0]);
-            request.setDataType4Device(0, 0, TSDataType.DOUBLE);
+            request.setVariantColumnType(0, 0, TSDataType.DOUBLE);
             request.validateVariantValues();
           }
         },
@@ -233,7 +233,7 @@ public class InsertValuesTest {
               ITableDeviceSchemaValidation request, MPPQueryContext context) {
             List<TSDataType[]> types = request.getVariantColumnTypeList();
             assertEquals(TSDataType.STRING, types.get(0)[0]);
-            request.setDataType4Device(0, 0, TSDataType.INT64);
+            request.setVariantColumnType(0, 0, TSDataType.INT64);
             request.validateVariantValues();
           }
         },
@@ -267,7 +267,7 @@ public class InsertValuesTest {
           public void validateDeviceSchema(
               ITableDeviceSchemaValidation request, MPPQueryContext context) {
             assertEquals(List.of("v1", "v2"), request.getVariantColumnNameList());
-            request.setDataType4Device(0, 1, TSDataType.DOUBLE);
+            request.setVariantColumnType(0, 1, TSDataType.DOUBLE);
             request.validateVariantValues();
           }
         },

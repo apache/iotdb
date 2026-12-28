@@ -225,7 +225,8 @@ public class InsertRows extends WrappedInsertStatement {
     }
 
     @Override
-    public void setDataType4Device(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+    public void setVariantColumnType(
+        int deviceIndex, int variantColumnIndex, TSDataType boundType) {
       variantTypesByIndex.get(deviceIndex)[variantColumnIndex] = boundType;
     }
 

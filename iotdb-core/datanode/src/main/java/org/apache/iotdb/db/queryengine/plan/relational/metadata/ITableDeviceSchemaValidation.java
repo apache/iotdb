@@ -75,7 +75,7 @@ public interface ITableDeviceSchemaValidation {
   /**
    * Candidate types in {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()} order.
    * Each entry starts with the first non-null input type, or null for all-null inputs. Treat the
-   * arrays as read-only and use {@link #setDataType4Device} to apply existing bindings.
+   * arrays as read-only and use {@link #setVariantColumnType} to apply existing bindings.
    */
   default List<TSDataType[]> getVariantColumnTypeList() {
     return Collections.emptyList();
@@ -85,7 +85,7 @@ public interface ITableDeviceSchemaValidation {
    * Apply a SchemaRegion binding before {@link #validateVariantValues()}. The indices refer to
    * {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()}, respectively.
    */
-  default void setDataType4Device(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+  default void setVariantColumnType(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
     throw new UnsupportedOperationException();
   }
 
