@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 
 import org.junit.Assert;
@@ -174,6 +175,54 @@ public class SubscriptionTopicAgentTest {
 
     Assert.assertEquals(
         List.of(new PartialPath("root.effective.**")),
+        SubscriptionTopicAgent.getTopicReadPermissionPaths(new TopicMeta("topic", 1L, attributes)));
+  }
+
+  @Test
+  public void testReadPermissionPathsSupportMultiplePathsAndExclusions() throws Exception {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(TopicConstant.PATH_KEY, "root.sg1.**, root.sg2.**");
+    attributes.put("source.path.exclusion", "root.sg1.internal.**");
+    attributes.put("source.pattern.exclusion", "root.sg2.internal");
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.sg1.**"), new PartialPath("root.sg2.**")),
+        SubscriptionTopicAgent.getTopicReadPermissionPaths(new TopicMeta("topic", 1L, attributes)));
+  }
+
+  @Test
+  public void testReadPermissionPathsSupportMultiplePrefixPatterns() throws Exception {
+    final TopicMeta topicMeta =
+        new TopicMeta("topic", 1L, Map.of(TopicConstant.PATTERN_KEY, "root.sg1, root.sg2"));
+
+    final List<PartialPath> paths = SubscriptionTopicAgent.getTopicReadPermissionPaths(topicMeta);
+
+    Assert.assertEquals(8, paths.size());
+    Assert.assertTrue(paths.contains(new PartialPath("root.sg1.**")));
+    Assert.assertTrue(paths.contains(new PartialPath("root.sg2.**")));
+  }
+
+  @Test(expected = PipeException.class)
+  public void testReadPermissionPathsRejectFullyExcludedInclusion() {
+    final TopicMeta topicMeta =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(TopicConstant.PATH_KEY, "root.sg1.**", "source.path.exclusion", "root.sg1.**"));
+
+    SubscriptionTopicAgent.getTopicReadPermissionPaths(topicMeta);
+  }
+
+  @Test
+  public void testIncrementalReadPermissionPathsSupportMultiplePathsAndExclusions()
+      throws Exception {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
+    attributes.put(TopicConstant.PATH_KEY, "root.sg1.**, root.sg2.**");
+    attributes.put("source.path.exclusion", "root.sg1.internal.**");
+
+    Assert.assertEquals(
+        List.of(new PartialPath("root.sg1.**"), new PartialPath("root.sg2.**")),
         SubscriptionTopicAgent.getTopicReadPermissionPaths(new TopicMeta("topic", 1L, attributes)));
   }
 
