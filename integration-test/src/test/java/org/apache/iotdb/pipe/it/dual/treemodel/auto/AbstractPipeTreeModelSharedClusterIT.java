@@ -112,8 +112,8 @@ public abstract class AbstractPipeTreeModelSharedClusterIT extends AbstractPipeD
       // Stop replication on both sides before deleting data, so a live pipe cannot recreate it.
       dropTreePipes(senderEnv);
       dropTreePipes(receiverEnv);
-      waitForUserPipesAbsent(senderEnv);
-      waitForUserPipesAbsent(receiverEnv);
+      waitForUserPipesAbsent(senderEnv, false);
+      waitForUserPipesAbsent(receiverEnv, false);
       deleteTreeDatabases(senderEnv);
       deleteTreeDatabases(receiverEnv);
     } catch (Exception e) {
@@ -143,9 +143,10 @@ public abstract class AbstractPipeTreeModelSharedClusterIT extends AbstractPipeD
     }
   }
 
-  private static void waitForUserPipesAbsent(final BaseEnv env) throws Exception {
+  protected static void waitForUserPipesAbsent(final BaseEnv env, final boolean tableModel)
+      throws Exception {
     Awaitility.await()
-        .alias("user tree pipes stopped")
+        .alias("user " + (tableModel ? "table" : "tree") + " pipes stopped")
         .pollInSameThread()
         .pollDelay(0, TimeUnit.MILLISECONDS)
         .pollInterval(500, TimeUnit.MILLISECONDS)
@@ -157,7 +158,7 @@ public abstract class AbstractPipeTreeModelSharedClusterIT extends AbstractPipeD
                 final TShowPipeResp response =
                     client.showPipe(
                         new TShowPipeReq()
-                            .setIsTableModel(false)
+                            .setIsTableModel(tableModel)
                             .setUserName(SessionConfig.DEFAULT_USER));
                 assertEquals(
                     TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());

@@ -42,6 +42,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -121,11 +122,12 @@ public class IoTDBTestUtilsIT {
   @Test
   public void testCleanUserDatabasesAfterLateRecreation() throws SQLException {
     for (final boolean tableModel : new boolean[] {false, true}) {
-      final String database = tableModel ? "RESET_DB" : "root.reset_db";
+      final String database = tableModel ? "reset_db" : "root.reset_db";
       final String dialect = tableModel ? BaseEnv.TABLE_SQL_DIALECT : BaseEnv.TREE_SQL_DIALECT;
       try (final Connection connection = EnvFactory.getEnv().getConnection(dialect);
           final Statement statement = connection.createStatement()) {
-        final String create = "CREATE DATABASE " + database;
+        final String create =
+            "CREATE DATABASE " + (tableModel ? database.toUpperCase(Locale.ROOT) : database);
         statement.execute(create);
         if (tableModel) {
           statement.execute(
