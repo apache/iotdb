@@ -19,8 +19,6 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata;
 
-import org.apache.iotdb.commons.exception.SemanticException;
-
 import org.apache.tsfile.enums.TSDataType;
 
 import java.util.Collections;
@@ -90,7 +88,9 @@ public interface ITableDeviceSchemaValidation {
 
   /**
    * Replaces the concrete type written to the variant column of the device with the type bound by
-   * the SchemaRegion.
+   * the SchemaRegion. It is only called when the bound type differs from the written type; the
+   * bound type may be incompatible with the written type, and the implementation decides whether to
+   * convert the value or report a failure.
    *
    * @param deviceIndex index of the device in {@link #getDeviceIdList()}
    * @param variantColumnIndex index of the variant column in {@link #getVariantColumnNameList()}
@@ -98,10 +98,5 @@ public interface ITableDeviceSchemaValidation {
    */
   default void setVariantColumnType(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
     // do nothing
-  }
-
-  default void markVariantColumnTypeMismatch(
-      int deviceIndex, int variantColumnIndex, SemanticException cause) {
-    throw cause;
   }
 }

@@ -3073,10 +3073,6 @@ public final class DataNodeQueryMessages {
   public static final String INCOMPATIBLE_DATA_TYPE_OF_COLUMN_S_S_S =
 
       "列 %s 的数据类型不兼容：%s/%s";
-  public static final String
-      INCOMPATIBLE_DATA_TYPE_OF_VARIANT_COLUMN_FOR_DEVICE_S_S_S_S_F4DE93F0 =
-
-          "variant 列 %s（设备 %s）的数据类型不兼容：%s/%s";
   public static final String INLIST_LITERAL_FOR_TIMESTAMP_CAN_ONLY_BE_LONGLITERAL_DOUBLELITERAL_AND_GENERICLITERAL =
       "TIMESTAMP 的 InList literal 只能是 LongLiteral、DoubleLiteral 或 GenericLiteral，当前为 ";
   public static final String THE_TIME_FIELD_COLUMNS_ARE_CURRENTLY_NOT_ALLOWED_IN_DEVICES_RELATED_OPERATIONS =
@@ -5866,4 +5862,8 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_COLUMN_ARG_IS_NOT_A_VARIANT_COLUMN_OF_TABLE_ARG_929B64B3 =
       "列 %s 不是表 %s 的 variant 列";
+
+  public static final String
+      EXCEPTION_THE_TABLE_SCHEMA_HAS_CHANGED_PLEASE_RETRY_LATER_265CE324 =
+          "表结构已发生变化，请稍后重试。";
 }

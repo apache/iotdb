@@ -50,6 +50,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.schema
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.NonAlignedDeviceEntry;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.VariantAlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.DeviceSchemaRequestCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.IDeviceSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
@@ -284,11 +285,17 @@ public class TableDeviceSchemaFetcher {
       final String table,
       final List<Expression> expressionList,
       final List<String> attributeColumns,
+      final List<String> variantColumns,
       final MPPQueryContext queryContext,
       final PlanNodeId planNodeId) {
     final TsTable tableInstance = DataNodeTableCache.getInstance().getTable(database, table);
     final DeviceEntryFetchContext fetchContext =
         new DeviceEntryFetchContext(queryContext, planNodeId);
+    fetchContext.setVariantColumns(
+        variantColumns,
+        resolveVariantColumnIndices(
+            variantColumns,
+            tableInstance.getAttributeAndVariantColumnInfo().variantColumnIndexMap));
     final Map<String, List<DeviceEntry>> deviceEntryMap = new HashMap<>();
     if (!TreeViewSchema.isTreeViewTable(tableInstance)) {
       deviceEntryMap.put(database, new ArrayList<>());
@@ -641,10 +648,17 @@ public class TableDeviceSchemaFetcher {
     final AbstractDeviceEntryMaterializer materializer = fetchContext.getMaterializer();
     final TsTable.AttributeAndVariantInfo attributeAndVariantInfo =
         tableInstance.getAttributeAndVariantColumnInfo();
-    final int varColumnSize = attributeAndVariantInfo.variantColumnIndexMap.size();
-    final List<Integer> variantColumnIndices = new ArrayList<>(varColumnSize);
-    for (int i = 0; i < varColumnSize; i++) {
-      variantColumnIndices.add(i);
+    final List<Integer> requestedVariantColumnIndices = fetchContext.getVariantColumnIndices();
+    final List<Integer> variantColumnIndices;
+    if (Objects.isNull(requestedVariantColumnIndices)) {
+      // Calling without a VARIANT column restriction (e.g. SHOW DEVICES) needs the full snapshot
+      final int varColumnSize = attributeAndVariantInfo.variantColumnIndexMap.size();
+      variantColumnIndices = new ArrayList<>(varColumnSize);
+      for (int i = 0; i < varColumnSize; i++) {
+        variantColumnIndices.add(i);
+      }
+    } else {
+      variantColumnIndices = requestedVariantColumnIndices;
     }
     final Pair<Map<String, Binary>, List<TSDataType>> attributeAndVariantType =
         cache.getAttributeAndVariantType(
@@ -654,7 +668,8 @@ public class TableDeviceSchemaFetcher {
     final List<TSDataType> variantTypes =
         Objects.isNull(attributeAndVariantType) ? null : attributeAndVariantType.getRight();
     final boolean variantCacheMiss =
-        varColumnSize > 0 && (Objects.isNull(variantTypes) || variantTypes.contains(null));
+        !variantColumnIndices.isEmpty()
+            && (Objects.isNull(variantTypes) || variantTypes.contains(null));
 
     // 1. AttributeMap == null or variant cache miss means cache miss
     // 2. DeviceEntryList == null means that this is update statement, shall not get from cache and
@@ -669,9 +684,13 @@ public class TableDeviceSchemaFetcher {
       return false;
     }
 
+    final Binary[] attributeValues =
+        attributeColumns.stream().map(attributeMap::get).toArray(Binary[]::new);
     final AlignedDeviceEntry deviceEntry =
-        new AlignedDeviceEntry(
-            deviceID, attributeColumns.stream().map(attributeMap::get).toArray(Binary[]::new));
+        Objects.nonNull(requestedVariantColumnIndices) && !requestedVariantColumnIndices.isEmpty()
+            ? new VariantAlignedDeviceEntry(
+                deviceID, attributeValues, variantTypes.toArray(new TSDataType[0]))
+            : new AlignedDeviceEntry(deviceID, attributeValues);
     // TODO table metadata: process cases that selected attr columns different from those used for
     // predicate
     if (check.test(deviceEntry)) {
@@ -881,9 +900,21 @@ public class TableDeviceSchemaFetcher {
         cache.putAttributes(database, deviceID, attributeMap);
         updateVariantColumnCache(database, deviceID, tableInstance, variantColumnTypes);
       }
-      final AlignedDeviceEntry deviceEntry =
-          new AlignedDeviceEntry(
-              deviceID, attributeColumns.stream().map(attributeMap::get).toArray(Binary[]::new));
+      final AlignedDeviceEntry deviceEntry;
+      final List<String> requestedVariantColumns = fetchContext.getVariantColumns();
+      final Binary[] attributeValues =
+          attributeColumns.stream().map(attributeMap::get).toArray(Binary[]::new);
+      if (Objects.nonNull(requestedVariantColumns) && !requestedVariantColumns.isEmpty()) {
+        final TSDataType[] responseVariantTypes = new TSDataType[requestedVariantColumns.size()];
+        for (int k = 0; k < requestedVariantColumns.size(); k++) {
+          final TSDataType type = variantColumnTypes.get(requestedVariantColumns.get(k));
+          responseVariantTypes[k] = Objects.isNull(type) ? TSDataType.UNKNOWN : type;
+        }
+        deviceEntry =
+            new VariantAlignedDeviceEntry(deviceID, attributeValues, responseVariantTypes);
+      } else {
+        deviceEntry = new AlignedDeviceEntry(deviceID, attributeValues);
+      }
       if (!fetchContext.getTupleResidualFilter().test(deviceEntry)) {
         continue;
       }
@@ -995,21 +1026,34 @@ public class TableDeviceSchemaFetcher {
     }
   }
 
-  // Variant info is fetched in full, so the cache is overwritten with the complete type array
+  // Maps the VARIANT columns requested by a query to their indices in TsTable variant column
+  // order. The returned list keeps the request order.
+  private static List<Integer> resolveVariantColumnIndices(
+      final List<String> variantColumns, final Map<String, Integer> variantColumnIndexMap) {
+    if (variantColumns.isEmpty()) {
+      return Collections.emptyList();
+    }
+    final List<Integer> variantColumnIndices = new ArrayList<>(variantColumns.size());
+    for (final String columnName : variantColumns) {
+      final Integer index = variantColumnIndexMap.get(columnName);
+      if (Objects.isNull(index)) {
+        throw new SemanticException(
+            DataNodeQueryMessages
+                .EXCEPTION_THE_TABLE_SCHEMA_HAS_CHANGED_PLEASE_RETRY_LATER_265CE324);
+      }
+      variantColumnIndices.add(index);
+    }
+    return variantColumnIndices;
+  }
+
+  // Variant info is fetched in full and aligned with the fetched TsTable snapshot; the cache
+  // itself checks that the latest TsTable still has the same version before writing back
   private void updateVariantColumnCache(
       final String database,
       final IDeviceID deviceID,
       final TsTable tableInstance,
       final Map<String, TSDataType> variantColumnTypes) {
-    final Map<String, Integer> variantColumnIndexMap =
-        tableInstance.getAttributeAndVariantColumnInfo().variantColumnIndexMap;
-    if (variantColumnIndexMap.isEmpty() || variantColumnTypes.isEmpty()) {
-      return;
-    }
-    final List<TSDataType> types =
-        new ArrayList<>(Collections.nCopies(variantColumnIndexMap.size(), TSDataType.UNKNOWN));
-    variantColumnTypes.forEach(
-        (columnName, boundType) -> types.set(variantColumnIndexMap.get(columnName), boundType));
-    cache.updateVarColumnType(database, deviceID, types);
+    cache.updateVarColumnType(
+        database, deviceID, tableInstance.getInstanceVersion(), variantColumnTypes);
   }
 }
