@@ -67,18 +67,36 @@ public interface ITableDeviceSchemaValidation {
    */
   List<Object[]> getAttributeValueList();
 
-  /** VARIANT fields in the order used by each row of {@link #getVariantColumnTypeList()}. */
+  /**
+   * @return names of the variant columns carried by this statement, in request order, empty if the
+   *     statement carries no variant column.
+   */
   default List<String> getVariantColumnNameList() {
     return Collections.emptyList();
   }
 
   /**
-   * One mutable type array per device, in {@link #getDeviceIdList()} order, or an empty list if
-   * there are no VARIANT fields. Each non-null entry proposes a concrete type for an unbound field.
-   * A null entry requests no binding. Validation fills existing bindings back into the same arrays
-   * so callers can check the original values against the confirmed types.
+   * @return for each device, the concrete types written to the VARIANT columns, aligned with {@link
+   *     #getVariantColumnNameList()}; a null array or a null element means the column is not
+   *     written for that device. The alignment with the device list and {@link
+   *     #getVariantColumnNameList()} is guaranteed by the implementation. Empty if the statement
+   *     carries no variant column.
    */
   default List<TSDataType[]> getVariantColumnTypeList() {
     return Collections.emptyList();
+  }
+
+  /**
+   * Replaces the concrete type written to the variant column of the device with the type bound by
+   * the SchemaRegion. It is only called when the bound type differs from the written type; the
+   * bound type may be incompatible with the written type, and the implementation decides whether to
+   * convert the value or report a failure.
+   *
+   * @param deviceIndex index of the device in {@link #getDeviceIdList()}
+   * @param variantColumnIndex index of the variant column in {@link #getVariantColumnNameList()}
+   * @param boundType the type bound by the SchemaRegion
+   */
+  default void setVariantColumnType(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
+    // do nothing
   }
 }

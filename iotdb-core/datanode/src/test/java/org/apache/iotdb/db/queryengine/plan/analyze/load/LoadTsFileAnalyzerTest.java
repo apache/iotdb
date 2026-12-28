@@ -716,7 +716,8 @@ public class LoadTsFileAnalyzerTest {
                   Assert.assertEquals(List.of("s1"), request.getVariantColumnNameList());
                   final TSDataType[] row = request.getVariantColumnTypeList().get(0);
                   Assert.assertArrayEquals(new TSDataType[] {TSDataType.INT32}, row);
-                  row[0] = existingBinding;
+                  request.setVariantColumnType(0, 0, existingBinding);
+                  Assert.assertEquals(existingBinding, row[0]);
                 } else {
                   Assert.assertTrue(request.getVariantColumnNameList().isEmpty());
                   Assert.assertTrue(request.getVariantColumnTypeList().isEmpty());

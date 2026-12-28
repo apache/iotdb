@@ -432,6 +432,12 @@ public class LoadTsFileTableSchemaCache {
       public List<TSDataType[]> getVariantColumnTypeList() {
         return types;
       }
+
+      @Override
+      public void setVariantColumnType(
+          final int deviceIndex, final int variantColumnIndex, final TSDataType boundType) {
+        types.get(deviceIndex)[variantColumnIndex] = boundType;
+      }
     };
   }
 
