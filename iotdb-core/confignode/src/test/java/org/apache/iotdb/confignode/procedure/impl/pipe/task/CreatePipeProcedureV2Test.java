@@ -57,10 +57,55 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class CreatePipeProcedureV2Test {
+
+  @Test
+  public void testNormalizeCreatePipeRequestEnablesCompactionForNewUserPipe() {
+    final TCreatePipeReq request =
+        CreatePipeProcedureV2.normalizeCreatePipeRequest(
+            new TCreatePipeReq("testPipe", new HashMap<>()));
+
+    assertEquals(
+        Boolean.TRUE.toString(),
+        request.getConnectorAttributes().get(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY));
+  }
+
+  @Test
+  public void testNormalizeCreatePipeRequestKeepsExplicitCompactionValue() {
+    final Map<String, String> connectorAttributes = new HashMap<>();
+    connectorAttributes.put(
+        PipeSinkConstant.CONNECTOR_ENABLE_COMPACTION_KEY, Boolean.FALSE.toString());
+
+    final TCreatePipeReq request =
+        CreatePipeProcedureV2.normalizeCreatePipeRequest(
+            new TCreatePipeReq("testPipe", connectorAttributes));
+
+    assertEquals(
+        Boolean.FALSE.toString(),
+        request.getConnectorAttributes().get(PipeSinkConstant.CONNECTOR_ENABLE_COMPACTION_KEY));
+    assertFalse(
+        request.getConnectorAttributes().containsKey(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY));
+  }
+
+  @Test
+  public void testNormalizeCreatePipeRequestCopiesUnmodifiableConnectorAttributes() {
+    final Map<String, String> connectorAttributes =
+        Collections.singletonMap("connector", "iotdb-thrift-connector");
+
+    final TCreatePipeReq request =
+        CreatePipeProcedureV2.normalizeCreatePipeRequest(
+            new TCreatePipeReq("testPipe", connectorAttributes));
+
+    assertFalse(connectorAttributes.containsKey(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY));
+    assertEquals(
+        Boolean.TRUE.toString(),
+        request.getConnectorAttributes().get(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY));
+  }
+
   @Test
   public void testValidateNormalizesSourceAttributesBeforeAuthentication() throws Exception {
     final Map<String, String> sourceAttributes = new HashMap<>();

@@ -125,6 +125,41 @@ public class PipeSinkSubtaskManagerTest {
   }
 
   @Test
+  public void testExplicitFifoSchedulingDisablesCompactionReplacement() {
+    PipeDataNodeAgent.task();
+
+    final String pipeName = "fifoCompactionPipe" + System.nanoTime();
+    final long creationTime = System.nanoTime();
+    final int regionId = -1;
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(
+        PipeSinkConstant.CONNECTOR_KEY, BuiltinPipePlugin.DO_NOTHING_CONNECTOR.getPipePluginName());
+    attributes.put(PipeSinkConstant.CONNECTOR_IOTDB_PARALLEL_TASKS_KEY, "1");
+    attributes.put(PipeSinkConstant.SINK_REALTIME_FIRST_KEY, Boolean.FALSE.toString());
+    attributes.put(PipeSinkConstant.SINK_ENABLE_COMPACTION_KEY, Boolean.TRUE.toString());
+    final PipeParameters parameters = new PipeParameters(attributes);
+    final PipeTaskSinkRuntimeEnvironment environment =
+        new PipeTaskSinkRuntimeEnvironment(pipeName, creationTime, regionId);
+    final PipeSinkSubtaskManager manager = PipeSinkSubtaskManager.instance();
+    boolean registered = false;
+    String attributeSortedString = null;
+
+    try {
+      attributeSortedString =
+          manager.register(PipeSinkSubtaskExecutor::new, parameters, environment);
+      registered = true;
+
+      final UnboundedBlockingPendingQueue<Event> pendingQueue =
+          manager.getPipeSinkPendingQueue(pipeName, creationTime, attributeSortedString);
+      Assert.assertFalse(pendingQueue instanceof PipeRealtimePriorityBlockingQueue);
+    } finally {
+      if (registered) {
+        manager.deregister(pipeName, creationTime, regionId, attributeSortedString);
+      }
+    }
+  }
+
+  @Test
   public void testGenerateAttributeSortedStringUsesSerializeByRegionAndIgnoresRestartFlag() {
     final Map<String, String> attributes = new HashMap<>();
     attributes.put("z", "1");
