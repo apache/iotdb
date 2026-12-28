@@ -166,7 +166,7 @@ public final class DataNodePipeMessages {
   public static final String EXCEPTION_IN_PIPE_EVENT_PROCESSING_IGNORED_BECAUSE =
       "pipe event processing 中发生异常，因为 pipe 已被删除，忽略该异常。{}";
   public static final String TEMPORARILY_OUT_OF_MEMORY_IN_PIPE_EVENT_PROCESSING =
-      "Pipe 事件处理时暂时内存不足，将等待内存释放。消息：{}";
+      "Pipe 事件处理时暂时内存不足。当前持有内存的事件类型及数量：{}。将等待内存释放。消息：{}";
   public static final String EXCEPTION_OCCURRED_WHEN_CLOSING_PIPE_CONNECTOR_SUBTASK =
       "关闭 pipe connector 子任务 {} 时发生异常，根因：{}";
   public static final String EXCEPTION_OCCURRED_WHEN_CLOSING_PIPE_PROCESSOR_SUBTASK =

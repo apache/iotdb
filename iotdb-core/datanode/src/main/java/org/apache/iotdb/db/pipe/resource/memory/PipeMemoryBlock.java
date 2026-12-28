@@ -62,6 +62,7 @@ public class PipeMemoryBlock implements AutoCloseable {
   private final int hierarchyLevel;
   private final long allocationTime;
   private final AtomicReference<String> assigner = new AtomicReference<>();
+  private volatile String assignerEventType;
   private volatile PipeOwner pipeOwner;
 
   private final AtomicLong memoryUsageInBytes = new AtomicLong(0);
@@ -180,9 +181,16 @@ public class PipeMemoryBlock implements AutoCloseable {
     assigner.set(snapshotAssigner(assignerObject));
     if (assignerObject instanceof EnrichedEvent) {
       final EnrichedEvent event = (EnrichedEvent) assignerObject;
+      assignerEventType = event.getClass().getSimpleName();
       setPipeOwner(event.getPipeName(), event.getCreationTime());
+    } else {
+      assignerEventType = null;
     }
     return this;
+  }
+
+  String getAssignerEventType() {
+    return assignerEventType;
   }
 
   /** Retains only the pipe identity, without keeping its event or task alive. */

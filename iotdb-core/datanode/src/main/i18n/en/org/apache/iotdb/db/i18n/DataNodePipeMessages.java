@@ -174,8 +174,8 @@ public final class DataNodePipeMessages {
   public static final String EXCEPTION_IN_PIPE_EVENT_PROCESSING_IGNORED_BECAUSE =
       "Exception in pipe event processing, ignored because pipe is dropped.{}";
   public static final String TEMPORARILY_OUT_OF_MEMORY_IN_PIPE_EVENT_PROCESSING =
-      "Temporarily out of memory in pipe event processing, will wait for the memory to release. "
-          + "Message: {}";
+      "Temporarily out of memory in pipe event processing. Memory-holding events by type: {}. "
+          + "Will wait for the memory to release. Message: {}";
   public static final String EXCEPTION_OCCURRED_WHEN_CLOSING_PIPE_CONNECTOR_SUBTASK =
       "Exception occurred when closing pipe connector subtask {}, root cause: {}";
   public static final String EXCEPTION_OCCURRED_WHEN_CLOSING_PIPE_PROCESSOR_SUBTASK =
