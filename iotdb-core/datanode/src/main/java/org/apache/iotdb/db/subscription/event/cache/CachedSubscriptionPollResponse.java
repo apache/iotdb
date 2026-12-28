@@ -60,12 +60,18 @@ public class CachedSubscriptionPollResponse extends SubscriptionPollResponse {
   }
 
   public CachedSubscriptionPollResponse(final SubscriptionPollResponse response) {
+    this(response, response.getPayload());
+  }
+
+  public CachedSubscriptionPollResponse(
+      final SubscriptionPollResponse response, final SubscriptionPollPayload payload) {
     super(
         response.getResponseType(),
-        response.getPayload(),
+        payload,
         response.getCommitContext(),
         response.isTimeSelected(),
-        response.getTimeSelectedByTable());
+        response.getTimeSelectedByTable(),
+        response.getSeekEpoch());
   }
 
   public void setMemoryBlock(final PipeFixedMemoryBlock memoryBlock) {

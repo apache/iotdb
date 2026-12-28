@@ -73,6 +73,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -442,6 +443,8 @@ public class ConsensusPrefetchingQueueSeekTest {
       final AtomicReference<Thread> resetBroadcastThread = new AtomicReference<>();
       final AtomicInteger replayLookupCount = new AtomicInteger();
       final AtomicReference<Runnable> duringReplayLookup = new AtomicReference<>();
+      final AtomicBoolean activationReplayLookupFaultPending = new AtomicBoolean();
+      final AtomicBoolean activationPhaseStarted = new AtomicBoolean();
       final ConsensusSubscriptionCommitManager commitManager =
           new ConsensusSubscriptionCommitManager(
               (consumerGroupId, topicName, ignored) -> {
@@ -469,7 +472,9 @@ public class ConsensusPrefetchingQueueSeekTest {
                   explicitSeek,
                   progress -> {
                     afterReset.accept(progress);
-                    if (!explicitSeek && broadcastDuringWorkerReset) {
+                    if (!explicitSeek
+                        && broadcastDuringWorkerReset
+                        && activationPhaseStarted.get()) {
                       recoveryProgressAtReset.set(progress);
                       assertEquals(
                           "1", queueReference.get().coreReportMessage().get("recoveryWriterCount"));
@@ -481,7 +486,8 @@ public class ConsensusPrefetchingQueueSeekTest {
                                       "topic",
                                       regionId.toString(),
                                       writerId,
-                                      broadcastProgress.getWriterPositions().get(writerId)));
+                                      broadcastProgress.getWriterPositions().get(writerId),
+                                      progress.getSeekEpoch()));
                       broadcastThread.setDaemon(true);
                       resetBroadcastThread.set(broadcastThread);
                       broadcastThread.start();
@@ -495,6 +501,8 @@ public class ConsensusPrefetchingQueueSeekTest {
             }
           };
       commitManager.getOrCreateState("consumerGroup", "topic", regionId);
+      commitManager.mergeClientCommittedProgress(
+          "consumerGroup", "topic", regionId, initialProgress);
       queue =
           new ConsensusPrefetchingQueue(
               "consumerGroup",
@@ -521,9 +529,10 @@ public class ConsensusPrefetchingQueueSeekTest {
                 callback.run();
               }
               if ((activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_RETRY_LATER
-                      || activeRuntimeRefreshCase
-                          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER)
-                  && lookupCount == 2) {
+                      && lookupCount == 2)
+                  || (activeRuntimeRefreshCase
+                          == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER
+                      && activationReplayLookupFaultPending.compareAndSet(true, false))) {
                 return ReplayLocateDecision.retryLater(progress, "replay is temporarily deferred");
               }
               if (activeRuntimeRefreshCase
@@ -532,10 +541,11 @@ public class ConsensusPrefetchingQueueSeekTest {
                 return ReplayLocateDecision.retryLater(progress, "replay is temporarily deferred");
               }
               if ((activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.REPLAY_LOOKUP_LOCATE_MISS
-                      || activeRuntimeRefreshCase
+                      && lookupCount == 2)
+                  || (activeRuntimeRefreshCase
                           == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS
-                      || activeRuntimeRefreshCase.recoversAfterLocateMiss())
-                  && lookupCount == 2) {
+                      && activationReplayLookupFaultPending.compareAndSet(true, false))
+                  || (activeRuntimeRefreshCase.recoversAfterLocateMiss() && lookupCount == 2)) {
                 return ReplayLocateDecision.locateMiss(progress, "replay position is unavailable");
               }
               final long startSearchIndex =
@@ -767,22 +777,15 @@ public class ConsensusPrefetchingQueueSeekTest {
         return;
       }
       queue.poll("consumer");
+      final ConsensusPrefetchingQueue initializedQueue = queue;
+      await()
+          .atMost(5L, TimeUnit.SECONDS)
+          .until(() -> isBooleanFieldTrue(initializedQueue, "prefetchInitialized"));
       queue.setActive(false);
-      // A seek while inactive initializes the cursor, so activation must apply a worker seek.
-      if (broadcastDuringActivation || seekDuringActivation || broadcastDuringWorkerReset) {
-        queue.seekAfterRegionProgress(initialProgress);
-      } else {
+      if (explicitSeek) {
         queue.seekToBeginning();
-      }
-      if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER
-          || activeRuntimeRefreshCase
-              == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS) {
-        commitManager.receiveProgressBroadcast(
-            "consumerGroup",
-            "topic",
-            regionId.toString(),
-            writerId,
-            initialProgress.getWriterPositions().get(writerId));
+      } else {
+        queue.seekAfterRegionProgress(initialProgress, false, queue.getCurrentSeekGeneration());
       }
       if (broadcastDuringActivation) {
         // Advance after the manager's activation refresh, before the worker applies the seek.
@@ -793,7 +796,10 @@ public class ConsensusPrefetchingQueueSeekTest {
                     "topic",
                     regionId.toString(),
                     writerId,
-                    broadcastProgress.getWriterPositions().get(writerId)));
+                    broadcastProgress.getWriterPositions().get(writerId),
+                    commitManager
+                        .getCommittedRegionProgress("consumerGroup", "topic", regionId)
+                        .getSeekEpoch()));
       }
       if (seekDuringActivation) {
         // Complete a user seek after activation captured its frontier, before it queues the
@@ -801,13 +807,20 @@ public class ConsensusPrefetchingQueueSeekTest {
         final ConsensusPrefetchingQueue activatedQueue = queue;
         duringReplayLookup.set(activatedQueue::seekToBeginning);
       }
+      final int replayLookupCountBeforeActivation = replayLookupCount.get();
+      if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER
+          || activeRuntimeRefreshCase
+              == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS) {
+        activationReplayLookupFaultPending.set(true);
+      }
+      activationPhaseStarted.set(true);
       queue.applyRuntimeState(
           new ConsensusRegionRuntimeState(2L, 7, true, Collections.singleton(7)));
       assertNull(duringReplayLookup.get());
       if (activeRuntimeRefreshCase
           == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER) {
         assertFalse(queue.isActive());
-        assertEquals(2, replayLookupCount.get());
+        assertEquals(replayLookupCountBeforeActivation + 1, replayLookupCount.get());
         assertTrue(isBooleanFieldTrue(queue, "pendingActivationWalRolled"));
         final ConsensusPrefetchingQueue activationQueue = queue;
         await()
@@ -817,7 +830,7 @@ public class ConsensusPrefetchingQueueSeekTest {
                   activationQueue.poll("consumer");
                   return activationQueue.isActive();
                 });
-        assertEquals(3, replayLookupCount.get());
+        assertEquals(replayLookupCountBeforeActivation + 2, replayLookupCount.get());
         return;
       }
       if (activeRuntimeRefreshCase

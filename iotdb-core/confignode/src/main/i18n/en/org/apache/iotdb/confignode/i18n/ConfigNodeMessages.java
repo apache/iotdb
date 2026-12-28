@@ -846,4 +846,6 @@ public final class ConfigNodeMessages {
   public static final String
       EXCEPTION_REGIONGROUP_POLICY_HOT_RELOAD_REQUIRES_IDENTICAL_CONFIGNODE_VERSIONS_AND_BUILDS_FA3BBFEA =
           "RegionGroup policy hot reload requires identical ConfigNode versions and builds.";
+  public static final String EXCEPTION_TABLE_NAME_MUST_NOT_BE_EMPTY_89B81B31 =
+      "Table name must not be empty.";
 }

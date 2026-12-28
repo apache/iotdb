@@ -139,6 +139,17 @@ public class DropConsumerProcedureTest {
   }
 
   @Test
+  public void testIdempotentClosingConsumer() throws Exception {
+    TestDropConsumerProcedure proc =
+        new TestDropConsumerProcedure(
+            new TCloseConsumerReq("old_consumer1", "test_consumer_group"));
+    proc.setSubscriptionInfo(new SubscriptionInfo());
+
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    Assert.assertFalse(proc.executeFromValidate(env));
+  }
+
+  @Test
   public void serializeDeserializeTest() {
     PublicBAOS byteArrayOutputStream = new PublicBAOS();
     DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
@@ -214,5 +225,15 @@ public class DropConsumerProcedureTest {
     Mockito.when(env.pushSingleConsumerGroupOnDataNode(Mockito.any(ByteBuffer.class)))
         .thenReturn(Collections.singletonMap(1, new TPushConsumerGroupMetaResp(responseStatus)));
     return env;
+  }
+
+  private static final class TestDropConsumerProcedure extends DropConsumerProcedure {
+    private TestDropConsumerProcedure(final TCloseConsumerReq req) {
+      super(req);
+    }
+
+    private void setSubscriptionInfo(final SubscriptionInfo info) {
+      subscriptionInfo = new AtomicReference<>(info);
+    }
   }
 }
