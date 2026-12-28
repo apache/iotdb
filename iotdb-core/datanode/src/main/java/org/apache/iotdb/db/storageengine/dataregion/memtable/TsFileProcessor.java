@@ -1579,7 +1579,8 @@ public class TsFileProcessor {
         // Submit other already-selected MemTables here so they can release memory while we wait.
         submitOtherSelectedMemTablesToFlush();
         try {
-          TimeUnit.MILLISECONDS.sleep(config.getCheckPeriodWhenInsertBlocked());
+          SystemInfo.getInstance()
+              .awaitRejectStatusChange(config.getCheckPeriodWhenInsertBlocked());
           if (System.currentTimeMillis() - startTime
               > config.getMaxWaitingTimeWhenInsertBlocked()) {
             throw new WriteProcessRejectException(

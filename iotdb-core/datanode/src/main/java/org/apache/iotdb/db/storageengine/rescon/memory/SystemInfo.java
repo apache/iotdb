@@ -211,6 +211,9 @@ public class SystemInfo {
       logCurrentTotalDatabaseMemory();
       rejected = false;
     }
+    if (!rejected) {
+      notifyAll();
+    }
   }
 
   public synchronized void addFlushingMemTableCost(
@@ -473,6 +476,17 @@ public class SystemInfo {
       allTsFileProcessors.poll();
     }
     return isCurrentTsFileProcessorSelected;
+  }
+
+  /**
+   * Blocks until the reject status changes or the timeout elapses. The caller re-checks {@link
+   * #isRejected()} in its loop, so a wake-up from a memory release avoids waiting for the next
+   * polling period after the flush has already freed enough memory.
+   */
+  public synchronized void awaitRejectStatusChange(long timeoutInMs) throws InterruptedException {
+    if (rejected) {
+      wait(timeoutInMs);
+    }
   }
 
   public boolean isRejected() {

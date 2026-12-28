@@ -778,6 +778,14 @@ public abstract class TVList implements WALEntryValue {
     return timestamps;
   }
 
+  /**
+   * Returns the value array of one block. Implemented by the non-aligned lists; the aligned list
+   * stores columns separately.
+   */
+  public Object getValueArray(int arrayIndex) {
+    throw new UnsupportedOperationException("not a non-aligned list");
+  }
+
   public List<int[]> getIndices() {
     return indices;
   }
