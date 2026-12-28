@@ -234,6 +234,25 @@ public class SessionUtils {
     int columnCount = schemas.size();
     int rowSize = tablet.getRowSize();
 
+    // Most tablets have no all-null FIELD column. Avoid four ArrayList allocations on that path.
+    boolean anyDropped = false;
+    for (int i = 0; i < columnCount; i++) {
+      ColumnCategory category =
+          columnCategories != null && i < columnCategories.size()
+              ? columnCategories.get(i)
+              : ColumnCategory.FIELD;
+      if (category == ColumnCategory.FIELD
+          && schemas.get(i).getMeasurementName() != null
+          && i < bitMaps.length
+          && isColumnAllNull(bitMaps[i], rowSize)) {
+        anyDropped = true;
+        break;
+      }
+    }
+    if (!anyDropped) {
+      return tablet;
+    }
+
     List<IMeasurementSchema> keptSchemas = new ArrayList<>(columnCount);
     List<ColumnCategory> keptCategories =
         columnCategories != null ? new ArrayList<>(columnCount) : null;

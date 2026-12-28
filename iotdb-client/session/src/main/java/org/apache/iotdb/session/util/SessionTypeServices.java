@@ -309,17 +309,7 @@ final class SessionTypeServices {
                   int rows = tablet.getRowSize();
                   byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Integer.BYTES);
-                  byte[] buffer = out.buffer();
-                  if (bits == null) {
-                    for (int index = 0; index < rows; index++) {
-                      putInt(buffer, position + index * Integer.BYTES, dateToInt(values[index]));
-                    }
-                  } else {
-                    for (int index = 0; index < rows; index++) {
-                      int value = isNull(bits, index) ? 0 : dateToInt(values[index]);
-                      putInt(buffer, position + index * Integer.BYTES, value);
-                    }
-                  }
+                  writeDates(out.buffer(), position, values, rows, bits);
                   out.setLength(position + rows * Integer.BYTES);
                 };
             case INT64, TIMESTAMP ->
@@ -328,20 +318,7 @@ final class SessionTypeServices {
                   int rows = tablet.getRowSize();
                   byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Long.BYTES);
-                  byte[] buffer = out.buffer();
-                  if (bits == null) {
-                    for (int index = 0; index < rows; index++) {
-                      putLong(buffer, position + index * Long.BYTES, values[index]);
-                    }
-                  } else {
-                    long lastNonNullValue = 0;
-                    for (int index = 0; index < rows; index++) {
-                      if (!isNull(bits, index)) {
-                        lastNonNullValue = values[index];
-                      }
-                      putLong(buffer, position + index * Long.BYTES, lastNonNullValue);
-                    }
-                  }
+                  writeLongs(out.buffer(), position, values, rows, bits);
                   out.setLength(position + rows * Long.BYTES);
                 };
             case FLOAT ->
@@ -350,27 +327,7 @@ final class SessionTypeServices {
                   int rows = tablet.getRowSize();
                   byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Float.BYTES);
-                  byte[] buffer = out.buffer();
-                  if (bits == null) {
-                    for (int index = 0; index < rows; index++) {
-                      // floatToIntBits like PlainEncoder, which collapses NaN payloads
-                      putInt(
-                          buffer,
-                          position + index * Float.BYTES,
-                          Float.floatToIntBits(values[index]));
-                    }
-                  } else {
-                    float lastNonNullValue = 0.0f;
-                    for (int index = 0; index < rows; index++) {
-                      if (!isNull(bits, index)) {
-                        lastNonNullValue = values[index];
-                      }
-                      putInt(
-                          buffer,
-                          position + index * Float.BYTES,
-                          Float.floatToIntBits(lastNonNullValue));
-                    }
-                  }
+                  writeFloats(out.buffer(), position, values, rows, bits);
                   out.setLength(position + rows * Float.BYTES);
                 };
             case DOUBLE ->
@@ -379,27 +336,7 @@ final class SessionTypeServices {
                   int rows = tablet.getRowSize();
                   byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Double.BYTES);
-                  byte[] buffer = out.buffer();
-                  if (bits == null) {
-                    for (int index = 0; index < rows; index++) {
-                      // doubleToLongBits like PlainEncoder, which collapses NaN payloads
-                      putLong(
-                          buffer,
-                          position + index * Double.BYTES,
-                          Double.doubleToLongBits(values[index]));
-                    }
-                  } else {
-                    double lastNonNullValue = 0.0;
-                    for (int index = 0; index < rows; index++) {
-                      if (!isNull(bits, index)) {
-                        lastNonNullValue = values[index];
-                      }
-                      putLong(
-                          buffer,
-                          position + index * Double.BYTES,
-                          Double.doubleToLongBits(lastNonNullValue));
-                    }
-                  }
+                  writeDoubles(out.buffer(), position, values, rows, bits);
                   out.setLength(position + rows * Double.BYTES);
                 };
             case BOOLEAN ->
@@ -408,20 +345,7 @@ final class SessionTypeServices {
                   int rows = tablet.getRowSize();
                   byte[] bits = nullMask(tablet, columnIndex, rows);
                   int position = reserve(out, rows, Byte.BYTES);
-                  byte[] buffer = out.buffer();
-                  if (bits == null) {
-                    for (int index = 0; index < rows; index++) {
-                      buffer[position + index] = (byte) (values[index] ? 1 : 0);
-                    }
-                  } else {
-                    boolean lastNonNullValue = false;
-                    for (int index = 0; index < rows; index++) {
-                      if (!isNull(bits, index)) {
-                        lastNonNullValue = values[index];
-                      }
-                      buffer[position + index] = (byte) (lastNonNullValue ? 1 : 0);
-                    }
-                  }
+                  writeBooleans(out.buffer(), position, values, rows, bits);
                   out.setLength(position + rows);
                 };
             case TEXT, STRING, BLOB, OBJECT ->
@@ -481,6 +405,204 @@ final class SessionTypeServices {
       return DateUtils.parseDateExpressionToInt(value);
     }
     return year * 10000 + value.getMonthValue() * 100 + value.getDayOfMonth();
+  }
+
+  private static void writeDates(
+      byte[] buffer, int position, LocalDate[] values, int rows, byte[] bits) {
+    if (bits == null) {
+      for (int index = 0; index < rows; index++) {
+        putInt(buffer, position + index * Integer.BYTES, dateToInt(values[index]));
+      }
+      return;
+    }
+    int index = 0;
+    int full = rows & ~(Byte.SIZE - 1);
+    for (; index < full; index += Byte.SIZE) {
+      int marked = bits[index >>> 3] & 0xFF;
+      if (marked == 0) {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putInt(buffer, position + (index + bit) * Integer.BYTES, dateToInt(values[index + bit]));
+        }
+      } else if (marked == 0xFF) {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putInt(buffer, position + (index + bit) * Integer.BYTES, 0);
+        }
+      } else {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          int value = (marked & (1 << bit)) == 0 ? dateToInt(values[index + bit]) : 0;
+          putInt(buffer, position + (index + bit) * Integer.BYTES, value);
+        }
+      }
+    }
+    for (; index < rows; index++) {
+      int value = isNull(bits, index) ? 0 : dateToInt(values[index]);
+      putInt(buffer, position + index * Integer.BYTES, value);
+    }
+  }
+
+  private static void writeLongs(
+      byte[] buffer, int position, long[] values, int rows, byte[] bits) {
+    if (bits == null) {
+      for (int index = 0; index < rows; index++) {
+        putLong(buffer, position + index * Long.BYTES, values[index]);
+      }
+      return;
+    }
+    long last = 0;
+    int index = 0;
+    int full = rows & ~(Byte.SIZE - 1);
+    for (; index < full; index += Byte.SIZE) {
+      int marked = bits[index >>> 3] & 0xFF;
+      if (marked == 0) {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putLong(buffer, position + (index + bit) * Long.BYTES, values[index + bit]);
+        }
+        last = values[index + Byte.SIZE - 1];
+      } else if (marked == 0xFF) {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putLong(buffer, position + (index + bit) * Long.BYTES, last);
+        }
+      } else {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          if ((marked & (1 << bit)) == 0) {
+            last = values[index + bit];
+          }
+          putLong(buffer, position + (index + bit) * Long.BYTES, last);
+        }
+      }
+    }
+    for (; index < rows; index++) {
+      if (!isNull(bits, index)) {
+        last = values[index];
+      }
+      putLong(buffer, position + index * Long.BYTES, last);
+    }
+  }
+
+  private static void writeFloats(
+      byte[] buffer, int position, float[] values, int rows, byte[] bits) {
+    if (bits == null) {
+      for (int index = 0; index < rows; index++) {
+        putInt(buffer, position + index * Float.BYTES, Float.floatToIntBits(values[index]));
+      }
+      return;
+    }
+    float last = 0.0f;
+    int index = 0;
+    int full = rows & ~(Byte.SIZE - 1);
+    for (; index < full; index += Byte.SIZE) {
+      int marked = bits[index >>> 3] & 0xFF;
+      if (marked == 0) {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putInt(
+              buffer,
+              position + (index + bit) * Float.BYTES,
+              Float.floatToIntBits(values[index + bit]));
+        }
+        last = values[index + Byte.SIZE - 1];
+      } else if (marked == 0xFF) {
+        int bitsValue = Float.floatToIntBits(last);
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putInt(buffer, position + (index + bit) * Float.BYTES, bitsValue);
+        }
+      } else {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          if ((marked & (1 << bit)) == 0) {
+            last = values[index + bit];
+          }
+          putInt(buffer, position + (index + bit) * Float.BYTES, Float.floatToIntBits(last));
+        }
+      }
+    }
+    for (; index < rows; index++) {
+      if (!isNull(bits, index)) {
+        last = values[index];
+      }
+      putInt(buffer, position + index * Float.BYTES, Float.floatToIntBits(last));
+    }
+  }
+
+  private static void writeDoubles(
+      byte[] buffer, int position, double[] values, int rows, byte[] bits) {
+    if (bits == null) {
+      for (int index = 0; index < rows; index++) {
+        putLong(buffer, position + index * Double.BYTES, Double.doubleToLongBits(values[index]));
+      }
+      return;
+    }
+    double last = 0.0d;
+    int index = 0;
+    int full = rows & ~(Byte.SIZE - 1);
+    for (; index < full; index += Byte.SIZE) {
+      int marked = bits[index >>> 3] & 0xFF;
+      if (marked == 0) {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putLong(
+              buffer,
+              position + (index + bit) * Double.BYTES,
+              Double.doubleToLongBits(values[index + bit]));
+        }
+        last = values[index + Byte.SIZE - 1];
+      } else if (marked == 0xFF) {
+        long bitsValue = Double.doubleToLongBits(last);
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          putLong(buffer, position + (index + bit) * Double.BYTES, bitsValue);
+        }
+      } else {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          if ((marked & (1 << bit)) == 0) {
+            last = values[index + bit];
+          }
+          putLong(buffer, position + (index + bit) * Double.BYTES, Double.doubleToLongBits(last));
+        }
+      }
+    }
+    for (; index < rows; index++) {
+      if (!isNull(bits, index)) {
+        last = values[index];
+      }
+      putLong(buffer, position + index * Double.BYTES, Double.doubleToLongBits(last));
+    }
+  }
+
+  private static void writeBooleans(
+      byte[] buffer, int position, boolean[] values, int rows, byte[] bits) {
+    if (bits == null) {
+      for (int index = 0; index < rows; index++) {
+        buffer[position + index] = (byte) (values[index] ? 1 : 0);
+      }
+      return;
+    }
+    boolean last = false;
+    int index = 0;
+    int full = rows & ~(Byte.SIZE - 1);
+    for (; index < full; index += Byte.SIZE) {
+      int marked = bits[index >>> 3] & 0xFF;
+      if (marked == 0) {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          buffer[position + index + bit] = (byte) (values[index + bit] ? 1 : 0);
+        }
+        last = values[index + Byte.SIZE - 1];
+      } else if (marked == 0xFF) {
+        byte value = (byte) (last ? 1 : 0);
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          buffer[position + index + bit] = value;
+        }
+      } else {
+        for (int bit = 0; bit < Byte.SIZE; bit++) {
+          if ((marked & (1 << bit)) == 0) {
+            last = values[index + bit];
+          }
+          buffer[position + index + bit] = (byte) (last ? 1 : 0);
+        }
+      }
+    }
+    for (; index < rows; index++) {
+      if (!isNull(bits, index)) {
+        last = values[index];
+      }
+      buffer[position + index] = (byte) (last ? 1 : 0);
+    }
   }
 
   private static boolean isNull(byte[] bits, int index) {

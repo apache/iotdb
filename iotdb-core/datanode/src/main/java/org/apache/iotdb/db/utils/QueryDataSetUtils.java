@@ -694,12 +694,14 @@ public class QueryDataSetUtils {
         if (binarySize < 0 || binarySize > end - position) {
           validateBufferSize(binarySize, end - position);
         }
-        byte[] binaryValue = binarySize == 0 ? EMPTY_BINARY : new byte[binarySize];
-        if (binarySize != 0) {
+        if (binarySize == 0) {
+          values[rowIndex] = Binary.EMPTY_VALUE;
+        } else {
+          byte[] binaryValue = new byte[binarySize];
           System.arraycopy(source, position, binaryValue, 0, binarySize);
           position += binarySize;
+          values[rowIndex] = new Binary(binaryValue);
         }
-        values[rowIndex] = new Binary(binaryValue);
       }
       int consumed = position - base;
       buffer.position(buffer.position() + consumed);
@@ -721,11 +723,13 @@ public class QueryDataSetUtils {
       if (charged > budgetRemaining) {
         decodedSizeBudget.consumeDecodedAllocation(charged);
       }
-      byte[] binaryValue = binarySize == 0 ? EMPTY_BINARY : new byte[binarySize];
-      if (binarySize != 0) {
+      if (binarySize == 0) {
+        values[rowIndex] = Binary.EMPTY_VALUE;
+      } else {
+        byte[] binaryValue = new byte[binarySize];
         buffer.get(binaryValue);
+        values[rowIndex] = new Binary(binaryValue);
       }
-      values[rowIndex] = new Binary(binaryValue);
     }
     decodedSizeBudget.consumeDecodedAllocation(charged);
     return values;

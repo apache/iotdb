@@ -43,9 +43,15 @@ import java.lang.invoke.VarHandle;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 public class TabletEncoder {
+  /** Stateless encoder for the default uncompressed all-PLAIN tablet request. */
+  public static final TabletEncoder PLAIN_UNCOMPRESSED =
+      new TabletEncoder(
+          CompressionType.UNCOMPRESSED, Collections.nCopies(Integer.MAX_VALUE, TSEncoding.PLAIN));
+
   private final CompressionType compressionType;
   private final List<TSEncoding> encodingList;
 
