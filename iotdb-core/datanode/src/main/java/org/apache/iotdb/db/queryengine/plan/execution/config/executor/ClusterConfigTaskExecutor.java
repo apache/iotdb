@@ -72,6 +72,7 @@ import org.apache.iotdb.commons.pipe.agent.plugin.service.PipePluginExecutableMa
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
@@ -177,6 +178,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDeleteTimeSeriesProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipePluginReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
@@ -278,6 +280,7 @@ import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowConfigurati
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowDeleteTimeSeriesProgressTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.ShowRepairDataPartitionTableProgressTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.TestConnectionTask;
+import org.apache.iotdb.db.queryengine.plan.execution.config.sys.pipe.ShowPipeProceduresTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.pipe.ShowPipeTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.quota.ShowSpaceQuotaTask;
 import org.apache.iotdb.db.queryengine.plan.execution.config.sys.quota.ShowThrottleQuotaTask;
@@ -2569,7 +2572,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -2623,7 +2626,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     return new HashMap<>(attributes == null ? Collections.emptyMap() : attributes);
   }
 
-  private TSStatus createPipeInternal(
+  TSStatus createPipeInternal(
       final ConfigNodeClient configNodeClient,
       final CreatePipeStatement createPipeStatement,
       final PipeParameters sourcePipeParameters,
@@ -2662,13 +2665,11 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setConnectorAttributes(createPipeStatement.getSinkAttributes());
 
       final TSStatus realtimeTsStatus = configNodeClient.createPipe(realtimeReq);
-      // If creation fails, immediately return with exception
-      // If the procedure is still running, it's probably stuck on DataNode
-      // The pipe creation can ignore this situation and succeed, thus we do not need to skip in
-      // this case
+      // A queued realtime CREATE still needs its history counterpart.
+      final boolean realtimePending = isPendingPipeCreate(realtimeTsStatus);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != realtimeTsStatus.getCode()
-          && TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode()
-              != realtimeTsStatus.getCode()) {
+          && TSStatusCode.OVERLAP_WITH_EXISTING_TASK.getStatusCode() != realtimeTsStatus.getCode()
+          && !realtimePending) {
         return realtimeTsStatus;
       }
 
@@ -2699,25 +2700,45 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               .setConnectorAttributes(historySinkAttributes);
 
       final TSStatus historyTsStatus = configNodeClient.createPipe(historyReq);
-      // If creation fails, immediately return with exception
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != historyTsStatus.getCode()) {
-        if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode()) {
+        if ((realtimePending
+                || TSStatusCode.SUCCESS_STATUS.getStatusCode() == realtimeTsStatus.getCode())
+            && !isPendingPipeCreate(historyTsStatus)) {
+          final boolean asyncCleanup =
+              realtimePending
+                  || historyTsStatus.getCode()
+                      == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
+                  || historyTsStatus.getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode();
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
               false,
-              !realtimeTreePipeExistedBeforeCreation && (!isTableModelPipe || isDoubleLiving));
+              !realtimeTreePipeExistedBeforeCreation,
+              asyncCleanup);
           dropPipeIfCreated(
               configNodeClient,
               realtimePipeName,
               true,
-              !realtimeTablePipeExistedBeforeCreation && (isTableModelPipe || isDoubleLiving));
+              !realtimeTablePipeExistedBeforeCreation,
+              asyncCleanup);
         }
         return historyTsStatus;
       }
+      if (realtimePending) {
+        return realtimeTsStatus;
+      }
 
       // 3. Set success status only if both pipelines are created successfully
-      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+      final List<String> progressMessages = new ArrayList<>();
+      if (realtimeTsStatus.getMessage() != null && !realtimeTsStatus.getMessage().isEmpty()) {
+        progressMessages.add(realtimeTsStatus.getMessage());
+      }
+      if (historyTsStatus.getMessage() != null && !historyTsStatus.getMessage().isEmpty()) {
+        progressMessages.add(historyTsStatus.getMessage());
+      }
+      return progressMessages.isEmpty()
+          ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
+          : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, String.join(" ", progressMessages));
     }
 
     final TCreatePipeReq req =
@@ -2728,6 +2749,13 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
             .setProcessorAttributes(createPipeStatement.getProcessorAttributes())
             .setConnectorAttributes(createPipeStatement.getSinkAttributes());
     return configNodeClient.createPipe(req);
+  }
+
+  private static boolean isPendingPipeCreate(final TSStatus status) {
+    return status.getCode() == TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode()
+        && !Arrays.equals(
+            status.getResponseData(),
+            new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED});
   }
 
   private static final class SourceParameterEntry {
@@ -2905,24 +2933,36 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final ConfigNodeClient configNodeClient,
       final String pipeName,
       final boolean isTableModel,
-      final boolean shouldDrop)
-      throws TException {
+      final boolean shouldDrop,
+      final boolean asyncCleanup) {
     if (!shouldDrop) {
       return;
     }
 
-    final TSStatus rollbackStatus =
-        configNodeClient.dropPipeExtended(
-            new TDropPipeReq()
-                .setPipeName(pipeName)
-                .setIfExistsCondition(true)
-                .setIsTableModel(isTableModel));
-    if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != rollbackStatus.getCode()) {
+    final TDropPipeReq request =
+        new TDropPipeReq()
+            .setPipeName(pipeName)
+            .setIfExistsCondition(true)
+            .setIsTableModel(isTableModel);
+    if (asyncCleanup) {
+      request.setAsyncCleanup(true);
+    }
+    try {
+      final TSStatus rollbackStatus = configNodeClient.dropPipeExtended(request);
+      if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != rollbackStatus.getCode()) {
+        LOGGER.warn(
+            DataNodePipeMessages
+                .MESSAGE_FAILED_TO_ROLLBACK_CREATED_REALTIME_PIPE_ARG_STATUS_ARG_CE14334A,
+            pipeName,
+            rollbackStatus);
+      }
+    } catch (final TException e) {
       LOGGER.warn(
           DataNodePipeMessages
               .MESSAGE_FAILED_TO_ROLLBACK_CREATED_REALTIME_PIPE_ARG_STATUS_ARG_CE14334A,
           pipeName,
-          rollbackStatus);
+          e.getMessage(),
+          e);
     }
   }
 
@@ -3137,7 +3177,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3285,7 +3325,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3321,7 +3361,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3357,7 +3397,7 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));
       } else {
-        future.set(new ConfigTaskResult(TSStatusCode.SUCCESS_STATUS));
+        future.set(new ConfigTaskResult(tsStatus));
       }
     } catch (final Exception e) {
       future.setException(e);
@@ -3385,6 +3425,24 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final List<TShowPipeInfo> tShowPipeInfoList =
           configNodeClient.showPipe(tShowPipeReq).getPipeInfoList();
       ShowPipeTask.buildTSBlock(tShowPipeInfoList, future);
+    } catch (final Exception e) {
+      future.setException(e);
+    }
+    return future;
+  }
+
+  @Override
+  public SettableFuture<ConfigTaskResult> showPipeProcedures(final String userName) {
+    final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
+    try (final ConfigNodeClient configNodeClient =
+        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      final TShowPipeProceduresReq tShowPipeProceduresReq = new TShowPipeProceduresReq();
+      tShowPipeProceduresReq.setIsTableModel(false);
+      if (Objects.nonNull(userName)) {
+        tShowPipeProceduresReq.setUserName(userName);
+      }
+      ShowPipeProceduresTask.buildTSBlock(
+          configNodeClient.showPipeProcedures(tShowPipeProceduresReq), future);
     } catch (final Exception e) {
       future.setException(e);
     }

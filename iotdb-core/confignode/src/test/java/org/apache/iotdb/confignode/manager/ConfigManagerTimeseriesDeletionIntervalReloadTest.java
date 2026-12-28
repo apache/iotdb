@@ -50,6 +50,9 @@ public class ConfigManagerTimeseriesDeletionIntervalReloadTest {
 
   private static final ConfigNodeConfig CONF = ConfigNodeDescriptor.getInstance().getConf();
   private long originalIntervalMs;
+  private long originalPipeIntervalMs;
+  private int originalPipeCapacity;
+  private int originalDeletionCapacity;
   private String originalConfPath;
   private Map<String, String> originalAppliedProperties;
   private ConfigManager configManager;
@@ -58,6 +61,9 @@ public class ConfigManagerTimeseriesDeletionIntervalReloadTest {
   @Before
   public void setUp() throws Exception {
     originalIntervalMs = CONF.getTimeseriesDeletionExecutionIntervalMs();
+    originalPipeIntervalMs = CONF.getPipeOperationExecutionIntervalMs();
+    originalPipeCapacity = CONF.getPipeOperationQueueCapacity();
+    originalDeletionCapacity = CONF.getTimeseriesDeletionQueueCapacity();
     originalConfPath = System.getProperty(ConfigNodeConstant.CONFIGNODE_CONF);
     originalAppliedProperties = new HashMap<>(ConfigurationFileUtils.getAppliedProperties());
     final Path confDir = temporaryFolder.newFolder().toPath();
@@ -73,6 +79,9 @@ public class ConfigManagerTimeseriesDeletionIntervalReloadTest {
   @After
   public void tearDown() {
     CONF.setTimeseriesDeletionExecutionIntervalMs(originalIntervalMs);
+    CONF.setPipeOperationExecutionIntervalMs(originalPipeIntervalMs);
+    CONF.setPipeOperationQueueCapacity(originalPipeCapacity);
+    CONF.setTimeseriesDeletionQueueCapacity(originalDeletionCapacity);
     ConfigurationFileUtils.getAppliedProperties().clear();
     ConfigurationFileUtils.getAppliedProperties().putAll(originalAppliedProperties);
     if (originalConfPath == null) {
@@ -80,6 +89,39 @@ public class ConfigManagerTimeseriesDeletionIntervalReloadTest {
     } else {
       System.setProperty(ConfigNodeConstant.CONFIGNODE_CONF, originalConfPath);
     }
+  }
+
+  @Test
+  public void testPipeAndDeletionQueuesReloadIndependently() {
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        configManager
+            .setConfiguration(
+                request(
+                    Map.of(
+                        "pipe_operation_queue_capacity", "3",
+                        "pipe_operation_execution_interval_ms", "250")))
+            .getCode());
+    assertEquals(3, CONF.getPipeOperationQueueCapacity());
+    assertEquals(250L, CONF.getPipeOperationExecutionIntervalMs());
+    assertEquals(originalDeletionCapacity, CONF.getTimeseriesDeletionQueueCapacity());
+    assertEquals(originalIntervalMs, CONF.getTimeseriesDeletionExecutionIntervalMs());
+    verify(procedureManager).updatePipeOperationExecutionIntervalMs(250L);
+
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        configManager
+            .setConfiguration(
+                request(
+                    Map.of(
+                        "timeseries_deletion_queue_capacity", "7",
+                        "timeseries_deletion_execution_interval_ms", "500")))
+            .getCode());
+    assertEquals(7, CONF.getTimeseriesDeletionQueueCapacity());
+    assertEquals(500L, CONF.getTimeseriesDeletionExecutionIntervalMs());
+    assertEquals(3, CONF.getPipeOperationQueueCapacity());
+    assertEquals(250L, CONF.getPipeOperationExecutionIntervalMs());
+    verify(procedureManager).updateTimeseriesDeletionExecutionIntervalMs(500L);
   }
 
   @Test

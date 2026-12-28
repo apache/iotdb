@@ -213,6 +213,8 @@ public final class ManagerMessages {
       "为 {} 异步提交 consensus pipe 创建失败：{}";
   public static final String FAILED_TO_SUBMIT_ASYNC_CONSENSUS_PIPE_DROP_FOR =
       "为 {} 异步提交 consensus pipe 删除失败：{}";
+  public static final String LOG_FAILED_TO_SUBMIT_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_ARG_E5BDCC5B =
+      "异步提交 Pipe 清理 DROP 操作失败：{}，原因：{}";
   public static final String FAILED_TO_SYNC_CONSUMER_GROUP_META_RESULT_STATUS =
       "同步 consumer group 元数据失败。结果状态：{}。";
   public static final String FAILED_TO_SYNC_PIPE_META_RESULT_STATUS =
@@ -479,6 +481,8 @@ public final class ManagerMessages {
       "已异步提交 consensus pipe 创建：{}";
   public static final String SUBMITTED_ASYNC_CONSENSUS_PIPE_DROP =
       "已异步提交 consensus pipe 删除：{}";
+  public static final String LOG_SUBMITTED_ASYNCHRONOUS_PIPE_CLEANUP_DROP_FOR_ARG_35D70950 =
+      "已异步提交 Pipe 清理 DROP 操作：{}";
   public static final String SUBMIT_REMOVEAINODEPROCEDURE_SUCCESSFULLY =
       "成功提交 RemoveAINodeProcedure，{}";
   public static final String SUBMIT_REMOVECONFIGNODEPROCEDURE_SUCCESSFULLY =
@@ -1033,6 +1037,14 @@ public final class ManagerMessages {
       "表删除任务 %s 已提交，将异步执行。请查询 information_schema.drop_table_procedures 查看进度。";
   public static final String MESSAGE_THE_ASYNCHRONOUS_TIMESERIES_DELETION_QUEUE_IS_FULL_ARG_WAITING_TASKS_RETRY_LATER_93F6F407 =
       "异步时间序列删除队列已满（%s 个等待任务），请稍后重试。";
+  public static final String MESSAGE_THE_ASYNCHRONOUS_PIPE_OPERATION_QUEUE_IS_FULL_ARG_WAITING_PROCEDURES_RETRY_LATER_BAB7D2CD =
+      "异步 Pipe 操作队列已满（有 %d 个 procedure 正在等待），请稍后重试。";
+  public static final String MESSAGE_THE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_TIMED_OUT_BEFORE_SUBMISSION_AND_WAS_NOT_SUBMITTED_RETRY_THE_OPERATION_467B8559 =
+      "Pipe 操作 %s（Pipe %s）在提交前超时，操作未提交。请重试该操作。";
+  public static final String MESSAGE_PIPE_OPERATION_ARG_TIMED_OUT_PROCEDUREID_ARG_IT_IS_WAITING_IN_THE_PIPE_OPERATION_QUEUE_QUERY_SHOW_PIPE_PROCEDURES_TREE_MODEL_OR_INFORMATION_SCHEMA_PIPE_PROCEDURES_TABLE_MODEL_TO_CHECK_PROGRESS_F1CD852B =
+      "Pipe 操作 %s 超时（procedureId=%d），正在 Pipe 操作队列中等待。树模型请查询 SHOW PIPE PROCEDURES，表模型请查询 information_schema.pipe_procedures 查看进度。";
+  public static final String MESSAGE_PIPE_OPERATION_ARG_FOR_PIPE_ARG_HAS_BEEN_PERSISTED_BY_CONFIGNODE_DATANODES_ARE_APPLYING_IT_QUERY_SHOW_PIPE_PROCEDURES_TREE_MODEL_OR_INFORMATION_SCHEMA_PIPE_PROCEDURES_TABLE_MODEL_FOR_PROGRESS_PROCEDUREID_ARG_2BC116B9 =
+      "Pipe 操作 %s（Pipe %s）已由 ConfigNode 持久化，DataNode 正在应用变更。树模型请查询 SHOW PIPE PROCEDURES，表模型请查询 information_schema.pipe_procedures 查看进度（procedureId=%d）。";
   public static final String MESSAGE_SOME_OTHER_ASYNCHRONOUS_TASK_IS_DELETING_TARGET_TIMESERIES_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_AND_RETRY_LATER_A799B41E =
       "其他异步任务正在删除目标时间序列。请使用 SHOW DELETE TIMESERIES PROGRESS 查看进度，并稍后重试。";
   public static final String

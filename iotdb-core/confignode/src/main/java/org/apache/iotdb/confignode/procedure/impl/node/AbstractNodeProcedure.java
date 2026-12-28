@@ -22,6 +22,7 @@ package org.apache.iotdb.confignode.procedure.impl.node;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.impl.StateMachineProcedure;
+import org.apache.iotdb.confignode.procedure.scheduler.ProcedureScheduler;
 import org.apache.iotdb.confignode.procedure.state.ProcedureLockState;
 
 import org.slf4j.Logger;
@@ -60,14 +61,17 @@ public abstract class AbstractNodeProcedure<TState>
 
   @Override
   protected void waitForLock(ConfigNodeProcedureEnv configNodeProcedureEnv) {
+    final ProcedureScheduler procedureScheduler = getProcedureScheduler(configNodeProcedureEnv);
     configNodeProcedureEnv.getSchedulerLock().lock();
     try {
-      configNodeProcedureEnv
-          .getNodeLock()
-          .waitProcedure(this, configNodeProcedureEnv.getScheduler());
+      configNodeProcedureEnv.getNodeLock().waitProcedure(this, procedureScheduler);
     } finally {
       configNodeProcedureEnv.getSchedulerLock().unlock();
     }
+  }
+
+  protected ProcedureScheduler getProcedureScheduler(final ConfigNodeProcedureEnv env) {
+    return env.getScheduler();
   }
 
   @Override
@@ -76,9 +80,7 @@ public abstract class AbstractNodeProcedure<TState>
     try {
       LOG.info(ProcedureMessages.LOG_PROCEDUREID_ARG_RELEASE_LOCK_FF860D6B, getProcId());
       if (configNodeProcedureEnv.getNodeLock().releaseLock(this)) {
-        configNodeProcedureEnv
-            .getNodeLock()
-            .wakeWaitingProcedures(configNodeProcedureEnv.getScheduler());
+        configNodeProcedureEnv.getNodeLock().wakeWaitingProcedures();
       }
     } finally {
       configNodeProcedureEnv.getSchedulerLock().unlock();

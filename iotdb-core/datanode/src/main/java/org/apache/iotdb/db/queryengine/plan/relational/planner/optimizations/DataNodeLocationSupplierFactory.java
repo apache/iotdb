@@ -151,6 +151,7 @@ public class DataNodeLocationSupplierFactory {
         case InformationSchema.COLUMNS:
         case InformationSchema.REGIONS:
         case InformationSchema.PIPES:
+        case InformationSchema.PIPE_PROCEDURES:
         case InformationSchema.PIPE_PLUGINS:
         case InformationSchema.TOPICS:
         case InformationSchema.SUBSCRIPTIONS:

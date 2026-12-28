@@ -25,22 +25,28 @@ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.pipe.config.constant.PipeRPCMessageConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.confignode.conf.ConfigNodeConfig;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
+import org.apache.iotdb.confignode.persistence.ProcedureInfo;
 import org.apache.iotdb.confignode.procedure.Procedure;
 import org.apache.iotdb.confignode.procedure.ProcedureExecutor;
 import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.env.RemoveDataNodeHandler;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
 import org.apache.iotdb.confignode.procedure.impl.node.RemoveDataNodesProcedure;
+import org.apache.iotdb.confignode.procedure.impl.pipe.task.CreatePipeProcedureV2;
 import org.apache.iotdb.confignode.procedure.impl.region.RegionMigrateProcedure;
 import org.apache.iotdb.confignode.procedure.impl.region.RegionMigrationPlan;
 import org.apache.iotdb.confignode.procedure.impl.schema.table.DropTableProcedure;
+import org.apache.iotdb.confignode.procedure.scheduler.RateLimitedProcedureScheduler;
+import org.apache.iotdb.confignode.procedure.state.ProcedureState;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterOrDropTableReq;
+import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
@@ -56,6 +62,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.apache.iotdb.db.service.RegionMigrateService.isFailed;
@@ -175,6 +186,88 @@ public class ProcedureManagerTest {
     Assert.assertEquals(
         TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode(),
         PROCEDURE_MANAGER.waitingProcedureFinished(procedure, 0).getCode());
+  }
+
+  @Test
+  public void testPipeCreateTimeoutBeforeSubmissionIsReportedAsNotSubmitted() {
+    final ProcedureManager.PipeOperationSubmissionResult result =
+        PROCEDURE_MANAGER.createPipeWithSubmissionResult(
+            new TCreatePipeReq("pipe", new HashMap<>()), System.nanoTime() - 1);
+
+    Assert.assertFalse(result.submitted());
+    Assert.assertEquals(
+        TSStatusCode.INTERNAL_REQUEST_TIME_OUT.getStatusCode(), result.status().getCode());
+    Assert.assertArrayEquals(
+        new byte[] {PipeRPCMessageConstant.PIPE_OPERATION_NOT_SUBMITTED},
+        result.status().getResponseData());
+  }
+
+  @Test
+  public void testPipeSuccessWaitsForDurableCompletion() throws Exception {
+    assertPipeOperationWaitsForDurableCompletion(false);
+  }
+
+  @Test
+  public void testPipeFailureWaitsForDurableRollback() throws Exception {
+    assertPipeOperationWaitsForDurableCompletion(true);
+  }
+
+  private void assertPipeOperationWaitsForDurableCompletion(final boolean fail) throws Exception {
+    final ProcedureExecutor<ConfigNodeProcedureEnv> executor = mock(ProcedureExecutor.class);
+    final AtomicBoolean durablyCompleted = new AtomicBoolean();
+    final CountDownLatch completionCheckStarted = new CountDownLatch(1);
+    final TestCreatePipeProcedureV2 procedure =
+        new TestCreatePipeProcedureV2(new TCreatePipeReq("pipe", new HashMap<>()));
+    final ProcedureManager manager =
+        new ProcedureManager(mock(ConfigManager.class), mock(ProcedureInfo.class));
+    manager.setExecutor(executor);
+
+    doReturn(true).when(executor).isRunning();
+    doReturn(new RateLimitedProcedureScheduler(1, 0)).when(executor).getPipeOperationScheduler();
+    doAnswer(
+            invocation -> {
+              completionCheckStarted.countDown();
+              return durablyCompleted.get();
+            })
+        .when(executor)
+        .isCompleted(1L);
+    doAnswer(
+            invocation -> {
+              procedure.setProcId(1L);
+              if (fail) {
+                procedure.markFailed();
+              } else {
+                procedure.markSuccessful();
+              }
+              return 1L;
+            })
+        .when(executor)
+        .submitProcedureAndPersist(procedure);
+
+    final ExecutorService waiter = Executors.newSingleThreadExecutor();
+    try {
+      final Future<ProcedureManager.PipeOperationSubmissionResult> resultFuture =
+          waiter.submit(
+              () ->
+                  manager.submitPipeOperationAndWaitWithSubmissionResult(
+                      procedure, System.nanoTime() + TimeUnit.SECONDS.toNanos(5)));
+
+      Assert.assertTrue(completionCheckStarted.await(1, TimeUnit.SECONDS));
+      Assert.assertFalse(resultFuture.isDone());
+
+      durablyCompleted.set(true);
+      final ProcedureManager.PipeOperationSubmissionResult result =
+          resultFuture.get(2, TimeUnit.SECONDS);
+      Assert.assertTrue(result.submitted());
+      Assert.assertEquals(
+          fail
+              ? TSStatusCode.PIPE_ERROR.getStatusCode()
+              : TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          result.status().getCode());
+    } finally {
+      durablyCompleted.set(true);
+      waiter.shutdownNow();
+    }
   }
 
   @Test
@@ -360,5 +453,20 @@ public class ProcedureManagerTest {
         "root.custom.**", topicAttributes.get(PipeSourceConstant.SOURCE_PATTERN_KEY));
     Assert.assertFalse(
         topicAttributes.containsKey(PipeSourceConstant.SOURCE_PATTERN_INCLUSION_KEY));
+  }
+
+  private static class TestCreatePipeProcedureV2 extends CreatePipeProcedureV2 {
+
+    private TestCreatePipeProcedureV2(final TCreatePipeReq req) throws Exception {
+      super(req);
+    }
+
+    private void markSuccessful() {
+      setState(ProcedureState.SUCCESS);
+    }
+
+    private void markFailed() {
+      setFailure(new ProcedureException("pipe operation failed"));
+    }
   }
 }

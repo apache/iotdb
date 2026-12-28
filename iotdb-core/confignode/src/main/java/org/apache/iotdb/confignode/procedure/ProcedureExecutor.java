@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.i18n.ProcedureMessages;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
+import org.apache.iotdb.confignode.procedure.impl.pipe.AbstractOperatePipeProcedureV2;
 import org.apache.iotdb.confignode.procedure.impl.schema.DeleteDatabaseProcedure;
 import org.apache.iotdb.confignode.procedure.impl.schema.DeleteTimeSeriesProcedure;
 import org.apache.iotdb.confignode.procedure.impl.schema.table.DropTableColumnProcedure;
@@ -33,6 +34,7 @@ import org.apache.iotdb.confignode.procedure.impl.schema.table.view.DropViewColu
 import org.apache.iotdb.confignode.procedure.impl.schema.table.view.DropViewProcedure;
 import org.apache.iotdb.confignode.procedure.scheduler.DeleteTimeSeriesProcedureScheduler;
 import org.apache.iotdb.confignode.procedure.scheduler.ProcedureScheduler;
+import org.apache.iotdb.confignode.procedure.scheduler.RateLimitedProcedureScheduler;
 import org.apache.iotdb.confignode.procedure.scheduler.SimpleProcedureScheduler;
 import org.apache.iotdb.confignode.procedure.state.ProcedureLockState;
 import org.apache.iotdb.confignode.procedure.state.ProcedureState;
@@ -47,6 +49,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -85,6 +88,7 @@ public class ProcedureExecutor<Env> {
   private volatile CopyOnWriteArrayList<WorkerThread> workerThreads;
   private volatile CopyOnWriteArrayList<WorkerThread> dropTableWorkerThreads;
   private volatile CopyOnWriteArrayList<WorkerThread> deleteTimeSeriesWorkerThreads;
+  private volatile CopyOnWriteArrayList<WorkerThread> pipeOperationWorkerThreads;
 
   private TimeoutExecutorThread<Env> timeoutExecutor;
 
@@ -107,6 +111,7 @@ public class ProcedureExecutor<Env> {
   // unrelated procedures can still make progress.
   private final ProcedureScheduler dropTableScheduler = new SimpleProcedureScheduler();
   private DeleteTimeSeriesProcedureScheduler deleteTimeSeriesScheduler;
+  private RateLimitedProcedureScheduler pipeOperationScheduler;
 
   private final AtomicLong workId = new AtomicLong(0);
   private final AtomicInteger activeExecutorCount = new AtomicInteger(0);
@@ -156,12 +161,16 @@ public class ProcedureExecutor<Env> {
     }
     dropTableWorkerThreads = new CopyOnWriteArrayList<>();
     deleteTimeSeriesWorkerThreads = new CopyOnWriteArrayList<>();
+    pipeOperationWorkerThreads = new CopyOnWriteArrayList<>();
     deleteTimeSeriesScheduler =
         new DeleteTimeSeriesProcedureScheduler(
             ConfigNodeDescriptor.getInstance().getConf().getTimeseriesDeletionMaxConcurrentTasks(),
             ConfigNodeDescriptor.getInstance()
                 .getConf()
                 .getTimeseriesDeletionExecutionIntervalMs());
+    pipeOperationScheduler =
+        new RateLimitedProcedureScheduler(
+            1, ConfigNodeDescriptor.getInstance().getConf().getPipeOperationExecutionIntervalMs());
     // Add worker monitor
     workerMonitorExecutor.add(new WorkerMonitor());
 
@@ -175,6 +184,7 @@ public class ProcedureExecutor<Env> {
     scheduler.start();
     dropTableScheduler.start();
     deleteTimeSeriesScheduler.start();
+    pipeOperationScheduler.start();
     recover();
   }
 
@@ -260,11 +270,29 @@ public class ProcedureExecutor<Env> {
 
     waitingTimeoutList.forEach(timeoutExecutor::add);
 
-    failedList.forEach(procedure -> getScheduler(procedure).addBack(procedure));
-    runnableList.forEach(procedure -> getScheduler(procedure).addBack(procedure));
+    final List<Procedure<Env>> pipeOperations = new ArrayList<>();
+    failedList.forEach(procedure -> enqueueRecoveredProcedure(procedure, pipeOperations));
+    runnableList.forEach(procedure -> enqueueRecoveredProcedure(procedure, pipeOperations));
+    // A resumed Pipe operation may already hold the coordinator lock. Schedule it before any
+    // queued operation that needs that lock, then resume the rest in submission order.
+    pipeOperations.sort(
+        Comparator.<Procedure<Env>, Boolean>comparing(Procedure::isLockedWhenLoading)
+            .reversed()
+            .thenComparingLong(Procedure::getProcId));
+    pipeOperations.forEach(procedure -> getScheduler(procedure).addBack(procedure));
     scheduler.signalAll();
     dropTableScheduler.signalAll();
     deleteTimeSeriesScheduler.signalAll();
+    pipeOperationScheduler.signalAll();
+  }
+
+  private void enqueueRecoveredProcedure(
+      final Procedure<Env> procedure, final List<Procedure<Env>> pipeOperations) {
+    if (isQueuedPipeOperation(procedure)) {
+      pipeOperations.add(procedure);
+    } else {
+      getScheduler(procedure).addBack(procedure);
+    }
   }
 
   private List<Procedure<Env>> getProcedureListFromDifferentVersion() {
@@ -347,6 +375,9 @@ public class ProcedureExecutor<Env> {
       workerThread.start();
     }
     for (WorkerThread workerThread : deleteTimeSeriesWorkerThreads) {
+      workerThread.start();
+    }
+    for (WorkerThread workerThread : pipeOperationWorkerThreads) {
       workerThread.start();
     }
     LOG.info(ProcedureMessages.PROCEDURE_WORKERS_ARE_STARTED, workerThreads.size());
@@ -653,10 +684,10 @@ public class ProcedureExecutor<Env> {
   private void updateStoreOnExecution(
       RootProcedureStack rootProcStack, Procedure<Env> proc, Procedure<Env>[] subprocs)
       throws InterruptedException {
-    if (requiresDurableDeletionState(proc)) {
+    if (requiresDurableState(proc)) {
       // In particular, persist RECREATE_DATABASES before recreating a database, and persist the
       // terminal state before admitting a conflicting task or exposing successful completion.
-      persistDeletionState(proc);
+      persistProcedureState(proc);
       return;
     }
     if (subprocs != null && !proc.isFailed()) {
@@ -889,8 +920,8 @@ public class ProcedureExecutor<Env> {
       // The stack indexes and the states just dropped are persisted here, so that the rollback
       // recovered by a new leader leaves this procedure out. Endless retry since this step is not
       // idempotent.
-      if (requiresDurableDeletionState(procedure)) {
-        persistDeletionState(procedure);
+      if (requiresDurableState(procedure)) {
+        persistProcedureState(procedure);
       } else {
         RetryUtils.executeWithEndlessBackoffRetry(
             () -> store.update(procedure),
@@ -966,12 +997,12 @@ public class ProcedureExecutor<Env> {
   }
 
   private void cleanupAfterRollback(Procedure<Env> procedure) throws InterruptedException {
-    if (requiresDurableDeletionState(procedure)) {
+    if (requiresDurableState(procedure)) {
       if (procedure.removeStackIndex()) {
         procedure.setState(ProcedureState.ROLLEDBACK);
         procedure.updateMetricsOnFinish(getEnvironment(), procedure.elapsedTime(), false);
       }
-      persistDeletionState(procedure);
+      persistProcedureState(procedure);
       return;
     }
     if (procedure.removeStackIndex()) {
@@ -1023,15 +1054,16 @@ public class ProcedureExecutor<Env> {
     }
   }
 
-  private boolean requiresDurableDeletionState(Procedure<Env> procedure) {
+  private boolean requiresDurableState(Procedure<Env> procedure) {
     return !procedure.hasParent()
         && (procedure instanceof DeleteTimeSeriesProcedure
             || procedure instanceof DeleteDatabaseProcedure
+            || isQueuedPipeOperation(procedure)
             || (procedure instanceof DropTableColumnProcedure
                 && !(procedure instanceof DropViewColumnProcedure)));
   }
 
-  private void persistDeletionState(Procedure<Env> procedure) throws InterruptedException {
+  private void persistProcedureState(Procedure<Env> procedure) throws InterruptedException {
     long backoffMs = 100;
     while (isRunning() && store.isRunning()) {
       try {
@@ -1057,6 +1089,9 @@ public class ProcedureExecutor<Env> {
     procedures.remove(proc.getProcId());
     if (proc instanceof DeleteTimeSeriesProcedure) {
       deleteTimeSeriesScheduler.completionCleanup(proc);
+    }
+    if (isQueuedPipeOperation(proc)) {
+      pipeOperationScheduler.completionCleanup(proc);
     }
   }
 
@@ -1189,6 +1224,8 @@ public class ProcedureExecutor<Env> {
         dropTableWorkerThreads.remove(this);
       } else if (workerScheduler == deleteTimeSeriesScheduler) {
         deleteTimeSeriesWorkerThreads.remove(this);
+      } else if (workerScheduler == pipeOperationScheduler) {
+        pipeOperationWorkerThreads.remove(this);
       } else {
         workerThreads.remove(this);
       }
@@ -1321,6 +1358,7 @@ public class ProcedureExecutor<Env> {
     scheduler.stop();
     dropTableScheduler.stop();
     deleteTimeSeriesScheduler.stop();
+    pipeOperationScheduler.stop();
     timeoutExecutor.sendStopSignal();
   }
 
@@ -1334,6 +1372,9 @@ public class ProcedureExecutor<Env> {
       workerThread.awaitTermination();
     }
     for (WorkerThread workerThread : deleteTimeSeriesWorkerThreads) {
+      workerThread.awaitTermination();
+    }
+    for (WorkerThread workerThread : pipeOperationWorkerThreads) {
       workerThread.awaitTermination();
     }
   }
@@ -1409,11 +1450,20 @@ public class ProcedureExecutor<Env> {
     if (procedure instanceof DeleteTimeSeriesProcedure) {
       return getDeleteTimeSeriesScheduler();
     }
+    if (isQueuedPipeOperation(procedure)) {
+      return getPipeOperationScheduler();
+    }
     return (procedure instanceof DropTableProcedure && !(procedure instanceof DropViewProcedure))
             || (procedure instanceof DropTableColumnProcedure
                 && !(procedure instanceof DropViewColumnProcedure))
         ? getDropTableScheduler()
         : scheduler;
+  }
+
+  private static boolean isQueuedPipeOperation(final Procedure<?> procedure) {
+    return !procedure.hasParent()
+        && procedure instanceof AbstractOperatePipeProcedureV2 pipeProcedure
+        && pipeProcedure.isClientOperation();
   }
 
   public synchronized DeleteTimeSeriesProcedureScheduler getDeleteTimeSeriesScheduler() {
@@ -1440,6 +1490,30 @@ public class ProcedureExecutor<Env> {
     if (deleteTimeSeriesScheduler != null) {
       deleteTimeSeriesScheduler.setExecutionIntervalMs(intervalMs);
     }
+  }
+
+  public synchronized void updatePipeOperationExecutionIntervalMs(long intervalMs) {
+    if (pipeOperationScheduler != null) {
+      pipeOperationScheduler.setExecutionIntervalMs(intervalMs);
+    }
+  }
+
+  public synchronized RateLimitedProcedureScheduler getPipeOperationScheduler() {
+    if (pipeOperationWorkerThreads.isEmpty()) {
+      final WorkerThread worker =
+          new WorkerThread(threadGroup, pipeOperationScheduler, "PipeOperationProcedureWorker-");
+      pipeOperationWorkerThreads.add(worker);
+      if (isRunning()) {
+        worker.start();
+      }
+    }
+    return pipeOperationScheduler;
+  }
+
+  public synchronized Set<Long> getActivePipeOperationIds() {
+    return pipeOperationScheduler == null
+        ? Collections.emptySet()
+        : pipeOperationScheduler.getActiveProcedureIds();
   }
 
   private synchronized ProcedureScheduler getDropTableScheduler() {

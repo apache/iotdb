@@ -55,7 +55,7 @@ ddlStatement
     // ExternalService
     | createService | startService | stopService | dropService | showService
     // Pipe Task
-    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipes | showCreatePipe | showReceivers
+    | createPipe | alterPipe | dropPipe | startPipe | stopPipe | showPipeMemory | showPipeProcedures | showPipes | showCreatePipe | showReceivers
     // Pipe Plugin
     | createPipePlugin | dropPipePlugin | showPipePlugins | showCreatePipePlugin
     // Subscription
@@ -735,6 +735,10 @@ showReceivers
     : SHOW RECEIVERS
     ;
 
+showPipeProcedures
+    : SHOW PIPE PROCEDURES
+    ;
+
 // Pipe Plugin =========================================================================================
 createPipePlugin
     : CREATE PIPEPLUGIN (IF NOT EXISTS)? pluginName=identifier AS className=STRING_LITERAL uriClause?
@@ -1330,6 +1334,7 @@ showRepairDataPartitionTableProgress
     : SHOW REPAIR DATA PARTITION TABLE PROGRESS
     ;
 
+// Show Delete Time Series Progress
 showDeleteTimeSeriesProgress
     : SHOW DELETE TIMESERIES PROGRESS
     ;

@@ -84,7 +84,7 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(CreatePipeProcedureV2.class);
 
-  private TCreatePipeReq createPipeRequest;
+  private volatile TCreatePipeReq createPipeRequest;
 
   private PipeStaticMeta pipeStaticMeta;
   private PipeRuntimeMeta pipeRuntimeMeta;
@@ -124,12 +124,29 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     return createPipeRequest;
   }
 
-  /**
-   * This should be called after {@link #executeFromValidateTask} and {@link
-   * #executeFromCalculateInfoForTask}.
-   */
+  @Override
   public String getPipeName() {
     return createPipeRequest.getPipeName();
+  }
+
+  /** The request determines visibility even before the procedure has calculated its metadata. */
+  public PipeStaticMeta getPipeStaticMetaForVisibility() {
+    return buildPipeStaticMeta(getSubmittedTime());
+  }
+
+  /** Returns the request for visibility checks without normalizing it into metadata. */
+  public TCreatePipeReq getCreatePipeRequestForVisibility() {
+    return createPipeRequest.deepCopy();
+  }
+
+  private PipeStaticMeta buildPipeStaticMeta(final long creationTime) {
+    final TCreatePipeReq request = createPipeRequest;
+    return new PipeStaticMeta(
+        request.getPipeName(),
+        creationTime,
+        request.getExtractorAttributes(),
+        request.getProcessorAttributes(),
+        request.getConnectorAttributes());
   }
 
   /**
@@ -170,13 +187,16 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         ProcedureMessages.CREATEPIPEPROCEDUREV2_EXECUTEFROMVALIDATETASK,
         createPipeRequest.getPipeName());
 
-    createPipeRequest.setExtractorAttributes(
+    // Progress queries can read client requests while normalization and authentication run.
+    final TCreatePipeReq validatedRequest =
+        isClientOperation() ? createPipeRequest.deepCopy() : createPipeRequest;
+    validatedRequest.setExtractorAttributes(
         PipePluginAgent.normalizeSourceParameters(
-                new PipeParameters(createPipeRequest.getExtractorAttributes()))
+                new PipeParameters(validatedRequest.getExtractorAttributes()))
             .getAttribute());
-    createPipeRequest.setConnectorAttributes(
+    validatedRequest.setConnectorAttributes(
         PipePluginAgent.normalizeSinkParameters(
-                new PipeParameters(createPipeRequest.getConnectorAttributes()))
+                new PipeParameters(validatedRequest.getConnectorAttributes()))
             .getAttribute());
 
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
@@ -184,12 +204,13 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         .getPipePluginCoordinator()
         .getPipePluginInfo()
         .checkPipePluginExistence(
-            createPipeRequest.getExtractorAttributes(),
-            createPipeRequest.getProcessorAttributes(),
-            createPipeRequest.getConnectorAttributes());
+            validatedRequest.getExtractorAttributes(),
+            validatedRequest.getProcessorAttributes(),
+            validatedRequest.getConnectorAttributes());
 
-    checkAndEnrichSourceAuthentication(env, createPipeRequest.getExtractorAttributes());
-    checkAndEnrichSinkAuthentication(env, createPipeRequest.getConnectorAttributes());
+    checkAndEnrichSourceAuthentication(env, validatedRequest.getExtractorAttributes());
+    checkAndEnrichSinkAuthentication(env, validatedRequest.getConnectorAttributes());
+    createPipeRequest = validatedRequest;
 
     return pipeTaskInfo.get().checkBeforeCreatePipe(createPipeRequest);
   }
@@ -303,12 +324,7 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
         createPipeRequest.getPipeName());
 
     pipeStaticMeta =
-        new PipeStaticMeta(
-            createPipeRequest.getPipeName(),
-            pipeTaskInfo.get().generateUniqueCreationTime(createPipeRequest.getPipeName()),
-            createPipeRequest.getExtractorAttributes(),
-            createPipeRequest.getProcessorAttributes(),
-            createPipeRequest.getConnectorAttributes());
+        buildPipeStaticMeta(pipeTaskInfo.get().generateUniqueCreationTime(getPipeName()));
 
     final ConcurrentMap<Integer, PipeTaskMeta> consensusGroupIdToTaskMetaMap =
         new ConcurrentHashMap<>();
@@ -415,6 +431,7 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     if (response.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       throw new PipeException(response.getMessage());
     }
+    markPipeMetaPersisted();
   }
 
   @Override
@@ -524,6 +541,15 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     } else {
       ReadWriteIOUtils.write(false, stream);
     }
+    serializeClientOperation(stream);
+    if (isClientOperation()) {
+      ReadWriteIOUtils.write(createPipeRequest.isIfNotExistsCondition(), stream);
+      ReadWriteIOUtils.write(createPipeRequest.isNeedManuallyStart(), stream);
+      ReadWriteIOUtils.write(pipeRuntimeMeta != null, stream);
+      if (pipeRuntimeMeta != null) {
+        pipeRuntimeMeta.serialize(stream);
+      }
+    }
   }
 
   @Override
@@ -555,6 +581,13 @@ public class CreatePipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
     }
     if (ReadWriteIOUtils.readBool(byteBuffer)) {
       pipeStaticMeta = PipeStaticMeta.deserialize(byteBuffer);
+    }
+    if (deserializeClientOperation(byteBuffer)) {
+      createPipeRequest.setIfNotExistsCondition(ReadWriteIOUtils.readBool(byteBuffer));
+      createPipeRequest.setNeedManuallyStart(ReadWriteIOUtils.readBool(byteBuffer));
+      if (ReadWriteIOUtils.readBool(byteBuffer)) {
+        pipeRuntimeMeta = PipeRuntimeMeta.deserialize(byteBuffer);
+      }
     }
   }
 

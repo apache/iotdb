@@ -46,6 +46,8 @@ import java.util.Arrays;
 public class ConfigNodeConfig {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ConfigNodeConfig.class);
+  private static final int DEFAULT_PROCEDURE_QUEUE_CAPACITY = 1024;
+  private static final long DEFAULT_PROCEDURE_EXECUTION_INTERVAL_MS = 1000L;
 
   /** ClusterName, the default value "defaultCluster" will be changed after join cluster. */
   private volatile String clusterName = "defaultCluster";
@@ -253,13 +255,16 @@ public class ConfigNodeConfig {
   private volatile boolean enableSyncSchemaDeletion = false;
 
   /** Maximum number of tree-model timeseries deletion tasks waiting to execute. */
-  private volatile int timeseriesDeletionQueueCapacity = 1024;
+  private volatile int timeseriesDeletionQueueCapacity = DEFAULT_PROCEDURE_QUEUE_CAPACITY;
 
   /** Minimum interval between starting tree-model timeseries deletion tasks, in milliseconds. */
-  private long timeseriesDeletionExecutionIntervalMs = 1000;
+  private long timeseriesDeletionExecutionIntervalMs = DEFAULT_PROCEDURE_EXECUTION_INTERVAL_MS;
 
   /** Maximum number of tree-model timeseries deletion tasks executing concurrently. */
   private int timeseriesDeletionMaxConcurrentTasks = 1;
+
+  private volatile int pipeOperationQueueCapacity = DEFAULT_PROCEDURE_QUEUE_CAPACITY;
+  private volatile long pipeOperationExecutionIntervalMs = DEFAULT_PROCEDURE_EXECUTION_INTERVAL_MS;
 
   /** Thread pool size for publishing cluster load statistics changes. */
   private int loadStatisticsPublisherThreadCount = 5;
@@ -817,6 +822,25 @@ public class ConfigNodeConfig {
 
   public int getLoadStatisticsPublisherThreadCount() {
     return loadStatisticsPublisherThreadCount;
+  }
+
+  public int getPipeOperationQueueCapacity() {
+    return pipeOperationQueueCapacity;
+  }
+
+  public void setPipeOperationQueueCapacity(int capacity) {
+    if (capacity <= 0) {
+      throw new IllegalArgumentException(CommonMessages.SIZE_MUST_BE_POSITIVE);
+    }
+    pipeOperationQueueCapacity = capacity;
+  }
+
+  public long getPipeOperationExecutionIntervalMs() {
+    return pipeOperationExecutionIntervalMs;
+  }
+
+  public void setPipeOperationExecutionIntervalMs(long intervalMs) {
+    pipeOperationExecutionIntervalMs = Math.max(0L, intervalMs);
   }
 
   public int getTimeseriesDeletionQueueCapacity() {

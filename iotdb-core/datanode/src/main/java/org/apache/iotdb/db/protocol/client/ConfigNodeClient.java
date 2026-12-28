@@ -169,6 +169,8 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowDatabaseResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDeleteTimeSeriesProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDropTableProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipePluginReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeProceduresResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
 import org.apache.iotdb.confignode.rpc.thrift.TShowRegionReq;
@@ -1005,6 +1007,12 @@ public class ConfigNodeClient extends AbstractConfigNodeClient<ConfigNodeClient>
   public TShowPipeResp showPipe(TShowPipeReq req) throws TException {
     return executeRemoteCallWithRetry(
         () -> client.showPipe(req), resp -> !updateConfigNodeLeader(resp.status));
+  }
+
+  @Override
+  public TShowPipeProceduresResp showPipeProcedures(TShowPipeProceduresReq req) throws TException {
+    return executeRemoteCallWithRetry(
+        () -> client.showPipeProcedures(req), resp -> !updateConfigNodeLeader(resp.status));
   }
 
   @Override

@@ -695,6 +695,10 @@ PRIVILEGES
     : P R I V I L E G E S
     ;
 
+PROCEDURES
+    : P R O C E D U R E S
+    ;
+
 PROCESSLIST
     : P R O C E S S L I S T
     ;
