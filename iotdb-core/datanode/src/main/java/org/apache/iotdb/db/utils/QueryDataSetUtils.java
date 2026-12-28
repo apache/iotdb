@@ -664,15 +664,31 @@ public class QueryDataSetUtils {
             + (long) size * (BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE);
     decodedSizeBudget.consumeDecodedAllocation(allocationSize);
     Binary[] values = new Binary[size];
+    // Keep both budgets local: each value otherwise re-reads them and pays a bounds check helper
+    // call for the length and for the payload. The running charge is committed once per column
+    // or as soon as it would exceed the remaining budget, which reports the same failure.
+    int remaining = buffer.remaining();
+    long budgetRemaining = decodedSizeBudget.remainingDecodedAllocation();
+    long charged = 0;
     for (int rowIndex = 0; rowIndex < size; rowIndex++) {
-      validateBufferSize(Integer.BYTES, buffer.remaining());
+      if (remaining < Integer.BYTES) {
+        validateBufferSize(Integer.BYTES, remaining);
+      }
       int binarySize = buffer.getInt();
-      validateBufferSize(binarySize, buffer.remaining());
-      decodedSizeBudget.consumeDecodedAllocation(binarySize);
+      remaining -= Integer.BYTES;
+      if (binarySize < 0 || binarySize > remaining) {
+        validateBufferSize(binarySize, remaining);
+      }
+      remaining -= binarySize;
+      charged += binarySize;
+      if (charged > budgetRemaining) {
+        decodedSizeBudget.consumeDecodedAllocation(charged);
+      }
       byte[] binaryValue = new byte[binarySize];
       buffer.get(binaryValue);
       values[rowIndex] = new Binary(binaryValue);
     }
+    decodedSizeBudget.consumeDecodedAllocation(charged);
     return values;
   }
 
@@ -766,6 +782,10 @@ public class QueryDataSetUtils {
 
     public long getRemainingSize() {
       return maximumSize - Math.max(uncompressedBufferSize, decodedAllocationSize);
+    }
+
+    long remainingDecodedAllocation() {
+      return maximumSize - decodedAllocationSize;
     }
 
     public void consumeUncompressedBuffer(long size) {

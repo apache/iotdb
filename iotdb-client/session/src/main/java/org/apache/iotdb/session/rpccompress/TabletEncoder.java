@@ -27,6 +27,7 @@ import org.apache.tsfile.encoding.encoder.TSEncodingBuilder;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.PublicBAOS;
@@ -76,11 +77,18 @@ public class TabletEncoder {
 
   public ByteBuffer encodeValues(Tablet tablet) {
     List<IMeasurementSchema> schemas = tablet.getSchemas();
-    PublicBAOS baos = newValueStream(tablet, schemas);
+    TabletByteBuffer baos = newValueStream(tablet, schemas);
     for (int j = 0, schemasSize = schemas.size(); j < schemasSize; j++) {
       TSDataType dataType = schemas.get(j).getType();
       TSEncoding encoding = encodingList.get(j + 1);
       if (encoding == TSEncoding.PLAIN) {
+        if (dataType.isBinary()) {
+          // Write the payload directly into the stream buffer. Going through an OutputStream
+          // costs a capacity check and copy per cell, and pre-sizing by scanning the column
+          // would read every Binary twice.
+          encodePlainBinary(tablet, j, baos);
+          continue;
+        }
         // not through PlainEncoder, which writes INT32 as a var int
         SessionUtils.encodePlainValue(dataType, tablet, j, baos);
       } else {
@@ -100,24 +108,88 @@ public class TabletEncoder {
    * after them, so that the stream does not have to double for the last few bytes. Other encodings
    * and binary values let the stream grow, as does a size that does not fit in an array.
    */
-  private PublicBAOS newValueStream(Tablet tablet, List<IMeasurementSchema> schemas) {
+  private TabletByteBuffer newValueStream(Tablet tablet, List<IMeasurementSchema> schemas) {
     int rows = tablet.getRowSize();
     long size = 0;
+    BitMap[] bitMaps = tablet.getBitMaps();
     for (int j = 0, schemasSize = schemas.size(); j < schemasSize; j++) {
       if (encodingList.get(j + 1) == TSEncoding.PLAIN) {
-        size += (long) rows * SessionUtils.getPlainRowSize(schemas.get(j).getType());
+        TSDataType type = schemas.get(j).getType();
+        // A TEXT-like cell also carries its payload, whose total is unknown up front. A short
+        // average keeps the estimate near the real size for typical columns; the buffer grows
+        // geometrically if a column turns out larger.
+        size += (long) rows * (SessionUtils.getPlainRowSize(type) + (type.isBinary() ? 16 : 0));
       }
     }
-    if (size == 0) {
-      return new PublicBAOS();
-    }
-    BitMap[] bitMaps = tablet.getBitMaps();
     if (bitMaps != null) {
       // at most a marker byte and the truncated bit map per column
       size += bitMaps.length * (1L + rows / Byte.SIZE + 1);
     }
     // stay clear of the VM's array size limit
-    return size <= Integer.MAX_VALUE - 8 ? new PublicBAOS((int) size) : new PublicBAOS();
+    return size <= Integer.MAX_VALUE - 8
+        ? new TabletByteBuffer((int) size)
+        : new TabletByteBuffer();
+  }
+
+  private static void encodePlainBinary(Tablet tablet, int columnIndex, TabletByteBuffer out) {
+    Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
+    int rows = tablet.getRowSize();
+    BitMap bitMap = tablet.getBitMaps() == null ? null : tablet.getBitMaps()[columnIndex];
+    byte[] bits = bitMap == null ? null : bitMap.getByteArray();
+    for (int row = 0; row < rows; row++) {
+      boolean isNull =
+          (bits != null && (bits[row >>> 3] & (1 << (row & 7))) != 0) || values[row] == null;
+      byte[] payload = isNull ? EMPTY_PAYLOAD : values[row].getValues();
+      int length = payload.length;
+      int position = out.length();
+      out.ensureSize(position + Integer.BYTES + length);
+      byte[] buffer = out.buffer();
+      buffer[position] = (byte) (length >>> 24);
+      buffer[position + 1] = (byte) (length >>> 16);
+      buffer[position + 2] = (byte) (length >>> 8);
+      buffer[position + 3] = (byte) length;
+      if (length != 0) {
+        System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+      }
+      out.setLength(position + Integer.BYTES + length);
+    }
+  }
+
+  private static final byte[] EMPTY_PAYLOAD = new byte[0];
+
+  /**
+   * A {@link PublicBAOS} that lets the PLAIN Binary writer fill the stream buffer directly instead
+   * of copying each cell through {@code write(byte[], int, int)}.
+   */
+  private static final class TabletByteBuffer extends PublicBAOS {
+
+    TabletByteBuffer() {
+      super();
+    }
+
+    TabletByteBuffer(int size) {
+      super(size);
+    }
+
+    byte[] buffer() {
+      return buf;
+    }
+
+    int length() {
+      return count;
+    }
+
+    void setLength(int length) {
+      count = length;
+    }
+
+    void ensureSize(int minCapacity) {
+      if (minCapacity <= buf.length) {
+        return;
+      }
+      long grown = Math.max((long) buf.length * 2, minCapacity);
+      buf = Arrays.copyOf(buf, (int) Math.min(grown, Integer.MAX_VALUE - 8));
+    }
   }
 
   private void encodeBitMap(Tablet tablet, ByteArrayOutputStream baos) {

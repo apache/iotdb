@@ -1592,7 +1592,7 @@ public abstract class AlignedTVList extends TVList {
       int end,
       TSStatus[] results) {
     return putAlignedValuesWithMemoryDelta(
-        time, value, bitMaps, destColumns, start, end, results, null);
+        time, value, bitMaps, destColumns, start, end, results, null, null);
   }
 
   /**
@@ -1611,6 +1611,26 @@ public abstract class AlignedTVList extends TVList {
       int end,
       TSStatus[] results,
       Consumer<Boolean> beforeWrite) {
+    return putAlignedValuesWithMemoryDelta(
+        time, value, bitMaps, destColumns, start, end, results, beforeWrite, null);
+  }
+
+  /**
+   * Appends or overwrites a tablet range. {@code appendedBinaryBytes}, when non-null, holds the
+   * retained Binary payload bytes of each input column position, as returned by {@link
+   * #computeAppendedBinaryBytes}; sharing one pass with the caller's memory accounting avoids
+   * scanning the Binary columns again while appending.
+   */
+  public long putAlignedValuesWithMemoryDelta(
+      long[] time,
+      Object[] value,
+      BitMap[] bitMaps,
+      int[] destColumns,
+      int start,
+      int end,
+      TSStatus[] results,
+      Consumer<Boolean> beforeWrite,
+      long[] appendedBinaryBytes) {
     if (start >= end) {
       return 0;
     }
@@ -1634,8 +1654,56 @@ public abstract class AlignedTVList extends TVList {
     if (beforeWrite != null) {
       beforeWrite.accept(false);
     }
-    appendAlignedValues(time, value, bitMaps, destColumns, start, end, results);
+    appendAlignedValues(
+        time, value, bitMaps, destColumns, start, end, results, appendedBinaryBytes);
     return 0;
+  }
+
+  /**
+   * Sums the retained Binary payload sizes of the input range for each column position. Failed and
+   * bitmap-marked rows are excluded, matching what an append stores.
+   */
+  public long[] computeAppendedBinaryBytes(
+      Object[] value, BitMap[] bitMaps, int[] destColumns, int start, int end, TSStatus[] results) {
+    int columnCount = getColumnCount(destColumns);
+    long[] sums = null;
+    boolean anyFailure = results != null && containsFailedStatus(results, start, end - start);
+    for (int position = 0; position < columnCount; position++) {
+      if (value[position] == null
+          || !dataTypes.get(getColumnIndex(destColumns, position)).isBinary()) {
+        continue;
+      }
+      if (sums == null) {
+        sums = new long[columnCount];
+      }
+      Binary[] inputValues = (Binary[]) value[position];
+      BitMap inputBitMap = bitMaps == null ? null : bitMaps[position];
+      boolean anyMarked = inputBitMap != null && inputBitMap.isRangeAnyMarked(start, end - start);
+      long sum = 0;
+      if (!anyMarked && !anyFailure) {
+        for (int rowIndex = start; rowIndex < end; rowIndex++) {
+          Binary inputValue = inputValues[rowIndex];
+          if (inputValue != null) {
+            sum += getBinarySize(inputValue);
+          }
+        }
+      } else {
+        for (int rowIndex = start; rowIndex < end; rowIndex++) {
+          if ((anyMarked && inputBitMap.isMarked(rowIndex))
+              || (anyFailure
+                  && results[rowIndex] != null
+                  && results[rowIndex].code != TSStatusCode.SUCCESS_STATUS.getStatusCode())) {
+            continue;
+          }
+          Binary inputValue = inputValues[rowIndex];
+          if (inputValue != null) {
+            sum += getBinarySize(inputValue);
+          }
+        }
+      }
+      sums[position] = sum;
+    }
+    return sums;
   }
 
   @SuppressWarnings("squid:S3776") // Suppress high Cognitive Complexity warning
@@ -1646,11 +1714,16 @@ public abstract class AlignedTVList extends TVList {
       int[] destColumns,
       int start,
       int end,
-      TSStatus[] results) {
+      TSStatus[] results,
+      long[] appendedBinaryBytes) {
     if (start >= end) {
       // An empty batch (e.g. a recovered memtable) must not append a row-less block: the next
       // write would land in the previous block and the open-block tail would never be nulled.
       return;
+    }
+    if (appendedBinaryBytes == null) {
+      appendedBinaryBytes =
+          computeAppendedBinaryBytes(value, bitMaps, destColumns, start, end, results);
     }
     checkExpansion();
     int idx = start;
@@ -1724,6 +1797,15 @@ public abstract class AlignedTVList extends TVList {
         recordWrittenSegment(destColumns, arrayIdx, elementIdx, internalRemaining);
         idx += internalRemaining;
         checkExpansion();
+      }
+    }
+    if (appendedBinaryBytes != null) {
+      int columnCount = getColumnCount(destColumns);
+      for (int position = 0; position < columnCount; position++) {
+        long bytes = appendedBinaryBytes[position];
+        if (bytes != 0) {
+          memoryBinaryChunkSize[getColumnIndex(destColumns, position)] += bytes;
+        }
       }
     }
   }
@@ -2013,12 +2095,13 @@ public abstract class AlignedTVList extends TVList {
         if ((inputBitMap == null || !inputBitMap.isRangeAnyMarked(idx, remaining))
             && !resultsContainFailure) {
           System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
-          for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
-            if (binaryValues[elementIndex + valueIndex] != null) {
-              memoryBinaryChunkSize[columnIndex] +=
-                  getBinarySize(binaryValues[elementIndex + valueIndex]);
-            }
-          }
+        } else if (!resultsContainFailure) {
+          // The retained Binary payload bytes are added once per append from the precomputed
+          // totals, so this path only has to mask bitmap-marked cells. Copy first, then null the
+          // marked cells: a tablet usually marks a minority of rows, so this avoids testing the
+          // bitmap for every row.
+          System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
+          nullMarkedCells(binaryValues, elementIndex, inputBitMap, idx, remaining);
         } else {
           Binary[] inputValues = (Binary[]) value[i];
           for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
@@ -2028,19 +2111,35 @@ public abstract class AlignedTVList extends TVList {
                 results != null
                     && results[inputIndex] != null
                     && results[inputIndex].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
-            if (isNull || isFailed) {
-              binaryValues[elementIndex + valueIndex] = null;
-            } else {
-              Binary inputValue = inputValues[inputIndex];
-              binaryValues[elementIndex + valueIndex] = inputValue;
-              if (inputValue != null) {
-                memoryBinaryChunkSize[columnIndex] += getBinarySize(inputValue);
-              }
-            }
+            binaryValues[elementIndex + valueIndex] =
+                isNull || isFailed ? null : inputValues[inputIndex];
           }
         }
       } else {
         System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
+      }
+    }
+  }
+
+  /** Sets the cells whose bit is marked in the input bitmap to null. */
+  private static void nullMarkedCells(
+      Binary[] target, int targetStart, BitMap bitMap, int sourceStart, int length) {
+    byte[] bits = bitMap.getByteArray();
+    int end = sourceStart + length;
+    int firstByte = sourceStart >>> 3;
+    int lastByte = Math.min((end - 1) >>> 3, bits.length - 1);
+    for (int byteIndex = firstByte; byteIndex <= lastByte; byteIndex++) {
+      int value = bits[byteIndex] & 0xFF;
+      if (byteIndex == firstByte) {
+        value &= (0xFF << (sourceStart & 7)) & 0xFF;
+      }
+      if (byteIndex == lastByte && (end & 7) != 0) {
+        value &= (1 << (end & 7)) - 1;
+      }
+      while (value != 0) {
+        int bit = Integer.numberOfTrailingZeros(value);
+        target[targetStart + (byteIndex << 3) + bit - sourceStart] = null;
+        value &= value - 1;
       }
     }
   }

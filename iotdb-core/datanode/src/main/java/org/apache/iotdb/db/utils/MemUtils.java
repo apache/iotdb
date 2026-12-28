@@ -155,7 +155,15 @@ public class MemUtils {
   }
 
   public static long getBinarySize(Binary value) {
-    return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER + RamUsageEstimator.sizeOf(value.getValues());
+    int length = value.getLength();
+    if (length < 0) {
+      return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER;
+    }
+    // Same value RamUsageEstimator.sizeOf(value.getValues()) returns, without materializing the
+    // backing array when the Binary is a view over a larger buffer.
+    return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER
+        + RamUsageEstimator.alignObjectSize(
+            RamUsageEstimator.NUM_BYTES_ARRAY_HEADER + (long) length);
   }
 
   public static long getBinaryColumnSize(Binary[] column, int start, int end, TSStatus[] results) {
@@ -164,9 +172,22 @@ public class MemUtils {
 
   public static long getBinaryColumnSize(
       Binary[] column, int start, int end, TSStatus[] results, BitMap bitMap) {
+    if (column == null || start >= end) {
+      return 0;
+    }
     long memSize = 0;
+    if (results == null && bitMap == null) {
+      for (int i = start; i < end; i++) {
+        Binary value = column[i];
+        if (value != null) {
+          memSize += getBinarySize(value);
+        }
+      }
+      return memSize;
+    }
+    byte[] bits = bitMap == null ? null : bitMap.getByteArray();
     for (int i = start; i < end; i++) {
-      boolean isNull = bitMap != null && bitMap.isMarked(i);
+      boolean isNull = bits != null && (bits[i >>> 3] & (1 << (i & 7))) != 0;
       boolean isFailed =
           results != null
               && results[i] != null

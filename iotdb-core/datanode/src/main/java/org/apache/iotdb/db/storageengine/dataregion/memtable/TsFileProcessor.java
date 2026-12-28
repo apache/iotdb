@@ -721,7 +721,6 @@ public class TsFileProcessor {
       boolean noFailure,
       long[] infoForMetrics)
       throws WriteProcessException {
-
     ensureMemTable(infoForMetrics);
     workMemTable.get().checkDataType(insertTabletNode);
     List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList =
@@ -1181,6 +1180,18 @@ public class TsFileProcessor {
       return size;
     }
 
+    // Which input columns become writable fields never changes inside the row range. Resolve it
+    // once instead of once per block and column.
+    boolean[] writableColumns = null;
+    if (types != null) {
+      writableColumns = new boolean[types.length];
+      Object[] columns = tablet.getColumns();
+      TsTableColumnCategory[] columnCategories = tablet.getColumnCategories();
+      for (int i = 0; i < types.length; i++) {
+        writableColumns[i] =
+            isWritableFieldMeasurement(measurements, types, columns, columnCategories, i);
+      }
+    }
     long size = 0;
     int target = state.workingRowCount;
     for (int input = start; input < end; ) {
@@ -1191,14 +1202,14 @@ public class TsFileProcessor {
       }
       boolean hasFailure =
           results != null && AlignedTVList.containsFailedStatus(results, input, length);
-      for (int i = 0; types != null && i < types.length; i++) {
-        if (!isWritableFieldMeasurement(
-            measurements, types, tablet.getColumns(), tablet.getColumnCategories(), i)) {
+      for (int i = 0; writableColumns != null && i < writableColumns.length; i++) {
+        if (!writableColumns[i]) {
           continue;
         }
         BitMap nulls = bitMaps == null || i >= bitMaps.length ? null : bitMaps[i];
         boolean hasNull = hasFailure || (nulls != null && nulls.isRangeAnyMarked(input, length));
-        boolean hasValue = !hasNull || containsNonNullValue(nulls, results, input, length);
+        boolean hasValue =
+            !hasNull || containsNonNullValue(nulls, results, input, length, hasFailure);
         size += state.reserveColumn(measurements[i], types[i], offset, length, hasValue, hasNull);
       }
       input += length;
@@ -1272,12 +1283,26 @@ public class TsFileProcessor {
     if (bitMap == null && results == null) {
       return true;
     }
+    boolean hasFailure =
+        results != null && AlignedTVList.containsFailedStatus(results, start, length);
+    return containsNonNullValue(bitMap, results, start, length, hasFailure);
+  }
+
+  private static boolean containsNonNullValue(
+      BitMap bitMap, TSStatus[] results, int start, int length, boolean hasFailure) {
+    if (bitMap == null && results == null) {
+      return true;
+    }
+    if (!hasFailure) {
+      // Without failed rows a position is null exactly when its bitmap bit is set, so the range
+      // has a non-null value unless every bit is marked. isRangeAllMarked scans bytes.
+      return bitMap == null || !bitMap.isRangeAllMarked(start, length);
+    }
+    byte[] bits = bitMap == null ? null : bitMap.getByteArray();
     for (int i = start; i < start + length; i++) {
-      boolean isNull = bitMap != null && bitMap.isMarked(i);
+      boolean isNull = bits != null && (bits[i >>> 3] & (1 << (i & 7))) != 0;
       boolean isFailed =
-          results != null
-              && results[i] != null
-              && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
+          results[i] != null && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
       if (!isNull && !isFailed) {
         return true;
       }

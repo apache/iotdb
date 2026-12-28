@@ -46,6 +46,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferVie
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryBlock;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryManager;
+import org.apache.iotdb.db.utils.BitMapUtils;
 import org.apache.iotdb.db.utils.EncryptDBUtils;
 import org.apache.iotdb.db.utils.MemUtils;
 import org.apache.iotdb.db.utils.ModificationUtils;
@@ -433,7 +434,13 @@ public abstract class AbstractMemTable implements IMemTable {
         }
 
         BitMap bitMap = i < values.length ? (BitMap) values[i] : null;
-        if (bitMap != null && !bitMap.isAllUnmarked()) {
+        if (bitMap == null) {
+          continue;
+        }
+        if (results == null || !containsFailedStatus(results, start, end - start)) {
+          // Without failed rows every marked bit is a null point, so count at byte granularity.
+          nullPointsNumber += BitMapUtils.countMarked(bitMap, start, end - start);
+        } else if (!bitMap.isAllUnmarked()) {
           for (int j = start; j < end; j++) {
             if (!isFailedRow(results, j) && bitMap.isMarked(j)) {
               nullPointsNumber++;
@@ -453,6 +460,15 @@ public abstract class AbstractMemTable implements IMemTable {
       }
     }
     return successfulRowCount;
+  }
+
+  private static boolean containsFailedStatus(TSStatus[] results, int start, int length) {
+    for (int i = start; i < start + length; i++) {
+      if (isFailedRow(results, i)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private static boolean isFailedRow(TSStatus[] results, int index) {

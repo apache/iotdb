@@ -25,6 +25,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
 import org.apache.iotdb.db.storageengine.dataregion.modification.ModEntry;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
+import org.apache.iotdb.db.utils.BitMapUtils;
 import org.apache.iotdb.db.utils.MemUtils;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
@@ -99,19 +100,33 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
           schemaList.get(i).getType(),
           start,
           end);
-      long memSizeDelta = 0;
       TSDataType dataType = schemaList.get(i).getType();
+      boolean binary = dataType.isBinary();
+      long valueMemSize = Long.BYTES + dataType.getDataTypeSize();
       BitMap bitMap = bitMaps == null ? null : bitMaps[i];
       // TVList compacts bitmap-marked rows, so account only the input positions it retains.
-      for (int rowIndex = start; rowIndex < end; rowIndex++) {
-        if (bitMap == null || !bitMap.isMarked(rowIndex)) {
-          long valueMemSize = Long.BYTES + dataType.getDataTypeSize();
-          memSizeDelta += valueMemSize;
-          memTableMemSizeDelta += valueMemSize;
-          if (dataType.isBinary()) {
-            Binary value = ((Binary[]) columns[i])[rowIndex];
+      int rows = end - start;
+      long retainedRows =
+          bitMap == null ? rows : rows - BitMapUtils.countMarked(bitMap, start, rows);
+      long memSizeDelta = retainedRows * valueMemSize;
+      memTableMemSizeDelta += memSizeDelta;
+      if (binary) {
+        Binary[] binaryValues = (Binary[]) columns[i];
+        if (bitMap == null) {
+          for (int rowIndex = start; rowIndex < end; rowIndex++) {
+            Binary value = binaryValues[rowIndex];
             if (value != null) {
               memSizeDelta += MemUtils.getBinarySize(value);
+            }
+          }
+        } else {
+          byte[] bits = bitMap.getByteArray();
+          for (int rowIndex = start; rowIndex < end; rowIndex++) {
+            if ((bits[rowIndex >>> 3] & (1 << (rowIndex & 7))) == 0) {
+              Binary value = binaryValues[rowIndex];
+              if (value != null) {
+                memSizeDelta += MemUtils.getBinarySize(value);
+              }
             }
           }
         }
