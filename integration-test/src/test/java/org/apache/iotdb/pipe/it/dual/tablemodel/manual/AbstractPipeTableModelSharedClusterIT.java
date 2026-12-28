@@ -166,6 +166,7 @@ public abstract class AbstractPipeTableModelSharedClusterIT
           final Statement statement = connection.createStatement()) {
         final boolean tableModel = BaseEnv.TABLE_SQL_DIALECT.equals(dialect);
         TestUtils.cleanUserDatabases(statement, tableModel);
+        TestUtils.waitForUserDatabaseRegionsAbsent(statement, tableModel);
         if (BaseEnv.TREE_SQL_DIALECT.equals(dialect)) {
           deleteUsersAndRoles(statement);
         }

@@ -1445,8 +1445,10 @@ public class TestUtils {
                   final Statement statement = connection.createStatement();
                   final ResultSet regions = statement.executeQuery("show regions")) {
                 while (regions.next()) {
-                  if (!RegionStatus.Running.getStatus()
-                      .equals(regions.getString(ColumnHeaderConstant.STATUS))) {
+                  if (dataNode.getIp().equals(regions.getString(ColumnHeaderConstant.RPC_ADDRESS))
+                      && dataNode.getPort() == regions.getInt(ColumnHeaderConstant.RPC_PORT)
+                      && !RegionStatus.Running.getStatus()
+                          .equals(regions.getString(ColumnHeaderConstant.STATUS))) {
                     return false;
                   }
                 }
