@@ -20,14 +20,20 @@
 package org.apache.iotdb.db.protocol.client.dn;
 
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.client.async.AsyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.client.request.AsyncRequestContext;
 import org.apache.iotdb.commons.client.request.AsyncRequestRPCHandler;
 import org.apache.iotdb.commons.client.request.DataNodeInternalServiceRequestManager;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.mpp.rpc.thrift.TAttributeUpdateReq;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public class DnToDnInternalServiceAsyncRequestManager
     extends DataNodeInternalServiceRequestManager<DnToDnRequestType> {
@@ -56,6 +62,49 @@ public class DnToDnInternalServiceAsyncRequestManager
       final TDataNodeLocation targetNode) {
     return DataNodeAsyncRequestRPCHandler.createAsyncRPCHandler(
         requestContext, requestId, targetNode);
+  }
+
+  /** Check one internal endpoint without retrying or changing the cluster topology. */
+  public boolean testConnection(TDataNodeLocation target, long timeoutMs) {
+    if (timeoutMs <= 0 || Thread.currentThread().isInterrupted()) {
+      return false;
+    }
+    int id = target.getDataNodeId();
+    AsyncRequestContext<Object, TSStatus, DnToDnRequestType, TDataNodeLocation> context =
+        new AsyncRequestContext<>(DnToDnRequestType.TEST_CONNECTION, Map.of(id, target));
+    context.resetCountDownLatch();
+    // Use a single attempt and include the time spent obtaining the client in the wait budget.
+    long start = System.nanoTime();
+    sendAsyncRequest(context, id, target, 0, timeoutMs);
+    try {
+      long remaining = TimeUnit.MILLISECONDS.toNanos(timeoutMs) - (System.nanoTime() - start);
+      if (!context.getCountDownLatch().await(remaining, TimeUnit.NANOSECONDS)) {
+        return false;
+      }
+      TSStatus status = context.getResponseMap().get(id);
+      return status != null && status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  @Override
+  protected void adjustClientTimeoutIfNecessary(
+      DnToDnRequestType type, AsyncDataNodeInternalServiceClient client, Long timeoutInMs) {
+    if (type == DnToDnRequestType.TEST_CONNECTION
+        && timeoutInMs != null
+        && timeoutInMs > 0
+        && (client.getTimeout() <= 0 || timeoutInMs < client.getTimeout())) {
+      client.setTimeoutTemporarily(timeoutInMs);
+    }
+  }
+
+  @Override
+  protected void restoreClientTimeoutIfNecessary(AsyncDataNodeInternalServiceClient client) {
+    if (client.originalTimeout != -1) {
+      client.recoverTimeout();
+    }
   }
 
   private static class ClientPoolHolder {

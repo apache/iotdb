@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.protocol.client.dn.DnToDnInternalServiceAsyncRequestManager;
 import org.apache.iotdb.db.queryengine.common.DataNodeEndPoints;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
@@ -55,6 +56,9 @@ public abstract class AbstractFragmentParallelPlanner implements IFragmentParall
       LoggerFactory.getLogger(AbstractFragmentParallelPlanner.class);
   private static final IoTDBConfig CONFIG = IoTDBDescriptor.getInstance().getConfig();
 
+  // Limit a recheck to a fraction of the one-second JDBC retry interval.
+  private static final long TARGET_PROBE_TIMEOUT_MS = 250;
+
   protected final MPPQueryContext queryContext;
 
   protected AbstractFragmentParallelPlanner(MPPQueryContext queryContext) {
@@ -67,24 +71,21 @@ public abstract class AbstractFragmentParallelPlanner implements IFragmentParall
       Supplier<TRegionReplicaSet> replicaSetProvider,
       UnaryOperator<TRegionReplicaSet> validator,
       Map<TDataNodeLocation, List<FragmentInstance>> dataNodeFIMap) {
-    // Get the target region for origin PlanFragment, then its instance will be distributed one
-    // of them.
     TRegionReplicaSet regionReplicaSet = replicaSetProvider.get();
     if (regionReplicaSet != null
         && !CollectionUtils.isEmpty(regionReplicaSet.getDataNodeLocations())) {
-      regionReplicaSet = validator.apply(regionReplicaSet);
-      if (regionReplicaSet.getDataNodeLocations().isEmpty()) {
-        throw new ReplicaSetUnreachableException(replicaSetProvider.get());
+      TRegionReplicaSet validated = validator.apply(regionReplicaSet);
+      if (validated.getDataNodeLocations().isEmpty()
+          && (regionReplicaSet.isSetRegionId()
+              || !confirmTarget(
+                  fragment.getTargetLocation(), fragmentInstance.getTimeOut(), dataNodeFIMap))) {
+        throw new ReplicaSetUnreachableException(regionReplicaSet);
       }
+      regionReplicaSet = validated;
     }
-    // Set ExecutorType and target host for the instance
-    // We need to store all the replica host in case of the scenario that the instance need to be
-    // redirected
-    // to another host when scheduling
     if (regionReplicaSet == null || regionReplicaSet.getRegionId() == null) {
       TDataNodeLocation dataNodeLocation = fragment.getTargetLocation();
       if (dataNodeLocation != null) {
-        // now only the case ShowQueries and ShowDiskUsage will enter here
         fragmentInstance.setExecutorAndHost(new QueryExecutor(dataNodeLocation));
       } else {
         // no data region && no dataNodeLocation, we need to execute this FI on local
@@ -106,6 +107,25 @@ public abstract class AbstractFragmentParallelPlanner implements IFragmentParall
           v.add(fragmentInstance);
           return v;
         });
+  }
+
+  // A restarted DataNode can be readable before it reappears in the topology. Its local
+  // system table rows cannot be fetched from a replica. Only recheck a rejected fixed target.
+  private boolean confirmTarget(
+      TDataNodeLocation target,
+      long remainingTimeMs,
+      Map<TDataNodeLocation, List<FragmentInstance>> dataNodeFIMap) {
+    if (target == null || !isAvailableDataNode(target) || queryContext.isCancellationRequested()) {
+      return false;
+    }
+    // Several fragments of the same query can be pinned to the same DataNode.
+    return target.getDataNodeId() == CONFIG.getDataNodeId()
+        || dataNodeFIMap.containsKey(target)
+        || probeTarget(target, Math.min(remainingTimeMs, TARGET_PROBE_TIMEOUT_MS));
+  }
+
+  protected boolean probeTarget(TDataNodeLocation target, long timeoutMs) {
+    return DnToDnInternalServiceAsyncRequestManager.getInstance().testConnection(target, timeoutMs);
   }
 
   protected TDataNodeLocation selectTargetDataNode(TRegionReplicaSet regionReplicaSet) {

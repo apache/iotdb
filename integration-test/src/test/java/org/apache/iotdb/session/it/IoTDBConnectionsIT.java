@@ -19,18 +19,26 @@
 
 package org.apache.iotdb.session.it;
 
+import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.commons.client.ClientPoolFactory;
+import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.confignode.rpc.thrift.TDataNodeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowDataNodesResp;
+import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.mpp.rpc.thrift.TUpdateClusterTopologyReq;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.awaitility.Awaitility;
 import org.junit.AfterClass;
@@ -48,9 +56,12 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
+import static org.apache.iotdb.db.it.utils.TestUtils.assertResultSetEqualUnordered;
 import static org.apache.iotdb.db.it.utils.TestUtils.createUser;
 import static org.apache.iotdb.itbase.env.BaseEnv.TABLE_SQL_DIALECT;
 import static org.junit.Assert.fail;
@@ -81,6 +92,64 @@ public class IoTDBConnectionsIT {
   @AfterClass
   public static void tearDown() throws Exception {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Test
+  public void testConnectionsWithStaleTopology() throws Exception {
+    BaseEnv env = EnvFactory.getEnv();
+    List<TDataNodeLocation> nodes;
+    try (SyncConfigNodeIServiceClient leader =
+        (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
+      nodes = leader.getReadableDataNodeLocations().getDataNodeLocationList();
+    }
+    Assert.assertEquals(2, nodes.size());
+    TDataNodeLocation coordinator = nodes.get(0);
+    int localId = coordinator.getDataNodeId();
+    int remoteId = nodes.get(1).getDataNodeId();
+    Map<Integer, TDataNodeLocation> locations =
+        Map.of(localId, coordinator, remoteId, nodes.get(1));
+    IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> clients =
+        new IClientManager.Factory<TEndPoint, SyncDataNodeInternalServiceClient>()
+            .createClientManager(
+                new ClientPoolFactory.SyncDataNodeInternalServiceClientPoolFactory());
+    try (SyncDataNodeInternalServiceClient client =
+            clients.borrowClient(coordinator.getInternalEndPoint());
+        Connection local = tableConnection(localId);
+        Connection remote = tableConnection(remoteId);
+        Statement statement = local.createStatement()) {
+      // Both nodes are readable, but the coordinator still has the pre-restart topology.
+      try {
+        Assert.assertEquals(
+            TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+            client
+                .updateClusterTopology(
+                    new TUpdateClusterTopologyReq(locations, Map.of(localId, Set.of(localId))))
+                .getCode());
+        try (ResultSet result =
+            statement.executeQuery(
+                "SELECT DISTINCT datanode_id FROM information_schema.connections")) {
+          assertResultSetEqualUnordered(
+              result, "datanode_id,", List.of(localId + ",", remoteId + ","));
+        }
+      } finally {
+        Assert.assertEquals(
+            TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+            client
+                .updateClusterTopology(new TUpdateClusterTopologyReq(locations, Map.of()))
+                .getCode());
+      }
+    } finally {
+      clients.close();
+    }
+  }
+
+  private static Connection tableConnection(int dataNodeId) throws SQLException {
+    BaseEnv env = EnvFactory.getEnv();
+    return env.getConnection(
+        env.dataNodeIdToWrapper(dataNodeId).orElseThrow(),
+        SessionConfig.DEFAULT_USER,
+        SessionConfig.DEFAULT_PASSWORD,
+        TABLE_SQL_DIALECT);
   }
 
   // Create two connections on the different datanode, validate normal test case.
