@@ -24,79 +24,174 @@ import org.apache.iotdb.metrics.type.HistogramSnapshot;
 
 import org.HdrHistogram.ConcurrentDoubleHistogram;
 import org.HdrHistogram.DoubleHistogram;
-import org.HdrHistogram.WriterReaderPhaser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.DoubleAdder;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.function.DoubleSupplier;
-import java.util.function.LongConsumer;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.LongSupplier;
 
 /** Rolling percentiles and maximum shared by timers and histograms. */
 final class RollingDistribution {
   private static final Logger LOGGER = LoggerFactory.getLogger(RollingDistribution.class);
   private static final int PRECISION = 1;
+  // Avoid busy waiting if a writer is descheduled during a scrape.
+  private static final long PHASE_YIELD_NANOS = 100_000;
   private static final long STEP_MILLIS = 30_000;
   private static final AtomicBoolean MERGE_WARNING_LOGGED = new AtomicBoolean();
   private final LongSupplier clockMillis;
-  private final LongConsumer addToTotal;
-  private final LongAdder count = new LongAdder();
   private final long startMillis;
-  // One phase covers both writes. Readers publish the replacement buckets before waiting
-  // for writers that could still hold the retired buckets, just as DoubleRecorder does.
-  private final WriterReaderPhaser phaser = new WriterReaderPhaser();
-  private volatile Buckets active =
-      new Buckets(
-          0,
-          new ConcurrentDoubleHistogram(PRECISION),
-          new ConcurrentDoubleHistogram(PRECISION),
-          new AtomicLong(),
-          new AtomicLong());
+  private final double scale;
+  private final Object rotationLock = new Object();
+
+  // Only a scrape switches counters. Each half keeps its lifetime totals, so live getters
+  // never race a reset. A rotation alone must not split the cumulative statistics.
+  private final Totals first;
+  private final Totals second;
+  private volatile Buckets active;
   private ConcurrentDoubleHistogram rotationSpare;
   private ConcurrentDoubleHistogram idleSpare;
+  private ConcurrentDoubleHistogram retired;
+  private ConcurrentDoubleHistogram retiredNext;
 
-  // A scrape owns its detached interval while merging, so even a boundary writer can
-  // rotate without waiting for the merge or percentile scans.
   private ConcurrentDoubleHistogram interval;
   private long snapshotStep;
+
   private final DoubleHistogram window = new DoubleHistogram(PRECISION);
   private volatile boolean dirty;
 
-  RollingDistribution(LongSupplier clockMillis, LongConsumer addToTotal) {
+  RollingDistribution(LongSupplier clockMillis, long scale) {
+    this(clockMillis, scale, new Writers());
+  }
+
+  RollingDistribution(LongSupplier clockMillis, long scale, Writers writers) {
     this.clockMillis = clockMillis;
-    this.addToTotal = addToTotal;
+    this.scale = scale;
+    first = new Totals(scale, writers);
+    second = new Totals(scale, new Writers());
+    active =
+        new Buckets(
+            0,
+            new ConcurrentDoubleHistogram(PRECISION),
+            new ConcurrentDoubleHistogram(PRECISION),
+            new AtomicLong(),
+            new AtomicLong(),
+            first);
     startMillis = clockMillis.getAsLong();
   }
 
+  // A writer registers before validating the published bucket identity. Once a replacement
+  // is visible, no new writer can successfully claim the old buckets.
+  static class Writers {
+    private final AtomicInteger active = new AtomicInteger();
+
+    void enter() {
+      active.incrementAndGet();
+    }
+
+    void exit() {
+      active.decrementAndGet();
+    }
+
+    boolean idle() {
+      return active.get() == 0;
+    }
+
+    void awaitIdle() {
+      for (int spins = 0; !idle(); spins++) {
+        if (spins < 64) {
+          Thread.onSpinWait();
+        } else {
+          LockSupport.parkNanos(PHASE_YIELD_NANOS);
+        }
+      }
+    }
+  }
+
+  private static final class Totals {
+    private final Writers writers;
+    private final LongAdder count = new LongAdder();
+    private final DoubleAdder amount;
+    private final LongAdder nanos;
+
+    // Only the snapshot thread reads or updates these, after the writers have drained.
+    private long frozenCount;
+    private double frozenAmount;
+    private long frozenNanos;
+
+    Totals(long scale, Writers writers) {
+      this.writers = writers;
+      amount = scale == 1 ? new DoubleAdder() : null;
+      nanos = scale == 1 ? null : new LongAdder();
+    }
+
+    void freeze() {
+      frozenCount = count.sum();
+      if (amount != null) {
+        frozenAmount = amount.sum();
+      } else {
+        frozenNanos = nanos.sum();
+      }
+    }
+
+    void record(long value) {
+      count.increment();
+      if (amount != null) {
+        amount.add(value);
+      } else {
+        nanos.add(value);
+      }
+    }
+  }
+
   long count() {
-    return count.sum();
+    return first.count.sum() + second.count.sum();
+  }
+
+  double sum() {
+    return scale == 1
+        ? first.amount.sum() + second.amount.sum()
+        : (first.nanos.sum() + second.nanos.sum()) / scale;
+  }
+
+  private double snapshotMean() {
+    long samples = first.frozenCount + second.frozenCount;
+    double sum =
+        scale == 1
+            ? first.frozenAmount + second.frozenAmount
+            : (first.frozenNanos + second.frozenNanos) / scale;
+    return samples == 0 ? 0 : sum / samples;
   }
 
   void record(long value) {
     long step = step();
     if (step > active.step) {
-      phaser.readerLock();
-      try {
+      synchronized (rotationLock) {
         rotate(step);
-      } finally {
-        phaser.readerUnlock();
       }
     }
-    long phase = phaser.writerCriticalSectionEnter();
+    Buckets buckets;
+    while (true) {
+      buckets = active;
+      buckets.totals.writers.enter();
+      if (buckets == active) {
+        break;
+      }
+      buckets.totals.writers.exit();
+    }
     try {
-      Buckets buckets = active;
       recordValue(buckets.current, value);
       recordValue(buckets.next, value);
       updateMax(buckets.max, value);
       updateMax(buckets.nextMax, value);
-      count.increment();
-      addToTotal.accept(value);
+      buckets.totals.record(value);
       dirty = true;
     } finally {
-      phaser.writerCriticalSectionExit(phase);
+      buckets.totals.writers.exit();
     }
   }
 
@@ -118,34 +213,41 @@ final class RollingDistribution {
     return (clockMillis.getAsLong() - startMillis) / STEP_MILLIS;
   }
 
-  // Called under the reader lock. A long idle gap expires both buckets in a single flip.
+  // A scrape normally recycles retired histograms. Between scrapes, reuse them only if
+  // both sets of writers have drained since retirement. Never wait on a recording thread.
   private void rotate(long step) {
     Buckets old = active;
     if (step <= old.step) {
       return;
     }
+    if (retired != null && first.writers.idle() && second.writers.idle()) {
+      retired.reset();
+      rotationSpare = retired;
+      retired = null;
+      if (retiredNext != null) {
+        retiredNext.reset();
+        idleSpare = retiredNext;
+        retiredNext = null;
+      }
+    }
     boolean adjacent = step == old.step + 1;
-    if (rotationSpare == null) {
-      rotationSpare = new ConcurrentDoubleHistogram(old.next);
-    }
-    if (!adjacent && idleSpare == null) {
-      idleSpare = new ConcurrentDoubleHistogram(old.current);
-    }
     long minutes = step / 2 - old.step / 2;
+    ConcurrentDoubleHistogram current = old.next;
+    if (!adjacent) {
+      current = idleSpare == null ? new ConcurrentDoubleHistogram(old.current) : idleSpare;
+      idleSpare = null;
+      retiredNext = old.next;
+    }
     active =
         new Buckets(
             step,
-            adjacent ? old.next : idleSpare,
-            rotationSpare,
+            current,
+            rotationSpare == null ? new ConcurrentDoubleHistogram(old.next) : rotationSpare,
             minutes == 0 ? old.max : minutes == 1 ? old.nextMax : new AtomicLong(),
-            minutes == 0 ? old.nextMax : new AtomicLong());
-    phaser.flipPhase();
-    rotationSpare = old.current;
-    rotationSpare.reset();
-    if (!adjacent) {
-      idleSpare = old.next;
-      idleSpare.reset();
-    }
+            minutes == 0 ? old.nextMax : new AtomicLong(),
+            old.totals);
+    rotationSpare = null;
+    retired = old.current;
     dirty = true;
   }
 
@@ -154,32 +256,52 @@ final class RollingDistribution {
       ConcurrentDoubleHistogram current,
       ConcurrentDoubleHistogram next,
       AtomicLong max,
-      AtomicLong nextMax) {}
+      AtomicLong nextMax,
+      Totals totals) {}
 
-  HistogramSnapshot snapshot(DoubleSupplier total, double scale) {
+  HistogramSnapshot snapshot() {
     ArrayIndexOutOfBoundsException failure = null;
     HistogramSnapshot result;
     long step = step();
     synchronized (this) {
       Buckets buckets;
       boolean drain;
-      phaser.readerLock();
-      try {
+      ConcurrentDoubleHistogram expired;
+      ConcurrentDoubleHistogram expiredNext;
+      synchronized (rotationLock) {
         rotate(step);
         buckets = active;
         drain = dirty;
+        expired = retired;
+        expiredNext = retiredNext;
+        retired = retiredNext = null;
         if (drain) {
           dirty = false;
+          Totals other = buckets.totals == first ? second : first;
           if (interval == null) {
-            // Like DoubleRecorder, copy the range settings but not the samples.
             interval = new ConcurrentDoubleHistogram(buckets.current);
           }
-          active = new Buckets(buckets.step, interval, buckets.next, buckets.max, buckets.nextMax);
-          phaser.flipPhase();
-          interval = buckets.current;
+          active =
+              new Buckets(
+                  buckets.step, interval, buckets.next, buckets.max, buckets.nextMax, other);
         }
-      } finally {
-        phaser.readerUnlock();
+      }
+      if (drain) {
+        buckets.totals.writers.awaitIdle();
+        interval = buckets.current;
+        buckets.totals.freeze();
+        if (expired != null) {
+          expired.reset();
+          if (expiredNext != null) {
+            expiredNext.reset();
+          }
+          synchronized (rotationLock) {
+            rotationSpare = expired;
+            if (expiredNext != null) {
+              idleSpare = expiredNext;
+            }
+          }
+        }
       }
       if (snapshotStep != buckets.step) {
         window.reset();
@@ -194,11 +316,11 @@ final class RollingDistribution {
           interval.reset();
         }
       }
-      long samples = count();
+
       result =
           new IoTDBHistogramSnapshot(
-              total,
-              samples == 0 ? 0 : total.getAsDouble() / samples,
+              this::sum,
+              snapshotMean(),
               buckets.max.get() / scale,
               window.getValueAtPercentile(50) / scale,
               window.getValueAtPercentile(99) / scale,

@@ -23,20 +23,18 @@ import org.apache.iotdb.metrics.type.Histogram;
 import org.apache.iotdb.metrics.type.HistogramSnapshot;
 import org.apache.iotdb.metrics.utils.AbstractMetricMBean;
 
-import java.util.concurrent.atomic.DoubleAdder;
 import java.util.function.LongSupplier;
 
 public class IoTDBHistogram extends AbstractMetricMBean implements Histogram, IoTDBHistogramMBean {
 
   private final RollingDistribution distribution;
-  private final DoubleAdder total = new DoubleAdder();
 
   public IoTDBHistogram() {
     this(System::currentTimeMillis);
   }
 
   public IoTDBHistogram(LongSupplier clockMillis) {
-    distribution = new RollingDistribution(clockMillis, total::add);
+    distribution = new RollingDistribution(clockMillis, 1);
   }
 
   @Override
@@ -78,6 +76,6 @@ public class IoTDBHistogram extends AbstractMetricMBean implements Histogram, Io
 
   @Override
   public HistogramSnapshot takeSnapshot() {
-    return distribution.snapshot(total::sum, 1);
+    return distribution.snapshot();
   }
 }

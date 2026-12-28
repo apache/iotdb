@@ -208,28 +208,136 @@ public class RollingDistributionTest {
   @Test
   public void testRotationDuringSnapshotExport() throws Exception {
     AtomicLong clock = new AtomicLong();
-    AtomicLong total = new AtomicLong();
-    RollingDistribution distribution = new RollingDistribution(clock::get, total::addAndGet);
-    distribution.record(10);
     PausingClock export = new PausingClock();
+    RollingDistribution.Writers writers =
+        new RollingDistribution.Writers() {
+          @Override
+          public void awaitIdle() {
+            export.getAsLong();
+            super.awaitIdle();
+          }
+        };
+    RollingDistribution distribution = new RollingDistribution(clock::get, 1, writers);
+    distribution.record(10);
     export.pauseNext.set(true);
     ExecutorService pool = Executors.newFixedThreadPool(2);
     try {
-      Future<HistogramSnapshot> scrape =
-          pool.submit(() -> distribution.snapshot(export::getAsLong, 1));
+      Future<HistogramSnapshot> scrape = pool.submit(distribution::snapshot);
       assertTrue(export.paused.await(10, TimeUnit.SECONDS));
       clock.set(30_000);
       pool.submit(() -> distribution.record(2)).get(10, TimeUnit.SECONDS);
       export.resume.countDown();
-      assertEquals(10, scrape.get(10, TimeUnit.SECONDS).getValue(0.99), 0);
+      HistogramSnapshot first = scrape.get(10, TimeUnit.SECONDS);
+      assertEquals(10, first.getValue(0.99), 0);
+      assertEquals(10, first.getMean(), 0);
+      assertEquals(12, first.getSum(), 0);
       clock.set(60_000);
-      HistogramSnapshot result = distribution.snapshot(total::get, 1);
+      HistogramSnapshot result = distribution.snapshot();
       assertEquals(2, result.getValue(0.99), 0);
       assertEquals(12, result.getSum(), 0);
+      assertEquals(6, result.getMean(), 0);
     } finally {
       export.resume.countDown();
       pool.shutdownNow();
     }
+  }
+
+  @Test
+  public void testRotationDoesNotWaitForOldWriter() throws Exception {
+    AtomicLong clock = new AtomicLong();
+    PausingClock writer = new PausingClock();
+    RollingDistribution.Writers writers =
+        new RollingDistribution.Writers() {
+          @Override
+          public void exit() {
+            try {
+              writer.getAsLong();
+            } finally {
+              super.exit();
+            }
+          }
+        };
+    RollingDistribution distribution = new RollingDistribution(clock::get, 1, writers);
+    writer.pauseNext.set(true);
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> old = pool.submit(() -> distribution.record(10));
+      assertTrue(writer.paused.await(10, TimeUnit.SECONDS));
+      for (int i = 1; i <= 4; i++) {
+        clock.set(i * 30_000L);
+        pool.submit(() -> distribution.record(2)).get(10, TimeUnit.SECONDS);
+      }
+      writer.resume.countDown();
+      old.get(10, TimeUnit.SECONDS);
+      HistogramSnapshot snapshot = distribution.snapshot();
+      assertEquals(2, snapshot.getValue(0.99), 0);
+      assertEquals(2, snapshot.getMax(), 0);
+      assertEquals(5, distribution.count());
+      assertEquals(18, snapshot.getSum(), 0);
+      assertEquals(3.6, snapshot.getMean(), 0);
+    } finally {
+      writer.resume.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testWriterRechecksBucketsAfterReuseWithoutScrapes() throws Exception {
+    AtomicLong clock = new AtomicLong();
+    PausingClock beforeRegistration = new PausingClock();
+    RollingDistribution.Writers writers =
+        new RollingDistribution.Writers() {
+          @Override
+          void enter() {
+            beforeRegistration.getAsLong();
+            super.enter();
+          }
+        };
+    RollingDistribution distribution = new RollingDistribution(clock::get, 1, writers);
+    distribution.record(16);
+    beforeRegistration.pauseNext.set(true);
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      Future<?> delayed = pool.submit(() -> distribution.record(8));
+      assertTrue(beforeRegistration.paused.await(10, TimeUnit.SECONDS));
+      // Rotate twice without a scrape. The original current histogram is now the next one.
+      clock.set(30_000);
+      distribution.record(2);
+      clock.set(60_000);
+      distribution.record(2);
+      beforeRegistration.resume.countDown();
+      delayed.get(10, TimeUnit.SECONDS);
+      HistogramSnapshot snapshot = distribution.snapshot();
+      assertEquals(8.375, snapshot.getValue(0.99), 0);
+      assertEquals(4, distribution.count());
+      assertEquals(7, snapshot.getMean(), 0);
+      clock.set(90_000);
+      assertEquals(8.375, distribution.snapshot().getValue(0.99), 0);
+      clock.set(120_000);
+      assertFalse(distribution.snapshot().hasSamples());
+    } finally {
+      beforeRegistration.resume.countDown();
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testConcurrentConstantMean() {
+    IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
+    IoTDBTimer timer = new IoTDBTimer(() -> 0);
+    IntStream.range(0, 20000)
+        .parallel()
+        .forEach(
+            i -> {
+              histogram.update(10);
+              timer.update(10, TimeUnit.SECONDS);
+              if (i % 20 == 0) {
+                assertEquals(10, histogram.getMean(), 0);
+                assertEquals(10, timer.getMean(), 0);
+              }
+            });
+    assertEquals(200000, histogram.takeSnapshot().getSum(), 0);
+    assertEquals(200000, timer.getSum(), 0);
   }
 
   private static final class PausingClock implements LongSupplier {

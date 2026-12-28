@@ -29,21 +29,19 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.LongAdder;
 import java.util.function.LongSupplier;
 
 public class IoTDBTimer extends AbstractMetricMBean implements Timer, IoTDBTimerMBean {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(IoTDBTimer.class);
   private final RollingDistribution distribution;
-  private final LongAdder totalNanos = new LongAdder();
 
   public IoTDBTimer() {
     this(System::currentTimeMillis);
   }
 
   public IoTDBTimer(LongSupplier clockMillis) {
-    distribution = new RollingDistribution(clockMillis, totalNanos::add);
+    distribution = new RollingDistribution(clockMillis, TimeUnit.SECONDS.toNanos(1));
   }
 
   @Override
@@ -57,7 +55,7 @@ public class IoTDBTimer extends AbstractMetricMBean implements Timer, IoTDBTimer
   @Override
   public HistogramSnapshot takeSnapshot() {
     try {
-      return distribution.snapshot(this::getSum, TimeUnit.SECONDS.toNanos(1));
+      return distribution.snapshot();
     } catch (ArrayIndexOutOfBoundsException e) {
       LOGGER.warn(
           MetricsCoreMessages
@@ -69,7 +67,7 @@ public class IoTDBTimer extends AbstractMetricMBean implements Timer, IoTDBTimer
 
   @Override
   public double getSum() {
-    return (double) totalNanos.sum() / TimeUnit.SECONDS.toNanos(1);
+    return distribution.sum();
   }
 
   @Override
