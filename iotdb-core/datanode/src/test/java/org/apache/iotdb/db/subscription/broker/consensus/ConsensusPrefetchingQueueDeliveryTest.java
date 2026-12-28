@@ -739,6 +739,8 @@ public class ConsensusPrefetchingQueueDeliveryTest {
     assertFalse(queue.ack(CONSUMER, event.getCommitContext()));
     queue.drivePrefetchOnce();
     final SubscriptionEvent replayed = queue.poll(CONSUMER);
+    assertEquals(0L, oldResponse.getSeekEpoch());
+    assertEquals(1L, replayed.getCurrentResponse().getSeekEpoch());
     assertEquals(Collections.singletonList(1001L), timestamps(deliver(replayed)));
     assertTrue(queue.ack(CONSUMER, replayed.getCommitContext()));
   }

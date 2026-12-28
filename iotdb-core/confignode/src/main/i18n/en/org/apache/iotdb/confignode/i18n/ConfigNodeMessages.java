@@ -849,4 +849,6 @@ public final class ConfigNodeMessages {
   public static final String
       LOG_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_ON_NODE_ARG_AT_ARG_A5760D99 =
           "ConfigNode leader service transition failed on node {} at {}.";
+  public static final String EXCEPTION_TABLE_NAME_MUST_NOT_BE_EMPTY_89B81B31 =
+      "Table name must not be empty.";
 }

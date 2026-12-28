@@ -1092,4 +1092,9 @@ public final class ManagerMessages {
           "Shutdown heartbeat from DataNode %d could not acquire the PipeTaskCoordinator lock after %d attempts.";
   public static final String MESSAGE_SOME_OTHER_ASYNCHRONOUS_TASK_IS_DELETING_TARGET_TIMESERIES_USE_SHOW_DELETE_TIMESERIES_PROGRESS_TO_CHECK_ITS_PROGRESS_AND_RETRY_LATER_A799B41E =
       "Some other asynchronous task is deleting target timeseries. Use SHOW DELETE TIMESERIES PROGRESS to check its progress and retry later.";
+  public static final String
+      LOG_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_PROCEDURESUBMITTED_ARG_BB51ABBA =
+          "Metadata DDL execution failed for query {}, procedureSubmitted={}.";
+  public static final String EXCEPTION_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_E4E7C88D =
+      "Metadata DDL execution failed for query %s.";
 }

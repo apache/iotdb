@@ -87,6 +87,7 @@ public class DataRegionConstructorCleanupTest {
     final Path tsFile = partitionDir.resolve("0-0-0-0.tsfile");
     final Path regionSystemDir =
         Path.of(config.getSystemDir(), "databases", database, Integer.toString(regionId));
+    final Path fileTimeIndexCache = regionSystemDir.resolve("FileTimeIndexCache_0");
     final FileMetrics fileMetrics = FileMetrics.getInstance();
     final long sequenceFileCountBefore = fileMetrics.getFileCount(true);
     final long unsequenceFileCountBefore = fileMetrics.getFileCount(false);
@@ -102,7 +103,7 @@ public class DataRegionConstructorCleanupTest {
     Mockito.doAnswer(
             invocation -> {
               assertEquals(sequenceFileCountBefore + 1, fileMetrics.getFileCount(true));
-              assertTrue(Files.exists(regionSystemDir.resolve("FileTimeIndexCache_0")));
+              assertTrue(Files.exists(fileTimeIndexCache));
               throw failure;
             })
         .when(metricService)
@@ -121,7 +122,7 @@ public class DataRegionConstructorCleanupTest {
 
       assertEquals(sequenceFileCountBefore, fileMetrics.getFileCount(true));
       assertEquals(unsequenceFileCountBefore, fileMetrics.getFileCount(false));
-      assertFalse(Files.exists(regionSystemDir.resolve("FileTimeIndexCache_0")));
+      assertFalse(Files.exists(fileTimeIndexCache));
     } finally {
       config.setDataRegionConsensusProtocolClass(originalConsensus);
       FileTimeIndexCacheRecorder.getInstance().removeFileTimeIndexCache(regionId);

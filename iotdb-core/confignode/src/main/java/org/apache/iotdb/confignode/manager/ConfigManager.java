@@ -289,6 +289,8 @@ import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.annotation.Nullable;
+
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -2993,27 +2995,26 @@ public class ConfigManager implements IManager {
       final String topicName,
       final int regionId) {
     final String regionIdString = new DataRegionId(regionId).toString();
-    final Map<WriterId, WriterProgress> mergedWriterPositions = new LinkedHashMap<>();
-    final boolean hasVersionedProgress =
+    PrefixMergeResult versionedProgress =
         mergeCommitProgressForPrefix(
             allRegionProgress,
             CommitProgressKeeper.generateRegionKeyPrefix(
-                consumerGroupId, topicName, regionIdString),
-            mergedWriterPositions);
+                consumerGroupId, topicName, regionIdString));
+    RegionProgress mergedProgress = versionedProgress.regionProgress;
+    final boolean hasVersionedProgress = versionedProgress.hasMatchingProgress;
     boolean hasMatchingProgress = hasVersionedProgress;
     if (!hasVersionedProgress
         || CommitProgressKeeper.isLegacyKeyUnambiguous(
             consumerGroupId, topicName, regionIdString)) {
-      final boolean hasLegacyProgress =
+      final PrefixMergeResult legacyProgress =
           mergeCommitProgressForPrefix(
               allRegionProgress,
               CommitProgressKeeper.generateLegacyRegionKeyPrefix(
-                  consumerGroupId, topicName, regionIdString),
-              mergedWriterPositions);
-      hasMatchingProgress = hasMatchingProgress || hasLegacyProgress;
+                  consumerGroupId, topicName, regionIdString));
+      mergedProgress = mergeRegionProgress(mergedProgress, legacyProgress.regionProgress);
+      hasMatchingProgress = hasMatchingProgress || legacyProgress.hasMatchingProgress;
     }
-    return new CommitProgressMergeResult(
-        new RegionProgress(mergedWriterPositions), hasMatchingProgress);
+    return new CommitProgressMergeResult(mergedProgress, hasMatchingProgress);
   }
 
   private static final class CommitProgressMergeResult {
@@ -3028,11 +3029,10 @@ public class ConfigManager implements IManager {
     }
   }
 
-  private static boolean mergeCommitProgressForPrefix(
-      final Map<String, ByteBuffer> allRegionProgress,
-      final String keyPrefix,
-      final Map<WriterId, WriterProgress> mergedWriterPositions) {
+  private static PrefixMergeResult mergeCommitProgressForPrefix(
+      final Map<String, ByteBuffer> allRegionProgress, final String keyPrefix) {
     boolean hasMatchingProgress = false;
+    RegionProgress mergedProgress = new RegionProgress(Collections.emptyMap());
     for (final Map.Entry<String, ByteBuffer> entry : allRegionProgress.entrySet()) {
       if (!CommitProgressKeeper.isValidDataNodeProgressKey(entry.getKey(), keyPrefix)) {
         continue;
@@ -3042,16 +3042,46 @@ public class ConfigManager implements IManager {
       if (Objects.isNull(regionProgress)) {
         continue;
       }
-      for (final Map.Entry<WriterId, WriterProgress> writerEntry :
-          regionProgress.getWriterPositions().entrySet()) {
-        mergedWriterPositions.merge(
-            writerEntry.getKey(),
-            writerEntry.getValue(),
-            (oldProgress, newProgress) ->
-                compareWriterProgress(newProgress, oldProgress) > 0 ? newProgress : oldProgress);
-      }
+      mergedProgress = mergeRegionProgress(mergedProgress, regionProgress);
     }
-    return hasMatchingProgress;
+    return new PrefixMergeResult(mergedProgress, hasMatchingProgress);
+  }
+
+  private static final class PrefixMergeResult {
+
+    private final RegionProgress regionProgress;
+    private final boolean hasMatchingProgress;
+
+    private PrefixMergeResult(
+        final RegionProgress regionProgress, final boolean hasMatchingProgress) {
+      this.regionProgress = regionProgress;
+      this.hasMatchingProgress = hasMatchingProgress;
+    }
+  }
+
+  private static RegionProgress mergeRegionProgress(
+      final RegionProgress left, final RegionProgress right) {
+    final long leftEpoch = RegionProgress.normalizeSeekEpoch(left.getSeekEpoch());
+    final long rightEpoch = RegionProgress.normalizeSeekEpoch(right.getSeekEpoch());
+    if (rightEpoch > leftEpoch) {
+      return right;
+    }
+    if (leftEpoch > rightEpoch) {
+      return left;
+    }
+    final Map<WriterId, WriterProgress> merged = new LinkedHashMap<>(left.getWriterPositions());
+    for (final Map.Entry<WriterId, WriterProgress> entry : right.getWriterPositions().entrySet()) {
+      merged.merge(
+          entry.getKey(),
+          entry.getValue(),
+          (oldProgress, newProgress) ->
+              compareWriterProgress(newProgress, oldProgress) > 0 ? newProgress : oldProgress);
+    }
+    final long seekEpoch =
+        left.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH
+            ? left.getSeekEpoch()
+            : right.getSeekEpoch();
+    return new RegionProgress(merged).withSeekEpoch(seekEpoch);
   }
 
   private static RegionProgress deserializeRegionProgress(final ByteBuffer buffer) {
@@ -3460,47 +3490,90 @@ public class ConfigManager implements IManager {
     }
   }
 
+  /** Result of executing a metadata DDL plus whether a procedure was actually submitted. */
+  public record MetadataDdlExecutionResult(TSStatus status, boolean procedureSubmitted) {}
+
   @Override
   public TSStatus alterOrDropTable(final TAlterOrDropTableReq req) {
     final TSStatus status = confirmLeader();
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      switch (AlterOrDropTableOperationType.getType(req.operationType)) {
-        case ADD_COLUMN:
-          return procedureManager.alterTableAddColumn(req);
-        case SET_PROPERTIES:
-          return procedureManager.alterTableSetProperties(req);
-        case SET_COLUMN_PROPERTIES:
-          return procedureManager.alterTableSetColumnProperties(req);
-        case RENAME_COLUMN:
-          return procedureManager.alterTableRenameColumn(req);
-        case DROP_COLUMN:
-          return procedureManager.alterTableDropColumn(req);
-        case DROP_TABLE:
-          return procedureManager.dropTable(req);
-        case ALTER_COLUMN_DATA_TYPE:
-          return procedureManager.alterTableColumnDataType(req);
-        case COMMENT_TABLE:
-          return clusterSchemaManager.setTableComment(
-              req.getDatabase(),
-              req.getTableName(),
-              ReadWriteIOUtils.readString(req.updateInfo),
-              req.isSetIsView() && req.isIsView(),
-              false);
-        case COMMENT_COLUMN:
-          return clusterSchemaManager.setTableColumnComment(
-              req.getDatabase(),
-              req.getTableName(),
-              ReadWriteIOUtils.readString(req.updateInfo),
-              ReadWriteIOUtils.readString(req.updateInfo),
-              false);
-        case RENAME_TABLE:
-          return procedureManager.renameTable(req);
-        default:
-          throw new IllegalArgumentException(
-              AlterOrDropTableOperationType.getType(req.operationType).toString());
-      }
-    } else {
-      return status;
+      return executeAlterOrDropTable(req, null);
+    }
+    return status;
+  }
+
+  /**
+   * Executes an alter/drop table operation directly, without confirming leadership, and reports
+   * whether the operation submitted or reused a procedure. Any runtime failure is converted into an
+   * {@link TSStatusCode#EXECUTE_STATEMENT_ERROR} status; the returned flag still reflects whether a
+   * procedure had been submitted before the failure.
+   */
+  public MetadataDdlExecutionResult executeMetadataAlterOrDropTable(
+      final TAlterOrDropTableReq req) {
+    final ProcedureManager.ProcedureSubmissionTracker tracker =
+        new ProcedureManager.ProcedureSubmissionTracker();
+    try {
+      return new MetadataDdlExecutionResult(
+          executeAlterOrDropTable(req, tracker), tracker.isSubmitted());
+    } catch (final RuntimeException e) {
+      LOGGER.error(
+          ManagerMessages
+              .LOG_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_PROCEDURESUBMITTED_ARG_BB51ABBA,
+          req.getQueryId(),
+          tracker.isSubmitted(),
+          e);
+      return new MetadataDdlExecutionResult(
+          RpcUtils.getStatus(
+              TSStatusCode.EXECUTE_STATEMENT_ERROR,
+              String.format(
+                  ManagerMessages.EXCEPTION_METADATA_DDL_EXECUTION_FAILED_FOR_QUERY_ARG_E4E7C88D,
+                  req.getQueryId())),
+          tracker.isSubmitted());
+    }
+  }
+
+  /**
+   * Executes the alter/drop table operation after leadership has been confirmed. Procedure-backed
+   * branches pass the tracker so callers of {@link #executeMetadataAlterOrDropTable} observe
+   * submission accurately.
+   */
+  private TSStatus executeAlterOrDropTable(
+      final TAlterOrDropTableReq req,
+      final @Nullable ProcedureManager.ProcedureSubmissionTracker tracker) {
+    switch (AlterOrDropTableOperationType.getType(req.operationType)) {
+      case ADD_COLUMN:
+        return procedureManager.alterTableAddColumn(req, tracker);
+      case SET_PROPERTIES:
+        return procedureManager.alterTableSetProperties(req, tracker);
+      case SET_COLUMN_PROPERTIES:
+        return procedureManager.alterTableSetColumnProperties(req, tracker);
+      case RENAME_COLUMN:
+        return procedureManager.alterTableRenameColumn(req, tracker);
+      case DROP_COLUMN:
+        return procedureManager.alterTableDropColumn(req, tracker);
+      case DROP_TABLE:
+        return procedureManager.dropTable(req, tracker);
+      case ALTER_COLUMN_DATA_TYPE:
+        return procedureManager.alterTableColumnDataType(req, tracker);
+      case COMMENT_TABLE:
+        return clusterSchemaManager.setTableComment(
+            req.getDatabase(),
+            req.getTableName(),
+            ReadWriteIOUtils.readString(req.updateInfo),
+            req.isSetIsView() && req.isIsView(),
+            false);
+      case COMMENT_COLUMN:
+        return clusterSchemaManager.setTableColumnComment(
+            req.getDatabase(),
+            req.getTableName(),
+            ReadWriteIOUtils.readString(req.updateInfo),
+            ReadWriteIOUtils.readString(req.updateInfo),
+            false);
+      case RENAME_TABLE:
+        return procedureManager.renameTable(req, tracker);
+      default:
+        throw new IllegalArgumentException(
+            AlterOrDropTableOperationType.getType(req.operationType).toString());
     }
   }
 
