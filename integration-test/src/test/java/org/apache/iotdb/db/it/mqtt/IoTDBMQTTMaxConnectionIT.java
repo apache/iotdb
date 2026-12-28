@@ -162,6 +162,52 @@ public class IoTDBMQTTMaxConnectionIT {
     }
   }
 
+  @Test
+  public void testDifferentUserCannotTakeOverClientIdAtMaximum() throws Exception {
+    String clientId = newClientId();
+    String otherUser = "mqttu" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    String otherPassword = "MqttTakeover!2026";
+    BlockingConnection establishedConnection = createConnection(clientId);
+    try (ISession adminSession = EnvFactory.getEnv().getSessionConnection()) {
+      adminSession.executeNonQueryStatement(
+          "CREATE USER " + otherUser + " '" + otherPassword + "'");
+      try (ISession session = openSessionOnMqttNode()) {
+        establishedConnection.connect();
+        Awaitility.await("the first MQTT connection is registered")
+            .atMost(10, TimeUnit.SECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(() -> countMqttConnections(session) == 1);
+        TSConnectionInfo firstSession = findMqttConnection(session, clientId);
+        long firstLoginTime = firstSession.getLogInTime();
+
+        assertEquals(4, connectAndReadReturnCode(clientId, otherUser, otherPassword));
+
+        Awaitility.await("the rejected different-user login leaves the original session active")
+            .atMost(10, TimeUnit.SECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .untilAsserted(
+                () -> {
+                  TSConnectionInfo info = findMqttConnection(session, clientId);
+                  assertEquals(1, countMqttConnections(session));
+                  assertTrue(
+                      info != null
+                          && USER.equals(info.getUserName())
+                          && info.getLogInTime() == firstLoginTime);
+                  assertTrue(establishedConnection.isConnected());
+                });
+      }
+    } finally {
+      if (establishedConnection.isConnected()) {
+        establishedConnection.disconnect();
+      }
+      try (ISession adminSession = EnvFactory.getEnv().getSessionConnection()) {
+        adminSession.executeNonQueryStatement("DROP USER " + otherUser);
+      } catch (Exception ignored) {
+        // Best-effort cleanup of the test user.
+      }
+    }
+  }
+
   private static TSConnectionInfo findMqttConnection(ISession session, String clientId)
       throws Exception {
     for (TSConnectionInfo info : session.fetchAllConnections().getConnectionInfoList()) {
@@ -206,6 +252,11 @@ public class IoTDBMQTTMaxConnectionIT {
   }
 
   private static int connectAndReadReturnCode(String clientId) throws Exception {
+    return connectAndReadReturnCode(clientId, USER, PASSWORD);
+  }
+
+  private static int connectAndReadReturnCode(String clientId, String username, String password)
+      throws Exception {
     DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
     try (Socket socket = new Socket()) {
       socket.connect(
@@ -214,7 +265,7 @@ public class IoTDBMQTTMaxConnectionIT {
               dataNodeWrapper.getMqttPort()),
           10000);
       socket.setSoTimeout(10000);
-      socket.getOutputStream().write(createMqttConnect(clientId));
+      socket.getOutputStream().write(createMqttConnect(clientId, username, password));
       socket.getOutputStream().flush();
 
       InputStream input = socket.getInputStream();
@@ -227,7 +278,7 @@ public class IoTDBMQTTMaxConnectionIT {
     }
   }
 
-  private static byte[] createMqttConnect(String clientId) {
+  private static byte[] createMqttConnect(String clientId, String username, String password) {
     ByteArrayOutputStream body = new ByteArrayOutputStream();
     writeUtf8(body, "MQTT");
     body.write(4);
@@ -235,8 +286,8 @@ public class IoTDBMQTTMaxConnectionIT {
     body.write(0);
     body.write(60);
     writeUtf8(body, clientId);
-    writeUtf8(body, USER);
-    writeBinary(body, PASSWORD.getBytes(StandardCharsets.UTF_8));
+    writeUtf8(body, username);
+    writeBinary(body, password.getBytes(StandardCharsets.UTF_8));
 
     byte[] variableHeaderAndPayload = body.toByteArray();
     ByteArrayOutputStream packet = new ByteArrayOutputStream();

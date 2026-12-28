@@ -220,6 +220,26 @@ public class MqttSessionRegistryTest {
   }
 
   @Test
+  public void sameClientIdCannotTakeOverConnectionSlotForDifferentUserAtMaximum() {
+    mockSuccessfulLogin();
+    registry = createRegistry(1, 500L);
+    String firstToken = newConnectionToken(USER);
+    String otherUserToken = newConnectionToken(OTHER_USER);
+
+    assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID, firstToken);
+    assertFalse(registry.login(CLIENT_ID, otherUserToken, PASSWORD));
+
+    assertSame(firstSession, registry.getSession(CLIENT_ID));
+    assertNull(registry.getSession(CLIENT_ID, otherUserToken));
+    verify(sessionManager, never()).closeSession(any(), any(LongConsumer.class));
+
+    registry.logout(CLIENT_ID, firstToken);
+    assertTrue(registry.login(CLIENT_ID, otherUserToken, PASSWORD));
+    assertEquals(OTHER_USER, registry.getSession(CLIENT_ID, otherUserToken).getUsername());
+  }
+
+  @Test
   public void concurrentSameClientTakeoversKeepConnectionCountConsistent() throws Exception {
     mockSuccessfulLogin();
     registry = createRegistry(1);

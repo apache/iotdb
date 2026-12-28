@@ -219,7 +219,8 @@ public final class MqttSessionRegistry {
     clientIdToSessions.compute(
         clientId,
         (ignored, sessions) -> {
-          ConnectionSlot connectionSlot = sessions == null ? null : sessions.retainConnectionSlot();
+          ConnectionSlot connectionSlot =
+              sessions == null ? null : sessions.retainConnectionSlot(username);
           if (connectionSlot == null) {
             if (!tryAcquireConnectionSlot()) {
               connectionLimitReached.set(true);
@@ -574,11 +575,14 @@ public final class MqttSessionRegistry {
       generations.addLast(generation);
     }
 
-    private synchronized ConnectionSlot retainConnectionSlot() {
+    private synchronized ConnectionSlot retainConnectionSlot(String username) {
       var iterator = generations.descendingIterator();
       while (iterator.hasNext()) {
         SessionGeneration generation = iterator.next();
-        if (!generation.disconnected && generation.retainConnectionSlot()) {
+        // A slot may only be shared by overlapping logins for the same authenticated user.
+        if (!generation.disconnected
+            && username.equals(generation.session.getUsername())
+            && generation.retainConnectionSlot()) {
           return generation.connectionSlot;
         }
       }
