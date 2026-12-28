@@ -54,4 +54,7 @@ public final class DataNodeSchemaMessages {
   public static final String ILLEGAL_PATH_LOG = "illegal path {}";
   public static final String SCHEMA_FILE_WRONG_VERSION =
       "SchemaFile with wrong version, please check or upgrade.";
+  public static final String SCHEMA_REGION_DUPLICATED =
+      "SchemaRegion [%s] is duplicated between [%s] and [%s], "
+          + "and the former one has been recovered.";
 }

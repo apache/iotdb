@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.db.schemaengine.rescon.ISchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.pbtree.memory.ReleaseFlushMonitor;
+import org.apache.iotdb.metrics.AbstractMetricService;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -31,8 +32,15 @@ public class SchemaMetricManager {
 
   private final Map<Integer, ISchemaRegionMetric> schemaRegionMetricMap = new ConcurrentHashMap<>();
   private final ISchemaEngineMetric engineMetric;
+  private final AbstractMetricService metricService;
 
   public SchemaMetricManager(ISchemaEngineStatistics engineStatistics) {
+    this(engineStatistics, MetricService.getInstance());
+  }
+
+  SchemaMetricManager(
+      ISchemaEngineStatistics engineStatistics, AbstractMetricService metricService) {
+    this.metricService = metricService;
     if (CommonDescriptor.getInstance().getConfig().getSchemaEngineMode().equals("Memory")) {
       engineMetric = new SchemaEngineMemMetric(engineStatistics.getAsMemSchemaEngineStatistics());
     } else {
@@ -41,18 +49,31 @@ public class SchemaMetricManager {
       engineMetric = schemaEngineCachedMetric;
       ReleaseFlushMonitor.getInstance().setEngineMetric(schemaEngineCachedMetric);
     }
-    MetricService.getInstance().addMetricSet(engineMetric);
+    metricService.addMetricSet(engineMetric);
   }
 
   public void addSchemaRegionMetric(int schemaRegionId, ISchemaRegionMetric schemaRegionMetric) {
     schemaRegionMetricMap.put(schemaRegionId, schemaRegionMetric);
-    MetricService.getInstance().addMetricSet(schemaRegionMetric);
+    try {
+      metricService.addMetricSet(schemaRegionMetric);
+    } catch (RuntimeException | Error e) {
+      try {
+        schemaRegionMetric.unbindFrom(metricService);
+      } catch (RuntimeException | Error cleanupException) {
+        if (cleanupException != e) {
+          e.addSuppressed(cleanupException);
+        }
+      } finally {
+        schemaRegionMetricMap.remove(schemaRegionId, schemaRegionMetric);
+      }
+      throw e;
+    }
   }
 
   public void removeSchemaRegionMetric(int schemaRegionId) {
     ISchemaRegionMetric schemaRegionMetric = schemaRegionMetricMap.remove(schemaRegionId);
     if (schemaRegionMetric != null) {
-      MetricService.getInstance().removeMetricSet(schemaRegionMetric);
+      metricService.removeMetricSet(schemaRegionMetric);
     }
   }
 
@@ -61,9 +82,9 @@ public class SchemaMetricManager {
   }
 
   public void clear() {
-    MetricService.getInstance().removeMetricSet(engineMetric);
+    metricService.removeMetricSet(engineMetric);
     for (ISchemaRegionMetric regionMetric : schemaRegionMetricMap.values()) {
-      MetricService.getInstance().removeMetricSet(regionMetric);
+      metricService.removeMetricSet(regionMetric);
     }
     schemaRegionMetricMap.clear();
   }

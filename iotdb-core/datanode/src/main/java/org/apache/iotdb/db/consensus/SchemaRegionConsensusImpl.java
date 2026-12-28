@@ -23,6 +23,7 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.SchemaRegionId;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.config.ConsensusConfig;
@@ -54,6 +55,11 @@ public class SchemaRegionConsensusImpl {
 
   public static IConsensus getInstance() {
     return SchemaRegionConsensusImplHolder.INSTANCE;
+  }
+
+  @TestOnly
+  public static void setInstance(final IConsensus instance) {
+    SchemaRegionConsensusImplHolder.INSTANCE = instance;
   }
 
   // TODO: This needs removal of statics ...

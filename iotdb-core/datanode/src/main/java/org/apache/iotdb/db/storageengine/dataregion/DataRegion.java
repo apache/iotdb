@@ -343,55 +343,85 @@ public class DataRegion implements IDataRegionForQuery {
     this.fileFlushPolicy = fileFlushPolicy;
     acquireDirectBufferMemory();
 
-    dataRegionSysDir = SystemFileFactory.INSTANCE.getFile(systemDir, dataRegionIdString);
-    this.tsFileManager =
-        new TsFileManager(databaseName, dataRegionIdString, dataRegionSysDir.getPath());
-    if (dataRegionSysDir.mkdirs()) {
-      logger.info(
-          "Database system Directory {} doesn't exist, create it", dataRegionSysDir.getPath());
-    } else if (!dataRegionSysDir.exists()) {
-      logger.error("create database system Directory {} failed", dataRegionSysDir.getPath());
-    }
+    DataRegionMetrics createdMetrics = null;
+    try {
+      dataRegionSysDir = SystemFileFactory.INSTANCE.getFile(systemDir, dataRegionIdString);
+      this.tsFileManager =
+          new TsFileManager(databaseName, dataRegionIdString, dataRegionSysDir.getPath());
+      if (dataRegionSysDir.mkdirs()) {
+        logger.info(
+            "Database system Directory {} doesn't exist, create it", dataRegionSysDir.getPath());
+      } else if (!dataRegionSysDir.exists()) {
+        logger.error("create database system Directory {} failed", dataRegionSysDir.getPath());
+      }
 
-    lastFlushTimeMap = new HashLastFlushTimeMap();
+      lastFlushTimeMap = new HashLastFlushTimeMap();
 
-    // recover tsfiles unless consensus protocol is ratis and storage engine is not ready
-    if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.RATIS_CONSENSUS)
-        && !StorageEngine.getInstance().isReadyForReadAndWrite()) {
-      logger.debug(
-          "Skip recovering data region {}[{}] when consensus protocol is ratis and storage engine is not ready.",
-          databaseName,
-          dataRegionIdString);
-      for (String fileFolder : TierManager.getInstance().getAllFilesFolders()) {
-        File dataRegionFolder =
-            fsFactory.getFile(fileFolder, databaseName + File.separator + dataRegionIdString);
-        try {
-          fsFactory.deleteDirectory(dataRegionFolder.getPath());
-        } catch (IOException e) {
-          logger.error(
-              "Exception occurs when deleting data region folder for {}-{}",
-              databaseName,
-              dataRegionIdString,
-              e);
-        }
-        if (FSUtils.getFSType(dataRegionFolder) == FSType.LOCAL) {
-          if (dataRegionFolder.mkdirs()) {
-            logger.info(
-                "Data region directory {} doesn't exist, create it", dataRegionFolder.getPath());
-          } else if (!dataRegionFolder.exists()) {
-            logger.error("create data region directory {} failed", dataRegionFolder.getPath());
+      // recover tsfiles unless consensus protocol is ratis and storage engine is not ready
+      if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.RATIS_CONSENSUS)
+          && !StorageEngine.getInstance().isReadyForReadAndWrite()) {
+        logger.debug(
+            "Skip recovering data region {}[{}] when consensus protocol is ratis and storage engine is not ready.",
+            databaseName,
+            dataRegionIdString);
+        for (String fileFolder : TierManager.getInstance().getAllFilesFolders()) {
+          File dataRegionFolder =
+              fsFactory.getFile(fileFolder, databaseName + File.separator + dataRegionIdString);
+          try {
+            fsFactory.deleteDirectory(dataRegionFolder.getPath());
+          } catch (IOException e) {
+            logger.error(
+                "Exception occurs when deleting data region folder for {}-{}",
+                databaseName,
+                dataRegionIdString,
+                e);
+          }
+          if (FSUtils.getFSType(dataRegionFolder) == FSType.LOCAL) {
+            if (dataRegionFolder.mkdirs()) {
+              logger.info(
+                  "Data region directory {} doesn't exist, create it", dataRegionFolder.getPath());
+            } else if (!dataRegionFolder.exists()) {
+              logger.error("create data region directory {} failed", dataRegionFolder.getPath());
+            }
           }
         }
+      } else {
+        asyncTsFileResourceRecoverTaskList = new ArrayList<>();
+        recover();
       }
-    } else {
-      asyncTsFileResourceRecoverTaskList = new ArrayList<>();
-      recover();
+
+      initDiskSelector();
+
+      createdMetrics = new DataRegionMetrics(this);
+      this.metrics = createdMetrics;
+      MetricService.getInstance().addMetricSet(createdMetrics);
+    } catch (DataRegionException | RuntimeException | Error e) {
+      if (createdMetrics != null) {
+        final DataRegionMetrics metricsToRemove = createdMetrics;
+        runCleanupOnFailure(e, () -> MetricService.getInstance().removeMetricSet(metricsToRemove));
+      }
+      runCleanupOnFailure(
+          e,
+          () ->
+              FileTimeIndexCacheRecorder.getInstance()
+                  .removeFileTimeIndexCache(dataRegionId.getId()));
+      runCleanupOnFailure(
+          e, () -> FileMetrics.getInstance().deleteRegion(databaseName, dataRegionIdString));
+      runCleanupOnFailure(
+          e, () -> CompactionScheduleTaskManager.getInstance().unregisterDataRegion(this));
+      runCleanupOnFailure(e, this::releaseDirectBufferMemory);
+      throw e;
     }
+  }
 
-    initDiskSelector();
-
-    this.metrics = new DataRegionMetrics(this);
-    MetricService.getInstance().addMetricSet(metrics);
+  private static void runCleanupOnFailure(Throwable failure, Runnable cleanup) {
+    try {
+      cleanup.run();
+    } catch (RuntimeException | Error cleanupFailure) {
+      if (cleanupFailure != failure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+    }
   }
 
   @TestOnly

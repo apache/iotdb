@@ -82,6 +82,9 @@ public interface ISchemaRegion {
   /** clear all metadata components of this schemaRegion */
   void clear();
 
+  /** Clear metadata components and release in-memory resources without deleting persisted files. */
+  void clearAndReleaseResources();
+
   void forceMlog();
 
   @TestOnly

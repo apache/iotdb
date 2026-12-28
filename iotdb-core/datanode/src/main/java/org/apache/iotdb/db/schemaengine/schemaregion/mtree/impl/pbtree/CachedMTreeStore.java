@@ -563,6 +563,28 @@ public class CachedMTreeStore implements IMTreeStore<ICachedMNode> {
     }
   }
 
+  public void releaseResources() {
+    lockManager.globalWriteLock();
+    try {
+      releaseFlushMonitor.clearCachedMTreeStore(this);
+      regionStatistics.setMemoryManager(null);
+      if (root != null) {
+        memoryManager.clear(root);
+        root = null;
+      }
+      if (file != null) {
+        try {
+          file.close();
+        } catch (IOException e) {
+          LOGGER.error("Error occurred during PBTree close, {}", e.getMessage(), e);
+        }
+        file = null;
+      }
+    } finally {
+      lockManager.globalWriteUnlock();
+    }
+  }
+
   @Override
   public boolean createSnapshot(File snapshotDir) {
     lockManager.globalWriteLock();

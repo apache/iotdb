@@ -72,6 +72,7 @@ import org.apache.iotdb.db.storageengine.dataregion.flush.CloseFileListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.FlushListener;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy;
 import org.apache.iotdb.db.storageengine.dataregion.flush.TsFileFlushPolicy.DirectFlushPolicy;
+import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.FileTimeIndexCacheRecorder;
 import org.apache.iotdb.db.storageengine.dataregion.wal.WALManager;
 import org.apache.iotdb.db.storageengine.dataregion.wal.exception.WALException;
 import org.apache.iotdb.db.storageengine.dataregion.wal.recover.WALRecoverManager;
@@ -488,12 +489,44 @@ public class StorageEngine implements IService {
             String.valueOf(dataRegionId.getId()),
             fileFlushPolicy,
             databaseName);
-    WRITING_METRICS.createFlushingMemTableStatusMetrics(dataRegionId);
-    WRITING_METRICS.createDataRegionMemoryCostMetrics(dataRegion);
-    WRITING_METRICS.createActiveMemtableCounterMetrics(dataRegionId);
-    dataRegion.setCustomFlushListeners(customFlushListeners);
-    dataRegion.setCustomCloseFileListeners(customCloseFileListeners);
-    return dataRegion;
+    try {
+      WRITING_METRICS.createFlushingMemTableStatusMetrics(dataRegionId);
+      WRITING_METRICS.createDataRegionMemoryCostMetrics(dataRegion);
+      WRITING_METRICS.createActiveMemtableCounterMetrics(dataRegionId);
+      dataRegion.setCustomFlushListeners(customFlushListeners);
+      dataRegion.setCustomCloseFileListeners(customCloseFileListeners);
+      return dataRegion;
+    } catch (RuntimeException | Error e) {
+      runCleanupOnFailure(e, dataRegion::markDeleted);
+      runCleanupOnFailure(e, dataRegion::abortCompaction);
+      runCleanupOnFailure(e, dataRegion::closeAllResources);
+      runCleanupOnFailure(
+          e,
+          () ->
+              FileTimeIndexCacheRecorder.getInstance()
+                  .removeFileTimeIndexCache(dataRegionId.getId()));
+      runCleanupOnFailure(e, () -> WRITING_METRICS.removeDataRegionMemoryCostMetrics(dataRegionId));
+      runCleanupOnFailure(
+          e, () -> WRITING_METRICS.removeFlushingMemTableStatusMetrics(dataRegionId));
+      runCleanupOnFailure(
+          e, () -> WRITING_METRICS.removeActiveMemtableCounterMetrics(dataRegionId));
+      runCleanupOnFailure(
+          e,
+          () ->
+              FileMetrics.getInstance()
+                  .deleteRegion(dataRegion.getDatabaseName(), dataRegion.getDataRegionIdString()));
+      throw e;
+    }
+  }
+
+  private static void runCleanupOnFailure(Throwable failure, Runnable cleanup) {
+    try {
+      cleanup.run();
+    } catch (RuntimeException | Error cleanupFailure) {
+      if (cleanupFailure != failure) {
+        failure.addSuppressed(cleanupFailure);
+      }
+    }
   }
 
   /** This function is just for unit test. */
@@ -790,13 +823,21 @@ public class StorageEngine implements IService {
   // the local storage before adding the corresponding consensusGroup to the consensus layer
   public void createDataRegion(DataRegionId regionId, String databaseName)
       throws DataRegionException {
+    createDataRegionAndReportNew(regionId, databaseName);
+  }
+
+  public boolean createDataRegionAndReportNew(DataRegionId regionId, String databaseName)
+      throws DataRegionException {
     makeSureNoOldRegion(regionId);
     AtomicReference<DataRegionException> exceptionAtomicReference = new AtomicReference<>(null);
+    AtomicBoolean created = new AtomicBoolean(false);
     dataRegionMap.computeIfAbsent(
         regionId,
         region -> {
           try {
-            return buildNewDataRegion(databaseName, region);
+            DataRegion dataRegion = buildNewDataRegion(databaseName, region);
+            created.set(true);
+            return dataRegion;
           } catch (DataRegionException e) {
             exceptionAtomicReference.set(e);
           }
@@ -806,6 +847,7 @@ public class StorageEngine implements IService {
     if (exceptionAtomicReference.get() != null) {
       throw exceptionAtomicReference.get();
     }
+    return created.get();
   }
 
   public TSStatus deleteDataRegion(DataRegionId regionId) {

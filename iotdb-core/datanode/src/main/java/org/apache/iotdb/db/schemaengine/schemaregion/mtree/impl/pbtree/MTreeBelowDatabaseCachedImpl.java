@@ -285,6 +285,11 @@ public class MTreeBelowDatabaseCachedImpl {
     databaseMNode = null;
   }
 
+  public void releaseResources() {
+    store.releaseResources();
+    databaseMNode = null;
+  }
+
   public boolean createSnapshot(File snapshotDir) {
     return store.createSnapshot(snapshotDir);
   }
