@@ -2142,8 +2142,18 @@ public class IoTDBDescriptor {
     }
 
     if (properties.getProperty(IoTDBConstant.MQTT_MAX_CONNECTION_NAME) != null) {
-      conf.setMqttMaxConnection(
-          Integer.parseInt(properties.getProperty(IoTDBConstant.MQTT_MAX_CONNECTION_NAME).trim()));
+      String mqttMaxConnectionValue =
+          properties.getProperty(IoTDBConstant.MQTT_MAX_CONNECTION_NAME).trim();
+      try {
+        conf.setMqttMaxConnection(Integer.parseInt(mqttMaxConnectionValue));
+      } catch (NumberFormatException e) {
+        throw new IllegalArgumentException(
+            String.format(
+                DataNodeMiscMessages
+                    .EXCEPTION_INVALID_MQTT_MAX_CONNECTION_VALUE_ARG_EXPECTED_A_POSITIVE_INTEGER_2A2D09AD,
+                mqttMaxConnectionValue),
+            e);
+      }
     }
 
     if (properties.getProperty(IoTDBConstant.MQTT_PAYLOAD_FORMATTER_NAME) != null) {

@@ -2936,6 +2936,13 @@ public class IoTDBConfig implements DefaultEncodingProvider {
   }
 
   public void setMqttMaxConnection(int mqttMaxConnection) {
+    if (mqttMaxConnection <= 0) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages
+                  .EXCEPTION_INVALID_MQTT_MAX_CONNECTION_VALUE_ARG_EXPECTED_A_POSITIVE_INTEGER_2A2D09AD,
+              mqttMaxConnection));
+    }
     this.mqttMaxConnection = mqttMaxConnection;
   }
 

@@ -33,6 +33,13 @@ import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.nio.channels.ClosedChannelException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
@@ -57,6 +64,7 @@ import static org.mockito.Mockito.when;
 public class MqttSessionRegistryTest {
 
   private static final String CLIENT_ID = "client";
+  private static final String SECOND_CLIENT_ID = "second-client";
   private static final String USER = "user";
   private static final String OTHER_USER = "other-user";
   private static final String PASSWORD = "password";
@@ -182,13 +190,69 @@ public class MqttSessionRegistryTest {
 
     assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
     MqttClientSession firstSession = registry.getSession(CLIENT_ID);
-    assertFalse(registry.login(CLIENT_ID, secondToken, PASSWORD));
+    assertFalse(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
 
     registry.logout(CLIENT_ID, firstToken);
-    assertTrue(registry.login(CLIENT_ID, secondToken, PASSWORD));
+    assertTrue(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
     verify(sessionManager, timeout(2000)).closeSession(eq(firstSession), any(LongConsumer.class));
 
-    assertSame(secondToken, registry.getSession(CLIENT_ID, secondToken).getUsername());
+    assertSame(secondToken, registry.getSession(SECOND_CLIENT_ID, secondToken).getUsername());
+  }
+
+  @Test
+  public void sameClientIdCanTakeOverConnectionSlotAtMaximum() {
+    mockSuccessfulLogin();
+    registry = createRegistry(1, 500L);
+    String firstToken = newConnectionToken(USER);
+    String replacementToken = newConnectionToken(USER);
+
+    assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID, firstToken);
+    assertTrue(registry.login(CLIENT_ID, replacementToken, PASSWORD));
+    MqttClientSession replacementSession = registry.getSession(CLIENT_ID, replacementToken);
+    assertNotSame(firstSession, replacementSession);
+
+    assertFalse(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+    registry.logout(CLIENT_ID, firstToken);
+    assertFalse(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+    registry.logout(CLIENT_ID, replacementToken);
+    assertTrue(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+  }
+
+  @Test
+  public void concurrentSameClientTakeoversKeepConnectionCountConsistent() throws Exception {
+    mockSuccessfulLogin();
+    registry = createRegistry(1);
+    ExecutorService executor = Executors.newFixedThreadPool(8);
+    CountDownLatch start = new CountDownLatch(1);
+    List<String> tokens = new ArrayList<>();
+    List<Future<Boolean>> logins = new ArrayList<>();
+    try {
+      for (int i = 0; i < 8; i++) {
+        String token = newConnectionToken(USER);
+        tokens.add(token);
+        logins.add(
+            executor.submit(
+                () -> {
+                  start.await();
+                  return registry.login(CLIENT_ID, token, PASSWORD);
+                }));
+      }
+      start.countDown();
+      for (Future<Boolean> login : logins) {
+        assertTrue(login.get(10, TimeUnit.SECONDS));
+      }
+
+      assertFalse(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+      for (int i = 0; i < tokens.size() - 1; i++) {
+        registry.logout(CLIENT_ID, tokens.get(i));
+      }
+      assertFalse(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+      registry.logout(CLIENT_ID, tokens.get(tokens.size() - 1));
+      assertTrue(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+    } finally {
+      executor.shutdownNow();
+    }
   }
 
   @Test
@@ -236,7 +300,7 @@ public class MqttSessionRegistryTest {
             any(ClientVersion.class),
             any(SqlDialect.class)))
         .thenReturn(failure);
-    registry = createRegistry();
+    registry = createRegistry(1);
     String firstToken = newConnectionToken(USER);
 
     assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
@@ -244,6 +308,9 @@ public class MqttSessionRegistryTest {
     assertFalse(registry.login(CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
 
     assertSame(session, registry.getSession(CLIENT_ID));
+    assertFalse(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+    registry.logout(CLIENT_ID, firstToken);
+    assertTrue(registry.login("other-client", newConnectionToken(USER), PASSWORD));
     verify(sessionManager, never()).removeCurrSessionForMqtt(any());
     verify(sessionManager, never()).closeSession(any(), any(LongConsumer.class));
   }

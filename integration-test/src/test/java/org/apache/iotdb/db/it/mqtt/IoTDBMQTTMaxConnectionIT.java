@@ -124,6 +124,55 @@ public class IoTDBMQTTMaxConnectionIT {
     }
   }
 
+  @Test
+  public void testSameClientIdCanTakeOverSlotAtMaximum() throws Exception {
+    String clientId = newClientId();
+    BlockingConnection firstConnection = createConnection(clientId);
+    BlockingConnection replacementConnection = createConnection(clientId);
+    try (ISession session = openSessionOnMqttNode()) {
+      firstConnection.connect();
+      Awaitility.await("the first MQTT connection is registered")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session) == 1);
+      long firstLoginTime = findMqttConnection(session, clientId).getLogInTime();
+
+      replacementConnection.connect();
+      Awaitility.await("the replacement MQTT connection takes over its existing slot")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .untilAsserted(
+              () -> {
+                TSConnectionInfo info = findMqttConnection(session, clientId);
+                assertEquals(1, countMqttConnections(session));
+                assertTrue(info != null && info.getLogInTime() > firstLoginTime);
+              });
+
+      // Moquette's IAuthenticator returns only a boolean, so it maps authentication and capacity
+      // rejections to the same MQTT 3.1.1 CONNACK code. The server log identifies capacity rejects.
+      assertEquals(4, connectAndReadReturnCode(newClientId()));
+      assertTrue(replacementConnection.isConnected());
+    } finally {
+      if (firstConnection.isConnected()) {
+        firstConnection.disconnect();
+      }
+      if (replacementConnection.isConnected()) {
+        replacementConnection.disconnect();
+      }
+    }
+  }
+
+  private static TSConnectionInfo findMqttConnection(ISession session, String clientId)
+      throws Exception {
+    for (TSConnectionInfo info : session.fetchAllConnections().getConnectionInfoList()) {
+      if (info.getType() == TSConnectionType.MQTT_BASED
+          && clientId.equals(info.getConnectionId())) {
+        return info;
+      }
+    }
+    return null;
+  }
+
   private static BlockingConnection createConnection(String clientId) throws Exception {
     DataNodeWrapper dataNodeWrapper = EnvFactory.getEnv().getDataNodeWrapper(0);
     MQTT mqtt = new MQTT();

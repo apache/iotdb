@@ -43,6 +43,34 @@ import java.util.Properties;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 public class PropertiesTest {
+  @Test
+  public void testMqttMaxConnectionConfigurationRequiresPositiveValue() throws Exception {
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final int originalValue = descriptor.getConfig().getMqttMaxConnection();
+    final TrimProperties properties = new TrimProperties();
+
+    try {
+      Assert.assertEquals(1000, new IoTDBConfig().getMqttMaxConnection());
+      Assert.assertEquals(
+          "1000", ConfigurationFileUtils.getConfigurationDefaultValue("mqtt_max_connection"));
+
+      properties.setProperty("mqtt_max_connection", " 2 ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals(2, descriptor.getConfig().getMqttMaxConnection());
+
+      for (String invalidValue : new String[] {"0", "-1", "not-an-integer"}) {
+        properties.setProperty("mqtt_max_connection", invalidValue);
+        IllegalArgumentException exception =
+            Assert.assertThrows(
+                IllegalArgumentException.class, () -> descriptor.loadProperties(properties));
+        Assert.assertTrue(exception.getMessage().contains("mqtt_max_connection"));
+        Assert.assertTrue(exception.getMessage().contains(invalidValue));
+      }
+    } finally {
+      descriptor.getConfig().setMqttMaxConnection(originalValue);
+    }
+  }
+
   /** The MQTT TsFile topic prefix is off (empty) by default and loaded trimmed. */
   @Test
   public void testMqttTsFileTopicPrefixConfiguration() throws Exception {

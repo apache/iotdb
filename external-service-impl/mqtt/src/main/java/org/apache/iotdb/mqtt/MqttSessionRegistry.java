@@ -214,35 +214,54 @@ public final class MqttSessionRegistry {
    *     reached
    */
   public boolean login(String clientId, String username, String password) {
-    if (!tryAcquireConnectionSlot()) {
-      return false;
-    }
-    MqttClientSession session;
-    try {
-      session = createAndLoginSession(clientId, username, password);
-    } catch (RuntimeException | Error e) {
-      connectionCount.decrementAndGet();
-      throw e;
-    }
-    if (session == null) {
-      connectionCount.decrementAndGet();
-      return false;
-    }
     AtomicReference<SessionGeneration> generationRef = new AtomicReference<>();
+    AtomicBoolean connectionLimitReached = new AtomicBoolean();
     clientIdToSessions.compute(
         clientId,
         (ignored, sessions) -> {
+          ConnectionSlot connectionSlot = sessions == null ? null : sessions.retainConnectionSlot();
+          if (connectionSlot == null) {
+            if (!tryAcquireConnectionSlot()) {
+              connectionLimitReached.set(true);
+              LOG.warn(
+                  MqttMessages
+                      .LOG_MQTT_CONNECTION_LIMIT_REACHED_FOR_CLIENT_ARG_MAXIMUM_CONNECTIONS_ARG_5ABA712C,
+                  clientId,
+                  maxConnection);
+              return sessions;
+            }
+            connectionSlot = new ConnectionSlot(connectionCount);
+          }
+
+          MqttClientSession session;
+          try {
+            session = createAndLoginSession(clientId, username, password);
+          } catch (RuntimeException | Error e) {
+            connectionSlot.release();
+            throw e;
+          }
+          if (session == null) {
+            connectionSlot.release();
+            return sessions;
+          }
+
           ClientSessions result = sessions == null ? new ClientSessions() : sessions;
           // Allocate the ID under the per-client compute lock so deque order, which callers treat
           // as generation order, always matches the monotonically increasing ID order.
           SessionGeneration newGeneration =
               new SessionGeneration(
-                  nextGenerationId.incrementAndGet(), session, username, connectionCount);
+                  nextGenerationId.incrementAndGet(), session, username, connectionSlot);
           result.add(newGeneration);
           generationRef.set(newGeneration);
           return result;
         });
+    if (connectionLimitReached.get()) {
+      return false;
+    }
     SessionGeneration generation = generationRef.get();
+    if (generation == null) {
+      return false;
+    }
     try {
       cleanupExecutor.schedule(
           () -> cleanupIncompleteConnection(clientId, generation),
@@ -473,7 +492,7 @@ public final class MqttSessionRegistry {
     private final long id;
     private final MqttClientSession session;
     private final String connectToken;
-    private final AtomicInteger connectionCount;
+    private final ConnectionSlot connectionSlot;
     private final AtomicBoolean connectionSlotReleased = new AtomicBoolean();
     private boolean active;
     private boolean disconnected;
@@ -481,17 +500,21 @@ public final class MqttSessionRegistry {
     private boolean connectionLostNotified;
 
     private SessionGeneration(
-        long id, MqttClientSession session, String connectToken, AtomicInteger connectionCount) {
+        long id, MqttClientSession session, String connectToken, ConnectionSlot connectionSlot) {
       this.id = id;
       this.session = session;
       this.connectToken = connectToken;
-      this.connectionCount = connectionCount;
+      this.connectionSlot = connectionSlot;
     }
 
     private void releaseConnectionSlot() {
       if (connectionSlotReleased.compareAndSet(false, true)) {
-        connectionCount.decrementAndGet();
+        connectionSlot.release();
       }
+    }
+
+    private boolean retainConnectionSlot() {
+      return !connectionSlotReleased.get() && connectionSlot.tryRetain();
     }
 
     private boolean matchesConnectToken(String token) {
@@ -514,6 +537,32 @@ public final class MqttSessionRegistry {
     }
   }
 
+  private static final class ConnectionSlot {
+    private final AtomicInteger connectionCount;
+    private final AtomicInteger references = new AtomicInteger(1);
+
+    private ConnectionSlot(AtomicInteger connectionCount) {
+      this.connectionCount = connectionCount;
+    }
+
+    private boolean tryRetain() {
+      int currentReferences;
+      do {
+        currentReferences = references.get();
+        if (currentReferences == 0) {
+          return false;
+        }
+      } while (!references.compareAndSet(currentReferences, currentReferences + 1));
+      return true;
+    }
+
+    private void release() {
+      if (references.decrementAndGet() == 0) {
+        connectionCount.decrementAndGet();
+      }
+    }
+  }
+
   private static final class ClientSessions {
     private final Deque<SessionGeneration> generations = new ArrayDeque<>();
 
@@ -523,6 +572,17 @@ public final class MqttSessionRegistry {
     private synchronized void add(SessionGeneration generation) {
       overlapped |= !generations.isEmpty();
       generations.addLast(generation);
+    }
+
+    private synchronized ConnectionSlot retainConnectionSlot() {
+      var iterator = generations.descendingIterator();
+      while (iterator.hasNext()) {
+        SessionGeneration generation = iterator.next();
+        if (!generation.disconnected && generation.retainConnectionSlot()) {
+          return generation.connectionSlot;
+        }
+      }
+      return null;
     }
 
     private synchronized MqttClientSession getCurrentSession() {

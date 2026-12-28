@@ -2498,7 +2498,9 @@ mqtt_port=1883
 # Datatype: int
 mqtt_handler_pool_size=1
 
-# the maximum number of simultaneous mqtt client connections.
+# Maximum number of simultaneous MQTT connections accepted by this DataNode. Must be positive.
+# A new client ID is rejected when the limit is reached. Reconnecting an existing client ID can
+# take over its current slot. Deployments without this property now use the default limit of 1000.
 # effectiveMode: restart
 # Datatype: int
 mqtt_max_connection=1000
