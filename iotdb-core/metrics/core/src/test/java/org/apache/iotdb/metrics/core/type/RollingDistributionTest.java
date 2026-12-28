@@ -206,6 +206,66 @@ public class RollingDistributionTest {
   }
 
   @Test
+  public void testReusedIntervalCanGrowBeyondInitialRange() {
+    IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
+    histogram.update(1);
+    histogram.update(1L << 20);
+    histogram.takeSnapshot();
+    histogram.update(1);
+    histogram.takeSnapshot();
+    histogram.update(1);
+    histogram.takeSnapshot();
+    // Reuse the spare sized from the window and force another expansion.
+    long large = 1L << 32;
+    histogram.update(1);
+    histogram.update(large);
+    assertEquals(large, histogram.takeSnapshot().getValue(0.99), large * 0.1);
+  }
+
+  @Test
+  public void testFirstSnapshotDuringRangeExpansion() throws Exception {
+    final long large = 1L << 20;
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      for (int i = 0; i < 1000; i++) {
+        IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
+        histogram.update(1);
+        CountDownLatch ready = new CountDownLatch(1);
+        AtomicBoolean start = new AtomicBoolean();
+        Future<?> writer =
+            pool.submit(
+                () -> {
+                  ready.countDown();
+                  while (!start.get()) {
+                    if (Thread.currentThread().isInterrupted()) {
+                      return;
+                    }
+                    Thread.onSpinWait();
+                  }
+                  histogram.update(large);
+                });
+        assertTrue(ready.await(10, TimeUnit.SECONDS));
+        start.set(true);
+        // Vary the interleaving of the first drain and the writer's HDR resize.
+        for (int delay = 0; delay < i % 100; delay++) {
+          Thread.onSpinWait();
+        }
+        histogram.takeSnapshot();
+        writer.get(10, TimeUnit.SECONDS);
+        for (int j = 0; j < 3; j++) {
+          histogram.update(large);
+        }
+        HistogramSnapshot result = histogram.takeSnapshot();
+        assertEquals(5, histogram.getCount());
+        assertEquals(4 * large + 1, result.getSum(), 0);
+        assertEquals(large, result.getValue(0.5), large * 0.1);
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
   public void testRotationDuringSnapshotExport() throws Exception {
     AtomicLong clock = new AtomicLong();
     PausingClock export = new PausingClock();
@@ -225,17 +285,18 @@ public class RollingDistributionTest {
       Future<HistogramSnapshot> scrape = pool.submit(distribution::snapshot);
       assertTrue(export.paused.await(10, TimeUnit.SECONDS));
       clock.set(30_000);
-      pool.submit(() -> distribution.record(2)).get(10, TimeUnit.SECONDS);
+      pool.submit(() -> distribution.record(16)).get(10, TimeUnit.SECONDS);
       export.resume.countDown();
       HistogramSnapshot first = scrape.get(10, TimeUnit.SECONDS);
       assertEquals(10, first.getValue(0.99), 0);
       assertEquals(10, first.getMean(), 0);
-      assertEquals(12, first.getSum(), 0);
+      assertEquals(16, first.getMax(), 0);
+      assertEquals(26, first.getSum(), 0);
       clock.set(60_000);
       HistogramSnapshot result = distribution.snapshot();
-      assertEquals(2, result.getValue(0.99), 0);
-      assertEquals(12, result.getSum(), 0);
-      assertEquals(6, result.getMean(), 0);
+      assertEquals(16, result.getValue(0.99), 0);
+      assertEquals(26, result.getSum(), 0);
+      assertEquals(13, result.getMean(), 0);
     } finally {
       export.resume.countDown();
       pool.shutdownNow();

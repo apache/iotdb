@@ -38,7 +38,10 @@ import java.util.function.LongSupplier;
 /** Rolling percentiles and maximum shared by timers and histograms. */
 final class RollingDistribution {
   private static final Logger LOGGER = LoggerFactory.getLogger(RollingDistribution.class);
+  // Never use the HDR copy constructor on a live bucket. A concurrent resize can
+  // leave the copy's advertised range inconsistent with its backing array.
   private static final int PRECISION = 1;
+  private static final long MAX_INITIAL_RATIO = 1L << 16;
   // Avoid busy waiting if a writer is descheduled during a scrape.
   private static final long PHASE_YIELD_NANOS = 100_000;
   private static final long STEP_MILLIS = 30_000;
@@ -234,7 +237,7 @@ final class RollingDistribution {
     long minutes = step / 2 - old.step / 2;
     ConcurrentDoubleHistogram current = old.next;
     if (!adjacent) {
-      current = idleSpare == null ? new ConcurrentDoubleHistogram(old.current) : idleSpare;
+      current = idleSpare == null ? new ConcurrentDoubleHistogram(PRECISION) : idleSpare;
       idleSpare = null;
       retiredNext = old.next;
     }
@@ -242,7 +245,7 @@ final class RollingDistribution {
         new Buckets(
             step,
             current,
-            rotationSpare == null ? new ConcurrentDoubleHistogram(old.next) : rotationSpare,
+            rotationSpare == null ? new ConcurrentDoubleHistogram(PRECISION) : rotationSpare,
             minutes == 0 ? old.max : minutes == 1 ? old.nextMax : new AtomicLong(),
             minutes == 0 ? old.nextMax : new AtomicLong(),
             old.totals);
@@ -259,6 +262,10 @@ final class RollingDistribution {
       AtomicLong nextMax,
       Totals totals) {}
 
+  /**
+   * Percentiles and cumulative mean use the detached interval. Max is sampled later from the shared
+   * minute window, and the cumulative sum is read when exported.
+   */
   HistogramSnapshot snapshot() {
     ArrayIndexOutOfBoundsException failure = null;
     HistogramSnapshot result;
@@ -279,7 +286,7 @@ final class RollingDistribution {
           dirty = false;
           Totals other = buckets.totals == first ? second : first;
           if (interval == null) {
-            interval = new ConcurrentDoubleHistogram(buckets.current);
+            interval = new ConcurrentDoubleHistogram(PRECISION);
           }
           active =
               new Buckets(
@@ -313,7 +320,15 @@ final class RollingDistribution {
         } catch (ArrayIndexOutOfBoundsException e) {
           failure = e;
         } finally {
-          interval.reset();
+          // A narrow interval otherwise repeats HDR range adjustments on every scrape.
+          // Size the spare from the stable window only, bounding speculative allocation.
+          long ratio = Math.min(MAX_INITIAL_RATIO, window.getHighestToLowestValueRatio());
+          if (interval.getHighestToLowestValueRatio() < ratio) {
+            interval = new ConcurrentDoubleHistogram(ratio, PRECISION);
+            interval.setAutoResize(true);
+          } else {
+            interval.reset();
+          }
         }
       }
 
