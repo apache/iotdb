@@ -44,7 +44,9 @@ import java.nio.file.StandardOpenOption;
 public abstract class LogWriter implements ILogWriter {
   protected final File logFile;
   protected final FileChannel logChannel;
-  protected long originalSize = 0;
+  // Only the sync thread updates the active WAL's size. A stale zero could make the consensus
+  // iterator skip a forced roll on timeout, so it must see updates after the writer is published.
+  protected volatile long originalSize = 0;
   protected WALFileContext fileContext;
   protected long blockIndex;
   protected long dataStartOffset;
