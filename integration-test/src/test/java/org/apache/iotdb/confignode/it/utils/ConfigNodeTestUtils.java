@@ -38,6 +38,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TDataPartitionReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDataPartitionTableResp;
 import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
 import org.apache.iotdb.it.env.EnvFactory;
+import org.apache.iotdb.it.env.cluster.config.MppCommonConfig;
 import org.apache.iotdb.it.env.cluster.node.ConfigNodeWrapper;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -55,6 +56,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -65,6 +67,15 @@ import static org.junit.Assert.assertTrue;
 public class ConfigNodeTestUtils {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ConfigNodeTestUtils.class);
+
+  public static void useLongerConfigNodeElectionTimeouts() {
+    // CI has seen heartbeat delays of nearly 14 seconds during RegionGroup creation.
+    Properties electionTimeouts = new Properties();
+    electionTimeouts.setProperty("config_node_ratis_rpc_leader_election_timeout_min_ms", "15000");
+    electionTimeouts.setProperty("config_node_ratis_rpc_leader_election_timeout_max_ms", "20000");
+    ((MppCommonConfig) EnvFactory.getEnv().getConfig().getConfigNodeCommonConfig())
+        .updateProperties(electionTimeouts);
+  }
 
   public static void checkNodeConfig(
       List<TConfigNodeLocation> configNodeList,
