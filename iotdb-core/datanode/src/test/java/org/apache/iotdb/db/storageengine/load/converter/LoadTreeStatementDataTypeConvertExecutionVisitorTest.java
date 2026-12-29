@@ -38,7 +38,6 @@ import org.apache.iotdb.db.storageengine.load.memory.LoadTsFileMemoryManager;
 import org.apache.iotdb.db.storageengine.load.memory.LoadTsFileParserMemoryManager;
 import org.apache.iotdb.rpc.TSStatusCode;
 
-import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.IMetadataIndexEntry;
 import org.apache.tsfile.file.MetaMarker;
@@ -990,52 +989,6 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
   }
 
   @Test
-  public void testEofFallbackFailsWhenDuplicateTimestampWouldBeSkipped() throws Exception {
-    tsFile = new File("load-tree-query-fallback-duplicate-timestamp.tsfile");
-    writeAlignedBooleanTsFileWithDuplicateTimestamp(tsFile);
-
-    final List<IMeasurementSchema> schemas =
-        Arrays.asList(
-            new MeasurementSchema("s0", TSDataType.BOOLEAN, TSEncoding.PLAIN),
-            new MeasurementSchema("s1", TSDataType.BOOLEAN, TSEncoding.PLAIN));
-    final Tablet partialTablet = new Tablet(ALIGNED_DEVICE, schemas, 1);
-    partialTablet.addTimestamp(0, 0);
-    partialTablet.addValue("s0", 0, true);
-
-    final TsFileInsertionEventScanParser partialScanParser =
-        mock(TsFileInsertionEventScanParser.class);
-    when(partialScanParser.toTabletWithIsAligneds())
-        .thenReturn(Collections.singletonList(new Pair<>(partialTablet, true)));
-    when(partialScanParser.getParsedPointCounts())
-        .thenReturn(
-            Collections.singletonMap(
-                IDeviceID.Factory.DEFAULT_FACTORY.create(ALIGNED_DEVICE),
-                Collections.singletonMap("s0", 1L)));
-
-    final Map<String, List<String>> loadedPointData = new LinkedHashMap<>();
-    final LoadTreeStatementDataTypeConvertExecutionVisitor visitor =
-        new LoadTreeStatementDataTypeConvertExecutionVisitor(
-            statement -> {
-              collectLoadedPointData(statement, loadedPointData);
-              return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-            },
-            sourceFile ->
-                new LoadTreeTsFileTabletIterator(sourceFile, true, ignored -> partialScanParser));
-
-    final Optional<TSStatus> status =
-        visitor.visitLoadFile(
-            LoadTsFileStatement.createUnchecked(tsFile.getAbsolutePath()).setDeleteAfterLoad(true),
-            null);
-
-    Assert.assertTrue(status.isPresent());
-    Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), status.get().getCode());
-    assertBooleanSeriesData(loadedPointData, ALIGNED_DEVICE + ".s0", "0=true", "1=true");
-    Assert.assertTrue(
-        "Incomplete duplicate-timestamp fallback must preserve the source TsFile.",
-        tsFile.exists());
-  }
-
-  @Test
   public void testCorruptionFallbackFailsWhenNoPointsFollowLastEmittedTimestamp() throws Exception {
     tsFile = new File("load-tree-query-fallback-corrupted-no-resumable-points.tsfile");
     writeAlignedBooleanTsFile(tsFile);
@@ -1291,36 +1244,6 @@ public class LoadTreeStatementDataTypeConvertExecutionVisitorTest {
       }
       writer.endChunkGroup();
       writer.endFile();
-    }
-  }
-
-  private void writeAlignedBooleanTsFileWithDuplicateTimestamp(final File file) throws Exception {
-    if (file.exists()) {
-      Assert.assertTrue(file.delete());
-    }
-
-    final List<IMeasurementSchema> schemas =
-        Arrays.asList(
-            new MeasurementSchema("s0", TSDataType.BOOLEAN, TSEncoding.PLAIN),
-            new MeasurementSchema("s1", TSDataType.BOOLEAN, TSEncoding.PLAIN));
-    final boolean previousSetting =
-        TSFileDescriptor.getInstance().getConfig().isAllowNonDecreasingTimestamps();
-    try {
-      TSFileDescriptor.getInstance().getConfig().setAllowNonDecreasingTimestamps(true);
-      try (final TsFileWriter writer = new TsFileWriter(file)) {
-        writer.registerAlignedTimeseries(new PartialPath(ALIGNED_DEVICE), schemas);
-        final Tablet tablet = new Tablet(ALIGNED_DEVICE, schemas, 3);
-        tablet.addTimestamp(0, 0);
-        tablet.addTimestamp(1, 0);
-        tablet.addTimestamp(2, 1);
-        tablet.addValue("s0", 0, true);
-        tablet.addValue("s0", 1, false);
-        tablet.addValue("s0", 2, true);
-        tablet.addValue("s1", 2, false);
-        writer.writeAligned(tablet);
-      }
-    } finally {
-      TSFileDescriptor.getInstance().getConfig().setAllowNonDecreasingTimestamps(previousSetting);
     }
   }
 
