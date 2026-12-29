@@ -46,6 +46,7 @@ import java.time.Duration;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -89,6 +90,26 @@ public class MPPDataExchangeClientManagerTest {
             manager.borrowClient(endpoint, System.currentTimeMillis() + 2L * configured)) {
           assertEquals(configured, capped.getTimeout());
         }
+      }
+    } finally {
+      manager.close();
+    }
+  }
+
+  @Test(timeout = 10_000)
+  public void timeoutBorrowReturnsPreparedClient() throws Exception {
+    MPPDataExchangeClientManager manager = new MPPDataExchangeClientManager();
+    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      TEndPoint endpoint =
+          new TEndPoint(server.getInetAddress().getHostAddress(), server.getLocalPort());
+      try (SyncDataNodeMPPDataExchangeServiceClient client =
+              manager.borrowClientWithTimeout(endpoint, 1_000);
+          Socket peer = server.accept()) {
+        assertNotNull(client.getInputProtocol());
+        assertNotNull(client.getOutputProtocol());
+        assertSame(client.getInputProtocol(), client.getOutputProtocol());
+        assertTrue(client.getInputProtocol().getTransport().isOpen());
+        assertTrue(client.getTimeout() > 0 && client.getTimeout() <= 1_000);
       }
     } finally {
       manager.close();

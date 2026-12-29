@@ -44,11 +44,32 @@ public class MPPDataExchangeClientManager
 
   public SyncDataNodeMPPDataExchangeServiceClient borrowClient(TEndPoint endpoint, long deadlineMs)
       throws ClientManagerException {
+    try {
+      return borrowPreparedClient(endpoint, remainingMillis(deadlineMs), deadlineMs);
+    } catch (RuntimeException e) {
+      throw new ClientManagerException(e);
+    }
+  }
+
+  @Override
+  public SyncDataNodeMPPDataExchangeServiceClient borrowClientWithTimeout(
+      TEndPoint endpoint, long maxWaitMs) throws ClientManagerException {
+    if (maxWaitMs == Long.MAX_VALUE) {
+      return borrowClient(endpoint);
+    }
+    if (maxWaitMs <= 0) {
+      return borrowPreparedClient(endpoint, maxWaitMs, Long.MAX_VALUE);
+    }
+    return borrowPreparedClient(endpoint, maxWaitMs, System.currentTimeMillis() + maxWaitMs);
+  }
+
+  private SyncDataNodeMPPDataExchangeServiceClient borrowPreparedClient(
+      TEndPoint endpoint, long maxWaitMs, long prepareDeadlineMs) throws ClientManagerException {
     SyncDataNodeMPPDataExchangeServiceClient client = null;
     boolean ready = false;
     try {
-      client = borrowClientWithTimeout(endpoint, remainingMillis(deadlineMs));
-      client.prepare(deadlineMs);
+      client = super.borrowClientWithTimeout(endpoint, maxWaitMs);
+      client.prepare(prepareDeadlineMs);
       ready = true;
       return client;
     } catch (IOException | TTransportException | RuntimeException e) {

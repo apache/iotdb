@@ -52,7 +52,13 @@ public class ClientManager<K, V> implements IClientManager<K, V> {
     return borrowClientWithTimeout(node, Long.MAX_VALUE);
   }
 
-  protected V borrowClientWithTimeout(K node, long maxWaitMs) throws ClientManagerException {
+  /**
+   * Borrows a client for {@code node}, waiting at most {@code maxWaitMs} milliseconds for an idle
+   * pooled client or pool capacity. A non-positive budget disables waiting for an idle client. This
+   * limits only the client-pool wait; creating a new connection still uses the configured
+   * connection timeout.
+   */
+  public V borrowClientWithTimeout(K node, long maxWaitMs) throws ClientManagerException {
     if (node == null) {
       throw new BorrowNullClientManagerException();
     }
