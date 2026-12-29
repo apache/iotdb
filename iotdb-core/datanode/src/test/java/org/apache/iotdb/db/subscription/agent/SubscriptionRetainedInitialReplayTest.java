@@ -799,7 +799,8 @@ public class SubscriptionRetainedInitialReplayTest {
               subscription.broker.fetchTopicNamesToUnsubscribe(
                   Collections.singleton(subscription.topic)));
         } finally {
-          commitManager.clear(pipeName, creationTime);
+          deregisterCommitterIfRegistered(commitManager, pipeName, creationTime, 1);
+          deregisterCommitterIfRegistered(commitManager, pipeName, creationTime, 2);
         }
       }
     }
@@ -849,8 +850,20 @@ public class SubscriptionRetainedInitialReplayTest {
             subscription.broker.fetchTopicNamesToUnsubscribe(
                 Collections.singleton(subscription.topic)));
       } finally {
-        commitManager.clear(pipeName, creationTime);
+        deregisterCommitterIfRegistered(commitManager, pipeName, creationTime, regionId);
       }
+    }
+  }
+
+  private static void deregisterCommitterIfRegistered(
+      final PipeEventCommitManager commitManager,
+      final String pipeName,
+      final long creationTime,
+      final int regionId) {
+    final CommitterKey committerKey =
+        commitManager.getCommitterKey(pipeName, creationTime, regionId);
+    if (commitManager.isCurrentCommitterKey(committerKey)) {
+      commitManager.deregister(pipeName, creationTime, regionId);
     }
   }
 
