@@ -464,7 +464,7 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
       case DeleteDatabase:
         database = ((DeleteDatabasePlan) plan).getName();
         if (PathUtils.isTableModelDatabase(database)) {
-          status = checkDatabaseStatus(userEntity, PrivilegeType.DELETE, database);
+          status = checkDatabaseStatus(userEntity, PrivilegeType.DROP, database);
           return status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
               ? status
               : checkGlobalStatus(userEntity, PrivilegeType.SYSTEM, database, true);
@@ -622,7 +622,7 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
       case CommitDeleteView:
         return checkTableStatus(
             userEntity,
-            PrivilegeType.DELETE,
+            PrivilegeType.DROP,
             ((CommitDeleteTablePlan) plan).getDatabase(),
             ((CommitDeleteTablePlan) plan).getTableName());
       case PipeDeleteDevices:
