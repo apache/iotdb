@@ -97,19 +97,30 @@ public class MPPDataExchangeClientManagerTest {
   }
 
   @Test(timeout = 10_000)
-  public void timeoutBorrowReturnsPreparedClient() throws Exception {
+  public void timeoutBorrowPreparesClientAndPreservesConfiguredSocketTimeout() throws Exception {
     MPPDataExchangeClientManager manager = new MPPDataExchangeClientManager();
+    int configured = CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS();
     try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
       TEndPoint endpoint =
           new TEndPoint(server.getInetAddress().getHostAddress(), server.getLocalPort());
+      SyncDataNodeMPPDataExchangeServiceClient first;
       try (SyncDataNodeMPPDataExchangeServiceClient client =
-              manager.borrowClientWithTimeout(endpoint, 1_000);
-          Socket peer = server.accept()) {
+          manager.borrowClientWithTimeout(endpoint, 1_000)) {
+        first = client;
         assertNotNull(client.getInputProtocol());
         assertNotNull(client.getOutputProtocol());
         assertSame(client.getInputProtocol(), client.getOutputProtocol());
         assertTrue(client.getInputProtocol().getTransport().isOpen());
-        assertTrue(client.getTimeout() > 0 && client.getTimeout() <= 1_000);
+        assertEquals(configured, client.getTimeout());
+      }
+      try (Socket peer = server.accept()) {
+        for (long maxWaitMs : new long[] {0, 100, 0}) {
+          try (SyncDataNodeMPPDataExchangeServiceClient reused =
+              manager.borrowClientWithTimeout(endpoint, maxWaitMs)) {
+            assertSame(first, reused);
+            assertEquals(configured, reused.getTimeout());
+          }
+        }
       }
     } finally {
       manager.close();

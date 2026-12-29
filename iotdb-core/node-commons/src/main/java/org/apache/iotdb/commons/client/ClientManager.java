@@ -53,10 +53,13 @@ public class ClientManager<K, V> implements IClientManager<K, V> {
   }
 
   /**
-   * Borrows a client for {@code node}, waiting at most {@code maxWaitMs} milliseconds for an idle
-   * pooled client or pool capacity. A non-positive budget disables waiting for an idle client. This
-   * limits only the client-pool wait; creating a new connection still uses the configured
-   * connection timeout.
+   * Borrows a client for {@code node}. The {@code maxWaitMs} timeout applies only to each wait on
+   * the idle queue and is capped by the pool's wait limit, if configured. A non-positive value
+   * disables waiting on the idle queue.
+   *
+   * <p>The total borrow time can be longer. Before the timed poll, Commons Pool may wait for
+   * another thread to finish creating a client for the same node, even when {@code maxWaitMs} is
+   * zero. Connection setup and socket reads use their configured timeouts.
    */
   public V borrowClientWithTimeout(K node, long maxWaitMs) throws ClientManagerException {
     if (node == null) {

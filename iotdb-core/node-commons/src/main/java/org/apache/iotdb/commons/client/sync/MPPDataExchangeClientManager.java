@@ -54,13 +54,7 @@ public class MPPDataExchangeClientManager
   @Override
   public SyncDataNodeMPPDataExchangeServiceClient borrowClientWithTimeout(
       TEndPoint endpoint, long maxWaitMs) throws ClientManagerException {
-    if (maxWaitMs == Long.MAX_VALUE) {
-      return borrowClient(endpoint);
-    }
-    if (maxWaitMs <= 0) {
-      return borrowPreparedClient(endpoint, maxWaitMs, Long.MAX_VALUE);
-    }
-    return borrowPreparedClient(endpoint, maxWaitMs, System.currentTimeMillis() + maxWaitMs);
+    return borrowPreparedClient(endpoint, maxWaitMs, Long.MAX_VALUE);
   }
 
   private SyncDataNodeMPPDataExchangeServiceClient borrowPreparedClient(
