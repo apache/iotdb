@@ -20,20 +20,21 @@ package org.apache.iotdb.rest.protocol.impl;
 import org.apache.iotdb.commons.service.ThriftService;
 import org.apache.iotdb.db.service.ExternalRPCService;
 import org.apache.iotdb.rest.i18n.RestMessages;
-import org.apache.iotdb.rest.protocol.PingApiService;
+import org.apache.iotdb.rest.protocol.PingApi;
 import org.apache.iotdb.rest.protocol.model.ExecutionStatus;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.SecurityContext;
 
-public class PingApiServiceImpl extends PingApiService {
+@Path("/ping")
+public class PingApiServiceImpl implements PingApi {
 
   private static final String UNAVAILABLE_SERVICE =
       RestMessages.EXCEPTION_THRIFT_SERVICE_IS_UNAVAILABLE_6DF40C0F;
 
   @Override
-  public Response tryPing(SecurityContext securityContext) {
+  public Response tryPing() {
     if (ExternalRPCService.getInstance().getRPCServiceStatus().equals(ThriftService.STATUS_DOWN)) {
       return Response.status(Response.Status.SERVICE_UNAVAILABLE)
           .entity(

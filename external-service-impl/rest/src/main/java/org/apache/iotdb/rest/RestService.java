@@ -100,9 +100,18 @@ public class RestService implements IExternalService {
         ApiOriginFilter.class, "/*", EnumSet.of(DispatcherType.INCLUDE, DispatcherType.REQUEST));
     ServletHolder holder = context.addServlet(ServletContainer.class, "/*");
     holder.setInitOrder(1);
+    // Scanning the parent package would also register the generated @Path interfaces.
     holder.setInitParameter(
         "jersey.config.server.provider.packages",
-        "io.swagger.v3.jaxrs2.integration.resources, org.apache.iotdb.rest.protocol");
+        String.join(
+            ",",
+            "io.swagger.v3.jaxrs2.integration.resources",
+            "org.apache.iotdb.rest.protocol.filter",
+            "org.apache.iotdb.rest.protocol.provider",
+            "org.apache.iotdb.rest.protocol.impl",
+            "org.apache.iotdb.rest.protocol.v1.impl",
+            "org.apache.iotdb.rest.protocol.v2.impl",
+            "org.apache.iotdb.rest.protocol.table.v1.impl"));
     holder.setInitParameter(
         "jersey.config.server.provider.classnames",
         "org.glassfish.jersey.media.multipart.MultiPartFeature");
@@ -114,11 +123,11 @@ public class RestService implements IExternalService {
   private void serverStart() {
     try {
       server.start();
+      LOGGER.info(RestMessages.REST_SERVICE_START_SUCCESS);
     } catch (Exception e) {
       LOGGER.warn(RestMessages.REST_SERVICE_START_FAILED, e.getMessage());
       server.destroy();
     }
-    LOGGER.info(RestMessages.REST_SERVICE_START_SUCCESS);
   }
 
   @Override

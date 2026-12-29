@@ -42,18 +42,6 @@
             <artifactId>jackson-annotations</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.fasterxml.jackson.jakarta.rs</groupId>
-            <artifactId>jackson-jakarta-rs-json-provider</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.core</groupId>
-            <artifactId>jackson-databind</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>com.fasterxml.jackson.datatype</groupId>
-            <artifactId>jackson-datatype-jsr310</artifactId>
-        </dependency>
-        <dependency>
             <groupId>jakarta.validation</groupId>
             <artifactId>jakarta.validation-api</artifactId>
         </dependency>
@@ -95,23 +83,26 @@
                         <configuration>
                             <inputSpec>${project.basedir}/src/main/openapi3/iotdb_rest_common.yaml</inputSpec>
                             <output>${project.build.directory}/generated-sources/java</output>
+                            <generatorName>jaxrs-spec</generatorName>
                             <apiPackage>org.apache.iotdb.rest.protocol</apiPackage>
                             <modelPackage>org.apache.iotdb.rest.protocol.model</modelPackage>
                             <invokerPackage>org.apache.iotdb.rest.protocol.invoker</invokerPackage>
-                            <generatorName>jaxrs-jersey</generatorName>
                             <groupId>org.apache.iotdb</groupId>
                             <artifactId>iotdb-rest-service</artifactId>
                             <artifactVersion>${project.version}</artifactVersion>
                             <addCompileSourceRoot>true</addCompileSourceRoot>
+                            <generateApis>true</generateApis>
+                            <generateModels>true</generateModels>
+                            <generateSupportingFiles>false</generateSupportingFiles>
+                            <generateApiTests>false</generateApiTests>
+                            <generateModelTests>false</generateModelTests>
                             <configOptions>
                                 <licenseName>Apache License 2.0</licenseName>
-                                <groupId>org.apache.iotdb</groupId>
-                                <artifactId>iotdb-rest-service</artifactId>
-                                <artifactVersion>${project.version}</artifactVersion>
                                 <dateLibrary>java8</dateLibrary>
-                                <library>jersey3</library>
                                 <useJakartaEe>true</useJakartaEe>
-                                <useGzipFeature>true</useGzipFeature>
+                                <interfaceOnly>true</interfaceOnly>
+                                <returnResponse>true</returnResponse>
+                                <useSwaggerAnnotations>false</useSwaggerAnnotations>
                             </configOptions>
                         </configuration>
                     </execution>
@@ -124,23 +115,26 @@
                         <configuration>
                             <inputSpec>${project.basedir}/src/main/openapi3/iotdb_rest_v1.yaml</inputSpec>
                             <output>${project.build.directory}/generated-sources/java</output>
+                            <generatorName>jaxrs-spec</generatorName>
                             <apiPackage>org.apache.iotdb.rest.protocol.v1</apiPackage>
                             <modelPackage>org.apache.iotdb.rest.protocol.v1.model</modelPackage>
                             <invokerPackage>org.apache.iotdb.rest.protocol.v1.invoker</invokerPackage>
-                            <generatorName>jaxrs-jersey</generatorName>
                             <groupId>org.apache.iotdb</groupId>
                             <artifactId>iotdb-rest-service</artifactId>
                             <artifactVersion>${project.version}</artifactVersion>
                             <addCompileSourceRoot>true</addCompileSourceRoot>
+                            <generateApis>true</generateApis>
+                            <generateModels>true</generateModels>
+                            <generateSupportingFiles>false</generateSupportingFiles>
+                            <generateApiTests>false</generateApiTests>
+                            <generateModelTests>false</generateModelTests>
                             <configOptions>
                                 <licenseName>Apache License 2.0</licenseName>
-                                <groupId>org.apache.iotdb</groupId>
-                                <artifactId>iotdb-rest-service</artifactId>
-                                <artifactVersion>${project.version}</artifactVersion>
                                 <dateLibrary>java8</dateLibrary>
-                                <library>jersey3</library>
                                 <useJakartaEe>true</useJakartaEe>
-                                <useGzipFeature>true</useGzipFeature>
+                                <interfaceOnly>true</interfaceOnly>
+                                <returnResponse>true</returnResponse>
+                                <useSwaggerAnnotations>false</useSwaggerAnnotations>
                             </configOptions>
                         </configuration>
                     </execution>
@@ -153,23 +147,26 @@
                         <configuration>
                             <inputSpec>${project.basedir}/src/main/openapi3/iotdb_rest_v2.yaml</inputSpec>
                             <output>${project.build.directory}/generated-sources/java</output>
+                            <generatorName>jaxrs-spec</generatorName>
                             <apiPackage>org.apache.iotdb.rest.protocol.v2</apiPackage>
                             <modelPackage>org.apache.iotdb.rest.protocol.v2.model</modelPackage>
                             <invokerPackage>org.apache.iotdb.rest.protocol.v2.invoker</invokerPackage>
-                            <generatorName>jaxrs-jersey</generatorName>
                             <groupId>org.apache.iotdb</groupId>
                             <artifactId>iotdb-rest-service</artifactId>
                             <artifactVersion>${project.version}</artifactVersion>
                             <addCompileSourceRoot>true</addCompileSourceRoot>
+                            <generateApis>true</generateApis>
+                            <generateModels>true</generateModels>
+                            <generateSupportingFiles>false</generateSupportingFiles>
+                            <generateApiTests>false</generateApiTests>
+                            <generateModelTests>false</generateModelTests>
                             <configOptions>
                                 <licenseName>Apache License 2.0</licenseName>
-                                <groupId>org.apache.iotdb</groupId>
-                                <artifactId>iotdb-rest-service</artifactId>
-                                <artifactVersion>${project.version}</artifactVersion>
                                 <dateLibrary>java8</dateLibrary>
-                                <library>jersey3</library>
                                 <useJakartaEe>true</useJakartaEe>
-                                <useGzipFeature>true</useGzipFeature>
+                                <interfaceOnly>true</interfaceOnly>
+                                <returnResponse>true</returnResponse>
+                                <useSwaggerAnnotations>false</useSwaggerAnnotations>
                             </configOptions>
                         </configuration>
                     </execution>
@@ -182,23 +179,26 @@
                         <configuration>
                             <inputSpec>${project.basedir}/src/main/openapi3/iotdb_rest_table_v1.yaml</inputSpec>
                             <output>${project.build.directory}/generated-sources/java</output>
+                            <generatorName>jaxrs-spec</generatorName>
                             <apiPackage>org.apache.iotdb.rest.protocol.table.v1</apiPackage>
                             <modelPackage>org.apache.iotdb.rest.protocol.table.v1.model</modelPackage>
                             <invokerPackage>org.apache.iotdb.rest.protocol.table.v1.invoker</invokerPackage>
-                            <generatorName>jaxrs-jersey</generatorName>
                             <groupId>org.apache.iotdb</groupId>
                             <artifactId>iotdb-rest-service</artifactId>
                             <artifactVersion>${project.version}</artifactVersion>
                             <addCompileSourceRoot>true</addCompileSourceRoot>
+                            <generateApis>true</generateApis>
+                            <generateModels>true</generateModels>
+                            <generateSupportingFiles>false</generateSupportingFiles>
+                            <generateApiTests>false</generateApiTests>
+                            <generateModelTests>false</generateModelTests>
                             <configOptions>
                                 <licenseName>Apache License 2.0</licenseName>
-                                <groupId>org.apache.iotdb</groupId>
-                                <artifactId>iotdb-rest-service</artifactId>
-                                <artifactVersion>${project.version}</artifactVersion>
                                 <dateLibrary>java8</dateLibrary>
-                                <library>jersey3</library>
                                 <useJakartaEe>true</useJakartaEe>
-                                <useGzipFeature>true</useGzipFeature>
+                                <interfaceOnly>true</interfaceOnly>
+                                <returnResponse>true</returnResponse>
+                                <useSwaggerAnnotations>false</useSwaggerAnnotations>
                             </configOptions>
                         </configuration>
                     </execution>
@@ -221,20 +221,6 @@
                         </configuration>
                     </execution>
                 </executions>
-            </plugin>
-            <!--
-        TODO: For some reason I am unable to prevent the generation of the default implementations in the "impl"
-        package. Also I was unable to prevent the maven-compiler-plugin from compiling them. So we're simply
-        excluding them from the jar as a measure of last resort.
-      -->
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <configuration>
-                    <excludes>
-                        <exclude>**/impl/**</exclude>
-                    </excludes>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

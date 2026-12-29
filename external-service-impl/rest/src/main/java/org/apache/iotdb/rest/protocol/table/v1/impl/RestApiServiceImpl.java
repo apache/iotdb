@@ -41,8 +41,7 @@ import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
 import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
-import org.apache.iotdb.rest.protocol.table.v1.NotFoundException;
-import org.apache.iotdb.rest.protocol.table.v1.RestApiService;
+import org.apache.iotdb.rest.protocol.table.v1.RestApi;
 import org.apache.iotdb.rest.protocol.table.v1.handler.ExceptionHandler;
 import org.apache.iotdb.rest.protocol.table.v1.handler.ExecuteStatementHandler;
 import org.apache.iotdb.rest.protocol.table.v1.handler.QueryDataSetHandler;
@@ -53,13 +52,14 @@ import org.apache.iotdb.rest.protocol.table.v1.model.InsertTabletRequest;
 import org.apache.iotdb.rest.protocol.table.v1.model.SQL;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import jakarta.ws.rs.Path;
 import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.SecurityContext;
 
 import java.util.List;
 import java.util.Optional;
 
-public class RestApiServiceImpl extends RestApiService {
+@Path("/rest/table/v1")
+public class RestApiServiceImpl implements RestApi {
   private static final Coordinator COORDINATOR = Coordinator.getInstance();
 
   private static final SessionManager SESSION_MANAGER = SessionManager.getInstance();
@@ -131,8 +131,8 @@ public class RestApiServiceImpl extends RestApiService {
     }
   }
 
-  public Response executeQueryStatement(SQL sql, SecurityContext securityContext)
-      throws NotFoundException {
+  @Override
+  public Response executeQueryStatement(SQL sql) {
     SqlParser relationSqlParser = new SqlParser();
     Statement statement = null;
     long startTime = System.nanoTime();
@@ -160,9 +160,7 @@ public class RestApiServiceImpl extends RestApiService {
   }
 
   @Override
-  public Response insertTablet(
-      InsertTabletRequest insertTabletRequest, SecurityContext securityContext)
-      throws NotFoundException {
+  public Response insertTablet(InsertTabletRequest insertTabletRequest) {
     Long queryId = null;
     long startTime = System.nanoTime();
     InsertTabletStatement insertTabletStatement = null;
@@ -218,8 +216,7 @@ public class RestApiServiceImpl extends RestApiService {
   }
 
   @Override
-  public Response executeNonQueryStatement(SQL sql, SecurityContext securityContext)
-      throws NotFoundException {
+  public Response executeNonQueryStatement(SQL sql) {
     SqlParser relationSqlParser = new SqlParser();
     Long queryId = null;
     Statement statement = null;

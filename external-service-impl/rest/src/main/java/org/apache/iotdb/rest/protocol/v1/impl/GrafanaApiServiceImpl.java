@@ -39,7 +39,7 @@ import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.rest.protocol.handler.AuthorizationHandler;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
 import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
-import org.apache.iotdb.rest.protocol.v1.GrafanaApiService;
+import org.apache.iotdb.rest.protocol.v1.GrafanaApi;
 import org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler;
 import org.apache.iotdb.rest.protocol.v1.handler.QueryDataSetHandler;
 import org.apache.iotdb.rest.protocol.v1.handler.RequestValidationHandler;
@@ -51,13 +51,16 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.ratis.thirdparty.com.google.common.base.Joiner;
 import org.apache.tsfile.external.commons.lang3.StringUtils;
 
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 
 import java.time.ZoneId;
 import java.util.List;
 
-public class GrafanaApiServiceImpl extends GrafanaApiService {
+@Path("/grafana/v1")
+public class GrafanaApiServiceImpl implements GrafanaApi {
 
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
@@ -72,6 +75,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
 
   private final long timePrecision; // the default timestamp precision is ms
   private final int defaultQueryRowLimit;
+
+  @Context private SecurityContext securityContext;
 
   public GrafanaApiServiceImpl() {
     partitionFetcher = ClusterPartitionFetcher.getInstance();
@@ -94,7 +99,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   }
 
   @Override
-  public Response variables(SQL sql, SecurityContext securityContext) {
+  public Response variables(SQL sql) {
     Long queryId = null;
     Throwable t = null;
     try {
@@ -160,7 +165,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   }
 
   @Override
-  public Response expression(ExpressionRequest expressionRequest, SecurityContext securityContext) {
+  public Response expression(ExpressionRequest expressionRequest) {
     Long queryId = null;
     String sql = null;
     Throwable t = null;
@@ -244,7 +249,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   }
 
   @Override
-  public Response login(SecurityContext securityContext) {
+  public Response login() {
     return Response.ok()
         .entity(
             new ExecutionStatus()
@@ -254,7 +259,7 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
   }
 
   @Override
-  public Response node(List<String> requestBody, SecurityContext securityContext) {
+  public Response node(List<String> requestBody) {
     Long queryId = null;
     String sql = null;
     Throwable t = null;

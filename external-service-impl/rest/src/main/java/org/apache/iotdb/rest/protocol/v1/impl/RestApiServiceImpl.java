@@ -43,7 +43,7 @@ import org.apache.iotdb.rest.protocol.handler.AuthorizationHandler;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
 import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.utils.InsertTabletSortDataUtils;
-import org.apache.iotdb.rest.protocol.v1.RestApiService;
+import org.apache.iotdb.rest.protocol.v1.RestApi;
 import org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler;
 import org.apache.iotdb.rest.protocol.v1.handler.ExecuteStatementHandler;
 import org.apache.iotdb.rest.protocol.v1.handler.QueryDataSetHandler;
@@ -54,13 +54,16 @@ import org.apache.iotdb.rest.protocol.v1.model.InsertTabletRequest;
 import org.apache.iotdb.rest.protocol.v1.model.SQL;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 
 import java.time.ZoneId;
 import java.util.Optional;
 
-public class RestApiServiceImpl extends RestApiService {
+@Path("/rest/v1")
+public class RestApiServiceImpl implements RestApi {
 
   private static final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
@@ -75,6 +78,8 @@ public class RestApiServiceImpl extends RestApiService {
 
   private final int defaultQueryRowLimit;
 
+  @Context private SecurityContext securityContext;
+
   public RestApiServiceImpl() {
     partitionFetcher = ClusterPartitionFetcher.getInstance();
     schemaFetcher = ClusterSchemaFetcher.getInstance();
@@ -85,7 +90,7 @@ public class RestApiServiceImpl extends RestApiService {
   }
 
   @Override
-  public Response executeNonQueryStatement(SQL sql, SecurityContext securityContext) {
+  public Response executeNonQueryStatement(SQL sql) {
     Long queryId = null;
     long startTime = System.nanoTime();
     boolean finish = false;
@@ -186,7 +191,7 @@ public class RestApiServiceImpl extends RestApiService {
   }
 
   @Override
-  public Response executeQueryStatement(SQL sql, SecurityContext securityContext) {
+  public Response executeQueryStatement(SQL sql) {
     Long queryId = null;
     long startTime = System.nanoTime();
     boolean finish = false;
@@ -277,8 +282,7 @@ public class RestApiServiceImpl extends RestApiService {
   }
 
   @Override
-  public Response insertTablet(
-      InsertTabletRequest insertTabletRequest, SecurityContext securityContext) {
+  public Response insertTablet(InsertTabletRequest insertTabletRequest) {
     Long queryId = null;
     long startTime = System.nanoTime();
     InsertTabletStatement insertTabletStatement = null;
