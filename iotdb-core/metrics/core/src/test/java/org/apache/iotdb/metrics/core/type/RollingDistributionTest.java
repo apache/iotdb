@@ -99,6 +99,66 @@ public class RollingDistributionTest {
   }
 
   @Test
+  public void testExtremeRangeAfterRotationMatchesMicrometer() {
+    AtomicLong clock = new AtomicLong();
+    IoTDBHistogram histogram = new IoTDBHistogram(clock::get);
+    IoTDBTimer timer = new IoTDBTimer(clock::get);
+    long hour = TimeUnit.HOURS.toNanos(1);
+    // Scrape every 15 seconds. The earlier intervals expand the histograms later reused
+    // for the 150s and 180s samples.
+    long[][] batches = {
+      {}, {}, {}, {}, {}, {}, {100, hour}, {hour}, {}, {}, {1L << 48, 24 * hour, 4}, {}, {2}
+    };
+    for (long[] batch : batches) {
+      for (long nanos : batch) {
+        histogram.update(nanos);
+        timer.update(nanos, TimeUnit.NANOSECONDS);
+      }
+      histogram.takeSnapshot();
+      timer.takeSnapshot();
+      clock.addAndGet(15_000);
+    }
+    // The active window contains 2, 4, 24 hours and 2^48 ns. Micrometer reports the
+    // upper bound of the bucket containing 4 at one significant digit.
+    assertEquals(7, histogram.getCount());
+    assertEquals(7, timer.getCount());
+    assertEquals(4.125, histogram.get50thPercentile(), 0);
+    assertEquals(4.125e-9, timer.get50thPercentile(), 0);
+  }
+
+  @Test
+  public void testWideRangeAcrossScrapesMatchesMicrometer() {
+    IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
+    long large = 1L << 58;
+    histogram.update(large);
+    histogram.update(1);
+    histogram.update(large);
+    histogram.takeSnapshot();
+    histogram.update(1);
+    histogram.takeSnapshot();
+    histogram.update(large);
+    histogram.update(1);
+    assertEquals(6, histogram.getCount());
+    assertEquals(1, histogram.get50thPercentile(), 0);
+  }
+
+  @Test
+  public void testMicrometerRangeLimitWithinOneInterval() {
+    IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
+    long large = 1L << 60;
+    histogram.update(1);
+    histogram.update(large);
+    histogram.update(large);
+    HistogramSnapshot snapshot = histogram.takeSnapshot();
+    assertEquals(3, histogram.getCount());
+    assertEquals(2.0 * large, snapshot.getSum(), 0);
+    assertEquals(large, snapshot.getMax(), 0);
+    // Known Micrometer 1.17.3 limitation: HDR cannot retain both 1 and 2^60 here.
+    // The reported median is 1 even though the mathematical median is 2^60.
+    assertEquals(1, snapshot.getValue(0.5), 0);
+  }
+
+  @Test
   public void testConcurrentUpdatesAndSnapshots() {
     IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
     IntStream.range(0, 10_000)
@@ -207,7 +267,7 @@ public class RollingDistributionTest {
   }
 
   @Test
-  public void testReusedIntervalCanGrowBeyondInitialRange() {
+  public void testIntervalCanGrowAfterRepeatedScrapes() {
     IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
     histogram.update(1);
     histogram.update(1L << 20);
@@ -216,7 +276,7 @@ public class RollingDistributionTest {
     histogram.takeSnapshot();
     histogram.update(1);
     histogram.takeSnapshot();
-    // Reuse the spare sized from the window and force another expansion.
+    // Force another expansion after recycling the earlier intervals.
     long large = 1L << 32;
     histogram.update(1);
     histogram.update(large);

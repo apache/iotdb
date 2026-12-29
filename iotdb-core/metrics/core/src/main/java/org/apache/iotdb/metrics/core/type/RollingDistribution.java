@@ -40,8 +40,7 @@ final class RollingDistribution {
   // Never use the HDR copy constructor on a live bucket. A concurrent resize can
   // leave the copy's advertised range inconsistent with its backing array.
   private static final int PRECISION = 1;
-  private static final long MIN_INITIAL_RATIO = 2;
-  private static final long MAX_INITIAL_RATIO = 1L << 16;
+  private static final long DEFAULT_HDR_RATIO = 2;
   // Avoid busy waiting if a writer is descheduled during a scrape.
   private static final long PHASE_YIELD_NANOS = 100_000;
   private static final long STEP_MILLIS = 30_000;
@@ -206,19 +205,18 @@ final class RollingDistribution {
         recorder.recordValue(value);
       }
     } catch (IndexOutOfBoundsException ignored) {
-      // A value outside one bucket's range may still fit the other bucket.
+      // Micrometer 1.17.3 AbstractTimeWindowHistogram also ignores HDR range failures.
+      // For example, after recording 1, a value of 2^60 can be absent from percentiles
+      // even though it still contributes to the count, sum and rolling maximum.
     }
   }
 
-  // HDR reset retains the expanded range. Reusing an oversized histogram can prevent
-  // subsequent small samples from being represented, even in an otherwise empty interval.
-  private static DoubleHistogram recycle(DoubleHistogram histogram, long desiredRatio) {
-    long target = Math.min(desiredRatio, MAX_INITIAL_RATIO);
-    long ratio = histogram.getHighestToLowestValueRatio();
-    if (ratio > MAX_INITIAL_RATIO || ratio < target) {
-      DoubleHistogram replacement = new DoubleHistogram(target, PRECISION);
-      replacement.setAutoResize(true);
-      return replacement;
+  // HDR reset retains the expanded ratio. Starting a new interval with that ratio (or
+  // sizing it from the previous window) can prevent a later adjustment from a large value
+  // down to a small one. Reuse only histograms that still have HDR's default initial range.
+  private static DoubleHistogram recycle(DoubleHistogram histogram) {
+    if (histogram.getHighestToLowestValueRatio() != DEFAULT_HDR_RATIO) {
+      return new DoubleHistogram(PRECISION);
     }
     histogram.reset();
     return histogram;
@@ -242,10 +240,10 @@ final class RollingDistribution {
       return;
     }
     if (retired != null && first.writers.idle() && second.writers.idle()) {
-      rotationSpare = recycle(retired, MIN_INITIAL_RATIO);
+      rotationSpare = recycle(retired);
       retired = null;
       if (retiredNext != null) {
-        idleSpare = recycle(retiredNext, MIN_INITIAL_RATIO);
+        idleSpare = recycle(retiredNext);
         retiredNext = null;
       }
     }
@@ -314,9 +312,9 @@ final class RollingDistribution {
         interval = buckets.current;
         buckets.totals.freeze();
         if (expired != null) {
-          expired = recycle(expired, MIN_INITIAL_RATIO);
+          expired = recycle(expired);
           if (expiredNext != null) {
-            expiredNext = recycle(expiredNext, MIN_INITIAL_RATIO);
+            expiredNext = recycle(expiredNext);
           }
           synchronized (rotationLock) {
             rotationSpare = expired;
@@ -327,18 +325,18 @@ final class RollingDistribution {
         }
       }
       if (snapshotStep != buckets.step) {
-        window = recycle(window, MIN_INITIAL_RATIO);
+        window = recycle(window);
         snapshotStep = buckets.step;
       }
       if (drain) {
         try {
           window.add(interval);
         } catch (ArrayIndexOutOfBoundsException e) {
+          // As in Micrometer's TimeWindowPercentileHistogram.accumulate(), two intervals
+          // may fit separately but exceed HDR's range when combined. Keep the usable data.
           failure = e;
         } finally {
-          // A narrow interval otherwise repeats HDR range adjustments on every scrape.
-          // Size the spare from the stable window only, bounding speculative allocation.
-          interval = recycle(interval, window.getHighestToLowestValueRatio());
+          interval = recycle(interval);
         }
       }
 
