@@ -37,14 +37,14 @@ class IoTDBSQLCompiler(SQLCompiler):
 
     def visit_select(
         self,
-        select,
+        select_stmt,
         asfrom=False,
-        parens=True,
+        insert_into=False,
         fromhints=None,
-        compound_index=0,
-        nested_join_translation=False,
+        compound_index=None,
         select_wraps_for=None,
         lateral=False,
+        from_linter=None,
         **kwargs,
     ):
         """
