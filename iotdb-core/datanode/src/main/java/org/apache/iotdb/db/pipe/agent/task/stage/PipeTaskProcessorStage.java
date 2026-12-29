@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.agent.task.stage;
 
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.consensus.DataRegionId;
+import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.connection.EventSupplier;
@@ -86,6 +87,16 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             || PipeRuntimeMeta.isSourceExternal(regionId);
     final PipeParameters normalizedProcessorParameters =
         PipePluginAgent.normalizeProcessorParameters(pipeProcessorParameters);
+    final double processorOutputRateLimitBytesPerSecond =
+        normalizedProcessorParameters.getDoubleOrDefault(
+            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_KEY,
+            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE);
+    if (!Double.isFinite(processorOutputRateLimitBytesPerSecond)) {
+      throw new PipeException(
+          String.format(
+              PipeMessages.EXCEPTION_PROCESSOR_OUTPUT_RATE_LIMIT_MUST_BE_FINITE_ARG_C6358EAD,
+              processorOutputRateLimitBytesPerSecond));
+    }
     final PipeProcessor pipeProcessor =
         (isDataRegionSource
                 ? PipeDataNodeAgent.plugin().dataRegion()
@@ -110,8 +121,10 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             creationTime,
             regionId,
             sourceId,
+            pipeName,
             forceTabletFormat,
             skipParsing,
+            processorOutputRateLimitBytesPerSecond,
             isUsedForConsensusPipe);
     this.pipeProcessorSubtask =
         new PipeProcessorSubtask(

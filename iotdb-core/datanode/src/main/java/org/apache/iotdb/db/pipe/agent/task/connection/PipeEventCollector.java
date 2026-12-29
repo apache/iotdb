@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePatternOperations;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.event.ProgressReportEvent;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeProcessorOutputRateLimiter;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.agent.task.subtask.processor.PipeProcessorSubtaskExecutionGuard;
@@ -59,6 +60,8 @@ public class PipeEventCollector implements EventCollector {
 
   private final long creationTime;
 
+  private final String pipeName;
+
   private final int regionId;
 
   private final long sourceId;
@@ -66,6 +69,8 @@ public class PipeEventCollector implements EventCollector {
   private final boolean forceTabletFormat;
 
   private final boolean skipParsing;
+
+  private final double processorOutputRateLimitBytesPerSecond;
 
   private final boolean isUsedForConsensusPipe;
   private PipeProcessorSubtaskExecutionGuard processorExecutionGuard =
@@ -83,12 +88,36 @@ public class PipeEventCollector implements EventCollector {
       final boolean forceTabletFormat,
       final boolean skipParsing,
       final boolean isUsedInConsensusPipe) {
+    this(
+        pendingQueue,
+        creationTime,
+        regionId,
+        sourceId,
+        null,
+        forceTabletFormat,
+        skipParsing,
+        -1,
+        isUsedInConsensusPipe);
+  }
+
+  public PipeEventCollector(
+      final UnboundedBlockingPendingQueue<Event> pendingQueue,
+      final long creationTime,
+      final int regionId,
+      final long sourceId,
+      final String pipeName,
+      final boolean forceTabletFormat,
+      final boolean skipParsing,
+      final double processorOutputRateLimitBytesPerSecond,
+      final boolean isUsedInConsensusPipe) {
     this.pendingQueue = pendingQueue;
     this.creationTime = creationTime;
+    this.pipeName = pipeName;
     this.regionId = regionId;
     this.sourceId = sourceId;
     this.forceTabletFormat = forceTabletFormat;
     this.skipParsing = skipParsing;
+    this.processorOutputRateLimitBytesPerSecond = processorOutputRateLimitBytesPerSecond;
     this.isUsedForConsensusPipe = isUsedInConsensusPipe;
   }
 
@@ -247,6 +276,21 @@ public class PipeEventCollector implements EventCollector {
   }
 
   private void collectEvent(final Event event) {
+    if (processorOutputRateLimitBytesPerSecond > 0
+        && event instanceof PipeRawTabletInsertionEvent
+        && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null) {
+      processorExecutionGuard.check();
+      if (!PipeProcessorOutputRateLimiter.acquire(
+          pipeName,
+          creationTime,
+          processorOutputRateLimitBytesPerSecond,
+          getTabletInsertionEventSizeInBytes((PipeRawTabletInsertionEvent) event),
+          processorExecutionGuard::isCurrentInvocationValid)) {
+        throw PipeProcessorSubtaskYieldException.pauseRequested();
+      }
+      processorExecutionGuard.check();
+    }
+
     if (event instanceof EnrichedEvent) {
       final EnrichedEvent enrichedEvent = (EnrichedEvent) event;
       enrichedEvent.bindSource(sourceId);
@@ -298,6 +342,11 @@ public class PipeEventCollector implements EventCollector {
     } else if (event instanceof EnrichedEvent) {
       markDataRegionCompletionInvalid((EnrichedEvent) event);
     }
+  }
+
+  private long getTabletInsertionEventSizeInBytes(
+      final PipeRawTabletInsertionEvent tabletInsertionEvent) {
+    return tabletInsertionEvent.getTabletMemoryUsageInBytes();
   }
 
   private void markDataRegionCompletionInvalid(final EnrichedEvent event) {

@@ -322,6 +322,12 @@ public class PipeRawTabletInsertionEvent extends PipeInsertionEvent
     return allocatedMemoryBlock;
   }
 
+  public long getTabletMemoryUsageInBytes() {
+    return tablet == null
+        ? INSTANCE_SIZE
+        : PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet) + INSTANCE_SIZE;
+  }
+
   @Override
   public boolean internallyDecreaseResourceReferenceCount(final String holderMessage) {
     if (Objects.nonNull(pipeName)) {

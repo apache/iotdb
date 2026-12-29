@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPend
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskExecutor;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeProcessorOutputRateLimiter;
 import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.db.pipe.agent.task.connection.PipeEventCollector;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
@@ -42,8 +43,12 @@ import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.TsFileGeneratorUtils;
+import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.IMeasurementSchema;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -51,6 +56,7 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -80,6 +86,148 @@ public class PipeProcessorSubtaskExecutionGuardTest {
     executionGuard.enter();
     executionGuard.check();
     executionGuard.exit();
+  }
+
+  @Test
+  public void testStopDuringOutputRateLimitDoesNotAssignCommitIdOrReleaseEvent() throws Exception {
+    final CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    final int originalCheckInterval = config.getRateLimiterHotReloadCheckIntervalMs();
+    final String pipeName = "collectorRateLimitStop";
+    final long creationTime = System.nanoTime();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeEventCollector collector =
+        new PipeEventCollector(pendingQueue, creationTime, 1, 1, pipeName, false, false, 1, false);
+    final PipeProcessorSubtaskExecutionGuard executionGuard =
+        new PipeProcessorSubtaskExecutionGuard();
+    final AtomicReference<PipeProcessorSubtaskYieldException> yield = new AtomicReference<>();
+    final List<IMeasurementSchema> schemaList =
+        java.util.Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
+    final Tablet tablet = new Tablet("root.db.d1", schemaList, 1);
+    tablet.addTimestamp(0, 1L);
+    tablet.addValue("s1", 0, 1L);
+    final PipeTsFileInsertionEvent sourceTsFileEvent =
+        new PipeTsFileInsertionEvent(
+            false, "root.db", new TsFileResource(new File("source.tsfile")), false);
+    final PipeRawTabletInsertionEvent stoppedEvent =
+        new PipeRawTabletInsertionEvent(
+            false,
+            "root.db",
+            "db",
+            "root.db",
+            tablet,
+            false,
+            pipeName,
+            creationTime,
+            null,
+            sourceTsFileEvent,
+            false);
+    try {
+      config.setRateLimiterHotReloadCheckIntervalMs(10);
+      Assert.assertTrue(
+          PipeProcessorOutputRateLimiter.acquire(pipeName, creationTime, 1, 1, () -> true));
+      collector.setProcessorExecutionGuard(executionGuard);
+      Assert.assertTrue(stoppedEvent.increaseReferenceCount(getClass().getName()));
+
+      final Thread waitingCollector =
+          new Thread(
+              () -> {
+                executionGuard.enter();
+                try {
+                  collector.collect(stoppedEvent);
+                } catch (PipeProcessorSubtaskYieldException e) {
+                  yield.set(e);
+                } finally {
+                  executionGuard.exit();
+                }
+              });
+      executionGuard.start();
+      waitingCollector.start();
+      TimeUnit.MILLISECONDS.sleep(50);
+      executionGuard.stop();
+      waitingCollector.join(TimeUnit.SECONDS.toMillis(2));
+
+      Assert.assertFalse(waitingCollector.isAlive());
+      Assert.assertNotNull(yield.get());
+      Assert.assertNull(stoppedEvent.getCommitterKey());
+      Assert.assertFalse(stoppedEvent.isReleased());
+      Assert.assertEquals(1, stoppedEvent.getReferenceCount());
+      Assert.assertEquals(0, pendingQueue.size());
+    } finally {
+      executionGuard.stop();
+      pendingQueue.discardAllEvents();
+      if (stoppedEvent.getReferenceCount() > 0) {
+        stoppedEvent.clearReferenceCount(getClass().getName());
+      }
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+      config.setRateLimiterHotReloadCheckIntervalMs(originalCheckInterval);
+    }
+  }
+
+  @Test
+  public void testRealtimeTabletDoesNotWaitForProcessorOutputRateLimit() throws Exception {
+    final CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    final int originalCheckInterval = config.getRateLimiterHotReloadCheckIntervalMs();
+    final String pipeName = "realtimeBypassesProcessorOutputRateLimit";
+    final long creationTime = System.nanoTime();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeEventCollector collector =
+        new PipeEventCollector(pendingQueue, creationTime, 1, 1, pipeName, false, false, 1, false);
+    final PipeProcessorSubtaskExecutionGuard executionGuard =
+        new PipeProcessorSubtaskExecutionGuard();
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final List<IMeasurementSchema> schemaList =
+        java.util.Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
+    final Tablet tablet = new Tablet("root.db.d1", schemaList, 1);
+    tablet.addTimestamp(0, 1L);
+    tablet.addValue("s1", 0, 1L);
+    final PipeRawTabletInsertionEvent realtimeEvent =
+        new PipeRawTabletInsertionEvent(
+            false,
+            "root.db",
+            "db",
+            "root.db",
+            tablet,
+            false,
+            pipeName,
+            creationTime,
+            null,
+            null,
+            false);
+    final Thread collectorThread =
+        new Thread(
+            () -> {
+              executionGuard.enter();
+              try {
+                collector.collect(realtimeEvent);
+              } catch (final Throwable e) {
+                failure.set(e);
+              } finally {
+                executionGuard.exit();
+              }
+            });
+
+    try {
+      config.setRateLimiterHotReloadCheckIntervalMs(10);
+      Assert.assertTrue(
+          PipeProcessorOutputRateLimiter.acquire(pipeName, creationTime, 1, 1, () -> true));
+      collector.setProcessorExecutionGuard(executionGuard);
+      executionGuard.start();
+      collectorThread.start();
+      collectorThread.join(100);
+      executionGuard.stop();
+      collectorThread.join(TimeUnit.SECONDS.toMillis(1));
+
+      Assert.assertFalse(collectorThread.isAlive());
+      Assert.assertNull(failure.get());
+      Assert.assertEquals(1, pendingQueue.size());
+    } finally {
+      executionGuard.stop();
+      pendingQueue.discardAllEvents();
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+      config.setRateLimiterHotReloadCheckIntervalMs(originalCheckInterval);
+    }
   }
 
   @Test(timeout = 60000)

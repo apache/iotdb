@@ -175,6 +175,8 @@ public final class PipeMessages {
       "PipeSendTsFileRateLimitBytesPerSecond: {}";
   public static final String CONFIG_PIPE_ALL_SINKS_RATE_LIMIT_BYTES_PER_SECOND =
       "PipeAllSinksRateLimitBytesPerSecond: {}";
+  public static final String EXCEPTION_PROCESSOR_OUTPUT_RATE_LIMIT_MUST_BE_FINITE_ARG_C6358EAD =
+      "Processor output rate limit must be finite, but got {}";
   public static final String CONFIG_RATE_LIMITER_HOT_RELOAD_CHECK_INTERVAL_MS =
       "RateLimiterHotReloadCheckIntervalMs: {}";
   public static final String CONFIG_PIPE_SINK_REQUEST_SLICE_THRESHOLD_BYTES =

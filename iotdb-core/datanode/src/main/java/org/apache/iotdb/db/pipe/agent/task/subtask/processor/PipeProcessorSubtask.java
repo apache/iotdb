@@ -198,7 +198,13 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
                     rawTabletInsertionEvent -> {
                       try {
                         pipeProcessor.process(rawTabletInsertionEvent, outputEventCollector);
+                      } catch (PipeProcessorSubtaskYieldException e) {
+                        throw e;
                       } catch (Exception e) {
+                        final Throwable rootCause = ExceptionUtils.getRootCause(e);
+                        if (rootCause instanceof PipeProcessorSubtaskYieldException) {
+                          throw (PipeProcessorSubtaskYieldException) rootCause;
+                        }
                         ex.set(e);
                       }
                     });

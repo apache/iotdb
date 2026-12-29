@@ -173,6 +173,68 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
     }
   }
 
+  @Test
+  public void testProcessorOutputRateLimitDeliversTabletAfterThrottling() throws Exception {
+    final String pipeName = "processorOutputRateLimit" + testId;
+    final String database = "root." + pipeName;
+    final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
+    final String value = "x".repeat(32 * 1024);
+
+    TestUtils.executeNonQueries(
+        senderEnv,
+        Arrays.asList(
+            "create database " + database,
+            "create timeseries " + database + ".device.value with datatype=TEXT, encoding=PLAIN"),
+        null);
+    TestUtils.executeNonQueries(
+        receiverEnv,
+        Arrays.asList(
+            "create database " + database,
+            "create timeseries " + database + ".device.value with datatype=TEXT, encoding=PLAIN"),
+        null);
+    TestUtils.executeNonQueries(
+        senderEnv,
+        Arrays.asList(
+            "insert into " + database + ".device(time, value) values (1, '" + value + "')",
+            "flush"),
+        null);
+    final long startTime = System.nanoTime();
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
+      final Map<String, String> sourceAttributes = new HashMap<>();
+      final Map<String, String> processorAttributes = new HashMap<>();
+      final Map<String, String> sinkAttributes = new HashMap<>();
+
+      sourceAttributes.put("source.history.enable", "true");
+      sourceAttributes.put("source.realtime.enable", "false");
+      sourceAttributes.put("user", "root");
+      processorAttributes.put("processor", "do-nothing-processor");
+      processorAttributes.put("processor.output.rate-limit-bytes-per-second", "2048");
+      sinkAttributes.put("sink", "iotdb-thrift-sink");
+      sinkAttributes.put("sink.format", "tablet");
+      sinkAttributes.put("sink.batch.enable", "false");
+      sinkAttributes.put("sink.ip", receiverDataNode.getIp());
+      sinkAttributes.put("sink.port", Integer.toString(receiverDataNode.getPort()));
+
+      final TSStatus status =
+          client.createPipe(
+              new TCreatePipeReq(pipeName, sinkAttributes)
+                  .setExtractorAttributes(sourceAttributes)
+                  .setProcessorAttributes(processorAttributes));
+      Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+    }
+
+    TestUtils.assertDataEventuallyOnEnv(
+        receiverEnv,
+        "select count(value) from " + database + ".device where time=1",
+        "count(" + database + ".device.value),",
+        Collections.singleton("1,"),
+        60);
+    Assert.assertTrue(
+        "Processor output rate limit should delay splitting the historical TsFile",
+        TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - startTime) >= 10);
+  }
+
   static void testDropAndRecreateWhileWaitingForTsFileSealResponse(
       final BaseEnv senderEnv,
       final BaseEnv receiverEnv,
