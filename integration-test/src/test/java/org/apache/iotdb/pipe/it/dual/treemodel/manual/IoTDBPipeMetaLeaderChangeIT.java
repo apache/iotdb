@@ -161,9 +161,13 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
     }
 
     createDatabases(0, 10);
+    TestUtils.awaitAllRegionsRunning(senderEnv);
 
     failOverConfigNode();
 
+    final int pipeDataNodeIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
+    Assert.assertTrue(pipeDataNodeIndex >= 0);
+    awaitPipeRunning("testPipe", senderEnv.getDataNodeWrapper(pipeDataNodeIndex));
     createDatabases(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(
@@ -217,29 +221,37 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
         session.executeNonQueryStatement(createTimeseriesStatement(i));
       }
     }
+    TestUtils.awaitAllRegionsRunning(senderEnv);
 
     stoppedDataNodeIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
     Assert.assertTrue(stoppedDataNodeIndex >= 0);
     senderEnv.shutdownDataNode(stoppedDataNodeIndex);
     Assert.assertFalse(senderEnv.getDataNodeWrapper(stoppedDataNodeIndex).isAlive());
     // Observe a replacement leader before sending mutations, avoiding a fixed election sleep.
+    final AtomicReference<Integer> newLeaderIndex = new AtomicReference<>();
     Awaitility.await()
         .pollInSameThread()
         .pollDelay(0, TimeUnit.MILLISECONDS)
         .pollInterval(100, TimeUnit.MILLISECONDS)
         .atMost(180, TimeUnit.SECONDS)
+        .ignoreExceptions()
         .until(
             () -> {
               final int leaderIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
-              return leaderIndex >= 0 && leaderIndex != stoppedDataNodeIndex;
+              if (leaderIndex >= 0 && leaderIndex != stoppedDataNodeIndex) {
+                newLeaderIndex.set(leaderIndex);
+                return true;
+              }
+              return false;
             });
 
     // Include "alter" in historical transfer for new leader as possible
     // in order to test the "withMerge" creation in receiver side
     // Use one session on a surviving node after election. The session's RPC retries apply only to
     // the current statement, so an error cannot replay earlier successful CREATE statements.
-    final DataNodeWrapper survivingDataNode =
-        senderEnv.getDataNodeWrapper(stoppedDataNodeIndex == 0 ? 1 : 0);
+    final DataNodeWrapper survivingDataNode = senderEnv.getDataNodeWrapper(newLeaderIndex.get());
+    TestUtils.awaitDataNodeQueryable(senderEnv, survivingDataNode);
+    awaitPipeRunning("testPipe", survivingDataNode);
     try (final ISession session =
         senderEnv.getSessionConnection(
             Collections.singletonList(survivingDataNode.getIpAndPortString()))) {
@@ -486,11 +498,19 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
       final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> dataNodeClientManager,
       final DataNodeWrapper dataNodeWrapper)
       throws Exception {
+    return getDataNodePipeHeartbeat(dataNodeClientManager, dataNodeWrapper, Long.MIN_VALUE);
+  }
+
+  private TPipeHeartbeatResp getDataNodePipeHeartbeat(
+      final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> dataNodeClientManager,
+      final DataNodeWrapper dataNodeWrapper,
+      final long heartbeatId)
+      throws Exception {
     final TEndPoint endpoint =
         new TEndPoint(dataNodeWrapper.getInternalAddress(), dataNodeWrapper.getInternalPort());
     try (final SyncDataNodeInternalServiceClient client =
         dataNodeClientManager.borrowClient(endpoint)) {
-      return client.pipeHeartbeat(new TPipeHeartbeatReq(Long.MIN_VALUE));
+      return client.pipeHeartbeat(new TPipeHeartbeatReq(heartbeatId));
     }
   }
 
