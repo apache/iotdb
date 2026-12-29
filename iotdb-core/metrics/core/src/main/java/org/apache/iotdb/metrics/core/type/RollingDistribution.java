@@ -22,7 +22,6 @@ package org.apache.iotdb.metrics.core.type;
 import org.apache.iotdb.metrics.core.i18n.MetricsCoreMessages;
 import org.apache.iotdb.metrics.type.HistogramSnapshot;
 
-import org.HdrHistogram.ConcurrentDoubleHistogram;
 import org.HdrHistogram.DoubleHistogram;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,6 +40,7 @@ final class RollingDistribution {
   // Never use the HDR copy constructor on a live bucket. A concurrent resize can
   // leave the copy's advertised range inconsistent with its backing array.
   private static final int PRECISION = 1;
+  private static final long MIN_INITIAL_RATIO = 2;
   private static final long MAX_INITIAL_RATIO = 1L << 16;
   // Avoid busy waiting if a writer is descheduled during a scrape.
   private static final long PHASE_YIELD_NANOS = 100_000;
@@ -56,15 +56,15 @@ final class RollingDistribution {
   private final Totals first;
   private final Totals second;
   private volatile Buckets active;
-  private ConcurrentDoubleHistogram rotationSpare;
-  private ConcurrentDoubleHistogram idleSpare;
-  private ConcurrentDoubleHistogram retired;
-  private ConcurrentDoubleHistogram retiredNext;
+  private DoubleHistogram rotationSpare;
+  private DoubleHistogram idleSpare;
+  private DoubleHistogram retired;
+  private DoubleHistogram retiredNext;
 
-  private ConcurrentDoubleHistogram interval;
+  private DoubleHistogram interval;
   private long snapshotStep;
 
-  private final DoubleHistogram window = new DoubleHistogram(PRECISION);
+  private DoubleHistogram window = new DoubleHistogram(PRECISION);
   private volatile boolean dirty;
 
   RollingDistribution(LongSupplier clockMillis, long scale) {
@@ -79,8 +79,8 @@ final class RollingDistribution {
     active =
         new Buckets(
             0,
-            new ConcurrentDoubleHistogram(PRECISION),
-            new ConcurrentDoubleHistogram(PRECISION),
+            new DoubleHistogram(PRECISION),
+            new DoubleHistogram(PRECISION),
             new AtomicLong(),
             new AtomicLong(),
             first);
@@ -198,12 +198,30 @@ final class RollingDistribution {
     }
   }
 
-  private static void recordValue(ConcurrentDoubleHistogram recorder, long value) {
+  private static void recordValue(DoubleHistogram recorder, long value) {
     try {
-      recorder.recordValue(value);
+      // Range adjustment and recording must be atomic with respect to other writers.
+      // Lock only this bucket, never the scrape or the overlapping bucket.
+      synchronized (recorder) {
+        recorder.recordValue(value);
+      }
     } catch (IndexOutOfBoundsException ignored) {
       // A value outside one bucket's range may still fit the other bucket.
     }
+  }
+
+  // HDR reset retains the expanded range. Reusing an oversized histogram can prevent
+  // subsequent small samples from being represented, even in an otherwise empty interval.
+  private static DoubleHistogram recycle(DoubleHistogram histogram, long desiredRatio) {
+    long target = Math.min(desiredRatio, MAX_INITIAL_RATIO);
+    long ratio = histogram.getHighestToLowestValueRatio();
+    if (ratio > MAX_INITIAL_RATIO || ratio < target) {
+      DoubleHistogram replacement = new DoubleHistogram(target, PRECISION);
+      replacement.setAutoResize(true);
+      return replacement;
+    }
+    histogram.reset();
+    return histogram;
   }
 
   private static void updateMax(AtomicLong max, long value) {
@@ -224,20 +242,18 @@ final class RollingDistribution {
       return;
     }
     if (retired != null && first.writers.idle() && second.writers.idle()) {
-      retired.reset();
-      rotationSpare = retired;
+      rotationSpare = recycle(retired, MIN_INITIAL_RATIO);
       retired = null;
       if (retiredNext != null) {
-        retiredNext.reset();
-        idleSpare = retiredNext;
+        idleSpare = recycle(retiredNext, MIN_INITIAL_RATIO);
         retiredNext = null;
       }
     }
     boolean adjacent = step == old.step + 1;
     long minutes = step / 2 - old.step / 2;
-    ConcurrentDoubleHistogram current = old.next;
+    DoubleHistogram current = old.next;
     if (!adjacent) {
-      current = idleSpare == null ? new ConcurrentDoubleHistogram(PRECISION) : idleSpare;
+      current = idleSpare == null ? new DoubleHistogram(PRECISION) : idleSpare;
       idleSpare = null;
       retiredNext = old.next;
     }
@@ -245,7 +261,7 @@ final class RollingDistribution {
         new Buckets(
             step,
             current,
-            rotationSpare == null ? new ConcurrentDoubleHistogram(PRECISION) : rotationSpare,
+            rotationSpare == null ? new DoubleHistogram(PRECISION) : rotationSpare,
             minutes == 0 ? old.max : minutes == 1 ? old.nextMax : new AtomicLong(),
             minutes == 0 ? old.nextMax : new AtomicLong(),
             old.totals);
@@ -256,8 +272,8 @@ final class RollingDistribution {
 
   private record Buckets(
       long step,
-      ConcurrentDoubleHistogram current,
-      ConcurrentDoubleHistogram next,
+      DoubleHistogram current,
+      DoubleHistogram next,
       AtomicLong max,
       AtomicLong nextMax,
       Totals totals) {}
@@ -273,8 +289,8 @@ final class RollingDistribution {
     synchronized (this) {
       Buckets buckets;
       boolean drain;
-      ConcurrentDoubleHistogram expired;
-      ConcurrentDoubleHistogram expiredNext;
+      DoubleHistogram expired;
+      DoubleHistogram expiredNext;
       synchronized (rotationLock) {
         rotate(step);
         buckets = active;
@@ -286,7 +302,7 @@ final class RollingDistribution {
           dirty = false;
           Totals other = buckets.totals == first ? second : first;
           if (interval == null) {
-            interval = new ConcurrentDoubleHistogram(PRECISION);
+            interval = new DoubleHistogram(PRECISION);
           }
           active =
               new Buckets(
@@ -298,9 +314,9 @@ final class RollingDistribution {
         interval = buckets.current;
         buckets.totals.freeze();
         if (expired != null) {
-          expired.reset();
+          expired = recycle(expired, MIN_INITIAL_RATIO);
           if (expiredNext != null) {
-            expiredNext.reset();
+            expiredNext = recycle(expiredNext, MIN_INITIAL_RATIO);
           }
           synchronized (rotationLock) {
             rotationSpare = expired;
@@ -311,7 +327,7 @@ final class RollingDistribution {
         }
       }
       if (snapshotStep != buckets.step) {
-        window.reset();
+        window = recycle(window, MIN_INITIAL_RATIO);
         snapshotStep = buckets.step;
       }
       if (drain) {
@@ -322,13 +338,7 @@ final class RollingDistribution {
         } finally {
           // A narrow interval otherwise repeats HDR range adjustments on every scrape.
           // Size the spare from the stable window only, bounding speculative allocation.
-          long ratio = Math.min(MAX_INITIAL_RATIO, window.getHighestToLowestValueRatio());
-          if (interval.getHighestToLowestValueRatio() < ratio) {
-            interval = new ConcurrentDoubleHistogram(ratio, PRECISION);
-            interval.setAutoResize(true);
-          } else {
-            interval.reset();
-          }
+          interval = recycle(interval, window.getHighestToLowestValueRatio());
         }
       }
 

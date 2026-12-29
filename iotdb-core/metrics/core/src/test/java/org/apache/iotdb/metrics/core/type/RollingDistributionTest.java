@@ -27,6 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -220,6 +221,64 @@ public class RollingDistributionTest {
     histogram.update(1);
     histogram.update(large);
     assertEquals(large, histogram.takeSnapshot().getValue(0.99), large * 0.1);
+  }
+
+  @Test
+  public void testConcurrentExpansionAfterFirstScrape() throws Exception {
+    long large = 1L << 20;
+    ExecutorService pool = Executors.newSingleThreadExecutor();
+    try {
+      for (int i = 0; i < 1000; i++) {
+        IoTDBHistogram histogram = new IoTDBHistogram(() -> 0);
+        histogram.update(1);
+        histogram.update(large);
+        histogram.takeSnapshot();
+        histogram.update(1);
+        Phaser start = new Phaser(2);
+        Future<?> writer =
+            pool.submit(
+                () -> {
+                  start.awaitAdvanceInterruptibly(start.arrive(), 10, TimeUnit.SECONDS);
+                  histogram.update(large);
+                  return null;
+                });
+        start.awaitAdvanceInterruptibly(start.arrive(), 10, TimeUnit.SECONDS);
+        histogram.update(4);
+        histogram.update(4);
+        writer.get(10, TimeUnit.SECONDS);
+        HistogramSnapshot snapshot = histogram.takeSnapshot();
+        assertEquals(6, histogram.getCount());
+        assertEquals(2 * large + 10, snapshot.getSum(), 0);
+        assertEquals(4.1875, snapshot.getValue(0.5), 0);
+      }
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testSmallSamplesAfterRecyclingExpandedIntervals() {
+    AtomicLong clock = new AtomicLong();
+    IoTDBHistogram histogram = new IoTDBHistogram(clock::get);
+    IoTDBTimer timer = new IoTDBTimer(clock::get);
+    long[][] samples = {
+      {1_500_000_000L}, {1}, {}, {1, 10_000_000_000L}, {10_000_000_000L, 3_000_000_000L, 1, 1, 1}
+    };
+    for (long[] batch : samples) {
+      histogram.takeSnapshot();
+      timer.takeSnapshot();
+      for (long nanos : batch) {
+        histogram.update(nanos);
+        timer.update(nanos, TimeUnit.NANOSECONDS);
+      }
+      clock.addAndGet(15_000);
+    }
+    // At 75s four of seven samples are 1 ns. At 90s three of five are 1 ns.
+    for (int i = 0; i < 2; i++) {
+      assertEquals(1, histogram.takeSnapshot().getValue(0.5), 0);
+      assertEquals(1e-9, timer.takeSnapshot().getValue(0.5), 0);
+      clock.addAndGet(15_000);
+    }
   }
 
   @Test
