@@ -32,6 +32,7 @@ import org.awaitility.Awaitility;
 import org.fusesource.mqtt.client.BlockingConnection;
 import org.fusesource.mqtt.client.MQTT;
 import org.junit.AfterClass;
+import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
@@ -69,6 +70,18 @@ public class IoTDBMQTTMaxConnectionIT {
   @AfterClass
   public static void afterClass() {
     EnvFactory.getEnv().cleanClusterEnvironment();
+  }
+
+  @Before
+  public void setUp() throws Exception {
+    // All tests share the cluster with a limit of one connection. Wait until the previous test's
+    // disconnects have released their slots and sessions so the tests stay order-independent.
+    try (ISession session = openSessionOnMqttNode()) {
+      Awaitility.await("previous MQTT connections are released")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session) == 0);
+    }
   }
 
   @Test
@@ -120,6 +133,31 @@ public class IoTDBMQTTMaxConnectionIT {
       }
       if (replacementConnection.isConnected()) {
         replacementConnection.disconnect();
+      }
+    }
+  }
+
+  @Test
+  public void testConnectionSlotIsAvailableAfterConnectionLost() throws Exception {
+    try (ISession session = openSessionOnMqttNode()) {
+      // The raw client closes its socket after CONNACK without sending DISCONNECT.
+      assertEquals(0, connectAndReadReturnCode(newClientId()));
+      Awaitility.await("the lost MQTT connection is released")
+          .atMost(10, TimeUnit.SECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .until(() -> countMqttConnections(session) == 0);
+
+      BlockingConnection replacementConnection = createConnection(newClientId());
+      try {
+        replacementConnection.connect();
+        Awaitility.await("the replacement MQTT connection is registered")
+            .atMost(10, TimeUnit.SECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(() -> countMqttConnections(session) == 1);
+      } finally {
+        if (replacementConnection.isConnected()) {
+          replacementConnection.disconnect();
+        }
       }
     }
   }

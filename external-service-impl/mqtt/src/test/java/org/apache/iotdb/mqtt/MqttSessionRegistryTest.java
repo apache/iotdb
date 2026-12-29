@@ -191,6 +191,9 @@ public class MqttSessionRegistryTest {
     assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
     MqttClientSession firstSession = registry.getSession(CLIENT_ID);
     assertFalse(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
+    // A rejected login must not create an IoTDB session or disturb the existing connection.
+    verify(sessionManager, times(1)).registerSessionForMqtt(any());
+    assertSame(firstSession, registry.getSession(CLIENT_ID));
 
     registry.logout(CLIENT_ID, firstToken);
     assertTrue(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
@@ -320,19 +323,95 @@ public class MqttSessionRegistryTest {
             any(ClientVersion.class),
             any(SqlDialect.class)))
         .thenReturn(failure);
-    registry = createRegistry(1);
+    // Leave room for the second login so that it exercises the failed-session-login path instead
+    // of being rejected by the connection limit for a different user.
+    registry = createRegistry(2);
     String firstToken = newConnectionToken(USER);
+    String secondToken = newConnectionToken(USER);
 
     assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
     MqttClientSession session = registry.getSession(CLIENT_ID);
     assertFalse(registry.login(CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
 
     assertSame(session, registry.getSession(CLIENT_ID));
-    assertFalse(registry.login("other-client", newConnectionToken(USER), PASSWORD));
-    registry.logout(CLIENT_ID, firstToken);
-    assertTrue(registry.login("other-client", newConnectionToken(USER), PASSWORD));
+    // The failed login must release the slot it acquired, so a second client still fits.
+    assertTrue(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
+    verify(sessionManager, times(1))
+        .login(
+            any(IClientSession.class),
+            eq(OTHER_USER),
+            eq(PASSWORD),
+            anyString(),
+            any(TSProtocolVersion.class),
+            any(ClientVersion.class),
+            any(SqlDialect.class));
     verify(sessionManager, never()).removeCurrSessionForMqtt(any());
     verify(sessionManager, never()).closeSession(any(), any(LongConsumer.class));
+  }
+
+  @Test
+  public void connectionLostReleasesConnectionSlot() {
+    mockSuccessfulLogin();
+    registry = createRegistry(1, 500L);
+    String firstToken = newConnectionToken(USER);
+    String secondToken = newConnectionToken(OTHER_USER);
+
+    assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
+    assertFalse(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
+
+    registry.connectionLost(CLIENT_ID, firstToken);
+    assertTrue(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
+  }
+
+  @Test
+  public void incompleteConnectReleasesConnectionSlotAfterTimeout() {
+    mockSuccessfulLogin();
+    registry =
+        new MqttSessionRegistry(
+            sessionManager, SqlDialect.TREE, clientId -> null, queryId -> {}, 20L, 50L, 1);
+    String firstToken = newConnectionToken(USER);
+    String secondToken = newConnectionToken(OTHER_USER);
+
+    assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID);
+    assertFalse(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
+
+    verify(sessionManager, timeout(2000)).closeSession(eq(firstSession), any(LongConsumer.class));
+    assertTrue(registry.login(SECOND_CLIENT_ID, secondToken, PASSWORD));
+  }
+
+  @Test
+  public void replacedConnectionReleasesConnectionSlotWithoutLossCallback() {
+    mockSuccessfulLogin();
+    AtomicReference<String> brokerToken = new AtomicReference<>();
+    registry =
+        new MqttSessionRegistry(
+            sessionManager,
+            SqlDialect.TREE,
+            clientId -> brokerToken.get(),
+            queryId -> {},
+            20L,
+            30000L,
+            1);
+    String firstToken = newConnectionToken(USER);
+    String secondToken = newConnectionToken(USER);
+    String otherClientToken = newConnectionToken(OTHER_USER);
+
+    assertTrue(registry.login(CLIENT_ID, firstToken, PASSWORD));
+    brokerToken.set(firstToken);
+    registry.connectionEstablished(CLIENT_ID, firstToken);
+    MqttClientSession firstSession = registry.getSession(CLIENT_ID, firstToken);
+
+    // The same client ID and user reconnects while the broker omits the old loss callback.
+    assertTrue(registry.login(CLIENT_ID, secondToken, PASSWORD));
+    brokerToken.set(secondToken);
+    registry.connectionEstablished(CLIENT_ID, secondToken);
+
+    verify(sessionManager, timeout(2000)).closeSession(eq(firstSession), any(LongConsumer.class));
+    // The replacement still holds the shared slot.
+    assertFalse(registry.login(SECOND_CLIENT_ID, otherClientToken, PASSWORD));
+    registry.logout(CLIENT_ID, secondToken);
+    assertTrue(registry.login(SECOND_CLIENT_ID, otherClientToken, PASSWORD));
   }
 
   @Test
