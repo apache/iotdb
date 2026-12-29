@@ -86,7 +86,9 @@ public class IoTDBPipeMetaRestartIT extends AbstractPipeTreeModelManualSharedClu
 
     createTimeseries(0, 10);
     restartClusters();
-    awaitPipeRunning("testPipe");
+    for (final DataNodeWrapper dataNodeWrapper : senderEnv.getDataNodeWrapperList()) {
+      awaitPipeRunning("testPipe", dataNodeWrapper);
+    }
     createTimeseries(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(
@@ -136,7 +138,9 @@ public class IoTDBPipeMetaRestartIT extends AbstractPipeTreeModelManualSharedClu
 
     createDatabases(0, 10);
     restartClusters();
-    awaitPipeRunning("testPipe");
+    for (final DataNodeWrapper dataNodeWrapper : senderEnv.getDataNodeWrapperList()) {
+      awaitPipeRunning("testPipe", dataNodeWrapper);
+    }
     createDatabases(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(

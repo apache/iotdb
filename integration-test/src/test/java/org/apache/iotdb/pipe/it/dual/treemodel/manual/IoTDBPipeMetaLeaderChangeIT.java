@@ -28,7 +28,6 @@ import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
-import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TDataNodeInfo;
@@ -394,38 +393,6 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
               .get(snapshot.dataRegionId)
               .getProgressIndex();
       Assert.assertTrue(coordinatorProgressAfterShutdown.isEqualOrAfter(snapshot.progressIndex));
-    } finally {
-      dataNodeClientManager.close();
-    }
-  }
-
-  private void awaitPipeRunning(final String pipeName, final DataNodeWrapper dataNodeWrapper)
-      throws Exception {
-    final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> dataNodeClientManager =
-        new IClientManager.Factory<TEndPoint, SyncDataNodeInternalServiceClient>()
-            .createClientManager(
-                new ClientPoolFactory.SyncDataNodeInternalServiceClientPoolFactory());
-    try {
-      Awaitility.await()
-          .alias(
-              "Pipe " + pipeName + " running on DataNode " + dataNodeWrapper.getIpAndPortString())
-          .pollInSameThread()
-          .pollDelay(0, TimeUnit.MILLISECONDS)
-          .pollInterval(500, TimeUnit.MILLISECONDS)
-          .atMost(120, TimeUnit.SECONDS)
-          .ignoreExceptions()
-          .until(
-              () -> {
-                final TPipeHeartbeatResp response =
-                    getDataNodePipeHeartbeat(dataNodeClientManager, dataNodeWrapper, 0L);
-                for (final ByteBuffer binary : response.getPipeMetaList()) {
-                  final PipeMeta pipeMeta = PipeMeta.deserialize4Coordinator(binary);
-                  if (pipeName.equals(pipeMeta.getStaticMeta().getPipeName())) {
-                    return PipeStatus.RUNNING.equals(pipeMeta.getRuntimeMeta().getStatus().get());
-                  }
-                }
-                return false;
-              });
     } finally {
       dataNodeClientManager.close();
     }
