@@ -35,18 +35,20 @@ import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent {
 
   private final int dataRegionId;
-  private final Set<String> originFilePaths;
+  private final Map<String, Set<String>> originFilePathsByDedupScope;
   private final List<Long> commitIds;
   private final Set<CommitBarrier> commitBarriers =
       Collections.newSetFromMap(new IdentityHashMap<>());
@@ -81,14 +83,7 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
         anyOfOriginalEvents.getEndTime());
 
     this.dataRegionId = committerKey.getRegionId();
-    this.originFilePaths =
-        originalEvents.stream()
-            .flatMap(
-                event ->
-                    event instanceof PipeCompactedTsFileInsertionEvent
-                        ? ((PipeCompactedTsFileInsertionEvent) event).originFilePaths.stream()
-                        : Stream.of(event.getSourceTsFile().getPath()))
-            .collect(Collectors.toSet());
+    this.originFilePathsByDedupScope = bindOriginFilePathsByDedupScope(originalEvents);
     this.commitIds =
         originalEvents.stream()
             .flatMap(event -> event.getCommitIds().stream())
@@ -105,10 +100,36 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
     // init fields of PipeTsFileInsertionEvent
     flushPointCount = bindFlushPointCount(originalEvents);
     overridingProgressIndex = bindOverridingProgressIndex(originalEvents);
-    bindTsFileDedupScopeID(anyOfOriginalEvents.getTsFileDedupScopeID());
+    bindTsFileDedupScopeID(
+        originFilePathsByDedupScope.size() == 1
+            ? originFilePathsByDedupScope.keySet().iterator().next()
+            : null);
     setTsFileParser(anyOfOriginalEvents.getTsFileParser());
     setTsFileParserPreAllocatedMemorySizeInBytes(
         anyOfOriginalEvents.getTsFileParserPreAllocatedMemorySizeInBytes());
+  }
+
+  private static Map<String, Set<String>> bindOriginFilePathsByDedupScope(
+      final Set<PipeTsFileInsertionEvent> originalEvents) {
+    final Map<String, Set<String>> originFilePathsByDedupScope = new HashMap<>();
+    for (final PipeTsFileInsertionEvent originalEvent : originalEvents) {
+      if (originalEvent instanceof PipeCompactedTsFileInsertionEvent) {
+        ((PipeCompactedTsFileInsertionEvent) originalEvent)
+            .originFilePathsByDedupScope.forEach(
+                (dedupScopeID, originFilePaths) ->
+                    originFilePathsByDedupScope
+                        .computeIfAbsent(dedupScopeID, key -> new HashSet<>())
+                        .addAll(originFilePaths));
+      } else {
+        final String dedupScopeID = originalEvent.getTsFileDedupScopeID();
+        if (Objects.nonNull(dedupScopeID)) {
+          originFilePathsByDedupScope
+              .computeIfAbsent(dedupScopeID, key -> new HashSet<>())
+              .add(originalEvent.getSourceTsFile().getPath());
+        }
+      }
+    }
+    return originFilePathsByDedupScope;
   }
 
   private static boolean bindIsWithMod(Set<PipeTsFileInsertionEvent> originalEvents) {
@@ -423,11 +444,13 @@ public class PipeCompactedTsFileInsertionEvent extends PipeTsFileInsertionEvent 
 
   @Override
   public void eliminateProgressIndex() {
-    if (Objects.isNull(overridingProgressIndex) && Objects.nonNull(getTsFileDedupScopeID())) {
-      for (final String originFilePath : originFilePaths) {
-        PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
-            .eliminateProgressIndex(dataRegionId, getTsFileDedupScopeID(), originFilePath);
-      }
+    if (Objects.isNull(overridingProgressIndex)) {
+      originFilePathsByDedupScope.forEach(
+          (dedupScopeID, originFilePaths) ->
+              originFilePaths.forEach(
+                  originFilePath ->
+                      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+                          .eliminateProgressIndex(dataRegionId, dedupScopeID, originFilePath)));
     }
   }
 

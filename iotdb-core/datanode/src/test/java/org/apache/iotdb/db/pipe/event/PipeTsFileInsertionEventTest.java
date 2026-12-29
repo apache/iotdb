@@ -79,6 +79,7 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -579,6 +580,68 @@ public class PipeTsFileInsertionEventTest {
     }
   }
 
+  @Test
+  public void testCompactedEventEliminatesProgressIndexByOriginalDedupScope() throws Exception {
+    final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+        PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
+    final int dataRegionId = 2;
+    final String scopeA = "scope-a-compaction";
+    final String scopeB = "scope-b-compaction";
+    final File tempDir = Files.createTempDirectory("pipeCompactedDedupScopes").toFile();
+
+    try {
+      final TsFileResource historicalResource =
+          createSpyTsFileResource(tempDir, "historical.tsfile", 1L, dataRegionId);
+      final TsFileResource realtimeResourceA =
+          createSpyTsFileResource(tempDir, "realtime-a.tsfile", 2L, dataRegionId);
+      final TsFileResource realtimeResourceB =
+          createSpyTsFileResource(tempDir, "realtime-b.tsfile", 3L, dataRegionId);
+      final PipeTsFileInsertionEvent historicalEvent =
+          createDedupScopeTestEvent(historicalResource, true, null);
+      final PipeTsFileInsertionEvent realtimeEventA =
+          createDedupScopeTestEvent(realtimeResourceA, false, scopeA);
+      final PipeTsFileInsertionEvent realtimeEventB =
+          createDedupScopeTestEvent(realtimeResourceB, false, scopeB);
+
+      keeper.registerResource(dataRegionId, scopeA, realtimeResourceA);
+      final PipeCompactedTsFileInsertionEvent firstCompactedEvent =
+          new PipeCompactedTsFileInsertionEvent(
+              new CommitterKey("pipe", 1L, dataRegionId, 0),
+              new HashSet<>(Arrays.asList(historicalEvent, realtimeEventA)),
+              historicalEvent,
+              createSpyTsFileResource(tempDir, "compacted-a.tsfile", 4L, dataRegionId),
+              true);
+      Assert.assertEquals(scopeA, firstCompactedEvent.getTsFileDedupScopeID());
+
+      firstCompactedEvent.eliminateProgressIndex();
+
+      Assert.assertFalse(
+          keeper.containsTsFile(dataRegionId, scopeA, realtimeResourceA.getTsFilePath()));
+
+      keeper.registerResource(dataRegionId, scopeA, realtimeResourceA);
+      keeper.registerResource(dataRegionId, scopeB, realtimeResourceB);
+      final PipeCompactedTsFileInsertionEvent secondCompactedEvent =
+          new PipeCompactedTsFileInsertionEvent(
+              new CommitterKey("pipe", 1L, dataRegionId, 0),
+              new HashSet<>(Arrays.asList(firstCompactedEvent, realtimeEventB)),
+              firstCompactedEvent,
+              createSpyTsFileResource(tempDir, "compacted-b.tsfile", 5L, dataRegionId),
+              true);
+      Assert.assertNull(secondCompactedEvent.getTsFileDedupScopeID());
+
+      secondCompactedEvent.eliminateProgressIndex();
+
+      Assert.assertFalse(
+          keeper.containsTsFile(dataRegionId, scopeA, realtimeResourceA.getTsFilePath()));
+      Assert.assertFalse(
+          keeper.containsTsFile(dataRegionId, scopeB, realtimeResourceB.getTsFilePath()));
+    } finally {
+      keeper.clearProgressIndex(dataRegionId, scopeA);
+      keeper.clearProgressIndex(dataRegionId, scopeB);
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
   @Test(timeout = 60000)
   public void testRealtimeEventCanSkipWaitingForClosedStatusAfterTsFileSealed() throws Exception {
     final File tempDir = Files.createTempDirectory("pipeTsFileSealed").toFile();
@@ -687,6 +750,33 @@ public class PipeTsFileInsertionEventTest {
     final TsFileResource spyResource = Mockito.spy(resource);
     Mockito.doReturn(String.valueOf(dataRegionId)).when(spyResource).getDataRegionId();
     return spyResource;
+  }
+
+  private PipeTsFileInsertionEvent createDedupScopeTestEvent(
+      final TsFileResource resource,
+      final boolean isGeneratedByHistoricalExtractor,
+      final String dedupScopeID) {
+    return new PipeTsFileInsertionEvent(
+            true,
+            "db",
+            resource,
+            null,
+            true,
+            false,
+            isGeneratedByHistoricalExtractor,
+            null,
+            "pipe",
+            1L,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            true,
+            Long.MIN_VALUE,
+            Long.MAX_VALUE)
+        .bindTsFileDedupScopeID(dedupScopeID);
   }
 
   private TsFileResource createNonEmptyTsFileResource(
