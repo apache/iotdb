@@ -553,7 +553,7 @@ public class ConsensusSubscriptionCommitManager {
     }
   }
 
-  /** Initializes a newly-created region without proposing the current local tail. */
+  /** Initializes a new or recovered peer without proposing the current local tail. */
   public void initializeStateWithoutTailProposal(
       final String consumerGroupId, final String topicName, final ConsensusGroupId regionId) {
     final CommitStateKey stateKey =
@@ -660,7 +660,8 @@ public class ConsensusSubscriptionCommitManager {
         state.resetForSeek(
             resolveInitialProgress(stateKey.encodedStateKey, state, authoritativeProgress));
         pendingInitialProgressKeys.remove(stateKey.encodedStateKey);
-        if (!startNewRegionFromBeginning) {
+        // A failed fetch says nothing about whether ConfigNode has learned about this region.
+        if (queryResult.isAvailable()) {
           pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
         }
         if (queryResult.isAvailable() || startNewRegionFromBeginning) {
@@ -1798,10 +1799,18 @@ public class ConsensusSubscriptionCommitManager {
           final CommitStateKey recoveredStateKey =
               getCommitStateKey(consumerGroupId, topicName, entry.getKey());
           commitStates.putIfAbsent(recoveredStateKey.encodedStateKey, entry.getValue());
-          final ConsensusSubscriptionCommitState recoveredState =
-              commitStates.get(recoveredStateKey.encodedStateKey);
-          if (recoveredState.getProgress().isExplicitSeekReset()) {
+          final SubscriptionConsensusProgress progress =
+              commitStates.get(recoveredStateKey.encodedStateKey).getProgress();
+          if (progress.isExplicitSeekReset()) {
             explicitSeekResetKeys.add(recoveredStateKey.encodedStateKey);
+          }
+          // A region created after subscribe can have durable ACKs before ConfigNode's first
+          // sync. Restore the same handling of an absent entry that it had before restart.
+          // An explicit seek to the beginning also sets this mode, but advances the seek epoch.
+          if (progress.hasEmptyReplayStartMode()
+              && progress.isEmptyReplayStartsFromBeginning()
+              && progress.getSeekEpoch() == 0L) {
+            pendingNewRegionProgressKeys.add(recoveredStateKey.encodedStateKey);
           }
         }
         topicProgressIndexes.put(topicFileKey, snapshot.indexEntries);

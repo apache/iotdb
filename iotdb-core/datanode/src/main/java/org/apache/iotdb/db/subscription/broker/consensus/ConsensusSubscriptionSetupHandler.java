@@ -76,8 +76,6 @@ public class ConsensusSubscriptionSetupHandler {
 
   private static final IoTDBConfig IOTDB_CONFIG = IoTDBDescriptor.getInstance().getConfig();
 
-  private static final long FIRST_CONSENSUS_SEARCH_INDEX = 1L;
-
   /** A point-in-time result that all matching local Region queues are bound for a subscription. */
   public record QueueReadiness(String topicName, String consumerGroupId, boolean tableModel) {}
 
@@ -170,11 +168,7 @@ public class ConsensusSubscriptionSetupHandler {
     }
   }
 
-  /**
-   * Callback invoked when a new DataRegion (IoTConsensusServerImpl) is created locally. Queries
-   * existing subscription metadata to find all active consensus subscriptions and binds prefetching
-   * queues to the new region.
-   */
+  /** Binds active consensus subscriptions when a local DataRegion is created or recovered. */
   static void onNewRegionCreated(
       final ConsensusGroupId groupId, final IoTConsensusServerImpl serverImpl) {
     if (!(groupId instanceof DataRegionId)) {
@@ -210,7 +204,7 @@ public class ConsensusSubscriptionSetupHandler {
     }
   }
 
-  private static void bindNewRegionForConsumerGroup(
+  static void bindNewRegionForConsumerGroup(
       final String consumerGroupId,
       final ConsensusGroupId groupId,
       final IoTConsensusServerImpl serverImpl,
@@ -253,20 +247,17 @@ public class ConsensusSubscriptionSetupHandler {
         final SubscriptionWalRetentionPolicy retentionPolicy =
             buildSubscriptionWalRetentionPolicy(topicName, topicConfig, serverImpl);
 
-        // Recover from persisted per-writer region progress when available. The queue will
-        // resolve a replay start from that progress on first poll via the region-level locator.
-        // A newly-created region starts from its first consensus index and never proposes its
-        // current local tail as an initial committed frontier.
+        // A peer created after subscribe must include writes already visible at callback time.
+        // Never propose the local tail as committed progress here.
         commitManager.initializeStateWithoutTailProposal(consumerGroupId, topicName, groupId);
         final RegionProgress committedRegionProgress =
             resolveFallbackCommittedRegionProgress(
                 commitManager, consumerGroupId, topicName, groupId);
         final boolean hasLocalPersistedState =
             commitManager.hasPersistedState(consumerGroupId, topicName, groupId);
-        // This region is created after the subscription already exists. Its first WAL entry may
-        // already be visible by the time this callback runs, so start from the beginning of this
-        // new region instead of tail+1 to avoid skipping the first write.
-        final long tailStartSearchIndex = FIRST_CONSENSUS_SEARCH_INDEX;
+        // The queue caps a recovered anchor at the bind-time tail. Passing 1 here would rewind
+        // it. For a new region the separate start-from-beginning policy still selects index 1.
+        final long tailStartSearchIndex = serverImpl.getSearchIndex() + 1L;
         final long initialRuntimeVersion =
             regionRuntimeVersion.getOrDefault(groupId.convertToTConsensusGroupId(), 0L);
         final boolean initialActive =
@@ -1020,9 +1011,12 @@ public class ConsensusSubscriptionSetupHandler {
     }
 
     ensureNewRegionListenerRegistered();
-    final IoTConsensus ioTConsensus = (IoTConsensus) dataRegionConsensus;
-    final ConsensusSubscriptionCommitManager commitManager =
-        ConsensusSubscriptionCommitManager.getInstance();
+    restoreDetachedRetentions(
+        (IoTConsensus) dataRegionConsensus, ConsensusSubscriptionCommitManager.getInstance());
+  }
+
+  static void restoreDetachedRetentions(
+      final IoTConsensus ioTConsensus, final ConsensusSubscriptionCommitManager commitManager) {
     for (final ConsensusSubscriptionCommitManager.PersistedStateKey stateKey :
         commitManager.getPersistedStateKeys()) {
       try {
@@ -1046,9 +1040,17 @@ public class ConsensusSubscriptionSetupHandler {
             SubscriptionAgent.topic()
                 .getTopicConfigs(Collections.singleton(topicName), isTableModel)
                 .get(topicName);
-        if (Objects.isNull(topicConfig)
-            || !topicConfig.isIncrementalMode()
-            || !topicConfig.isProgressRetainedAfterUnsubscribe()) {
+        // Active queues may still be waiting for their peers to recover. Their checkpoints are
+        // independent of the topic's retention policy after unsubscribe.
+        final boolean incremental = Objects.nonNull(topicConfig) && topicConfig.isIncrementalMode();
+        if (incremental
+            && SubscriptionAgent.consumer()
+                .isTopicSubscribedByConsumerGroup(consumerGroupId, topicName)) {
+          continue;
+        }
+        if (!incremental
+            || !topicConfig.isProgressRetainedAfterUnsubscribe()
+            || Objects.isNull(serverImpl)) {
           if (Objects.nonNull(serverImpl)) {
             ConsensusSubscriptionWalRetention.unregisterDetached(
                 consumerGroupId, topicName, groupId, serverImpl);
@@ -1056,15 +1058,7 @@ public class ConsensusSubscriptionSetupHandler {
           commitManager.removeState(consumerGroupId, topicName, groupId);
           continue;
         }
-        if (SubscriptionAgent.consumer()
-            .isTopicSubscribedByConsumerGroup(consumerGroupId, topicName)) {
-          continue;
-        }
 
-        if (Objects.isNull(serverImpl)) {
-          commitManager.removeState(consumerGroupId, topicName, groupId);
-          continue;
-        }
         ConsensusSubscriptionWalRetention.registerDetached(
             consumerGroupId,
             topicName,

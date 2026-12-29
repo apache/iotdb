@@ -1254,6 +1254,57 @@ public class ConsensusSubscriptionCommitStateTest {
   }
 
   @Test
+  public void testRecoveredNewRegionUsesDurableAckBeforeFirstConfigNodeSync() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("newRegionBeforeFirstSync");
+    try {
+      final DataRegionId regionId = new DataRegionId(42);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
+      final RegionProgress committed =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L)));
+      final AtomicReference<ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult>
+          queryResult =
+              new AtomicReference<>(
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      final ConsensusSubscriptionCommitManager original =
+          newCommitManager(systemDir, (group, topic, id) -> queryResult.get());
+      original.initializeStateWithoutTailProposal("cg", "topic", regionId);
+      original.mergeClientCommittedProgress("cg", "topic", regionId, committed);
+
+      final ConsensusSubscriptionCommitManager recovered =
+          newCommitManager(systemDir, (group, topic, id) -> queryResult.get());
+      recovered.initializeStateWithoutTailProposal("cg", "topic", regionId);
+      assertFalse(recovered.isInitialProgressPending("cg", "topic", regionId));
+      final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult activation =
+          recovered.refreshAuthoritativeProgress("cg", "topic", regionId);
+      assertTrue(activation.isAvailable());
+      assertEquals(committed, activation.getRegionProgress());
+
+      // A failed fetch during a restart must not be mistaken for a successful sync.
+      queryResult.set(
+          ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+      final ConsensusSubscriptionCommitManager retry =
+          newCommitManager(systemDir, (group, topic, id) -> queryResult.get());
+      retry.initializeStateWithoutTailProposal("cg", "topic", regionId);
+      assertFalse(retry.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
+      assertTrue(retry.refreshPendingInitialProgress("cg", "topic", regionId));
+      queryResult.set(ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      assertEquals(
+          committed,
+          retry.refreshAuthoritativeProgress("cg", "topic", regionId).getRegionProgress());
+
+      // Once the entry is published, subsequent absence must no longer authorize activation.
+      queryResult.set(
+          ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(committed));
+      assertTrue(retry.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
+      queryResult.set(ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      assertFalse(retry.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
   public void testExplicitSeekKeepsBeginningReplayModeAfterSeekMarkerClears() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
     final File systemDir = temporaryFolder.newFolder("explicitSeekReplayMode");
@@ -1289,6 +1340,15 @@ public class ConsensusSubscriptionCommitStateTest {
       assertTrue(snapshot.hasEmptyReplayStartMode());
       assertTrue(snapshot.isEmptyReplayStartsFromBeginning());
       assertFalse(snapshot.hasEmptyReplayStartAnchor());
+
+      // An explicit seek must not turn an existing region into a newly created one on recovery.
+      final ConsensusSubscriptionCommitManager recovered =
+          newCommitManager(
+              systemDir,
+              (group, topic, id) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      recovered.initializeStateWithoutTailProposal("cg", "topic", regionId);
+      assertFalse(recovered.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
