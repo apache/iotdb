@@ -493,7 +493,7 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
         templateName = ((PipeUnsetSchemaTemplatePlan) plan).getName();
         return checkGlobalStatus(userEntity, PrivilegeType.SYSTEM, templateName, true);
       case PipeDeleteTimeSeries:
-        return checkAllPathsStatus(
+        return checkPathsStatus(
             userEntity,
             PrivilegeType.WRITE_SCHEMA,
             new ArrayList<>(
@@ -536,7 +536,7 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
                   () -> auditObject);
           return StatusUtils.OK;
         } else {
-          return checkAllPathsStatus(
+          return checkPathsStatus(
               userEntity,
               PrivilegeType.WRITE_SCHEMA,
               new ArrayList<>(
@@ -546,7 +546,7 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
               true);
         }
       case PipeDeleteLogicalView:
-        return checkAllPathsStatus(
+        return checkPathsStatus(
             userEntity,
             PrivilegeType.WRITE_SCHEMA,
             new ArrayList<>(
@@ -555,7 +555,7 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
                     .getAllPathPatterns()),
             true);
       case PipeDeactivateTemplate:
-        return checkAllPathsStatus(
+        return checkPathsStatus(
             userEntity,
             PrivilegeType.WRITE_SCHEMA,
             new ArrayList<>(((PipeDeactivateTemplatePlan) plan).getTemplateSetInfo().keySet()),
@@ -883,24 +883,6 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
       final String database,
       final String tableName) {
     return checkTableStatus(userEntity, privilegeType, database, tableName, true, false);
-  }
-
-  private TSStatus checkAllPathsStatus(
-      final IAuditEntity userEntity,
-      final PrivilegeType privilegeType,
-      final List<PartialPath> paths,
-      final boolean isLastCheck) {
-    if (paths.isEmpty()) {
-      return checkPathsStatus(userEntity, privilegeType, paths, isLastCheck);
-    }
-    for (final PartialPath path : paths) {
-      final TSStatus status =
-          checkPathsStatus(userEntity, privilegeType, Collections.singletonList(path), isLastCheck);
-      if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-        return status;
-      }
-    }
-    return StatusUtils.OK;
   }
 
   private TSStatus checkTableStatus(
