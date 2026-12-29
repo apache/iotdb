@@ -22,9 +22,11 @@ package org.apache.iotdb.db.pipe.sink.payload.evolvable.batch;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferTabletBatchReqV2;
 
+import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -84,6 +86,34 @@ public class PipeTabletEventPlainBatchSerializationTest {
       Assert.assertEquals(expected, batch.toTPipeTransferReq().body);
       Assert.assertEquals(3, first.getRowSize());
       Assert.assertEquals(3, second.getRowSize());
+    }
+  }
+
+  @Test
+  public void testMergedVariantTableBatchMatchesStreamWireFormat() throws Exception {
+    final Tablet first = variantTablet(TSDataType.INT32, 7);
+    final Tablet second = variantTablet(TSDataType.DOUBLE, 3.5D);
+    final Tablet expectedTablet = variantTablet(TSDataType.INT32, 7);
+    final Tablet expectedTail = variantTablet(TSDataType.DOUBLE, 3.5D);
+    Assert.assertTrue(expectedTablet.append(expectedTail));
+    try (final PipeTabletEventPlainBatch batch =
+        new PipeTabletEventPlainBatch(1000, 1024 * 1024, null)) {
+      batch.constructBatch(event(first, true, true));
+      batch.constructBatch(event(second, true, true));
+      final ByteBuffer expected =
+          PipeTransferTabletBatchReqV2.toTPipeTransferReq(
+                  Collections.emptyList(),
+                  Collections.singletonList(streamBytes(expectedTablet, true)),
+                  Collections.emptyList(),
+                  Collections.singletonList("test"))
+              .body;
+      Assert.assertEquals(expected, batch.toTPipeTransferReq().body);
+      Assert.assertEquals(2, first.getRowSize());
+      Assert.assertEquals(2, second.getRowSize());
+      Assert.assertEquals(TSDataType.INT32, ((VariantArray) first.getValues()[1]).getValueType(0));
+      Assert.assertTrue(((VariantArray) first.getValues()[1]).isVacant(1));
+      Assert.assertEquals(
+          TSDataType.DOUBLE, ((VariantArray) expectedTablet.getValues()[1]).getValueType(2));
     }
   }
 
@@ -148,6 +178,23 @@ public class PipeTabletEventPlainBatchSerializationTest {
     }
     tablet.addValue(2, 4, -0.0f);
     tablet.addValue(2, 5, -0.0d);
+    return tablet;
+  }
+
+  private static Tablet variantTablet(final TSDataType type, final Object value) {
+    final Tablet tablet =
+        new Tablet(
+            "table1",
+            Arrays.asList("device", "value"),
+            Arrays.asList(TSDataType.STRING, TSDataType.VARIANT),
+            Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+            2);
+    for (int row = 0; row < 2; row++) {
+      tablet.addTimestamp(row, row);
+      tablet.addValue("device", row, "device1");
+    }
+    tablet.addValue("value", 0, type, value);
+    tablet.addValue(1, "value", (String) null);
     return tablet;
   }
 }
