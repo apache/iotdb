@@ -43,9 +43,8 @@ import java.util.List;
  */
 public class UDTFLOF implements UDTF {
   private static final long MAX_LOF_WORKING_MEMORY_BYTES = 64L * 1024 * 1024;
-  private static final long MAX_LOF_DISTANCE_COORDINATE_OPERATIONS_PER_ACCESS = 64L * 1024 * 1024;
-  private static final long MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS =
-      2L * MAX_LOF_DISTANCE_COORDINATE_OPERATIONS_PER_ACCESS;
+  private static final long MAX_LOF_DISTANCE_COORDINATE_OPERATIONS_PER_ACCESS = 256L * 1024 * 1024;
+  private static final long MAX_LOF_NEIGHBOR_HEAP_UPDATE_OPERATIONS_PER_ACCESS = 128L * 1024 * 1024;
   private int multipleK;
   private int dim;
   private static final String DEFAULT_METHOD = "default";
@@ -251,7 +250,7 @@ public class UDTFLOF implements UDTF {
             > MAX_LOF_DISTANCE_COORDINATE_OPERATIONS_PER_ACCESS - distanceCoordinateOperations) {
           throw new UDFException(
               LibraryUdfMessages
-                  .EXCEPTION_LOF_SERIES_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_9A1E82AD);
+                  .EXCEPTION_LOF_SERIES_CALCULATION_EXCEEDS_THE_256_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_048BA136);
         }
         distanceCoordinateOperations += work;
       }
@@ -420,7 +419,7 @@ public class UDTFLOF implements UDTF {
             > MAX_LOF_DISTANCE_COORDINATE_OPERATIONS_PER_ACCESS) {
           throw new UDFException(
               LibraryUdfMessages
-                  .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_551CEFC8);
+                  .EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_256_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_8FBB65B4);
         }
         double[][] knn = new double[size][];
         long[] timestamp = new long[size];

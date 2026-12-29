@@ -28,14 +28,14 @@ public final class LibraryUdfMessages {
   public static final String EXCEPTION_LOF_WORKING_MEMORY_EXCEEDS_THE_64_MIB_LIMIT_A21CB57F =
       "LOF working memory exceeds the 64 MiB limit.";
   public static final String
-      EXCEPTION_LOF_SERIES_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_9A1E82AD =
-          "LOF series calculation exceeds the 64 Mi distance-coordinate operation limit per access window.";
+      EXCEPTION_LOF_SERIES_CALCULATION_EXCEEDS_THE_256_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_048BA136 =
+          "LOF series calculation exceeds the 256 Mi distance-coordinate operation limit per access window.";
   public static final String
       EXCEPTION_LOF_NEIGHBOR_GRAPH_EXCEEDS_THE_64_MIB_WORKING_MEMORY_LIMIT_7BF9B997 =
           "LOF neighbor graph exceeds the 64 MiB working-memory limit.";
   public static final String
-      EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_64_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_551CEFC8 =
-          "LOF calculation exceeds the 64 Mi distance-coordinate operation limit per access window.";
+      EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_256_MI_DISTANCE_COORDINATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_8FBB65B4 =
+          "LOF calculation exceeds the 256 Mi distance-coordinate operation limit per access window.";
   public static final String
       EXCEPTION_LOF_CALCULATION_EXCEEDS_THE_128_MI_NEIGHBOR_HEAP_UPDATE_OPERATION_LIMIT_PER_ACCESS_WINDOW_B6DF8A7C =
           "LOF calculation exceeds the 128 Mi neighbor-heap update-operation limit per access window.";
