@@ -19,8 +19,15 @@
 
 package org.apache.iotdb.pipe.it.dual.treemodel.manual;
 
+import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
+import org.apache.iotdb.commons.client.ClientPoolFactory;
+import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.client.sync.SyncDataNodeInternalServiceClient;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.confignode.rpc.thrift.TDropPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
@@ -28,13 +35,17 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowPipeResp;
 import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.MultiEnvFactory;
+import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.itbase.env.BaseEnv;
+import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.awaitility.Awaitility;
 import org.junit.Before;
 import org.junit.ClassRule;
 import org.junit.rules.ExternalResource;
 
+import java.nio.ByteBuffer;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -42,8 +53,10 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** Shares fixed-topology clusters and resets tree data and authorization state between methods. */
 public abstract class AbstractPipeTreeModelManualSharedClusterIT
@@ -111,6 +124,8 @@ public abstract class AbstractPipeTreeModelManualSharedClusterIT
       // them.
       dropUserPipes(senderEnv);
       dropUserPipes(receiverEnv);
+      waitForUserPipesAbsent(senderEnv);
+      waitForUserPipesAbsent(receiverEnv);
       deleteTreeDatabases(senderEnv);
       deleteTreeDatabases(receiverEnv);
       deleteSchemaTemplates(senderEnv);
@@ -141,10 +156,84 @@ public abstract class AbstractPipeTreeModelManualSharedClusterIT
     }
   }
 
+  private static void waitForUserPipesAbsent(final BaseEnv env) throws Exception {
+    Awaitility.await()
+        .alias("user tree pipes stopped")
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(500, TimeUnit.MILLISECONDS)
+        .atMost(120, TimeUnit.SECONDS)
+        .untilAsserted(
+            () -> {
+              try (final SyncConfigNodeIServiceClient client =
+                  (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
+                final TShowPipeResp response =
+                    client.showPipe(
+                        new TShowPipeReq()
+                            .setIsTableModel(false)
+                            .setUserName(SessionConfig.DEFAULT_USER));
+                assertEquals(
+                    TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+                final List<String> userPipeIds =
+                    response.getPipeInfoList().stream()
+                        .map(TShowPipeInfo::getId)
+                        .filter(id -> !id.startsWith(PipeStaticMeta.SYSTEM_PIPE_PREFIX))
+                        .toList();
+                assertTrue("User pipes are still present: " + userPipeIds, userPipeIds.isEmpty());
+              }
+            });
+  }
+
   private static void deleteTreeDatabases(final BaseEnv env) throws SQLException {
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, false);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, false);
+    }
+  }
+
+  protected void awaitPipeRunning(final String pipeName, final DataNodeWrapper dataNodeWrapper)
+      throws Exception {
+    final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> dataNodeClientManager =
+        new IClientManager.Factory<TEndPoint, SyncDataNodeInternalServiceClient>()
+            .createClientManager(
+                new ClientPoolFactory.SyncDataNodeInternalServiceClientPoolFactory());
+    try {
+      Awaitility.await()
+          .alias(
+              "Pipe " + pipeName + " running on DataNode " + dataNodeWrapper.getIpAndPortString())
+          .pollInSameThread()
+          .pollDelay(0, TimeUnit.MILLISECONDS)
+          .pollInterval(500, TimeUnit.MILLISECONDS)
+          .atMost(120, TimeUnit.SECONDS)
+          .ignoreExceptions()
+          .until(
+              () -> {
+                final TPipeHeartbeatResp response =
+                    getDataNodePipeHeartbeat(dataNodeClientManager, dataNodeWrapper, 0L);
+                for (final ByteBuffer binary : response.getPipeMetaList()) {
+                  final PipeMeta pipeMeta = PipeMeta.deserialize4Coordinator(binary);
+                  if (pipeName.equals(pipeMeta.getStaticMeta().getPipeName())) {
+                    return PipeStatus.RUNNING.equals(pipeMeta.getRuntimeMeta().getStatus().get());
+                  }
+                }
+                return false;
+              });
+    } finally {
+      dataNodeClientManager.close();
+    }
+  }
+
+  private static TPipeHeartbeatResp getDataNodePipeHeartbeat(
+      final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> dataNodeClientManager,
+      final DataNodeWrapper dataNodeWrapper,
+      final long heartbeatId)
+      throws Exception {
+    final TEndPoint endpoint =
+        new TEndPoint(dataNodeWrapper.getInternalAddress(), dataNodeWrapper.getInternalPort());
+    try (final SyncDataNodeInternalServiceClient client =
+        dataNodeClientManager.borrowClient(endpoint)) {
+      return client.pipeHeartbeat(new TPipeHeartbeatReq(heartbeatId));
     }
   }
 

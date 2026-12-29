@@ -376,6 +376,60 @@ public class PipeTaskAgentTest {
     assertFailedPipeDropClearsOnlyItsRateLimiter(true);
   }
 
+  @Test
+  public void testInterruptedPipeDropCanRetryTaskCleanup() throws Exception {
+    final String pipeName = "interrupted_drop_" + System.nanoTime();
+    final long creationTime = System.nanoTime();
+    final AtomicBoolean taskDropped = new AtomicBoolean();
+    final InterruptingDropPipeTaskAgent agent = new InterruptingDropPipeTaskAgent();
+    final PipeMeta pipeMeta = generatePipeMeta(pipeName, creationTime);
+    agent.createPipeForTest(pipeMeta);
+
+    final Field managerField = PipeTaskAgent.class.getDeclaredField("pipeTaskManager");
+    managerField.setAccessible(true);
+    final PipeTaskManager manager = (PipeTaskManager) managerField.get(agent);
+    manager.addPipeTask(
+        pipeMeta.getStaticMeta(),
+        TEST_REGION_ID,
+        new PipeTask() {
+          @Override
+          public void create() {}
+
+          @Override
+          public void drop() {
+            taskDropped.set(true);
+          }
+
+          @Override
+          public void start() {}
+
+          @Override
+          public void stop() {}
+        });
+
+    try {
+      agent.interruptNextRun();
+      try {
+        agent.dropPipeForTest(pipeName, creationTime);
+        Assert.fail("Expected the interrupted pipe drop to fail");
+      } catch (final PipeException expected) {
+        // The DROPPED metadata and task mapping must remain available for retry.
+      }
+      Assert.assertTrue(Thread.interrupted());
+      Assert.assertNotNull(agent.getPipeMetaForTest(pipeName, creationTime));
+      Assert.assertNotNull(manager.getPipeTasks(pipeMeta.getStaticMeta()));
+
+      Assert.assertTrue(agent.dropPipeForTest(pipeName, creationTime));
+      Assert.assertTrue(taskDropped.get());
+      Assert.assertNull(agent.getPipeMetaForTest(pipeName, creationTime));
+    } finally {
+      Thread.interrupted();
+      if (agent.getPipeMetaForTest(pipeName, creationTime) != null) {
+        agent.dropPipeForTest(pipeName, creationTime);
+      }
+    }
+  }
+
   private static void assertFailedPipeDropClearsOnlyItsRateLimiter(final boolean dropByName)
       throws Exception {
     final String pipeName = "failed_drop_rate_limiter_" + System.nanoTime();
@@ -529,7 +583,7 @@ public class PipeTaskAgentTest {
       return true;
     }
 
-    private boolean createPipeForTest(final PipeMeta pipeMeta) throws IllegalPathException {
+    protected boolean createPipeForTest(final PipeMeta pipeMeta) throws IllegalPathException {
       return createPipe(pipeMeta);
     }
 
@@ -537,7 +591,7 @@ public class PipeTaskAgentTest {
       startPipe(pipeName, creationTime);
     }
 
-    private boolean dropPipeForTest(final String pipeName, final long creationTime) {
+    protected boolean dropPipeForTest(final String pipeName, final long creationTime) {
       return dropPipe(pipeName, creationTime);
     }
 
@@ -545,7 +599,7 @@ public class PipeTaskAgentTest {
       return dropPipe(pipeName);
     }
 
-    private PipeMeta getPipeMetaForTest(final String pipeName, final long creationTime) {
+    protected PipeMeta getPipeMetaForTest(final String pipeName, final long creationTime) {
       return pipeMetaKeeper.getPipeMeta(pipeName, creationTime);
     }
 
@@ -601,6 +655,26 @@ public class PipeTaskAgentTest {
     @Override
     protected Map<Integer, PipeTask> buildPipeTasks(final PipeMeta pipeMetaFromCoordinator) {
       return Map.of(TEST_REGION_ID, pipeTask);
+    }
+  }
+
+  private static class InterruptingDropPipeTaskAgent extends DummyPipeTaskAgent {
+
+    private boolean interruptNextRun;
+
+    private void interruptNextRun() {
+      interruptNextRun = true;
+    }
+
+    @Override
+    public void runPipeTasks(
+        final Collection<PipeTask> pipeTasks, final Consumer<PipeTask> runSingle) {
+      if (interruptNextRun) {
+        interruptNextRun = false;
+        Thread.currentThread().interrupt();
+        throw new PipeException("Interrupted while dropping pipe tasks");
+      }
+      super.runPipeTasks(pipeTasks, runSingle);
     }
   }
 

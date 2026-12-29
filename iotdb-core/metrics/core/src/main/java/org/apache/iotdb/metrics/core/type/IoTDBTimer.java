@@ -29,25 +29,33 @@ import org.slf4j.LoggerFactory;
 
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 public class IoTDBTimer extends AbstractMetricMBean implements Timer, IoTDBTimerMBean {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(IoTDBTimer.class);
-  io.micrometer.core.instrument.Timer timer;
+  private final RollingDistribution distribution;
 
-  public IoTDBTimer(io.micrometer.core.instrument.Timer timer) {
-    this.timer = timer;
+  public IoTDBTimer() {
+    this(System::currentTimeMillis);
+  }
+
+  public IoTDBTimer(LongSupplier clockMillis) {
+    distribution = new RollingDistribution(clockMillis, TimeUnit.SECONDS.toNanos(1));
   }
 
   @Override
   public void update(long duration, TimeUnit unit) {
-    timer.record(duration, unit);
+    if (duration >= 0) {
+      long nanos = unit.toNanos(duration);
+      distribution.record(nanos);
+    }
   }
 
   @Override
   public HistogramSnapshot takeSnapshot() {
     try {
-      return new IoTDBTimerHistogramSnapshot(timer);
+      return distribution.snapshot();
     } catch (ArrayIndexOutOfBoundsException e) {
       LOGGER.warn(
           MetricsCoreMessages
@@ -59,7 +67,7 @@ public class IoTDBTimer extends AbstractMetricMBean implements Timer, IoTDBTimer
 
   @Override
   public double getSum() {
-    return Optional.ofNullable(takeSnapshot()).map(HistogramSnapshot::getSum).orElse(0.0);
+    return distribution.sum();
   }
 
   @Override
@@ -93,6 +101,6 @@ public class IoTDBTimer extends AbstractMetricMBean implements Timer, IoTDBTimer
 
   @Override
   public long getCount() {
-    return timer.count();
+    return distribution.count();
   }
 }

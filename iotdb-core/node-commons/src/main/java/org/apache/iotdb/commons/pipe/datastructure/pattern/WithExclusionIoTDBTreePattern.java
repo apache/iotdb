@@ -115,7 +115,7 @@ public class WithExclusionIoTDBTreePattern extends IoTDBTreePatternOperations {
 
   @Override
   public List<PartialPath> getBaseInclusionPaths() {
-    throw new UnsupportedOperationException();
+    return inclusionPattern.getBaseInclusionPaths();
   }
 
   //////////////////////////// IoTDB Tree Pattern Operations ////////////////////////////
