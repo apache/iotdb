@@ -613,6 +613,9 @@ public class QueryDataSetUtils {
     validateRowCount(size, Integer.MAX_VALUE);
 
     if (decodedSizeBudget.maximumSize != Long.MAX_VALUE) {
+      if (isFixedWidthTablet(types)) {
+        return readFixedWidthTabletValuesFromBuffer(buffer, types, size, decodedSizeBudget);
+      }
       // RPC requests have a finite budget, so validate and account for each column before its
       // values are allocated. The unlimited overload validates the whole buffer before decoding.
       return readTabletValuesFromBufferWithIncrementalValidation(
@@ -639,6 +642,36 @@ public class QueryDataSetUtils {
     }
     decodedSizeBudget.consumeDecodedAllocation(allocationSize);
 
+    Object[] values = new Object[columns];
+    for (int i = 0; i < columns; i++) {
+      values[i] = readFixedWidthValues(buffer, types[i], size);
+    }
+    return values;
+  }
+
+  private static boolean isFixedWidthTablet(TSDataType[] types) {
+    for (TSDataType type : types) {
+      switch (type) {
+        case BOOLEAN, INT32, INT64, FLOAT, DOUBLE, DATE, TIMESTAMP:
+          break;
+        default:
+          return false;
+      }
+    }
+    return true;
+  }
+
+  private static Object[] readFixedWidthTabletValuesFromBuffer(
+      ByteBuffer buffer, TSDataType[] types, int size, DecodedSizeBudget decodedSizeBudget) {
+    int columns = types.length;
+    long allocationSize = getArrayAllocationSize(columns, ARRAY_REFERENCE_SIZE);
+    long bufferSize = 0L;
+    for (TSDataType type : types) {
+      allocationSize += getTabletColumnArrayAllocationSize(type, size);
+      bufferSize += (long) size * getMinimumBytesPerValue(type);
+    }
+    validateBufferSize(bufferSize, buffer.remaining());
+    decodedSizeBudget.consumeDecodedAllocation(allocationSize);
     Object[] values = new Object[columns];
     for (int i = 0; i < columns; i++) {
       values[i] = readFixedWidthValues(buffer, types[i], size);
