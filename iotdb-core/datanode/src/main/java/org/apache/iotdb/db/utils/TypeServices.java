@@ -3829,6 +3829,7 @@ public class TypeServices {
         PIPE_INSERT_EVENT_VALUE_LIST_TYPE_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> ignored -> type;
                   case BOOLEAN,
                       INT32,
                       INT64,
@@ -3843,7 +3844,7 @@ public class TypeServices {
                   case DATE ->
                       isDateStoredAsLocalDate ->
                           isDateStoredAsLocalDate ? type : Type.fromTsDataType(TSDataType.INT32);
-                  case ROW, UNKNOWN, VECTOR, VARIANT ->
+                  case ROW, UNKNOWN, VECTOR ->
                       ignored -> {
                         throw new UnSupportedDataTypeException(
                                 DataNodePipeMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
