@@ -53,6 +53,10 @@ public class PipeTaskCoordinatorLock {
         Thread.currentThread().getName());
   }
 
+  public boolean tryLockImmediately() {
+    return semaphore.tryAcquire();
+  }
+
   public boolean tryLock() {
     try {
       LOGGER.debug(

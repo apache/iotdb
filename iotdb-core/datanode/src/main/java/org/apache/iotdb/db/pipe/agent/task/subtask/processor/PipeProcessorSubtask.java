@@ -42,6 +42,7 @@ import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.pipe.metric.processor.PipeProcessorMetrics;
 import org.apache.iotdb.db.pipe.processor.iotconsensusv2.IoTConsensusV2Processor;
+import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.db.storageengine.StorageEngine;
 import org.apache.iotdb.pipe.api.PipeProcessor;
 import org.apache.iotdb.pipe.api.event.Event;
@@ -55,6 +56,7 @@ import org.apache.tsfile.external.commons.lang3.exception.ExceptionUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -63,6 +65,8 @@ import java.util.concurrent.atomic.AtomicReference;
 public class PipeProcessorSubtask extends PipeReportableSubtask {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeProcessorSubtask.class);
+  private static final String OUT_OF_MEMORY_LOG_DEDUPLICATION_KEY =
+      "PipeRuntimeOutOfMemoryCriticalException";
 
   private static final AtomicReference<PipeProcessorSubtaskWorkerManager> subtaskWorkerManager =
       new AtomicReference<>();
@@ -288,10 +292,7 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
       throw e;
     } catch (final PipeRuntimeOutOfMemoryCriticalException e) {
       recordResourceFailure(event, PipeResourceFailureType.MEMORY_TIMEOUT);
-      PipeLogger.log(
-          LOGGER::info,
-          DataNodePipeMessages.TEMPORARILY_OUT_OF_MEMORY_IN_PIPE_EVENT_PROCESSING,
-          e.getMessage());
+      logOutOfMemory(e.getMessage());
       return false;
     } catch (final Exception e) {
       final Throwable rootCause = ExceptionUtils.getRootCause(e);
@@ -301,10 +302,7 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
       }
       if (rootCause instanceof PipeRuntimeOutOfMemoryCriticalException) {
         recordResourceFailure(event, PipeResourceFailureType.MEMORY_TIMEOUT);
-        PipeLogger.log(
-            LOGGER::info,
-            DataNodePipeMessages.TEMPORARILY_OUT_OF_MEMORY_IN_PIPE_EVENT_PROCESSING,
-            e.getMessage());
+        logOutOfMemory(e.getMessage());
         return false;
       }
       if (!isClosed.get()) {
@@ -472,5 +470,18 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
           .recordPipeResourceFailure(
               enrichedEvent.getPipeName(), enrichedEvent.getCreationTime(), failureType);
     }
+  }
+
+  private static void logOutOfMemory(final String message) {
+    final Map<String, Integer> memoryHoldingEventCounts =
+        PipeDataNodeResourceManager.memory().getMemoryHoldingEventCounts();
+    PipeLogger.logWithDeduplicationKey(
+        LOGGER::info,
+        OUT_OF_MEMORY_LOG_DEDUPLICATION_KEY
+            + ":"
+            + String.join(",", memoryHoldingEventCounts.keySet()),
+        DataNodePipeMessages.TEMPORARILY_OUT_OF_MEMORY_IN_PIPE_EVENT_PROCESSING,
+        memoryHoldingEventCounts,
+        message);
   }
 }
