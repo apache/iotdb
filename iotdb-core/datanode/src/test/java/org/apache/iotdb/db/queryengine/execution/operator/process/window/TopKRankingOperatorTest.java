@@ -37,6 +37,7 @@ import org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceStateM
 import org.apache.iotdb.db.queryengine.execution.operator.OperatorContext;
 import org.apache.iotdb.db.queryengine.execution.operator.process.TreeLinearFillOperator;
 
+import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
@@ -265,6 +266,55 @@ public class TopKRankingOperatorTest {
     }
   }
 
+  @Test
+  public void testTopKKeepsNullValues() throws Exception {
+    DriverContext driver = createDriverContext();
+    List<TSDataType> types = Arrays.asList(TSDataType.TIMESTAMP, TSDataType.TEXT, TSDataType.INT32);
+    Operator child =
+        new ChildOperator(
+            new long[][] {{1, 2, 3, 4}},
+            new String[][] {{"d1", "d1", null, "d1"}},
+            new Integer[][] {{7, null, null, 3}},
+            driver);
+    List<String> rows = new ArrayList<>();
+    try (TopKRankingOperator operator =
+        new TopKRankingOperator(
+            driver.getOperatorContexts().get(0),
+            child,
+            TopKRankingNode.RankingType.ROW_NUMBER,
+            types,
+            Arrays.asList(0, 1, 2),
+            Collections.singletonList(1),
+            Collections.singletonList(TSDataType.TEXT),
+            Collections.singletonList(2),
+            Collections.singletonList(SortOrder.ASC_NULLS_FIRST),
+            2,
+            false,
+            Optional.empty(),
+            10,
+            Optional.empty())) {
+      int calls = 0;
+      while (!operator.isFinished()) {
+        assertTrue("TopK must finish", ++calls < 1000);
+        TsBlock block = operator.hasNext() ? operator.next() : null;
+        for (int i = 0; block != null && i < block.getPositionCount(); i++) {
+          Column device = block.getColumn(1);
+          Column value = block.getColumn(2);
+          rows.add(
+              String.join(
+                  ",",
+                  String.valueOf(block.getColumn(0).getLong(i)),
+                  device.isNull(i)
+                      ? "null"
+                      : device.getBinary(i).getStringValue(TSFileConfig.STRING_CHARSET),
+                  value.isNull(i) ? "null" : String.valueOf(value.getInt(i)),
+                  String.valueOf(block.getColumn(3).getLong(i))));
+        }
+      }
+    }
+    assertEquals(Arrays.asList("2,d1,null,1", "4,d1,3,2", "3,null,null,1"), rows);
+  }
+
   private void verifyTopKResultsByPartition(
       long[][] timeArray,
       String[][] deviceArray,
@@ -445,13 +495,27 @@ public class TopKRankingOperatorTest {
     private int index;
     private final long[][] timeArray;
     private final String[][] deviceArray;
-    private final int[][] valueArray;
+    private final Integer[][] valueArray;
     private final DriverContext driverContext;
 
     ChildOperator(
         long[][] timeArray,
         String[][] deviceArray,
         int[][] valueArray,
+        DriverContext driverContext) {
+      this(
+          timeArray,
+          deviceArray,
+          Arrays.stream(valueArray)
+              .map(values -> Arrays.stream(values).boxed().toArray(Integer[]::new))
+              .toArray(Integer[][]::new),
+          driverContext);
+    }
+
+    ChildOperator(
+        long[][] timeArray,
+        String[][] deviceArray,
+        Integer[][] valueArray,
         DriverContext driverContext) {
       this.timeArray = timeArray;
       this.deviceArray = deviceArray;
@@ -476,10 +540,18 @@ public class TopKRankingOperatorTest {
               Arrays.asList(TSDataType.TIMESTAMP, TSDataType.TEXT, TSDataType.INT32));
       for (int i = 0; i < timeArray[index].length; i++) {
         builder.getColumnBuilder(0).writeLong(timeArray[index][i]);
-        builder
-            .getColumnBuilder(1)
-            .writeBinary(new Binary(deviceArray[index][i], TSFileConfig.STRING_CHARSET));
-        builder.getColumnBuilder(2).writeInt(valueArray[index][i]);
+        if (deviceArray[index][i] == null) {
+          builder.getColumnBuilder(1).appendNull();
+        } else {
+          builder
+              .getColumnBuilder(1)
+              .writeBinary(new Binary(deviceArray[index][i], TSFileConfig.STRING_CHARSET));
+        }
+        if (valueArray[index][i] == null) {
+          builder.getColumnBuilder(2).appendNull();
+        } else {
+          builder.getColumnBuilder(2).writeInt(valueArray[index][i]);
+        }
       }
       builder.declarePositions(timeArray[index].length);
       index++;

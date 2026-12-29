@@ -169,7 +169,11 @@ public class GroupedTopNRowNumberBuilder implements GroupedTopNBuilder {
         for (int i = 0; i < sourceTypes.size(); i++) {
           ColumnBuilder builder = tsBlockBuilder.getColumnBuilder(i);
           Column column = tsBlock.getColumn(i);
-          builder.write(column, position);
+          if (column.isNull(position)) {
+            builder.appendNull();
+          } else {
+            builder.write(column, position);
+          }
         }
         if (produceRowNumber) {
           ColumnBuilder builder = tsBlockBuilder.getColumnBuilder(sourceTypes.size());

@@ -55,6 +55,10 @@ public class IoTDBWindowFunction3IT {
         "insert into readings(time, device, seq, v) values "
             + "(1, 'd1', 1, 10), (2, 'd1', 2, null), (3, 'd1', 3, null), "
             + "(4, 'd1', 4, null), (5, 'd1', 5, 20), (6, 'd1', 6, -20)",
+        "create table nullable_fields (device string tag, seq int32 field, i int32 field, s string field)",
+        "insert into nullable_fields(time, device, seq, i, s) values "
+            + "(1, 'd1', 1, null, null), (2, 'd1', 2, 2, null), "
+            + "(3, 'd1', 3, null, 'c'), (4, 'd1', 4, 4, 'd')",
         "create table stock_rank_cases (symbol string tag, amplitude float field, close_hfq float field, ma_3 float field, ma_5 float field, ma_13 float field, ma_64 float field, ma_120 float field)",
         "insert into stock_rank_cases values (2026-03-20T00:00:00.000+08:00, '600000', 0.023391813, 131.21382, 129.4694, 127.74202, 136.61397, 146.17342, 124.21007)",
         "insert into stock_rank_cases values (2026-03-27T00:00:00.000+08:00, '600000', 0.03696498, 127.89519, 130.02252, 128.07388, 134.97429, 146.16643, 124.58377)",
@@ -337,6 +341,15 @@ public class IoTDBWindowFunction3IT {
         "SELECT * FROM (SELECT *, row_number() OVER (PARTITION BY device ORDER BY value, time) as rn FROM demo) WHERE rn <= 2 ORDER BY device, time",
         expectedHeader,
         retArray,
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void testPushDownFilterIntoWindowWithNullValues() {
+    tableResultSetEqualTest(
+        "SELECT device, seq, i, s, rn FROM (SELECT *, row_number() OVER (PARTITION BY device ORDER BY i NULLS FIRST, seq) as rn FROM nullable_fields) WHERE rn <= 3 ORDER BY rn",
+        new String[] {"device", "seq", "i", "s", "rn"},
+        new String[] {"d1,1,null,null,1,", "d1,3,null,c,2,", "d1,2,2,null,3,"},
         DATABASE_NAME);
   }
 
