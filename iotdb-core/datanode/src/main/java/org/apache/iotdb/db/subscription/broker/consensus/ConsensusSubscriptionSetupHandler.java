@@ -1015,7 +1015,7 @@ public class ConsensusSubscriptionSetupHandler {
         final boolean retainProgressAfterUnsubscribe =
             retainConfiguredProgress
                 && Objects.nonNull(topicConfig)
-                && shouldRetainProgressAfterUnsubscribe(topicName, topicConfig);
+                && shouldRetainProgressAfterUnsubscribe(topicConfig);
         SubscriptionAgent.broker()
             .unbindConsensusPrefetchingQueue(
                 consumerGroupId, topicName, retainProgressAfterUnsubscribe);
@@ -1078,7 +1078,7 @@ public class ConsensusSubscriptionSetupHandler {
                 .get(topicName);
         if (Objects.isNull(topicConfig)
             || !topicConfig.isIncrementalMode()
-            || !shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)) {
+            || !shouldRetainProgressAfterUnsubscribe(topicConfig)) {
           if (Objects.nonNull(serverImpl)) {
             ConsensusSubscriptionWalRetention.unregisterDetached(
                 consumerGroupId, topicName, groupId, serverImpl);
@@ -1183,7 +1183,7 @@ public class ConsensusSubscriptionSetupHandler {
         .forEach(
             (topicName, topicConfig) -> {
               if (topicConfig.isIncrementalMode()
-                  && shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)) {
+                  && shouldRetainProgressAfterUnsubscribe(topicConfig)) {
                 retainedTopicNames.add(topicName);
               }
             });
@@ -1250,7 +1250,7 @@ public class ConsensusSubscriptionSetupHandler {
       final IoTConsensusServerImpl serverImpl =
           Objects.nonNull(ioTConsensus) ? ioTConsensus.getImpl(groupId) : null;
       if (topicConfig.isIncrementalMode()
-          && shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)
+          && shouldRetainProgressAfterUnsubscribe(topicConfig)
           && Objects.nonNull(serverImpl)) {
         ConsensusSubscriptionWalRetention.registerDetached(
             consumerGroupId,
@@ -1267,8 +1267,7 @@ public class ConsensusSubscriptionSetupHandler {
         commitManager.removeState(consumerGroupId, topicName, groupId);
       }
     }
-    if (!topicConfig.isIncrementalMode()
-        || !shouldRetainProgressAfterUnsubscribe(topicName, topicConfig)) {
+    if (!topicConfig.isIncrementalMode() || !shouldRetainProgressAfterUnsubscribe(topicConfig)) {
       for (final ConsensusSubscriptionCommitManager.PersistedTopicKey topicKey :
           commitManager.getPersistedTopicStartIndexKeys()) {
         if (!topicName.equals(topicKey.getTopicName())) {
@@ -1286,10 +1285,8 @@ public class ConsensusSubscriptionSetupHandler {
     }
   }
 
-  static boolean shouldRetainProgressAfterUnsubscribe(
-      final String topicName, final TopicConfig topicConfig) {
-    return topicConfig.isProgressRetainedAfterUnsubscribe()
-        || TopicConstant.isStreamNodeTopicName(topicName);
+  static boolean shouldRetainProgressAfterUnsubscribe(final TopicConfig topicConfig) {
+    return topicConfig.isProgressRetainedAfterUnsubscribe();
   }
 
   public static void handleNewSubscriptions(

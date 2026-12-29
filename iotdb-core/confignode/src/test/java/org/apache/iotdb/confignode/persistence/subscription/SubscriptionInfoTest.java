@@ -68,19 +68,26 @@ public class SubscriptionInfoTest {
     final String consumerGroupId = "consumer-group";
     final String consumerId = "consumer";
     final String streamTopicName = TopicConstant.STREAM_NODE_TOPIC_NAME_PREFIX + "stream";
+    final String userPrefixTopicName = TopicConstant.STREAM_NODE_TOPIC_NAME_PREFIX + "user";
     final String userTopicName = "user-topic";
     final SubscriptionInfo subscriptionInfo = new SubscriptionInfo();
-    final Map<String, String> topicAttributes =
+    final Map<String, String> streamTopicAttributes = new HashMap<>();
+    streamTopicAttributes.put(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
+    streamTopicAttributes.put(TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, "true");
+    final Map<String, String> userTopicAttributes =
         Collections.singletonMap(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
     subscriptionInfo.createTopic(
-        new CreateTopicPlan(new TopicMeta(streamTopicName, 1L, topicAttributes)));
+        new CreateTopicPlan(new TopicMeta(streamTopicName, 1L, streamTopicAttributes)));
     subscriptionInfo.createTopic(
-        new CreateTopicPlan(new TopicMeta(userTopicName, 1L, topicAttributes)));
+        new CreateTopicPlan(new TopicMeta(userPrefixTopicName, 1L, userTopicAttributes)));
+    subscriptionInfo.createTopic(
+        new CreateTopicPlan(new TopicMeta(userTopicName, 1L, userTopicAttributes)));
 
     final ConsumerGroupMeta subscribedMeta =
         new ConsumerGroupMeta(
             consumerGroupId, 1L, new ConsumerMeta(consumerId, 1L, Collections.emptyMap()));
-    subscribedMeta.addSubscription(consumerId, Set.of(streamTopicName, userTopicName));
+    subscribedMeta.addSubscription(
+        consumerId, Set.of(streamTopicName, userPrefixTopicName, userTopicName));
     subscriptionInfo.alterConsumerGroup(new AlterConsumerGroupPlan(subscribedMeta));
 
     final CommitProgressKeeper keeper = subscriptionInfo.getCommitProgressKeeper();
@@ -88,14 +95,19 @@ public class SubscriptionInfoTest {
         CommitProgressKeeper.generateKey(consumerGroupId, streamTopicName, "DataRegion[1]", 1);
     final String userProgressKey =
         CommitProgressKeeper.generateKey(consumerGroupId, userTopicName, "DataRegion[1]", 1);
+    final String userPrefixProgressKey =
+        CommitProgressKeeper.generateKey(consumerGroupId, userPrefixTopicName, "DataRegion[1]", 1);
     keeper.updateRegionProgress(streamProgressKey, ByteBuffer.wrap(new byte[] {1}));
     keeper.updateRegionProgress(userProgressKey, ByteBuffer.wrap(new byte[] {1}));
+    keeper.updateRegionProgress(userPrefixProgressKey, ByteBuffer.wrap(new byte[] {1}));
 
     final ConsumerGroupMeta unsubscribedMeta = subscribedMeta.deepCopy();
-    unsubscribedMeta.removeSubscription(consumerId, Set.of(streamTopicName, userTopicName));
+    unsubscribedMeta.removeSubscription(
+        consumerId, Set.of(streamTopicName, userPrefixTopicName, userTopicName));
     subscriptionInfo.alterConsumerGroup(new AlterConsumerGroupPlan(unsubscribedMeta));
 
     Assert.assertNotNull(keeper.getRegionProgress(streamProgressKey));
+    Assert.assertNull(keeper.getRegionProgress(userPrefixProgressKey));
     Assert.assertNull(keeper.getRegionProgress(userProgressKey));
     Assert.assertTrue(subscriptionInfo.isConsumerGroupExisted(consumerGroupId));
   }
