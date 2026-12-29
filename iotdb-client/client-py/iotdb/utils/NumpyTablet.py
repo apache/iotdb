@@ -86,6 +86,15 @@ class NumpyTablet(object):
         for i, data_type in enumerate(data_types):
             column = values[i]
             dtype = data_type.np_dtype()
+            if data_type == TSDataType.BLOB and column.dtype.names is not None:
+                if len(column.dtype.names) == 1:
+                    column = column[column.dtype.names[0]]
+                    values[i] = column
+                else:
+                    raise TypeError(
+                        "BLOB column must have at most one structured field"
+                    )
+
             if (
                 data_type == TSDataType.BLOB
                 and column.dtype.kind in "OV"
