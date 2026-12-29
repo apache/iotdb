@@ -233,6 +233,15 @@ public class IoTDBMQTTMaxConnectionIT {
                           && info.getLogInTime() == firstLoginTime);
                   assertTrue(establishedConnection.isConnected());
                 });
+
+        establishedConnection.disconnect();
+        Awaitility.await("the original MQTT connection is released")
+            .atMost(10, TimeUnit.SECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .until(() -> countMqttConnections(session) == 0);
+
+        // CONNACK 0x04 also covers invalid credentials. Retry the same login with a free slot.
+        assertEquals(0, connectAndReadReturnCode(clientId, otherUser, otherPassword));
       }
     } finally {
       if (establishedConnection.isConnected()) {

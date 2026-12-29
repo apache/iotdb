@@ -300,7 +300,7 @@ public class MqttSessionRegistryTest {
               session.setLogin(true);
               if (loginCalls.getAndIncrement() == 0) {
                 firstLoginEntered.countDown();
-                releaseFirstLogin.await(10, TimeUnit.SECONDS);
+                assertTrue(releaseFirstLogin.await(10, TimeUnit.SECONDS));
               }
               BasicOpenSessionResp response = new BasicOpenSessionResp();
               response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
@@ -358,7 +358,7 @@ public class MqttSessionRegistryTest {
                 session.setUsername(invocation.getArgument(1));
                 session.setLogin(true);
                 firstLoginEntered.countDown();
-                releaseFirstLogin.await(10, TimeUnit.SECONDS);
+                assertTrue(releaseFirstLogin.await(10, TimeUnit.SECONDS));
                 response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
               } else if (call == 1) {
                 response.setCode(TSStatusCode.USER_LOGIN_LOCKED.getStatusCode());
@@ -413,7 +413,7 @@ public class MqttSessionRegistryTest {
               session.setUsername(invocation.getArgument(1));
               session.setLogin(true);
               firstLoginEntered.countDown();
-              releaseFirstLogin.await(10, TimeUnit.SECONDS);
+              assertTrue(releaseFirstLogin.await(10, TimeUnit.SECONDS));
               BasicOpenSessionResp response = new BasicOpenSessionResp();
               response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
               return response;
@@ -466,7 +466,7 @@ public class MqttSessionRegistryTest {
               session.setUsername(invocation.getArgument(1));
               session.setLogin(true);
               loginEntered.countDown();
-              releaseLogin.await(10, TimeUnit.SECONDS);
+              assertTrue(releaseLogin.await(10, TimeUnit.SECONDS));
               BasicOpenSessionResp response = new BasicOpenSessionResp();
               response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
               return response;
