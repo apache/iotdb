@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.plan.planner.distribution;
 
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
+import org.apache.iotdb.common.rpc.thrift.TAggregationType;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
 import org.apache.iotdb.common.rpc.thrift.TSeriesPartitionSlot;
 import org.apache.iotdb.common.rpc.thrift.TTimePartitionSlot;
@@ -1783,6 +1784,7 @@ public class SourceRewriter extends BaseSourceRewriter<DistributionPlanContext> 
               originalDescriptor, context.queryContext.getTypeProvider());
         }
       }
+      removeRedundantAggregationsForAvg(descriptorList);
       handle.setAggregationDescriptorList(descriptorList);
     }
 
@@ -1838,7 +1840,36 @@ public class SourceRewriter extends BaseSourceRewriter<DistributionPlanContext> 
         descriptorList.add(descriptor);
         updateTypeProviderByPartialAggregation(descriptor, context.queryContext.getTypeProvider());
       }
+      if (level > 0) {
+        removeRedundantAggregationsForAvg(descriptorList);
+      }
       handle.setGroupByLevelDescriptors(descriptorList);
+    }
+  }
+
+  // Intermediate AVG already emits COUNT and SUM. The next aggregation consumes every
+  // occurrence of a column, so emit each only once for the same group and inputs.
+  private static void removeRedundantAggregationsForAvg(
+      List<? extends AggregationDescriptor> descriptors) {
+    Map<String, Set<Expression>> avgInputs = new HashMap<>();
+    for (AggregationDescriptor descriptor : descriptors) {
+      if (descriptor.getAggregationType() == TAggregationType.AVG) {
+        avgInputs.put(
+            descriptor.getParametersString(), new HashSet<>(descriptor.getInputExpressions()));
+      }
+    }
+    if (!avgInputs.isEmpty()) {
+      descriptors.removeIf(
+          d -> {
+            if (d.getAggregationType() != TAggregationType.SUM
+                && d.getAggregationType() != TAggregationType.COUNT) {
+              return false;
+            }
+            Set<Expression> inputs = avgInputs.get(d.getParametersString());
+            return inputs != null
+                && inputs.size() == d.getInputExpressions().size()
+                && inputs.containsAll(d.getInputExpressions());
+          });
     }
   }
 

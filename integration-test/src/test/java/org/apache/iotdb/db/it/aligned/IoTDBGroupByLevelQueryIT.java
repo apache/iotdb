@@ -46,6 +46,9 @@ public class IoTDBGroupByLevelQueryIT {
     EnvFactory.getEnv()
         .getConfig()
         .getCommonConfig()
+        // Keep both sg1 devices in the same region, separate from sg2.
+        .setDataRegionGroupExtensionPolicy("CUSTOM")
+        .setDefaultDataRegionGroupNumPerDatabase(1)
         .setEnableSeqSpaceCompaction(false)
         .setEnableUnseqSpaceCompaction(false)
         .setEnableCrossSpaceCompaction(false)
@@ -161,6 +164,33 @@ public class IoTDBGroupByLevelQueryIT {
         "select sum(s2) from root.*.* where time>=2 group by ([1,41),10ms), level=2",
         retArray5,
         columnNames5);
+  }
+
+  @Test
+  public void avgWithSumAndCountByLevelTest() {
+    resultSetEqualTest(
+        "select sum(s2), avg(s2) from root.*.* group by level=1",
+        new double[][] {{131111, 131111.0 / 58, 510, 25.5}},
+        new String[] {
+          "sum(root.sg1.*.s2)", "avg(root.sg1.*.s2)", "sum(root.sg2.*.s2)", "avg(root.sg2.*.s2)"
+        });
+
+    resultSetEqualTest(
+        "select avg(s2), count(s2), count(s1) from root.*.* group by level=1",
+        new double[][] {{131111.0 / 58, 58, 39, 25.5, 20, 20}},
+        new String[] {
+          "avg(root.sg1.*.s2)",
+          "count(root.sg1.*.s2)",
+          "count(root.sg1.*.s1)",
+          "avg(root.sg2.*.s2)",
+          "count(root.sg2.*.s2)",
+          "count(root.sg2.*.s1)"
+        });
+
+    resultSetEqualTest(
+        "select sum(s2), count(s2), avg(s2) from root.sg1.* group by ([1,11),10ms,5ms), level=1",
+        new double[][] {{104, 18, 104.0 / 18}, {80, 10, 8}},
+        new String[] {"sum(root.sg1.*.s2)", "count(root.sg1.*.s2)", "avg(root.sg1.*.s2)"});
   }
 
   @Test
