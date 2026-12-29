@@ -206,9 +206,8 @@ public class SessionUtils {
   }
 
   /**
-   * Keep VARIANT fields even when all values are null so time-only rows survive. Remove other FIELD
-   * columns that are entirely null within {@code [0, rowSize)} according to BitMap. TAG / ATTRIBUTE
-   * columns are always kept. Does not mutate the input tablet.
+   * Remove FIELD columns that are entirely null within {@code [0, rowSize)} according to BitMap.
+   * TAG / ATTRIBUTE columns are always kept. Does not mutate the input tablet.
    *
    * @param tablet source tablet
    * @return the same instance if nothing to drop; a new tablet with remaining columns; or {@code
@@ -245,7 +244,6 @@ public class SessionUtils {
 
       boolean drop =
           isField
-              && schemas.get(i).getType() != TSDataType.VARIANT
               && schemas.get(i).getMeasurementName() != null
               && i < bitMaps.length
               && isColumnAllNull(bitMaps[i], rowSize);
