@@ -54,7 +54,7 @@ final class SessionTypeServices {
             case DOUBLE -> value -> Double.BYTES;
             case TEXT, STRING, OBJECT -> value -> Integer.BYTES + getTextBytes(value).length;
             case BLOB -> value -> Integer.BYTES + ((Binary) value).getValues().length;
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 value -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };
@@ -86,7 +86,7 @@ final class SessionTypeServices {
                   buffer.put(bytes);
                 };
             // OBJECT was accepted by length calculation historically, but not by value writing.
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (value, buffer) -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };
@@ -113,7 +113,7 @@ final class SessionTypeServices {
                       }
                       return occupation;
                     };
-                case ROW, UNKNOWN, VECTOR ->
+                case VARIANT, ROW, UNKNOWN, VECTOR ->
                     (values, columnIndex, rowSize) -> {
                       throw unsupportedTabletDataType(type.getTypeEnum());
                     };
@@ -184,7 +184,7 @@ final class SessionTypeServices {
                             : EMPTY_DATE_INT);
                   }
                 };
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (tablet, columnIndex, valueBuffer) -> {
                   throw unsupportedTabletDataType(type.getTypeEnum());
                 };
@@ -271,7 +271,7 @@ final class SessionTypeServices {
                     encoder.encode(lastNonNullValue, outputStream);
                   }
                 };
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (tablet, columnIndex, encoder, outputStream) -> {
                   throw unsupportedTabletDataType(type.getTypeEnum());
                 };
@@ -376,7 +376,7 @@ final class SessionTypeServices {
                     throw new IllegalStateException(e);
                   }
                 };
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (tablet, columnIndex, outputStream) -> {
                   throw unsupportedTabletDataType(type.getTypeEnum());
                 };
@@ -395,7 +395,7 @@ final class SessionTypeServices {
             case INT64, DOUBLE, TIMESTAMP -> Long.BYTES;
             case TEXT, STRING, BLOB, OBJECT -> Integer.BYTES;
             // the writer refuses these types
-            case ROW, UNKNOWN, VECTOR -> 0;
+            case VARIANT, ROW, UNKNOWN, VECTOR -> 0;
           };
 
   private static final TypeService<ValueListSorter> VALUE_LIST_SORTER_SERVICE =
@@ -464,7 +464,7 @@ final class SessionTypeServices {
                   }
                   return sortedValues;
                 };
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (valueList, index) -> {
                   throw unsupportedValueListDataType(type.getTypeEnum());
                 };

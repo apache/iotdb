@@ -35,8 +35,6 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticBinaryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticUnaryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BinaryLiteral;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BooleanLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Cast;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CoalesceExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Columns;
@@ -46,12 +44,10 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CurrentTime;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.CurrentUser;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DecimalLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DereferenceExpression;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ExistsPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Extract;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FieldReference;
-import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FloatLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FrameBound;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.GenericLiteral;
@@ -62,6 +58,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNotNullPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IsNullPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LikePredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Literal;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
@@ -365,6 +362,27 @@ public class ExpressionAnalyzer {
 
   public Map<NodeRef<Expression>, Type> getExpressionTypes() {
     return unmodifiableMap(expressionTypes);
+  }
+
+  /**
+   * Returns the type of a simple SQL literal. SQL NULL has type UNKNOWN. A null result leaves
+   * specialized literals to the caller's visitor.
+   */
+  @Nullable
+  public static Type getLiteralType(Literal literal) {
+    return switch (literal.getExpressionType()) {
+      case LONG_LITERAL -> {
+        long value = ((LongLiteral) literal).getParsedValue();
+        yield value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE ? INT32 : INT64;
+      }
+      case DOUBLE_LITERAL -> DOUBLE;
+      case FLOAT_LITERAL -> FLOAT;
+      case BOOLEAN_LITERAL -> BOOLEAN;
+      case STRING_LITERAL -> STRING;
+      case BINARY_LITERAL -> BLOB;
+      case NULL_LITERAL -> UNKNOWN;
+      default -> null;
+    };
   }
 
   public Type setExpressionType(Expression expression, Type type) {
@@ -1010,36 +1028,9 @@ public class ExpressionAnalyzer {
     }
 
     @Override
-    public Type visitStringLiteral(
-        StringLiteral node, StackableAstVisitorContext<Context> context) {
-      return setExpressionType(node, STRING);
-    }
-
-    @Override
-    public Type visitBinaryLiteral(
-        BinaryLiteral node, StackableAstVisitorContext<Context> context) {
-      return setExpressionType(node, BLOB);
-    }
-
-    @Override
-    public Type visitLongLiteral(LongLiteral node, StackableAstVisitorContext<Context> context) {
-      if (node.getParsedValue() >= Integer.MIN_VALUE
-          && node.getParsedValue() <= Integer.MAX_VALUE) {
-        return setExpressionType(node, INT32);
-      }
-
-      return setExpressionType(node, INT64);
-    }
-
-    @Override
-    public Type visitDoubleLiteral(
-        DoubleLiteral node, StackableAstVisitorContext<Context> context) {
-      return setExpressionType(node, DOUBLE);
-    }
-
-    @Override
-    public Type visitFloatLiteral(FloatLiteral node, StackableAstVisitorContext<Context> context) {
-      return setExpressionType(node, FLOAT);
+    public Type visitLiteral(Literal node, StackableAstVisitorContext<Context> context) {
+      Type type = getLiteralType(node);
+      return type == null ? visitExpression(node, context) : setExpressionType(node, type);
     }
 
     @Override
@@ -1049,20 +1040,9 @@ public class ExpressionAnalyzer {
     }
 
     @Override
-    public Type visitBooleanLiteral(
-        BooleanLiteral node, StackableAstVisitorContext<Context> context) {
-      return setExpressionType(node, BOOLEAN);
-    }
-
-    @Override
     public Type visitGenericLiteral(
         GenericLiteral node, StackableAstVisitorContext<Context> context) {
       throw new SemanticException(DataNodeQueryMessages.GENERICLITERAL_IS_NOT_SUPPORTED_YET);
-    }
-
-    @Override
-    public Type visitNullLiteral(NullLiteral node, StackableAstVisitorContext<Context> context) {
-      return setExpressionType(node, UNKNOWN);
     }
 
     @Override

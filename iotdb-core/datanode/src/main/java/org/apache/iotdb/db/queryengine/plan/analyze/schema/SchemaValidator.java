@@ -47,7 +47,6 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.utils.PathUtils.unQualifyDatabaseName;
 import static org.apache.iotdb.db.queryengine.plan.execution.config.TableConfigTaskVisitor.DATABASE_NOT_SPECIFIED;
@@ -98,21 +97,9 @@ public class SchemaValidator {
       insertStatement.validateTableSchema(metadata, context);
       insertStatement.updateAfterSchemaValidation(context);
       if (innerInsertStatement.hasFailedMeasurements()) {
-        final boolean hasValidFields;
-        if (innerInsertStatement instanceof InsertRowsStatement) {
-          final InsertRowsStatement rows = (InsertRowsStatement) innerInsertStatement;
-          final List<InsertRowStatement> validRows =
-              rows.getInsertRowStatementList().stream()
-                  .filter(InsertBaseStatement::hasValidMeasurements)
-                  .collect(Collectors.toList());
-          hasValidFields = !validRows.isEmpty();
-          if (hasValidFields) {
-            rows.setInsertRowStatementList(validRows);
-          }
-        } else {
-          hasValidFields = innerInsertStatement.hasValidMeasurements();
-        }
-        if (!hasValidFields) {
+        if (innerInsertStatement instanceof InsertRowsStatement rows) {
+          rows.removeRowsWithoutValidFields();
+        } else if (!innerInsertStatement.hasValidMeasurements()) {
           throw new SemanticException(
               DataNodeQueryMessages.NO_COLUMN_OTHER_THAN_TIME_PRESENT_PLEASE_CHECK);
         }

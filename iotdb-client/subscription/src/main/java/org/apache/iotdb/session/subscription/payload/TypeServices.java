@@ -63,7 +63,7 @@ final class TypeServices {
                     record.addPoint(measurement, binary.getValues());
                   }
                 };
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (record, measurement, values, rowIndex) -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };
@@ -85,7 +85,7 @@ final class TypeServices {
             case TEXT, STRING, BLOB, OBJECT ->
                 (field, values, index) ->
                     field.setBinaryV(new Binary(((Binary[]) values)[index].getValues()));
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (field, values, index) -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };

@@ -39,7 +39,7 @@ public final class TypeServices {
             case FLOAT -> TypeServices::writeFloatColumn;
             case DOUBLE -> TypeServices::writeDoubleColumn;
             case TEXT, BLOB, STRING -> TypeServices::writeBinaryColumn;
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (valueAccessor, rowCount, bitMap) -> {
                   throw new IllegalArgumentException(
                       RestMessages.INVALID_INPUT + type.getTypeEnum());

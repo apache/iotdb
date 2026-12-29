@@ -68,7 +68,7 @@ public abstract class IoTDBAbstractDatabaseMetadata implements DatabaseMetaData 
             case INT64, TIMESTAMP -> (builder, value) -> builder.writeLong((long) value);
             case DOUBLE -> (builder, value) -> builder.writeDouble((double) value);
             case BOOLEAN -> (builder, value) -> builder.writeBoolean((boolean) value);
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 throw new UnSupportedDataTypeException(
                     String.format(
                         JdbcMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_B411C29E,

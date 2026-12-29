@@ -112,7 +112,7 @@ public abstract class AbstractDataTool {
             case DATE -> value -> LocalDate.parse(value);
             case BLOB ->
                 value -> new Binary(parseHexStringToByteArray(value.replaceFirst("0x", "")));
-            case OBJECT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT, OBJECT, ROW, UNKNOWN, VECTOR ->
                 throw new UnSupportedDataTypeException(
                     String.format(
                         CliMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_B411C29E,
