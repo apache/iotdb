@@ -564,6 +564,66 @@ public class WALBuffer extends AbstractWALBuffer {
     }
 
     @Override
+    public void putIntWithBoolean(int value, boolean flag) {
+      if (workingBuffer.remaining() < Integer.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.putInt(value);
+      if (workingBuffer.remaining() < Byte.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.put(flag ? (byte) 1 : (byte) 0);
+    }
+
+    @Override
+    public void putLongWithBoolean(long value, boolean flag) {
+      if (workingBuffer.remaining() < Long.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.putLong(value);
+      if (workingBuffer.remaining() < Byte.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.put(flag ? (byte) 1 : (byte) 0);
+    }
+
+    @Override
+    public void putFloatWithBoolean(float value, boolean flag) {
+      if (workingBuffer.remaining() < Float.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.putFloat(value);
+      if (workingBuffer.remaining() < Byte.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.put(flag ? (byte) 1 : (byte) 0);
+    }
+
+    @Override
+    public void putDoubleWithBoolean(double value, boolean flag) {
+      if (workingBuffer.remaining() < Double.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.putDouble(value);
+      if (workingBuffer.remaining() < Byte.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.put(flag ? (byte) 1 : (byte) 0);
+    }
+
+    @Override
+    public void putByteWithBoolean(byte value, boolean flag) {
+      if (workingBuffer.remaining() < Byte.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.put(value);
+      if (workingBuffer.remaining() < Byte.BYTES) {
+        rollBuffer();
+      }
+      workingBuffer.put(flag ? (byte) 1 : (byte) 0);
+    }
+
+    @Override
     public int position() {
       return flushedBytesNum + workingBuffer.position();
     }

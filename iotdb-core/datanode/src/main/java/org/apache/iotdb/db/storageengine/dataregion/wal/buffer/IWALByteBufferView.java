@@ -66,6 +66,36 @@ public abstract class IWALByteBufferView extends OutputStream {
   /** Like {@link ByteBuffer#putDouble(double)}. */
   public abstract void putDouble(double value);
 
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putIntWithBoolean(int value, boolean flag) {
+    putInt(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putLongWithBoolean(long value, boolean flag) {
+    putLong(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putFloatWithBoolean(float value, boolean flag) {
+    putFloat(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a fixed-width value followed by its WAL null flag. */
+  public void putDoubleWithBoolean(double value, boolean flag) {
+    putDouble(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
+  /** Writes a boolean value byte followed by its WAL null flag. */
+  public void putByteWithBoolean(byte value, boolean flag) {
+    put(value);
+    put(flag ? (byte) 1 : (byte) 0);
+  }
+
   /** Like {@link ByteBuffer#position()}. */
   public abstract int position();
 }

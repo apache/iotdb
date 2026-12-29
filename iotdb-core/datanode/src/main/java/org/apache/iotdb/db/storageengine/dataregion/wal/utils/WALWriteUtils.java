@@ -48,6 +48,12 @@ public class WALWriteUtils {
   private WALWriteUtils() {}
 
   /** Write a byte to byteBuffer according to flag. If flag is true, write 1, else write 0. */
+  public static int write(boolean flag, IWALByteBufferView buffer) {
+    buffer.put(flag ? (byte) 1 : (byte) 0);
+    return BOOLEAN_LEN;
+  }
+
+  /** Boxed variant kept for callers that may pass a null flag. */
   public static int write(Boolean flag, IWALByteBufferView buffer) {
     byte a;
     if (Boolean.TRUE.equals(flag)) {
