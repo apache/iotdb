@@ -840,9 +840,8 @@ public class SessionPool implements ISessionPool {
             }
           }
         } catch (InterruptedException e) {
-          LOGGER.warn(SessionMessages.INTERRUPTED, e);
           Thread.currentThread().interrupt();
-          // wake up from this.wait(1000) by this.notify()
+          throw new IoTDBConnectionException(SessionMessages.INTERRUPTED, e);
         }
 
         // closed may have been set while waiting; check before taking a session from the queue

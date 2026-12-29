@@ -87,6 +87,31 @@ public class SessionPoolCloseTest {
   }
 
   @Test
+  public void testInterruptedBorrowPreservesInterruptAndPoolCapacity() throws Exception {
+    ITableSession borrowed = pool.getPooledTableSession();
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<Boolean> result =
+          executor.submit(
+              () -> {
+                Thread.currentThread().interrupt();
+                IoTDBConnectionException failure =
+                    assertThrows(IoTDBConnectionException.class, pool::getPooledTableSession);
+                assertTrue(failure.getCause() instanceof InterruptedException);
+                return Thread.currentThread().isInterrupted();
+              });
+      assertTrue(result.get(2, TimeUnit.SECONDS));
+    } finally {
+      executor.shutdownNow();
+      borrowed.close();
+    }
+
+    assertEquals(1, pool.currentAvailableSize());
+    pool.getPooledTableSession().close();
+    verify(builder, times(1)).build();
+  }
+
+  @Test
   public void testTableSessionCloseIsIdempotent() throws Exception {
     ITableSession borrowed = pool.getPooledTableSession();
     borrowed.close();
