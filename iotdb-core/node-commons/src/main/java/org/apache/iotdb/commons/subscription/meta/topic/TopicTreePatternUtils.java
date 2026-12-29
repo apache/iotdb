@@ -54,7 +54,7 @@ public final class TopicTreePatternUtils {
       final PipeParameters sourceParameters) {
     final Map<String, String> attributes = new HashMap<>(sourceParameters.getAttribute());
     final InclusionExclusionPatterns prefixPattern = extractTopicPattern(attributes);
-    normalizeTopicPathInclusionExclusion(attributes);
+    normalizeTopicInclusionExclusion(attributes);
     if (prefixPattern != null) {
       return buildPatternWithPrefixInclusionExclusion(
           attributes,
@@ -142,13 +142,13 @@ public final class TopicTreePatternUtils {
     return false;
   }
 
-  static void normalizeTopicPathInclusionExclusion(final Map<String, String> sourceAttributes) {
+  static void normalizeTopicInclusionExclusion(final Map<String, String> sourceAttributes) {
     for (final Map.Entry<String, String> entry : new HashMap<>(sourceAttributes).entrySet()) {
       if (entry.getKey() == null) {
         continue;
       }
       final String reducedKey = reduceAttributeKey(entry.getKey());
-      if (!"path".equals(reducedKey)) {
+      if (!"path".equals(reducedKey) && !"pattern".equals(reducedKey)) {
         continue;
       }
 
@@ -163,6 +163,9 @@ public final class TopicTreePatternUtils {
           sourceAttributes, "source." + reducedKey + ".inclusion", patterns.inclusion());
       appendEquivalentPatterns(
           sourceAttributes, "source." + reducedKey + ".exclusion", patterns.exclusion());
+      if ("pattern".equals(reducedKey)) {
+        replaceEquivalentAttribute(sourceAttributes, "source.pattern.format", "prefix");
+      }
     }
   }
 
@@ -237,6 +240,15 @@ public final class TopicTreePatternUtils {
     }
     mergedPatterns.add(patterns);
     attributes.put(key, String.join(",", mergedPatterns));
+  }
+
+  private static void replaceEquivalentAttribute(
+      final Map<String, String> attributes, final String key, final String value) {
+    final String reducedKey = reduceAttributeKey(key);
+    attributes
+        .keySet()
+        .removeIf(existingKey -> Objects.equals(reducedKey, reduceAttributeKey(existingKey)));
+    attributes.put(key, value);
   }
 
   private static String reduceAttributeKey(final String key) {

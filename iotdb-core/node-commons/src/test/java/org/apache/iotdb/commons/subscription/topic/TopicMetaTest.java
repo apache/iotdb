@@ -275,6 +275,38 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testTopicPatternInclusionAndExclusionWrapperGeneratesPrefixPipeSourceAttributes()
+      throws Exception {
+    final TopicMeta topicMeta =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATTERN_KEY,
+                "INCLUSION(root.db.device1,root.db.device2), EXCLUSION(root.db.device2.private)"));
+
+    final Map<String, String> sourceAttributes = topicMeta.generateExtractorAttributes(null);
+    Assert.assertFalse(sourceAttributes.containsKey(TopicConstant.PATTERN_KEY));
+    Assert.assertEquals(
+        "root.db.device1,root.db.device2", sourceAttributes.get("source.pattern.inclusion"));
+    Assert.assertEquals(
+        "root.db.device2.private", sourceAttributes.get("source.pattern.exclusion"));
+    Assert.assertEquals("prefix", sourceAttributes.get("source.pattern.format"));
+
+    final TreePattern treePattern =
+        TreePattern.parsePipePatternFromSourceParameters(
+            PipePluginAgent.normalizeSourceParameters(new PipeParameters(sourceAttributes)));
+
+    Assert.assertTrue(
+        treePattern.matchesMeasurement(new StringArrayDeviceID("root.db.device1"), "sensor"));
+    Assert.assertTrue(
+        treePattern.matchesMeasurement(new StringArrayDeviceID("root.db.device2"), "sensor"));
+    Assert.assertFalse(
+        treePattern.matchesMeasurement(
+            new StringArrayDeviceID("root.db.device2.private"), "sensor"));
+  }
+
+  @Test
   public void testTopicTreePatternUsesEffectiveSourcePathOverride() throws Exception {
     final TopicConfig topicConfig =
         new TopicConfig(
