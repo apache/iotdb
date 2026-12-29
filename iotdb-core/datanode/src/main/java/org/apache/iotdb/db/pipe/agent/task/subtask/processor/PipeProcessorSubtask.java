@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.agent.task.subtask.PipeReportableSubtask;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
@@ -59,6 +60,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -84,6 +86,7 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
   private final AtomicBoolean isResumingFromYield = new AtomicBoolean(false);
   private final AtomicReference<EventProcessingContext> eventProcessingContext =
       new AtomicReference<>();
+  private volatile long outputRateLimitRetryTimeInNanos = Long.MIN_VALUE;
 
   // This variable is used to distinguish between old and new subtasks before and after stuck
   // restart.
@@ -297,6 +300,7 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
       isResumingFromYield.set(true);
       throw e;
     } catch (final PipeRuntimeOutOfMemoryCriticalException e) {
+      outputEventCollector.cancelProcessorOutputRateLimitRequest();
       recordResourceFailure(event, PipeResourceFailureType.MEMORY_TIMEOUT);
       logOutOfMemory(e.getMessage());
       return false;
@@ -307,11 +311,13 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
         throw (PipeProcessorSubtaskYieldException) rootCause;
       }
       if (rootCause instanceof PipeRuntimeOutOfMemoryCriticalException) {
+        outputEventCollector.cancelProcessorOutputRateLimitRequest();
         recordResourceFailure(event, PipeResourceFailureType.MEMORY_TIMEOUT);
         logOutOfMemory(e.getMessage());
         return false;
       }
       if (!isClosed.get()) {
+        outputEventCollector.cancelProcessorOutputRateLimitRequest();
         throw new PipeException(
             String.format(
                 DataNodePipeMessages
@@ -323,6 +329,7 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
                 ErrorHandlingCommonUtils.getRootCause(e).getMessage()),
             e);
       } else {
+        outputEventCollector.cancelProcessorOutputRateLimitRequest();
         LOGGER.info(
             DataNodePipeMessages.EXCEPTION_IN_PIPE_EVENT_PROCESSING_IGNORED_BECAUSE,
             e.getMessage() != null
@@ -336,6 +343,7 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
       eventProcessingContext.compareAndSet(currentEventProcessingContext, null);
     }
 
+    outputEventCollector.cancelProcessorOutputRateLimitRequest();
     return true;
   }
 
@@ -359,16 +367,30 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
 
   @Override
   protected void onAllowSubmittingSelf() {
+    outputRateLimitRetryTimeInNanos = Long.MIN_VALUE;
     executionGuard.start();
   }
 
   @Override
   protected void onDisallowSubmittingSelf() {
     executionGuard.stop();
+    outputRateLimitRetryTimeInNanos = Long.MIN_VALUE;
+    outputEventCollector.cancelProcessorOutputRateLimitRequest();
     final Event event = lastEvent;
     if (event instanceof PipeTsFileInsertionEvent) {
       ((PipeTsFileInsertionEvent) event).cancelTsFileParserMemoryReservationIfPending();
     }
+  }
+
+  void onProcessorOutputRateLimitYield() {
+    final long retryDelayInNanos =
+        TimeUnit.MILLISECONDS.toNanos(
+            Math.max(1, PipeConfig.getInstance().getRateLimiterHotReloadCheckIntervalMs()));
+    outputRateLimitRetryTimeInNanos = System.nanoTime() + retryDelayInNanos;
+  }
+
+  boolean isWaitingForProcessorOutputRateLimit() {
+    return System.nanoTime() < outputRateLimitRetryTimeInNanos;
   }
 
   public boolean isStoppedByException() {
@@ -397,6 +419,7 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
           ErrorHandlingCommonUtils.getRootCause(e).getMessage(),
           e);
     } finally {
+      outputEventCollector.cancelProcessorOutputRateLimitRequest();
       // should be called after pipeProcessor.close()
       super.close();
     }

@@ -56,6 +56,7 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -89,7 +90,7 @@ public class PipeProcessorSubtaskExecutionGuardTest {
   }
 
   @Test
-  public void testStopDuringOutputRateLimitDoesNotAssignCommitIdOrReleaseEvent() throws Exception {
+  public void testOutputRateLimitYieldDoesNotAssignCommitIdOrReleaseEvent() throws Exception {
     final CommonConfig config = CommonDescriptor.getInstance().getConfig();
     final int originalCheckInterval = config.getRateLimiterHotReloadCheckIntervalMs();
     final String pipeName = "collectorRateLimitStop";
@@ -100,9 +101,8 @@ public class PipeProcessorSubtaskExecutionGuardTest {
         new PipeEventCollector(pendingQueue, creationTime, 1, 1, pipeName, false, false, 1, false);
     final PipeProcessorSubtaskExecutionGuard executionGuard =
         new PipeProcessorSubtaskExecutionGuard();
-    final AtomicReference<PipeProcessorSubtaskYieldException> yield = new AtomicReference<>();
     final List<IMeasurementSchema> schemaList =
-        java.util.Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
+        Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
     final Tablet tablet = new Tablet("root.db.d1", schemaList, 1);
     tablet.addTimestamp(0, 1L);
     tablet.addValue("s1", 0, 1L);
@@ -125,30 +125,25 @@ public class PipeProcessorSubtaskExecutionGuardTest {
     try {
       config.setRateLimiterHotReloadCheckIntervalMs(10);
       Assert.assertTrue(
-          PipeProcessorOutputRateLimiter.acquire(pipeName, creationTime, 1, 1, () -> true));
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName, creationTime, 1, 1, new Object(), () -> true));
       collector.setProcessorExecutionGuard(executionGuard);
       Assert.assertTrue(stoppedEvent.increaseReferenceCount(getClass().getName()));
 
-      final Thread waitingCollector =
-          new Thread(
-              () -> {
-                executionGuard.enter();
-                try {
-                  collector.collect(stoppedEvent);
-                } catch (PipeProcessorSubtaskYieldException e) {
-                  yield.set(e);
-                } finally {
-                  executionGuard.exit();
-                }
-              });
       executionGuard.start();
-      waitingCollector.start();
-      TimeUnit.MILLISECONDS.sleep(50);
+      executionGuard.enter();
+      final PipeProcessorSubtaskYieldException yield;
+      try {
+        yield =
+            Assert.assertThrows(
+                PipeProcessorSubtaskYieldException.class, () -> collector.collect(stoppedEvent));
+      } finally {
+        executionGuard.exit();
+      }
+      Assert.assertEquals(
+          PipeProcessorSubtaskYieldException.Reason.OUTPUT_RATE_LIMIT, yield.getReason());
       executionGuard.stop();
-      waitingCollector.join(TimeUnit.SECONDS.toMillis(2));
-
-      Assert.assertFalse(waitingCollector.isAlive());
-      Assert.assertNotNull(yield.get());
+      collector.cancelProcessorOutputRateLimitRequest();
       Assert.assertNull(stoppedEvent.getCommitterKey());
       Assert.assertFalse(stoppedEvent.isReleased());
       Assert.assertEquals(1, stoppedEvent.getReferenceCount());
@@ -178,7 +173,7 @@ public class PipeProcessorSubtaskExecutionGuardTest {
         new PipeProcessorSubtaskExecutionGuard();
     final AtomicReference<Throwable> failure = new AtomicReference<>();
     final List<IMeasurementSchema> schemaList =
-        java.util.Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
+        Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
     final Tablet tablet = new Tablet("root.db.d1", schemaList, 1);
     tablet.addTimestamp(0, 1L);
     tablet.addValue("s1", 0, 1L);
@@ -211,7 +206,8 @@ public class PipeProcessorSubtaskExecutionGuardTest {
     try {
       config.setRateLimiterHotReloadCheckIntervalMs(10);
       Assert.assertTrue(
-          PipeProcessorOutputRateLimiter.acquire(pipeName, creationTime, 1, 1, () -> true));
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName, creationTime, 1, 1, new Object(), () -> true));
       collector.setProcessorExecutionGuard(executionGuard);
       executionGuard.start();
       collectorThread.start();

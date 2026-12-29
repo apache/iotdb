@@ -177,7 +177,8 @@ public class PipeProcessorSubtaskWorker extends WrappedRunnable {
       if (subtask.isClosed()
           || !subtask.isSubmittingSelf()
           || subtask.isStoppedByException()
-          || subtask.isWaitingForTsFileParserMemory()) {
+          || subtask.isWaitingForTsFileParserMemory()
+          || subtask.isWaitingForProcessorOutputRateLimit()) {
         continue;
       }
 
@@ -189,7 +190,10 @@ public class PipeProcessorSubtaskWorker extends WrappedRunnable {
           canSleepBeforeNextRound = false;
         }
         subtask.onSuccess(hasAtLeastOneEventProcessed);
-      } catch (final PipeProcessorSubtaskYieldException ignored) {
+      } catch (final PipeProcessorSubtaskYieldException e) {
+        if (e.getReason() == PipeProcessorSubtaskYieldException.Reason.OUTPUT_RATE_LIMIT) {
+          subtask.onProcessorOutputRateLimitYield();
+        }
         // The subtask voluntarily yields this worker without succeeding, failing, or retrying.
       } catch (final Exception e) {
         if (subtask.isClosed()) {

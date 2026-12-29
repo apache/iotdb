@@ -26,6 +26,8 @@ public final class PipeProcessorSubtaskYieldException extends RuntimeException {
       new PipeProcessorSubtaskYieldException(Reason.PAUSE_REQUESTED);
   private static final PipeProcessorSubtaskYieldException PARSER_NOT_ADMITTED_INSTANCE =
       new PipeProcessorSubtaskYieldException(Reason.PARSER_NOT_ADMITTED);
+  private static final PipeProcessorSubtaskYieldException OUTPUT_RATE_LIMIT_INSTANCE =
+      new PipeProcessorSubtaskYieldException(Reason.OUTPUT_RATE_LIMIT);
 
   private final Reason reason;
 
@@ -42,12 +44,17 @@ public final class PipeProcessorSubtaskYieldException extends RuntimeException {
     return PARSER_NOT_ADMITTED_INSTANCE;
   }
 
+  public static PipeProcessorSubtaskYieldException outputRateLimitReached() {
+    return OUTPUT_RATE_LIMIT_INSTANCE;
+  }
+
   public Reason getReason() {
     return reason;
   }
 
   public enum Reason {
     PAUSE_REQUESTED,
-    PARSER_NOT_ADMITTED
+    PARSER_NOT_ADMITTED,
+    OUTPUT_RATE_LIMIT
   }
 }

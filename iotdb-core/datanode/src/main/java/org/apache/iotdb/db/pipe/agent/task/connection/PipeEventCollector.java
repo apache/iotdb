@@ -280,13 +280,14 @@ public class PipeEventCollector implements EventCollector {
         && event instanceof PipeRawTabletInsertionEvent
         && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null) {
       processorExecutionGuard.check();
-      if (!PipeProcessorOutputRateLimiter.acquire(
+      if (!PipeProcessorOutputRateLimiter.tryAcquire(
           pipeName,
           creationTime,
           processorOutputRateLimitBytesPerSecond,
           getTabletInsertionEventSizeInBytes((PipeRawTabletInsertionEvent) event),
+          this,
           processorExecutionGuard::isCurrentInvocationValid)) {
-        throw PipeProcessorSubtaskYieldException.pauseRequested();
+        throw PipeProcessorSubtaskYieldException.outputRateLimitReached();
       }
       processorExecutionGuard.check();
     }
@@ -358,9 +359,14 @@ public class PipeEventCollector implements EventCollector {
   }
 
   public void resetFlags() {
+    cancelProcessorOutputRateLimitRequest();
     collectInvocationCount.set(0);
     hasNoGeneratedEvent = true;
     isFailedToIncreaseReferenceCount = false;
+  }
+
+  public void cancelProcessorOutputRateLimitRequest() {
+    PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, this);
   }
 
   public long getCollectInvocationCount() {
