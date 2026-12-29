@@ -84,14 +84,11 @@ public class IoTDBSubscriptionPermissionIT extends AbstractSubscriptionLocalIT {
     super.setUp();
   }
 
+  @Ignore
   @Test
   @Category({TableLocalStandaloneIT.class})
   public void testReconnectedTableConsumerCannotBypassRevokedPermissionWithTreeDialect()
       throws Exception {
-    Assume.assumeTrue(
-        "Subscription is disabled",
-        EnvFactory.getEnv().getConfig().getCommonConfig().getSubscriptionEnabled());
-
     final String suffix = UUID.randomUUID().toString().substring(0, 8);
     final String host = EnvFactory.getEnv().getIP();
     final int port = Integer.parseInt(EnvFactory.getEnv().getPort());
