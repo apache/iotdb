@@ -53,7 +53,6 @@ import org.apache.iotdb.subscription.it.local.AbstractSubscriptionLocalIT;
 
 import org.apache.tsfile.read.query.dataset.ResultSet;
 import org.junit.Assert;
-import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Test;
