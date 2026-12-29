@@ -23,7 +23,6 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
-import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
@@ -455,10 +454,10 @@ public class SubscriptionTopicAgent {
   }
 
   public TSStatus checkTopicOwner(final ConsumerConfig consumerConfig, final String topicName) {
+    final boolean tableModel = isTableModel(consumerConfig);
     acquireReadLock();
     try {
-      final TopicMeta topicMeta =
-          topicMetaKeeper.getTopicMeta(topicName, isTableModel(consumerConfig));
+      final TopicMeta topicMeta = topicMetaKeeper.getTopicMeta(topicName, tableModel);
       if (Objects.isNull(topicMeta) || !topicMeta.isOwnerFencingEnabled()) {
         return RpcUtils.SUCCESS_STATUS;
       }
@@ -529,8 +528,7 @@ public class SubscriptionTopicAgent {
 
   /**
    * Check that the authenticated session can read all data covered by the requested topics.
-   * ConsumerConfig is client-controlled and therefore must not be used as the authorization
-   * identity.
+   * ConsumerConfig is client-controlled, so its SQL dialect must not determine the topic model.
    */
   public TSStatus checkTopicReadPermissions(
       final String username,
@@ -540,11 +538,11 @@ public class SubscriptionTopicAgent {
       return RpcUtils.getStatus(TSStatusCode.NO_PERMISSION);
     }
 
+    final boolean tableModel = isTableModel(consumerConfig);
     acquireReadLock();
     try {
       for (final String topicName : topicNames) {
-        final TopicMeta topicMeta =
-            topicMetaKeeper.getTopicMeta(topicName, isTableModel(consumerConfig));
+        final TopicMeta topicMeta = topicMetaKeeper.getTopicMeta(topicName, tableModel);
         if (Objects.isNull(topicMeta)) {
           continue;
         }
@@ -674,6 +672,8 @@ public class SubscriptionTopicAgent {
   }
 
   private static boolean isTableModel(final ConsumerConfig consumerConfig) {
-    return SystemConstant.SQL_DIALECT_TABLE_VALUE.equalsIgnoreCase(consumerConfig.getSqlDialect());
+    final String consumerGroupId = consumerConfig.getConsumerGroupId();
+    return Objects.nonNull(consumerGroupId)
+        && SubscriptionAgent.consumer().isTableModel(consumerGroupId);
   }
 }
