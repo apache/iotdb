@@ -27,6 +27,8 @@ import java.util.function.Consumer;
 
 public class PipeLogger {
   private static PipePeriodicalLogger logger = LoggerPeriodicalLogReducer::log;
+  private static PipePeriodicalLogWithDeduplicationKey loggerWithDeduplicationKey =
+      LoggerPeriodicalLogReducer::logWithDeduplicationKey;
 
   public static void log(
       final Consumer<String> loggerFunction, final String rawMessage, final Object... formatter) {
@@ -47,8 +49,33 @@ public class PipeLogger {
         LoggerPeriodicalLogReducer.formatMessage(rawMessage, formatter) + "\n" + out);
   }
 
+  public static void logWithDeduplicationKey(
+      final Consumer<String> loggerFunction,
+      final String deduplicationKey,
+      final String rawMessage,
+      final Object... formatter) {
+    loggerWithDeduplicationKey.log(
+        loggerFunction,
+        deduplicationKey,
+        "%s",
+        LoggerPeriodicalLogReducer.formatMessage(rawMessage, formatter));
+  }
+
   public static void setLogger(final PipePeriodicalLogger logger) {
     PipeLogger.logger = logger;
+    loggerWithDeduplicationKey =
+        (loggerFunction, deduplicationKey, rawMessage, formatter) ->
+            logger.log(
+                loggerFunction,
+                "%s",
+                LoggerPeriodicalLogReducer.formatMessage(rawMessage, formatter));
+  }
+
+  public static void setLogger(
+      final PipePeriodicalLogger logger,
+      final PipePeriodicalLogWithDeduplicationKey loggerWithDeduplicationKey) {
+    PipeLogger.logger = logger;
+    PipeLogger.loggerWithDeduplicationKey = loggerWithDeduplicationKey;
   }
 
   private PipeLogger() {
@@ -58,5 +85,14 @@ public class PipeLogger {
   @FunctionalInterface
   public interface PipePeriodicalLogger {
     void log(final Consumer<String> loggerFunction, final String rawMessage, final Object... args);
+  }
+
+  @FunctionalInterface
+  public interface PipePeriodicalLogWithDeduplicationKey {
+    void log(
+        final Consumer<String> loggerFunction,
+        final String deduplicationKey,
+        final String rawMessage,
+        final Object... args);
   }
 }
