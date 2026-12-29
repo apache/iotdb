@@ -24,6 +24,8 @@ import org.apache.iotdb.commons.client.property.ThriftClientProperty;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
 import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressor;
@@ -37,7 +39,9 @@ import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSli
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.response.PipeTransferFilePieceResp;
 import org.apache.iotdb.commons.utils.JVMCommonUtils;
 import org.apache.iotdb.commons.utils.StatusUtils;
+import org.apache.iotdb.confignode.consensus.request.write.pipe.payload.PipeDeleteTimeSeriesPlan;
 import org.apache.iotdb.confignode.manager.pipe.sink.payload.PipeTransferConfigNodeHandshakeV2Req;
+import org.apache.iotdb.confignode.manager.pipe.sink.payload.PipeTransferConfigPlanReq;
 import org.apache.iotdb.confignode.manager.pipe.sink.payload.PipeTransferConfigSnapshotPieceReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowVariablesResp;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferDataNodeHandshakeV1Req;
@@ -120,6 +124,7 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
 
   private static final String NO_WRITE_USER = "pipe_receiver_no_write_user";
   private static final String WRITE_USER = "pipe_receiver_write_user";
+  private static final String MULTIPATH_USER = "pipe_receiver_multipath_user";
   private static final String PASSWORD = "StrngPsWd@623451";
   private static final String SENDER_CLUSTER_ID = "IT_PIPE_RECEIVER_SENDER_CLUSTER";
   private static final long TIME_PARTITION_INTERVAL = 10 * 1000L;
@@ -308,20 +313,96 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
     }
   }
 
+  @Test
+  public void testConfigPlanRequiresPrivilegesOnEveryTreePath() throws Exception {
+    createUser(MULTIPATH_USER, PASSWORD);
+
+    final String authorizedControlPath = DEVICE + ".pipe_multipath_control";
+    final String authorizedPath = DEVICE + ".pipe_multipath_authorized";
+    final String unauthorizedPath = DEVICE + ".pipe_multipath_unauthorized";
+    try (final Connection connection = EnvFactory.getEnv().getConnection();
+        final Statement statement = connection.createStatement()) {
+      for (final String path :
+          new String[] {authorizedControlPath, authorizedPath, unauthorizedPath}) {
+        statement.execute("create timeseries " + path + " INT32");
+      }
+    }
+    grantUserSeriesPrivilege(MULTIPATH_USER, PrivilegeType.WRITE_SCHEMA, authorizedControlPath);
+    grantUserSeriesPrivilege(MULTIPATH_USER, PrivilegeType.WRITE_SCHEMA, authorizedPath);
+
+    final PathPatternTree authorizedControlTree = new PathPatternTree();
+    authorizedControlTree.appendPathPattern(new PartialPath(authorizedControlPath));
+    final TPipeTransferResp authorizedResponse =
+        sendConfigPlan(
+            new PipeDeleteTimeSeriesPlan(authorizedControlTree.serialize()), MULTIPATH_USER);
+    Assert.assertEquals(
+        "A config plan targeting an authorized path should be accepted: "
+            + authorizedResponse.getStatus(),
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        authorizedResponse.getStatus().getCode());
+
+    final PathPatternTree mixedPathTree = new PathPatternTree();
+    mixedPathTree.appendPathPattern(new PartialPath(authorizedPath));
+    mixedPathTree.appendPathPattern(new PartialPath(unauthorizedPath));
+    final TPipeTransferResp mixedPathResponse =
+        sendConfigPlan(new PipeDeleteTimeSeriesPlan(mixedPathTree.serialize()), MULTIPATH_USER);
+    Assert.assertEquals(
+        "A config plan must be rejected when any targeted path is unauthorized: "
+            + mixedPathResponse.getStatus(),
+        TSStatusCode.NO_PERMISSION.getStatusCode(),
+        mixedPathResponse.getStatus().getCode());
+    assertTimeseriesExists(authorizedPath);
+    assertTimeseriesExists(unauthorizedPath);
+  }
+
   private static TPipeTransferReq buildConfigNodeHandshakeReq(final String password)
       throws IOException {
+    return buildConfigNodeHandshakeReq(SessionConfig.DEFAULT_USER, password);
+  }
+
+  private static TPipeTransferReq buildConfigNodeHandshakeReq(
+      final String user, final String password) throws IOException {
     final Map<String, String> params = new HashMap<>();
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_CLUSTER_ID, SENDER_CLUSTER_ID);
     params.put(
         PipeTransferHandshakeConstant.HANDSHAKE_KEY_TIME_PRECISION,
         CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
-    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_USERNAME, SessionConfig.DEFAULT_USER);
+    params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_USERNAME, user);
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PASSWORD, password);
     params.put(PipeTransferHandshakeConstant.HANDSHAKE_KEY_PIPE_NAME, "compressed_config_snapshot");
     params.put(
         PipeTransferHandshakeConstant.HANDSHAKE_KEY_PIPE_CREATION_TIME,
         Long.toString(System.currentTimeMillis()));
     return PipeTransferConfigNodeHandshakeV2Req.toTPipeTransferReq(params);
+  }
+
+  private static TPipeTransferResp sendConfigPlan(
+      final PipeDeleteTimeSeriesPlan plan, final String user) throws Exception {
+    final DataNodeWrapper dataNode = EnvFactory.getEnv().getDataNodeWrapper(0);
+    try (final IoTDBSyncClient client =
+        new IoTDBSyncClient(
+            new ThriftClientProperty.Builder().build(),
+            dataNode.getIp(),
+            dataNode.getPort(),
+            false,
+            null,
+            null)) {
+      final TPipeTransferResp handshakeResponse =
+          client.pipeTransfer(buildConfigNodeHandshakeReq(user, PASSWORD));
+      Assert.assertEquals(
+          "ConfigNode handshake failed: " + handshakeResponse.getStatus(),
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          handshakeResponse.getStatus().getCode());
+      return client.pipeTransfer(PipeTransferConfigPlanReq.toTPipeTransferReq(plan));
+    }
+  }
+
+  private static void assertTimeseriesExists(final String path) throws Exception {
+    try (final Connection connection = EnvFactory.getEnv().getConnection();
+        final Statement statement = connection.createStatement();
+        final ResultSet resultSet = statement.executeQuery("SHOW TIMESERIES " + path)) {
+      Assert.assertTrue("Expected the timeseries to remain: " + path, resultSet.next());
+    }
   }
 
   private static TPipeTransferReq buildCompressedConfigSnapshotPiece(final int pieceSize)
