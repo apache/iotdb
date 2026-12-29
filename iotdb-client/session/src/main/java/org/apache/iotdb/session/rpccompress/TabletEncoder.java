@@ -185,6 +185,8 @@ public class TabletEncoder {
 
   private static final VarHandle BIG_ENDIAN_INT =
       MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.BIG_ENDIAN);
+  private static final VarHandle BIG_ENDIAN_LONG =
+      MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.BIG_ENDIAN);
 
   private static void encodePlainBinary(Tablet tablet, int columnIndex, TabletValueBuffer out) {
     Binary[] values = (Binary[]) tablet.getValues()[columnIndex];
@@ -207,7 +209,7 @@ public class TabletEncoder {
         }
         BIG_ENDIAN_INT.set(buffer, position, length);
         if (length != 0) {
-          System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+          copyPayload(payload, buffer, position + Integer.BYTES, length);
         }
         position = required;
       }
@@ -223,12 +225,27 @@ public class TabletEncoder {
         }
         BIG_ENDIAN_INT.set(buffer, position, length);
         if (length != 0) {
-          System.arraycopy(payload, 0, buffer, position + Integer.BYTES, length);
+          copyPayload(payload, buffer, position + Integer.BYTES, length);
         }
         position = required;
       }
     }
     out.setLength(position);
+  }
+
+  private static void copyPayload(byte[] source, byte[] destination, int position, int length) {
+    if (length == 16) {
+      long first = (long) BIG_ENDIAN_LONG.get(source, 0);
+      long second = (long) BIG_ENDIAN_LONG.get(source, Long.BYTES);
+      BIG_ENDIAN_LONG.set(destination, position, first);
+      BIG_ENDIAN_LONG.set(destination, position + Long.BYTES, second);
+    } else if (length == 8) {
+      BIG_ENDIAN_LONG.set(destination, position, (long) BIG_ENDIAN_LONG.get(source, 0));
+    } else if (length == 4) {
+      BIG_ENDIAN_INT.set(destination, position, (int) BIG_ENDIAN_INT.get(source, 0));
+    } else {
+      System.arraycopy(source, 0, destination, position, length);
+    }
   }
 
   private static final byte[] EMPTY_PAYLOAD = new byte[0];

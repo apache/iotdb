@@ -104,6 +104,29 @@ public class TabletEncoderPlainTest {
   }
 
   @Test
+  public void plainPathCopiesSixteenByteBinaryValues() throws IOException {
+    Random random = new Random(7);
+    Tablet tablet = randomTablet(random, 0, false, 512);
+    for (int column = 0; column < TYPES.length; column++) {
+      if (!TYPES[column].isBinary()) {
+        continue;
+      }
+      Binary[] values = (Binary[]) tablet.getValues()[column];
+      for (int row = 0; row < tablet.getRowSize(); row++) {
+        if (!tablet.isNull(row, column)) {
+          values[row] = new Binary(new byte[16]);
+        }
+      }
+    }
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Collections.nCopies(TYPES.length + 1, TSEncoding.PLAIN));
+    Assert.assertArrayEquals(
+        expectedValues(tablet),
+        uncompress(CompressionType.UNCOMPRESSED, encoder.encodeValues(tablet)));
+  }
+
+  @Test
   public void dateEncodingKeepsYearValidationForBoundaryAndInvalidYears() {
     List<IMeasurementSchema> schemas =
         Collections.singletonList(new MeasurementSchema("date", TSDataType.DATE));
@@ -254,11 +277,14 @@ public class TabletEncoderPlainTest {
   }
 
   private static Tablet randomTablet(Random random, int iteration, boolean compressible) {
+    return randomTablet(random, iteration, compressible, 1 + random.nextInt(300));
+  }
+
+  private static Tablet randomTablet(Random random, int iteration, boolean compressible, int rows) {
     List<IMeasurementSchema> schemas = new ArrayList<>();
     for (int column = 0; column < TYPES.length; column++) {
       schemas.add(new MeasurementSchema("s" + column, TYPES[column]));
     }
-    int rows = 1 + random.nextInt(300);
     Tablet tablet = new Tablet("root.sg.d1", schemas, rows);
     for (int row = 0; row < rows; row++) {
       tablet.addTimestamp(row, compressible ? row : random.nextLong());
