@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.agent.task.builder;
 
 import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant;
@@ -108,6 +109,35 @@ public class PipeDataNodeTaskBuilderTest {
     Assert.assertEquals(
         Boolean.TRUE.toString(),
         sinkParameters.getStringByKeys(PipeSinkConstant.CONNECTOR_USE_EVENT_USER_NAME_KEY));
+  }
+
+  @Test
+  public void testPreprocessParametersPreservesExplicitEventUserNameForExternalWriteBackSink() {
+    for (final String key :
+        Arrays.asList(
+            PipeSinkConstant.CONNECTOR_USE_EVENT_USER_NAME_KEY,
+            PipeSinkConstant.SINK_USE_EVENT_USER_NAME_KEY)) {
+      final Map<String, String> sourceAttributes =
+          Map.of(PipeSourceConstant.EXTRACTOR_KEY, "external-source");
+
+      final Map<String, String> sinkAttributes = new HashMap<>();
+      sinkAttributes.put(
+          PipeSinkConstant.CONNECTOR_KEY,
+          BuiltinPipePlugin.WRITE_BACK_CONNECTOR.getPipePluginName());
+      sinkAttributes.put(key, Boolean.FALSE.toString());
+      final PipeParameters sinkParameters = new PipeParameters(sinkAttributes);
+
+      PipeDataNodeTaskBuilder.preprocessParameters(
+          new PipeParameters(sourceAttributes), sinkParameters);
+
+      final PipeParameters normalizedSinkParameters =
+          PipePluginAgent.normalizeSinkParameters(sinkParameters);
+      Assert.assertEquals(
+          Boolean.FALSE.toString(),
+          normalizedSinkParameters.getStringByKeys(
+              PipeSinkConstant.CONNECTOR_USE_EVENT_USER_NAME_KEY,
+              PipeSinkConstant.SINK_USE_EVENT_USER_NAME_KEY));
+    }
   }
 
   @Test
