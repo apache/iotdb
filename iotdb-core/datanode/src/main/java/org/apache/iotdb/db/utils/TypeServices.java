@@ -2187,8 +2187,9 @@ public class TypeServices {
                       int[] values = (int[]) arrays.get(start / PrimitiveArrayManager.ARRAY_SIZE);
                       int count = Math.min(PrimitiveArrayManager.ARRAY_SIZE, rowCount - start);
                       for (int i = 0; i < count; i++) {
-                        buffer.putInt(values == null ? 0 : values[i]);
-                        WALWriteUtils.write(list.isNullValue(start + i, columnIndex), buffer);
+                        buffer.putIntWithBoolean(
+                            values == null ? 0 : values[i],
+                            list.isNullValue(start + i, columnIndex));
                       }
                     }
                   };
@@ -2200,8 +2201,9 @@ public class TypeServices {
                       long[] values = (long[]) arrays.get(start / PrimitiveArrayManager.ARRAY_SIZE);
                       int count = Math.min(PrimitiveArrayManager.ARRAY_SIZE, rowCount - start);
                       for (int i = 0; i < count; i++) {
-                        buffer.putLong(values == null ? 0L : values[i]);
-                        WALWriteUtils.write(list.isNullValue(start + i, columnIndex), buffer);
+                        buffer.putLongWithBoolean(
+                            values == null ? 0L : values[i],
+                            list.isNullValue(start + i, columnIndex));
                       }
                     }
                   };
@@ -2214,8 +2216,9 @@ public class TypeServices {
                           (float[]) arrays.get(start / PrimitiveArrayManager.ARRAY_SIZE);
                       int count = Math.min(PrimitiveArrayManager.ARRAY_SIZE, rowCount - start);
                       for (int i = 0; i < count; i++) {
-                        buffer.putFloat(values == null ? 0F : values[i]);
-                        WALWriteUtils.write(list.isNullValue(start + i, columnIndex), buffer);
+                        buffer.putFloatWithBoolean(
+                            values == null ? 0F : values[i],
+                            list.isNullValue(start + i, columnIndex));
                       }
                     }
                   };
@@ -2228,8 +2231,9 @@ public class TypeServices {
                           (double[]) arrays.get(start / PrimitiveArrayManager.ARRAY_SIZE);
                       int count = Math.min(PrimitiveArrayManager.ARRAY_SIZE, rowCount - start);
                       for (int i = 0; i < count; i++) {
-                        buffer.putDouble(values == null ? 0D : values[i]);
-                        WALWriteUtils.write(list.isNullValue(start + i, columnIndex), buffer);
+                        buffer.putDoubleWithBoolean(
+                            values == null ? 0D : values[i],
+                            list.isNullValue(start + i, columnIndex));
                       }
                     }
                   };
@@ -2242,8 +2246,9 @@ public class TypeServices {
                           (boolean[]) arrays.get(start / PrimitiveArrayManager.ARRAY_SIZE);
                       int count = Math.min(PrimitiveArrayManager.ARRAY_SIZE, rowCount - start);
                       for (int i = 0; i < count; i++) {
-                        buffer.put((byte) (values != null && values[i] ? 1 : 0));
-                        WALWriteUtils.write(list.isNullValue(start + i, columnIndex), buffer);
+                        buffer.putByteWithBoolean(
+                            (byte) (values != null && values[i] ? 1 : 0),
+                            list.isNullValue(start + i, columnIndex));
                       }
                     }
                   };
