@@ -27,6 +27,53 @@ public final class BitMapUtils {
 
   private BitMapUtils() {}
 
+  /**
+   * Counts the marked bits in {@code [start, start + length)} without touching each row. The range
+   * is clamped to the bitmap size. Counting by byte popcount is noticeably cheaper than a per-row
+   * {@code isMarked} loop in the tablet write accounting paths, where the same bitmap is scanned
+   * once per column and per metric.
+   */
+  public static int countMarked(final BitMap bitMap, final int start, final int length) {
+    if (bitMap == null || length <= 0 || start < 0) {
+      return 0;
+    }
+    int clampedLength = Math.min(length, bitMap.getSize() - start);
+    if (clampedLength <= 0) {
+      return 0;
+    }
+    return countMarked(bitMap.getByteArray(), start, clampedLength);
+  }
+
+  /** Counts the marked bits in {@code [start, start + length)} of a little-endian bitmap array. */
+  public static int countMarked(final byte[] bits, final int start, final int length) {
+    if (bits == null || length <= 0 || start < 0) {
+      return 0;
+    }
+    int end = start + length;
+    int firstByte = start >>> 3;
+    int lastByte = (end - 1) >>> 3;
+    int lastByteIndex = bits.length - 1;
+    if (firstByte > lastByteIndex) {
+      return 0;
+    }
+    if (lastByte > lastByteIndex) {
+      lastByte = lastByteIndex;
+      end = Math.min(end, (lastByte + 1) << 3);
+    }
+    int count = 0;
+    for (int byteIndex = firstByte; byteIndex <= lastByte; byteIndex++) {
+      int value = bits[byteIndex] & 0xFF;
+      if (byteIndex == firstByte) {
+        value &= 0xFF << (start & 7);
+      }
+      if (byteIndex == lastByte && (end & 7) != 0) {
+        value &= (1 << (end & 7)) - 1;
+      }
+      count += Integer.bitCount(value);
+    }
+    return count;
+  }
+
   public static BitMap[] compactBitMaps(final BitMap[] bitMaps, final int rowCount) {
     if (Objects.isNull(bitMaps)) {
       return null;
