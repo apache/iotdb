@@ -36,6 +36,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegionPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionPlanType;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionPlanVisitor;
@@ -477,6 +478,12 @@ public class SchemaRegionPlanDeserializer implements IDeserializer<ISchemaRegion
     public ISchemaRegionPlan visitDropTableAttribute(
         final TableAttributeColumnDropNode dropTableAttributePlan, final ByteBuffer buffer) {
       return (TableAttributeColumnDropNode) PlanNodeType.deserialize(buffer);
+    }
+
+    @Override
+    public ISchemaRegionPlan visitDropTableVariantColumn(
+        final TableVariantColumnDropNode dropTableVariantColumnPlan, final ByteBuffer buffer) {
+      return (TableVariantColumnDropNode) PlanNodeType.deserialize(buffer);
     }
 
     @Override

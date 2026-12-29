@@ -197,57 +197,17 @@ public class TableDeviceSchemaCache {
         : entry.getAttributeAndVariantType(tableHasAttributeColumns, variantColumnIndices);
   }
 
-  public AttributeAndVariantColumnInfo getAttributeAndVariantColumnInfo(
+  /** Reads whether the table has ATTRIBUTE columns and the VARIANT column index map and version. */
+  public TsTable.AttributeAndVariantInfo getAttributeAndVariantColumnInfo(
       final String database, final String tableName) {
-    final TsTable.AttributeAndVariantInfo info;
-    final Pair<Long, Long> tableVersion;
     readWriteLock.readLock().lock();
     try {
       final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
-      info =
-          Objects.isNull(table)
-              ? new TsTable.AttributeAndVariantInfo(true, Collections.emptyMap())
-              : table.getAttributeAndVariantColumnInfo();
-      tableVersion = Objects.isNull(table) ? null : table.getInstanceVersion();
+      return Objects.isNull(table)
+          ? new TsTable.AttributeAndVariantInfo(true, Collections.emptyMap(), null)
+          : table.getAttributeAndVariantColumnInfo();
     } finally {
       readWriteLock.readLock().unlock();
-    }
-    return new AttributeAndVariantColumnInfo(
-        info.hasAttributeColumn, info.variantColumnIndexMap, tableVersion);
-  }
-
-  public static class AttributeAndVariantColumnInfo {
-
-    private final boolean hasAttributeColumn;
-    private final Map<String, Integer> variantColumnIndexMap;
-    private final Pair<Long, Long> tableVersion;
-
-    private AttributeAndVariantColumnInfo(
-        final boolean hasAttributeColumn,
-        final Map<String, Integer> variantColumnIndexMap,
-        final Pair<Long, Long> tableVersion) {
-      this.hasAttributeColumn = hasAttributeColumn;
-      this.variantColumnIndexMap = variantColumnIndexMap;
-      this.tableVersion = tableVersion;
-    }
-
-    public boolean hasAttributeColumn() {
-      return hasAttributeColumn;
-    }
-
-    /** VARIANT column name -> its index among the VARIANT columns in table column order. */
-    public Map<String, Integer> getVariantColumnIndexMap() {
-      return variantColumnIndexMap;
-    }
-
-    /** Total number of variant columns in the table. */
-    public int getVariantColumnSize() {
-      return variantColumnIndexMap.size();
-    }
-
-    /** Version of the TsTable snapshot the index map was read from, null if the table is absent. */
-    public Pair<Long, Long> getTableVersion() {
-      return tableVersion;
     }
   }
 
@@ -328,6 +288,14 @@ public class TableDeviceSchemaCache {
   public void invalidateAttributes(final String database, final String tableName) {
     dualKeyCache.update(
         new TableId(database, tableName), deviceId -> true, entry -> -entry.invalidateAttribute());
+  }
+
+  /** Drops the cached variant column type snapshot of every device in the table. */
+  public void invalidateVariantColumnCache(final String database, final String tableName) {
+    dualKeyCache.update(
+        new TableId(database, tableName),
+        deviceID -> true,
+        entry -> -entry.invalidateVariantColumnCache());
   }
 
   /**

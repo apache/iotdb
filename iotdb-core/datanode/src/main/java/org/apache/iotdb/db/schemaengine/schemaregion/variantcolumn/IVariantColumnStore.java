@@ -75,16 +75,36 @@ public interface IVariantColumnStore {
       final String tableName, final String columnName, final Set<Integer> devicePointers);
 
   /**
-   * Release one device's variant type array slot in {@code variantColumnType} when the device is
-   * deleted, so that the slot can be reused by a later device.
+   * Release the variant type arrays of the given devices in {@code variantColumnType} when the
+   * devices are deleted, so that their slots can be reused by later devices. All arrays are
+   * released under one write lock.
    *
-   * @return the released pointer, or -1 if the pointer is invalid or already released
+   * @param devicePointers pointers of the deleted devices, collected by traversing the table
+   *     subtree
    */
-  int removeDeviceVarColumn(final String tableName, final int pointer);
+  void removeDeviceVarColumn(final String tableName, final Set<Integer> devicePointers);
 
   void clear();
+
+  /**
+   * Remove the variant column header of the table and release its memory when the table is dropped,
+   * releasing the variant type arrays of the given devices in the same call.
+   *
+   * @param devicePointers pointers of all devices of the table, collected by traversing the table
+   *     subtree
+   */
+  void dropTable(final String tableName, final Set<Integer> devicePointers);
 
   boolean createSnapshot(final File targetDir);
 
   void loadFromSnapshot(final File snapshotDir) throws IOException;
+
+  /**
+   * Estimated memory of the variant type array held by the given device pointer, including the list
+   * slot reference, matching what the store charges for the device. Used to rebuild the per-table
+   * variant memory statistics when loading a snapshot.
+   *
+   * @return the memory size, or 0 if the pointer is invalid or recycled
+   */
+  long getDeviceVarTypesMemory(final int varColumnPointer);
 }

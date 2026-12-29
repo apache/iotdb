@@ -104,7 +104,7 @@ public class DeviceBlackListConstructorTest {
     }
     final AtomicInteger deleted = new AtomicInteger();
     tree.deleteTableDevicesInBlackList(
-        allDevices, ignored -> deleted.incrementAndGet(), ignored -> {});
+        allDevices, ignored -> deleted.incrementAndGet(), ignored -> {}, ignored -> {});
     assertEquals(2, deleted.get());
     assertEquals(0, statistics.getTableDevicesNumber("t"));
   }

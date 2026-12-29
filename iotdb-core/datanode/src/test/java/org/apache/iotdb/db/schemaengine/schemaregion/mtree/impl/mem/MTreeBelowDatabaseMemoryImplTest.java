@@ -353,7 +353,7 @@ public class MTreeBelowDatabaseMemoryImplTest {
     Assert.assertTrue(device.isDevice());
     Assert.assertFalse(device.hasDeviceDescendant());
 
-    Assert.assertTrue(mtree.deleteTableDevice("t", ignored -> {}));
+    Assert.assertTrue(mtree.deleteTableDevice("t", ignored -> {}, ignored -> {}));
     database = mtree.getNodeByPath(new PartialPath("root.sg"));
     Assert.assertFalse(database.hasDeviceDescendant());
     assertPathNotExist(mtree, new PartialPath("root.sg.t"));
@@ -406,14 +406,14 @@ public class MTreeBelowDatabaseMemoryImplTest {
             - table.getChild("rack").estimateSize();
 
     final List<Integer> deletedPointers = new ArrayList<>();
-    Assert.assertTrue(mtree.deleteTableDevice("**", deletedPointers::add));
+    Assert.assertTrue(mtree.deleteTableDevice("**", deletedPointers::add, ignored -> {}));
     Collections.sort(deletedPointers);
     Assert.assertEquals(Arrays.asList(1, 2), deletedPointers);
     Assert.assertEquals(0, statistics.getTableDevicesNumber("**"));
     Assert.assertEquals(1, statistics.getTableDevicesNumber("other"));
     Assert.assertEquals(remainingMemory, statistics.getRegionMemoryUsage());
     Assert.assertTrue(mtree.getNodeByPath(new PartialPath("root.sg.other.rack")).isDevice());
-    Assert.assertFalse(mtree.deleteTableDevice("**", deletedPointers::add));
+    Assert.assertFalse(mtree.deleteTableDevice("**", deletedPointers::add, ignored -> {}));
   }
 
   @Test

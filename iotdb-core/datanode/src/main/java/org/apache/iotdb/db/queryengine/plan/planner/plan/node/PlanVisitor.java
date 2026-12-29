@@ -145,6 +145,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryCountNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 
 @SuppressWarnings("java:S6539") // suppress "Monster class" warning
 public interface PlanVisitor<R, C> extends ICoreQueryPlanVisitor<R, C> {
@@ -565,6 +566,10 @@ public interface PlanVisitor<R, C> extends ICoreQueryPlanVisitor<R, C> {
 
   default R visitTableAttributeColumnDrop(
       final TableAttributeColumnDropNode node, final C context) {
+    return visitPlan(node, context);
+  }
+
+  default R visitTableVariantColumnDrop(final TableVariantColumnDropNode node, final C context) {
     return visitPlan(node, context);
   }
 

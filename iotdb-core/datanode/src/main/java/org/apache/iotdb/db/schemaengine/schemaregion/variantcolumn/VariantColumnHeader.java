@@ -23,7 +23,11 @@ import org.apache.iotdb.commons.schema.MemUsageUtil;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaRegionStatistics;
 
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.utils.ReadWriteIOUtils;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.BitSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -84,12 +88,64 @@ public class VariantColumnHeader {
     return slot;
   }
 
+  // Release all memory accounted by this header when the table is dropped.
+  void clear() {
+    long memory = HEADER_MEMORY;
+    for (final String columnName : columnIndex.keySet()) {
+      memory += columnMemory(columnName);
+    }
+    columnIndex.clear();
+    freeColumnIndices.clear();
+    highWater = 0;
+    releaseMemory(memory);
+  }
+
   int highWater() {
     return highWater;
   }
 
   Map<String, Integer> getColumnIndexMap() {
     return columnIndex;
+  }
+
+  /**
+   * Serialize highWater and every (column name, slot) pair. The free slot set is not written
+   * because it is derivable: a slot is free iff it is below highWater and not occupied by any
+   * column.
+   */
+  public int serialize(final OutputStream stream) throws IOException {
+    int length = ReadWriteIOUtils.write(highWater, stream);
+    length += ReadWriteIOUtils.write(columnIndex.size(), stream);
+    for (final Map.Entry<String, Integer> entry : columnIndex.entrySet()) {
+      length += ReadWriteIOUtils.write(entry.getKey(), stream);
+      length += ReadWriteIOUtils.write(entry.getValue(), stream);
+    }
+    return length;
+  }
+
+  public void deserialize(final InputStream stream) throws IOException {
+    final int deserializedHighWater = ReadWriteIOUtils.readInt(stream);
+    final int columnCount = ReadWriteIOUtils.readInt(stream);
+    columnIndex.clear();
+    freeColumnIndices.clear();
+    final boolean[] occupied = new boolean[deserializedHighWater];
+    for (int i = 0; i < columnCount; i++) {
+      final String columnName = ReadWriteIOUtils.readString(stream);
+      final int slot = ReadWriteIOUtils.readInt(stream);
+      if (slot < 0 || slot >= deserializedHighWater || occupied[slot]) {
+        throw new IOException(
+            String.format("Invalid slot %d of variant column %s in snapshot", slot, columnName));
+      }
+      columnIndex.put(columnName, slot);
+      occupied[slot] = true;
+      requestMemory(columnMemory(columnName));
+    }
+    highWater = deserializedHighWater;
+    for (int slot = 0; slot < deserializedHighWater; slot++) {
+      if (!occupied[slot]) {
+        freeColumnIndices.set(slot);
+      }
+    }
   }
 
   private static long columnMemory(final String columnName) {

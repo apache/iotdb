@@ -19,14 +19,25 @@
 
 package org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn;
 
+import org.apache.iotdb.commons.file.SystemFileFactory;
+import org.apache.iotdb.commons.utils.FileUtils;
 import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaRegionStatistics;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -38,7 +49,12 @@ import java.util.Set;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
+import static org.apache.iotdb.commons.schema.SchemaConstant.VARIANT_COLUMN_SNAPSHOT;
+import static org.apache.iotdb.commons.schema.SchemaConstant.VARIANT_COLUMN_SNAPSHOT_TMP;
+
 public class VariantColumnStore implements IVariantColumnStore {
+
+  private static final Logger logger = LoggerFactory.getLogger(VariantColumnStore.class);
 
   // Version of the snapshot format. Written at the head of each snapshot so that the reader can
   // pick the matching deserialization logic when the serialized layout changes.
@@ -109,7 +125,10 @@ public class VariantColumnStore implements IVariantColumnStore {
             String.format(
                 DataNodeSchemaMessages.VARIANT_COLUMN_HEADER_NOT_FOUND_0BDD7A49, tableName));
       }
-      byte[] types = variantColumnType.get(varColumnPointer);
+      byte[] types =
+          varColumnPointer < variantColumnType.size()
+              ? variantColumnType.get(varColumnPointer)
+              : null;
       if (types == null) {
         throw new IllegalStateException(
             String.format(
@@ -210,24 +229,29 @@ public class VariantColumnStore implements IVariantColumnStore {
   }
 
   @Override
-  public int removeDeviceVarColumn(final String tableName, final int pointer) {
+  public void removeDeviceVarColumn(final String tableName, final Set<Integer> devicePointers) {
     readWriteLock.writeLock().lock();
     try {
-      if (pointer < 0 || pointer >= variantColumnType.size()) {
-        return NULL_POINTER;
+      for (final int pointer : devicePointers) {
+        releaseDeviceVarColumn(tableName, pointer);
       }
-      final byte[] types = variantColumnType.get(pointer);
-      if (types == null) {
-        return NULL_POINTER;
-      }
-      variantColumnType.set(pointer, null);
-      freeVariantColumnPointers.set(pointer);
-      nextVariantColumnPointer = Math.min(nextVariantColumnPointer, pointer);
-      releaseMemory(tableName, RamUsageEstimator.sizeOf(types));
-      return pointer;
     } finally {
       readWriteLock.writeLock().unlock();
     }
+  }
+
+  private void releaseDeviceVarColumn(final String tableName, final int pointer) {
+    if (pointer < 0 || pointer >= variantColumnType.size()) {
+      return;
+    }
+    final byte[] types = variantColumnType.get(pointer);
+    if (types == null) {
+      return;
+    }
+    variantColumnType.set(pointer, null);
+    freeVariantColumnPointers.set(pointer);
+    nextVariantColumnPointer = Math.min(nextVariantColumnPointer, pointer);
+    releaseMemory(tableName, deviceArrayMemory(types));
   }
 
   private int bindTypeArray(final String tableName, final byte[] types) {
@@ -235,14 +259,20 @@ public class VariantColumnStore implements IVariantColumnStore {
     if (pointer < 0) {
       pointer = variantColumnType.size();
       variantColumnType.add(types);
-      requestMemory(tableName, RamUsageEstimator.NUM_BYTES_OBJECT_REF);
     } else {
       variantColumnType.set(pointer, types);
       freeVariantColumnPointers.clear(pointer);
       nextVariantColumnPointer = pointer + 1;
     }
-    requestMemory(tableName, RamUsageEstimator.sizeOf(types));
+    requestMemory(tableName, deviceArrayMemory(types));
     return pointer;
+  }
+
+  // A live device array costs its byte array plus the reference to it in variantColumnType. The
+  // reference is charged to whichever table currently owns the pointer and released together with
+  // the array, so a pointer reused by another table is re-charged to that table.
+  private static long deviceArrayMemory(final byte[] types) {
+    return RamUsageEstimator.NUM_BYTES_OBJECT_REF + RamUsageEstimator.sizeOf(types);
   }
 
   private byte[] ensureCapacity(byte[] types, int index, int highWater) {
@@ -297,13 +327,65 @@ public class VariantColumnStore implements IVariantColumnStore {
   }
 
   @Override
+  public void dropTable(final String tableName, final Set<Integer> devicePointers) {
+    readWriteLock.writeLock().lock();
+    try {
+      for (final int pointer : devicePointers) {
+        releaseDeviceVarColumn(tableName, pointer);
+      }
+      final VariantColumnHeader columnHeader = tableHeaderMap.remove(tableName);
+      if (columnHeader != null) {
+        columnHeader.clear();
+      }
+    } finally {
+      readWriteLock.writeLock().unlock();
+    }
+  }
+
+  @Override
   public boolean createSnapshot(File targetDir) {
     readWriteLock.readLock().lock();
     try {
-      // TODO: write SNAPSHOT_VERSION and the store data to
-      //  SchemaConstant.VARIANT_COLUMN_SNAPSHOT_TMP, then rename it to
-      //  SchemaConstant.VARIANT_COLUMN_SNAPSHOT
-      return false;
+      final File snapshotTmp =
+          SystemFileFactory.INSTANCE.getFile(targetDir, VARIANT_COLUMN_SNAPSHOT_TMP);
+      final File snapshot = SystemFileFactory.INSTANCE.getFile(targetDir, VARIANT_COLUMN_SNAPSHOT);
+
+      try {
+        final FileOutputStream fileOutputStream = new FileOutputStream(snapshotTmp);
+        final BufferedOutputStream outputStream = new BufferedOutputStream(fileOutputStream);
+        try {
+          serialize(outputStream);
+        } finally {
+          outputStream.flush();
+          fileOutputStream.getFD().sync();
+          outputStream.close();
+        }
+        if (snapshot.exists() && !FileUtils.deleteFileIfExist(snapshot)) {
+          logger.error(
+              DataNodeSchemaMessages.FAILED_TO_DELETE_OLD_SNAPSHOT_VARIANT_COLUMN_CC2751F3,
+              snapshot.getName());
+          return false;
+        }
+        if (!snapshotTmp.renameTo(snapshot)) {
+          logger.error(
+              DataNodeSchemaMessages.FAILED_TO_RENAME_SNAPSHOT_VARIANT_COLUMN_263EDB0C,
+              snapshotTmp.getName(),
+              snapshot.getName());
+          FileUtils.deleteFileIfExist(snapshot);
+          return false;
+        }
+
+        return true;
+      } catch (final IOException e) {
+        logger.error(
+            DataNodeSchemaMessages.FAILED_TO_CREATE_VARIANT_COLUMN_SNAPSHOT_7FB4985D,
+            e.getMessage(),
+            e);
+        FileUtils.deleteFileIfExist(snapshot);
+        return false;
+      } finally {
+        FileUtils.deleteFileIfExist(snapshotTmp);
+      }
     } finally {
       readWriteLock.readLock().unlock();
     }
@@ -313,10 +395,106 @@ public class VariantColumnStore implements IVariantColumnStore {
   public void loadFromSnapshot(File snapshotDir) throws IOException {
     readWriteLock.writeLock().lock();
     try {
-      // TODO: load SchemaConstant.VARIANT_COLUMN_SNAPSHOT from snapshotDir, read SNAPSHOT_VERSION
-      //  from the head and branch the deserialization by it
+      final File snapshot =
+          SystemFileFactory.INSTANCE.getFile(snapshotDir, VARIANT_COLUMN_SNAPSHOT);
+      if (!snapshot.exists()) {
+        logger.info(DataNodeSchemaMessages.VARIANT_COLUMN_SNAPSHOT_NOT_FOUND_7F96488F, snapshot);
+        return;
+      }
+      try (final BufferedInputStream inputStream =
+          new BufferedInputStream(Files.newInputStream(snapshot.toPath()))) {
+        deserialize(inputStream);
+      } catch (final IOException e) {
+        logger.warn(
+            DataNodeSchemaMessages.LOAD_VARIANT_COLUMN_SNAPSHOT_FAILED_106AD4DF, snapshotDir);
+        throw e;
+      }
     } finally {
       readWriteLock.writeLock().unlock();
+    }
+  }
+
+  @Override
+  public long getDeviceVarTypesMemory(final int varColumnPointer) {
+    readWriteLock.readLock().lock();
+    try {
+      final byte[] types =
+          varColumnPointer >= 0 && varColumnPointer < variantColumnType.size()
+              ? variantColumnType.get(varColumnPointer)
+              : null;
+      return types == null ? 0 : deviceArrayMemory(types);
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
+  }
+
+  private void deserialize(final InputStream inputStream) throws IOException {
+    final int version = ReadWriteIOUtils.readInt(inputStream);
+    switch (version) {
+      case SNAPSHOT_VERSION:
+        deserializeSnapshotV0(inputStream);
+        break;
+      default:
+        throw new IOException(
+            String.format(
+                DataNodeSchemaMessages.VARIANT_COLUMN_SNAPSHOT_VERSION_UNSUPPORTED_9BECA34F,
+                version));
+    }
+  }
+
+  // Mirrors serialize: freeVariantColumnPointers and nextVariantColumnPointer are rebuilt from the
+  // null holes in variantColumnType.
+  private void deserializeSnapshotV0(final InputStream inputStream) throws IOException {
+    tableHeaderMap = new HashMap<>();
+    variantColumnType = new ArrayList<>();
+    freeVariantColumnPointers = new BitSet();
+    nextVariantColumnPointer = 0;
+
+    final int tableCount = ReadWriteIOUtils.readInt(inputStream);
+    for (int i = 0; i < tableCount; i++) {
+      final String tableName = ReadWriteIOUtils.readString(inputStream);
+      final VariantColumnHeader columnHeader = new VariantColumnHeader(tableName, regionStatistics);
+      columnHeader.deserialize(inputStream);
+      tableHeaderMap.put(tableName, columnHeader);
+    }
+    final int pointerCount = ReadWriteIOUtils.readInt(inputStream);
+    for (int pointer = 0; pointer < pointerCount; pointer++) {
+      final int length = ReadWriteIOUtils.readInt(inputStream);
+      final byte[] types;
+      if (length == ReadWriteIOUtils.NO_BYTE_TO_READ) {
+        types = null;
+        freeVariantColumnPointers.set(pointer);
+      } else {
+        types = ReadWriteIOUtils.readBytes(inputStream, length);
+      }
+      variantColumnType.add(types);
+      // Released slots (null holes) carry no memory under the accounting model, see
+      // deviceArrayMemory
+      if (regionStatistics != null && types != null) {
+        regionStatistics.requestMemory(deviceArrayMemory(types));
+      }
+    }
+  }
+
+  // Layout: SNAPSHOT_VERSION, table count, then per table (table name + VariantColumnHeader), then
+  // variantColumnType size and per pointer its type array (-1 marks a released slot).
+  // freeVariantColumnPointers and nextVariantColumnPointer are not written because they can be
+  // rebuilt from the null holes in variantColumnType.
+  private void serialize(final OutputStream outputStream) throws IOException {
+    ReadWriteIOUtils.write(SNAPSHOT_VERSION, outputStream);
+    ReadWriteIOUtils.write(tableHeaderMap.size(), outputStream);
+    for (final Map.Entry<String, VariantColumnHeader> entry : tableHeaderMap.entrySet()) {
+      ReadWriteIOUtils.write(entry.getKey(), outputStream);
+      entry.getValue().serialize(outputStream);
+    }
+    ReadWriteIOUtils.write(variantColumnType.size(), outputStream);
+    for (final byte[] types : variantColumnType) {
+      if (types == null) {
+        ReadWriteIOUtils.write(ReadWriteIOUtils.NO_BYTE_TO_READ, outputStream);
+      } else {
+        ReadWriteIOUtils.write(types.length, outputStream);
+        outputStream.write(types);
+      }
     }
   }
 }

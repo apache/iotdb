@@ -33,6 +33,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegionPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionPlanType;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.impl.ActivateTemplateInClusterPlanImpl;
@@ -125,6 +126,8 @@ public class SchemaRegionWritePlanFactory {
         return DeleteTableDevicesInBlackListNode.MOCK_INSTANCE;
       case DROP_TABLE_ATTRIBUTE:
         return TableAttributeColumnDropNode.MOCK_INSTANCE;
+      case DROP_TABLE_VARIANT:
+        return TableVariantColumnDropNode.MOCK_INSTANCE;
       default:
         throw new UnsupportedOperationException(
             String.format(

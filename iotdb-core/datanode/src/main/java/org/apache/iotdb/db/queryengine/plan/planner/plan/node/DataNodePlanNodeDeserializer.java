@@ -144,6 +144,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryCountNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 
 import java.io.DataInputStream;
 import java.io.IOException;
@@ -460,6 +461,8 @@ public class DataNodePlanNodeDeserializer extends CommonPlanNodeDeserializer {
         return DeleteTableDevicesInBlackListNode.deserialize(buffer);
       case 913:
         return TableAttributeColumnDropNode.deserialize(buffer);
+      case 914:
+        return TableVariantColumnDropNode.deserialize(buffer);
       case 1000:
         return org.apache.iotdb.db.queryengine.plan.relational.planner.node.DeviceTableScanNode
             .deserialize(buffer);

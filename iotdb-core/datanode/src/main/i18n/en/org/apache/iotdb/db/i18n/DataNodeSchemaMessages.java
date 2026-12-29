@@ -830,4 +830,28 @@ public final class DataNodeSchemaMessages {
 
   public static final String VARIANT_COLUMN_POINTER_RELEASED_B3A88786 =
       "Variant column pointer %d has already been released.";
+
+  public static final String FAILED_TO_DELETE_OLD_SNAPSHOT_VARIANT_COLUMN_CC2751F3 =
+      "Failed to delete old snapshot {} while creating variant column snapshot.";
+
+  public static final String FAILED_TO_RENAME_SNAPSHOT_VARIANT_COLUMN_263EDB0C =
+      "Failed to rename {} to {} while creating variant column snapshot.";
+
+  public static final String FAILED_TO_CREATE_VARIANT_COLUMN_SNAPSHOT_7FB4985D =
+      "Failed to create variant column snapshot due to {}";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_CREATION_COST_25B555C5 =
+      "Variant column snapshot creation of schemaRegion {} costs {}ms. Status: {}";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_LOADING_COST_66B09C0D =
+      "Variant column snapshot loading of schemaRegion {} costs {}ms.";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_NOT_FOUND_7F96488F =
+      "Variant column snapshot {} not found, consider it as upgraded from the older version, use empty variant columns";
+
+  public static final String LOAD_VARIANT_COLUMN_SNAPSHOT_FAILED_106AD4DF =
+      "Load variant column snapshot from {} failed";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_VERSION_UNSUPPORTED_9BECA34F =
+      "Unsupported variant column snapshot version %d";
 }

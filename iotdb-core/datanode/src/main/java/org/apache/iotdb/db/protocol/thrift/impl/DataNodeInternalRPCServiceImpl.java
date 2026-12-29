@@ -194,6 +194,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Delet
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableAttributeColumnDropNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableSchemaQueryWriteVisitor;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.queryengine.plan.relational.security.TreeAccessCheckContext;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.DeleteDevice;
 import org.apache.iotdb.db.queryengine.plan.statement.component.WhereCondition;
@@ -2336,35 +2337,56 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
 
   @Override
   public TSStatus deleteColumnData(final TDeleteColumnDataReq req) {
+    final TsTableColumnKind columnKind = TsTableColumnKind.deserialize(req.getColumnKind());
     return executeInternalSchemaTask(
         req.getRegionIdList(),
-        consensusGroupId ->
-            req.isIsAttributeColumn()
-                ? new RegionWriteExecutor()
-                    .execute(
-                        new SchemaRegionId(consensusGroupId.getId()),
-                        new TableAttributeColumnDropNode(
-                            new PlanNodeId(""), req.getTableName(), req.getColumnName()))
-                    .getStatus()
-                : new RegionWriteExecutor()
-                    .execute(
-                        new DataRegionId(consensusGroupId.getId()),
-                        new RelationalDeleteDataNode(
-                            req.isSetProcedureId()
-                                    && req.isSetTrackModFileProgress()
-                                    && req.isTrackModFileProgress()
-                                ? SchemaDeletionModProgress.dropTablePlanNodeId(
-                                    req.getProcedureId())
-                                : new PlanNodeId(""),
-                            new TableDeletionEntry(
-                                new DeletionPredicate(
-                                    req.getTableName(),
-                                    new TagPredicate.NOP(),
-                                    Collections.singletonList(req.getColumnName())),
-                                new TimeRange(Long.MIN_VALUE, Long.MAX_VALUE)),
-                            // the request is only sent to associated region
-                            null))
-                    .getStatus());
+        consensusGroupId -> {
+          switch (columnKind) {
+            case VARIANT:
+              // Variant columns are field columns: the type bindings live in schema regions while
+              // the column data lives in data regions, so the ConfigNode cleans both kinds of
+              // regions and the requested region id tells which one this is
+              return consensusGroupId.getType() == TConsensusGroupType.SchemaRegion
+                  ? new RegionWriteExecutor()
+                      .execute(
+                          new SchemaRegionId(consensusGroupId.getId()),
+                          new TableVariantColumnDropNode(
+                              new PlanNodeId(""), req.getTableName(), req.getColumnName()))
+                      .getStatus()
+                  : deleteDataRegionColumnData(req, consensusGroupId);
+            case ATTRIBUTE:
+              return new RegionWriteExecutor()
+                  .execute(
+                      new SchemaRegionId(consensusGroupId.getId()),
+                      new TableAttributeColumnDropNode(
+                          new PlanNodeId(""), req.getTableName(), req.getColumnName()))
+                  .getStatus();
+            default:
+              return deleteDataRegionColumnData(req, consensusGroupId);
+          }
+        });
+  }
+
+  private TSStatus deleteDataRegionColumnData(
+      final TDeleteColumnDataReq req, final TConsensusGroupId consensusGroupId) {
+    return new RegionWriteExecutor()
+        .execute(
+            new DataRegionId(consensusGroupId.getId()),
+            new RelationalDeleteDataNode(
+                req.isSetProcedureId()
+                        && req.isSetTrackModFileProgress()
+                        && req.isTrackModFileProgress()
+                    ? SchemaDeletionModProgress.dropTablePlanNodeId(req.getProcedureId())
+                    : new PlanNodeId(""),
+                new TableDeletionEntry(
+                    new DeletionPredicate(
+                        req.getTableName(),
+                        new TagPredicate.NOP(),
+                        Collections.singletonList(req.getColumnName())),
+                    new TimeRange(Long.MIN_VALUE, Long.MAX_VALUE)),
+                // the request is only sent to associated region
+                null))
+        .getStatus();
   }
 
   public TTestConnectionResp submitTestConnectionTask(final TNodeLocations nodeLocations) {

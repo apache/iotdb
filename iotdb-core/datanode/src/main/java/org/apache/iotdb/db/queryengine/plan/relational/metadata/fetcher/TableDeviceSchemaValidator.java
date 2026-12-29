@@ -21,6 +21,7 @@ package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
@@ -82,17 +83,17 @@ public class TableDeviceSchemaValidator {
     final List<Object[]> deviceIdList = schemaValidation.getDeviceIdList();
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final List<String> variantColumnNameList = schemaValidation.getVariantColumnNameList();
-    final TableDeviceSchemaCache.AttributeAndVariantColumnInfo attributeAndVariantColumnInfo =
+    final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo =
         cache.getAttributeAndVariantColumnInfo(
             schemaValidation.getDatabase(), schemaValidation.getTableName());
-    final boolean tableHasAttributeColumns = attributeAndVariantColumnInfo.hasAttributeColumn();
+    final boolean tableHasAttributeColumns = attributeAndVariantColumnInfo.hasAttributeColumn;
 
     // Indices of the variant columns written by this statement in table order, aligned with
     // variantColumnNameList; the cache is queried for only these columns
     final List<Integer> variantColumnIndices =
         resolveVariantColumnIndices(
             variantColumnNameList,
-            attributeAndVariantColumnInfo.getVariantColumnIndexMap(),
+            attributeAndVariantColumnInfo.variantColumnIndexMap,
             schemaValidation.getTableName());
 
     // In normal inserts, null attributes mean no-op. Raw null is reserved for explicit clears.
@@ -138,6 +139,8 @@ public class TableDeviceSchemaValidator {
           attributeAndVariantColumnInfo);
     }
 
+    // todo  call back
+
     if (!tableHasAttributeColumns && (context == null || !context.isTestInsert())) {
       validateResult.missingDeviceIndexList.forEach(
           deviceIndex ->
@@ -152,14 +155,14 @@ public class TableDeviceSchemaValidator {
   private ValidateResult findDevicesToFetch(
       final ITableDeviceSchemaValidation schemaValidation,
       final List<Integer> variantColumnIndices,
-      final TableDeviceSchemaCache.AttributeAndVariantColumnInfo attributeAndVariantColumnInfo) {
+      final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo) {
     final ValidateResult result = new ValidateResult();
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final String database = schemaValidation.getDatabase();
     final String tableName = schemaValidation.getTableName();
     final List<Object[]> deviceIdList = schemaValidation.getDeviceIdList();
     final List<String> variantColumnNameList = schemaValidation.getVariantColumnNameList();
-    final boolean tableHasAttributeColumns = attributeAndVariantColumnInfo.hasAttributeColumn();
+    final boolean tableHasAttributeColumns = attributeAndVariantColumnInfo.hasAttributeColumn;
 
     for (int i = 0, size = deviceIdList.size(); i < size; i++) {
       final Pair<Map<String, Binary>, List<TSDataType>> cached =
@@ -261,7 +264,7 @@ public class TableDeviceSchemaValidator {
       final ValidateResult previousValidateResult,
       final List<Object[]> attributeValueList,
       final List<Integer> variantColumnIndices,
-      final TableDeviceSchemaCache.AttributeAndVariantColumnInfo attributeAndVariantColumnInfo) {
+      final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo) {
     final ValidateResult result = new ValidateResult();
     result.missingDeviceIndexList.addAll(previousValidateResult.missingDeviceIndexList);
     result.deviceSnapshotMap.putAll(previousValidateResult.deviceSnapshotMap);
@@ -269,7 +272,7 @@ public class TableDeviceSchemaValidator {
     final List<String> attributeKeyList = schemaValidation.getAttributeColumnNameList();
     final List<String> variantColumnNameList = schemaValidation.getVariantColumnNameList();
     final List<TSDataType[]> variantColumnTypeList = schemaValidation.getVariantColumnTypeList();
-    final int variantColumnNum = attributeAndVariantColumnInfo.getVariantColumnSize();
+    final int variantColumnNum = attributeAndVariantColumnInfo.variantColumnIndexMap.size();
     for (int i = 0, deviceCount = deviceIdList.size(); i < deviceCount; i++) {
       final Pair<Map<String, Binary>, Map<String, TSDataType>> snapshot =
           previousValidateResult.deviceSnapshotMap.get(i);
@@ -426,14 +429,14 @@ public class TableDeviceSchemaValidator {
       final ValidateResult validateResult,
       final MPPQueryContext context,
       final List<Integer> variantColumnIndices,
-      final TableDeviceSchemaCache.AttributeAndVariantColumnInfo attributeAndVariantColumnInfo) {
+      final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo) {
     if (context != null) {
       context.checkSchemaModificationAllowed();
     }
-    final int variantColumnNum = attributeAndVariantColumnInfo.getVariantColumnSize();
+    final int variantColumnNum = attributeAndVariantColumnInfo.variantColumnIndexMap.size();
     final List<String> variantColumnNames =
         resolveVariantColumnNames(
-            attributeAndVariantColumnInfo.getVariantColumnIndexMap(), variantColumnNum);
+            attributeAndVariantColumnInfo.variantColumnIndexMap, variantColumnNum);
     final ExecutionResult executionResult =
         coordinator.executeForTableModel(
             new CreateOrUpdateDevice(
@@ -478,13 +481,13 @@ public class TableDeviceSchemaValidator {
       final ValidateResult validateResult,
       final byte[] responseData,
       final List<Integer> variantColumnIndices,
-      final TableDeviceSchemaCache.AttributeAndVariantColumnInfo attributeAndVariantColumnInfo) {
+      final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo) {
     final Map<List<String>, Map<String, TSDataType>> corrections =
         VariantColumnUpdateSerde.deserialize(responseData);
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final String database = schemaValidation.getDatabase();
     final String tableName = schemaValidation.getTableName();
-    final int variantColumnNum = attributeAndVariantColumnInfo.getVariantColumnSize();
+    final int variantColumnNum = attributeAndVariantColumnInfo.variantColumnIndexMap.size();
     final List<Integer> allVariantIndices = new ArrayList<>(variantColumnNum);
     for (int i = 0; i < variantColumnNum; i++) {
       allVariantIndices.add(i);
@@ -500,7 +503,7 @@ public class TableDeviceSchemaValidator {
         // the submitted types
         if (variantColumnNum > 0) {
           cache.updateVarColumnType(
-              database, deviceID, attributeAndVariantColumnInfo.getTableVersion(), correction);
+              database, deviceID, attributeAndVariantColumnInfo.tableVersion, correction);
         }
         revalidateVariantColumns(
             schemaValidation,
@@ -527,15 +530,15 @@ public class TableDeviceSchemaValidator {
       final TableDeviceSchemaCache cache,
       final String database,
       final IDeviceID deviceID,
-      final TableDeviceSchemaCache.AttributeAndVariantColumnInfo attributeAndVariantColumnInfo,
+      final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo,
       final List<TSDataType> cachedTypes,
       final TSDataType[] variantColumnTypesToBind) {
-    final int variantColumnNum = attributeAndVariantColumnInfo.getVariantColumnSize();
+    final int variantColumnNum = attributeAndVariantColumnInfo.variantColumnIndexMap.size();
     if (cachedTypes == null || cachedTypes.size() != variantColumnNum) {
       return;
     }
     final Map<String, Integer> variantColumnIndexMap =
-        attributeAndVariantColumnInfo.getVariantColumnIndexMap();
+        attributeAndVariantColumnInfo.variantColumnIndexMap;
     final Map<String, TSDataType> mergedTypes = new HashMap<>(variantColumnIndexMap.size());
     boolean hasSubmittedType = false;
     for (final Map.Entry<String, Integer> entry : variantColumnIndexMap.entrySet()) {
@@ -555,7 +558,7 @@ public class TableDeviceSchemaValidator {
     }
     if (hasSubmittedType) {
       cache.updateVarColumnType(
-          database, deviceID, attributeAndVariantColumnInfo.getTableVersion(), mergedTypes);
+          database, deviceID, attributeAndVariantColumnInfo.tableVersion, mergedTypes);
     }
   }
 

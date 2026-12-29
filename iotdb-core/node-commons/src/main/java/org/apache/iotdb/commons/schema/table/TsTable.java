@@ -191,15 +191,17 @@ public class TsTable {
     // VARIANT column name -> its index among the VARIANT columns in table column order. The index
     // is the position used to access the per-device variant column cache.
     public final Map<String, Integer> variantColumnIndexMap;
+    // Version of this table when the info was read. Null only for the synthetic "table absent"
+    // value returned by callers when the table does not exist.
+    public final Pair<Long, Long> tableVersion;
 
     public AttributeAndVariantInfo(
-        final boolean hasAttributeColumn, final Map<String, Integer> variantColumnIndexMap) {
+        final boolean hasAttributeColumn,
+        final Map<String, Integer> variantColumnIndexMap,
+        final Pair<Long, Long> tableVersion) {
       this.hasAttributeColumn = hasAttributeColumn;
       this.variantColumnIndexMap = variantColumnIndexMap;
-    }
-
-    public boolean hasVariantColumn() {
-      return !variantColumnIndexMap.isEmpty();
+      this.tableVersion = tableVersion;
     }
   }
 
@@ -237,7 +239,8 @@ public class TsTable {
               hasAttributeColumn,
               variantColumnIndexMap.isEmpty()
                   ? Collections.emptyMap()
-                  : Collections.unmodifiableMap(variantColumnIndexMap));
+                  : Collections.unmodifiableMap(variantColumnIndexMap),
+              getInstanceVersion());
       return columnInfo;
     } finally {
       readWriteLock.readLock().unlock();

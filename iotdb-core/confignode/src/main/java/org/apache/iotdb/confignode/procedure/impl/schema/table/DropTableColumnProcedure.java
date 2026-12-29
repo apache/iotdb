@@ -56,6 +56,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 
@@ -67,8 +68,6 @@ public class DropTableColumnProcedure
 
   private String columnName;
   private boolean isAttributeColumn;
-  // Not serialized; rebuilt by getColumnKind when the procedure resumes at INVALIDATE_CACHE after a
-  // ConfigNode restart
   private TsTableColumnKind columnKind;
   private final ModFileDeletionProgress modProgress =
       new ModFileDeletionProgress(
@@ -196,9 +195,6 @@ public class DropTableColumnProcedure
   }
 
   private void invalidateCache(final ConfigNodeProcedureEnv env) {
-    if (Objects.isNull(columnKind)) {
-      columnKind = getColumnKind(env);
-    }
     TInvalidateColumnCacheReq req =
         new TInvalidateColumnCacheReq(database, tableName, columnName, isAttributeColumn);
     req.setColumnKind(columnKind.getValue());
@@ -230,20 +226,6 @@ public class DropTableColumnProcedure
             : DropTableColumnState.EXECUTE_ON_REGIONS);
   }
 
-  private TsTableColumnKind getColumnKind(final ConfigNodeProcedureEnv env) {
-    try {
-      return env.getConfigManager()
-          .getClusterSchemaManager()
-          .getTableIfExists(database, tableName)
-          .map(table -> table.getColumnSchema(columnName))
-          .map(TsTableColumnKind::fromColumnSchema)
-          .orElse(isAttributeColumn ? TsTableColumnKind.ATTRIBUTE : TsTableColumnKind.FIELD);
-    } catch (final MetadataException e) {
-      LOGGER.warn(e.getMessage(), e);
-      return isAttributeColumn ? TsTableColumnKind.ATTRIBUTE : TsTableColumnKind.FIELD;
-    }
-  }
-
   private Map<Integer, TSStatus> broadCastInvalidateCache(
       TInvalidateColumnCacheReq req, Map<Integer, TDataNodeLocation> targets) {
 
@@ -259,38 +241,65 @@ public class DropTableColumnProcedure
   }
 
   private void executeOnRegions(final ConfigNodeProcedureEnv env) {
-    final Map<TConsensusGroupId, TRegionReplicaSet> relatedRegionGroup =
-        isAttributeColumn
+    // Attribute columns live in schema regions only. Field columns live in data regions only, and
+    // their data deletion writes mod files. Variant columns are field columns: the type bindings
+    // live in schema regions while the column data lives in data regions, so both are cleaned.
+    final boolean hasSchemaRegionPart =
+        columnKind == TsTableColumnKind.ATTRIBUTE || columnKind == TsTableColumnKind.VARIANT;
+    final boolean hasDataRegionPart =
+        columnKind == TsTableColumnKind.FIELD || columnKind == TsTableColumnKind.VARIANT;
+    final Map<TConsensusGroupId, TRegionReplicaSet> schemaRegionGroup =
+        hasSchemaRegionPart
             ? env.getConfigManager().getRelatedSchemaRegionGroup4TableModel(database)
-            : env.getConfigManager().getRelatedDataRegionGroup4TableModel(database);
+            : Collections.emptyMap();
+    final Map<TConsensusGroupId, TRegionReplicaSet> dataRegionGroup =
+        hasDataRegionPart
+            ? env.getConfigManager().getRelatedDataRegionGroup4TableModel(database)
+            : Collections.emptyMap();
 
-    if (!relatedRegionGroup.isEmpty()) {
-      if (!isAttributeColumn) {
-        modProgress.setRegionCount(relatedRegionGroup.size());
-        modProgress.trackRegionReplicas(relatedRegionGroup);
-      }
+    if (!schemaRegionGroup.isEmpty()) {
+      // Schema-region column deletion does not write mod files.
       new TableRegionTaskExecutor<>(
               ProcedureMessages.MESSAGE_DELETE_DATA_FOR_DROP_TABLE_A678391E,
               env,
-              relatedRegionGroup,
+              schemaRegionGroup,
+              CnToDnAsyncRequestType.DELETE_COLUMN_DATA,
+              ((dataNodeLocation, consensusGroupIdList) ->
+                  new TDeleteColumnDataReq(
+                          new ArrayList<>(consensusGroupIdList),
+                          tableName,
+                          columnName,
+                          columnKind == TsTableColumnKind.ATTRIBUTE)
+                      .setProcedureId(getProcId())
+                      .setColumnKind(columnKind.getValue())
+                      .setTrackModFileProgress(false)))
+          .execute();
+    }
+
+    if (!dataRegionGroup.isEmpty()) {
+      modProgress.setRegionCount(dataRegionGroup.size());
+      modProgress.trackRegionReplicas(dataRegionGroup);
+      new TableRegionTaskExecutor<>(
+              ProcedureMessages.MESSAGE_DELETE_DATA_FOR_DROP_TABLE_A678391E,
+              env,
+              dataRegionGroup,
               CnToDnAsyncRequestType.DELETE_COLUMN_DATA,
               ((dataNodeLocation, consensusGroupIdList) -> {
-                if (!isAttributeColumn) {
-                  modProgress.trackRegions(dataNodeLocation, consensusGroupIdList);
-                }
+                modProgress.trackRegions(dataNodeLocation, consensusGroupIdList);
                 return new TDeleteColumnDataReq(
                         new ArrayList<>(consensusGroupIdList),
                         tableName,
                         columnName,
-                        isAttributeColumn)
+                        columnKind == TsTableColumnKind.ATTRIBUTE)
                     .setProcedureId(getProcId())
-                    .setTrackModFileProgress(!isAttributeColumn);
+                    .setColumnKind(columnKind.getValue())
+                    .setTrackModFileProgress(true);
               }))
           .execute();
     }
 
-    if (isAttributeColumn || relatedRegionGroup.isEmpty()) {
-      // Attribute deletion uses schema regions and does not write mod files.
+    if (dataRegionGroup.isEmpty()) {
+      // The deletion did not touch data regions, so no mod files were written.
       modProgress.finishWithoutModFiles();
       setNextState(DropTableColumnState.DROP_COLUMN);
     } else {

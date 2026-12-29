@@ -2074,6 +2074,7 @@ public class MTreeBelowDatabaseMemoryImpl {
   public void deleteTableDevicesInBlackList(
       final PartialPath pattern,
       final IntConsumer attributeDeleter,
+      final IntConsumer variantColumnDeleter,
       final Consumer<String[]> deviceAttributeCacheUpdateInvalidator)
       throws MetadataException {
     try (final EntityUpdater<IMemMNode> updater =
@@ -2083,11 +2084,15 @@ public class MTreeBelowDatabaseMemoryImpl {
           @Override
           protected void updateEntity(final IDeviceMNode<IMemMNode> node) {
             if (node.isPreDeactivateSelfOrTemplate()) {
-              attributeDeleter.accept(
-                  ((TableDeviceInfo<IMemMNode>) node.getAsDeviceMNode().getDeviceInfo())
-                      .getAttributePointer());
+              final TableDeviceInfo<IMemMNode> deviceInfo =
+                  (TableDeviceInfo<IMemMNode>) node.getAsDeviceMNode().getDeviceInfo();
+              attributeDeleter.accept(deviceInfo.getAttributePointer());
               deviceAttributeCacheUpdateInvalidator.accept(node.getPartialPath().getNodes());
               deleteEmptyInternalMNode(node);
+              // Report the variant pointer only after the device node is really gone, so that a
+              // failure before this point leaves the still-present device with its pointer intact
+              // instead of releasing a pointer that remains referenced by the tree.
+              variantColumnDeleter.accept(deviceInfo.getVariantColumnPointer());
             }
           }
         }) {
@@ -2095,13 +2100,17 @@ public class MTreeBelowDatabaseMemoryImpl {
     }
   }
 
-  public boolean deleteTableDevice(final String tableName, final IntConsumer attributeDeleter)
+  public boolean deleteTableDevice(
+      final String tableName,
+      final IntConsumer attributeDeleter,
+      final IntConsumer variantColumnDeleter)
       throws MetadataException {
     final IMemMNode tableNode = store.getChild(databaseMNode, tableName);
     if (tableNode == null) {
       return false;
     }
-    final long memoryReleased = processTableSubtree(tableNode, attributeDeleter, true);
+    final long memoryReleased =
+        processTableSubtree(tableNode, attributeDeleter, variantColumnDeleter, true);
     databaseMNode.deleteChild(tableName);
     refreshAncestorsHavingDeviceDescendant(databaseMNode);
     regionStatistics.resetTableDevice(tableName);
@@ -2115,12 +2124,28 @@ public class MTreeBelowDatabaseMemoryImpl {
     if (tableNode == null) {
       return false;
     }
-    processTableSubtree(tableNode, attributeDropper, false);
+    processTableSubtree(tableNode, attributeDropper, null, false);
+    return true;
+  }
+
+  public boolean dropTableVariantColumn(
+      final String tableName, final Consumer<Set<Integer>> variantColumnDropper)
+      throws MetadataException {
+    final IMemMNode tableNode = store.getChild(databaseMNode, tableName);
+    if (tableNode == null) {
+      return false;
+    }
+    final Set<Integer> variantColumnPointers = new HashSet<>();
+    processTableSubtree(tableNode, null, variantColumnPointers::add, false);
+    variantColumnDropper.accept(variantColumnPointers);
     return true;
   }
 
   private long processTableSubtree(
-      final IMemMNode tableNode, final IntConsumer attributeAction, final boolean countMemory) {
+      final IMemMNode tableNode,
+      final IntConsumer attributeAction,
+      final IntConsumer variantColumnAction,
+      final boolean countMemory) {
     final long startTime = System.currentTimeMillis();
     long memory = 0;
     try {
@@ -2129,9 +2154,14 @@ public class MTreeBelowDatabaseMemoryImpl {
           Traverser.<IMemMNode>forTree(n -> n.getChildren().values())
               .depthFirstPreOrder(tableNode)) {
         if (node.isDevice()) {
-          attributeAction.accept(
-              ((TableDeviceInfo<IMemMNode>) node.getAsDeviceMNode().getDeviceInfo())
-                  .getAttributePointer());
+          final TableDeviceInfo<IMemMNode> deviceInfo =
+              (TableDeviceInfo<IMemMNode>) node.getAsDeviceMNode().getDeviceInfo();
+          if (attributeAction != null) {
+            attributeAction.accept(deviceInfo.getAttributePointer());
+          }
+          if (variantColumnAction != null) {
+            variantColumnAction.accept(deviceInfo.getVariantColumnPointer());
+          }
         }
         if (countMemory) {
           memory += node.estimateSize();

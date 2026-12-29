@@ -402,6 +402,7 @@ struct TDeleteColumnDataReq {
   4: required bool isAttributeColumn
   5: optional i64 procedureId
   6: optional bool trackModFileProgress
+  7: optional byte columnKind
 }
 
 struct TDeleteDataOrDevicesForDropTableReq {

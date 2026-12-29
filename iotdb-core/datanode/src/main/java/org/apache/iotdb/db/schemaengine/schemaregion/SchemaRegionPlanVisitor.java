@@ -29,6 +29,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.IActivateTemplateInClusterPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.IAutoCreateDeviceMNodePlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.IChangeAliasPlan;
@@ -179,6 +180,11 @@ public abstract class SchemaRegionPlanVisitor<R, C> {
   public R visitDropTableAttribute(
       final TableAttributeColumnDropNode dropTableAttributePlan, final C context) {
     return visitSchemaRegionPlan(dropTableAttributePlan, context);
+  }
+
+  public R visitDropTableVariantColumn(
+      final TableVariantColumnDropNode dropTableVariantColumnPlan, final C context) {
+    return visitSchemaRegionPlan(dropTableVariantColumnPlan, context);
   }
 
   public R visitAlterEncodingCompressor(
