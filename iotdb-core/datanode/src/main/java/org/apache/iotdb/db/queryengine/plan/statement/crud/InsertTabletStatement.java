@@ -91,6 +91,7 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
   protected long[] times; // times should be sorted. It is done in the session API.
   protected BitMap[] nullBitMaps;
   protected Object[] columns;
+  protected long[] binaryColumnSizes;
 
   protected IDeviceID[] deviceIDs;
 
@@ -174,6 +175,7 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
     setDevicePath(node.getTargetPath());
     setMeasurements(node.getMeasurements());
     setTimes(node.getTimes());
+    setBinaryColumnSizes(node.getBinaryColumnSizes());
     setColumns(node.getColumns());
     setBitMaps(node.getBitMaps());
     setRowCount(node.getRowCount());
@@ -211,6 +213,14 @@ public class InsertTabletStatement extends InsertBaseStatement implements ISchem
   public void setColumns(Object[] columns) {
     this.columns = columns;
     deviceIDs = null;
+  }
+
+  public long[] getBinaryColumnSizes() {
+    return binaryColumnSizes;
+  }
+
+  public void setBinaryColumnSizes(long[] binaryColumnSizes) {
+    this.binaryColumnSizes = binaryColumnSizes;
   }
 
   public BitMap[] getBitMaps() {
