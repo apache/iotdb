@@ -73,11 +73,11 @@ public class DataRegionConstructorCleanupTest {
   }
 
   @Test
-  public void failedConstructorRemovesRecoveredFileMetrics() throws Exception {
+  public void failedConstructorRemovesRecoveredFileTimeIndexCacheAndFileMetrics() throws Exception {
     final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
     final String originalConsensus = config.getDataRegionConsensusProtocolClass();
-    final int regionId = 9113;
-    final String database = "root.failed_data_region_metrics";
+    final int regionId = 9114;
+    final String database = "root.failed_data_region_constructor";
     final Path regionDataDir =
         Path.of(
             TierManager.getInstance().getAllLocalSequenceFileFolders().get(0),
