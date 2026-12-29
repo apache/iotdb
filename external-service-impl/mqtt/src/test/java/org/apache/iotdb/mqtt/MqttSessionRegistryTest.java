@@ -41,6 +41,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 
@@ -274,6 +275,214 @@ public class MqttSessionRegistryTest {
       registry.logout(CLIENT_ID, tokens.get(tokens.size() - 1));
       assertTrue(registry.login("other-client", newConnectionToken(USER), PASSWORD));
     } finally {
+      executor.shutdownNow();
+    }
+  }
+
+  @Test(timeout = 20_000)
+  public void overlappingLoginSharesReservedSlotWhileFirstLoginIsInProgress() throws Exception {
+    sessionManager = mock(SessionManager.class);
+    CountDownLatch firstLoginEntered = new CountDownLatch(1);
+    CountDownLatch releaseFirstLogin = new CountDownLatch(1);
+    AtomicInteger loginCalls = new AtomicInteger();
+    when(sessionManager.login(
+            any(IClientSession.class),
+            anyString(),
+            anyString(),
+            anyString(),
+            eq(TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3),
+            eq(ClientVersion.V_1_0),
+            any(SqlDialect.class)))
+        .thenAnswer(
+            invocation -> {
+              IClientSession session = invocation.getArgument(0);
+              session.setUsername(invocation.getArgument(1));
+              session.setLogin(true);
+              if (loginCalls.getAndIncrement() == 0) {
+                firstLoginEntered.countDown();
+                releaseFirstLogin.await(10, TimeUnit.SECONDS);
+              }
+              BasicOpenSessionResp response = new BasicOpenSessionResp();
+              response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+              return response;
+            });
+    registry = createRegistry(1);
+    String firstToken = newConnectionToken(USER);
+    String secondToken = newConnectionToken(USER);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<Boolean> firstLogin =
+          executor.submit(() -> registry.login(CLIENT_ID, firstToken, PASSWORD));
+      assertTrue(firstLoginEntered.await(10, TimeUnit.SECONDS));
+      // While the first login is blocked inside SessionManager.login, an overlapping login for
+      // the same client ID and user must neither wait for it nor need another connection slot.
+      assertTrue(registry.login(CLIENT_ID, secondToken, PASSWORD));
+      assertNotNull(registry.getSession(CLIENT_ID, secondToken));
+
+      releaseFirstLogin.countDown();
+      assertTrue(firstLogin.get(10, TimeUnit.SECONDS));
+      assertNotNull(registry.getSession(CLIENT_ID, firstToken));
+
+      // Both generations share the single slot: it stays taken until both are disconnected.
+      assertFalse(registry.login(SECOND_CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
+      registry.logout(CLIENT_ID, firstToken);
+      assertFalse(registry.login(SECOND_CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
+      registry.logout(CLIENT_ID, secondToken);
+      assertTrue(registry.login(SECOND_CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
+    } finally {
+      releaseFirstLogin.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test(timeout = 20_000)
+  public void failedOverlappingLoginReleasesOnlyItsSharedSlotReference() throws Exception {
+    sessionManager = mock(SessionManager.class);
+    CountDownLatch firstLoginEntered = new CountDownLatch(1);
+    CountDownLatch releaseFirstLogin = new CountDownLatch(1);
+    AtomicInteger loginCalls = new AtomicInteger();
+    when(sessionManager.login(
+            any(IClientSession.class),
+            anyString(),
+            anyString(),
+            anyString(),
+            eq(TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3),
+            eq(ClientVersion.V_1_0),
+            any(SqlDialect.class)))
+        .thenAnswer(
+            invocation -> {
+              BasicOpenSessionResp response = new BasicOpenSessionResp();
+              int call = loginCalls.getAndIncrement();
+              if (call == 0) {
+                IClientSession session = invocation.getArgument(0);
+                session.setUsername(invocation.getArgument(1));
+                session.setLogin(true);
+                firstLoginEntered.countDown();
+                releaseFirstLogin.await(10, TimeUnit.SECONDS);
+                response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+              } else if (call == 1) {
+                response.setCode(TSStatusCode.USER_LOGIN_LOCKED.getStatusCode());
+              } else {
+                IClientSession session = invocation.getArgument(0);
+                session.setUsername(invocation.getArgument(1));
+                session.setLogin(true);
+                response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+              }
+              return response;
+            });
+    registry = createRegistry(1);
+    String firstToken = newConnectionToken(USER);
+    String secondToken = newConnectionToken(USER);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<Boolean> firstLogin =
+          executor.submit(() -> registry.login(CLIENT_ID, firstToken, PASSWORD));
+      assertTrue(firstLoginEntered.await(10, TimeUnit.SECONDS));
+      assertFalse(registry.login(CLIENT_ID, secondToken, PASSWORD));
+      assertNull(registry.getSession(CLIENT_ID, secondToken));
+
+      releaseFirstLogin.countDown();
+      assertTrue(firstLogin.get(10, TimeUnit.SECONDS));
+      // The failed login released only its own reference; the first login still holds the slot.
+      assertNotNull(registry.getSession(CLIENT_ID, firstToken));
+      assertFalse(registry.login(SECOND_CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
+      registry.logout(CLIENT_ID, firstToken);
+      assertTrue(registry.login(SECOND_CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
+    } finally {
+      releaseFirstLogin.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test(timeout = 20_000)
+  public void overlappingLoginForDifferentUserDoesNotShareReservedSlot() throws Exception {
+    sessionManager = mock(SessionManager.class);
+    CountDownLatch firstLoginEntered = new CountDownLatch(1);
+    CountDownLatch releaseFirstLogin = new CountDownLatch(1);
+    when(sessionManager.login(
+            any(IClientSession.class),
+            eq(USER),
+            anyString(),
+            anyString(),
+            eq(TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3),
+            eq(ClientVersion.V_1_0),
+            any(SqlDialect.class)))
+        .thenAnswer(
+            invocation -> {
+              IClientSession session = invocation.getArgument(0);
+              session.setUsername(invocation.getArgument(1));
+              session.setLogin(true);
+              firstLoginEntered.countDown();
+              releaseFirstLogin.await(10, TimeUnit.SECONDS);
+              BasicOpenSessionResp response = new BasicOpenSessionResp();
+              response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+              return response;
+            });
+    registry = createRegistry(1);
+    String firstToken = newConnectionToken(USER);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<Boolean> firstLogin =
+          executor.submit(() -> registry.login(CLIENT_ID, firstToken, PASSWORD));
+      assertTrue(firstLoginEntered.await(10, TimeUnit.SECONDS));
+      // The in-flight USER login owns the only slot; another user for the same client ID must not
+      // share its reservation and is rejected without starting another login.
+      assertFalse(registry.login(CLIENT_ID, newConnectionToken(OTHER_USER), PASSWORD));
+      verify(sessionManager, never())
+          .login(
+              any(IClientSession.class),
+              eq(OTHER_USER),
+              anyString(),
+              anyString(),
+              any(TSProtocolVersion.class),
+              any(ClientVersion.class),
+              any(SqlDialect.class));
+
+      releaseFirstLogin.countDown();
+      assertTrue(firstLogin.get(10, TimeUnit.SECONDS));
+      assertNotNull(registry.getSession(CLIENT_ID, firstToken));
+    } finally {
+      releaseFirstLogin.countDown();
+      executor.shutdownNow();
+    }
+  }
+
+  @Test(timeout = 20_000)
+  public void shutdownDuringLoginReleasesReservationAndClosesCreatedSession() throws Exception {
+    sessionManager = mock(SessionManager.class);
+    CountDownLatch loginEntered = new CountDownLatch(1);
+    CountDownLatch releaseLogin = new CountDownLatch(1);
+    when(sessionManager.login(
+            any(IClientSession.class),
+            anyString(),
+            anyString(),
+            anyString(),
+            eq(TSProtocolVersion.IOTDB_SERVICE_PROTOCOL_V3),
+            eq(ClientVersion.V_1_0),
+            any(SqlDialect.class)))
+        .thenAnswer(
+            invocation -> {
+              IClientSession session = invocation.getArgument(0);
+              session.setUsername(invocation.getArgument(1));
+              session.setLogin(true);
+              loginEntered.countDown();
+              releaseLogin.await(10, TimeUnit.SECONDS);
+              BasicOpenSessionResp response = new BasicOpenSessionResp();
+              response.setCode(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+              return response;
+            });
+    registry = createRegistry(1);
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      Future<Boolean> login =
+          executor.submit(() -> registry.login(CLIENT_ID, newConnectionToken(USER), PASSWORD));
+      assertTrue(loginEntered.await(10, TimeUnit.SECONDS));
+      registry.shutdown();
+      releaseLogin.countDown();
+      assertFalse(login.get(10, TimeUnit.SECONDS));
+      verify(sessionManager, timeout(2000)).closeSession(any(), any(LongConsumer.class));
+    } finally {
+      releaseLogin.countDown();
       executor.shutdownNow();
     }
   }
