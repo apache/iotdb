@@ -71,6 +71,20 @@ public class QueryDataSetUtilsTest {
         () -> QueryDataSetUtils.readTimesFromBuffer(timestamps, Integer.MAX_VALUE));
   }
 
+  @Test
+  public void testReadTimesUsesBufferOrder() {
+    ByteBuffer buffer =
+        ByteBuffer.allocate(2 * Long.BYTES)
+            .order(ByteOrder.LITTLE_ENDIAN)
+            .putLong(0x0102030405060708L)
+            .putLong(-1L);
+    buffer.flip();
+
+    assertArrayEquals(
+        new long[] {0x0102030405060708L, -1L}, QueryDataSetUtils.readTimesFromBuffer(buffer, 2));
+    assertEquals(0, buffer.remaining());
+  }
+
   // A maximum row count with a short value buffer must fail before allocating column arrays.
   @Test
   public void testReadTabletValuesRejectsRowCountBeyondBuffer() {
@@ -153,7 +167,10 @@ public class QueryDataSetUtilsTest {
     Binary[] expected = {
       new Binary("first", TSFileConfig.STRING_CHARSET),
       new Binary(new byte[0]),
-      new Binary("a longer value", TSFileConfig.STRING_CHARSET)
+      new Binary("a longer value", TSFileConfig.STRING_CHARSET),
+      new Binary(new byte[16]),
+      new Binary(new byte[] {1, 2, 3, 4}),
+      new Binary(new byte[8])
     };
     int size = expected.length;
     ByteArrayOutputStream encoded = new ByteArrayOutputStream();
@@ -205,7 +222,8 @@ public class QueryDataSetUtilsTest {
     Binary[] expected = {
       new Binary("first", TSFileConfig.STRING_CHARSET),
       new Binary(new byte[0]),
-      new Binary("a longer value", TSFileConfig.STRING_CHARSET)
+      new Binary("a longer value", TSFileConfig.STRING_CHARSET),
+      new Binary(new byte[16])
     };
     ByteArrayOutputStream encoded = new ByteArrayOutputStream();
     DataOutputStream out = new DataOutputStream(encoded);
@@ -227,8 +245,13 @@ public class QueryDataSetUtilsTest {
                 buffer, types, 1, expected.length, budget, sizes)[0];
 
     assertArrayEquals(expected, decoded);
-    assertEquals(
-        MemUtils.getBinarySize(expected[0]) + MemUtils.getBinarySize(expected[2]), sizes[0]);
+    long expectedSize = 0L;
+    for (Binary value : expected) {
+      if (value.getLength() > 0) {
+        expectedSize += MemUtils.getBinarySize(value);
+      }
+    }
+    assertEquals(expectedSize, sizes[0]);
   }
 
   // An invalid binary length is rejected before its declared byte array is allocated.
@@ -346,6 +369,46 @@ public class QueryDataSetUtilsTest {
                   stream, dataTypes, dataTypes.length, 2)));
       assertEquals(-1, stream.read());
     }
+  }
+
+  @Test
+  public void testFixedWidthDecodeUsesBufferOrderAndRawFloatBits() {
+    TSDataType[] types = {
+      TSDataType.BOOLEAN,
+      TSDataType.INT32,
+      TSDataType.DATE,
+      TSDataType.INT64,
+      TSDataType.TIMESTAMP,
+      TSDataType.FLOAT,
+      TSDataType.DOUBLE
+    };
+    ByteBuffer buffer =
+        ByteBuffer.allocate(2 * (1 + 4 + 4 + 8 + 8 + 4 + 8)).order(ByteOrder.LITTLE_ENDIAN);
+    buffer.put((byte) 1).put((byte) 0);
+    buffer.putInt(0x01020304).putInt(-7);
+    buffer.putInt(20260721).putInt(20260722);
+    buffer.putLong(0x0102030405060708L).putLong(-9L);
+    buffer.putLong(0x1112131415161718L).putLong(-11L);
+    buffer.putFloat(Float.intBitsToFloat(0x7fc00001));
+    buffer.putFloat(Float.intBitsToFloat(0x7fc00002));
+    buffer.putDouble(Double.longBitsToDouble(0x7ff8000000000001L));
+    buffer.putDouble(Double.longBitsToDouble(0x7ff8000000000002L));
+    buffer.flip();
+
+    QueryDataSetUtils.DecodedSizeBudget budget = new QueryDataSetUtils.DecodedSizeBudget(1 << 20);
+    Object[] decoded =
+        QueryDataSetUtils.readTabletValuesFromBuffer(buffer, types, types.length, 2, budget);
+
+    assertArrayEquals(new boolean[] {true, false}, (boolean[]) decoded[0]);
+    assertArrayEquals(new int[] {0x01020304, -7}, (int[]) decoded[1]);
+    assertArrayEquals(new int[] {20260721, 20260722}, (int[]) decoded[2]);
+    assertArrayEquals(new long[] {0x0102030405060708L, -9L}, (long[]) decoded[3]);
+    assertArrayEquals(new long[] {0x1112131415161718L, -11L}, (long[]) decoded[4]);
+    assertEquals(0x7fc00001, Float.floatToRawIntBits(((float[]) decoded[5])[0]));
+    assertEquals(0x7fc00002, Float.floatToRawIntBits(((float[]) decoded[5])[1]));
+    assertEquals(0x7ff8000000000001L, Double.doubleToRawLongBits(((double[]) decoded[6])[0]));
+    assertEquals(0x7ff8000000000002L, Double.doubleToRawLongBits(((double[]) decoded[6])[1]));
+    assertEquals(0, buffer.remaining());
   }
 
   @Test
