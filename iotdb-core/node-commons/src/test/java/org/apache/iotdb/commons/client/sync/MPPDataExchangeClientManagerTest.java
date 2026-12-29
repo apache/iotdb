@@ -46,6 +46,7 @@ import java.time.Duration;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -88,6 +89,37 @@ public class MPPDataExchangeClientManagerTest {
         try (SyncDataNodeMPPDataExchangeServiceClient capped =
             manager.borrowClient(endpoint, System.currentTimeMillis() + 2L * configured)) {
           assertEquals(configured, capped.getTimeout());
+        }
+      }
+    } finally {
+      manager.close();
+    }
+  }
+
+  @Test(timeout = 10_000)
+  public void timeoutBorrowPreparesClientAndPreservesConfiguredSocketTimeout() throws Exception {
+    MPPDataExchangeClientManager manager = new MPPDataExchangeClientManager();
+    int configured = CommonDescriptor.getInstance().getConfig().getDnConnectionTimeoutInMS();
+    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      TEndPoint endpoint =
+          new TEndPoint(server.getInetAddress().getHostAddress(), server.getLocalPort());
+      SyncDataNodeMPPDataExchangeServiceClient first;
+      try (SyncDataNodeMPPDataExchangeServiceClient client =
+          manager.borrowClientWithTimeout(endpoint, 1_000)) {
+        first = client;
+        assertNotNull(client.getInputProtocol());
+        assertNotNull(client.getOutputProtocol());
+        assertSame(client.getInputProtocol(), client.getOutputProtocol());
+        assertTrue(client.getInputProtocol().getTransport().isOpen());
+        assertEquals(configured, client.getTimeout());
+      }
+      try (Socket peer = server.accept()) {
+        for (long maxWaitMs : new long[] {0, 100, 0}) {
+          try (SyncDataNodeMPPDataExchangeServiceClient reused =
+              manager.borrowClientWithTimeout(endpoint, maxWaitMs)) {
+            assertSame(first, reused);
+            assertEquals(configured, reused.getTimeout());
+          }
         }
       }
     } finally {
