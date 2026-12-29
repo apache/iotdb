@@ -44,6 +44,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -99,6 +100,113 @@ public class TabletEncoderPlainTest {
             expectedValues(tablet),
             uncompress(compressionType, encoder.encodeValues(tablet)));
       }
+    }
+  }
+
+  @Test
+  public void plainPathCopiesSixteenByteBinaryValues() throws IOException {
+    Random random = new Random(7);
+    Tablet tablet = randomTablet(random, 0, false, 512);
+    for (int column = 0; column < TYPES.length; column++) {
+      if (!TYPES[column].isBinary()) {
+        continue;
+      }
+      Binary[] values = (Binary[]) tablet.getValues()[column];
+      for (int row = 0; row < tablet.getRowSize(); row++) {
+        if (!tablet.isNull(row, column)) {
+          values[row] = new Binary(new byte[16]);
+        }
+      }
+    }
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Collections.nCopies(TYPES.length + 1, TSEncoding.PLAIN));
+    Assert.assertArrayEquals(
+        expectedValues(tablet),
+        uncompress(CompressionType.UNCOMPRESSED, encoder.encodeValues(tablet)));
+  }
+
+  @Test
+  public void noNullPlainBatchEncodingMatchesReference() throws IOException {
+    List<IMeasurementSchema> schemas = new ArrayList<>();
+    for (TSDataType type : TYPES) {
+      schemas.add(new MeasurementSchema("s" + type, type));
+    }
+    Tablet tablet = new Tablet("root.sg.d1", schemas, 64);
+    for (int row = 0; row < tablet.getRowSize(); row++) {
+      tablet.addTimestamp(row, (long) row * 17 - 3);
+      for (int column = 0; column < TYPES.length; column++) {
+        switch (TYPES[column]) {
+          case BOOLEAN -> tablet.addValue(row, column, (row & 1) == 0);
+          case INT32 -> tablet.addValue(row, column, row * 31 - 7);
+          case INT64, TIMESTAMP -> tablet.addValue(row, column, (long) row * 53 - 11);
+          case FLOAT ->
+              tablet.addValue(row, column, row == 0 ? NON_CANONICAL_FLOAT_NAN : row + 0.5f);
+          case DOUBLE ->
+              tablet.addValue(row, column, row == 0 ? NON_CANONICAL_DOUBLE_NAN : row * 0.25 + 1);
+          case DATE ->
+              tablet.addValue(row, column, LocalDate.of(2020, 1 + (row % 12), 1 + (row % 28)));
+          case TEXT, STRING, BLOB ->
+              tablet.addValue(row, column, ("value" + row).getBytes(StandardCharsets.UTF_8));
+          default -> throw new IllegalStateException();
+        }
+      }
+    }
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Collections.nCopies(TYPES.length + 1, TSEncoding.PLAIN));
+    Assert.assertArrayEquals(
+        expectedTime(tablet), uncompress(CompressionType.UNCOMPRESSED, encoder.encodeTime(tablet)));
+    Assert.assertArrayEquals(
+        expectedValues(tablet),
+        uncompress(CompressionType.UNCOMPRESSED, encoder.encodeValues(tablet)));
+  }
+
+  @Test
+  public void dateEncodingKeepsYearValidationForBoundaryAndInvalidYears() {
+    List<IMeasurementSchema> schemas =
+        Collections.singletonList(new MeasurementSchema("date", TSDataType.DATE));
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Arrays.asList(TSEncoding.PLAIN, TSEncoding.PLAIN));
+
+    for (LocalDate date : new LocalDate[] {LocalDate.of(1000, 1, 1), LocalDate.of(9999, 12, 31)}) {
+      Tablet tablet =
+          new Tablet(
+              "root.sg.d1",
+              schemas,
+              new long[] {0L},
+              new Object[] {new LocalDate[] {date}},
+              null,
+              1);
+      ByteBuffer actual = encoder.encodeValues(tablet);
+      byte[] expected = new byte[Integer.BYTES];
+      ByteBuffer.wrap(expected).putInt(DateUtils.parseDateExpressionToInt(date));
+      byte[] encoded = new byte[actual.remaining()];
+      actual.duplicate().get(encoded);
+      Assert.assertArrayEquals(expected, encoded);
+    }
+
+    LocalDate invalid = LocalDate.of(999, 1, 1);
+    String expectedMessage = null;
+    try {
+      DateUtils.parseDateExpressionToInt(invalid);
+    } catch (DateTimeParseException e) {
+      expectedMessage = e.getMessage();
+    }
+    Tablet invalidTablet =
+        new Tablet(
+            "root.sg.d1",
+            schemas,
+            new long[] {0L},
+            new Object[] {new LocalDate[] {invalid}},
+            null,
+            1);
+    try {
+      encoder.encodeValues(invalidTablet);
+      Assert.fail("a year below 1000 must still be rejected");
+    } catch (DateTimeParseException e) {
+      Assert.assertEquals(expectedMessage, e.getMessage());
     }
   }
 
@@ -194,22 +302,28 @@ public class TabletEncoderPlainTest {
         SessionUtils.encodeValue(type, tablet, column, new PlainEncoder(type, 0), expected);
       }
     }
-    for (BitMap bitMap : tablet.getBitMaps()) {
-      boolean columnHasNull = bitMap != null && !bitMap.isAllUnmarked(tablet.getRowSize());
-      expected.write(BytesUtils.boolToByte(columnHasNull));
-      if (columnHasNull) {
-        expected.write(bitMap.getTruncatedByteArray(tablet.getRowSize()));
+    BitMap[] bitMaps = tablet.getBitMaps();
+    if (bitMaps != null) {
+      for (BitMap bitMap : bitMaps) {
+        boolean columnHasNull = bitMap != null && !bitMap.isAllUnmarked(tablet.getRowSize());
+        expected.write(BytesUtils.boolToByte(columnHasNull));
+        if (columnHasNull) {
+          expected.write(bitMap.getTruncatedByteArray(tablet.getRowSize()));
+        }
       }
     }
     return Arrays.copyOf(expected.getBuf(), expected.size());
   }
 
   private static Tablet randomTablet(Random random, int iteration, boolean compressible) {
+    return randomTablet(random, iteration, compressible, 1 + random.nextInt(300));
+  }
+
+  private static Tablet randomTablet(Random random, int iteration, boolean compressible, int rows) {
     List<IMeasurementSchema> schemas = new ArrayList<>();
     for (int column = 0; column < TYPES.length; column++) {
       schemas.add(new MeasurementSchema("s" + column, TYPES[column]));
     }
-    int rows = 1 + random.nextInt(300);
     Tablet tablet = new Tablet("root.sg.d1", schemas, rows);
     for (int row = 0; row < rows; row++) {
       tablet.addTimestamp(row, compressible ? row : random.nextLong());

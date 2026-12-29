@@ -48,10 +48,10 @@ public class SessionUtils {
   private static final byte TYPE_NULL = -2;
 
   public static ByteBuffer getTimeBuffer(Tablet tablet) {
+    int rows = tablet.getRowSize();
     ByteBuffer timeBuffer = ByteBuffer.allocate(getTimeBytesSize(tablet));
-    for (int i = 0; i < tablet.getRowSize(); i++) {
-      timeBuffer.putLong(tablet.getTimestamp(i));
-    }
+    timeBuffer.asLongBuffer().put(tablet.getTimestamps(), 0, rows);
+    timeBuffer.position(rows * Long.BYTES);
     timeBuffer.flip();
     return timeBuffer;
   }
@@ -198,7 +198,7 @@ public class SessionUtils {
    * big-endian (INT32 not as a var int), binary values with an int length prefix.
    */
   public static void encodePlainValue(
-      TSDataType dataType, Tablet tablet, int i, ByteArrayOutputStream outputStream) {
+      TSDataType dataType, Tablet tablet, int i, TabletValueBuffer outputStream) {
     SessionTypeServices.tabletPlainValueWriter(dataType).write(tablet, i, outputStream);
   }
 
@@ -233,6 +233,25 @@ public class SessionUtils {
     Object[] values = tablet.getValues();
     int columnCount = schemas.size();
     int rowSize = tablet.getRowSize();
+
+    // Most tablets have no all-null FIELD column. Avoid four ArrayList allocations on that path.
+    boolean anyDropped = false;
+    for (int i = 0; i < columnCount; i++) {
+      ColumnCategory category =
+          columnCategories != null && i < columnCategories.size()
+              ? columnCategories.get(i)
+              : ColumnCategory.FIELD;
+      if (category == ColumnCategory.FIELD
+          && schemas.get(i).getMeasurementName() != null
+          && i < bitMaps.length
+          && isColumnAllNull(bitMaps[i], rowSize)) {
+        anyDropped = true;
+        break;
+      }
+    }
+    if (!anyDropped) {
+      return tablet;
+    }
 
     List<IMeasurementSchema> keptSchemas = new ArrayList<>(columnCount);
     List<ColumnCategory> keptCategories =

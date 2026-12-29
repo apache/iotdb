@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.session.rpccompress;
 
+import org.apache.iotdb.session.util.TabletValueBuffer;
+
 import org.apache.tsfile.compress.ICompressor;
 import org.apache.tsfile.compress.IUnCompressor;
 import org.apache.tsfile.encoding.decoder.Decoder;
@@ -72,6 +74,32 @@ public class TabletEncoderCompressionTest {
     for (int row = 0; row < rows; row++) {
       Assert.assertEquals(expected[row], decoder.readDouble(uncompressed), 0);
     }
+  }
+
+  @Test
+  public void reusableTimeBufferMatchesFreshEncoding() {
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Arrays.asList(TSEncoding.PLAIN, TSEncoding.PLAIN));
+    Tablet tablet = randomLongTablet(64, new Random(5));
+    byte[] expected = sentBytes(encoder.encodeTime(tablet));
+    ByteBuffer buffer = ByteBuffer.allocate(tablet.getRowSize() * Long.BYTES);
+    Assert.assertArrayEquals(expected, sentBytes(encoder.encodeTime(tablet, buffer)));
+    Assert.assertArrayEquals(expected, sentBytes(encoder.encodeTime(tablet, buffer)));
+  }
+
+  @Test
+  public void reusableValueBufferMatchesFreshEncoding() {
+    TabletEncoder encoder = new TabletEncoder(CompressionType.UNCOMPRESSED, ALL_PLAIN);
+    Tablet big = randomLongTablet(64, new Random(3));
+    byte[] expectedBig = sentBytes(encoder.encodeValues(big));
+    TabletValueBuffer buffer = new TabletValueBuffer();
+    Assert.assertArrayEquals(expectedBig, sentBytes(encoder.encodeValues(big, buffer)));
+    Assert.assertArrayEquals(expectedBig, sentBytes(encoder.encodeValues(big, buffer)));
+
+    Tablet small = randomLongTablet(7, new Random(4));
+    byte[] expectedSmall = sentBytes(encoder.encodeValues(small));
+    Assert.assertArrayEquals(expectedSmall, sentBytes(encoder.encodeValues(small, buffer)));
   }
 
   @Test
