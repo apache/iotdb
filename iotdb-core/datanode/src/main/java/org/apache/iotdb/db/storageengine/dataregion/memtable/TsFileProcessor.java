@@ -664,7 +664,10 @@ public class TsFileProcessor {
               insertTabletNode.getBitMaps(),
               insertTabletNode.getColumnCategories(),
               start,
-              end);
+              end,
+              results == null && start == 0 && end == insertTabletNode.getRowCount()
+                  ? insertTabletNode.getBinaryColumnSizes()
+                  : null);
     }
     return memIncrements;
   }
@@ -1000,7 +1003,8 @@ public class TsFileProcessor {
       BitMap[] bitMaps,
       TsTableColumnCategory[] columnCategories,
       int start,
-      int end)
+      int end,
+      long[] decodedBinarySizes)
       throws WriteProcessException {
     if (start >= end) {
       return new WriteMemoryDelta();
@@ -1020,7 +1024,9 @@ public class TsFileProcessor {
           end,
           memIncrements,
           columns[i],
-          bitMaps == null || i >= bitMaps.length ? null : bitMaps[i]);
+          bitMaps == null || i >= bitMaps.length ? null : bitMaps[i],
+          decodedBinarySizes,
+          i);
     }
     long memTableIncrement = memIncrements.arrayBytes;
     long textDataIncrement = memIncrements.binaryBytes;
@@ -1057,7 +1063,9 @@ public class TsFileProcessor {
       int end,
       WriteMemoryDelta memIncrements,
       Object column,
-      BitMap bitMap) {
+      BitMap bitMap,
+      long[] decodedBinarySizes,
+      int columnIndex) {
     // memIncrements.arrayBytes: fixed-size TVList structures and materialized value primitive
     // arrays.
     // memIncrements.binaryBytes: variable-length payload retained by Binary values.
@@ -1088,9 +1096,15 @@ public class TsFileProcessor {
     }
     // TEXT data size
     if (dataType.isBinary()) {
-      Binary[] binColumn = (Binary[]) column;
-      memIncrements.binaryBytes +=
-          MemUtils.getBinaryColumnSize(binColumn, start, end, null, bitMap);
+      if (decodedBinarySizes != null
+          && columnIndex < decodedBinarySizes.length
+          && decodedBinarySizes[columnIndex] >= 0) {
+        memIncrements.binaryBytes += decodedBinarySizes[columnIndex];
+      } else {
+        Binary[] binColumn = (Binary[]) column;
+        memIncrements.binaryBytes +=
+            MemUtils.getBinaryColumnSize(binColumn, start, end, null, bitMap);
+      }
     }
   }
 

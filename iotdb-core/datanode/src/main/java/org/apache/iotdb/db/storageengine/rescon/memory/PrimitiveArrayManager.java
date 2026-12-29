@@ -81,7 +81,51 @@ public class PrimitiveArrayManager {
   private static final ToLongFunction<Object>[] ARRAY_SIZE_CALCULATORS =
       createArraySizeCalculators();
 
-  @SuppressWarnings("unchecked")
+  /**
+   * Retained bytes of one pooled array element, per {@link TSDataType#serialize()}. All supported
+   * arrays have the same object layout (header plus a fixed element width), so the retained size is
+   * computed inline from the length instead of invoking a per-type calculator on every borrow and
+   * return.
+   */
+  private static final int[] ARRAY_ELEMENT_BYTES = createArrayElementBytes();
+
+  private static int[] createArrayElementBytes() {
+    int[] bytes = new int[TSDataType.values().length];
+    for (TSDataType dataType : TSDataType.values()) {
+      switch (dataType) {
+        case BOOLEAN -> bytes[dataType.serialize()] = Byte.BYTES;
+        case INT32, DATE, FLOAT -> bytes[dataType.serialize()] = Integer.BYTES;
+        case INT64, TIMESTAMP, DOUBLE -> bytes[dataType.serialize()] = Long.BYTES;
+        case TEXT, STRING, BLOB, OBJECT ->
+            bytes[dataType.serialize()] = RamUsageEstimator.NUM_BYTES_OBJECT_REF;
+        default -> {
+          // VECTOR and UNKNOWN are not pooled
+        }
+      }
+    }
+    return bytes;
+  }
+
+  /** Retained size of a pooled array, matching {@link RamUsageEstimator} for its element type. */
+  private static long pooledArrayBytes(Object array, int order) {
+    int length;
+    if (array instanceof int[]) {
+      length = ((int[]) array).length;
+    } else if (array instanceof long[]) {
+      length = ((long[]) array).length;
+    } else if (array instanceof double[]) {
+      length = ((double[]) array).length;
+    } else if (array instanceof float[]) {
+      length = ((float[]) array).length;
+    } else if (array instanceof boolean[]) {
+      length = ((boolean[]) array).length;
+    } else {
+      length = ((Binary[]) array).length;
+    }
+    return RamUsageEstimator.alignObjectSize(
+        RamUsageEstimator.NUM_BYTES_ARRAY_HEADER + (long) ARRAY_ELEMENT_BYTES[order] * length);
+  }
+
   private static ToLongFunction<Object>[] createArraySizeCalculators() {
     ToLongFunction<Object>[] calculators = new ToLongFunction[TSDataType.values().length];
     calculators[TSDataType.BOOLEAN.serialize()] = a -> RamUsageEstimator.sizeOf((boolean[]) a);
@@ -195,7 +239,7 @@ public class PrimitiveArrayManager {
     synchronized (POOLED_ARRAYS[order]) {
       array = POOLED_ARRAYS[order].poll();
       if (array != null) {
-        POOLED_ARRAY_BYTES[order] -= ARRAY_SIZE_CALCULATORS[order].applyAsLong(array);
+        POOLED_ARRAY_BYTES[order] -= pooledArrayBytes(array, order);
       }
     }
     StorageEngineMemoryMetrics.getInstance().incPamAllocation();
@@ -380,7 +424,7 @@ public class PrimitiveArrayManager {
       ArrayDeque<Object> arrays = POOLED_ARRAYS[order];
       if (arrays.size() < LIMITS[order]) {
         arrays.add(array);
-        POOLED_ARRAY_BYTES[order] += ARRAY_SIZE_CALCULATORS[order].applyAsLong(array);
+        POOLED_ARRAY_BYTES[order] += pooledArrayBytes(array, order);
       } else {
         StorageEngineMemoryMetrics.getInstance().incPamReleaseFailure();
       }

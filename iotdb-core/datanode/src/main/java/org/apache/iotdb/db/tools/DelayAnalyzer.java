@@ -207,17 +207,45 @@ public class DelayAnalyzer {
 
     lock.writeLock().lock();
     try {
-      delaySamples[cursor] = delay;
-      cursor++;
-      totalSamples++;
+      recordDelay(delay);
+    } finally {
+      lock.writeLock().unlock();
+    }
+  }
 
-      // Circular buffer: when cursor reaches window size, reset to 0 and mark as full
-      if (cursor >= windowSize) {
-        cursor = 0;
-        isFull = true;
+  /**
+   * Records the delays of a batch of events that arrive together. Taking the write lock once per
+   * batch instead of once per event removes the per-row lock traffic from the tablet insert path.
+   *
+   * @param generationTimes event times, one per row
+   * @param start first row to record, inclusive
+   * @param end end row to record, exclusive
+   * @param arrivalTime arrival time shared by the batch, unit: milliseconds
+   */
+  public void update(long[] generationTimes, int start, int end, long arrivalTime) {
+    if (start >= end) {
+      return;
+    }
+    lock.writeLock().lock();
+    try {
+      for (int rowIndex = start; rowIndex < end; rowIndex++) {
+        // Calculate delay; delay cannot be negative (clock skew correction, Paper Reference 26)
+        recordDelay(Math.max(0, arrivalTime - generationTimes[rowIndex]));
       }
     } finally {
       lock.writeLock().unlock();
+    }
+  }
+
+  private void recordDelay(long delay) {
+    delaySamples[cursor] = delay;
+    cursor++;
+    totalSamples++;
+
+    // Circular buffer: when cursor reaches window size, reset to 0 and mark as full
+    if (cursor >= windowSize) {
+      cursor = 0;
+      isFull = true;
     }
   }
 

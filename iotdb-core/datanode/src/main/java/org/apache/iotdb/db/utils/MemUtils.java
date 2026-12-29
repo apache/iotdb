@@ -155,7 +155,15 @@ public class MemUtils {
   }
 
   public static long getBinarySize(Binary value) {
-    return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER + RamUsageEstimator.sizeOf(value.getValues());
+    int length = value.getLength();
+    if (length < 0) {
+      return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER;
+    }
+    // Same value RamUsageEstimator.sizeOf(value.getValues()) returns, without materializing the
+    // backing array when the Binary is a view over a larger buffer.
+    return RamUsageEstimator.NUM_BYTES_OBJECT_HEADER
+        + RamUsageEstimator.alignObjectSize(
+            RamUsageEstimator.NUM_BYTES_ARRAY_HEADER + (long) length);
   }
 
   public static long getBinaryColumnSize(Binary[] column, int start, int end, TSStatus[] results) {
@@ -164,16 +172,65 @@ public class MemUtils {
 
   public static long getBinaryColumnSize(
       Binary[] column, int start, int end, TSStatus[] results, BitMap bitMap) {
+    if (column == null || start >= end) {
+      return 0;
+    }
+    if (results == null) {
+      if (bitMap == null || !bitMap.isRangeAnyMarked(start, end - start)) {
+        return getBinaryColumnSizeWithoutNulls(column, start, end);
+      }
+      return getBinaryColumnSizeWithBitmap(column, start, end, bitMap.getByteArray());
+    }
     long memSize = 0;
+    byte[] bits = bitMap == null ? null : bitMap.getByteArray();
     for (int i = start; i < end; i++) {
-      boolean isNull = bitMap != null && bitMap.isMarked(i);
+      boolean isNull = bits != null && (bits[i >>> 3] & (1 << (i & 7))) != 0;
       boolean isFailed =
-          results != null
-              && results[i] != null
-              && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
+          results[i] != null && results[i].code != TSStatusCode.SUCCESS_STATUS.getStatusCode();
       if (!isNull && !isFailed && column[i] != null) {
         memSize += getBinarySize(column[i]);
       }
+    }
+    return memSize;
+  }
+
+  private static long getBinaryColumnSizeWithoutNulls(Binary[] column, int start, int end) {
+    long memSize = 0;
+    for (int i = start; i < end; i++) {
+      Binary value = column[i];
+      if (value != null) {
+        memSize += getBinarySize(value);
+      }
+    }
+    return memSize;
+  }
+
+  /**
+   * Sums the size of the values whose bit is not marked in {@code [start, end)}. The bitmap is
+   * walked byte by byte and only unmarked positions are read, so marked cells cost no row visit and
+   * no virtual {@code isMarked} call.
+   */
+  private static long getBinaryColumnSizeWithBitmap(
+      Binary[] column, int start, int end, byte[] bits) {
+    long memSize = 0;
+    int rowIndex = start;
+    while (rowIndex < end) {
+      int byteIndex = rowIndex >>> 3;
+      int byteStart = byteIndex << 3;
+      int byteValue = bits[byteIndex] & 0xFF;
+      int from = rowIndex - byteStart;
+      int to = Math.min(byteStart + Byte.SIZE, end);
+      int mask = ((1 << (to - from)) - 1) << from;
+      int unmarked = (~byteValue) & mask & 0xFF;
+      while (unmarked != 0) {
+        int bit = Integer.numberOfTrailingZeros(unmarked);
+        Binary value = column[byteStart + bit];
+        if (value != null) {
+          memSize += getBinarySize(value);
+        }
+        unmarked &= unmarked - 1;
+      }
+      rowIndex = to;
     }
     return memSize;
   }
