@@ -48,10 +48,10 @@ public class SessionUtils {
   private static final byte TYPE_NULL = -2;
 
   public static ByteBuffer getTimeBuffer(Tablet tablet) {
+    int rows = tablet.getRowSize();
     ByteBuffer timeBuffer = ByteBuffer.allocate(getTimeBytesSize(tablet));
-    for (int i = 0; i < tablet.getRowSize(); i++) {
-      timeBuffer.putLong(tablet.getTimestamp(i));
-    }
+    timeBuffer.asLongBuffer().put(tablet.getTimestamps(), 0, rows);
+    timeBuffer.position(rows * Long.BYTES);
     timeBuffer.flip();
     return timeBuffer;
   }

@@ -443,9 +443,7 @@ final class SessionTypeServices {
   private static void writeLongs(
       byte[] buffer, int position, long[] values, int rows, byte[] bits) {
     if (bits == null) {
-      for (int index = 0; index < rows; index++) {
-        putLong(buffer, position + index * Long.BYTES, values[index]);
-      }
+      ByteBuffer.wrap(buffer).position(position).asLongBuffer().put(values, 0, rows);
       return;
     }
     long last = 0;
@@ -482,8 +480,11 @@ final class SessionTypeServices {
   private static void writeFloats(
       byte[] buffer, int position, float[] values, int rows, byte[] bits) {
     if (bits == null) {
+      ByteBuffer.wrap(buffer).position(position).asFloatBuffer().put(values, 0, rows);
       for (int index = 0; index < rows; index++) {
-        putInt(buffer, position + index * Float.BYTES, Float.floatToIntBits(values[index]));
+        if (Float.isNaN(values[index])) {
+          putInt(buffer, position + index * Float.BYTES, Float.floatToIntBits(values[index]));
+        }
       }
       return;
     }
@@ -525,8 +526,11 @@ final class SessionTypeServices {
   private static void writeDoubles(
       byte[] buffer, int position, double[] values, int rows, byte[] bits) {
     if (bits == null) {
+      ByteBuffer.wrap(buffer).position(position).asDoubleBuffer().put(values, 0, rows);
       for (int index = 0; index < rows; index++) {
-        putLong(buffer, position + index * Double.BYTES, Double.doubleToLongBits(values[index]));
+        if (Double.isNaN(values[index])) {
+          putLong(buffer, position + index * Double.BYTES, Double.doubleToLongBits(values[index]));
+        }
       }
       return;
     }

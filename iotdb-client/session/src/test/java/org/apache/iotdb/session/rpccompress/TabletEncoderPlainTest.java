@@ -127,6 +127,42 @@ public class TabletEncoderPlainTest {
   }
 
   @Test
+  public void noNullPlainBatchEncodingMatchesReference() throws IOException {
+    List<IMeasurementSchema> schemas = new ArrayList<>();
+    for (TSDataType type : TYPES) {
+      schemas.add(new MeasurementSchema("s" + type, type));
+    }
+    Tablet tablet = new Tablet("root.sg.d1", schemas, 64);
+    for (int row = 0; row < tablet.getRowSize(); row++) {
+      tablet.addTimestamp(row, (long) row * 17 - 3);
+      for (int column = 0; column < TYPES.length; column++) {
+        switch (TYPES[column]) {
+          case BOOLEAN -> tablet.addValue(row, column, (row & 1) == 0);
+          case INT32 -> tablet.addValue(row, column, row * 31 - 7);
+          case INT64, TIMESTAMP -> tablet.addValue(row, column, (long) row * 53 - 11);
+          case FLOAT ->
+              tablet.addValue(row, column, row == 0 ? NON_CANONICAL_FLOAT_NAN : row + 0.5f);
+          case DOUBLE ->
+              tablet.addValue(row, column, row == 0 ? NON_CANONICAL_DOUBLE_NAN : row * 0.25 + 1);
+          case DATE ->
+              tablet.addValue(row, column, LocalDate.of(2020, 1 + (row % 12), 1 + (row % 28)));
+          case TEXT, STRING, BLOB ->
+              tablet.addValue(row, column, ("value" + row).getBytes(StandardCharsets.UTF_8));
+          default -> throw new IllegalStateException();
+        }
+      }
+    }
+    TabletEncoder encoder =
+        new TabletEncoder(
+            CompressionType.UNCOMPRESSED, Collections.nCopies(TYPES.length + 1, TSEncoding.PLAIN));
+    Assert.assertArrayEquals(
+        expectedTime(tablet), uncompress(CompressionType.UNCOMPRESSED, encoder.encodeTime(tablet)));
+    Assert.assertArrayEquals(
+        expectedValues(tablet),
+        uncompress(CompressionType.UNCOMPRESSED, encoder.encodeValues(tablet)));
+  }
+
+  @Test
   public void dateEncodingKeepsYearValidationForBoundaryAndInvalidYears() {
     List<IMeasurementSchema> schemas =
         Collections.singletonList(new MeasurementSchema("date", TSDataType.DATE));
@@ -266,11 +302,14 @@ public class TabletEncoderPlainTest {
         SessionUtils.encodeValue(type, tablet, column, new PlainEncoder(type, 0), expected);
       }
     }
-    for (BitMap bitMap : tablet.getBitMaps()) {
-      boolean columnHasNull = bitMap != null && !bitMap.isAllUnmarked(tablet.getRowSize());
-      expected.write(BytesUtils.boolToByte(columnHasNull));
-      if (columnHasNull) {
-        expected.write(bitMap.getTruncatedByteArray(tablet.getRowSize()));
+    BitMap[] bitMaps = tablet.getBitMaps();
+    if (bitMaps != null) {
+      for (BitMap bitMap : bitMaps) {
+        boolean columnHasNull = bitMap != null && !bitMap.isAllUnmarked(tablet.getRowSize());
+        expected.write(BytesUtils.boolToByte(columnHasNull));
+        if (columnHasNull) {
+          expected.write(bitMap.getTruncatedByteArray(tablet.getRowSize()));
+        }
       }
     }
     return Arrays.copyOf(expected.getBuf(), expected.size());

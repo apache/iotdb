@@ -30,13 +30,10 @@ import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
-import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.PublicBAOS;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
 import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -83,9 +80,8 @@ public class TabletEncoder {
         throw new IllegalArgumentException("reusable time buffer is too small");
       }
       reusable.clear();
-      for (int i = 0; i < rows; i++) {
-        reusable.putLong(tablet.getTimestamp(i));
-      }
+      reusable.asLongBuffer().put(tablet.getTimestamps(), 0, rows);
+      reusable.position(rows * Long.BYTES);
       reusable.flip();
       return compressBuffer(reusable);
     }
@@ -250,20 +246,27 @@ public class TabletEncoder {
 
   private static final byte[] EMPTY_PAYLOAD = new byte[0];
 
-  private void encodeBitMap(Tablet tablet, ByteArrayOutputStream baos) {
+  private void encodeBitMap(Tablet tablet, TabletValueBuffer out) {
     BitMap[] bitMaps = tablet.getBitMaps();
-    if (bitMaps != null) {
-      try (DataOutputStream dataOutputStream = new DataOutputStream(baos)) {
-        for (BitMap bitMap : bitMaps) {
-          boolean columnHasNull = bitMap != null && !bitMap.isAllUnmarked(tablet.getRowSize());
-          dataOutputStream.writeByte(BytesUtils.boolToByte(columnHasNull));
-          if (columnHasNull) {
-            dataOutputStream.write(bitMap.getTruncatedByteArray(tablet.getRowSize()));
-          }
-        }
-      } catch (IOException e) {
-        throw new IllegalStateException(e);
+    if (bitMaps == null) {
+      return;
+    }
+    int rows = tablet.getRowSize();
+    for (BitMap bitMap : bitMaps) {
+      boolean columnHasNull = bitMap != null && !bitMap.isAllUnmarked(rows);
+      byte[] buffer = out.buffer();
+      int position = out.length();
+      out.ensureSize(position + 1);
+      buffer = out.buffer();
+      buffer[position++] = (byte) (columnHasNull ? 1 : 0);
+      if (columnHasNull) {
+        byte[] truncated = bitMap.getTruncatedByteArray(rows);
+        out.ensureSize(position + truncated.length);
+        buffer = out.buffer();
+        System.arraycopy(truncated, 0, buffer, position, truncated.length);
+        position += truncated.length;
       }
+      out.setLength(position);
     }
   }
 
