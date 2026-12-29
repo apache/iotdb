@@ -402,7 +402,9 @@ public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
 
   public void increaseDeletionEventCount(final String pipeName, final long creationTime) {
     final PipeDataNodeRemainingEventAndTimeOperator operator =
-        getOrCreateOperatorIfPipeAlive(pipeName, creationTime);
+        remainingEventAndTimeOperatorMap.computeIfAbsent(
+            pipeName + "_" + creationTime,
+            k -> new PipeDataNodeRemainingEventAndTimeOperator(pipeName, creationTime));
     if (Objects.nonNull(operator)) {
       operator.increaseDeletionEventCount();
     }
@@ -410,7 +412,7 @@ public class PipeDataNodeSinglePipeMetrics implements IMetricSet {
 
   public void decreaseDeletionEventCount(final String pipeName, final long creationTime) {
     final PipeDataNodeRemainingEventAndTimeOperator operator =
-        remainingEventAndTimeOperatorMap.get(generatePipeID(pipeName, creationTime));
+        remainingEventAndTimeOperatorMap.get(pipeName + "_" + creationTime);
     if (Objects.nonNull(operator)) {
       operator.decreaseDeletionEventCount();
     }
