@@ -86,6 +86,20 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
       int end,
       TSStatus[] results,
       MemSizeWriteResult writeResult) {
+    writeTablet(times, columns, bitMaps, schemaList, start, end, results, writeResult, null);
+  }
+
+  @Override
+  public void writeTablet(
+      long[] times,
+      Object[] columns,
+      BitMap[] bitMaps,
+      List<IMeasurementSchema> schemaList,
+      int start,
+      int end,
+      TSStatus[] results,
+      MemSizeWriteResult writeResult,
+      long[] decodedBinarySizes) {
     long chunkGroupMemSizeDelta = 0;
     long memTableMemSizeDelta = 0;
     for (int i = 0; i < columns.length; i++) {
@@ -111,21 +125,29 @@ public class WritableMemChunkGroup implements IWritableMemChunkGroup {
       long memSizeDelta = retainedRows * valueMemSize;
       memTableMemSizeDelta += memSizeDelta;
       if (binary) {
-        Binary[] binaryValues = (Binary[]) columns[i];
-        if (bitMap == null) {
-          for (int rowIndex = start; rowIndex < end; rowIndex++) {
-            Binary value = binaryValues[rowIndex];
-            if (value != null) {
-              memSizeDelta += MemUtils.getBinarySize(value);
-            }
-          }
+        long cachedBinarySize =
+            decodedBinarySizes != null && i < decodedBinarySizes.length
+                ? decodedBinarySizes[i]
+                : -1L;
+        if (cachedBinarySize >= 0) {
+          memSizeDelta += cachedBinarySize;
         } else {
-          byte[] bits = bitMap.getByteArray();
-          for (int rowIndex = start; rowIndex < end; rowIndex++) {
-            if ((bits[rowIndex >>> 3] & (1 << (rowIndex & 7))) == 0) {
+          Binary[] binaryValues = (Binary[]) columns[i];
+          if (bitMap == null) {
+            for (int rowIndex = start; rowIndex < end; rowIndex++) {
               Binary value = binaryValues[rowIndex];
               if (value != null) {
                 memSizeDelta += MemUtils.getBinarySize(value);
+              }
+            }
+          } else {
+            byte[] bits = bitMap.getByteArray();
+            for (int rowIndex = start; rowIndex < end; rowIndex++) {
+              if ((bits[rowIndex >>> 3] & (1 << (rowIndex & 7))) == 0) {
+                Binary value = binaryValues[rowIndex];
+                if (value != null) {
+                  memSizeDelta += MemUtils.getBinarySize(value);
+                }
               }
             }
           }

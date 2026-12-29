@@ -58,6 +58,23 @@ public interface IWritableMemChunkGroup extends WALEntryValue {
     writeTablet(times, columns, bitMaps, schemaList, start, end, results);
   }
 
+  /**
+   * Overload used when the RPC decode already computed the retained binary sizes for the full
+   * tablet. Implementations that can use the per-column sums may skip their second binary walk.
+   */
+  default void writeTablet(
+      long[] times,
+      Object[] columns,
+      BitMap[] bitMaps,
+      List<IMeasurementSchema> schemaList,
+      int start,
+      int end,
+      TSStatus[] results,
+      MemSizeWriteResult writeResult,
+      long[] decodedBinarySizes) {
+    writeTablet(times, columns, bitMaps, schemaList, start, end, results, writeResult);
+  }
+
   void release();
 
   long count(boolean ignoreAllNullRows);
