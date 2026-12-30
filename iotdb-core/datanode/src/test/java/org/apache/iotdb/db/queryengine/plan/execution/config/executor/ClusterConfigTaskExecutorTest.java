@@ -70,6 +70,19 @@ public class ClusterConfigTaskExecutorTest {
   }
 
   @Test
+  public void testMergeSourceParameterAliasesIgnoresAliasCase() {
+    final Map<String, String> sourceAttributes = new HashMap<>();
+    sourceAttributes.put("ExTrAcToR.MoDe.SnApShOt", "false");
+    sourceAttributes.put("source.mode.snapshot", "true");
+
+    final PipeParameters mergedSourceParameters =
+        ClusterConfigTaskExecutor.mergeSourceParameterAliases(new PipeParameters(sourceAttributes));
+
+    assertEquals(1, mergedSourceParameters.getAttribute().size());
+    assertEquals("false", mergedSourceParameters.getString("mode.snapshot"));
+  }
+
+  @Test
   public void testMergeSourceParameterAliasesPreservesCaseSensitiveCustomAttributes()
       throws Exception {
     final Map<String, String> sourceAttributes = new HashMap<>();
