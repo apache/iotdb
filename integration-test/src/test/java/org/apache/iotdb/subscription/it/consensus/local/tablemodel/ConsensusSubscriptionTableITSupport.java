@@ -156,7 +156,7 @@ final class ConsensusSubscriptionTableITSupport {
       config.put(TopicConstant.FORMAT_KEY, TopicConstant.FORMAT_SESSION_DATA_SETS_HANDLER_VALUE);
       config.put(TopicConstant.DATABASE_KEY, databasePattern);
       config.put(TopicConstant.TABLE_KEY, tablePattern);
-      if (TopicConstant.isStreamNodeTopicName(topicName)) {
+      if (TopicConstant.isReservedTopicName(topicName)) {
         config.put(TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, Boolean.TRUE.toString());
       }
       if (columnFilter != null) {

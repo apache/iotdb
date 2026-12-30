@@ -112,7 +112,7 @@ public class TopicConstant {
   public static final String MAX_OWNER_EPOCH_KEY = "max-owner-epoch";
   public static final String OWNER_LEASE_DURATION_MS_KEY = "owner-lease-duration-ms";
 
-  public static boolean isStreamNodeTopicName(final String topicName) {
+  public static boolean isReservedTopicName(final String topicName) {
     return topicName != null && topicName.startsWith(STREAM_NODE_TOPIC_NAME_PREFIX);
   }
 
