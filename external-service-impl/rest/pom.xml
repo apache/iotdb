@@ -33,6 +33,17 @@
         <maven.compiler.target>17</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>jakarta.platform</groupId>
+                <artifactId>jakarta.jakartaee-bom</artifactId>
+                <version>${jakarta.ee.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
     <dependencies>
         <dependency>
             <groupId>com.fasterxml.jackson.jakarta.rs</groupId>
@@ -67,7 +78,7 @@
             <version>2.0.13-SNAPSHOT</version>
             <exclusions>
                 <!--
-                    Keep jakarta.xml.bind-api 3.x for the Swagger/OpenAPI runtime. The
+                    Keep the Jakarta EE 10 JAXB API for the Swagger/OpenAPI runtime. The
                     datanode-provided jakarta.xml.bind-api 2.3.x still contains the old
                     javax.xml.bind namespace and cannot satisfy jakarta.xml.bind classes.
                     Exclude the JAXB-transitive activation implementation to avoid
