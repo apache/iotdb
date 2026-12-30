@@ -1556,7 +1556,8 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       markSinkAuthenticationAsExplicitIfNecessary(node.getConnectorAttributes());
     }
 
-    return new AlterPipeTask(node, userName);
+    return new AlterPipeTask(
+        node, new UserEntity(context.getUserId(), userName, context.getCliHostname()));
   }
 
   private static PipeParameters getPipeAuthenticationParameters(

@@ -174,7 +174,10 @@ public enum TopicProperty {
     }
     attributes.forEach(
         (key, value) -> {
-          if (fromKey(key) != null) {
+          final TopicProperty property = fromKey(key);
+          if (property != null
+              && property != SOURCE_CAPTURE_TREE
+              && property != EXTRACTOR_CAPTURE_TREE) {
             normalizedAttributes.put(key, value);
             return;
           }

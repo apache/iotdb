@@ -3133,6 +3133,9 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       req.setIsReplaceAllExtractorAttributes(alterPipeStatement.isReplaceAllSourceAttributes());
       req.setIfExistsCondition(alterPipeStatement.hasIfExistsCondition());
       req.setIsTableModel(alterPipeStatement.isTableModel());
+      req.setAlteringUserId(alterPipeStatement.getAlteringUserId());
+      req.setAlteringUserName(alterPipeStatement.getUserName());
+      req.setAlteringCliHostname(alterPipeStatement.getAlteringCliHostname());
       final TSStatus tsStatus = configNodeClient.alterPipe(req);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         future.setException(new IoTDBException(tsStatus));

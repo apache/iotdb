@@ -255,6 +255,8 @@ public class PipeTaskCoordinator {
                   pipeName,
                   pipeName));
     }
+    prepareSourceAuthenticationForAlter(
+        currentPipeMeta.getStaticMeta().getSourceParameters().getAttribute(), req);
     if (!PipeConfigNodeAgent.isPipeDataInsertionEnabled(
         getUpdatedSourceParameters(req, currentPipeMeta))) {
       return pipeDataInsertionDisabledStatus();
@@ -265,6 +267,81 @@ public class PipeTaskCoordinator {
       LOGGER.warn(ManagerMessages.FAILED_TO_ALTER_PIPE_RESULT_STATUS, req.getPipeName(), status);
     }
     return status;
+  }
+
+  static void prepareSourceAuthenticationForAlter(
+      final Map<String, String> currentSourceAttributes, final TAlterPipeReq request) {
+    if (!request.isSetAlteringUserName()
+        || !request.isSetAlteringUserId()
+        || !request.isSetAlteringCliHostname()) {
+      return;
+    }
+
+    final Map<String, String> updatedSourceAttributes =
+        new HashMap<>(
+            request.getExtractorAttributes() == null
+                ? Collections.emptyMap()
+                : request.getExtractorAttributes());
+    final PipeParameters currentSourceParameters = new PipeParameters(currentSourceAttributes);
+    final PipeParameters updatedSourceParameters = new PipeParameters(updatedSourceAttributes);
+    final boolean isCurrentAuthenticationInjected =
+        currentSourceParameters.getBooleanOrDefault(
+            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
+    final boolean isUpdatedAuthenticationInjected =
+        updatedSourceParameters.getBooleanOrDefault(
+            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
+    final boolean hasUpdatedAuthenticationAttributes =
+        updatedSourceParameters.hasAnyAttributes(
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID,
+            PipeSourceConstant.SOURCE_IOTDB_USER_ID,
+            PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME);
+
+    if (!request.isReplaceAllExtractorAttributes
+        && !isCurrentAuthenticationInjected
+        && isUpdatedAuthenticationInjected) {
+      updatedSourceAttributes.keySet().removeIf(PipeTaskCoordinator::isSourceAuthenticationKey);
+      updatedSourceAttributes.remove(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY);
+    } else if (isCurrentAuthenticationInjected
+        && (isUpdatedAuthenticationInjected || !hasUpdatedAuthenticationAttributes)) {
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_USER_KEY, request.getAlteringUserName());
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, request.getAlteringUserName());
+      updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "");
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_USER_ID, String.valueOf(request.getAlteringUserId()));
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, request.getAlteringCliHostname());
+      updatedSourceAttributes.put(
+          SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString());
+    }
+
+    request.setExtractorAttributes(updatedSourceAttributes);
+  }
+
+  private static boolean isSourceAuthenticationKey(final String attributeKey) {
+    if (attributeKey == null) {
+      return false;
+    }
+    String key = attributeKey.trim().toLowerCase(java.util.Locale.ROOT);
+    for (String prefix : new String[] {"extractor.", "source."}) {
+      if (key.startsWith(prefix)) {
+        key = key.substring(prefix.length());
+        break;
+      }
+    }
+    return key.equals("user")
+        || key.equals("username")
+        || key.equals("password")
+        || key.equals("user-id")
+        || key.equals("userid")
+        || key.equals("cli-hostname");
   }
 
   /** Caller should ensure that the method is called in the lock {@link #lock()}. */

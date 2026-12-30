@@ -369,6 +369,16 @@ public class TopicConfigTest {
   }
 
   @Test
+  public void testDuplicateCaptureTreeAliasesAreDeduplicatedOnDeserialization() {
+    final Map<String, String> normalizedAttributes =
+        TopicProperty.normalizePipeAttributesForDeserialization(
+            Map.of("source.capture.tree", "true", "extractor.capture.tree", "false"));
+
+    Assert.assertEquals(Map.of("source.capture.tree", "true"), normalizedAttributes);
+    Assert.assertNull(TopicProperty.getDuplicatePipeAttributeKey(normalizedAttributes));
+  }
+
+  @Test
   public void testDatabaseNameAndDatabaseAliasesAreRejectedAsDuplicates() {
     Assert.assertEquals(
         "source.database",

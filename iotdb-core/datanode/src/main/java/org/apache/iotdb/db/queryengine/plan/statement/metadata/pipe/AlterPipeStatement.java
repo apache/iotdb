@@ -34,6 +34,8 @@ public class AlterPipeStatement extends Statement implements IConfigStatement {
 
   private String pipeName;
   private String userName;
+  private long alteringUserId;
+  private String alteringCliHostname;
   private boolean ifExistsCondition;
   private Map<String, String> sourceAttributes;
   private Map<String, String> processorAttributes;
@@ -87,6 +89,14 @@ public class AlterPipeStatement extends Statement implements IConfigStatement {
     return userName;
   }
 
+  public long getAlteringUserId() {
+    return alteringUserId;
+  }
+
+  public String getAlteringCliHostname() {
+    return alteringCliHostname;
+  }
+
   public void setPipeName(final String pipeName) {
     this.pipeName = pipeName;
   }
@@ -125,6 +135,14 @@ public class AlterPipeStatement extends Statement implements IConfigStatement {
 
   public void setUserName(String userName) {
     this.userName = userName;
+  }
+
+  public void setAlteringUserId(long alteringUserId) {
+    this.alteringUserId = alteringUserId;
+  }
+
+  public void setAlteringCliHostname(String alteringCliHostname) {
+    this.alteringCliHostname = alteringCliHostname;
   }
 
   @Override

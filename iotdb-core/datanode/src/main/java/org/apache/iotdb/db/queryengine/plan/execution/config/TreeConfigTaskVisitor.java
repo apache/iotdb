@@ -800,6 +800,8 @@ public class TreeConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQuer
 
     final String userName = context.getSession().getUserName();
     alterPipeStatement.setUserName(userName);
+    alterPipeStatement.setAlteringUserId(context.getUserId());
+    alterPipeStatement.setAlteringCliHostname(context.getCliHostname());
 
     final String pipeName = alterPipeStatement.getPipeName();
     final Map<String, String> sourceAttributes = alterPipeStatement.getSourceAttributes();

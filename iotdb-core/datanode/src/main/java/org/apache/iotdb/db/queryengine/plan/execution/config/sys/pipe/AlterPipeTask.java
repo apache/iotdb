@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.sys.pipe;
 
+import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
@@ -43,7 +44,7 @@ public class AlterPipeTask implements IConfigTask {
     this.alterPipeStatement = alterPipeStatement;
   }
 
-  public AlterPipeTask(final AlterPipe node, final String userName) {
+  public AlterPipeTask(final AlterPipe node, final UserEntity userEntity) {
     alterPipeStatement = new AlterPipeStatement(StatementType.ALTER_PIPE);
     alterPipeStatement.setPipeName(node.getPipeName());
     alterPipeStatement.setIfExists(node.hasIfExistsCondition());
@@ -57,7 +58,9 @@ public class AlterPipeTask implements IConfigTask {
     alterPipeStatement.setReplaceAllSourceAttributes(node.isReplaceAllExtractorAttributes());
     alterPipeStatement.setReplaceAllProcessorAttributes(node.isReplaceAllProcessorAttributes());
     alterPipeStatement.setReplaceAllSinkAttributes(node.isReplaceAllConnectorAttributes());
-    alterPipeStatement.setUserName(userName);
+    alterPipeStatement.setUserName(userEntity.getUsername());
+    alterPipeStatement.setAlteringUserId(userEntity.getUserId());
+    alterPipeStatement.setAlteringCliHostname(userEntity.getCliHostname());
 
     alterPipeStatement.setTableModel(true);
   }
