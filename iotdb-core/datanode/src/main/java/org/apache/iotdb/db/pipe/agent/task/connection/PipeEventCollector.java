@@ -277,15 +277,23 @@ public class PipeEventCollector implements EventCollector {
   }
 
   private void collectEvent(final Event event) {
-    if (processorOutputRateLimitBytesPerSecond > 0
-        && event instanceof PipeRawTabletInsertionEvent
-        && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null) {
+    final PipeRawTabletInsertionEvent tsFileTabletInsertionEvent =
+        event instanceof PipeRawTabletInsertionEvent
+                && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null
+            ? (PipeRawTabletInsertionEvent) event
+            : null;
+    final long tabletInsertionEventSizeInBytes =
+        tsFileTabletInsertionEvent == null
+            ? 0
+            : getTabletInsertionEventSizeInBytes(tsFileTabletInsertionEvent);
+
+    if (processorOutputRateLimitBytesPerSecond > 0 && tsFileTabletInsertionEvent != null) {
       processorExecutionGuard.check();
       if (!PipeProcessorOutputRateLimiter.tryAcquire(
           pipeName,
           creationTime,
           processorOutputRateLimitBytesPerSecond,
-          getTabletInsertionEventSizeInBytes((PipeRawTabletInsertionEvent) event),
+          tabletInsertionEventSizeInBytes,
           this,
           processorExecutionGuard::isCurrentInvocationValid)) {
         throw PipeProcessorSubtaskYieldException.outputRateLimitReached();
@@ -330,24 +338,19 @@ public class PipeEventCollector implements EventCollector {
       ((PipeHeartbeatEvent) event).recordConnectorQueueSize(pendingQueue);
     }
 
-    if (event instanceof PipeRawTabletInsertionEvent
-        && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null) {
+    if (tsFileTabletInsertionEvent != null) {
       // Register before publishing to the queue so a concurrent queue cleanup can report a
       // generated tablet as discarded instead of racing with registration.
-      ((PipeRawTabletInsertionEvent) event)
+      tsFileTabletInsertionEvent
           .getSourceTsFileInsertionEvent()
-          .registerGeneratedTabletInsertionEvent((PipeRawTabletInsertionEvent) event);
+          .registerGeneratedTabletInsertionEvent(tsFileTabletInsertionEvent);
     }
 
     if (pendingQueue.offer(event)) {
       collectInvocationCount.incrementAndGet();
-      if (pipeName != null
-          && event instanceof PipeRawTabletInsertionEvent
-          && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null) {
+      if (pipeName != null && tsFileTabletInsertionEvent != null) {
         PipeTsFileToTabletsMetrics.getInstance()
-            .recordTabletOutput(
-                pipeName + "_" + creationTime,
-                getTabletInsertionEventSizeInBytes((PipeRawTabletInsertionEvent) event));
+            .recordTabletOutput(pipeName + "_" + creationTime, tabletInsertionEventSizeInBytes);
       }
     } else if (event instanceof EnrichedEvent) {
       markDataRegionCompletionInvalid((EnrichedEvent) event);
