@@ -292,6 +292,9 @@ public class CommonDescriptor {
     PipeDescriptor.loadPipeProps(config, properties, false);
     loadSubscriptionProps(properties);
 
+    loadPatternMatchingThreshold(properties);
+    loadZstdCompressionLevel(properties);
+
     config.setSchemaEngineMode(
         properties.getProperty("schema_engine_mode", String.valueOf(config.getSchemaEngineMode())));
 
@@ -568,8 +571,6 @@ public class CommonDescriptor {
             properties.getProperty(
                 "subscription_consensus_idle_safe_time_barrier_interval_ms",
                 String.valueOf(config.getSubscriptionConsensusIdleSafeTimeBarrierIntervalMs()))));
-    loadPatternMatchingThreshold(properties);
-    loadZstdCompressionLevel(properties);
   }
 
   /** Validate on both node types before SET CONFIGURATION persists a cluster-wide change. */
@@ -651,6 +652,8 @@ public class CommonDescriptor {
     TSFileDescriptor.getInstance()
         .getConfig()
         .setPatternMatchingThreshold(patternMatchingThreshold);
+    ConfigurationFileUtils.updateAppliedProperties(
+        "pattern_matching_threshold", Integer.toString(patternMatchingThreshold));
     return patternMatchingThreshold;
   }
 
