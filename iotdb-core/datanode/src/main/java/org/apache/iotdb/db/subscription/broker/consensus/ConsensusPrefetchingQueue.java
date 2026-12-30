@@ -6532,7 +6532,7 @@ public class ConsensusPrefetchingQueue {
         return true;
       }
       final long activationSeekGeneration;
-      final ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult queryResult;
+      ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult queryResult;
       synchronized (this) {
         // Wait for an already submitted user seek to finish before capturing the activation
         // snapshot. A later user seek is detected again when the resolved lookup is submitted.
@@ -6540,6 +6540,20 @@ public class ConsensusPrefetchingQueue {
         queryResult =
             commitManager.refreshAuthoritativeProgress(
                 consumerGroupId, topicName, consensusGroupId);
+      }
+      // A first subscription may have only a local replay anchor until ConfigNode receives its
+      // first progress report. Activate the queue so the first poll can initialize from that
+      // anchor instead of waiting for a progress entry that does not exist yet.
+      if (!queryResult.isAvailable()
+          && queryResult.getAvailability()
+              == ConsensusSubscriptionCommitManager.ConfigNodeProgressAvailability.ABSENT
+          && !prefetchInitialized
+          && commitManager
+              .getCommittedProgressSnapshot(consumerGroupId, topicName, consensusGroupId)
+              .hasEmptyReplayStartAnchor()) {
+        queryResult =
+            ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                new RegionProgress(Collections.emptyMap()));
       }
       if (!queryResult.isAvailable()) {
         deferPendingRuntimeActivationRetry();

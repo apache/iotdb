@@ -216,7 +216,8 @@ public class ConsensusPrefetchingQueueInitializationTest {
 
     commitManager.initializeStateFromTailProposal(
         "consumerGroup", "topic", regionId, new RegionProgress(Collections.emptyMap()), 1L);
-    queue.setActive(true);
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(2L, 1, true));
+    assertTrue(queue.isActive());
 
     assertNull(queue.poll("consumer"));
     assertEquals(1L, queue.getInitializedStatus());
