@@ -31,6 +31,7 @@ import org.apache.iotdb.confignode.procedure.impl.subscription.SubscriptionOpera
 import org.apache.iotdb.confignode.procedure.state.ProcedureLockState;
 import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.consensus.exception.ConsensusException;
+import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -49,6 +50,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -144,6 +146,19 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
       final ConfigNodeProcedureEnv env, final SubscriptionInfo subscriptionInfo)
       throws SubscriptionException {
     syncCommitProgress(env, subscriptionInfo, env.pullCommitProgressFromDataNodes(), true);
+  }
+
+  public static void syncCommitProgressFromDataNodesRequired(
+      final ConfigNodeProcedureEnv env,
+      final SubscriptionInfo subscriptionInfo,
+      final String initialConsumerGroupId,
+      final Set<String> initialTopicNames)
+      throws SubscriptionException {
+    final TPullCommitProgressReq request =
+        new TPullCommitProgressReq()
+            .setInitialConsumerGroupId(initialConsumerGroupId)
+            .setInitialTopicNames(initialTopicNames);
+    syncCommitProgress(env, subscriptionInfo, env.pullCommitProgressFromDataNodes(request), true);
   }
 
   private static void syncCommitProgress(

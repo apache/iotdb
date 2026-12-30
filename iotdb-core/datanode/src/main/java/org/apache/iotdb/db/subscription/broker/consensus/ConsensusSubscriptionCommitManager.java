@@ -1335,6 +1335,13 @@ public class ConsensusSubscriptionCommitManager {
   }
 
   public Map<String, ByteBuffer> collectAllRegionProgress(final int dataNodeId) {
+    return collectAllRegionProgress(dataNodeId, null, Collections.emptySet());
+  }
+
+  public Map<String, ByteBuffer> collectAllRegionProgress(
+      final int dataNodeId,
+      final String initialConsumerGroupId,
+      final Set<String> initialTopicNames) {
     recoverAllTopicStatesIfNeeded();
     final Map<String, ByteBuffer> result = new ConcurrentHashMap<>();
     for (final Map.Entry<String, ConsensusSubscriptionCommitState> entry :
@@ -1343,7 +1350,36 @@ public class ConsensusSubscriptionCommitManager {
       if (Objects.isNull(stateKey)) {
         continue;
       }
-      final RegionProgress regionProgress = entry.getValue().getCommittedRegionProgress();
+      final ConsensusSubscriptionCommitState state = entry.getValue();
+      RegionProgress regionProgress;
+      synchronized (state) {
+        regionProgress = state.getCommittedRegionProgress();
+        if (Objects.equals(initialConsumerGroupId, stateKey.consumerGroupId)
+            && initialTopicNames.contains(stateKey.topicName)) {
+          final SubscriptionConsensusProgress progress = state.getProgress();
+          if (regionProgress.getWriterPositions().isEmpty()
+              && progress.hasEmptyReplayStartMode()
+              && !progress.isEmptyReplayStartsFromBeginning()
+              && progress.hasEmptyReplayStartAnchor()
+              && !progress.isExplicitSeekReset()
+              && progress.getSeekEpoch() == 0L
+              && !explicitSeekResetKeys.contains(entry.getKey())) {
+            final WriterId localWriterId = new WriterId(stateKey.regionIdStr, dataNodeId);
+            final WriterProgress localWriterProgress =
+                progress
+                    .getEmptyReplayStartRegionProgress()
+                    .getWriterPositions()
+                    .get(localWriterId);
+            final long tailStartSearchIndex = progress.getEmptyReplayStartSearchIndex();
+            if (Objects.nonNull(localWriterProgress)
+                && tailStartSearchIndex >= 1L
+                && localWriterProgress.getLocalSeq() < tailStartSearchIndex) {
+              regionProgress =
+                  new RegionProgress(Collections.singletonMap(localWriterId, localWriterProgress));
+            }
+          }
+        }
+      }
       final ByteBuffer serialized = serializeRegionProgress(regionProgress);
       if (Objects.nonNull(serialized)) {
         result.put(

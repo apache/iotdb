@@ -32,6 +32,7 @@ import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
 import org.apache.iotdb.confignode.procedure.scheduler.LockQueue;
 import org.apache.iotdb.confignode.procedure.state.ProcedureState;
+import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -182,7 +183,7 @@ public class CommitProgressSyncProcedureTest {
     dataNodeProgress.put(mergedProgressKey, serialize(new RegionProgress(incomingWriterProgress)));
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
-    Mockito.when(env.pullCommitProgressFromDataNodes())
+    Mockito.when(env.pullCommitProgressFromDataNodes(Mockito.any(TPullCommitProgressReq.class)))
         .thenReturn(
             Collections.singletonMap(
                 1,
@@ -201,7 +202,15 @@ public class CommitProgressSyncProcedureTest {
               return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
             });
 
-    CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(env, subscriptionInfo);
+    CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(
+        env, subscriptionInfo, "initial_group", Collections.singleton("initial_topic"));
+
+    final ArgumentCaptor<TPullCommitProgressReq> requestCaptor =
+        ArgumentCaptor.forClass(TPullCommitProgressReq.class);
+    Mockito.verify(env).pullCommitProgressFromDataNodes(requestCaptor.capture());
+    assertEquals("initial_group", requestCaptor.getValue().getInitialConsumerGroupId());
+    assertEquals(
+        Collections.singleton("initial_topic"), requestCaptor.getValue().getInitialTopicNames());
 
     final Map<String, ByteBuffer> persistedProgress = writtenPlan.get().getRegionProgressMap();
     assertTrue(persistedProgress.containsKey(emptyProgressKey));

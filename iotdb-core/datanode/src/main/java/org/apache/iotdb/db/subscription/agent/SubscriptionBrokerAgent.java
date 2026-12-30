@@ -1182,6 +1182,14 @@ public class SubscriptionBrokerAgent {
     return ConsensusSubscriptionCommitManager.getInstance().collectAllRegionProgress(dataNodeId);
   }
 
+  public Map<String, ByteBuffer> collectAllRegionCommitProgress(
+      final int dataNodeId,
+      final String initialConsumerGroupId,
+      final Set<String> initialTopicNames) {
+    return ConsensusSubscriptionCommitManager.getInstance()
+        .collectAllRegionProgress(dataNodeId, initialConsumerGroupId, initialTopicNames);
+  }
+
   public Map<String, ByteBuffer> collectAllProgressSnapshots() {
     final Map<String, ByteBuffer> result = new ConcurrentHashMap<>();
     for (final Map.Entry<String, List<ISubscriptionBroker>> entry :

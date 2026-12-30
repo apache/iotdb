@@ -5523,6 +5523,12 @@ public class ConsensusPrefetchingQueue {
   }
 
   public RegionProgress computeTailRegionProgress() {
+    return computeTailRegionProgress(-1, -1L);
+  }
+
+  /** Captures this writer's tail positions that were visible before the subscription bind index. */
+  public RegionProgress computeTailRegionProgress(
+      final int localWriterNodeId, final long localWriterSeqExclusive) {
     if (!(consensusReqReader instanceof WALNode)) {
       return new RegionProgress(Collections.emptyMap());
     }
@@ -5536,7 +5542,8 @@ public class ConsensusPrefetchingQueue {
     final Map<WriterId, WriterProgress> tailProgressByWriter = new LinkedHashMap<>();
     final File[] walFiles = WALFileUtils.listAllWALFiles(walNode.getLogDirectory());
     if (Objects.isNull(walFiles) || walFiles.length == 0) {
-      mergeTailProgress(tailProgressByWriter, liveSnapshot.metadata);
+      mergeTailProgress(
+          tailProgressByWriter, liveSnapshot.metadata, localWriterNodeId, localWriterSeqExclusive);
       return new RegionProgress(tailProgressByWriter);
     }
 
@@ -5547,7 +5554,8 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
       try (final ProgressWALReader reader = openProgressWALReader(walFile)) {
-        mergeTailProgress(tailProgressByWriter, reader.getMetaData());
+        mergeTailProgress(
+            tailProgressByWriter, reader.getMetaData(), localWriterNodeId, localWriterSeqExclusive);
       } catch (final IOException e) {
         LOGGER.warn(
             DataNodePipeMessages
@@ -5557,7 +5565,8 @@ public class ConsensusPrefetchingQueue {
             e);
       }
     }
-    mergeTailProgress(tailProgressByWriter, liveSnapshot.metadata);
+    mergeTailProgress(
+        tailProgressByWriter, liveSnapshot.metadata, localWriterNodeId, localWriterSeqExclusive);
     return new RegionProgress(tailProgressByWriter);
   }
 
@@ -5659,6 +5668,14 @@ public class ConsensusPrefetchingQueue {
 
   private void mergeTailProgress(
       final Map<WriterId, WriterProgress> tailProgressByWriter, final WALMetaData metadata) {
+    mergeTailProgress(tailProgressByWriter, metadata, -1, -1L);
+  }
+
+  private void mergeTailProgress(
+      final Map<WriterId, WriterProgress> tailProgressByWriter,
+      final WALMetaData metadata,
+      final int localWriterNodeId,
+      final long localWriterSeqExclusive) {
     if (Objects.isNull(metadata)) {
       return;
     }
@@ -5670,7 +5687,11 @@ public class ConsensusPrefetchingQueue {
       final int writerNodeId = nodeIds.get(i);
       final long physicalTime = physicalTimes.get(i);
       final long localSeq = localSeqs.get(i);
-      if (writerNodeId < 0 || physicalTime < 0L || localSeq < 0L) {
+      if (writerNodeId < 0
+          || physicalTime < 0L
+          || localSeq < 0L
+          || (localWriterNodeId >= 0
+              && (writerNodeId != localWriterNodeId || localSeq >= localWriterSeqExclusive))) {
         continue;
       }
 

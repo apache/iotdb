@@ -683,6 +683,8 @@ struct TPushConsumerGroupMetaRespExceptionMessage {
 
 struct TPullCommitProgressReq {
   1: optional bool includeConsensusQueueReadiness // Request a point-in-time queue binding snapshot.
+  2: optional string initialConsumerGroupId // Limit initial replay-boundary collection to this group.
+  3: optional set<string> initialTopicNames // Topics receiving their first replay boundary.
 }
 
 // One entry means all matching local DataRegion queues for this subscription are bound.

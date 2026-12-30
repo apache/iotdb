@@ -1159,6 +1159,115 @@ public class ConsensusSubscriptionCommitStateTest {
   }
 
   @Test
+  public void testFirstSubscribeReportsOnlyLocalWriterTailBeforeBindIndex() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("initialSubscribeWriterTail");
+    try {
+      final DataRegionId regionId = new DataRegionId(48);
+      final WriterId localWriterId = new WriterId(regionId.toString(), 7);
+      final WriterId remoteWriterId = new WriterId(regionId.toString(), 8);
+      final Map<WriterId, WriterProgress> tailProgress = new LinkedHashMap<>();
+      tailProgress.put(localWriterId, new WriterProgress(200L, 8L));
+      tailProgress.put(remoteWriterId, new WriterProgress(300L, 20L));
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignoredRegionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.unavailable());
+
+      manager.initializeStateFromTailProposal(
+          "cg", "topic", regionId, new RegionProgress(tailProgress), 10L);
+
+      final ByteBuffer ordinaryProgress =
+          manager
+              .collectAllRegionProgress(7)
+              .get(CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 7));
+      assertTrue(
+          RegionProgress.deserialize(ordinaryProgress.slice()).getWriterPositions().isEmpty());
+
+      final Map<String, ByteBuffer> initialProgress =
+          manager.collectAllRegionProgress(7, "cg", Collections.singleton("topic"));
+      assertEquals(
+          Collections.singletonMap(localWriterId, new WriterProgress(200L, 8L)),
+          RegionProgress.deserialize(
+                  initialProgress
+                      .get(CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 7))
+                      .slice())
+              .getWriterPositions());
+
+      final Map<String, ByteBuffer> otherGroupProgress =
+          manager.collectAllRegionProgress(7, "another-group", Collections.singleton("topic"));
+      assertTrue(
+          RegionProgress.deserialize(
+                  otherGroupProgress
+                      .get(CommitProgressKeeper.generateKey("cg", "topic", regionId.toString(), 7))
+                      .slice())
+              .getWriterPositions()
+              .isEmpty());
+
+      final Map<WriterId, WriterProgress> concurrentTailProgress = new LinkedHashMap<>();
+      concurrentTailProgress.put(localWriterId, new WriterProgress(400L, 10L));
+      final DataRegionId concurrentRegionId = new DataRegionId(49);
+      manager.initializeStateFromTailProposal(
+          "cg", "topic", concurrentRegionId, new RegionProgress(concurrentTailProgress), 10L);
+      final RegionProgress concurrentInitialProgress =
+          RegionProgress.deserialize(
+              manager
+                  .collectAllRegionProgress(7, "cg", Collections.singleton("topic"))
+                  .get(
+                      CommitProgressKeeper.generateKey(
+                          "cg", "topic", concurrentRegionId.toString(), 7))
+                  .slice());
+      assertTrue(concurrentInitialProgress.getWriterPositions().isEmpty());
+
+      final DataRegionId committedRegionId = new DataRegionId(50);
+      final WriterId committedWriterId = new WriterId(committedRegionId.toString(), 7);
+      manager.initializeStateFromTailProposal(
+          "cg",
+          "topic",
+          committedRegionId,
+          new RegionProgress(
+              Collections.singletonMap(committedWriterId, new WriterProgress(500L, 8L))),
+          10L);
+      final RegionProgress clientCheckpoint =
+          new RegionProgress(
+              Collections.singletonMap(committedWriterId, new WriterProgress(450L, 6L)));
+      manager.mergeClientCommittedProgress("cg", "topic", committedRegionId, clientCheckpoint);
+      final RegionProgress committedInitialProgress =
+          RegionProgress.deserialize(
+              manager
+                  .collectAllRegionProgress(7, "cg", Collections.singleton("topic"))
+                  .get(
+                      CommitProgressKeeper.generateKey(
+                          "cg", "topic", committedRegionId.toString(), 7))
+                  .slice());
+      assertEquals(clientCheckpoint, committedInitialProgress);
+
+      final DataRegionId soughtRegionId = new DataRegionId(51);
+      final WriterId soughtWriterId = new WriterId(soughtRegionId.toString(), 7);
+      manager.initializeStateFromTailProposal(
+          "cg",
+          "topic",
+          soughtRegionId,
+          new RegionProgress(
+              Collections.singletonMap(soughtWriterId, new WriterProgress(600L, 8L))),
+          10L);
+      manager.resetState(
+          "cg", "topic", soughtRegionId, new RegionProgress(Collections.emptyMap()), true);
+      final RegionProgress soughtInitialProgress =
+          RegionProgress.deserialize(
+              manager
+                  .collectAllRegionProgress(7, "cg", Collections.singleton("topic"))
+                  .get(
+                      CommitProgressKeeper.generateKey("cg", "topic", soughtRegionId.toString(), 7))
+                  .slice());
+      assertTrue(soughtInitialProgress.getWriterPositions().isEmpty());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
   public void testExistingEmptyCheckpointPersistsTailReplayModeAcrossRestart() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
     final File systemDir = temporaryFolder.newFolder("persistedTailReplayMode");

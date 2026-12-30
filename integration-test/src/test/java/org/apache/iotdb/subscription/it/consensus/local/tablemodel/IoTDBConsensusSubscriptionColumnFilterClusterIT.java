@@ -124,6 +124,7 @@ public class IoTDBConsensusSubscriptionColumnFilterClusterIT extends AbstractSub
       final ConsensusSubscriptionTableITSupport.ConsumedRecords changed =
           ConsensusSubscriptionTableITSupport.pollAndCommitUntilContains(consumer, changedRows, 80);
       Assert.assertTrue(changed.getRowKeys().containsAll(changedRows));
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(changedRows, changed);
       Assert.assertEquals(
           Collections.singleton(
               ConsensusSubscriptionTableITSupport.normalizeColumnSignature(

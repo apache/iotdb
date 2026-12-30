@@ -851,7 +851,8 @@ public class ConsensusSubscriptionSetupHandler {
           consumerGroupId,
           topicName,
           groupId,
-          queue.computeTailRegionProgress(),
+          queue.computeTailRegionProgress(
+              IoTDBDescriptor.getInstance().getConfig().getDataNodeId(), tailStartSearchIndex),
           tailStartSearchIndex);
 
       SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
