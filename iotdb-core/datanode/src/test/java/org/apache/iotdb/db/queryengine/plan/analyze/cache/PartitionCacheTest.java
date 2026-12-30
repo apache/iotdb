@@ -244,6 +244,28 @@ public class PartitionCacheTest {
   }
 
   @Test
+  public void testDatabaseLookupDistinguishesQuotedStarsFromWildcards() {
+    final IDeviceID quotedDevice = Factory.DEFAULT_FACTORY.create("root.sg1.`a*().b`");
+    final IDeviceID quotedPrefix = Factory.DEFAULT_FACTORY.create("root.sg2.`*`.d1");
+    final Map<IDeviceID, String> databasesByDevice =
+        partitionCache.getDeviceToDatabase(
+            Arrays.asList(quotedDevice, quotedPrefix), true, false, AuthorityChecker.SUPER_USER);
+    assertEquals("root.sg1", databasesByDevice.get(quotedDevice));
+    assertEquals("root.sg2", databasesByDevice.get(quotedPrefix));
+
+    for (String pattern : Arrays.asList("root.sg1.d*", "root.sg1.*.d1", "root.sg1.*d.d1")) {
+      assertTrue(
+          partitionCache
+              .getDeviceToDatabase(
+                  Collections.singletonList(Factory.DEFAULT_FACTORY.create(pattern)),
+                  false,
+                  false,
+                  AuthorityChecker.SUPER_USER)
+              .isEmpty());
+    }
+  }
+
+  @Test
   public void testStorageGroupCacheHandlesNullTableDeviceSegments() {
     final IDeviceID tableDevice =
         Factory.DEFAULT_FACTORY.create(new String[] {"table1", null, "device1"});

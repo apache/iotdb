@@ -48,6 +48,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceNormalSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Delete;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
+import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertMultiTabletsStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsOfOneDeviceStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowsStatement;
@@ -515,6 +516,40 @@ public class AnalyzeUtilsTest {
     assertEquals(
         Collections.singletonList(row.getTimePartitionSlot()),
         rowsParams.get(0).getTimePartitionSlotList());
+  }
+
+  @Test
+  public void testTreePartitionParamsKeepOnlyExplicitPipeDatabase() throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("pipe_partition_params"));
+    final SessionInfo session = Mockito.mock(SessionInfo.class);
+    Mockito.when(session.getDatabaseName()).thenReturn(Optional.of("root.other"));
+    context.setSession(session);
+    final PartialPath device = new PartialPath("root.test.sg.`a*().b`");
+    final InsertRowStatement row = new InsertRowStatement();
+    row.setDevicePath(device);
+    row.setTime(1L);
+    final InsertRowsStatement rows = new InsertRowsStatement();
+    rows.setInsertRowStatementList(Collections.singletonList(row));
+    final InsertTabletStatement tablet = new InsertTabletStatement();
+    tablet.setDevicePath(device);
+    tablet.setTimes(new long[] {1L});
+    tablet.setRowCount(1);
+    final InsertMultiTabletsStatement tablets = new InsertMultiTabletsStatement();
+    tablets.setInsertTabletStatementList(Collections.singletonList(tablet));
+
+    row.setDatabaseName("root.test.sg");
+    tablet.setDatabaseName("root.test.sg");
+    for (InsertBaseStatement statement : Arrays.asList(rows, tablet, tablets)) {
+      assertEquals(
+          "root.test.sg",
+          AnalyzeUtils.computeTreeDataPartitionParams(statement, context).get(0).getDatabaseName());
+    }
+    row.setDatabaseName(null);
+    tablet.setDatabaseName(null);
+    for (InsertBaseStatement statement : Arrays.asList(rows, tablet, tablets)) {
+      assertNull(
+          AnalyzeUtils.computeTreeDataPartitionParams(statement, context).get(0).getDatabaseName());
+    }
   }
 
   private static InsertRowsStatement createRowsWithRejectedFields(int rejectedRows)

@@ -29,6 +29,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.schemaengine.template.ITemplateManager;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -37,6 +38,7 @@ import org.junit.AfterClass;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -74,12 +76,14 @@ public class AutoCreateSchemaExecutorLockTest {
         new AutoCreateSchemaExecutor(coordinator, mock(ITemplateManager.class), schemaFetcher);
     final MPPQueryContext context = new MPPQueryContext(new QueryId("auto_create_locks"));
     final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+    final TreeDeviceSchemaCacheManager schemaCache = TreeDeviceSchemaCacheManager.getInstance();
     final ExecutionResult expected =
         new ExecutionResult(
             context.getQueryId(), new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
 
     doAnswer(
             invocation -> {
+              assertEquals(0, schemaCache.getReadHoldCount());
               assertFalse(
                   context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TREE));
               assertFalse(
@@ -100,11 +104,16 @@ public class AutoCreateSchemaExecutorLockTest {
 
     schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
     schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+    schemaCache.takeReadLock();
+    schemaCache.takeReadLock();
     try {
       assertSame(expected, executor.executeStatement(mock(Statement.class), context));
+      assertEquals(2, schemaCache.getReadHoldCount());
       assertTrue(context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TREE));
       assertTrue(context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TABLE));
     } finally {
+      schemaCache.releaseReadLock();
+      schemaCache.releaseReadLock();
       schemaLockManager.releaseReadLock(context);
     }
   }
@@ -117,6 +126,7 @@ public class AutoCreateSchemaExecutorLockTest {
         new AutoCreateSchemaExecutor(coordinator, mock(ITemplateManager.class), schemaFetcher);
     final MPPQueryContext context = new MPPQueryContext(new QueryId("auto_create_lock_failure"));
     final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+    final TreeDeviceSchemaCacheManager schemaCache = TreeDeviceSchemaCacheManager.getInstance();
 
     doThrow(new IllegalStateException("execution failed"))
         .when(coordinator)
@@ -133,13 +143,16 @@ public class AutoCreateSchemaExecutorLockTest {
 
     schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
     schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+    schemaCache.takeReadLock();
     try {
       assertThrows(
           IllegalStateException.class,
           () -> executor.executeStatement(mock(Statement.class), context));
+      assertEquals(1, schemaCache.getReadHoldCount());
       assertTrue(context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TREE));
       assertTrue(context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TABLE));
     } finally {
+      schemaCache.releaseReadLock();
       schemaLockManager.releaseReadLock(context);
     }
   }

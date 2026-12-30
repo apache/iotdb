@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
+import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.exception.MetadataLeaseFencedException.LeaseFencedRetryPolicy;
@@ -517,6 +518,22 @@ public class PartitionCache {
     }
   }
 
+  private static boolean hasWildcard(final IDeviceID deviceID) {
+    for (int i = 0; i < deviceID.segmentNum(); i++) {
+      final Object segment = deviceID.segment(i);
+      if (segment instanceof String && ((String) segment).contains("*")) {
+        // A quoted star is literal. The first segment can contain several path nodes.
+        try {
+          return new PartialPath(deviceID).hasWildcard();
+        } catch (final IllegalPathException e) {
+          // Only serve explicit, well-formed paths from the cache.
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * get database map in three try
    *
@@ -536,14 +553,9 @@ public class PartitionCache {
       final String userName,
       final boolean isTableModel) {
     if (!isAutoCreate) {
-      // TODO: avoid IDeviceID contains "*"
-      // miss when deviceId contains *
       for (final IDeviceID deviceID : deviceIDs) {
-        for (int i = 0; i < deviceID.segmentNum(); i++) {
-          final Object segment = deviceID.segment(i);
-          if (segment instanceof String && ((String) segment).contains("*")) {
-            return;
-          }
+        if (hasWildcard(deviceID)) {
+          return;
         }
       }
     }

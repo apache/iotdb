@@ -280,6 +280,7 @@ public class AnalyzeUtils {
 
   public static List<DataPartitionQueryParam> computeTreeDataPartitionParams(
       InsertBaseStatement statement, MPPQueryContext context) {
+    // Pipe batches can specify their tree database. Never infer it from the session's database.
     if (statement instanceof InsertTabletStatement) {
       DataPartitionQueryParam dataPartitionQueryParam =
           getTreeDataPartitionQueryParam((InsertTabletStatement) statement);
@@ -296,7 +297,8 @@ public class AnalyzeUtils {
                 k -> new HashSet<>());
         timePartitionSlotSet.addAll(insertTabletStatement.getTimePartitionSlots());
       }
-      return computeDataPartitionParams(dataPartitionQueryParamMap, null);
+      return computeDataPartitionParams(
+          dataPartitionQueryParamMap, statement.getDatabaseName().orElse(null));
     } else if (statement instanceof InsertRowsStatement) {
       final InsertRowsStatement insertRowsStatement = (InsertRowsStatement) statement;
       Map<IDeviceID, Set<TTimePartitionSlot>> dataPartitionQueryParamMap = new HashMap<>();
@@ -308,7 +310,8 @@ public class AnalyzeUtils {
                 k -> new HashSet<>());
         timePartitionSlotSet.add(insertRowStatement.getTimePartitionSlot());
       }
-      return computeDataPartitionParams(dataPartitionQueryParamMap, null);
+      return computeDataPartitionParams(
+          dataPartitionQueryParamMap, statement.getDatabaseName().orElse(null));
     } else if (statement instanceof InsertRowStatement) {
       return Collections.singletonList(
           getTreeDataPartitionQueryParam((InsertRowStatement) statement));
@@ -331,6 +334,7 @@ public class AnalyzeUtils {
     DataPartitionQueryParam dataPartitionQueryParam = new DataPartitionQueryParam();
     dataPartitionQueryParam.setDeviceID(statement.getDevicePath().getIDeviceIDAsFullDevice());
     dataPartitionQueryParam.setTimePartitionSlotList(statement.getTimePartitionSlots());
+    dataPartitionQueryParam.setDatabaseName(statement.getDatabaseName().orElse(null));
     return dataPartitionQueryParam;
   }
 

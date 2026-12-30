@@ -93,6 +93,10 @@ public class TreeDeviceSchemaCacheManager {
     readWriteLock.readLock().unlock();
   }
 
+  public int getReadHoldCount() {
+    return readWriteLock.getReadHoldCount();
+  }
+
   public void takeWriteLock() {
     readWriteLock.writeLock().lock();
   }

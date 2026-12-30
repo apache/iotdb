@@ -42,6 +42,7 @@ import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManag
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.MeasurementGroup;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.internal.InternalBatchActivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.internal.InternalCreateMultiTimeSeriesStatement;
@@ -90,6 +91,13 @@ class AutoCreateSchemaExecutor {
       context.checkSchemaModificationAllowed();
     }
 
+    // ConfigNode can synchronously invalidate the cache during schema partition creation.
+    // Drop every cache read hold before the validation locks and restore them in acquisition order.
+    final TreeDeviceSchemaCacheManager schemaCache = TreeDeviceSchemaCacheManager.getInstance();
+    final int cacheReadHolds = schemaCache.getReadHoldCount();
+    for (int i = 0; i < cacheReadHolds; i++) {
+      schemaCache.releaseReadLock();
+    }
     final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
     final boolean treeLockReleased =
         schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
@@ -113,6 +121,9 @@ class AutoCreateSchemaExecutor {
       }
       if (tableLockReleased) {
         schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      }
+      for (int i = 0; i < cacheReadHolds; i++) {
+        schemaCache.takeReadLock();
       }
     }
   }
