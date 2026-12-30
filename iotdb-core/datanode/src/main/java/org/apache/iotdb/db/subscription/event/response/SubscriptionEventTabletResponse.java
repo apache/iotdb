@@ -164,11 +164,12 @@ public class SubscriptionEventTabletResponse extends SubscriptionEventExtendable
   }
 
   private synchronized CachedSubscriptionPollResponse generateEmptyTabletResponse() {
+    // This empty continuation response must not affect the aggregate flag reported by data chunks.
     return new CachedSubscriptionPollResponse(
         SubscriptionPollResponseType.TABLETS.getType(),
         new TabletsPayload(Collections.emptyList(), nextOffset.incrementAndGet()),
         commitContext,
-        isTimeSelected());
+        true);
   }
 
   private synchronized CachedSubscriptionPollResponse generateNextTabletResponse()
