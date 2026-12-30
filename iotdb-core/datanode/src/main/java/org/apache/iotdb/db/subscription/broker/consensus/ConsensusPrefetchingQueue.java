@@ -5667,11 +5667,6 @@ public class ConsensusPrefetchingQueue {
   }
 
   private void mergeTailProgress(
-      final Map<WriterId, WriterProgress> tailProgressByWriter, final WALMetaData metadata) {
-    mergeTailProgress(tailProgressByWriter, metadata, -1, -1L);
-  }
-
-  private void mergeTailProgress(
       final Map<WriterId, WriterProgress> tailProgressByWriter,
       final WALMetaData metadata,
       final int localWriterNodeId,

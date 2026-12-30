@@ -139,13 +139,23 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
         ProcedureMessages.LOG_COMMITPROGRESSSYNCPROCEDURE_EXECUTEFROMOPERATEONCONFIGNODES_0DC818CA);
 
     syncCommitProgress(
-        env, subscriptionInfo.get(), env.pullCommitProgressFromDataNodesBestEffort(), false);
+        env,
+        subscriptionInfo.get(),
+        env.pullCommitProgressFromDataNodesBestEffort(),
+        SyncMode.BEST_EFFORT);
+  }
+
+  private enum SyncMode {
+    BEST_EFFORT,
+    REQUIRED,
+    INITIAL_BOUNDARY
   }
 
   public static void syncCommitProgressFromDataNodesRequired(
       final ConfigNodeProcedureEnv env, final SubscriptionInfo subscriptionInfo)
       throws SubscriptionException {
-    syncCommitProgress(env, subscriptionInfo, env.pullCommitProgressFromDataNodes(), true);
+    syncCommitProgress(
+        env, subscriptionInfo, env.pullCommitProgressFromDataNodes(), SyncMode.REQUIRED);
   }
 
   public static void syncCommitProgressFromDataNodesRequired(
@@ -158,19 +168,26 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
         new TPullCommitProgressReq()
             .setInitialConsumerGroupId(initialConsumerGroupId)
             .setInitialTopicNames(initialTopicNames);
-    syncCommitProgress(env, subscriptionInfo, env.pullCommitProgressFromDataNodes(request), true);
+    syncCommitProgress(
+        env,
+        subscriptionInfo,
+        env.pullCommitProgressFromDataNodes(request),
+        initialTopicNames.isEmpty() ? SyncMode.REQUIRED : SyncMode.INITIAL_BOUNDARY);
   }
 
   private static void syncCommitProgress(
       final ConfigNodeProcedureEnv env,
       final SubscriptionInfo subscriptionInfo,
       final Map<Integer, TPullCommitProgressResp> respMap,
-      final boolean requireAllDataNodes)
+      final SyncMode mode)
       throws SubscriptionException {
-    if (requireAllDataNodes) {
+    if (mode != SyncMode.BEST_EFFORT) {
       for (final Map.Entry<Integer, TPullCommitProgressResp> entry : respMap.entrySet()) {
+        // Only the writer can report its original bind-time tail. A partial initial checkpoint
+        // would allow pre-subscribe rows to be delivered when replication catches up.
         if (!isSuccessfulResponse(entry.getValue())
-            && !isOfflineTransportFailure(env, entry.getKey(), entry.getValue())) {
+            && (mode == SyncMode.INITIAL_BOUNDARY
+                || !isOfflineTransportFailure(env, entry.getKey(), entry.getValue()))) {
           throw new SubscriptionException(
               String.format(
                   ProcedureMessages

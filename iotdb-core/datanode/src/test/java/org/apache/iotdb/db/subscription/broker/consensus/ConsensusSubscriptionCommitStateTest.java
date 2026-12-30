@@ -118,6 +118,7 @@ public class ConsensusSubscriptionCommitStateTest {
     final ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState state =
         new ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState(
             "2_5", new SubscriptionConsensusProgress());
+    state.setAwaitingInitialConfigNodeProgress(true);
     final Map<WriterId, WriterProgress> seekProgress = new LinkedHashMap<>();
     final WriterId writerA = new WriterId("2_5", 4);
     final WriterId writerB = new WriterId("2_5", 5);
@@ -140,6 +141,7 @@ public class ConsensusSubscriptionCommitStateTest {
     assertEquals(5, restored.getCommittedWriterNodeId());
     assertEquals(writerB, restored.getCommittedWriterId());
     assertEquals(new WriterProgress(230L, 4L), restored.getCommittedWriterProgress());
+    assertTrue(restored.getProgress().isAwaitingInitialConfigNodeProgress());
   }
 
   @Test
@@ -1408,6 +1410,15 @@ public class ConsensusSubscriptionCommitStateTest {
       assertTrue(retry.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
       queryResult.set(ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
       assertFalse(retry.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
+
+      // The first ConfigNode entry is durable. A later missing response after restart must not
+      // reuse the local acknowledgement as a new-region fallback.
+      final ConsensusSubscriptionCommitManager afterPublication =
+          newCommitManager(systemDir, (group, topic, id) -> queryResult.get());
+      afterPublication.initializeStateWithoutTailProposal("cg", "topic", regionId);
+      assertTrue(afterPublication.isInitialProgressPending("cg", "topic", regionId));
+      assertFalse(
+          afterPublication.refreshAuthoritativeProgress("cg", "topic", regionId).isAvailable());
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
