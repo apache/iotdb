@@ -221,6 +221,7 @@ public enum Metric {
   PIPE_TSFILE_TO_TABLETS_RATE("pipe_tsfile_to_tablets_rate"),
   PIPE_TSFILE_TO_TABLETS_COUNT("pipe_tsfile_to_tablets_count"),
   PIPE_TSFILE_TO_TABLETS_TOTAL_MEMORY("pipe_tsfile_to_tablets_total_memory"),
+  PIPE_TSFILE_TO_TABLETS_OUTPUT_MEMORY("pipe_tsfile_to_tablets_output_memory"),
   PIPE_TSFILE_PARSE_FILE_COUNT("pipe_tsfile_parse_file_count"),
   PIPE_TSFILE_PARSE_BYTES("pipe_tsfile_parse_bytes"),
   PIPE_TSFILE_PARSE_BYTES_RATE("pipe_tsfile_parse_bytes_rate"),

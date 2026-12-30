@@ -38,6 +38,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.terminate.PipeTerminateEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
+import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.source.schemaregion.IoTDBSchemaRegionSource;
 import org.apache.iotdb.db.pipe.source.schemaregion.PipePlanTablePrivilegeParseVisitor;
 import org.apache.iotdb.db.pipe.source.schemaregion.PipePlanTreePrivilegeParseVisitor;
@@ -340,6 +341,14 @@ public class PipeEventCollector implements EventCollector {
 
     if (pendingQueue.offer(event)) {
       collectInvocationCount.incrementAndGet();
+      if (pipeName != null
+          && event instanceof PipeRawTabletInsertionEvent
+          && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null) {
+        PipeTsFileToTabletsMetrics.getInstance()
+            .recordTabletOutput(
+                pipeName + "_" + creationTime,
+                getTabletInsertionEventSizeInBytes((PipeRawTabletInsertionEvent) event));
+      }
     } else if (event instanceof EnrichedEvent) {
       markDataRegionCompletionInvalid((EnrichedEvent) event);
     }
