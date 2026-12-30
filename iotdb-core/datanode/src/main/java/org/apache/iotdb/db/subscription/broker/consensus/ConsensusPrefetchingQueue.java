@@ -261,10 +261,6 @@ public class ConsensusPrefetchingQueue {
 
   private final AtomicReference<String> pendingRuntimeRecoveryError = new AtomicReference<>();
 
-  private int reportedSkippedBrokenWalFileCount = 0;
-
-  private long reportedSkippedBrokenWalEntryCount = 0L;
-
   /**
    * Guards queue state transitions that touch replay positioning, seek state, and writer buffers.
    */
@@ -460,6 +456,7 @@ public class ConsensusPrefetchingQueue {
   private int orderedWriterRoundRobinStart;
   private final AtomicLong orderedRequestBytes = new AtomicLong();
   private final Set<Long> reportedOrderedBrokenWalVersions = ConcurrentHashMap.newKeySet();
+  private final Set<Long> reportedFastPathBrokenWalVersions = ConcurrentHashMap.newKeySet();
 
   /**
    * Local tail position used only when initialization starts without any persisted region progress.
@@ -567,6 +564,7 @@ public class ConsensusPrefetchingQueue {
     private final IoTConsensusMemoryManager requestMemoryManager =
         IoTConsensusMemoryManager.getInstance();
     private final AtomicLong retainedRequestBytes = new AtomicLong(0L);
+    private final Map<Integer, Integer> pendingWriterCounts = new HashMap<>();
     // The registry reads this immediately after offer on the same writer thread. A queue-wide
     // value could be overwritten by another writer before the registry logs the rejection.
     private final ThreadLocal<SubscriptionQueueRejectionReason> lastOfferRejectionReason =
@@ -612,6 +610,9 @@ public class ConsensusPrefetchingQueue {
           }
           if (offered) {
             retainedRequestBytes.addAndGet(request.getRetainedMemorySize());
+            if (hasComparableWriterProgress(request)) {
+              pendingWriterCounts.merge(request.getNodeId(), 1, Integer::sum);
+            }
           } else {
             requestMemoryManager.free(request);
             wakeupRequired = reject(SubscriptionQueueRejectionReason.QUEUE_CAPACITY);
@@ -634,9 +635,13 @@ public class ConsensusPrefetchingQueue {
       }
     }
 
-    private void release(final IndexedConsensusRequest request) {
+    private synchronized void release(final IndexedConsensusRequest request) {
       retainedRequestBytes.addAndGet(-request.getRetainedMemorySize());
       requestMemoryManager.free(request);
+      if (hasComparableWriterProgress(request)) {
+        pendingWriterCounts.computeIfPresent(
+            request.getNodeId(), (writerNodeId, count) -> count <= 1 ? null : count - 1);
+      }
     }
 
     private synchronized void consume(final IndexedConsensusRequest request) {
@@ -647,6 +652,26 @@ public class ConsensusPrefetchingQueue {
 
     private long getRetainedRequestBytes() {
       return retainedRequestBytes.get();
+    }
+
+    private synchronized boolean hasPendingEntriesForInactiveWriter(
+        final Set<Integer> activeWriterNodeIds) {
+      if (pendingWriterCounts.size() == 1) {
+        return !isWriterRuntimeActive(
+            activeWriterNodeIds, pendingWriterCounts.keySet().iterator().next());
+      }
+      for (final int writerNodeId : pendingWriterCounts.keySet()) {
+        if (!isWriterRuntimeActive(activeWriterNodeIds, writerNodeId)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static boolean hasComparableWriterProgress(final IndexedConsensusRequest request) {
+      return request.getNodeId() >= 0
+          && request.getPhysicalTime() >= 0
+          && request.getProgressLocalSeq() >= 0;
     }
 
     @Override
@@ -2057,6 +2082,7 @@ public class ConsensusPrefetchingQueue {
         rememberRetiredLeaderOnlyWriterProgress();
         closeOrderedWriterReplay();
       }
+      synchronizeReportedBrokenWalFilesWithFastIterator();
 
       // Always consume already materialized entries before converting more WAL requests into
       // Tablets. Otherwise a full delivery batch can leave an unbounded hidden writer backlog.
@@ -2080,7 +2106,29 @@ public class ConsensusPrefetchingQueue {
         }
         return PrefetchRoundResult.rescheduleAfter(MEMORY_RETRY_SLEEP_MS);
       }
-      final List<IndexedConsensusRequest> batch = snapshotPendingEntries(maxWalEntries);
+      final List<IndexedConsensusRequest> batch;
+      if (shouldUseActiveWriterBarriers()) {
+        final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
+        final boolean orderedReplayRequired;
+        synchronized (tracker) {
+          orderedReplayRequired = hasUnconsumedOrderedWriterReplay();
+          batch =
+              orderedReplayRequired
+                  ? Collections.emptyList()
+                  : snapshotPendingEntries(maxWalEntries);
+        }
+        if (orderedReplayRequired) {
+          return driveOrderedWriterReplay(
+              observedSeekGeneration,
+              maxWalEntries,
+              maxTablets,
+              maxBatchBytes,
+              batchMaxDelayMs,
+              walScanBudget);
+        }
+      } else {
+        batch = snapshotPendingEntries(maxWalEntries);
+      }
       if (!batch.isEmpty()) {
         LOGGER.debug(
             DataNodePipeMessages
@@ -2130,6 +2178,22 @@ public class ConsensusPrefetchingQueue {
       }
 
       if (batch.isEmpty() && lingerBatch.isEmpty()) {
+        if (shouldUseActiveWriterBarriers()) {
+          final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
+          final boolean orderedReplayRequired;
+          synchronized (tracker) {
+            orderedReplayRequired = hasUnconsumedOrderedWriterReplay();
+          }
+          if (orderedReplayRequired) {
+            return driveOrderedWriterReplay(
+                observedSeekGeneration,
+                maxWalEntries,
+                maxTablets,
+                maxBatchBytes,
+                batchMaxDelayMs,
+                walScanBudget);
+          }
+        }
         final MaterializationResult walResult =
             tryCatchUpFromWAL(observedSeekGeneration, walScanBudget);
         if (walResult == MaterializationResult.WAL_SCAN_YIELDED) {
@@ -2303,13 +2367,10 @@ public class ConsensusPrefetchingQueue {
         } else {
           final SafeFrontier safe = safeFrontiers.get(writerNodeId);
           final boolean hasUnreadAppliedProgress =
-              Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
-          if (Objects.isNull(buffered)
-              && Objects.isNull(state.head)
-              && (Objects.isNull(state.iterator)
-                  || (!state.iterator.hasBufferedNext()
-                      && !state.iterator.hasPendingRequestFragments()))
-              && !hasUnreadAppliedProgress
+              Objects.nonNull(safe)
+                  && (state.consumedLocalSeq < safe.getLocalSeq()
+                      || safe.hasPendingSafeTimeBarrier());
+          if (!hasUnreadAppliedProgress
               && state.caughtUp
               && isLeaderOnlyHandoffWriter(writerNodeId)
               && ((Objects.isNull(safe) && hasMissingSafeFrontierRetirementDelayElapsed(state))
@@ -2787,10 +2848,12 @@ public class ConsensusPrefetchingQueue {
 
     final Set<Integer> activeWriterNodeIdsSnapshot = activeWriterNodeIds;
     final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
-    long trackerVersion = tracker.getSafeFrontierVersion();
-    Map<Integer, SafeFrontier> safeFrontiers = safeFrontierSnapshot;
-    boolean hasCurrentSafeFrontierSnapshot =
-        Objects.nonNull(safeFrontiers) && safeFrontierSnapshotVersion == trackerVersion;
+    if (tracker.hasSafeFrontierChangedForAnyWriterOutside(
+        activeWriterNodeIdsSnapshot, safeFrontierSnapshotVersion)) {
+      refreshSafeFrontierSnapshot();
+    }
+    final Map<Integer, SafeFrontier> safeFrontiers =
+        Objects.nonNull(safeFrontierSnapshot) ? safeFrontierSnapshot : Collections.emptyMap();
     boolean hasInactiveWriterReplayState = false;
 
     for (final Map.Entry<Integer, WriterReplayState> writer : orderedWriterReplay.entrySet()) {
@@ -2799,13 +2862,7 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
       hasInactiveWriterReplayState = true;
-      final WriterReplayState state = writer.getValue();
-      if (Objects.nonNull(state.head)
-          || Objects.nonNull(peekRealtimeEntry(writerNodeId))
-          || !state.caughtUp
-          || (Objects.nonNull(state.iterator)
-              && (state.iterator.hasBufferedNext()
-                  || state.iterator.hasPendingRequestFragments()))) {
+      if (hasBufferedOrderedWriterReplay(writerNodeId, writer.getValue())) {
         return true;
       }
     }
@@ -2815,11 +2872,8 @@ public class ConsensusPrefetchingQueue {
         return true;
       }
     }
-    for (final IndexedConsensusRequest request : pendingEntries) {
-      if (hasComparableWriterProgress(request)
-          && !isWriterRuntimeActive(activeWriterNodeIdsSnapshot, request.getNodeId())) {
-        return true;
-      }
+    if (pendingEntries.hasPendingEntriesForInactiveWriter(activeWriterNodeIdsSnapshot)) {
+      return true;
     }
 
     boolean hasInactiveRetirementMarker = false;
@@ -2829,33 +2883,15 @@ public class ConsensusPrefetchingQueue {
         break;
       }
     }
-    if (!hasCurrentSafeFrontierSnapshot && hasInactiveWriterReplayState) {
-      return true;
-    }
-    if (!hasCurrentSafeFrontierSnapshot && hasInactiveRetirementMarker) {
-      safeFrontiers = refreshSafeFrontierSnapshot();
-      trackerVersion = tracker.getSafeFrontierVersion();
-      hasCurrentSafeFrontierSnapshot = safeFrontierSnapshotVersion == trackerVersion;
-    }
-    if (!hasCurrentSafeFrontierSnapshot) {
-      return hasInactiveWriterReplayState
-          || hasInactiveRetirementMarker
-          || activeWriterNodeIdsSnapshot != activeWriterNodeIds
-          || trackerVersion != tracker.getSafeFrontierVersion();
-    }
-
     boolean hasInactiveWriter = hasInactiveWriterReplayState || hasInactiveRetirementMarker;
-    if (hasCurrentSafeFrontierSnapshot) {
-      for (final int writerNodeId : safeFrontiers.keySet()) {
-        if (!isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
-          hasInactiveWriter = true;
-          break;
-        }
+    for (final int writerNodeId : safeFrontiers.keySet()) {
+      if (!isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+        hasInactiveWriter = true;
+        break;
       }
     }
     if (!hasInactiveWriter) {
-      return activeWriterNodeIdsSnapshot != activeWriterNodeIds
-          || trackerVersion != tracker.getSafeFrontierVersion();
+      return activeWriterNodeIdsSnapshot != activeWriterNodeIds;
     }
 
     for (final Map.Entry<Integer, SafeFrontier> safeFrontier : safeFrontiers.entrySet()) {
@@ -2888,14 +2924,6 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
       final WriterReplayState state = writer.getValue();
-      if (Objects.nonNull(state.head)
-          || Objects.nonNull(peekRealtimeEntry(writerNodeId))
-          || !state.caughtUp
-          || (Objects.nonNull(state.iterator)
-              && (state.iterator.hasBufferedNext()
-                  || state.iterator.hasPendingRequestFragments()))) {
-        return true;
-      }
       final SafeFrontier safe = safeFrontiers.get(writerNodeId);
       if ((Objects.isNull(safe) || safe.getLocalSeq() <= 0L)
           && !hasMissingSafeFrontierRetirementDelayElapsed(state)) {
@@ -2903,9 +2931,16 @@ public class ConsensusPrefetchingQueue {
       }
     }
 
-    // Do not discard a replay cursor against a snapshot that changed while it was inspected.
-    return activeWriterNodeIdsSnapshot != activeWriterNodeIds
-        || trackerVersion != tracker.getSafeFrontierVersion();
+    return activeWriterNodeIdsSnapshot != activeWriterNodeIds;
+  }
+
+  private boolean hasBufferedOrderedWriterReplay(
+      final int writerNodeId, final WriterReplayState state) {
+    return Objects.nonNull(state.head)
+        || Objects.nonNull(peekRealtimeEntry(writerNodeId))
+        || !state.caughtUp
+        || (Objects.nonNull(state.iterator)
+            && (state.iterator.hasBufferedNext() || state.iterator.hasPendingRequestFragments()));
   }
 
   private void closeOrderedWriterReplayState(
@@ -2935,9 +2970,21 @@ public class ConsensusPrefetchingQueue {
       closeOrderedWriterReplayState(state);
     }
     orderedWriterReplay.clear();
-    reportedOrderedBrokenWalVersions.clear();
     orderedReplayStartSearchIndex = Long.MIN_VALUE;
     orderedWriterRoundRobinStart = 0;
+  }
+
+  private void synchronizeReportedBrokenWalFilesWithFastIterator() throws IOException {
+    if (Objects.isNull(subscriptionWALIterator)
+        || reportedFastPathBrokenWalVersions.containsAll(reportedOrderedBrokenWalVersions)) {
+      return;
+    }
+    final Set<Long> newlyReportedVersions = new HashSet<>(reportedOrderedBrokenWalVersions);
+    newlyReportedVersions.removeAll(reportedFastPathBrokenWalVersions);
+    if (!newlyReportedVersions.isEmpty()) {
+      subscriptionWALIterator.skipReportedBrokenWalFiles(newlyReportedVersions);
+      reportedFastPathBrokenWalVersions.addAll(newlyReportedVersions);
+    }
   }
 
   private static final class WriterReplayState {
@@ -3137,6 +3184,8 @@ public class ConsensusPrefetchingQueue {
   }
 
   private void resetRoundStateForSeek(final long newSeekGeneration) {
+    reportedOrderedBrokenWalVersions.clear();
+    reportedFastPathBrokenWalVersions.clear();
     replayProgressObserved = false;
     lastBlockedWriterFrontier = null;
     restorePendingSubscriptionWalCursor(newSeekGeneration);
@@ -3647,20 +3696,22 @@ public class ConsensusPrefetchingQueue {
     if (Objects.isNull(subscriptionWALIterator)) {
       return;
     }
-    final int skippedBrokenWalFileCount = subscriptionWALIterator.getSkippedBrokenWalFileCount();
-    if (skippedBrokenWalFileCount <= reportedSkippedBrokenWalFileCount) {
+    int newFiles = 0;
+    long newEntries = 0L;
+    for (final Map.Entry<Long, Long> skipped :
+        subscriptionWALIterator.getSkippedBrokenWalEntryCounts().entrySet()) {
+      reportedFastPathBrokenWalVersions.add(skipped.getKey());
+      if (reportedOrderedBrokenWalVersions.add(skipped.getKey())) {
+        newFiles++;
+        newEntries += skipped.getValue();
+      }
+    }
+    if (newFiles == 0) {
       return;
     }
-    final long skippedBrokenWalEntryCount = subscriptionWALIterator.getSkippedBrokenWalEntryCount();
-    final long totalSkippedFiles =
-        unreadableWalFileCount.addAndGet(
-            skippedBrokenWalFileCount - reportedSkippedBrokenWalFileCount);
-    unreadableWalEntryCount.addAndGet(
-        skippedBrokenWalEntryCount - reportedSkippedBrokenWalEntryCount);
-    final String detail =
-        subscriptionWALIterator.getSkippedBrokenWalFileDetails(reportedSkippedBrokenWalFileCount);
-    reportedSkippedBrokenWalFileCount = skippedBrokenWalFileCount;
-    reportedSkippedBrokenWalEntryCount = skippedBrokenWalEntryCount;
+    final long totalSkippedFiles = unreadableWalFileCount.addAndGet(newFiles);
+    unreadableWalEntryCount.addAndGet(newEntries);
+    final String detail = subscriptionWALIterator.getSkippedBrokenWalFileDetails(0);
     pendingWalReplayError.set(
         String.format(
             DataNodePipeMessages
@@ -3740,8 +3791,6 @@ public class ConsensusPrefetchingQueue {
 
   private void resetSubscriptionWALPosition(final long startSearchIndex) {
     closeSubscriptionWALIterator();
-    reportedSkippedBrokenWalFileCount = 0;
-    reportedSkippedBrokenWalEntryCount = 0L;
     subscriptionWALIterator = createSubscriptionWALIterator(startSearchIndex);
   }
 
@@ -3802,6 +3851,7 @@ public class ConsensusPrefetchingQueue {
 
   private void closeSubscriptionWALIterator() {
     closeOrderedWriterReplay();
+    reportedFastPathBrokenWalVersions.clear();
     if (Objects.isNull(subscriptionWALIterator)) {
       return;
     }
