@@ -63,7 +63,7 @@ jobs:
             cluster_configurations: ScalableSingleNodeMode,ScalableSingleNodeMode
           - profile: ManualIT
             groups: org.apache.iotdb.itbase.category.ManualIT
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, iotdb]
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v5
