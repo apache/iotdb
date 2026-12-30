@@ -21,7 +21,6 @@ package org.apache.iotdb.calc.execution.relational;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.plan.planner.TableOperatorGenerator.IoTDBLocalFactory;
-import org.apache.iotdb.calc.plan.planner.VariantOperatorValidator;
 import org.apache.iotdb.calc.plan.planner.memory.MemoryReservationManager;
 import org.apache.iotdb.calc.plan.relational.metadata.ITypeMetadata;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
@@ -694,7 +693,6 @@ public class ColumnTransformerBuilder
 
   @Override
   public ColumnTransformer visitFunctionCall(FunctionCall node, Context context) {
-    validateVariantScalarFunctionArguments(node, context);
     if (!context.cache.containsKey(node)) {
       if (context.hasSeen.containsKey(node)) {
         ColumnTransformer columnTransformer = context.hasSeen.get(node);
@@ -709,30 +707,6 @@ public class ColumnTransformerBuilder
       }
     }
     return getColumnTransformerFromCacheAndAddReferenceCount(node, context);
-  }
-
-  /**
-   * Validates the VARIANT arguments of a scalar function. The FE VariantTypeRefiner refined the
-   * argument symbols to their superType; an argument without a resolvable type (VARIANT or absent)
-   * is left to execution.
-   */
-  private static void validateVariantScalarFunctionArguments(FunctionCall node, Context context) {
-    List<Expression> arguments = node.getArguments();
-    if (arguments.isEmpty()) {
-      return;
-    }
-    List<Type> argumentTypes = new ArrayList<>(arguments.size());
-    for (Expression argument : arguments) {
-      Type argumentType = null;
-      if (argument instanceof SymbolReference) {
-        Symbol symbol = Symbol.from(argument);
-        if (context.typeProvider.isSymbolExist(symbol)) {
-          argumentType = context.typeProvider.getTableModelType(symbol);
-        }
-      }
-      argumentTypes.add(argumentType);
-    }
-    VariantOperatorValidator.validateScalar(node.getName().getSuffix(), argumentTypes);
   }
 
   private static ZoneId resolveTimeZone(FunctionCall functionCall, Context context) {

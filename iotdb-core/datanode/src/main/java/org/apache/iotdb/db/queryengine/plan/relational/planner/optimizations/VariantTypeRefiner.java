@@ -19,21 +19,42 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations;
 
+import org.apache.iotdb.calc.plan.planner.VariantOperatorValidator;
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.function.FunctionKind;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ResolvedFunction;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganizationSpecification;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GapFillNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GroupNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LinearFillNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MarkDistinctNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MergeSortNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.NextFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PreviousFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.RowNumberNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SemiJoinNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.StreamSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionProcessorNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRankingNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
@@ -81,12 +102,14 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
  *   <li>re-infers placeholder-typed project expressions bottom-up from the refined inputs;
  *   <li>refines the output of value-type aggregates (MIN/MAX/EXTREME/PERCENTILE/APPROX_PERCENTILE,
  *       also as window functions) to the argument superType;
+ *   <li>validates the variant column keys and function arguments ({@link
+ *       VariantOperatorValidator}): a VARIANT column without a resolvable superType cannot be a
+ *       sort / join / group / hash key, and a refined superType must fit the function family;
  *   <li>updates the response dataset header of refined output columns.
  * </ol>
  *
- * <p>Columns without a usable superType stay VARIANT and are rejected by the BE at operator build
- * time; plans without any VARIANT column (flagged in {@code MPPQueryContext} by the index scan) are
- * skipped.
+ * <p>Columns without a usable superType stay VARIANT; plans without any VARIANT column (flagged in
+ * {@code MPPQueryContext} by the index scan) are skipped.
  */
 public class VariantTypeRefiner implements PlanOptimizer {
 
@@ -154,6 +177,14 @@ public class VariantTypeRefiner implements PlanOptimizer {
     public Void visitProject(ProjectNode projectNode, Void ignored) {
       visitPlan(projectNode, null);
       refineProject(projectNode);
+      projectNode.getAssignments().getMap().values().forEach(this::validateScalarFunctions);
+      return null;
+    }
+
+    @Override
+    public Void visitFilter(FilterNode filterNode, Void ignored) {
+      visitPlan(filterNode, null);
+      validateScalarFunctions(filterNode.getPredicate());
       return null;
     }
 
@@ -163,9 +194,14 @@ public class VariantTypeRefiner implements PlanOptimizer {
       aggregationNode
           .getAggregations()
           .forEach(
-              (symbol, aggregation) ->
-                  refineValueTypedOutput(
-                      symbol, aggregation.getResolvedFunction(), aggregation.getArguments()));
+              (symbol, aggregation) -> {
+                refineValueTypedOutput(
+                    symbol, aggregation.getResolvedFunction(), aggregation.getArguments());
+                validateAggregate(aggregation);
+              });
+      for (Symbol groupingKey : aggregationNode.getGroupingKeys()) {
+        VariantOperatorValidator.validateKey(symbolType(groupingKey), "GROUP BY");
+      }
       // a variant column group key is materialized with its declared (refined) type, so the
       // response header follows the superType like the other computed outputs
       for (Symbol groupingKey : aggregationNode.getGroupingKeys()) {
@@ -179,13 +215,194 @@ public class VariantTypeRefiner implements PlanOptimizer {
     @Override
     public Void visitWindowFunction(WindowNode windowNode, Void ignored) {
       visitPlan(windowNode, null);
+      validateWindowSpecification(windowNode.getSpecification());
       windowNode
           .getWindowFunctions()
           .forEach(
-              (symbol, function) ->
-                  refineValueTypedOutput(
-                      symbol, function.getResolvedFunction(), function.getArguments()));
+              (symbol, function) -> {
+                refineValueTypedOutput(
+                    symbol, function.getResolvedFunction(), function.getArguments());
+                if (function.getResolvedFunction().getFunctionKind() == FunctionKind.AGGREGATE) {
+                  VariantOperatorValidator.validateAggregate(
+                      function.getResolvedFunction().getSignature().getName(),
+                      argumentSymbolTypes(function.getArguments()));
+                }
+              });
       return null;
+    }
+
+    @Override
+    public Void visitSort(SortNode sortNode, Void ignored) {
+      visitPlan(sortNode, null);
+      validateOrderingKeys(sortNode.getOrderingScheme(), "ORDER BY");
+      return null;
+    }
+
+    @Override
+    public Void visitStreamSort(StreamSortNode streamSortNode, Void ignored) {
+      visitPlan(streamSortNode, null);
+      validateOrderingKeys(streamSortNode.getOrderingScheme(), "ORDER BY");
+      return null;
+    }
+
+    @Override
+    public Void visitGroup(GroupNode groupNode, Void ignored) {
+      visitPlan(groupNode, null);
+      validateOrderingKeys(groupNode.getOrderingScheme(), "ORDER BY");
+      return null;
+    }
+
+    @Override
+    public Void visitTopK(TopKNode topKNode, Void ignored) {
+      visitPlan(topKNode, null);
+      validateOrderingKeys(topKNode.getOrderingScheme(), "ORDER BY");
+      return null;
+    }
+
+    @Override
+    public Void visitMergeSort(MergeSortNode mergeSortNode, Void ignored) {
+      visitPlan(mergeSortNode, null);
+      validateOrderingKeys(mergeSortNode.getOrderingScheme(), "ORDER BY");
+      return null;
+    }
+
+    @Override
+    public Void visitJoin(JoinNode joinNode, Void ignored) {
+      visitPlan(joinNode, null);
+      for (JoinNode.EquiJoinClause criterion : joinNode.getCriteria()) {
+        VariantOperatorValidator.validateKey(symbolType(criterion.getLeft()), "JOIN");
+        VariantOperatorValidator.validateKey(symbolType(criterion.getRight()), "JOIN");
+      }
+      return null;
+    }
+
+    @Override
+    public Void visitSemiJoin(SemiJoinNode semiJoinNode, Void ignored) {
+      visitPlan(semiJoinNode, null);
+      VariantOperatorValidator.validateKey(symbolType(semiJoinNode.getSourceJoinSymbol()), "JOIN");
+      VariantOperatorValidator.validateKey(
+          symbolType(semiJoinNode.getFilteringSourceJoinSymbol()), "JOIN");
+      return null;
+    }
+
+    @Override
+    public Void visitMarkDistinct(MarkDistinctNode markDistinctNode, Void ignored) {
+      visitPlan(markDistinctNode, null);
+      for (Symbol distinctSymbol : markDistinctNode.getDistinctSymbols()) {
+        VariantOperatorValidator.validateKey(symbolType(distinctSymbol), "DISTINCT");
+      }
+      return null;
+    }
+
+    @Override
+    public Void visitGapFill(GapFillNode gapFillNode, Void ignored) {
+      visitPlan(gapFillNode, null);
+      validateFillGroupingKeys(gapFillNode.getGapFillGroupingKeys());
+      return null;
+    }
+
+    @Override
+    public Void visitPreviousFill(PreviousFillNode previousFillNode, Void ignored) {
+      visitPlan(previousFillNode, null);
+      previousFillNode.getGroupingKeys().ifPresent(this::validateFillGroupingKeys);
+      return null;
+    }
+
+    @Override
+    public Void visitLinearFill(LinearFillNode linearFillNode, Void ignored) {
+      visitPlan(linearFillNode, null);
+      linearFillNode.getGroupingKeys().ifPresent(this::validateFillGroupingKeys);
+      return null;
+    }
+
+    @Override
+    public Void visitNextFill(NextFillNode nextFillNode, Void ignored) {
+      visitPlan(nextFillNode, null);
+      nextFillNode.getGroupingKeys().ifPresent(this::validateFillGroupingKeys);
+      return null;
+    }
+
+    @Override
+    public Void visitRowNumber(RowNumberNode rowNumberNode, Void ignored) {
+      visitPlan(rowNumberNode, null);
+      for (Symbol partitionSymbol : rowNumberNode.getPartitionBy()) {
+        VariantOperatorValidator.validateKey(symbolType(partitionSymbol), "PARTITION BY");
+      }
+      return null;
+    }
+
+    @Override
+    public Void visitTopKRanking(TopKRankingNode topKRankingNode, Void ignored) {
+      visitPlan(topKRankingNode, null);
+      validateWindowSpecification(topKRankingNode.getSpecification());
+      return null;
+    }
+
+    /**
+     * Validates the variant column keys and arguments of the operator once the symbol types are
+     * refined: a VARIANT column without a resolvable superType stays as the VARIANT placeholder,
+     * which cannot be used as a sort / join / group / hash key, and a refined superType must fit
+     * the function family (see {@link VariantOperatorValidator}). The BE operators no longer
+     * perform these checks themselves.
+     */
+    private void validateAggregate(AggregationNode.Aggregation aggregation) {
+      List<Type> argumentTypes = argumentSymbolTypes(aggregation.getArguments());
+      String functionName = aggregation.getResolvedFunction().getSignature().getName();
+      VariantOperatorValidator.validateAggregate(functionName, argumentTypes);
+      // DISTINCT aggregation keys and approx_count_distinct values are hashed by type, like GROUP
+      // BY keys
+      if (aggregation.isDistinct() || "approx_count_distinct".equalsIgnoreCase(functionName)) {
+        List<Type> hashKeyTypes =
+            aggregation.isDistinct()
+                ? argumentTypes
+                : argumentTypes.isEmpty() ? argumentTypes : argumentTypes.subList(0, 1);
+        for (Type keyType : hashKeyTypes) {
+          VariantOperatorValidator.validateKey(keyType, "DISTINCT");
+        }
+      }
+    }
+
+    private List<Type> argumentSymbolTypes(List<Expression> arguments) {
+      List<Type> argumentTypes = new ArrayList<>(arguments.size());
+      for (Expression argument : arguments) {
+        argumentTypes.add(
+            argument instanceof SymbolReference ? symbolType(Symbol.from(argument)) : null);
+      }
+      return argumentTypes;
+    }
+
+    private void validateWindowSpecification(DataOrganizationSpecification specification) {
+      for (Symbol partitionSymbol : specification.getPartitionBy()) {
+        VariantOperatorValidator.validateKey(symbolType(partitionSymbol), "PARTITION BY");
+      }
+      specification
+          .getOrderingScheme()
+          .ifPresent(scheme -> validateOrderingKeys(scheme, "ORDER BY"));
+    }
+
+    private void validateOrderingKeys(OrderingScheme orderingScheme, String operation) {
+      for (Symbol orderSymbol : orderingScheme.getOrderBy()) {
+        VariantOperatorValidator.validateKey(symbolType(orderSymbol), operation);
+      }
+    }
+
+    private void validateFillGroupingKeys(List<Symbol> groupingKeys) {
+      for (Symbol key : groupingKeys) {
+        VariantOperatorValidator.validateKey(symbolType(key), "FILL_GROUP");
+      }
+    }
+
+    /** Validates the scalar function arguments of an expression tree (e.g. {@code sin(v)}). */
+    private void validateScalarFunctions(Expression expression) {
+      if (expression instanceof FunctionCall functionCall) {
+        VariantOperatorValidator.validateScalar(
+            functionCall.getName().getSuffix(), argumentSymbolTypes(functionCall.getArguments()));
+      }
+      for (Node child : expression.getChildren()) {
+        if (child instanceof Expression childExpression) {
+          validateScalarFunctions(childExpression);
+        }
+      }
     }
 
     @Override

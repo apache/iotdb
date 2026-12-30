@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations;
 
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.BoundSignature;
@@ -31,14 +32,18 @@ import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ResolvedFun
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Assignments;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganizationSpecification;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionProcessorNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticBinaryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
@@ -82,12 +87,14 @@ import java.util.Set;
 
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.SESSION_INFO;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.TEST_MATADATA;
+import static org.apache.tsfile.read.common.type.BinaryType.TEXT;
 import static org.apache.tsfile.read.common.type.DoubleType.DOUBLE;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 /**
@@ -248,6 +255,89 @@ public class VariantTypeRefinerTest {
     assertSame(scan, result);
     assertSame(VARIANT, scan.getAssignments().get(V).getType());
     assertSame(VARIANT, symbolType(symbolAllocator, V));
+  }
+
+  private static VariantColumnSummary mixedSummary() {
+    return new VariantColumnSummary("v", null, Set.of(TSDataType.INT32, TSDataType.TEXT));
+  }
+
+  private static VariantColumnSummary textSummary() {
+    return new VariantColumnSummary("v", TEXT, Set.of(TSDataType.TEXT));
+  }
+
+  @Test
+  public void testUnresolvedVariantGroupKeyRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol countAll = new Symbol("count_all");
+    symbolAllocator.newSymbol(countAll.getName(), INT64);
+    Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+    aggregations.put(
+        countAll, aggregation("count", Collections.emptyList(), Collections.emptyList()));
+    AggregationNode aggregationNode =
+        new AggregationNode(
+            new PlanNodeId("aggregation"),
+            scanWithSummary(mixedSummary()),
+            aggregations,
+            AggregationNode.singleGroupingSet(ImmutableList.of(V)),
+            Collections.emptyList(),
+            AggregationNode.Step.SINGLE,
+            Optional.empty(),
+            Optional.empty());
+
+    assertThrows(
+        SemanticException.class, () -> optimize(aggregationNode, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testUnresolvedVariantSortKeyRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    SortNode sortNode =
+        new SortNode(
+            new PlanNodeId("sort"),
+            scanWithSummary(mixedSummary()),
+            new OrderingScheme(ImmutableList.of(V), ImmutableMap.of(V, SortOrder.ASC_NULLS_LAST)),
+            false,
+            false);
+
+    assertThrows(SemanticException.class, () -> optimize(sortNode, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testAggregateArgumentFamilyMismatchRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol sumV = new Symbol("sum_v");
+    symbolAllocator.newSymbol(sumV.getName(), VARIANT);
+    Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+    aggregations.put(sumV, aggregation("sum", List.of(VARIANT), List.of(new SymbolReference("v"))));
+    AggregationNode aggregationNode =
+        new AggregationNode(
+            new PlanNodeId("aggregation"),
+            scanWithSummary(textSummary()),
+            aggregations,
+            AggregationNode.singleGroupingSet(Collections.emptyList()),
+            Collections.emptyList(),
+            AggregationNode.Step.SINGLE,
+            Optional.empty(),
+            Optional.empty());
+
+    assertThrows(
+        SemanticException.class, () -> optimize(aggregationNode, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testScalarFunctionArgumentFamilyMismatchRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol sinV = symbolAllocator.newSymbol("sin_v", VARIANT);
+    ProjectNode project =
+        new ProjectNode(
+            new PlanNodeId("project"),
+            scanWithSummary(textSummary()),
+            new Assignments(
+                ImmutableMap.of(
+                    sinV,
+                    new FunctionCall(QualifiedName.of("sin"), List.of(new SymbolReference("v"))))));
+
+    assertThrows(SemanticException.class, () -> optimize(project, symbolAllocator, newAnalysis()));
   }
 
   @Test

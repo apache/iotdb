@@ -114,7 +114,6 @@ import org.apache.iotdb.commons.queryengine.plan.relational.function.BoundSignat
 import org.apache.iotdb.commons.queryengine.plan.relational.function.FunctionKind;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.ITableFunctionFactory;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ResolvedFunction;
-import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganizationSpecification;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
@@ -615,12 +614,8 @@ public abstract class TableOperatorGenerator<
       sortOrderList.add(ASC_NULLS_LAST);
       int index = columnIndex.get(symbol);
       // The keys are compared by their declared (refined) type: the physical column may still be a
-      // variant column read through the widening getters. The keys are sorted by the inner SortNode
-      // below the fill node, so an unresolved VARIANT key cannot be ordered; validated here
-      // (before the child is built) so the error names FILL_GROUP instead of that internal ORDER
-      // BY.
+      // variant column read through the widening getters.
       Type keyType = typeProvider.getTableModelType(symbol);
-      VariantOperatorValidator.validateKey(keyType, "FILL_GROUP");
       groupItemIndexList.add(index);
       groupItemDataTypeList.add(getTSDataType(keyType));
     }
@@ -954,7 +949,6 @@ public abstract class TableOperatorGenerator<
               }
               sortItemIndexList.add(i);
               Type sortItemType = typeProvider.getTableModelType(sortItem);
-              VariantOperatorValidator.validateKey(sortItemType, "ORDER BY");
               sortItemDataTypeList.add(getTSDataType(sortItemType));
             });
   }
@@ -1092,8 +1086,6 @@ public abstract class TableOperatorGenerator<
           context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getLeft());
       Type rightJoinKeyType =
           context.getTableTypeProvider().getTableModelType(node.getCriteria().get(i).getRight());
-      VariantOperatorValidator.validateKey(leftJoinKeyType, "JOIN");
-      VariantOperatorValidator.validateKey(rightJoinKeyType, "JOIN");
       checkIfJoinKeyTypeMatches(leftJoinKeyType, rightJoinKeyType);
       joinKeyTypes.add(leftJoinKeyType);
     }
@@ -1277,8 +1269,6 @@ public abstract class TableOperatorGenerator<
         context.getTableTypeProvider().getTableModelType(node.getSourceJoinSymbol());
     Type filteringSourceJoinKeyType =
         context.getTableTypeProvider().getTableModelType(node.getFilteringSourceJoinSymbol());
-    VariantOperatorValidator.validateKey(sourceJoinKeyType, "JOIN");
-    VariantOperatorValidator.validateKey(filteringSourceJoinKeyType, "JOIN");
     checkIfJoinKeyTypeMatches(sourceJoinKeyType, filteringSourceJoinKeyType);
 
     CommonOperatorContext operatorContext =
@@ -1329,48 +1319,12 @@ public abstract class TableOperatorGenerator<
   public Operator visitAggregation(AggregationNode node, C context) {
 
     Operator child = node.getChild().accept(this, context);
-    validateVariantAggregation(node, context.getTableTypeProvider());
 
     if (node.getGroupingKeys().isEmpty()) {
       return planGlobalAggregation(node, child, context.getTableTypeProvider(), context);
     }
 
     return planGroupByAggregation(node, child, context.getTableTypeProvider(), context);
-  }
-
-  private void validateVariantAggregation(AggregationNode node, ITableTypeProvider typeProvider) {
-    for (AggregationNode.Aggregation aggregation : node.getAggregations().values()) {
-      List<Type> argumentTypes =
-          resolveArgumentSymbolTypes(aggregation.getArguments(), typeProvider);
-      String functionName = aggregation.getResolvedFunction().getSignature().getName();
-      VariantOperatorValidator.validateAggregate(functionName, argumentTypes);
-      // DISTINCT aggregation keys and approx_count_distinct values are hashed by type, like GROUP
-      // BY keys.
-      if (aggregation.isDistinct() || "approx_count_distinct".equalsIgnoreCase(functionName)) {
-        List<Type> hashKeyTypes =
-            aggregation.isDistinct() ? argumentTypes : argumentTypes.subList(0, 1);
-        for (Type keyType : hashKeyTypes) {
-          VariantOperatorValidator.validateKey(keyType, "DISTINCT");
-        }
-      }
-    }
-    for (Symbol groupingKey : node.getGroupingKeys()) {
-      VariantOperatorValidator.validateKey(typeProvider.getTableModelType(groupingKey), "GROUP BY");
-    }
-  }
-
-  /** Resolves the declared (refined) symbol type of each aggregate argument, null if absent. */
-  private static List<Type> resolveArgumentSymbolTypes(
-      List<Expression> arguments, ITableTypeProvider typeProvider) {
-    List<Type> argumentTypes = new ArrayList<>(arguments.size());
-    for (Expression argument : arguments) {
-      Symbol argumentSymbol = Symbol.from(argument);
-      argumentTypes.add(
-          typeProvider.isSymbolExist(argumentSymbol)
-              ? typeProvider.getTableModelType(argumentSymbol)
-              : null);
-    }
-    return argumentTypes;
   }
 
   /**
@@ -2299,10 +2253,6 @@ public abstract class TableOperatorGenerator<
     ITableTypeProvider typeProvider = context.getTableTypeProvider();
     Map<Symbol, Integer> childLayout =
         makeLayoutFromOutputSymbols(node.getChild().getOutputSymbols());
-    for (Symbol distinctSymbol : node.getDistinctSymbols()) {
-      VariantOperatorValidator.validateKey(
-          typeProvider.getTableModelType(distinctSymbol), "DISTINCT");
-    }
 
     return new MarkDistinctOperator(
         operatorContext,
@@ -2317,9 +2267,6 @@ public abstract class TableOperatorGenerator<
   @Override
   public Operator visitWindowFunction(WindowNode node, C context) {
     ITableTypeProvider typeProvider = context.getTableTypeProvider();
-    // Window partition and order keys are sorted by the GroupNode below the window node; validate
-    // here so the error names the window clause key instead of that internal ORDER BY.
-    validateVariantWindowKeys(node.getSpecification(), typeProvider);
     Operator child = node.getChild().accept(this, context);
     CommonOperatorContext operatorContext =
         addOperatorContext(
@@ -2422,9 +2369,6 @@ public abstract class TableOperatorGenerator<
       WindowFunction windowFunction;
       FunctionKind functionKind = resolvedFunction.getFunctionKind();
       if (functionKind == FunctionKind.AGGREGATE) {
-        VariantOperatorValidator.validateAggregate(
-            resolvedFunction.getSignature().getName(),
-            resolveArgumentSymbolTypes(function.getArguments(), typeProvider));
         WindowAggregator tableWindowAggregator =
             buildWindowAggregator(
                 symbol,
@@ -2470,23 +2414,6 @@ public abstract class TableOperatorGenerator<
         frameInfoList,
         partitionChannels,
         sortChannels);
-  }
-
-  private static void validateVariantWindowKeys(
-      DataOrganizationSpecification specification, ITableTypeProvider typeProvider) {
-    for (Symbol partitionSymbol : specification.getPartitionBy()) {
-      VariantOperatorValidator.validateKey(
-          typeProvider.getTableModelType(partitionSymbol), "PARTITION BY");
-    }
-    specification
-        .getOrderingScheme()
-        .ifPresent(
-            orderingScheme -> {
-              for (Symbol orderSymbol : orderingScheme.getOrderBy()) {
-                VariantOperatorValidator.validateKey(
-                    typeProvider.getTableModelType(orderSymbol), "ORDER BY");
-              }
-            });
   }
 
   private WindowAggregator buildWindowAggregator(
@@ -2564,10 +2491,6 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitRowNumber(RowNumberNode node, C context) {
-    for (Symbol partitionSymbol : node.getPartitionBy()) {
-      VariantOperatorValidator.validateKey(
-          context.getTableTypeProvider().getTableModelType(partitionSymbol), "PARTITION BY");
-    }
     Operator child = node.getChild().accept(this, context);
     CommonOperatorContext operatorContext =
         addOperatorContext(context, node.getPlanNodeId(), RowNumberOperator.class.getSimpleName());
@@ -2610,7 +2533,6 @@ public abstract class TableOperatorGenerator<
 
   @Override
   public Operator visitTopKRanking(TopKRankingNode node, C context) {
-    validateVariantWindowKeys(node.getSpecification(), context.getTableTypeProvider());
     Operator child = node.getChild().accept(this, context);
     CommonOperatorContext operatorContext =
         addOperatorContext(
