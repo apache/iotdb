@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.commons.cluster.RegionRoleType;
+import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TRegionInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
@@ -348,7 +349,9 @@ public class IoTDBPipeClusterIT extends AbstractPipeTableModelDualManualIT {
               receiverEnv, Collections.singletonList("test"));
         }
 
-        executeOnBothEnvs(TestUtils::restartCluster);
+        TestUtils.restartCluster(receiverEnv);
+        TestUtils.restartCluster(senderEnv);
+        PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
 
         try (final SyncConfigNodeIServiceClient client =
             (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -635,7 +638,9 @@ public class IoTDBPipeClusterIT extends AbstractPipeTableModelDualManualIT {
       TableModelUtils.assertData("test", "test", 0, 300, receiverEnv, handleFailure);
     }
 
-    executeOnBothEnvs(TestUtils::restartCluster);
+    TestUtils.restartCluster(receiverEnv);
+    TestUtils.restartCluster(senderEnv);
+    PipeTestUtils.awaitDataPipeTasksStarted(senderEnv, "p1", SqlDialect.TABLE);
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
@@ -938,12 +943,7 @@ public class IoTDBPipeClusterIT extends AbstractPipeTableModelDualManualIT {
     }
     TestUtils.executeNonQuery(senderEnv, "flush", null);
 
-    try {
-      TestUtils.restartCluster(senderEnv);
-    } catch (final Throwable e) {
-      e.printStackTrace();
-      return;
-    }
+    TestUtils.restartCluster(senderEnv);
 
     TableModelUtils.assertCountData("test", "test", succeedNum + 100, receiverEnv, handleFailure);
   }

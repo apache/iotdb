@@ -48,14 +48,21 @@ public class DropTriggerProcedure extends AbstractNodeProcedure<DropTriggerState
   private static final int RETRY_THRESHOLD = 5;
 
   private String triggerName;
+  private boolean isSetIfExistsCondition;
 
   public DropTriggerProcedure(boolean isGeneratedByPipe) {
     super(isGeneratedByPipe);
   }
 
   public DropTriggerProcedure(String triggerName, boolean isGeneratedByPipe) {
+    this(triggerName, isGeneratedByPipe, false);
+  }
+
+  public DropTriggerProcedure(
+      String triggerName, boolean isGeneratedByPipe, boolean isSetIfExistsCondition) {
     super(isGeneratedByPipe);
     this.triggerName = triggerName;
+    this.isSetIfExistsCondition = isSetIfExistsCondition;
   }
 
   @Override
@@ -71,7 +78,10 @@ public class DropTriggerProcedure extends AbstractNodeProcedure<DropTriggerState
           TriggerInfo triggerInfo = env.getConfigManager().getTriggerManager().getTriggerInfo();
           triggerInfo.acquireTriggerTableLock();
 
-          triggerInfo.validate(triggerName);
+          if (triggerInfo.validateBeforeDropping(triggerName, isSetIfExistsCondition)) {
+            triggerInfo.releaseTriggerTableLock();
+            return Flow.NO_MORE_STATE;
+          }
 
           env.getConfigManager()
               .getConsensusManager()
@@ -170,12 +180,16 @@ public class DropTriggerProcedure extends AbstractNodeProcedure<DropTriggerState
             : ProcedureType.DROP_TRIGGER_PROCEDURE.getTypeCode());
     super.serialize(stream);
     ReadWriteIOUtils.write(triggerName, stream);
+    ReadWriteIOUtils.write(isSetIfExistsCondition, stream);
   }
 
   @Override
   public void deserialize(ByteBuffer byteBuffer) {
     super.deserialize(byteBuffer);
     triggerName = ReadWriteIOUtils.readString(byteBuffer);
+    if (byteBuffer.hasRemaining()) {
+      isSetIfExistsCondition = ReadWriteIOUtils.readBool(byteBuffer);
+    }
   }
 
   @Override
@@ -186,6 +200,7 @@ public class DropTriggerProcedure extends AbstractNodeProcedure<DropTriggerState
           && Objects.equals(thatProc.getCurrentState(), this.getCurrentState())
           && thatProc.getCycles() == this.getCycles()
           && thatProc.isGeneratedByPipe == this.isGeneratedByPipe
+          && thatProc.isSetIfExistsCondition == this.isSetIfExistsCondition
           && (thatProc.triggerName).equals(this.triggerName);
     }
     return false;
@@ -194,6 +209,11 @@ public class DropTriggerProcedure extends AbstractNodeProcedure<DropTriggerState
   @Override
   public int hashCode() {
     return Objects.hash(
-        getProcId(), getCurrentState(), getCycles(), isGeneratedByPipe, triggerName);
+        getProcId(),
+        getCurrentState(),
+        getCycles(),
+        isGeneratedByPipe,
+        triggerName,
+        isSetIfExistsCondition);
   }
 }

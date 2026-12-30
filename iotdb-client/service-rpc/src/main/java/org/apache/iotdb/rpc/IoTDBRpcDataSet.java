@@ -289,8 +289,24 @@ public class IoTDBRpcDataSet {
   }
 
   public boolean next() throws StatementExecutionException, IoTDBConnectionException {
+    return next(Integer.MAX_VALUE);
+  }
+
+  /**
+   * Advances one row, limiting each fetch to the caller's remaining row count. A zero count
+   * exhausts the result even if the server returned extra rows in the last TsBlock.
+   */
+  public boolean next(int remainingRows)
+      throws StatementExecutionException, IoTDBConnectionException {
     if (explicitlyClosed) {
       throw new IoTDBConnectionException(RpcMessages.DATASET_ALREADY_CLOSED);
+    }
+    if (remainingRows <= 0) {
+      // Discard buffered rows and follow the normal end-of-results path below.
+      curTsBlock = null;
+      queryResult = null;
+      hasCachedRecord = false;
+      moreData = false;
     }
     if (hasCachedBlock()) {
       lastReadWasNull = false;
@@ -305,7 +321,7 @@ public class IoTDBRpcDataSet {
 
     // one oversized TsBlock may need several fetch RPCs before it is fully assembled
     while (moreData && !hasCachedByteBuffer()) {
-      if (!fetchResults()) {
+      if (!fetchResults(Math.min(fetchSize, remainingRows))) {
         break;
       }
     }
@@ -324,10 +340,15 @@ public class IoTDBRpcDataSet {
   }
 
   public boolean fetchResults() throws StatementExecutionException, IoTDBConnectionException {
+    return fetchResults(fetchSize);
+  }
+
+  private boolean fetchResults(int requestFetchSize)
+      throws StatementExecutionException, IoTDBConnectionException {
     if (isClosed) {
       throw new IoTDBConnectionException(RpcMessages.DATASET_ALREADY_CLOSED);
     }
-    TSFetchResultsReq req = new TSFetchResultsReq(sessionId, sql, fetchSize, queryId, true);
+    TSFetchResultsReq req = new TSFetchResultsReq(sessionId, sql, requestFetchSize, queryId, true);
     req.setStatementId(statementId);
     req.setTimeout(timeout);
     // a new client always sets offset (0 if nothing pending), which enables bounded-payload

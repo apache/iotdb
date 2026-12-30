@@ -570,12 +570,11 @@ public class SubscriptionCoordinator {
 
   public TSStatus dropSubscription(TDropSubscriptionReq req) {
     final String subscriptionId = req.getSubsciptionId();
-    final boolean isSetIfExistsCondition =
-        req.isSetIfExistsCondition() && req.isIfExistsCondition();
+    final boolean ifExists = req.isSetIfExistsCondition() && req.isIfExistsCondition();
     final Optional<Pair<String, String>> topicNameWithConsumerGroupName =
         subscriptionInfo.parseSubscriptionId(subscriptionId, req.isTableModel);
     if (!topicNameWithConsumerGroupName.isPresent()) {
-      return isSetIfExistsCondition
+      return ifExists
           ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
           : RpcUtils.getStatus(
               TSStatusCode.TOPIC_NOT_EXIST_ERROR,

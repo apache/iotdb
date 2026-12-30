@@ -26,6 +26,7 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.utils.CompactionT
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.timeindex.ArrayDeviceTimeIndex;
 
+import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.exception.write.WriteProcessException;
 import org.apache.tsfile.file.metadata.ChunkMetadata;
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -81,6 +82,34 @@ public class RepairDataFileScanUtilTest extends AbstractCompactionTest {
     scanUtil.scanTsFile();
     Assert.assertFalse(scanUtil.isBrokenFile());
     Assert.assertFalse(scanUtil.hasUnsortedDataOrWrongStatistics());
+  }
+
+  @Test
+  public void testScanAlignedFileAfterTimeEncoderConfigChanged() throws IOException {
+    String originalTimeEncoder = TSFileDescriptor.getInstance().getConfig().getTimeEncoder();
+    try {
+      TSFileDescriptor.getInstance().getConfig().setTimeEncoder("TS_2DIFF");
+      TsFileResource resource = createEmptyFileAndResource(true);
+      try (CompactionTestFileWriter writer = new CompactionTestFileWriter(resource)) {
+        writer.startChunkGroup("d1");
+        writer.generateSimpleAlignedSeriesToCurrentDeviceWithNullValue(
+            Arrays.asList("s0", "s1", "s2"),
+            new TimeRange[] {new TimeRange(10, 40)},
+            TSEncoding.PLAIN,
+            CompressionType.LZ4,
+            Arrays.asList(false, false, true));
+        writer.endChunkGroup();
+        writer.endFile();
+      }
+
+      TSFileDescriptor.getInstance().getConfig().setTimeEncoder("PLAIN");
+      RepairDataFileScanUtil scanUtil = new RepairDataFileScanUtil(resource);
+      scanUtil.scanTsFile();
+      Assert.assertFalse(scanUtil.isBrokenFile());
+      Assert.assertFalse(scanUtil.hasUnsortedDataOrWrongStatistics());
+    } finally {
+      TSFileDescriptor.getInstance().getConfig().setTimeEncoder(originalTimeEncoder);
+    }
   }
 
   @Test

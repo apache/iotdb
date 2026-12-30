@@ -32,6 +32,7 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
+import org.apache.iotdb.db.pipe.event.common.deletion.PipeDeleteDataNodeEvent;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 
 import org.junit.After;
@@ -471,6 +472,41 @@ public class PipeMemoryManagerResizeTest {
     Assert.assertEquals(1, memoryBlockInfoListAfterRelease.size());
     Assert.assertEquals("FloatingMemory", memoryBlockInfoListAfterRelease.get(0).getName());
     Assert.assertEquals(250, memoryBlockInfoListAfterRelease.get(0).getMemoryUsageInBytes());
+  }
+
+  @Test
+  public void testMemoryHoldingEventCountsIgnoreChildBlocksAndEmptyEvents() {
+    final PipeMemoryManager manager =
+        new PipeMemoryManager(
+            new AtomicLongMemoryBlock(
+                "PipeMemoryManagerEventCountTest",
+                null,
+                TOTAL_MEMORY_SIZE_IN_BYTES,
+                MemoryBlockType.DYNAMIC));
+    final PipeHeartbeatEvent firstHeartbeatEvent = new PipeHeartbeatEvent(1, false);
+    final PipeHeartbeatEvent secondHeartbeatEvent = new PipeHeartbeatEvent(1, false);
+    final PipeMemoryBlock firstHeartbeatBlock =
+        manager.forceAllocate(
+            "firstHeartbeat", 0, PipeMemoryBlockCategory.EVENT, firstHeartbeatEvent, null);
+    final PipeMemoryBlock secondHeartbeatBlock =
+        manager.forceAllocate(
+            "secondHeartbeat", 200, PipeMemoryBlockCategory.EVENT, secondHeartbeatEvent, null);
+    final PipeMemoryBlock deleteEventBlock =
+        manager.forceAllocate(
+            "deleteEvent", 0, PipeMemoryBlockCategory.EVENT, new PipeDeleteDataNodeEvent(), null);
+    manager.forceAllocate("heartbeatChild", 100, firstHeartbeatBlock, firstHeartbeatEvent);
+
+    try {
+      Assert.assertEquals(Map.of("PipeHeartbeatEvent", 2), manager.getMemoryHoldingEventCounts());
+
+      manager.release(firstHeartbeatBlock);
+
+      Assert.assertEquals(Map.of("PipeHeartbeatEvent", 1), manager.getMemoryHoldingEventCounts());
+    } finally {
+      manager.release(firstHeartbeatBlock);
+      manager.release(secondHeartbeatBlock);
+      manager.release(deleteEventBlock);
+    }
   }
 
   @Test

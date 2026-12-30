@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
@@ -1896,6 +1897,20 @@ public class PipeMemoryManager {
     return memoryBlock.getTotalMemorySizeInBytes();
   }
 
+  /** Returns counts of event types whose root memory blocks currently hold allocated memory. */
+  public synchronized Map<String, Integer> getMemoryHoldingEventCounts() {
+    final Map<String, Integer> eventCounts = new TreeMap<>();
+    for (final PipeMemoryBlock block : memoryBlocks) {
+      if (block.isRootBlock() && block.getMemoryUsageInBytes() > 0) {
+        final String eventType = block.getAssignerEventType();
+        if (eventType != null) {
+          eventCounts.merge(eventType, 1, Integer::sum);
+        }
+      }
+    }
+    return eventCounts;
+  }
+
   public synchronized List<PipeMemoryBlockInfo> getPipeMemoryBlockInfoList() {
     final List<PipeMemoryBlockInfo> memoryBlockInfoList = new ArrayList<>();
     memoryBlocks.forEach(
@@ -1908,8 +1923,10 @@ public class PipeMemoryManager {
                   block.getCategory().name(),
                   owner == null ? null : owner.getPipeName(),
                   owner == null ? null : owner.getPipeModel(),
-                  block.getMemoryUsageInBytes(),
-                  block.getPeakMemorySizeInBytes(),
+                  safeAdd(block.getMemoryUsageInBytes(), block.getUnaccountedMemoryUsageInBytes()),
+                  safeAdd(
+                      block.getPeakMemorySizeInBytes(),
+                      block.getPeakUnaccountedMemorySizeInBytes()),
                   block.getMaxMemorySizeInBytes(),
                   block.getAllocationTimeInMillis(),
                   block.getAssigner(),

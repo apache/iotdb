@@ -20,7 +20,6 @@ package org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task;
 
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
-import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor.CompactionComponentFactory;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionRecoverException;
@@ -222,32 +221,26 @@ public class SettleCompactionTask extends InnerSpaceCompactionTask {
     if (fullyDirtyFiles.isEmpty()) {
       return true;
     }
-    boolean isSuccess = true;
-    for (TsFileResource resource : fullyDirtyFiles) {
-      if (recoverMemoryStatus) {
-        taskContext.tsFileManager.remove(resource, resource.isSeq());
+    if (recoverMemoryStatus) {
+      taskContext.tsFileManager.removeAll(fullyDirtyFiles, filesView.sequence);
+    }
+
+    int lockedSourceCount = 0;
+    try {
+      for (TsFileResource resource : fullyDirtyFiles) {
+        resource.writeLock();
+        lockedSourceCount++;
       }
 
-      boolean res = taskAdaptor.retireSource(resource);
-      if (res) {
-        fullyDeletedSuccessNum++;
-        LOGGER.debug(
-            StorageEngineMessages
-                .STORAGE_LOG_SETTLE_TASK_DELETES_FULLY_DIRTY_TSFILE_SUCCESSFULLY_18D81225,
-            resource.getTsFile().getAbsolutePath());
-        if (recoverMemoryStatus) {
-          FileMetrics.getInstance().deleteTsFile(Collections.singletonList(resource));
-        }
-      } else {
-        LOGGER.error(
-            StorageEngineMessages
-                .STORAGE_LOG_SETTLE_TASK_FAIL_TO_DELETE_FULLY_DIRTY_TSFILE_B7DAEA8D,
-            resource.getTsFile().getAbsolutePath());
+      int retiredSourceCount =
+          taskAdaptor.retireForSettleFullyDirty(fullyDirtyFiles, recoverMemoryStatus);
+      fullyDeletedSuccessNum += retiredSourceCount;
+      return retiredSourceCount == fullyDirtyFiles.size();
+    } finally {
+      for (int i = lockedSourceCount - 1; i >= 0; i--) {
+        fullyDirtyFiles.get(i).writeUnlock();
       }
-      isSuccess = isSuccess && res;
     }
-    taskAdaptor.retireSourcesWithoutTargets();
-    return isSuccess;
   }
 
   /** Use inner compaction task to compact the partially_dirty files. */

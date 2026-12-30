@@ -23,10 +23,12 @@ import org.apache.iotdb.calc.execution.StateMachine;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
 import org.apache.iotdb.rpc.RpcUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 
@@ -197,6 +199,8 @@ public class QueryStateMachine {
           return RpcUtils.getStatus(((IoTDBRuntimeException) t).getErrorCode(), t.getMessage());
         } else if (t instanceof IoTDBException) {
           return RpcUtils.getStatus(((IoTDBException) t).getErrorCode(), t.getMessage());
+        } else if (RegexUtils.isPatternAccessThresholdExceeded(t)) {
+          return RpcUtils.getStatus(TSStatusCode.SEMANTIC_ERROR, t.getMessage());
         }
       }
       status = failureStatus.get();

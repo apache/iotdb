@@ -1753,6 +1753,21 @@ public class TypeServices {
 
   public static final class StorageEngine {
 
+    public static final TypeService<Integer> TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN -> Byte.BYTES;
+              case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
+              case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
+              case ROW, UNKNOWN, VECTOR ->
+                  throw new UnSupportedDataTypeException(
+                          String.format(
+                              DataNodeQueryMessages
+                                  .QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_5D5C02E4,
+                              type.getTypeEnum()))
+                      .setChecked(true);
+            };
+
     public static final TypeService<ToIntFunction<Object>>
         INSERT_ROW_SERIALIZED_VALUE_SIZE_SERVICE =
             type ->
@@ -2822,6 +2837,21 @@ public class TypeServices {
                           .setChecked(true);
                 };
 
+    public static final TypeService<Function<Column, Object>> COLUMN_ARRAY_GETTER_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN -> Column::getBooleans;
+              case INT32, DATE -> Column::getInts;
+              case INT64, TIMESTAMP -> Column::getLongs;
+              case FLOAT -> Column::getFloats;
+              case DOUBLE -> Column::getDoubles;
+              case TEXT, STRING, BLOB, OBJECT -> Column::getBinaries;
+              case ROW, UNKNOWN, VECTOR ->
+                  throw new UnSupportedDataTypeException(
+                          DataNodeMiscMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
+                      .setChecked(true);
+            };
+
     // Preserve the bitmap path so nulls do not require a temporary boolean array or value encoding.
     public static final TypeService<ValueChunkArrayBitmapWriter>
         VALUE_CHUNK_ARRAY_BITMAP_WRITER_SERVICE =
@@ -3215,6 +3245,7 @@ public class TypeServices {
             };
 
     static {
+      TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE.check();
       CHUNK_METADATA_STATISTICS_CONVERTER_SERVICE.check();
       INSERT_ROW_SERIALIZED_VALUE_SIZE_SERVICE.check();
       INSERT_TABLET_SERIALIZED_COLUMN_SIZE_SERVICE.check();
@@ -3230,6 +3261,7 @@ public class TypeServices {
       ALIGNED_TV_LIST_CHUNK_WRITER_SERVICE.check();
       VALUE_CHUNK_ARRAY_WRITER_SERVICE.check();
       VALUE_CHUNK_ARRAY_BATCH_WRITER_SERVICE.check();
+      COLUMN_ARRAY_GETTER_SERVICE.check();
       VALUE_CHUNK_ARRAY_BITMAP_WRITER_SERVICE.check();
       PRIMITIVE_ARRAY_ALLOCATOR_SERVICE.check();
       SOURCE_COLUMN_TO_TABLET_VALUE_WRITER_SERVICE.check();

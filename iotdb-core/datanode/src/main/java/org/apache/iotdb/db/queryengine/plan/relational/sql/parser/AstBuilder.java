@@ -916,7 +916,8 @@ public class AstBuilder extends RelationalSqlBaseVisitor<Node> {
   @Override
   public Node visitDropFunctionStatement(RelationalSqlParser.DropFunctionStatementContext ctx) {
     final String udfName = ((Identifier) visit(ctx.udfName)).getValue();
-    return new DropFunction(getLocation(ctx), udfName);
+    final boolean hasIfExistsCondition = ctx.IF() != null && ctx.EXISTS() != null;
+    return new DropFunction(getLocation(ctx), udfName, hasIfExistsCondition);
   }
 
   @Override

@@ -58,6 +58,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.zip.CRC32;
 
 public class IoTDBDataRegionAirGapSinkTest {
@@ -339,7 +340,7 @@ public class IoTDBDataRegionAirGapSinkTest {
           new PipeTaskRuntimeConfiguration(new PipeTaskSinkRuntimeEnvironment("pipe", 1L, 1)));
       sink.prepareSocket();
 
-      final PipeRawTabletInsertionEvent tablet = createPipeRawTabletInsertionEvent("pipe", 1L, 1L);
+      final PipeRawTabletInsertionEvent tablet = createPipeRawTabletInsertionEvent(null, 1L, 1L);
       sink.failNextSend = true;
       Assert.assertThrows(PipeConnectionException.class, () -> sink.transfer(tablet));
       Assert.assertFalse(tablet.isReleased());
@@ -363,8 +364,8 @@ public class IoTDBDataRegionAirGapSinkTest {
           new PipeTaskRuntimeConfiguration(new PipeTaskSinkRuntimeEnvironment("pipe", 1L, 1)));
       sink.prepareSocket();
 
-      sink.transfer(createPipeRawTabletInsertionEvent("pipe", 1L, 1L));
-      sink.transfer(createPipeRawTabletInsertionEvent("pipe", 1L, 2L));
+      sink.transfer(createPipeRawTabletInsertionEvent(null, 1L, 1L));
+      sink.transfer(createPipeRawTabletInsertionEvent(null, 1L, 2L));
 
       Thread.sleep(300L);
       sink.transfer(new PipeHeartbeatEvent(-1, false));
@@ -390,8 +391,8 @@ public class IoTDBDataRegionAirGapSinkTest {
           new PipeTaskRuntimeConfiguration(new PipeTaskSinkRuntimeEnvironment("pipe", 1L, 1)));
       sink.prepareSocket();
 
-      sink.transfer(createPipeRawTabletInsertionEvent("pipe", 1L, 1L));
-      sink.transfer(createPipeRawTabletInsertionEvent("pipe", 1L, 2L));
+      sink.transfer(createPipeRawTabletInsertionEvent(null, 1L, 1L));
+      sink.transfer(createPipeRawTabletInsertionEvent(null, 1L, 2L));
 
       Thread.sleep(300L);
       sink.transfer(new PipeHeartbeatEvent(-1, false));
@@ -710,6 +711,12 @@ public class IoTDBDataRegionAirGapSinkTest {
     @Override
     protected void mayLimitRateAndRecordIO(final long requiredBytes) {
       rateLimitedBytes.addAndGet(requiredBytes);
+    }
+
+    @Override
+    boolean mayLimitRateAndRecordIO(final long requiredBytes, final BooleanSupplier canContinue) {
+      rateLimitedBytes.addAndGet(requiredBytes);
+      return canContinue.getAsBoolean();
     }
 
     private static class TestingAirGapSocket extends AirGapSocket {

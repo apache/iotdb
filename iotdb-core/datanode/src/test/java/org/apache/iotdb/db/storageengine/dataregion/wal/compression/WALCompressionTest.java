@@ -116,6 +116,86 @@ public class WALCompressionTest {
     testSkipToGivenPosition();
   }
 
+  /** Reopening at or inside the second segment reuses the footer and skips the first header. */
+  @Test
+  public void testResumeAfterReopeningSealedWal() throws Exception {
+    for (CompressionType compression :
+        new CompressionType[] {CompressionType.UNCOMPRESSED, CompressionType.LZ4}) {
+      IoTDBDescriptor.getInstance().getConfig().setWALCompressionAlgorithm(compression);
+      try (WALWriter writer = new WALWriter(walFile, WALFileVersion.V3)) {
+        writer.setCompressedByteBuffer(ByteBuffer.allocate(128));
+        WALMetaData first = new WALMetaData();
+        first.add(4, 1, 1, 100, 1, 1);
+        writer.write(ByteBuffer.allocate(4).putInt(11), first);
+        WALMetaData second = new WALMetaData();
+        second.add(4, 2, 1, 200, 1, 2);
+        second.add(4, 3, 1, 300, 1, 3);
+        writer.write(ByteBuffer.allocate(8).putInt(22).putInt(33), second);
+      }
+      WALByteBufReader.ReadPosition boundary;
+      final WALMetaData metaData;
+      try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
+        metaData = reader.getMetaData();
+        Assert.assertEquals(11, reader.next().getInt());
+        boundary = reader.getReadPosition();
+      }
+      // An invalid compression type makes a scan from the beginning fail deterministically.
+      try (FileChannel channel = FileChannel.open(walFile.toPath(), StandardOpenOption.WRITE)) {
+        channel.write(
+            ByteBuffer.wrap(new byte[] {(byte) 0xff}), WALFileVersion.V3.getVersionBytes().length);
+      }
+      WALByteBufReader.ReadPosition inside;
+      try (WALByteBufReader reader = boundary.reopen()) {
+        Assert.assertSame(metaData, reader.getMetaData());
+        Assert.assertEquals(22, reader.next().getInt());
+        Assert.assertEquals(200L, reader.getCurrentEntryPhysicalTime());
+        inside = reader.getReadPosition();
+      }
+      try (WALByteBufReader reader = inside.reopen()) {
+        Assert.assertSame(metaData, reader.getMetaData());
+        Assert.assertEquals(33, reader.next().getInt());
+        Assert.assertEquals(3L, reader.getCurrentEntryLocalSeq());
+        Assert.assertFalse(reader.hasNext());
+      }
+      Files.delete(walFile.toPath());
+    }
+  }
+
+  /** A known local V3 index ends a batch without loading the next compressed segment. */
+  @Test
+  public void testPeekNextLocalIndexUsesFooterMetadata() throws Exception {
+    final int localNodeId = 7;
+    final WALMetaData first = new WALMetaData();
+    first.add(4, 1, 1, 100, localNodeId, 1);
+    final WALMetaData remote = new WALMetaData();
+    remote.add(4, -1, -1, 200, 8, 1);
+    final WALMetaData nonSearchable = new WALMetaData();
+    nonSearchable.add(4, -1, -1, 0, -1, -1);
+    final WALMetaData last = new WALMetaData();
+    last.add(4, 2, 2, 300, localNodeId, 2);
+    try (WALWriter writer = new WALWriter(walFile, WALFileVersion.V3)) {
+      writer.setCompressedByteBuffer(ByteBuffer.allocate(128));
+      writer.write(ByteBuffer.allocate(4).putInt(11), first);
+      writer.write(ByteBuffer.allocate(4).putInt(22), remote);
+      writer.write(ByteBuffer.allocate(4).putInt(33), nonSearchable);
+      writer.write(ByteBuffer.allocate(4).putInt(44), last);
+    }
+
+    try (WALByteBufReader reader = new WALByteBufReader(walFile)) {
+      Assert.assertEquals(1, reader.peekNextLocalSearchIndex(localNodeId).getAsLong());
+      Assert.assertEquals(11, reader.next().getInt());
+      Assert.assertTrue(reader.peekNextLocalSearchIndex(localNodeId).isEmpty());
+      Assert.assertEquals(22, reader.next().getInt());
+      Assert.assertEquals(-1, reader.peekNextLocalSearchIndex(localNodeId).getAsLong());
+      Assert.assertEquals(33, reader.next().getInt());
+      Assert.assertEquals(2, reader.peekNextLocalSearchIndex(localNodeId).getAsLong());
+      Assert.assertTrue(reader.peekNextLocalSearchIndex(9).isEmpty());
+      Assert.assertEquals(44, reader.next().getInt());
+      Assert.assertFalse(reader.hasNext());
+    }
+    Files.delete(walFile.toPath());
+  }
+
   @Test
   public void testReleaseReadBuffersPreservesPositionAcrossSegmentsAndSeeks() throws Exception {
     byte[] expected = new byte[24];

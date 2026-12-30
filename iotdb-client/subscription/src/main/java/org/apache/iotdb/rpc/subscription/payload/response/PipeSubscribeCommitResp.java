@@ -86,11 +86,7 @@ public class PipeSubscribeCommitResp extends TPipeSubscribeResp {
       for (final SubscriptionCommitContext commitContext : acceptedCommitContexts) {
         commitContext.serialize(outputStream);
       }
-      ReadWriteIOUtils.write(committedProgressByTopic.size(), outputStream);
-      for (final Map.Entry<String, TopicProgress> entry : committedProgressByTopic.entrySet()) {
-        ReadWriteIOUtils.write(entry.getKey(), outputStream);
-        entry.getValue().serialize(outputStream);
-      }
+      TopicProgress.serializeCheckpoints(committedProgressByTopic, outputStream);
       resp.body =
           Collections.singletonList(
               ByteBuffer.wrap(byteArrayOutputStream.getBuf(), 0, byteArrayOutputStream.size()));
@@ -112,14 +108,8 @@ public class PipeSubscribeCommitResp extends TPipeSubscribeResp {
           for (int i = 0; i < acceptedSize; i++) {
             acceptedCommitContexts.add(SubscriptionCommitContext.deserialize(byteBuffer));
           }
-          final int committedProgressSize = ReadWriteIOUtils.readInt(byteBuffer);
-          final Map<String, TopicProgress> committedProgressByTopic = new LinkedHashMap<>();
-          for (int i = 0; i < committedProgressSize; i++) {
-            committedProgressByTopic.put(
-                ReadWriteIOUtils.readString(byteBuffer), TopicProgress.deserialize(byteBuffer));
-          }
           resp.acceptedCommitContexts = acceptedCommitContexts;
-          resp.committedProgressByTopic = committedProgressByTopic;
+          resp.committedProgressByTopic = TopicProgress.deserializeCheckpoints(byteBuffer);
           break;
         }
       }

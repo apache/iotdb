@@ -141,7 +141,7 @@ class LoadTreeTsFileTabletIterator
                 isWithMod,
                 LoadTsFileParserMemoryManager.getInstance(),
                 new TsFileInsertionEventScanParser.ScanOptions(
-                    LOAD_TREE_PATTERN, Long.MIN_VALUE, Long.MAX_VALUE, true)));
+                    LOAD_TREE_PATTERN, Long.MIN_VALUE, Long.MAX_VALUE, true, -1L, Long.MAX_VALUE)));
   }
 
   @TestOnly
@@ -921,14 +921,22 @@ class LoadTreeTsFileTabletIterator
             : Collections.emptyMap();
     for (int column = 0; column < measurements.size(); column++) {
       final String measurement = measurements.get(column);
+      long nonNullPointCount = 0;
+      long maxTimestamp = Long.MIN_VALUE;
       for (int row = 0; row < tablet.getRowSize(); row++) {
         if (!tablet.isNull(row, column)) {
-          emittedTimestamps.merge(measurement, tablet.getTimestamp(row), Math::max);
-          emittedPointCounts.merge(measurement, 1L, Long::sum);
-          if (Objects.nonNull(activeQueryParser)) {
-            queryFallbackPointCounts.merge(measurement, 1L, Long::sum);
-          }
+          nonNullPointCount++;
+          maxTimestamp = Math.max(maxTimestamp, tablet.getTimestamp(row));
         }
+      }
+      if (nonNullPointCount == 0) {
+        continue;
+      }
+      // A checkpoint at Long.MIN_VALUE is valid, so use the count to detect all-null columns.
+      emittedTimestamps.merge(measurement, maxTimestamp, Math::max);
+      emittedPointCounts.merge(measurement, nonNullPointCount, Long::sum);
+      if (Objects.nonNull(activeQueryParser)) {
+        queryFallbackPointCounts.merge(measurement, nonNullPointCount, Long::sum);
       }
     }
   }

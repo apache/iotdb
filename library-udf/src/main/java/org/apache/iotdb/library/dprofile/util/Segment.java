@@ -48,20 +48,14 @@ public class Segment {
 
   public static List<double[]> bottomUp(double[] value, double maxError) throws Exception {
     List<double[]> segTs = new ArrayList<>();
-    if (value.length <= 3) {
+    if (value.length <= 2) {
       List<double[]> ret = new ArrayList<>();
       ret.add(value);
       return ret;
     }
-    if (value.length % 2 == 0) {
-      for (int i = 0; i < value.length; i += 2) {
-        segTs.add(Arrays.copyOfRange(value, i, i + 2));
-      }
-    } else {
-      for (int i = 0; i < value.length - 3; i += 2) {
-        segTs.add(Arrays.copyOfRange(value, i, i + 2));
-      }
-      segTs.add(Arrays.copyOfRange(value, value.length - 3, value.length));
+    // A three-point tail must pass the same fitting-error check as any other merge.
+    for (int i = 0; i < value.length; i += 2) {
+      segTs.add(Arrays.copyOfRange(value, i, Math.min(i + 2, value.length)));
     }
     ArrayList<Double> mergeCost = new ArrayList<>();
     for (int i = 0; i < segTs.size() - 1; i++) {

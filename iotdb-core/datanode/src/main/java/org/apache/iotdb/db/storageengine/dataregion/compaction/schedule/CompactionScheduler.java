@@ -319,7 +319,7 @@ public class CompactionScheduler {
               memoryCost.get(i),
               tsFileManager.getNextCompactionTaskId());
       task.setCompactionConfigVersion(compactionConfigVersionWhenSelectTask);
-      trySubmitCount = addTaskToWaitingQueue(Collections.singletonList(task));
+      trySubmitCount += addTaskToWaitingQueue(Collections.singletonList(task));
     }
     context.incrementSubmitTaskNum(CompactionTaskType.CROSS, trySubmitCount);
     return trySubmitCount;

@@ -215,7 +215,7 @@ public class SubscriptionPipeTabletEventBatch extends SubscriptionPipeEventBatch
       return null;
     }
 
-    final TabletBatch projected = projectTreeViewTabletsIfNecessary(result);
+    final TabletBatch projected = projectTableViewTabletsIfNecessary(result);
     if (Objects.isNull(projected)) {
       return null;
     }
@@ -226,7 +226,7 @@ public class SubscriptionPipeTabletEventBatch extends SubscriptionPipeEventBatch
     return pruned.withEstimatedSize(calculateTabletsSizeInBytes(pruned.tablets));
   }
 
-  private TabletBatch projectTreeViewTabletsIfNecessary(final TabletBatch tablets) {
+  private TabletBatch projectTableViewTabletsIfNecessary(final TabletBatch tablets) {
     if (Objects.isNull(tablets)
         || Objects.nonNull(tablets.databaseName)
         || Objects.isNull(tablets.tablets)) {

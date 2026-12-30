@@ -329,7 +329,7 @@ public abstract class TreePattern {
         EXTRACTOR_PATTERN_KEY,
         SOURCE_PATTERN_KEY,
         SOURCE_PATTERN_KEY);
-    addIoTDBPatternsIfPresent(
+    addPatternWithFormatIfPresent(
         result,
         sourceParameters,
         isTreeModelDataAllowedToBeCaptured,
@@ -358,7 +358,7 @@ public abstract class TreePattern {
       final PipeParameters sourceParameters, final boolean isTreeModelDataAllowedToBeCaptured) {
     final List<TreePattern> result = new ArrayList<>();
 
-    addIoTDBPatternsIfPresent(
+    addPatternWithFormatIfPresent(
         result,
         sourceParameters,
         isTreeModelDataAllowedToBeCaptured,
@@ -374,6 +374,31 @@ public abstract class TreePattern {
         SOURCE_PATH_EXCLUSION_KEY);
 
     return result;
+  }
+
+  private static void addPatternWithFormatIfPresent(
+      final List<TreePattern> result,
+      final PipeParameters sourceParameters,
+      final boolean isTreeModelDataAllowedToBeCaptured,
+      final String extractorKey,
+      final String sourceKey,
+      final String parameterKey) {
+    final String pattern = sourceParameters.getStringByKeys(extractorKey, sourceKey);
+    if (pattern == null) {
+      return;
+    }
+
+    final String patternFormat =
+        sourceParameters.getStringByKeys(EXTRACTOR_PATTERN_FORMAT_KEY, SOURCE_PATTERN_FORMAT_KEY);
+    if (EXTRACTOR_PATTERN_FORMAT_PREFIX_VALUE.equalsIgnoreCase(patternFormat)) {
+      result.addAll(
+          parsePatternsFromPatternParameter(
+              pattern, sourceParameters, isTreeModelDataAllowedToBeCaptured, true, parameterKey));
+      return;
+    }
+
+    result.addAll(
+        parseIoTDBPatternList(pattern, isTreeModelDataAllowedToBeCaptured, true, parameterKey));
   }
 
   private static void addIoTDBPatternsIfPresent(

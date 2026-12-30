@@ -32,6 +32,7 @@ import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.ICompactionPerformer;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.performer.impl.FastCompactionPerformer;
+import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverManager;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.recover.CompactionRecoverTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.InnerSpaceCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.subtask.FastCompactionTaskSummary;
@@ -196,6 +197,60 @@ public class SizeTieredCompactionRecoverTest {
       Assert.fail(e.getMessage());
     } finally {
       StorageEngine.getInstance().stop();
+    }
+  }
+
+  @Test
+  public void testRecoverCompactionContinuesAfterMissingDataRegionDirectory() throws Exception {
+    String databaseName = "root.recoverSkipTest";
+    String dataRegionId = "0";
+    File unseqDataRegionDir =
+        new File(
+            TestConstant.OUTPUT_DATA_DIR
+                + "unsequence"
+                + File.separator
+                + databaseName
+                + File.separator
+                + dataRegionId);
+    File seqDataRegionDir =
+        new File(
+            TestConstant.OUTPUT_DATA_DIR
+                + "sequence"
+                + File.separator
+                + databaseName
+                + File.separator
+                + dataRegionId);
+    File unseqTimePartitionDir = new File(unseqDataRegionDir, "0");
+    try {
+      Assert.assertTrue(unseqTimePartitionDir.mkdirs());
+      Assert.assertFalse(seqDataRegionDir.exists());
+
+      File sourceTsFile = new File(unseqTimePartitionDir, "1-1-0-0.tsfile");
+      Assert.assertTrue(sourceTsFile.createNewFile());
+      TsFileResource sourceResource = new TsFileResource(sourceTsFile);
+      File logFile =
+          new File(
+              unseqTimePartitionDir,
+              sourceTsFile.getName() + CompactionLogger.SETTLE_COMPACTION_LOG_NAME_SUFFIX);
+      try (SimpleCompactionLogger logger = new SimpleCompactionLogger(logFile)) {
+        logger.logSourceFile(sourceResource);
+        logger.logEmptyTargetFile(sourceResource);
+        logger.force();
+      }
+
+      TsFileManager recoverManager =
+          new TsFileManager(databaseName, dataRegionId, TestConstant.BASE_OUTPUT_PATH);
+      new CompactionRecoverManager(recoverManager, databaseName, dataRegionId).recoverCompaction();
+
+      Assert.assertFalse(logFile.exists());
+      Assert.assertFalse(sourceTsFile.exists());
+    } finally {
+      if (unseqDataRegionDir.exists()) {
+        FileUtils.deleteDirectory(unseqDataRegionDir);
+      }
+      if (seqDataRegionDir.exists()) {
+        FileUtils.deleteDirectory(seqDataRegionDir);
+      }
     }
   }
 
