@@ -18,7 +18,6 @@
         "com.google.code.findbugs:jsr305",
         "com.google.errorprone:error_prone_annotations",
         "com.h2database:h2-mvstore",
-        "com.sun.activation:jakarta.activation",
         "commons-cli:commons-cli",
         "commons-codec:commons-codec",
         "commons-logging:commons-logging",
