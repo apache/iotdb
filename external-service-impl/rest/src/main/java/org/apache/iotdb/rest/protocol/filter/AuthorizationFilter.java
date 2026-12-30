@@ -17,8 +17,13 @@
 
 package org.apache.iotdb.rest.protocol.filter;
 
+import org.apache.iotdb.commons.audit.AbstractAuditLogger;
+import org.apache.iotdb.commons.audit.AuditEventType;
+import org.apache.iotdb.commons.audit.AuditLogFields;
+import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.auth.AuthException;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.db.audit.DNAuditLogger;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.auth.LoginLockManager;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceConfig;
@@ -158,6 +163,8 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
             () ->
                 AuthorityChecker.checkUser(user.getUsername(), user.getPassword()).getCode()
                     == TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    auditLogin(
+        DNAuditLogger.getInstance(), user.getUserId(), user.getUsername(), clientAddress, status);
     if (status != TSStatusCode.SUCCESS_STATUS) {
       Response resp =
           Response.status(Status.UNAUTHORIZED)
@@ -168,6 +175,29 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
       return null;
     }
     return user;
+  }
+
+  static void auditLogin(
+      AbstractAuditLogger logger,
+      long userId,
+      String username,
+      String clientAddress,
+      TSStatusCode status) {
+    logger.log(
+        new AuditLogFields(
+            userId,
+            username,
+            clientAddress,
+            AuditEventType.LOGIN,
+            AuditLogOperation.CONTROL,
+            status == TSStatusCode.SUCCESS_STATUS),
+        () ->
+            String.format(
+                RestMessages.LOG_REST_LOGIN_FOR_USER_ARG_ID_ARG_RETURNED_ARG_ARG_0016B875,
+                username,
+                userId,
+                status.getStatusCode(),
+                status.name()));
   }
 
   static TSStatusCode authenticate(

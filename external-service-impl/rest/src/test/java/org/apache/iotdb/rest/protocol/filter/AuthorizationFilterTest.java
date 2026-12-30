@@ -17,10 +17,16 @@
 
 package org.apache.iotdb.rest.protocol.filter;
 
+import org.apache.iotdb.commons.audit.AbstractAuditLogger;
+import org.apache.iotdb.commons.audit.AuditEventType;
+import org.apache.iotdb.commons.audit.AuditLogOperation;
+import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.db.auth.LoginLockManager;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Test;
+
+import java.util.function.Supplier;
 
 import static org.apache.iotdb.rest.protocol.filter.AuthorizationFilter.authenticate;
 import static org.junit.Assert.assertEquals;
@@ -30,6 +36,42 @@ import static org.junit.Assert.assertTrue;
 public class AuthorizationFilterTest {
   private static final long USER_ID = 42L;
   private static final String IP = "192.0.2.1";
+
+  @Test
+  public void testLoginAudit() {
+    assertLoginAudit(USER_ID, TSStatusCode.SUCCESS_STATUS, true);
+    assertLoginAudit(USER_ID, TSStatusCode.WRONG_LOGIN_PASSWORD, false);
+    assertLoginAudit(USER_ID, TSStatusCode.USER_LOGIN_LOCKED, false);
+    assertLoginAudit(-1L, TSStatusCode.WRONG_LOGIN_PASSWORD, false);
+  }
+
+  private static void assertLoginAudit(long userId, TSStatusCode status, boolean success) {
+    RecordingAuditLogger logger = new RecordingAuditLogger();
+    AuthorizationFilter.auditLogin(logger, userId, "restuser", IP, status);
+    assertEquals(1, logger.count);
+    assertEquals(userId, logger.event.getUserId());
+    assertEquals("restuser", logger.event.getUsername());
+    assertEquals(IP, logger.event.getCliHostname());
+    assertEquals(AuditEventType.LOGIN, logger.event.getAuditEventType());
+    assertEquals(AuditLogOperation.CONTROL, logger.event.getAuditLogOperation());
+    assertEquals(success, logger.event.getResult());
+    assertTrue(logger.message.contains("REST"));
+    assertTrue(logger.message.contains(Integer.toString(status.getStatusCode())));
+    assertTrue(logger.message.contains(status.name()));
+  }
+
+  private static class RecordingAuditLogger extends AbstractAuditLogger {
+    private int count;
+    private IAuditEntity event;
+    private String message;
+
+    @Override
+    public void log(IAuditEntity fields, Supplier<String> log) {
+      count++;
+      event = fields;
+      message = log.get();
+    }
+  }
 
   @Test
   public void testSharedLoginLock() {
