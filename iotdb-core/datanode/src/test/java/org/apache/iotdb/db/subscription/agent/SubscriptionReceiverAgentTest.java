@@ -102,9 +102,20 @@ public class SubscriptionReceiverAgentTest {
 
   @Test
   public void testTimeoutCheckerIsNotScheduledWhenSubscriptionIsDisabled() throws Exception {
-    final SubscriptionReceiverAgent agent = new SubscriptionReceiverAgent();
+    final String originalConsensus =
+        IoTDBDescriptor.getInstance().getConfig().getDataRegionConsensusProtocolClass();
+    try {
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setDataRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+      final SubscriptionReceiverAgent agent = new SubscriptionReceiverAgent();
 
-    Assert.assertNull(getReceiverTimeoutChecker(agent));
+      Assert.assertNull(getReceiverTimeoutChecker(agent));
+    } finally {
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setDataRegionConsensusProtocolClass(originalConsensus);
+    }
   }
 
   @Test
