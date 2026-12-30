@@ -17,10 +17,10 @@
 
 package org.apache.iotdb.rest.protocol.filter;
 
-import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.AuthException;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.auth.LoginLockManager;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceConfig;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
 import org.apache.iotdb.db.protocol.session.RestClientSession;
@@ -47,6 +47,7 @@ import java.time.ZoneId;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 @WebFilter("/*")
 @Provider
@@ -91,7 +92,8 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
       containerRequestContext.abortWith(resp);
       return;
     }
-    User user = checkLogin(containerRequestContext, authorizationHeader);
+    String clientAddress = servletRequest == null ? "" : servletRequest.getRemoteAddr();
+    User user = checkLogin(containerRequestContext, authorizationHeader, clientAddress);
     if (user == null) {
       return;
     }
@@ -103,8 +105,8 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
 
     String sessionid = UUID.randomUUID().toString();
     if (SESSION_MANAGER.getCurrSession() == null) {
-      String clientAddress = servletRequest == null ? sessionid : servletRequest.getRemoteAddr();
-      RestClientSession restClientSession = new RestClientSession(sessionid, clientAddress);
+      RestClientSession restClientSession =
+          new RestClientSession(sessionid, servletRequest == null ? sessionid : clientAddress);
       restClientSession.setUsername(user.getUsername());
       SESSION_MANAGER.registerSession(restClientSession);
       SESSION_MANAGER.supplySession(
@@ -121,7 +123,9 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
   }
 
   private User checkLogin(
-      ContainerRequestContext containerRequestContext, String authorizationHeader) {
+      ContainerRequestContext containerRequestContext,
+      String authorizationHeader,
+      String clientAddress) {
 
     byte[] decodedBytes = Base64.getDecoder().decode(authorizationHeader.replace("Basic ", ""));
     String decoded = new String(decodedBytes);
@@ -146,20 +150,43 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
     user.setUsername(split[0]);
     user.setPassword(split[1]);
     user.setUserId(AuthorityChecker.getUserId(split[0]).orElse(-1L));
-    TSStatus tsStatus = AuthorityChecker.checkUser(split[0], split[1]);
-    if (tsStatus.code != 200) {
+    TSStatusCode status =
+        authenticate(
+            user.getUserId(),
+            clientAddress,
+            LoginLockManager.getInstance(),
+            () ->
+                AuthorityChecker.checkUser(user.getUsername(), user.getPassword()).getCode()
+                    == TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    if (status != TSStatusCode.SUCCESS_STATUS) {
       Response resp =
           Response.status(Status.UNAUTHORIZED)
               .type(MediaType.APPLICATION_JSON)
-              .entity(
-                  new ExecutionStatus()
-                      .code(TSStatusCode.WRONG_LOGIN_PASSWORD.getStatusCode())
-                      .message(TSStatusCode.WRONG_LOGIN_PASSWORD.name()))
+              .entity(new ExecutionStatus().code(status.getStatusCode()).message(status.name()))
               .build();
       containerRequestContext.abortWith(resp);
       return null;
     }
     return user;
+  }
+
+  static TSStatusCode authenticate(
+      long userId, String clientAddress, LoginLockManager locks, BooleanSupplier checkCredentials) {
+    // Unknown users share the sentinel ID and must not share a failure counter.
+    boolean knownUser = userId != -1;
+    if (knownUser && locks.checkLock(userId, clientAddress)) {
+      return TSStatusCode.USER_LOGIN_LOCKED;
+    }
+    if (!checkCredentials.getAsBoolean()) {
+      if (knownUser) {
+        locks.recordFailure(userId, clientAddress);
+      }
+      return TSStatusCode.WRONG_LOGIN_PASSWORD;
+    }
+    if (knownUser) {
+      locks.clearFailure(userId, clientAddress);
+    }
+    return TSStatusCode.SUCCESS_STATUS;
   }
 
   /**
