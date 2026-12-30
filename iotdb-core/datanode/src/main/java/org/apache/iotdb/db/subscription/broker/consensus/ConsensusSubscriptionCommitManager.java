@@ -730,6 +730,7 @@ public class ConsensusSubscriptionCommitManager {
               ignored ->
                   new ConsensusSubscriptionCommitState(
                       stateKey.regionIdStr, new SubscriptionConsensusProgress()));
+      boolean removeUnpersistedState = false;
       synchronized (localState) {
         // Persist the empty-frontier replay policy across queue deactivation and DataNode restart.
         setEmptyReplayStartModeIfUnset(localState, startFromBeginningWhenProgressIsAbsent);
@@ -774,8 +775,7 @@ public class ConsensusSubscriptionCommitManager {
           pendingNewRegionProgressKeys.remove(stateKey.encodedStateKey);
           configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
           if (!hasLocalPersistedState) {
-            removeCommitState(stateKey.encodedStateKey);
-            commitStateKeys.remove(stateKey.encodedStateKey);
+            removeUnpersistedState = true;
           }
         } else {
           if (!hasLocalPersistedState && startFromBeginningWhenProgressIsAbsent) {
@@ -785,6 +785,10 @@ public class ConsensusSubscriptionCommitManager {
           }
           configNodeProgressAvailableKeys.remove(stateKey.encodedStateKey);
         }
+      }
+      if (removeUnpersistedState) {
+        removeCommitState(stateKey.encodedStateKey);
+        commitStateKeys.remove(stateKey.encodedStateKey);
       }
     }
   }

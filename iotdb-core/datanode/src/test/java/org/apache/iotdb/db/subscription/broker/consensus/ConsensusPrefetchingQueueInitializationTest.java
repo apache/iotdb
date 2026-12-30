@@ -179,6 +179,62 @@ public class ConsensusPrefetchingQueueInitializationTest {
   }
 
   @Test
+  public void testInactiveQueueWaitsForInitialReplayAnchor() throws Exception {
+    final WALMetaData metadata = writeRequests(walFile(3L));
+    when(walNode.getWALMetaDataSnapshot(anyLong())).thenReturn(metadata);
+    final ConsensusSubscriptionCommitManager commitManager =
+        new ConsensusSubscriptionCommitManager(
+            (consumerGroupId, topicName, ignored) ->
+                ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+
+    queue.close();
+    final IoTConsensusServerImpl server = mock(IoTConsensusServerImpl.class);
+    when(server.getConsensusReqReader()).thenReturn(walNode);
+    when(server.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+    queue =
+        new ConsensusPrefetchingQueue(
+            "consumerGroup",
+            "topic",
+            TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+            regionId,
+            server,
+            new SubscriptionWalRetentionPolicy(
+                "topic",
+                SubscriptionWalRetentionPolicy.UNBOUNDED,
+                SubscriptionWalRetentionPolicy.UNBOUNDED),
+            converter,
+            commitManager,
+            new RegionProgress(Collections.emptyMap()),
+            4L,
+            1L,
+            false,
+            false,
+            false);
+
+    assertNull(queue.poll("consumer"));
+    assertEquals(0L, queue.getInitializedStatus());
+
+    commitManager.initializeStateFromTailProposal(
+        "consumerGroup", "topic", regionId, new RegionProgress(Collections.emptyMap()), 1L);
+    queue.setActive(true);
+
+    assertNull(queue.poll("consumer"));
+    assertEquals(1L, queue.getInitializedStatus());
+    assertEquals(1L, queue.getCurrentReadSearchIndex());
+    for (int round = 0; round < 10 && queue.getCurrentReadSearchIndex() < 4L; round++) {
+      queue.drivePrefetchOnce();
+    }
+    final ArgumentCaptor<InsertNode> requests = ArgumentCaptor.forClass(InsertNode.class);
+    verify(converter, times(3)).convert(requests.capture());
+    assertEquals(
+        Arrays.asList(1L, 2L, 3L),
+        Arrays.asList(
+            requests.getAllValues().get(0).getSearchIndex(),
+            requests.getAllValues().get(1).getSearchIndex(),
+            requests.getAllValues().get(2).getSearchIndex()));
+  }
+
+  @Test
   public void testInitializationRetriesFileDisappearingDuringLookup() throws Exception {
     final File dataWal = walFile(1L);
     writeRequests(dataWal);

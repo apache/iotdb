@@ -380,6 +380,86 @@ public class ConsensusSubscriptionCommitStateTest {
     }
   }
 
+  @Test(timeout = 10_000)
+  public void testInitialStateRemovalDoesNotInvertBroadcastLockOrder() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final CountDownLatch broadcastLockAcquired = new CountDownLatch(1);
+    final CountDownLatch allowBroadcastToReadState = new CountDownLatch(1);
+    final CountDownLatch broadcastReadFinished = new CountDownLatch(1);
+    final CountDownLatch initializationFinished = new CountDownLatch(1);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    Thread broadcastThread = null;
+    Thread initializationThread = null;
+    try {
+      final ConsensusSubscriptionCommitManager manager =
+          newCommitManager(
+              temporaryFolder.newFolder("initialStateRemovalLockOrder"),
+              (consumerGroupId, topicName, regionId) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      final DataRegionId regionId = new DataRegionId(10);
+      final ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState state =
+          manager.getOrCreateState("cg", "topic", regionId);
+      final Field broadcastLockField = state.getClass().getDeclaredField("broadcastLifecycleLock");
+      broadcastLockField.setAccessible(true);
+      final Object broadcastLifecycleLock = broadcastLockField.get(state);
+      broadcastThread =
+          new Thread(
+              () -> {
+                synchronized (broadcastLifecycleLock) {
+                  broadcastLockAcquired.countDown();
+                  try {
+                    if (allowBroadcastToReadState.await(5, TimeUnit.SECONDS)) {
+                      state.getCommittedRegionProgress();
+                    }
+                  } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    failure.compareAndSet(null, e);
+                  } finally {
+                    broadcastReadFinished.countDown();
+                  }
+                }
+              },
+              "subscription-test-initial-state-broadcast");
+      broadcastThread.setDaemon(true);
+      initializationThread =
+          new Thread(
+              () -> {
+                try {
+                  manager.initializeStateWithoutTailProposal("cg", "topic", regionId, false);
+                } catch (final Throwable t) {
+                  failure.compareAndSet(null, t);
+                } finally {
+                  initializationFinished.countDown();
+                }
+              },
+              "subscription-test-initial-state-removal");
+      initializationThread.setDaemon(true);
+      final Thread initializationThreadToObserve = initializationThread;
+
+      broadcastThread.start();
+      assertTrue(broadcastLockAcquired.await(5, TimeUnit.SECONDS));
+      initializationThread.start();
+      await()
+          .atMost(5, TimeUnit.SECONDS)
+          .until(() -> initializationThreadToObserve.getState() == Thread.State.BLOCKED);
+      allowBroadcastToReadState.countDown();
+
+      assertTrue(initializationFinished.await(5, TimeUnit.SECONDS));
+      assertTrue(broadcastReadFinished.await(5, TimeUnit.SECONDS));
+      assertTrue(failure.get() == null);
+      assertFalse(manager.hasPersistedState("cg", "topic", regionId));
+    } finally {
+      allowBroadcastToReadState.countDown();
+      if (broadcastThread != null) {
+        broadcastThread.join(5_000L);
+      }
+      if (initializationThread != null) {
+        initializationThread.join(5_000L);
+      }
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
   @Test
   public void testBroadcastThrottleKeyIsPerWriter() {
     final String baseKey = CommitProgressKeeper.generateRegionKey("cg", "topic", "1_1");

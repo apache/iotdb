@@ -807,6 +807,7 @@ public class ConsensusSubscriptionSetupHandler {
 
       // Recover from persisted per-writer region progress when available. The queue will resolve a
       // replay start from that progress on first poll via the region-level locator.
+      // Keep the queue inactive until its initial replay boundary is installed below.
       final RegionProgress committedRegionProgress =
           resolveFallbackCommittedRegionProgress(
               commitManager, consumerGroupId, topicName, groupId);
@@ -873,7 +874,7 @@ public class ConsensusSubscriptionSetupHandler {
                   committedRegionProgress,
                   tailStartSearchIndex,
                   initialRuntimeVersion,
-                  initialActive,
+                  false,
                   hasLocalPersistedState,
                   startFromBeginningWhenProgressIsAbsent);
       commitManager.initializeStateFromTailProposal(
