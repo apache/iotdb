@@ -161,13 +161,35 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
     }
 
     createDatabases(0, 10);
-    TestUtils.awaitAllRegionsRunning(senderEnv);
+    final String databaseWithSchemaRegion = CONFIG_DATABASE_PREFIX + "0";
+    try (final ISession session = senderEnv.getSessionConnection()) {
+      session.executeNonQueryStatement(
+          "create timeSeries "
+              + databaseWithSchemaRegion
+              + ".wf01.GPS.status0 with datatype=BOOLEAN,encoding=PLAIN");
+    }
+    TestUtils.awaitDatabaseRegionsRunningIfExists(senderEnv, databaseWithSchemaRegion, false);
 
     failOverConfigNode();
 
-    final int pipeDataNodeIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
-    Assert.assertTrue(pipeDataNodeIndex >= 0);
-    awaitPipeRunning("testPipe", senderEnv.getDataNodeWrapper(pipeDataNodeIndex));
+    final AtomicReference<Integer> pipeDataNodeIndex = new AtomicReference<>();
+    Awaitility.await()
+        .alias("SchemaRegion leader election after ConfigNode failover")
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(100, TimeUnit.MILLISECONDS)
+        .atMost(180, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .until(
+            () -> {
+              final int leaderIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
+              if (leaderIndex >= 0) {
+                pipeDataNodeIndex.set(leaderIndex);
+                return true;
+              }
+              return false;
+            });
+    awaitPipeRunning("testPipe", senderEnv.getDataNodeWrapper(pipeDataNodeIndex.get()));
     createDatabases(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(
