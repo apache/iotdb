@@ -782,5 +782,29 @@
                 <integrationTest.testEnv>Simple</integrationTest.testEnv>
             </properties>
         </profile>
+        <profile>
+            <id>with-subscription-it</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>integration-test</id>
+                                <configuration>
+                                    <includes combine.self="override">
+                                        <include>**/subscription/it/**/IT*.java</include>
+                                        <include>**/subscription/it/**/*IT.java</include>
+                                        <include>**/subscription/it/**/*ITCase.java</include>
+                                    </includes>
+                                    <excludes combine.self="override"/>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 </project>

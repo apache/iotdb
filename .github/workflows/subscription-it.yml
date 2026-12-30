@@ -1,0 +1,129 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+name: Subscription IT
+
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/subscription-it.yml'
+      - 'integration-test/**'
+      - 'iotdb-core/**'
+      - 'pom.xml'
+  pull_request:
+    branches:
+      - master
+    paths:
+      - '.github/workflows/subscription-it.yml'
+      - 'integration-test/**'
+      - 'iotdb-core/**'
+      - 'pom.xml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MAVEN_OPTS: -Dhttp.keepAlive=false -Dmaven.wagon.http.pool=false -Dmaven.wagon.http.retryHandler.class=standard -Dmaven.wagon.http.retryHandler.count=3
+  MAVEN_ARGS: --batch-mode --no-transfer-progress
+
+jobs:
+  subscription-it:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: SimpleIT
+            groups: org.apache.iotdb.itbase.category.LocalStandaloneIT
+          - profile: TableSimpleIT
+            groups: org.apache.iotdb.itbase.category.TableLocalStandaloneIT
+          - profile: ClusterIT
+            groups: org.apache.iotdb.itbase.category.ClusterIT
+          - profile: TableClusterIT
+            groups: org.apache.iotdb.itbase.category.TableClusterIT
+          - profile: MultiClusterIT
+            groups: org.apache.iotdb.itbase.category.MultiClusterIT2SubscriptionTreeArchVerification,org.apache.iotdb.itbase.category.MultiClusterIT2SubscriptionTreeRegressionConsumer,org.apache.iotdb.itbase.category.MultiClusterIT2SubscriptionTreeRegressionMisc,org.apache.iotdb.itbase.category.MultiClusterIT2SubscriptionTableArchVerification
+            cluster_configurations: ScalableSingleNodeMode,ScalableSingleNodeMode
+          - profile: ManualIT
+            groups: org.apache.iotdb.itbase.category.ManualIT
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: corretto
+          java-version: 17
+          cache: maven
+      - name: Run subscription IT
+        shell: bash
+        env:
+          IT_PROFILE: ${{ matrix.profile }}
+          IT_GROUPS: ${{ matrix.groups }}
+          CLUSTER_CONFIGURATIONS: ${{ matrix.cluster_configurations }}
+        run: |
+          maven_args=(
+            clean verify
+            -Pwith-integration-tests,with-subscription-it,${IT_PROFILE}
+            -DskipUTs
+            -DintegrationTest.clusterReadyRetryCount=90
+            -DintegrationTest.forkCount=1
+            -DConfigNodeMaxHeapSize=256
+            -DDataNodeMaxHeapSize=1024
+            -DDataNodeMaxDirectMemorySize=768
+            "-DintegrationTest.includedGroups=${IT_GROUPS}"
+            -DfailIfNoTests=false
+            -Dfailsafe.failIfNoSpecifiedTests=false
+            -pl integration-test
+            -am
+          )
+          if [[ -n "${CLUSTER_CONFIGURATIONS}" ]]; then
+            maven_args+=("-DClusterConfigurations=${CLUSTER_CONFIGURATIONS}")
+          fi
+          mvn "${maven_args[@]}"
+      - name: Confirm subscription tests ran
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob
+          import sys
+          import xml.etree.ElementTree as ET
+
+          reports = glob.glob("integration-test/target/failsafe-reports/TEST-*.xml")
+          totals = {"tests": 0, "skipped": 0, "failures": 0, "errors": 0}
+          for report in reports:
+              root = ET.parse(report).getroot()
+              for key in totals:
+                  totals[key] += int(root.attrib.get(key, 0))
+
+          executed = totals["tests"] - totals["skipped"]
+          print(f"Subscription IT results: {totals}, executed={executed}")
+          if not reports or executed == 0:
+              sys.exit("No subscription IT tests executed")
+          PY
+      - name: Upload cluster logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: subscription-it-cluster-logs-${{ matrix.profile }}
+          path: integration-test/target/cluster-logs
+          if-no-files-found: ignore
+          retention-days: 7
