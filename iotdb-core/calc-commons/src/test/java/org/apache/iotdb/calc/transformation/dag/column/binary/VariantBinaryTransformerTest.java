@@ -29,7 +29,6 @@ import org.apache.tsfile.read.common.block.column.LongColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
-import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -159,18 +158,20 @@ public class VariantBinaryTransformerTest {
   }
 
   @Test
-  public void testUnresolvedVariantRejectedAtBuild() {
-    Column values = variantNumericColumn();
-    Column literal = new LongColumn(3, Optional.empty(), new long[] {7, 7, 7});
+  public void testOrderingKeepsOperatorSpecificTypeCheck() {
+    FixedColumnTransformer left = new FixedColumnTransformer(VARIANT, variantNumericColumn());
+    FixedColumnTransformer right =
+        new FixedColumnTransformer(
+            INT64, new LongColumn(3, Optional.empty(), new long[] {7, 7, 7}));
+    CompareGreaterThanColumnTransformer compare =
+        new CompareGreaterThanColumnTransformer(BOOLEAN, left, right);
+    assertEquals(VARIANT, compare.getLeftTransformer().getType());
 
-    // the child declared type VARIANT placeholder (unresolved superType) is rejected when the
-    // transformer is built (checkType)
+    Column booleans = new BooleanColumn(3, Optional.empty(), new boolean[] {true, false, true});
     assertThrows(
-        UnSupportedDataTypeException.class,
+        UnsupportedOperationException.class,
         () ->
             new CompareGreaterThanColumnTransformer(
-                BOOLEAN,
-                new FixedColumnTransformer(VARIANT, values),
-                new FixedColumnTransformer(INT64, literal)));
+                BOOLEAN, left, new FixedColumnTransformer(BOOLEAN, booleans)));
   }
 }

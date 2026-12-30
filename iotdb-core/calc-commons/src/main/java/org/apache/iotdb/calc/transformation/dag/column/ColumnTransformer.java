@@ -19,13 +19,11 @@
 
 package org.apache.iotdb.calc.transformation.dag.column;
 
-import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.leaf.NullColumnTransformer;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeEnum;
-import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isNumericType;
 
@@ -101,17 +99,6 @@ public abstract class ColumnTransformer {
    */
   public boolean typeNotEquals(TypeEnum typeEnum) {
     return returnType == null || !returnType.getTypeEnum().equals(typeEnum);
-  }
-
-  /**
-   * Rejects a child type that is still the VARIANT placeholder (or absent): its superType is
-   * unresolved, so the child column cannot be read through a declared type. CAST reads a VARIANT
-   * child value by value through its actual type and is the only transformer that skips this check.
-   */
-  protected static void checkChildType(Type childType) {
-    if (childType == null || childType.getTypeEnum() == TypeEnum.VARIANT) {
-      throw new UnSupportedDataTypeException(CalcMessages.UNSUPPORTED_DATA_TYPE + childType);
-    }
   }
 
   /** Responsible for the calculation. */

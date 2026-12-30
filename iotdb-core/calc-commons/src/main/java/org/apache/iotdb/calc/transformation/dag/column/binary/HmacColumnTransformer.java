@@ -109,7 +109,5 @@ public class HmacColumnTransformer extends BinaryColumnTransformer {
   }
 
   @Override
-  protected void checkType() {
-    super.checkType();
-  }
+  protected void checkType() {}
 }

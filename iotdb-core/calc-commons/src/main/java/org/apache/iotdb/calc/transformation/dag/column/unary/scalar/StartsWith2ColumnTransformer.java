@@ -36,7 +36,6 @@ public class StartsWith2ColumnTransformer extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    super.checkType();
     // do nothing
   }
 

@@ -56,15 +56,6 @@ public abstract class AbstractCastFunctionColumnTransformer extends UnaryColumnT
     this.castValueService = TypeServices.CAST_VALUE_SERVICE.call(returnType);
   }
 
-  /**
-   * CAST reads a VARIANT column row by row through each value's actual type, so it must accept a
-   * child whose declared type is still the VARIANT placeholder (unresolved superType).
-   */
-  @Override
-  protected void checkType() {
-    // do nothing
-  }
-
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder) {
     doTransform(column, columnBuilder, null);

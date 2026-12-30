@@ -58,7 +58,6 @@ public class LogicNotColumnTransformer extends UnaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    super.checkType();
     if (!(childColumnTransformer.typeEquals(TypeEnum.BOOLEAN))) {
       throw new UnsupportedOperationException(
           CalcMessages.EXCEPTION_UNSUPPORTED_TYPE_FF7F518D

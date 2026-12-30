@@ -66,15 +66,8 @@ public abstract class UnaryColumnTransformer extends ColumnTransformer {
     return childColumnTransformer;
   }
 
-  /**
-   * Rejects a child whose declared type is still the VARIANT placeholder (unresolved superType).
-   * Subclasses overriding this must call {@code super.checkType()} first; CAST reads a VARIANT
-   * child value by value through each value's actual type and is the only exception.
-   */
   @Override
-  protected void checkType() {
-    checkChildType(getChildType());
-  }
+  protected void checkType() {}
 
   protected abstract void doTransform(Column column, ColumnBuilder columnBuilder);
 

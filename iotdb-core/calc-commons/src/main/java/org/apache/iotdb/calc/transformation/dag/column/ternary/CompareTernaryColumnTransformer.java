@@ -34,7 +34,6 @@ public abstract class CompareTernaryColumnTransformer extends TernaryColumnTrans
 
   @Override
   protected final void checkType() {
-    super.checkType();
     // do nothing, type should be checked in plan stage
   }
 }

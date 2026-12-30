@@ -88,7 +88,5 @@ public class RpadColumnTransformer extends TernaryColumnTransformer {
   }
 
   @Override
-  protected void checkType() {
-    super.checkType();
-  }
+  protected void checkType() {}
 }

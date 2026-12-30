@@ -36,10 +36,6 @@ public class CompareNonEqualColumnTransformer extends CompareBinaryColumnTransfo
 
   @Override
   protected final void checkType() {
-    // Equality accepts BOOLEAN operands, so this does not chain to CompareBinaryColumnTransformer's
-    // ordering restriction; apply the variant placeholder child check directly.
-    checkChildType(leftTransformer.getType());
-    checkChildType(rightTransformer.getType());
     if (!isTwoTypeComparable(
         Arrays.asList(leftTransformer.getType(), rightTransformer.getType()))) {
       throw new UnsupportedOperationException(CalcMessages.UNSUPPORTED_TYPE_BINARY);

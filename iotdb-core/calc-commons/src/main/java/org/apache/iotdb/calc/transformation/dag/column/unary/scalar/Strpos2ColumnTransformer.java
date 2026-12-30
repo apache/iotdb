@@ -35,7 +35,6 @@ public class Strpos2ColumnTransformer extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    super.checkType();
     // do nothing
   }
 

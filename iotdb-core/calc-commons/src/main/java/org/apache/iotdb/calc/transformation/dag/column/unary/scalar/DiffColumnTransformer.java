@@ -41,7 +41,6 @@ public class DiffColumnTransformer extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    super.checkType();
     // do nothing
   }
 

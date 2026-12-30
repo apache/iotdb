@@ -80,7 +80,6 @@ public class RegularColumnTransformer extends UnaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    super.checkType();
     if (!isCharType(childColumnTransformer.getType())) {
       throw new UnsupportedOperationException(
           CalcMessages.EXCEPTION_UNSUPPORTED_TYPE_FF7F518D

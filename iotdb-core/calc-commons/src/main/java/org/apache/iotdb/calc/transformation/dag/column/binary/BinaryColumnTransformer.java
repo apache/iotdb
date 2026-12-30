@@ -81,15 +81,8 @@ public abstract class BinaryColumnTransformer extends ColumnTransformer {
       int positionCount,
       boolean[] selection);
 
-  /**
-   * Rejects a child whose declared type is still the VARIANT placeholder (unresolved superType).
-   * Subclasses overriding this must call {@code super.checkType()} first.
-   */
   @Override
-  protected void checkType() {
-    checkChildType(leftTransformer.getType());
-    checkChildType(rightTransformer.getType());
-  }
+  protected void checkType() {}
 
   public ColumnTransformer getLeftTransformer() {
     return leftTransformer;

@@ -43,7 +43,6 @@ public class SubString3ColumnTransformer extends TernaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    super.checkType();
     // do nothing
   }
 

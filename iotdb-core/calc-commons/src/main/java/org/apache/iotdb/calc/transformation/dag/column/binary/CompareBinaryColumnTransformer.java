@@ -110,7 +110,6 @@ public abstract class CompareBinaryColumnTransformer extends BinaryColumnTransfo
 
   @Override
   protected void checkType() {
-    super.checkType();
     // Boolean type can only be compared by == or !=
     if (leftTransformer.typeNotEquals(TypeEnum.BOOLEAN)
         && rightTransformer.typeNotEquals(TypeEnum.BOOLEAN)) {

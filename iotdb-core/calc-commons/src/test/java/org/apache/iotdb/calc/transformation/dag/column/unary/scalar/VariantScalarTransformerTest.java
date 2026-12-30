@@ -20,21 +20,22 @@
 package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
+import org.apache.iotdb.calc.transformation.dag.column.unary.IsNullColumnTransformer;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.read.common.block.column.LongColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
-import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.junit.Test;
 
 import java.util.Optional;
 
+import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 import static org.apache.tsfile.read.common.type.DoubleType.DOUBLE;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class VariantScalarTransformerTest {
@@ -80,16 +81,18 @@ public class VariantScalarTransformerTest {
   }
 
   @Test
-  public void testUnresolvedVariantRejectedAtBuild() {
-    VariantColumnBuilder builder = new VariantColumnBuilder(null, 1);
-    builder.writeInt(1);
-    Column variantColumn = builder.build();
+  public void testIsNullDoesNotRequireVariantSuperType() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 2);
+    builder.writeInt(1).appendNull();
+    IsNullColumnTransformer isNull =
+        new IsNullColumnTransformer(
+            BOOLEAN, new FixedColumnTransformer(VARIANT, builder.build()), false);
+    isNull.addReferenceCount();
+    isNull.tryEvaluate();
 
-    // the child declared type VARIANT placeholder (unresolved superType) is rejected when the
-    // transformer is built (checkType)
-    assertThrows(
-        UnSupportedDataTypeException.class,
-        () -> new SinColumnTransformer(DOUBLE, new FixedColumnTransformer(VARIANT, variantColumn)));
+    Column result = isNull.getColumn();
+    assertFalse(result.getBoolean(0));
+    assertTrue(result.getBoolean(1));
   }
 
   @Test
