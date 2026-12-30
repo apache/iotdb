@@ -23,6 +23,7 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.common.rpc.thrift.TTimePartitionSlot;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
@@ -58,6 +59,7 @@ import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEn
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.TimeRange;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Test;
@@ -74,6 +76,8 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -274,6 +278,66 @@ public class AnalyzeUtilsTest {
     } finally {
       lockManager.releaseReadLock(context);
     }
+  }
+
+  @Test
+  public void testPartitionCacheInvalidationDuringRpcRetriesWithUnchangedParams() throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("partition_cache_generation"));
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final DataPartition stalePartition = Mockito.mock(DataPartition.class);
+    final DataPartition currentPartition = Mockito.mock(DataPartition.class);
+    final AtomicLong cacheGeneration = new AtomicLong();
+    final AtomicInteger queryCount = new AtomicInteger();
+    final List<DataPartitionQueryParam> queryParams =
+        Collections.singletonList(
+            new DataPartitionQueryParam(
+                IDeviceID.Factory.DEFAULT_FACTORY.create("root.sg.d1"),
+                Collections.singletonList(new TTimePartitionSlot(1))));
+    queryParams.get(0).setDatabaseName("root.sg");
+    final AnalyzeUtils.DataPartitionQueryFunc partitionQueryFunc =
+        new AnalyzeUtils.DataPartitionQueryFunc() {
+          @Override
+          public DataPartition queryDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            return queryCount.getAndIncrement() == 0
+                ? invalidateCacheAndReturnStalePartition(cacheGeneration, stalePartition)
+                : currentPartition;
+          }
+
+          @Override
+          public long getPartitionCacheGeneration() {
+            return cacheGeneration.get();
+          }
+        };
+    final Analysis analysis = new Analysis();
+    final AtomicInteger revalidationCount = new AtomicInteger();
+    final SchemaLockType lockType = SchemaLockType.VALIDATE_VS_DELETION_TREE;
+
+    lockManager.takeReadLock(context, lockType);
+    try {
+      AnalyzeUtils.analyzeDataPartition(
+          analysis,
+          queryParams,
+          "user",
+          partitionQueryFunc,
+          context,
+          () -> {
+            revalidationCount.incrementAndGet();
+            return queryParams;
+          });
+    } finally {
+      lockManager.releaseReadLock(context);
+    }
+
+    assertEquals(2, queryCount.get());
+    assertEquals(2, revalidationCount.get());
+    assertSame(currentPartition, analysis.getDataPartitionInfo());
+  }
+
+  private static DataPartition invalidateCacheAndReturnStalePartition(
+      AtomicLong cacheGeneration, DataPartition stalePartition) {
+    cacheGeneration.incrementAndGet();
+    return stalePartition;
   }
 
   @Test

@@ -504,6 +504,7 @@ public class AnalyzeUtils {
           schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
       final boolean tableLockReleased =
           schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      final long partitionCacheGeneration = partitionQueryFunc.getPartitionCacheGeneration();
       try {
         dataPartition = partitionQueryFunc.queryDataPartition(currentQueryParams, userName);
       } finally {
@@ -527,6 +528,10 @@ public class AnalyzeUtils {
           currentQueryParams = validatedQueryParams;
           dataPartition = partitionQueryFunc.getCachedDataPartition(currentQueryParams, userName);
           continue;
+        }
+        if (partitionCacheGeneration >= 0
+            && partitionCacheGeneration != partitionQueryFunc.getPartitionCacheGeneration()) {
+          dataPartition = partitionQueryFunc.getCachedDataPartition(currentQueryParams, userName);
         }
       }
     }
@@ -1163,6 +1168,10 @@ public class AnalyzeUtils {
     default DataPartition getCachedDataPartition(
         final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
       return null;
+    }
+
+    default long getPartitionCacheGeneration() {
+      return -1;
     }
   }
 

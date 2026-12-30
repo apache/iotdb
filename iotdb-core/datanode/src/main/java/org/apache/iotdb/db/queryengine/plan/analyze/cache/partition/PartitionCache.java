@@ -123,6 +123,9 @@ public class PartitionCache {
   /** the latest time when groupIdToReplicaSetMap updated. */
   private final AtomicLong latestUpdateTime = new AtomicLong(0);
 
+  /** Changes whenever data partition entries are invalidated. */
+  private final AtomicLong dataPartitionCacheGeneration = new AtomicLong(0);
+
   /** TConsensusGroupId -> TRegionReplicaSet */
   private final Map<TConsensusGroupId, TRegionReplicaSet> groupIdToReplicaSetMap = new HashMap<>();
 
@@ -1331,45 +1334,71 @@ public class PartitionCache {
           dataPartitionTable) {
     dataPartitionCacheLock.writeLock().lock();
     try {
-      for (Map.Entry<
-              String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
-          entry1 : dataPartitionTable.entrySet()) {
-        String databaseName = entry1.getKey();
-        if (null != databaseName) {
-          DataPartitionTable result = dataPartitionCache.getIfPresent(databaseName);
-          boolean needToUpdateCache = (null == result);
-          if (needToUpdateCache) {
-            result = new DataPartitionTable();
-          }
-          Map<TSeriesPartitionSlot, SeriesPartitionTable>
-              seriesPartitionSlotSeriesPartitionTableMap = result.getDataPartitionMap();
-          for (Map.Entry<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>
-              entry2 : entry1.getValue().entrySet()) {
-            TSeriesPartitionSlot seriesPartitionSlot = entry2.getKey();
-            if (null != seriesPartitionSlot) {
-              SeriesPartitionTable seriesPartitionTable;
-              if (!seriesPartitionSlotSeriesPartitionTableMap.containsKey(seriesPartitionSlot)) {
-                // if device not exists, then add new seriesPartitionTable
-                seriesPartitionTable = new SeriesPartitionTable(entry2.getValue());
-                seriesPartitionSlotSeriesPartitionTableMap.put(
-                    seriesPartitionSlot, seriesPartitionTable);
-              } else {
-                // if device exists, then merge
-                seriesPartitionTable =
-                    seriesPartitionSlotSeriesPartitionTableMap.get(seriesPartitionSlot);
-                Map<TTimePartitionSlot, List<TConsensusGroupId>> result3 =
-                    seriesPartitionTable.getSeriesPartitionMap();
-                result3.putAll(entry2.getValue());
-              }
-            }
-          }
-          if (needToUpdateCache) {
-            dataPartitionCache.put(databaseName, result);
-          }
-        }
-      }
+      updateDataPartitionCacheInternal(dataPartitionTable);
     } finally {
       dataPartitionCacheLock.writeLock().unlock();
+    }
+  }
+
+  public boolean updateDataPartitionCache(
+      Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
+          dataPartitionTable,
+      final long expectedGeneration) {
+    dataPartitionCacheLock.writeLock().lock();
+    try {
+      if (dataPartitionCacheGeneration.get() != expectedGeneration) {
+        return false;
+      }
+      updateDataPartitionCacheInternal(dataPartitionTable);
+      return true;
+    } finally {
+      dataPartitionCacheLock.writeLock().unlock();
+    }
+  }
+
+  public long getDataPartitionCacheGeneration() {
+    return dataPartitionCacheGeneration.get();
+  }
+
+  private void updateDataPartitionCacheInternal(
+      Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
+          dataPartitionTable) {
+    for (Map.Entry<
+            String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
+        entry1 : dataPartitionTable.entrySet()) {
+      String databaseName = entry1.getKey();
+      if (null != databaseName) {
+        DataPartitionTable result = dataPartitionCache.getIfPresent(databaseName);
+        boolean needToUpdateCache = (null == result);
+        if (needToUpdateCache) {
+          result = new DataPartitionTable();
+        }
+        Map<TSeriesPartitionSlot, SeriesPartitionTable> seriesPartitionSlotSeriesPartitionTableMap =
+            result.getDataPartitionMap();
+        for (Map.Entry<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>
+            entry2 : entry1.getValue().entrySet()) {
+          TSeriesPartitionSlot seriesPartitionSlot = entry2.getKey();
+          if (null != seriesPartitionSlot) {
+            SeriesPartitionTable seriesPartitionTable;
+            if (!seriesPartitionSlotSeriesPartitionTableMap.containsKey(seriesPartitionSlot)) {
+              // if device not exists, then add new seriesPartitionTable
+              seriesPartitionTable = new SeriesPartitionTable(entry2.getValue());
+              seriesPartitionSlotSeriesPartitionTableMap.put(
+                  seriesPartitionSlot, seriesPartitionTable);
+            } else {
+              // if device exists, then merge
+              seriesPartitionTable =
+                  seriesPartitionSlotSeriesPartitionTableMap.get(seriesPartitionSlot);
+              Map<TTimePartitionSlot, List<TConsensusGroupId>> result3 =
+                  seriesPartitionTable.getSeriesPartitionMap();
+              result3.putAll(entry2.getValue());
+            }
+          }
+        }
+        if (needToUpdateCache) {
+          dataPartitionCache.put(databaseName, result);
+        }
+      }
     }
   }
 
@@ -1377,6 +1406,7 @@ public class PartitionCache {
   public void invalidAllDataPartitionCache() {
     dataPartitionCacheLock.writeLock().lock();
     try {
+      dataPartitionCacheGeneration.incrementAndGet();
       dataPartitionCache.invalidateAll();
     } finally {
       dataPartitionCacheLock.writeLock().unlock();

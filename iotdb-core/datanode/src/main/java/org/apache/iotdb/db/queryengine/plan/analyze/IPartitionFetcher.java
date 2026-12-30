@@ -112,6 +112,10 @@ public interface IPartitionFetcher {
     return null;
   }
 
+  default long getDataPartitionCacheGeneration() {
+    return -1;
+  }
+
   default AnalyzeUtils.DataPartitionQueryFunc getOrCreateDataPartitionQueryFunc() {
     return new AnalyzeUtils.DataPartitionQueryFunc() {
       @Override
@@ -124,6 +128,11 @@ public interface IPartitionFetcher {
       public DataPartition getCachedDataPartition(
           final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
         return IPartitionFetcher.this.getCachedDataPartition(dataPartitionQueryParams, userName);
+      }
+
+      @Override
+      public long getPartitionCacheGeneration() {
+        return IPartitionFetcher.this.getDataPartitionCacheGeneration();
       }
     };
   }

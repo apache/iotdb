@@ -503,6 +503,25 @@ public class PartitionCacheTest {
     }
   }
 
+  @Test
+  public void testRejectsDataPartitionCacheUpdateFromBeforeInvalidation() {
+    final IDeviceID deviceID = Factory.DEFAULT_FACTORY.create(getDeviceName(getDatabaseName(0), 0));
+    final Map<String, List<DataPartitionQueryParam>> searchMap =
+        getDatabaseToQueryParamsMap(getDatabaseName(0), deviceID, false);
+    final long generationBeforeInvalidation = partitionCache.getDataPartitionCacheGeneration();
+
+    partitionCache.invalidAllDataPartitionCache();
+
+    assertFalse(
+        partitionCache.updateDataPartitionCache(dataPartitionTable, generationBeforeInvalidation));
+    assertNull(partitionCache.getDataPartition(searchMap));
+
+    assertTrue(
+        partitionCache.updateDataPartitionCache(
+            dataPartitionTable, partitionCache.getDataPartitionCacheGeneration()));
+    assertNotNull(partitionCache.getDataPartition(searchMap));
+  }
+
   /**
    * get StorageGroupToQueryParamsMap
    *

@@ -284,6 +284,8 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
 
   private DataPartition fetchDataPartition(
       final TDataPartitionReq request, final boolean updateCache) {
+    final long cacheGeneration =
+        updateCache ? partitionCache.getDataPartitionCacheGeneration() : -1;
     try (final ConfigNodeClient client =
         configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TDataPartitionTableResp dataPartitionTableResp = client.getDataPartitionTable(request);
@@ -291,7 +293,8 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
           == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         final DataPartition dataPartition = parseDataPartitionResp(dataPartitionTableResp);
         if (updateCache) {
-          partitionCache.updateDataPartitionCache(dataPartitionTableResp.getDataPartitionTable());
+          partitionCache.updateDataPartitionCache(
+              dataPartitionTableResp.getDataPartitionTable(), cacheGeneration);
         }
         return dataPartition;
       }
@@ -312,6 +315,7 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
   @Override
   public DataPartition getOrCreateDataPartition(
       final Map<String, List<DataPartitionQueryParam>> databaseNameToQueryParamsMap) {
+    final long cacheGeneration = partitionCache.getDataPartitionCacheGeneration();
     DataPartition dataPartition = partitionCache.getDataPartition(databaseNameToQueryParamsMap);
     if (null == dataPartition) {
       // Do not use data partition cache
@@ -323,7 +327,8 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
         if (dataPartitionTableResp.getStatus().getCode()
             == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
           dataPartition = parseDataPartitionResp(dataPartitionTableResp);
-          partitionCache.updateDataPartitionCache(dataPartitionTableResp.getDataPartitionTable());
+          partitionCache.updateDataPartitionCache(
+              dataPartitionTableResp.getDataPartitionTable(), cacheGeneration);
         } else {
           throw new StatementAnalyzeException(
               String.format(
@@ -378,6 +383,7 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
   @Override
   public DataPartition getOrCreateDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+    final long cacheGeneration = partitionCache.getDataPartitionCacheGeneration();
     final Map<String, List<DataPartitionQueryParam>> splitDataPartitionQueryParams =
         splitDataPartitionQueryParam(
             dataPartitionQueryParams, config.isAutoCreateSchemaEnabled(), userName);
@@ -395,7 +401,8 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
       if (dataPartitionTableResp.getStatus().getCode()
           == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         dataPartition = parseDataPartitionResp(dataPartitionTableResp);
-        partitionCache.updateDataPartitionCache(dataPartitionTableResp.getDataPartitionTable());
+        partitionCache.updateDataPartitionCache(
+            dataPartitionTableResp.getDataPartitionTable(), cacheGeneration);
       } else {
         throw new IoTDBRuntimeException(
             dataPartitionTableResp.getStatus().getMessage(),
@@ -436,6 +443,11 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
       databaseToQueryParams.computeIfAbsent(database, key -> new ArrayList<>()).add(param);
     }
     return partitionCache.getCachedDataPartition(databaseToQueryParams);
+  }
+
+  @Override
+  public long getDataPartitionCacheGeneration() {
+    return partitionCache.getDataPartitionCacheGeneration();
   }
 
   @Override
