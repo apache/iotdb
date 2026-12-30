@@ -42,6 +42,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -78,9 +79,6 @@ public class TableDeviceSchemaValidator {
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final boolean tableHasAttributeColumns =
         cache.hasAttributeColumns(schemaValidation.getDatabase(), schemaValidation.getTableName());
-    // In normal inserts, null attributes mean no-op. Raw null is reserved for explicit clears.
-    final List<Object[]> attributeValueList =
-        normalizeNullAttributeValuesForInsert(schemaValidation.getAttributeValueList());
 
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(
@@ -89,28 +87,47 @@ public class TableDeviceSchemaValidator {
           Arrays.toString(deviceIdList.get(0)),
           deviceIdList.size() - 1);
     }
-    ValidateResult validateResult =
-        validateDeviceSchemaInCache(
-            schemaValidation,
-            deviceIdList,
-            attributeKeyList,
-            attributeValueList,
-            tableHasAttributeColumns);
+    final ValidateResult validateResult = new ValidateResult();
+    final List<Map<String, Binary>> existingAttributes =
+        attributeKeyList.isEmpty() ? Collections.emptyList() : new ArrayList<>(deviceIdList.size());
+    for (int i = 0; i < deviceIdList.size(); i++) {
+      Map<String, Binary> attributes =
+          cache.getDeviceAttribute(
+              schemaValidation.getDatabase(),
+              convertTagValuesToDeviceID(
+                  schemaValidation.getTableName(), (String[]) deviceIdList.get(i)),
+              tableHasAttributeColumns);
+      if (attributes == null) {
+        validateResult.missingDeviceIndexList.add(i);
+      }
+      if (!attributeKeyList.isEmpty()) {
+        existingAttributes.add(attributes);
+      }
+    }
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(
           DataNodeQueryMessages.DEVICES_ARE_MISSING, validateResult.missingDeviceIndexList.size());
     }
 
-    // Fetch cold devices to distinguish existing devices from devices that need creation.
     if (!validateResult.missingDeviceIndexList.isEmpty()) {
-      validateResult =
-          fetchAndValidateDeviceSchema(
-              schemaValidation,
-              validateResult,
-              context,
-              deviceIdList,
-              attributeKeyList,
-              attributeValueList);
+      fetchMissingDevices(
+          schemaValidation,
+          context,
+          deviceIdList,
+          validateResult.missingDeviceIndexList,
+          existingAttributes);
+    }
+
+    // Partial inserts can drop rows and change the last attribute value for a device.
+    schemaValidation.validateVariantValues();
+    final List<Object[]> attributeValueList =
+        normalizeNullAttributeValuesForInsert(schemaValidation.getAttributeValueList());
+    for (int i = 0; i < existingAttributes.size(); i++) {
+      Map<String, Binary> attributes = existingAttributes.get(i);
+      if (attributes != null
+          && isAttributeUpdateRequired(attributeKeyList, attributeValueList.get(i), attributes)) {
+        validateResult.attributeUpdateDeviceIndexList.add(i);
+      }
     }
 
     if (!validateResult.missingDeviceIndexList.isEmpty()
@@ -134,79 +151,34 @@ public class TableDeviceSchemaValidator {
     }
   }
 
-  private ValidateResult validateDeviceSchemaInCache(
+  private void fetchMissingDevices(
       final ITableDeviceSchemaValidation schemaValidation,
-      final List<Object[]> deviceIdList,
-      final List<String> attributeKeyList,
-      final List<Object[]> attributeValueList,
-      final boolean tableHasAttributeColumns) {
-    final ValidateResult result = new ValidateResult();
-
-    for (int i = 0, size = deviceIdList.size(); i < size; i++) {
-      final Map<String, Binary> attributeMap =
-          TableDeviceSchemaCache.getInstance()
-              .getDeviceAttribute(
-                  schemaValidation.getDatabase(),
-                  convertTagValuesToDeviceID(
-                      schemaValidation.getTableName(), (String[]) deviceIdList.get(i)),
-                  tableHasAttributeColumns);
-      if (attributeMap == null) {
-        result.missingDeviceIndexList.add(i);
-      } else {
-        if (isAttributeUpdateRequired(attributeKeyList, attributeValueList.get(i), attributeMap)) {
-          result.attributeUpdateDeviceIndexList.add(i);
-        }
-      }
-    }
-    return result;
-  }
-
-  private ValidateResult fetchAndValidateDeviceSchema(
-      final ITableDeviceSchemaValidation schemaValidation,
-      final ValidateResult previousValidateResult,
       final MPPQueryContext context,
       final List<Object[]> deviceIdList,
-      final List<String> attributeKeyList,
-      final List<Object[]> attributeValueList) {
+      final List<Integer> missingDevices,
+      final List<Map<String, Binary>> existingAttributes) {
     final Map<IDeviceID, Map<String, Binary>> fetchedDeviceSchema =
         fetcher.fetchMissingDeviceSchemaForDataInsertion(
             new FetchDevice(
                 schemaValidation.getDatabase(),
                 schemaValidation.getTableName(),
-                previousValidateResult.missingDeviceIndexList.stream()
-                    .map(deviceIdList::get)
-                    .collect(Collectors.toList())),
+                missingDevices.stream().map(deviceIdList::get).collect(Collectors.toList())),
             context);
 
-    final ValidateResult result = new ValidateResult();
-    for (final int index : previousValidateResult.missingDeviceIndexList) {
-      final Map<String, Binary> attributeMap =
-          fetchedDeviceSchema.get(
-              convertTagValuesToDeviceID(
-                  schemaValidation.getTableName(), (String[]) deviceIdList.get(index)));
-      if (attributeMap == null) {
-        result.missingDeviceIndexList.add(index);
-      } else {
-        constructAttributeUpdateDeviceIndexList(
-            attributeKeyList, attributeValueList, result, index, attributeMap);
-      }
-    }
-
-    result.attributeUpdateDeviceIndexList.addAll(
-        previousValidateResult.attributeUpdateDeviceIndexList);
-
-    return result;
-  }
-
-  private void constructAttributeUpdateDeviceIndexList(
-      final List<String> attributeKeyList,
-      final List<Object[]> attributeValueList,
-      final ValidateResult result,
-      final int index,
-      final Map<String, Binary> attributeMap) {
-    if (isAttributeUpdateRequired(attributeKeyList, attributeValueList.get(index), attributeMap)) {
-      result.attributeUpdateDeviceIndexList.add(index);
-    }
+    missingDevices.removeIf(
+        index -> {
+          final Map<String, Binary> attributes =
+              fetchedDeviceSchema.get(
+                  convertTagValuesToDeviceID(
+                      schemaValidation.getTableName(), (String[]) deviceIdList.get(index)));
+          if (attributes == null) {
+            return false;
+          }
+          if (!existingAttributes.isEmpty()) {
+            existingAttributes.set(index, attributes);
+          }
+          return true;
+        });
   }
 
   static boolean isAttributeUpdateRequired(

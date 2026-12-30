@@ -56,14 +56,14 @@ final class TypeServices {
             case DOUBLE ->
                 (record, measurement, values, rowIndex) ->
                     record.addPoint(measurement, ((double[]) values)[rowIndex]);
-            case TEXT, STRING, BLOB, OBJECT, VARIANT ->
+            case TEXT, STRING, BLOB, OBJECT ->
                 (record, measurement, values, rowIndex) -> {
                   Binary binary = ((Binary[]) values)[rowIndex];
                   if (Objects.nonNull(binary)) {
                     record.addPoint(measurement, binary.getValues());
                   }
                 };
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (record, measurement, values, rowIndex) -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };
@@ -82,10 +82,10 @@ final class TypeServices {
                 (field, values, index) -> field.setLongV(((long[]) values)[index]);
             case FLOAT -> (field, values, index) -> field.setFloatV(((float[]) values)[index]);
             case DOUBLE -> (field, values, index) -> field.setDoubleV(((double[]) values)[index]);
-            case TEXT, STRING, BLOB, OBJECT, VARIANT ->
+            case TEXT, STRING, BLOB, OBJECT ->
                 (field, values, index) ->
                     field.setBinaryV(new Binary(((Binary[]) values)[index].getValues()));
-            case ROW, UNKNOWN, VECTOR ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (field, values, index) -> {
                   throw unsupportedDataType(type.getTypeEnum());
                 };

@@ -542,12 +542,13 @@ public class IoTDBLoadTsFileIT {
 
   private List<ColumnCategory> generateTabletColumnCategory(
       final int tagNum, final int fieldNum, final int timeIndex) {
+    final int actualFieldNum = fieldNum - (timeIndex >= 0 ? 1 : 0);
     List<ColumnCategory> columnTypes =
-        new ArrayList<>(tagNum + fieldNum + (timeIndex >= 0 ? 1 : 0));
+        new ArrayList<>(tagNum + actualFieldNum + (timeIndex >= 0 ? 1 : 0));
     for (int i = 0; i < tagNum; i++) {
       columnTypes.add(ColumnCategory.TAG);
     }
-    for (int i = 0; i < fieldNum; i++) {
+    for (int i = 0; i < actualFieldNum; i++) {
       columnTypes.add(ColumnCategory.FIELD);
     }
     if (timeIndex >= 0) {
