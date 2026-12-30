@@ -31,6 +31,7 @@ import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.io.File;
 import java.time.LocalDate;
@@ -147,6 +148,12 @@ public class RecordIterator implements Iterator<Record> {
     @Override
     public LocalDate getLocalDate(int columnIndex) {
       return DateUtils.parseIntToLocalDate(childrenColumns.get(columnIndex).getInt(index));
+    }
+
+    @Override
+    public TsPrimitiveType getVariant(int columnIndex) {
+      Column column = childrenColumns.get(columnIndex);
+      return column.isNull(index) ? null : column.getTsPrimitiveType(index);
     }
 
     @Override

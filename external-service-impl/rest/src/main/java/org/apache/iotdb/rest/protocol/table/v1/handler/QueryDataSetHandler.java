@@ -109,6 +109,9 @@ public class QueryDataSetHandler {
       List<Object> targetColumnList,
       Column column) {
     String dataTypeName = dataTypes != null ? dataTypes.get(colIndex) : null;
+    if (TSDataType.VARIANT.name().equals(dataTypeName)) {
+      dataTypeName = column.getTsPrimitiveType(rowIndex).getDataType().name();
+    }
 
     if (TSDataType.TEXT.name().equals(dataTypeName)) {
       targetColumnList.add(column.getBinary(rowIndex).getStringValue(TSFileConfig.STRING_CHARSET));

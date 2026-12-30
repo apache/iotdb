@@ -75,7 +75,8 @@ enum TSDataType {
   DATE = (char)9,
   BLOB = (char)10,
   STRING = (char)11,
-  OBJECT = (char)12
+  OBJECT = (char)12,
+  VARIANT = (char)13
 };
 }
 

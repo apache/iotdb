@@ -94,6 +94,8 @@ TSDataType::TSDataType getDataTypeByStr(const std::string& typeStr) {
     return TSDataType::STRING;
   if (typeStr == "OBJECT")
     return TSDataType::OBJECT;
+  if (typeStr == "VARIANT")
+    return TSDataType::VARIANT;
   return TSDataType::UNKNOWN;
 }
 

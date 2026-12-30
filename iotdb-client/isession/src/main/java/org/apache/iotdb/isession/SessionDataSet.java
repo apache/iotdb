@@ -32,6 +32,7 @@ import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.nio.ByteBuffer;
 import java.sql.Timestamp;
@@ -253,9 +254,10 @@ public class SessionDataSet implements ISessionDataSet {
       if (!ioTDBRpcDataSet.isNull(columnIndex)) {
         TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
         field = new Field(dataType);
-        TypeServices.FIELD_VALUE_READER_SERVICE
-            .call(Type.fromTsDataType(dataType))
-            .read(ioTDBRpcDataSet, columnIndex, field);
+        field =
+            TypeServices.FIELD_VALUE_READER_SERVICE
+                .call(Type.fromTsDataType(dataType))
+                .read(ioTDBRpcDataSet, columnIndex, field);
       } else {
         field = new Field(null);
       }
@@ -360,6 +362,14 @@ public class SessionDataSet implements ISessionDataSet {
 
     public Object getObject(String columnName) throws StatementExecutionException {
       return ioTDBRpcDataSet.getObject(columnName);
+    }
+
+    public TsPrimitiveType getVariant(int columnIndex) throws StatementExecutionException {
+      return ioTDBRpcDataSet.getVariant(columnIndex);
+    }
+
+    public TsPrimitiveType getVariant(String columnName) throws StatementExecutionException {
+      return ioTDBRpcDataSet.getVariant(columnName);
     }
 
     public String getString(int columnIndex) throws StatementExecutionException {

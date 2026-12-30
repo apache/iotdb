@@ -88,8 +88,9 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFactor) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
-                (actualType, column, position, timeFactor) -> null;
+            case VARIANT ->
+                (actualType, column, position, timeFactor) -> column.getTsPrimitiveType(position);
+            case ROW, UNKNOWN, VECTOR -> (actualType, column, position, timeFactor) -> null;
           };
 
   static final TypeService<RpcStringReader> RPC_STRING_READER_SERVICE =
@@ -130,7 +131,10 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case VARIANT ->
+                (actualType, column, position, timeFormat, timePrecision, zoneId) ->
+                    column.getTsPrimitiveType(position).getStringValue();
+            case ROW, UNKNOWN, VECTOR ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) -> null;
           };
 

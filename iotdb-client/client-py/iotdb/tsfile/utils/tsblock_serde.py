@@ -16,7 +16,12 @@
 # under the License.
 #
 
+import struct
+
 import numpy as np
+
+from iotdb.utils.Field import VariantValue
+from iotdb.utils.IoTDBConstants import TSDataType
 
 # Serialized tsBlock:
 #    +-------------+---------------+---------+------------+-----------+----------+
@@ -52,9 +57,8 @@ def deserialize(buffer):
 
 
 def read_int_from_buffer(buffer):
-    res = np.frombuffer(buffer, dtype=">i4", count=1)
-    buffer = buffer[4:]
-    return res[0], buffer
+    raw, buffer = read_from_buffer(buffer, 4)
+    return struct.unpack(">i", raw)[0], buffer
 
 
 def read_byte_from_buffer(buffer):
@@ -62,6 +66,12 @@ def read_byte_from_buffer(buffer):
 
 
 def read_from_buffer(buffer, size):
+    if size < 0 or len(buffer) < size:
+        raise Exception(
+            "Truncated tsBlock value: expected {} bytes, got {}".format(
+                size, len(buffer)
+            )
+        )
     res = buffer[:size]
     new_buffer = buffer[size:]
     return res, new_buffer
@@ -71,9 +81,9 @@ def read_from_buffer(buffer, size):
 
 
 def read_column_types(buffer, value_column_count):
-    data_types = np.frombuffer(buffer, dtype=np.uint8, count=value_column_count)
-    new_buffer = buffer[value_column_count:]
-    if not np.all(np.isin(data_types, (0, 1, 2, 3, 4, 5, 8, 9, 10, 11))):
+    raw, new_buffer = read_from_buffer(buffer, value_column_count)
+    data_types = np.frombuffer(raw, dtype=np.uint8)
+    if not np.all(np.isin(data_types, (0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13))):
         raise Exception("Invalid data type encountered: " + str(data_types))
     return data_types, new_buffer
 
@@ -82,17 +92,16 @@ def read_column_types(buffer, value_column_count):
 
 
 def read_column_encoding(buffer, size):
-    encodings = np.frombuffer(buffer, dtype=np.uint8, count=size)
-    new_buffer = buffer[size:]
-    return encodings, new_buffer
+    raw, new_buffer = read_from_buffer(buffer, size)
+    return np.frombuffer(raw, dtype=np.uint8), new_buffer
 
 
 # Read Column
 
 
 def deserialize_null_indicators(buffer, size):
-    may_have_null = buffer[0]
-    buffer = buffer[1:]
+    marker, buffer = read_from_buffer(buffer, 1)
+    may_have_null = marker[0]
     if may_have_null != 0:
         return deserialize_from_boolean_array(buffer, size)
     return None, buffer
@@ -160,7 +169,7 @@ def read_int32_column(buffer, data_type, position_count):
 
 def read_byte_column(buffer, data_type, position_count):
     if data_type != 0:
-        raise Exception("Invalid data type: " + data_type)
+        raise Exception("Invalid data type: " + str(data_type))
     null_indicators, buffer = deserialize_null_indicators(buffer, position_count)
     res, buffer = deserialize_from_boolean_array(buffer, position_count)
     return res, null_indicators, buffer
@@ -190,8 +199,8 @@ def deserialize_from_boolean_array(buffer, size):
 
 
 def read_binary_column(buffer, data_type, position_count):
-    if data_type != 5:
-        raise Exception("Invalid data type: " + data_type)
+    if data_type not in (5, 10, 11, 12):
+        raise Exception("Invalid data type: " + str(data_type))
     null_indicators, buffer = deserialize_null_indicators(buffer, position_count)
 
     if null_indicators is None:
@@ -201,9 +210,89 @@ def read_binary_column(buffer, data_type, position_count):
     values = np.empty(size, dtype=object)
     for i in range(size):
         length, buffer = read_int_from_buffer(buffer)
-        res, buffer = read_from_buffer(buffer, length)
+        res, buffer = read_from_buffer(buffer, int(length))
         values[i] = res.tobytes()
     return values, null_indicators, buffer
+
+
+def read_variant_column(buffer, data_type, position_count):
+    if data_type != TSDataType.VARIANT:
+        raise Exception("Invalid data type: " + str(data_type))
+
+    null_marker = 0xFF
+    end_marker = 0xFE
+    type_codes, buffer = read_from_buffer(buffer, position_count)
+    type_codes = np.frombuffer(type_codes, dtype=np.uint8).tolist()
+    values = [None] * position_count
+    row_types = [None] * position_count
+    group_rows = {group: [] for group in range(6)}
+    group_for_type = {
+        0: 0,
+        1: 1,
+        9: 1,
+        2: 2,
+        8: 2,
+        3: 3,
+        4: 4,
+        5: 5,
+        10: 5,
+        11: 5,
+        12: 5,
+    }
+    for row, code in enumerate(type_codes):
+        if code == null_marker:
+            continue
+        if code not in group_for_type:
+            raise Exception("Invalid VARIANT row type: " + str(code))
+        row_types[row] = TSDataType(code)
+        group_rows[group_for_type[code]].append(row)
+
+    seen_groups = set()
+    end_seen = False
+    while len(buffer) > 0:
+        group_code, buffer = read_byte_from_buffer(buffer)
+        group = int(group_code[0])
+        if group == end_marker:
+            end_seen = True
+            break
+        if group >= 0x80 or group >= 6 or group in seen_groups:
+            raise Exception("Invalid VARIANT value group: " + str(group))
+        if not group_rows[group]:
+            raise Exception("Unexpected VARIANT value group: " + str(group))
+        seen_groups.add(group)
+        for row in group_rows[group]:
+            code = type_codes[row]
+            if group == 0:
+                raw, buffer = read_from_buffer(buffer, 1)
+                if raw[0] not in (0, 1):
+                    raise Exception("Invalid VARIANT boolean value: " + str(raw[0]))
+                value = bool(raw[0])
+            elif group == 1:
+                raw, buffer = read_from_buffer(buffer, 4)
+                value = struct.unpack(">i", raw)[0]
+            elif group == 2:
+                raw, buffer = read_from_buffer(buffer, 8)
+                value = struct.unpack(">q", raw)[0]
+            elif group == 3:
+                raw, buffer = read_from_buffer(buffer, 4)
+                value = struct.unpack(">f", raw)[0]
+            elif group == 4:
+                raw, buffer = read_from_buffer(buffer, 8)
+                value = struct.unpack(">d", raw)[0]
+            else:
+                length, buffer = read_int_from_buffer(buffer)
+                raw, buffer = read_from_buffer(buffer, int(length))
+                value = raw.tobytes()
+            values[row] = VariantValue(row_types[row], value)
+    if not end_seen:
+        raise Exception("Missing VARIANT end marker")
+
+    expected_groups = {group for group, rows in group_rows.items() if rows}
+    if expected_groups != seen_groups:
+        raise Exception("Missing VARIANT value group")
+    return np.array(values, dtype=object), np.array(
+        [code == null_marker for code in type_codes], dtype=bool
+    ), buffer
 
 
 # Serialized data layout:
@@ -251,6 +340,7 @@ ENCODING_FUNC_MAP = {
     3: read_binary_column,
     4: read_run_length_column,
     5: read_dictionary_column,
+    6: read_variant_column,
 }
 
 

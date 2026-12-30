@@ -22,6 +22,7 @@ package org.apache.iotdb.udf.api.relational.access;
 import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.io.File;
 import java.time.LocalDate;
@@ -112,6 +113,23 @@ public interface Record {
    * @return the String value at the specified column in this row
    */
   LocalDate getLocalDate(int columnIndex);
+
+  /**
+   * Returns the VARIANT value at the specified column in this row, or {@code null} for SQL NULL.
+   *
+   * <p>Users need to ensure that the data type of the specified column is {@code Type.VARIANT}. The
+   * returned {@link TsPrimitiveType} subclass carries the runtime type of the value: {@link
+   * TsPrimitiveType#getDataType()} tells which getter to use ({@code getInt} for INT32/DATE, {@code
+   * getLong} for INT64/TIMESTAMP, {@code getBinary} for TEXT/BLOB, and so on).
+   *
+   * <p>The other getters of this interface keep working on a VARIANT column with the same
+   * conversion rules as the Java client (for example {@code getDouble} promotes numeric values and
+   * {@code getString} renders the text form).
+   *
+   * @param columnIndex index of the specified column
+   * @return the variant value at the specified column in this row, or {@code null} for SQL NULL
+   */
+  TsPrimitiveType getVariant(int columnIndex);
 
   Object getObject(int columnIndex);
 

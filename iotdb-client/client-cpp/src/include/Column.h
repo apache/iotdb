@@ -27,7 +27,14 @@
 #include "Common.h"
 #include "ColumnDecoder.h"
 
-enum class ColumnEncoding : uint8_t { ByteArray, Int32Array, Int64Array, BinaryArray, Rle };
+enum class ColumnEncoding : uint8_t {
+  ByteArray,
+  Int32Array,
+  Int64Array,
+  BinaryArray,
+  Rle,
+  Variant = 6
+};
 
 class Binary {
 public:
@@ -50,13 +57,15 @@ const std::map<ColumnEncoding, std::shared_ptr<ColumnDecoder>> kEncodingToDecode
     {ColumnEncoding::Int64Array, std::make_shared<Int64ArrayColumnDecoder>()},
     {ColumnEncoding::ByteArray, std::make_shared<ByteArrayColumnDecoder>()},
     {ColumnEncoding::BinaryArray, std::make_shared<BinaryArrayColumnDecoder>()},
-    {ColumnEncoding::Rle, std::make_shared<RunLengthColumnDecoder>()}};
+    {ColumnEncoding::Rle, std::make_shared<RunLengthColumnDecoder>()},
+    {ColumnEncoding::Variant, std::make_shared<VariantColumnDecoder>()}};
 
 const std::map<uint8_t, ColumnEncoding> kByteToEncoding = {{0, ColumnEncoding::ByteArray},
                                                            {1, ColumnEncoding::Int32Array},
                                                            {2, ColumnEncoding::Int64Array},
                                                            {3, ColumnEncoding::BinaryArray},
-                                                           {4, ColumnEncoding::Rle}};
+                                                           {4, ColumnEncoding::Rle},
+                                                           {6, ColumnEncoding::Variant}};
 
 inline std::shared_ptr<ColumnDecoder> getColumnDecoder(ColumnEncoding encoding) {
   auto it = kEncodingToDecoder.find(encoding);
@@ -310,6 +319,32 @@ private:
   int32_t positionCount_;
   std::vector<bool> valueIsNull_;
   std::vector<bool> values_;
+};
+
+class VariantColumn : public Column {
+public:
+  VariantColumn(int32_t positionCount, const std::vector<TSDataType::TSDataType>& types,
+                const std::vector<bool>& nulls, const std::vector<Field>& values);
+
+  TSDataType::TSDataType getDataType() const override;
+  ColumnEncoding getEncoding() const override;
+  bool getBoolean(int32_t position) const override;
+  int32_t getInt(int32_t position) const override;
+  int64_t getLong(int32_t position) const override;
+  float getFloat(int32_t position) const override;
+  double getDouble(int32_t position) const override;
+  std::shared_ptr<Binary> getBinary(int32_t position) const override;
+  bool mayHaveNull() const override;
+  bool isNull(int32_t position) const override;
+  std::vector<bool> isNulls() const override;
+  int32_t getPositionCount() const override;
+  const Field& getField(int32_t position) const;
+
+private:
+  int32_t positionCount_;
+  std::vector<TSDataType::TSDataType> types_;
+  std::vector<bool> nulls_;
+  std::vector<Field> values_;
 };
 
 class RunLengthEncodedColumn : public Column {

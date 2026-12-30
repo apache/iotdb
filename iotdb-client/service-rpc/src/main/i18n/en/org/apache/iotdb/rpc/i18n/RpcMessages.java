@@ -84,6 +84,8 @@ public final class RpcMessages {
       "Cannot read int32 from time column";
   public static final String CANNOT_READ_BINARY_FROM_TIME_COLUMN =
       "Cannot read binary from time column";
+  public static final String CANNOT_READ_VARIANT_FROM_TIME_COLUMN_A47B670D =
+      "Cannot read variant from time column";
   public static final String CANNOT_CLOSE_DATASET =
       "Cannot close dataset, because of network connection: {} ";
 

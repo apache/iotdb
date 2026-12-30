@@ -151,7 +151,6 @@ public final class JdbcMessages {
   public static final String CLOSE_CONNECTING_ERROR =
       "连接服务器进行关闭操作时发生错误 ";
   public static final String GET_METADATA_ERROR = "获取元数据错误：{}";
-
   // IoTDBConnection
   public static final String INPUT_URL_NULL = "输入的 URL 不能为 null";
   public static final String NOT_SUPPORT_IS_WRAPPER_FOR = "不支持 isWrapperFor";

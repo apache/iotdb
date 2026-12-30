@@ -33,6 +33,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.external.commons.lang3.ObjectUtils;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -437,7 +438,6 @@ public class IoTDBJDBCResultSet implements ResultSet {
       if (dataType.equals(TSDataType.OBJECT)) {
         throw new SQLException(OBJECT_ERR_MSG);
       }
-
       Binary binary = ioTDBRpcDataSet.getBinary(arg0);
       if (ObjectUtils.isNotEmpty(binary)) {
         return new SerialBlob(binary.getValues());
@@ -460,7 +460,6 @@ public class IoTDBJDBCResultSet implements ResultSet {
       if (dataType.equals(TSDataType.OBJECT)) {
         throw new SQLException(OBJECT_ERR_MSG);
       }
-
       Binary binary = ioTDBRpcDataSet.getBinary(arg0);
       if (ObjectUtils.isNotEmpty(binary)) {
         return new SerialBlob(binary.getValues());
@@ -777,6 +776,9 @@ public class IoTDBJDBCResultSet implements ResultSet {
     checkOpen();
     try {
       ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
+      if (ioTDBRpcDataSet.getDataType(columnIndex) == TSDataType.VARIANT) {
+        return ioTDBRpcDataSet.getVariant(columnIndex);
+      }
       return ioTDBRpcDataSet.getObject(columnIndex);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());
@@ -810,7 +812,9 @@ public class IoTDBJDBCResultSet implements ResultSet {
       ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
       final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
       final Object value;
-      if (type == String.class) {
+      if (type == TsPrimitiveType.class && dataType == TSDataType.VARIANT) {
+        value = ioTDBRpcDataSet.getVariant(columnIndex);
+      } else if (type == String.class) {
         value = ioTDBRpcDataSet.getString(columnIndex);
       } else if (type == byte[].class) {
         value = getBytes(columnIndex);
@@ -1545,6 +1549,9 @@ public class IoTDBJDBCResultSet implements ResultSet {
 
   protected Object getObjectByName(String columnName) throws SQLException {
     try {
+      if (ioTDBRpcDataSet.getDataType(columnName) == TSDataType.VARIANT) {
+        return ioTDBRpcDataSet.getVariant(columnName);
+      }
       return ioTDBRpcDataSet.getObject(columnName);
     } catch (StatementExecutionException | IllegalArgumentException | IndexOutOfBoundsException e) {
       throw new SQLException(e.getMessage());

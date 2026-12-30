@@ -79,6 +79,8 @@ public:
   Optional<int64_t> getTimestamp(const std::string& columnName);
   Optional<IoTDBDate> getDateByIndex(int32_t columnIndex);
   Optional<IoTDBDate> getDate(const std::string& columnName);
+  const Field& getVariantByIndex(int32_t columnIndex);
+  const Field& getVariant(const std::string& columnName);
 
   TSDataType::TSDataType getDataTypeByIndex(int32_t columnIndex);
   TSDataType::TSDataType getDataType(const std::string& columnName);

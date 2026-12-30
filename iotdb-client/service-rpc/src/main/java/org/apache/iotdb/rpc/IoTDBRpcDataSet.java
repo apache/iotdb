@@ -35,6 +35,7 @@ import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.DateUtils;
 import org.apache.tsfile.utils.PublicBAOS;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.nio.ByteBuffer;
 import java.sql.Timestamp;
@@ -646,6 +647,31 @@ public class IoTDBRpcDataSet {
 
   public Object getObject(String columnName) throws StatementExecutionException {
     return getObjectByTsBlockIndex(getTsBlockColumnIndexForColumnName(columnName));
+  }
+
+  /** Returns the row-level value of a VARIANT column, retaining its actual data type. */
+  public TsPrimitiveType getVariant(int columnIndex) throws StatementExecutionException {
+    return getVariantByTsBlockColumnIndex(getTsBlockColumnIndexForColumnIndex(columnIndex));
+  }
+
+  /** Returns the row-level value of a VARIANT column, retaining its actual data type. */
+  public TsPrimitiveType getVariant(String columnName) throws StatementExecutionException {
+    return getVariantByTsBlockColumnIndex(getTsBlockColumnIndexForColumnName(columnName));
+  }
+
+  private TsPrimitiveType getVariantByTsBlockColumnIndex(int tsBlockColumnIndex)
+      throws StatementExecutionException {
+    checkRecord();
+    if (tsBlockColumnIndex < 0) {
+      throw new StatementExecutionException(
+          RpcMessages.CANNOT_READ_VARIANT_FROM_TIME_COLUMN_A47B670D);
+    }
+    if (isNull(tsBlockColumnIndex, tsBlockIndex)) {
+      lastReadWasNull = true;
+      return null;
+    }
+    lastReadWasNull = false;
+    return curTsBlock.getColumn(tsBlockColumnIndex).getTsPrimitiveType(tsBlockIndex);
   }
 
   private Object getObjectByTsBlockIndex(int tsBlockColumnIndex)

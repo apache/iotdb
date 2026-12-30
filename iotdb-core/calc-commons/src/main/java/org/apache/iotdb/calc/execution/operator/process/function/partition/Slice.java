@@ -29,6 +29,7 @@ import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 
 import java.io.File;
 import java.time.LocalDate;
@@ -201,6 +202,12 @@ public class Slice {
     @Override
     public LocalDate getLocalDate(int columnIndex) {
       return DateUtils.parseIntToLocalDate(originalColumns[columnIndex].getInt(offset));
+    }
+
+    @Override
+    public TsPrimitiveType getVariant(int columnIndex) {
+      Column column = originalColumns[columnIndex];
+      return column.isNull(offset) ? null : column.getTsPrimitiveType(offset);
     }
 
     @Override

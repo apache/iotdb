@@ -111,6 +111,8 @@ public:
 
     Optional<IoTDBDate> getDateByIndex(int32_t columnIndex);
     Optional<IoTDBDate> getDate(const std::string& columnName);
+    Optional<Field> getVariantByIndex(int32_t columnIndex);
+    Optional<Field> getVariant(const std::string& columnName);
 
     int32_t findColumn(const std::string& columnName);
     const std::vector<std::string>& getColumnNames() const;
