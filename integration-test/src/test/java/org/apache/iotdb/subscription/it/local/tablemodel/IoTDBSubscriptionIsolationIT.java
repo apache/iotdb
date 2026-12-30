@@ -21,7 +21,6 @@ package org.apache.iotdb.subscription.it.local.tablemodel;
 
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.session.subscription.ISubscriptionTableSession;
@@ -43,7 +42,7 @@ import org.junit.runner.RunWith;
 import java.util.Properties;
 
 @RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, TableLocalStandaloneIT.class})
+@Category({TableLocalStandaloneIT.class})
 public class IoTDBSubscriptionIsolationIT extends AbstractSubscriptionLocalIT {
 
   @Override

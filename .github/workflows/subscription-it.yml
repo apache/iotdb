@@ -25,6 +25,9 @@ on:
       - '.github/workflows/subscription-it.yml'
       - 'integration-test/**'
       - 'iotdb-core/**'
+      - 'iotdb-protocol/**'
+      - 'iotdb-client/subscription/**'
+      - 'iotdb-client/session/**'
       - 'pom.xml'
   pull_request:
     branches:
@@ -33,6 +36,9 @@ on:
       - '.github/workflows/subscription-it.yml'
       - 'integration-test/**'
       - 'iotdb-core/**'
+      - 'iotdb-protocol/**'
+      - 'iotdb-client/subscription/**'
+      - 'iotdb-client/session/**'
       - 'pom.xml'
   workflow_dispatch:
 

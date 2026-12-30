@@ -28,15 +28,16 @@ import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 
 public class CommonConfigTest {
 
   @Test
-  public void testSubscriptionDisabledInCommonConfig() {
-    assertFalse(CommonConfig.SUBSCRIPTION_ENABLED);
-    assertFalse(new CommonConfig().getSubscriptionEnabled());
+  public void testSubscriptionEnabledMatchesBuildConfig() {
+    Assert.assertEquals(
+        SubscriptionBuildConfig.SUBSCRIPTION_ENABLED, CommonConfig.SUBSCRIPTION_ENABLED);
+    Assert.assertEquals(
+        SubscriptionBuildConfig.SUBSCRIPTION_ENABLED, new CommonConfig().getSubscriptionEnabled());
   }
 
   @Test

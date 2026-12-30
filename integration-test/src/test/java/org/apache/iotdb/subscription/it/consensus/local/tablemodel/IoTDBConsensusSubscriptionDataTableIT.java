@@ -23,7 +23,6 @@ import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumer;
 import org.apache.iotdb.session.subscription.payload.SubscriptionMessage;
@@ -48,7 +47,7 @@ import java.util.Locale;
 import java.util.Set;
 
 @RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, TableLocalStandaloneIT.class})
+@Category({TableLocalStandaloneIT.class})
 public class IoTDBConsensusSubscriptionDataTableIT extends AbstractSubscriptionConsensusLocalIT {
 
   private static final long TIME_PARTITION_GAP = 604_800_001L;

@@ -23,7 +23,6 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.config.MppCommonConfig;
 import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumer;
 import org.apache.iotdb.session.subscription.payload.SubscriptionMessage;
@@ -46,7 +45,7 @@ import java.util.Properties;
 import java.util.Set;
 
 @RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, TableLocalStandaloneIT.class})
+@Category({TableLocalStandaloneIT.class})
 public class IoTDBConsensusSubscriptionRecoveryTableIT
     extends AbstractSubscriptionConsensusLocalIT {
 

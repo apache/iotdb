@@ -20,7 +20,6 @@
 package org.apache.iotdb.subscription.it.consensus.local.tablemodel;
 
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumer;
 import org.apache.iotdb.subscription.it.consensus.local.AbstractSubscriptionConsensusLocalIT;
@@ -32,7 +31,7 @@ import org.junit.runner.RunWith;
 import java.util.Set;
 
 @RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, TableLocalStandaloneIT.class})
+@Category({TableLocalStandaloneIT.class})
 public class IoTDBConsensusSubscriptionSubscribeBeforeRegionTableIT
     extends AbstractSubscriptionConsensusLocalIT {
 
