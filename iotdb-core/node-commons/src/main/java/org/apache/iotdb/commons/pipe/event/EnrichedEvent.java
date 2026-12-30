@@ -20,6 +20,7 @@
 package org.apache.iotdb.commons.pipe.event;
 
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
@@ -81,6 +82,7 @@ public abstract class EnrichedEvent implements Event {
   protected boolean isTimeParsed;
 
   protected volatile boolean shouldReportOnCommit = true;
+  protected transient ProgressIndexResolver progressIndexResolver;
   protected List<Runnable> onCommittedHooks = new ArrayList<>();
   protected String userId;
   protected String userName;
@@ -428,6 +430,21 @@ public abstract class EnrichedEvent implements Event {
     return shouldReportOnCommit;
   }
 
+  public void setProgressIndexResolver(final ProgressIndexResolver progressIndexResolver) {
+    this.progressIndexResolver = progressIndexResolver;
+  }
+
+  /**
+   * Resolves the progress index that should be applied when this event commits. A resolver can
+   * merge progress from previously deferred events into the current commit, while preserving the
+   * commit-id order. Without a resolver, the legacy shouldReportOnCommit behavior is used.
+   */
+  public ProgressIndex resolveProgressIndexForCommit() {
+    return progressIndexResolver != null
+        ? progressIndexResolver.resolve(this)
+        : (isShouldReportOnCommit() ? getProgressIndex() : MinimumProgressIndex.INSTANCE);
+  }
+
   public List<Runnable> getOnCommittedHooks() {
     return onCommittedHooks;
   }
@@ -602,5 +619,10 @@ public abstract class EnrichedEvent implements Event {
         + ", skipIfNoPrivileges="
         + skipIfNoPrivileges
         + '}';
+  }
+
+  @FunctionalInterface
+  public interface ProgressIndexResolver {
+    ProgressIndex resolve(EnrichedEvent event);
   }
 }

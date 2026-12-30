@@ -413,6 +413,10 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
     return !resource.isEmpty();
   }
 
+  public String getTsFileResourcePath() {
+    return resource.getTsFilePath();
+  }
+
   @Override
   public File getTsFile() {
     return tsFile;

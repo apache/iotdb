@@ -21,8 +21,10 @@ package org.apache.iotdb.db.pipe.source.dataregion.realtime;
 
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeNonCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.plugin.env.PipeTaskSourceRuntimeEnvironment;
@@ -729,15 +731,41 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
   }
 
   private void maySkipProgressIndexForRealtimeEvent(final PipeRealtimeEvent event) {
+    final TsFileEpoch epoch = event.getTsFileEpoch();
+    // For consensus pipes, decide at commit time instead of permanently skipping at supply time.
+    // The resolver can merge progress from earlier deferred commits into the later commit, so the
+    // commit-id sequence stays continuous and an older pending TsFile is never skipped.
+    if (pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX)
+        && (event.getEvent() instanceof PipeTsFileInsertionEvent
+            || event.getEvent() instanceof PipeDeleteDataNodeEvent)) {
+      final EnrichedEvent enrichedEvent = (EnrichedEvent) event.getEvent();
+      final String filePath =
+          event.getEvent() instanceof PipeTsFileInsertionEvent
+              ? ((PipeTsFileInsertionEvent) event.getEvent()).getTsFileResourcePath()
+              : null;
+      enrichedEvent.setProgressIndexResolver(
+          e ->
+              !e.isShouldReportOnCommit()
+                  ? MinimumProgressIndex.INSTANCE
+                  : PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+                      .resolveProgressIndexForCommit(
+                          dataRegionId, tsFileDedupScopeID, filePath, e.getProgressIndex()));
+      if (event.getEvent() instanceof PipeTsFileInsertionEvent) {
+        final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) event.getEvent();
+        file.addOnTransferredHook(file::eliminateProgressIndex);
+      }
+      return;
+    }
+
     // A filtered delete can commit its original index just like a standalone report.
     // Neither has an epoch, so both must be checked against every pending TsFile.
-    final TsFileEpoch epoch = event.getTsFileEpoch();
+    final ProgressIndex progressIndex = getProgressIndex4RealtimeEvent(event);
     if (PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
         .isProgressIndexAfterOrEquals(
             dataRegionId,
             tsFileDedupScopeID,
             epoch == null ? null : epoch.getFilePath(),
-            getProgressIndex4RealtimeEvent(event))) {
+            progressIndex)) {
       if (event.getEvent() instanceof PipeInsertionEvent) {
         ((PipeInsertionEvent) event.getEvent()).skipReportOnCommitAndGeneratedEvents();
         if (event.getEvent() instanceof PipeTsFileInsertionEvent) {

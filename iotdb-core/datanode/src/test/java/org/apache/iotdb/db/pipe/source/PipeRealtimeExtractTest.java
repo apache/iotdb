@@ -110,6 +110,7 @@ public class PipeRealtimeExtractTest {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeRealtimeExtractTest.class);
   private static final String TEST_PIPE_NAME = "test_degraded_status_pipe";
+  private static final String CONSENSUS_TEST_PIPE_NAME = "__consensus.unit_test";
   private static final long TEST_PIPE_CREATION_TIME = 1L;
   private static final String TEST_REFERENCE_HOLDER = PipeRealtimeExtractTest.class.getName();
   private static final String DATABASE = "root.sg";
@@ -1538,6 +1539,47 @@ public class PipeRealtimeExtractTest {
   }
 
   @Test
+  public void testDeferredProgressIsReportedAfterPendingTsFileRetires() throws Exception {
+    final PipeEventCommitManager manager = PipeEventCommitManager.getInstance();
+    manager.register(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, "test");
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    try (final PipeRealtimeDataRegionTsFileSource source =
+        createTsFileSourceForTest(CONSENSUS_TEST_PIPE_NAME, null, meta)) {
+      final PipeTsFileEpochProgressIndexAndFlushManager keeper =
+          PipeTsFileEpochProgressIndexAndFlushManager.getInstance();
+      final String scope = source.getTsFileDedupScopeID();
+      final TsFileResource low = createTreeTsFileResource("129-1-0-0.tsfile");
+      low.updateProgressIndex(new SimpleProgressIndex(0, 3));
+      keeper.registerResource(dataRegion1, scope, low);
+      final TsFileResource high = createTreeTsFileResource("129-2-0-0.tsfile");
+      high.updateProgressIndex(new SimpleProgressIndex(1, 2));
+
+      // Consensus pipes resolve the guard at commit time. The newer file remains reportable at
+      // supply time, but its commit returns Minimum while the older file is pending and stores the
+      // newer progress for a later commit.
+      extractTsFileForTest(source, meta, high, false, CONSENSUS_TEST_PIPE_NAME);
+      final PipeTsFileInsertionEvent highEvent = (PipeTsFileInsertionEvent) source.supply();
+      highEvent.bindTsFileDedupScopeID(scope);
+      Assert.assertTrue(highEvent.isShouldReportOnCommit());
+      commitSuppliedEvent(highEvent, manager);
+      Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
+      Assert.assertFalse(keeper.containsTsFile(dataRegion1, scope, high.getTsFilePath()));
+      Assert.assertTrue(keeper.containsTsFile(dataRegion1, scope, low.getTsFilePath()));
+
+      // The older file's commit merges the deferred higher progress into its own commit, so one
+      // commit id covers both files and the final progress is (1, 2) rather than (0, 3).
+      extractTsFileForTest(source, meta, low, false, CONSENSUS_TEST_PIPE_NAME);
+      final PipeTsFileInsertionEvent lowEvent = (PipeTsFileInsertionEvent) source.supply();
+      lowEvent.bindTsFileDedupScopeID(scope);
+      Assert.assertTrue(lowEvent.isShouldReportOnCommit());
+      commitSuppliedEvent(lowEvent, manager);
+      Assert.assertEquals(high.getMaxProgressIndex(), meta.getProgressIndex());
+    } finally {
+      manager.deregister(CONSENSUS_TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1);
+    }
+  }
+
+  @Test
   public void testTsFileSourceRegionLevelDowngradingUsesPipeParameters() throws Exception {
     for (final String key :
         Arrays.asList(
@@ -2122,6 +2164,14 @@ public class PipeRealtimeExtractTest {
 
   private PipeRealtimeDataRegionTsFileSource createTsFileSourceForTest(
       final String regionLevelDowngradingKey, final PipeTaskMeta pipeTaskMeta) throws Exception {
+    return createTsFileSourceForTest(TEST_PIPE_NAME, regionLevelDowngradingKey, pipeTaskMeta);
+  }
+
+  private PipeRealtimeDataRegionTsFileSource createTsFileSourceForTest(
+      final String pipeName,
+      final String regionLevelDowngradingKey,
+      final PipeTaskMeta pipeTaskMeta)
+      throws Exception {
     final HashMap<String, String> attributes = new HashMap<>();
     attributes.put(PipeSourceConstant.EXTRACTOR_PATTERN_KEY, pattern1);
     if (regionLevelDowngradingKey != null) {
@@ -2134,7 +2184,7 @@ public class PipeRealtimeExtractTest {
         parameters,
         new PipeTaskRuntimeConfiguration(
             new PipeTaskSourceRuntimeEnvironment(
-                TEST_PIPE_NAME, TEST_PIPE_CREATION_TIME, dataRegion1, pipeTaskMeta)));
+                pipeName, TEST_PIPE_CREATION_TIME, dataRegion1, pipeTaskMeta)));
     return extractor;
   }
 
@@ -2143,11 +2193,21 @@ public class PipeRealtimeExtractTest {
       final PipeTaskMeta pipeTaskMeta,
       final TsFileResource resource,
       final boolean isLoaded) {
+    return extractTsFileForTest(extractor, pipeTaskMeta, resource, isLoaded, TEST_PIPE_NAME);
+  }
+
+  private PipeRealtimeEvent extractTsFileForTest(
+      final PipeRealtimeDataRegionSource extractor,
+      final PipeTaskMeta pipeTaskMeta,
+      final TsFileResource resource,
+      final boolean isLoaded,
+      final String pipeName) {
     final PipeRealtimeEvent event =
         bindToTestPipe(
             PipeRealtimeEventFactory.createRealtimeEvent(false, "root.sg", resource, isLoaded),
             extractor,
-            pipeTaskMeta);
+            pipeTaskMeta,
+            pipeName);
     Assert.assertTrue(event.increaseReferenceCount(TEST_REFERENCE_HOLDER));
     extractor.extract(event);
     return event;
@@ -2418,8 +2478,16 @@ public class PipeRealtimeExtractTest {
       final PipeRealtimeEvent event,
       final PipeRealtimeDataRegionSource extractor,
       final PipeTaskMeta pipeTaskMeta) {
+    return bindToTestPipe(event, extractor, pipeTaskMeta, TEST_PIPE_NAME);
+  }
+
+  private PipeRealtimeEvent bindToTestPipe(
+      final PipeRealtimeEvent event,
+      final PipeRealtimeDataRegionSource extractor,
+      final PipeTaskMeta pipeTaskMeta,
+      final String pipeName) {
     return event.shallowCopySelfAndBindPipeTaskMetaForProgressReport(
-        TEST_PIPE_NAME,
+        pipeName,
         TEST_PIPE_CREATION_TIME,
         pipeTaskMeta,
         extractor.getTreePattern(),
