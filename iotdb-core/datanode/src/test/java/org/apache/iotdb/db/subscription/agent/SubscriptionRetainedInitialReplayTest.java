@@ -49,9 +49,8 @@ import org.apache.iotdb.db.subscription.broker.SubscriptionPrefetchingQueue;
 import org.apache.iotdb.db.subscription.broker.SubscriptionPrefetchingQueueStates;
 import org.apache.iotdb.db.subscription.broker.SubscriptionPrefetchingTabletQueue;
 import org.apache.iotdb.db.subscription.broker.SubscriptionPrefetchingTsFileQueue;
-import org.apache.iotdb.db.subscription.columnfilter.ColumnFilterMatcher;
 import org.apache.iotdb.db.subscription.event.SubscriptionEvent;
-import org.apache.iotdb.db.subscription.event.batch.SubscriptionPipeTabletEventBatch;
+import org.apache.iotdb.db.subscription.event.batch.SubscriptionPipeEventBatches;
 import org.apache.iotdb.db.subscription.event.pipe.SubscriptionPipeEvents;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConstant;
@@ -64,7 +63,6 @@ import org.apache.iotdb.session.subscription.util.PollTimer;
 
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
-import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Rule;
@@ -75,6 +73,7 @@ import org.powermock.reflect.Whitebox;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -84,7 +83,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertArrayEquals;
@@ -196,32 +194,15 @@ public class SubscriptionRetainedInitialReplayTest {
   private void assertDownloadedTabletPagesReplayTheirRows(final boolean releaseBeforeDetach)
       throws Exception {
     try (final RetainedSubscription subscription = new RetainedSubscription(false)) {
-      final Tablet tablet =
-          new Tablet(
-              "root.retained.d",
-              Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64)),
-              1);
-      tablet.addTimestamp(0, 42L);
-      tablet.addValue("s1", 0, 7L);
-      tablet.setRowSize(1);
-      final AtomicBoolean iterated = new AtomicBoolean();
-      final SubscriptionPipeTabletEventBatch batch = mock(SubscriptionPipeTabletEventBatch.class);
-      when(batch.getColumnFilterMatcher()).thenReturn(ColumnFilterMatcher.matchAll());
-      when(batch.hasNext()).thenAnswer(invocation -> !iterated.get());
-      when(batch.next())
-          .thenAnswer(
-              invocation -> {
-                iterated.set(true);
-                return new Pair<>("", Collections.singletonList(tablet));
-              });
-      doAnswer(
-              invocation -> {
-                iterated.set(false);
-                return null;
-              })
-          .when(batch)
-          .resetForIteration();
-      final SubscriptionEvent event = new SubscriptionEvent(batch, subscription.queue);
+      final PipeRawTabletInsertionEvent insertion = createTabletEvent(false, 1, 1L);
+      assertTrue(insertion.increaseReferenceCount("test"));
+      final Tablet tablet = insertion.convertToTablet();
+      final SubscriptionPipeEventBatches batches =
+          new SubscriptionPipeEventBatches(subscription.queue, 0, Long.MAX_VALUE);
+      final List<SubscriptionEvent> events = new ArrayList<>();
+      assertTrue(batches.onEvent(insertion, events::add));
+      assertEquals(1, events.size());
+      final SubscriptionEvent event = events.get(0);
       subscription.queue.prefetchEvent(event);
       assertSame(event, subscription.poll("first"));
       event.fetchNextResponse(1L);
@@ -422,7 +403,9 @@ public class SubscriptionRetainedInitialReplayTest {
                       PipeMeta.deserialize4TaskAgent(pipe.serialize())));
               assertTrue(subscription.broker.poll("first", topics, Long.MAX_VALUE).isEmpty());
 
-              source.put(SystemConstant.SUBSCRIPTION_EMPTY_SNAPSHOT_COMPLETED_KEY, "true");
+              pipe.getStaticMeta()
+                  .getSourceParameters()
+                  .addAttribute(SystemConstant.SUBSCRIPTION_EMPTY_SNAPSHOT_COMPLETED_KEY, "true");
               final PipeMeta completed = PipeMeta.deserialize4TaskAgent(pipe.serialize());
               assertNull(taskAgent.handleSinglePipeMetaChanges(completed));
               // Later DataRegions must not change the original snapshot's empty result.

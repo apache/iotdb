@@ -351,6 +351,8 @@ public class ConsensusPrefetchingQueueSeekTest {
                       initialProgress));
       final AtomicReference<Runnable> duringConfigNodeProgressFetch = new AtomicReference<>();
       final AtomicInteger configNodeProgressFetchCount = new AtomicInteger();
+      // Broadcasts and checkpoints produced after the first user seek carry its epoch.
+      final long firstSeekEpoch = 1L;
       final RegionProgress broadcastProgress =
           new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L)));
       final AtomicReference<ConsensusPrefetchingQueue> queueReference = new AtomicReference<>();
@@ -397,7 +399,8 @@ public class ConsensusPrefetchingQueueSeekTest {
                                       "topic",
                                       regionId.toString(),
                                       writerId,
-                                      broadcastProgress.getWriterPositions().get(writerId)));
+                                      broadcastProgress.getWriterPositions().get(writerId),
+                                      firstSeekEpoch));
                       broadcastThread.setDaemon(true);
                       resetBroadcastThread.set(broadcastThread);
                       broadcastThread.start();
@@ -690,6 +693,11 @@ public class ConsensusPrefetchingQueueSeekTest {
       } else {
         queue.seekToBeginning();
       }
+      assertEquals(
+          firstSeekEpoch,
+          commitManager
+              .getCommittedRegionProgress("consumerGroup", "topic", regionId)
+              .getSeekEpoch());
       if (activeRuntimeRefreshCase == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_RETRY_LATER
           || activeRuntimeRefreshCase
               == ActiveRuntimeRefreshCase.ACTIVATION_REPLAY_LOOKUP_LOCATE_MISS) {
@@ -698,7 +706,8 @@ public class ConsensusPrefetchingQueueSeekTest {
             "topic",
             regionId.toString(),
             writerId,
-            initialProgress.getWriterPositions().get(writerId));
+            initialProgress.getWriterPositions().get(writerId),
+            firstSeekEpoch);
       }
       if (broadcastDuringActivation) {
         // Advance after the manager's activation refresh, before the worker applies the seek.
@@ -709,7 +718,8 @@ public class ConsensusPrefetchingQueueSeekTest {
                     "topic",
                     regionId.toString(),
                     writerId,
-                    broadcastProgress.getWriterPositions().get(writerId)));
+                    broadcastProgress.getWriterPositions().get(writerId),
+                    firstSeekEpoch));
       }
       if (seekDuringActivation) {
         // Complete a user seek after activation captured its frontier, before it queues the
@@ -761,7 +771,8 @@ public class ConsensusPrefetchingQueueSeekTest {
       }
 
       final RegionProgress newerConfigNodeProgress =
-          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L)));
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L)))
+              .withSeekEpoch(firstSeekEpoch);
       configNodeProgress.set(
           ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
               newerConfigNodeProgress));

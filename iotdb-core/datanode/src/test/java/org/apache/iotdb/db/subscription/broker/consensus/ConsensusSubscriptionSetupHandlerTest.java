@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.config.IoTConsensusConfig;
 import org.apache.iotdb.consensus.iot.IoTConsensus;
@@ -91,8 +92,19 @@ public class ConsensusSubscriptionSetupHandlerTest {
 
   @Test
   public void testRuntimeUpdatesAreIgnoredWhenSubscriptionIsDisabled() {
-    ConsensusSubscriptionSetupHandler.applyRuntimeState(null, null);
-    ConsensusSubscriptionSetupHandler.onRegionRouteChanged(null, 0);
+    final String originalConsensus =
+        IoTDBDescriptor.getInstance().getConfig().getDataRegionConsensusProtocolClass();
+    try {
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setDataRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+      ConsensusSubscriptionSetupHandler.applyRuntimeState(null, null);
+      ConsensusSubscriptionSetupHandler.onRegionRouteChanged(null, 0);
+    } finally {
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setDataRegionConsensusProtocolClass(originalConsensus);
+    }
   }
 
   @Test

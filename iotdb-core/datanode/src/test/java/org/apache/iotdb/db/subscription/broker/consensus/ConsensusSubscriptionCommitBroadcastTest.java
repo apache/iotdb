@@ -81,7 +81,9 @@ public class ConsensusSubscriptionCommitBroadcastTest {
                         new RegionProgress(Collections.emptyMap())),
                 executor,
                 now::get));
-    doNothing().when(manager).doBroadcast(eq("group"), eq("topic"), eq(REGION), any(), any());
+    doNothing()
+        .when(manager)
+        .doBroadcast(eq("group"), eq("topic"), eq(REGION), any(), any(), eq(0L));
   }
 
   @After
@@ -95,7 +97,7 @@ public class ConsensusSubscriptionCommitBroadcastTest {
     final ArgumentCaptor<Runnable> tasks = ArgumentCaptor.forClass(Runnable.class);
     verify(executor).schedule(tasks.capture(), eq(0L), eq(TimeUnit.MILLISECONDS));
     tasks.getValue().run();
-    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), WRITER);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), WRITER, 0L);
 
     now.addAndGet(100L);
     commit(WRITER, 2L);
@@ -105,8 +107,8 @@ public class ConsensusSubscriptionCommitBroadcastTest {
 
     now.addAndGet(4900L);
     tasks.getValue().run();
-    verify(manager).doBroadcast("group", "topic", REGION, progress(3L), WRITER);
-    verify(manager, never()).doBroadcast("group", "topic", REGION, progress(2L), WRITER);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(3L), WRITER, 0L);
+    verify(manager, never()).doBroadcast("group", "topic", REGION, progress(2L), WRITER, 0L);
   }
 
   @Test
@@ -118,8 +120,8 @@ public class ConsensusSubscriptionCommitBroadcastTest {
     verify(executor, times(2)).schedule(tasks.capture(), eq(0L), eq(TimeUnit.MILLISECONDS));
     tasks.getAllValues().forEach(Runnable::run);
 
-    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), WRITER);
-    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), otherWriter);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), WRITER, 0L);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), otherWriter, 0L);
   }
 
   @Test
@@ -133,9 +135,9 @@ public class ConsensusSubscriptionCommitBroadcastTest {
     commit(WRITER, 2L);
     verify(executor, times(2)).schedule(tasks.capture(), eq(0L), eq(TimeUnit.MILLISECONDS));
     oldTask.run();
-    verify(manager, never()).doBroadcast("group", "topic", REGION, progress(1L), WRITER);
+    verify(manager, never()).doBroadcast("group", "topic", REGION, progress(1L), WRITER, 0L);
     tasks.getValue().run();
-    verify(manager).doBroadcast("group", "topic", REGION, progress(2L), WRITER);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(2L), WRITER, 0L);
   }
 
   @Test
@@ -151,7 +153,7 @@ public class ConsensusSubscriptionCommitBroadcastTest {
 
     verify(executor, times(2)).schedule(tasks.capture(), eq(0L), eq(TimeUnit.MILLISECONDS));
     tasks.getValue().run();
-    verify(manager).doBroadcast("group", "topic", REGION, progress(2L), WRITER);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(2L), WRITER, 0L);
   }
 
   @Test
@@ -168,7 +170,7 @@ public class ConsensusSubscriptionCommitBroadcastTest {
               return null;
             })
         .when(manager)
-        .doBroadcast(eq("group"), eq("topic"), eq(REGION), any(), eq(WRITER));
+        .doBroadcast(eq("group"), eq("topic"), eq(REGION), any(), eq(WRITER), eq(0L));
     doAnswer(
             invocation -> {
               removeStarted.countDown();
@@ -223,7 +225,7 @@ public class ConsensusSubscriptionCommitBroadcastTest {
     removeThread.join(5_000L);
     assertNull(broadcastFailure.get());
     assertNull(removeFailure.get());
-    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), WRITER);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(1L), WRITER, 0L);
   }
 
   private static boolean waitForThreadBlockedInMethod(
@@ -274,7 +276,7 @@ public class ConsensusSubscriptionCommitBroadcastTest {
     scheduledTask.get().run();
 
     verify(executor, times(2)).schedule(any(Runnable.class), eq(0L), eq(TimeUnit.MILLISECONDS));
-    verify(manager).doBroadcast("group", "topic", REGION, progress(2L), WRITER);
+    verify(manager).doBroadcast("group", "topic", REGION, progress(2L), WRITER, 0L);
   }
 
   private void commit(final WriterId writerId, final long sequence) {

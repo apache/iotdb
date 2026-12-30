@@ -81,8 +81,10 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
 
     when(firstQueue.getConsensusGroupId()).thenReturn(new DataRegionId(1));
     when(secondQueue.getConsensusGroupId()).thenReturn(new DataRegionId(2));
-    when(firstQueue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class))).thenReturn(firstEvent);
-    when(secondQueue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class))).thenReturn(secondEvent);
+    when(firstQueue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
+        .thenReturn(firstEvent);
+    when(secondQueue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
+        .thenReturn(secondEvent);
     when(firstEvent.getCurrentResponseSize()).thenReturn(40);
     when(secondEvent.getCurrentResponseSize()).thenReturn(30);
     when(firstEvent.getCommitContext()).thenReturn(firstCommitContext);
@@ -108,7 +110,7 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
     when(fallbackQueue.getConsensusGroupId()).thenReturn(new DataRegionId(1));
     when(assignedQueue.getConsensusGroupId()).thenReturn(new DataRegionId(2));
     when(fallbackQueue.getPrefetchedEventCount()).thenReturn(1);
-    when(fallbackQueue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(fallbackQueue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenReturn(fallbackEvent);
     when(fallbackEvent.getCurrentResponseSize()).thenReturn(30);
     bindQueues(broker, Arrays.asList(fallbackQueue, assignedQueue));
@@ -121,8 +123,8 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
 
     assertEquals(1, events.size());
     assertSame(fallbackEvent, events.get(0));
-    verify(assignedQueue).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
-    verify(fallbackQueue).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+    verify(assignedQueue).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
+    verify(fallbackQueue).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
   }
 
   @Test
@@ -136,9 +138,9 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
     when(fallbackQueue.getConsensusGroupId()).thenReturn(new DataRegionId(1));
     when(assignedQueue.getConsensusGroupId()).thenReturn(new DataRegionId(2));
     when(fallbackQueue.getPrefetchedEventCount()).thenReturn(1);
-    when(fallbackQueue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(fallbackQueue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenReturn(fallbackEvent);
-    when(assignedQueue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(assignedQueue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenReturn(assignedEvent);
     when(assignedEvent.getCurrentResponseSize()).thenReturn(30);
     bindQueues(broker, Arrays.asList(fallbackQueue, assignedQueue));
@@ -149,7 +151,7 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
 
     assertEquals(1, events.size());
     assertSame(assignedEvent, events.get(0));
-    verify(fallbackQueue, never()).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+    verify(fallbackQueue, never()).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
   }
 
   @Test
@@ -163,7 +165,7 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
     when(fallbackQueue.getConsensusGroupId()).thenReturn(new DataRegionId(1));
     when(assignedQueue.getConsensusGroupId()).thenReturn(new DataRegionId(2));
     when(fallbackQueue.getPrefetchedEventCount()).thenReturn(1);
-    when(fallbackQueue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(fallbackQueue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenReturn(fallbackEvent);
     when(fallbackEvent.getCurrentResponseSize()).thenReturn(30);
     bindQueues(broker, Arrays.asList(fallbackQueue, assignedQueue));
@@ -173,11 +175,11 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
         broker.poll(CONSUMER_ID, Collections.singleton(TOPIC_NAME), 60L);
 
     assertTrue(events.isEmpty());
-    verify(assignedQueue).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
-    verify(fallbackQueue, never()).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+    verify(assignedQueue).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
+    verify(fallbackQueue, never()).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
 
     // The ready event remains available to the region's owner.
-    when(fallbackQueue.poll(eq(OTHER_CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(fallbackQueue.poll(eq(OTHER_CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenReturn(fallbackEvent);
     final List<SubscriptionEvent> ownerEvents =
         broker.poll(OTHER_CONSUMER_ID, Collections.singleton(TOPIC_NAME), 60L);
@@ -194,13 +196,13 @@ public class ConsensusSubscriptionBrokerPayloadLimitTest {
 
     when(queue.getConsensusGroupId()).thenReturn(new DataRegionId(1));
     when(queue.getPrefetchedEventCount()).thenReturn(1);
-    when(queue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class))).thenReturn(event);
+    when(queue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class))).thenReturn(event);
     bindQueues(broker, Collections.singletonList(queue));
 
     broker.poll(OTHER_CONSUMER_ID, Collections.singleton(TOPIC_NAME), 60L);
     assertTrue(broker.poll(CONSUMER_ID, Collections.singleton(TOPIC_NAME), 60L).isEmpty());
 
-    verify(queue, never()).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+    verify(queue, never()).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
   }
 
   @Test

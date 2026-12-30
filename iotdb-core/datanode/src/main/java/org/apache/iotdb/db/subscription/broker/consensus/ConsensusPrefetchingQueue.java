@@ -1000,13 +1000,16 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
+  ConsensusSubscriptionPrefetchExecutor currentPrefetchExecutor() {
+    return ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+  }
+
   private ConsensusPrefetchSubtask ensurePrefetchSubtaskBound() {
     if (closeRequested || isClosed) {
       return null;
     }
 
-    final ConsensusSubscriptionPrefetchExecutor currentExecutor =
-        ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+    final ConsensusSubscriptionPrefetchExecutor currentExecutor = currentPrefetchExecutor();
     if (Objects.isNull(currentExecutor)) {
       return null;
     }
@@ -1064,8 +1067,7 @@ public class ConsensusPrefetchingQueue {
       return false;
     }
 
-    final ConsensusSubscriptionPrefetchExecutor currentExecutor =
-        ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+    final ConsensusSubscriptionPrefetchExecutor currentExecutor = currentPrefetchExecutor();
     if (Objects.isNull(currentExecutor)) {
       return false;
     }
@@ -6641,8 +6643,7 @@ public class ConsensusPrefetchingQueue {
     if (Objects.nonNull(inFlightExecutor) && !inFlightExecutor.isShutdown()) {
       return;
     }
-    final ConsensusSubscriptionPrefetchExecutor executor =
-        ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+    final ConsensusSubscriptionPrefetchExecutor executor = currentPrefetchExecutor();
     if (Objects.isNull(executor)
         || !activeRuntimeRefreshExecutor.compareAndSet(inFlightExecutor, executor)) {
       return;

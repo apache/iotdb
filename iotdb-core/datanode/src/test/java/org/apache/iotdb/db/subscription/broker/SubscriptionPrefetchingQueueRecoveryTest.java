@@ -29,9 +29,10 @@ import org.apache.iotdb.session.subscription.util.PollTimer;
 
 import org.junit.Test;
 
-import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -43,8 +44,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -94,11 +93,30 @@ public class SubscriptionPrefetchingQueueRecoveryTest {
 
   @Test
   public void testSnapshotCannotCompleteDuringPollV2Transfer() throws Exception {
-    final SubscriptionPrefetchingQueue queue = newQueue();
     final CountDownLatch transferStarted = new CountDownLatch(1);
     final CountDownLatch resumeTransfer = new CountDownLatch(1);
     final CountDownLatch prefetchStarted = new CountDownLatch(1);
     final CountDownLatch completion = new CountDownLatch(1);
+    final SubscriptionBlockingPendingQueue input = mock(SubscriptionBlockingPendingQueue.class);
+    final PipeTerminateEvent terminate = new PipeTerminateEvent("pipe", 1L, null, 1, true);
+    assertTrue(terminate.increaseReferenceCount("test"));
+    when(input.waitedPoll()).thenReturn(terminate).thenReturn(null);
+    when(input.isEmpty()).thenReturn(true);
+    final SubscriptionPrefetchingQueue queue =
+        new SubscriptionPrefetchingTabletQueue(
+            "recovery_group", "recovery_topic", input, new AtomicLong()) {
+          @Override
+          public Optional<Set<Integer>> getExpectedDataRegionIds(
+              final String pipeName, final long creationTime) {
+            return Optional.of(Set.of(1));
+          }
+
+          @Override
+          public void markCompleted() {
+            super.markCompleted();
+            completion.countDown();
+          }
+        };
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
       final SubscriptionEvent event =
@@ -119,18 +137,6 @@ public class SubscriptionPrefetchingQueueRecoveryTest {
             }
           };
       queue.prefetchEvent(event);
-      final PipeTerminateEvent terminate = mock(PipeTerminateEvent.class);
-      doAnswer(
-              invocation -> {
-                completion.countDown();
-                return null;
-              })
-          .when(terminate)
-          .addOnCommittedHook(any(Runnable.class));
-      final Field terminateField =
-          SubscriptionPrefetchingQueue.class.getDeclaredField("currentTerminateEvent");
-      terminateField.setAccessible(true);
-      terminateField.set(queue, terminate);
 
       final Future<SubscriptionEvent> polled = executor.submit(() -> poll(queue));
       assertTrue(transferStarted.await(5, TimeUnit.SECONDS));
@@ -149,9 +155,12 @@ public class SubscriptionPrefetchingQueueRecoveryTest {
       assertSame(event, polled.get(5, TimeUnit.SECONDS));
       prefetched.get(5, TimeUnit.SECONDS);
       assertEquals(1L, completion.getCount());
+      assertFalse(terminate.isReleased());
       assertTrue(queue.ack("consumer", event.getCommitContext()));
       queue.executePrefetchV2();
       assertEquals(0L, completion.getCount());
+      assertTrue(queue.isCompleted());
+      assertTrue(terminate.isReleased());
     } finally {
       resumeTransfer.countDown();
       executor.shutdownNow();

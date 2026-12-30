@@ -61,25 +61,25 @@ public class ConsensusSubscriptionBrokerPollTimeoutTest {
     bindQueues(broker, "first", first, second);
     bindQueues(broker, "second", third);
     final PollTimer timer = newManualTimer(1000L);
-    when(first.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(first.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenAnswer(
             invocation -> {
-              assertSame(timer, invocation.getArgument(2));
+              assertSame(timer, invocation.getArgument(3));
               timer.update(timer.currentTimeMs() + 400L);
               return null;
             });
-    when(second.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(second.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenAnswer(
             invocation -> {
-              assertSame(timer, invocation.getArgument(2));
+              assertSame(timer, invocation.getArgument(3));
               assertEquals(600L, timer.remainingMs());
               timer.update(timer.currentTimeMs() + 400L);
               return null;
             });
-    when(third.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(third.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenAnswer(
             invocation -> {
-              assertSame(timer, invocation.getArgument(2));
+              assertSame(timer, invocation.getArgument(3));
               assertEquals(200L, timer.remainingMs());
               return null;
             });
@@ -93,7 +93,7 @@ public class ConsensusSubscriptionBrokerPollTimeoutTest {
                 Collections.emptyMap(),
                 timer)
             .isEmpty());
-    verify(third).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+    verify(third).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
   }
 
   @Test
@@ -107,7 +107,7 @@ public class ConsensusSubscriptionBrokerPollTimeoutTest {
     final PollTimer timer = newManualTimer(1000L);
     final SubscriptionEvent event = mock(SubscriptionEvent.class);
     when(event.getCurrentResponseSize()).thenReturn(10);
-    when(first.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+    when(first.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
         .thenAnswer(
             invocation -> {
               timer.update(timer.currentTimeMs() + 1000L);
@@ -122,8 +122,8 @@ public class ConsensusSubscriptionBrokerPollTimeoutTest {
             100L,
             Collections.emptyMap(),
             timer));
-    verify(second, never()).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
-    verify(third, never()).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+    verify(second, never()).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
+    verify(third, never()).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
   }
 
   @Test
@@ -142,23 +142,23 @@ public class ConsensusSubscriptionBrokerPollTimeoutTest {
       final ConsensusSubscriptionBroker broker = new ConsensusSubscriptionBroker("group");
       final ConsensusPrefetchingQueue queue = newQueue(1);
       bindQueues(broker, "topic", queue);
-      when(queue.poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class)))
+      when(queue.poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class)))
           .thenAnswer(
               invocation -> {
-                final PollTimer timer = invocation.getArgument(2);
+                final PollTimer timer = invocation.getArgument(3);
                 assertEquals(2000L, timer.timeoutMs());
                 assertTrue(timer.remainingMs() <= 2000L);
                 return null;
               });
 
       broker.poll(CONSUMER_ID, Collections.singleton("topic"), 100L);
-      verify(queue).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+      verify(queue).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
 
       when(receiver.remainingMs()).thenReturn(0L);
       final ConsensusPrefetchingQueue expiredQueue = newQueue(2);
       bindQueues(broker, "expired", expiredQueue);
       assertTrue(broker.poll(CONSUMER_ID, Collections.singleton("expired"), 100L).isEmpty());
-      verify(expiredQueue, never()).poll(eq(CONSUMER_ID), isNull(), any(PollTimer.class));
+      verify(expiredQueue, never()).poll(eq(CONSUMER_ID), isNull(), isNull(), any(PollTimer.class));
     } finally {
       if (previousReceiver == null) {
         receivers.remove();

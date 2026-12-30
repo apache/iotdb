@@ -36,7 +36,6 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.utils.listener.AbstractR
 import org.apache.iotdb.db.subscription.event.SubscriptionEvent;
 import org.apache.iotdb.db.subscription.resource.SubscriptionMemoryManager;
 import org.apache.iotdb.db.subscription.task.execution.ConsensusSubscriptionPrefetchExecutor;
-import org.apache.iotdb.db.subscription.task.execution.ConsensusSubscriptionPrefetchExecutorManager;
 import org.apache.iotdb.db.subscription.task.subtask.ConsensusPrefetchSubtask;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
@@ -53,7 +52,6 @@ import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
 import java.io.File;
-import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -69,7 +67,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -82,8 +79,7 @@ public class ConsensusPrefetchingQueueReplicationTest {
 
   private final CommonConfig config = CommonDescriptor.getInstance().getConfig();
   private final IoTDBConfig dbConfig = IoTDBDescriptor.getInstance().getConfig();
-  private final ConsensusSubscriptionPrefetchExecutorManager manager =
-      ConsensusSubscriptionPrefetchExecutorManager.getInstance();
+  private ConsensusSubscriptionPrefetchExecutor executor;
   private final AtomicReference<ConsensusPrefetchSubtask> subtask = new AtomicReference<>();
   private final AtomicInteger enqueueCount = new AtomicInteger();
   private final AtomicBoolean blockNextEmptyScan = new AtomicBoolean();
@@ -120,8 +116,7 @@ public class ConsensusPrefetchingQueueReplicationTest {
     final File walDirectory = temporaryFolder.newFolder("wal");
     walNode = new WALNode("subscription-replication", walDirectory.getAbsolutePath());
 
-    assertFalse(manager.isStarted());
-    final ConsensusSubscriptionPrefetchExecutor executor =
+    executor =
         new ConsensusSubscriptionPrefetchExecutor() {
           @Override
           public synchronized boolean register(final ConsensusPrefetchSubtask task) {
@@ -149,13 +144,6 @@ public class ConsensusPrefetchingQueueReplicationTest {
             super.schedule(task, delayMs, delayedToken);
           }
         };
-    final Field executorField =
-        ConsensusSubscriptionPrefetchExecutorManager.class.getDeclaredField("executor");
-    executorField.setAccessible(true);
-    executorField.set(manager, executor);
-    manager.start();
-    // These subscription tests run with the subscription source switch enabled.
-    assertTrue(manager.isStarted());
 
     final IoTConsensusServerImpl server = mock(IoTConsensusServerImpl.class);
     when(server.getConsensusReqReader()).thenReturn(walNode);
@@ -184,6 +172,11 @@ public class ConsensusPrefetchingQueueReplicationTest {
             1L,
             1L,
             true) {
+          @Override
+          ConsensusSubscriptionPrefetchExecutor currentPrefetchExecutor() {
+            return executor;
+          }
+
           @Override
           public PrefetchRoundResult drivePrefetchOnce() {
             hideEntriesForCurrentRound = hideEntriesForNextRound.getAndSet(false);
@@ -227,7 +220,9 @@ public class ConsensusPrefetchingQueueReplicationTest {
       if (queue != null) {
         queue.close();
       }
-      manager.stop();
+      if (executor != null) {
+        executor.shutdown();
+      }
       if (walNode != null) {
         walNode.close();
       }
