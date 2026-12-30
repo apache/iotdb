@@ -126,6 +126,9 @@ public class PartitionCache {
   /** Changes whenever data partition entries are invalidated. */
   private final AtomicLong dataPartitionCacheGeneration = new AtomicLong(0);
 
+  /** Changes whenever schema partition entries are invalidated. */
+  private final AtomicLong schemaPartitionCacheGeneration = new AtomicLong(0);
+
   /** TConsensusGroupId -> TRegionReplicaSet */
   private final Map<TConsensusGroupId, TRegionReplicaSet> groupIdToReplicaSetMap = new HashMap<>();
 
@@ -966,20 +969,44 @@ public class PartitionCache {
       final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable) {
     schemaPartitionCacheLock.writeLock().lock();
     try {
-      for (final Map.Entry<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> entry1 :
-          schemaPartitionTable.entrySet()) {
-        final String databaseName = entry1.getKey();
-        SchemaPartitionTable result = schemaPartitionCache.getIfPresent(databaseName);
-        if (null == result) {
-          result = new SchemaPartitionTable();
-          schemaPartitionCache.put(databaseName, result);
-        }
-        final Map<TSeriesPartitionSlot, TConsensusGroupId> seriesPartitionSlotTConsensusGroupIdMap =
-            result.getSchemaPartitionMap();
-        seriesPartitionSlotTConsensusGroupIdMap.putAll(entry1.getValue());
-      }
+      updateSchemaPartitionCacheInternal(schemaPartitionTable);
     } finally {
       schemaPartitionCacheLock.writeLock().unlock();
+    }
+  }
+
+  public boolean updateSchemaPartitionCache(
+      final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable,
+      final long expectedGeneration) {
+    schemaPartitionCacheLock.writeLock().lock();
+    try {
+      if (schemaPartitionCacheGeneration.get() != expectedGeneration) {
+        return false;
+      }
+      updateSchemaPartitionCacheInternal(schemaPartitionTable);
+      return true;
+    } finally {
+      schemaPartitionCacheLock.writeLock().unlock();
+    }
+  }
+
+  public long getSchemaPartitionCacheGeneration() {
+    return schemaPartitionCacheGeneration.get();
+  }
+
+  private void updateSchemaPartitionCacheInternal(
+      final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable) {
+    for (final Map.Entry<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> entry1 :
+        schemaPartitionTable.entrySet()) {
+      final String databaseName = entry1.getKey();
+      SchemaPartitionTable result = schemaPartitionCache.getIfPresent(databaseName);
+      if (null == result) {
+        result = new SchemaPartitionTable();
+        schemaPartitionCache.put(databaseName, result);
+      }
+      final Map<TSeriesPartitionSlot, TConsensusGroupId> seriesPartitionSlotTConsensusGroupIdMap =
+          result.getSchemaPartitionMap();
+      seriesPartitionSlotTConsensusGroupIdMap.putAll(entry1.getValue());
     }
   }
 
@@ -987,6 +1014,7 @@ public class PartitionCache {
   public void invalidAllSchemaPartitionCache() {
     schemaPartitionCacheLock.writeLock().lock();
     try {
+      schemaPartitionCacheGeneration.incrementAndGet();
       schemaPartitionCache.invalidateAll();
     } finally {
       schemaPartitionCacheLock.writeLock().unlock();
@@ -1202,6 +1230,10 @@ public class PartitionCache {
             .add(replicaSet);
       }
     }
+    if (logger.isDebugEnabled()) {
+      logger.debug(DataNodeQueryMessages.CACHE_HIT, CacheMetrics.DATA_PARTITION_CACHE_NAME);
+    }
+    cacheMetrics.record(true, CacheMetrics.DATA_PARTITION_CACHE_NAME);
     return new DataPartition(dataPartitionMap, seriesSlotExecutorName, seriesPartitionSlotNum);
   }
 

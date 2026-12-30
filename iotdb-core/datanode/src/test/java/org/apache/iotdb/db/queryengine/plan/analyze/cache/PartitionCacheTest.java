@@ -522,6 +522,27 @@ public class PartitionCacheTest {
     assertNotNull(partitionCache.getDataPartition(searchMap));
   }
 
+  @Test
+  public void testRejectsSchemaPartitionCacheUpdateFromBeforeInvalidation() {
+    final String databaseName = getDatabaseName(0);
+    final IDeviceID deviceID = Factory.DEFAULT_FACTORY.create(getDeviceName(databaseName, 0));
+    final Map<String, List<IDeviceID>> searchMap =
+        Collections.singletonMap(databaseName, Collections.singletonList(deviceID));
+    final long generationBeforeInvalidation = partitionCache.getSchemaPartitionCacheGeneration();
+
+    partitionCache.invalidAllSchemaPartitionCache();
+
+    assertFalse(
+        partitionCache.updateSchemaPartitionCache(
+            schemaPartitionTable, generationBeforeInvalidation));
+    assertNull(partitionCache.getSchemaPartition(searchMap));
+
+    assertTrue(
+        partitionCache.updateSchemaPartitionCache(
+            schemaPartitionTable, partitionCache.getSchemaPartitionCacheGeneration()));
+    assertNotNull(partitionCache.getSchemaPartition(searchMap));
+  }
+
   /**
    * get StorageGroupToQueryParamsMap
    *

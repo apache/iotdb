@@ -448,7 +448,8 @@ public class AnalyzeUtilsTest {
     tablet.setMeasurements(new String[] {"s1"});
     tablet.setDataTypes(new TSDataType[] {TSDataType.INT64});
     tablet.setColumns(new Object[] {new long[] {1L}});
-    tablet.setTimes(new long[] {1L});
+    final long[] times = new long[] {1L};
+    tablet.setTimes(times);
     tablet.setRowCount(1);
     final InsertBaseStatement.SchemaValidationState initialState =
         tablet.captureSchemaValidationState();
@@ -471,6 +472,7 @@ public class AnalyzeUtilsTest {
           () -> {
             assertEquals("s1", tablet.getMeasurements()[0]);
             assertEquals(1L, ((long[]) tablet.getColumns()[0])[0]);
+            assertSame(times, tablet.getTimes());
             restoredBeforeRevalidation.set(true);
             tablet.markFailedMeasurement(0, new IllegalArgumentException("type mismatch"));
             return Collections.emptyList();

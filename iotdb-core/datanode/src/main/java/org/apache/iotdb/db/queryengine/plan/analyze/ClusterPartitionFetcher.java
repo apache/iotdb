@@ -112,17 +112,29 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
     final List<IDeviceID> deviceIDs = patternTree.getAllDevicePatterns();
     final Map<String, List<IDeviceID>> databaseToDeviceMap =
         partitionCache.getDatabaseToDevice(deviceIDs, true, false, userName);
-    SchemaPartition schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
-    if (null == schemaPartition) {
+    SchemaPartition schemaPartition;
+    while (true) {
+      schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
+      if (schemaPartition != null) {
+        break;
+      }
+      final long schemaPartitionCacheGeneration =
+          partitionCache.getSchemaPartitionCacheGeneration();
       try (final ConfigNodeClient client =
           configNodeClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
         final TSchemaPartitionTableResp schemaPartitionTableResp =
             client.getSchemaPartitionTable(constructSchemaPartitionReq(patternTree));
         if (schemaPartitionTableResp.getStatus().getCode()
             == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-          schemaPartition = parseSchemaPartitionTableResp(schemaPartitionTableResp);
-          partitionCache.updateSchemaPartitionCache(
-              schemaPartitionTableResp.getSchemaPartitionTable());
+          schemaPartition =
+              parseSchemaPartitionTableRespIfCurrent(
+                  schemaPartitionTableResp, schemaPartitionCacheGeneration);
+          if (schemaPartition != null
+              && !partitionCache.updateSchemaPartitionCache(
+                  schemaPartitionTableResp.getSchemaPartitionTable(),
+                  schemaPartitionCacheGeneration)) {
+            schemaPartition = null;
+          }
         } else {
           throw new IoTDBRuntimeException(
               schemaPartitionTableResp.getStatus().getMessage(),
@@ -134,6 +146,9 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
                 DataNodeQueryMessages
                     .QUERY_EXCEPTION_AN_ERROR_OCCURRED_WHEN_EXECUTING_GETSCHEMAPARTITION_S_A0156043,
                 e.getMessage()));
+      }
+      if (schemaPartition != null) {
+        break;
       }
     }
     if (!needAuditDB) {
@@ -163,10 +178,16 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
       final PathPatternTree patternTree, final String userName, final MPPQueryContext context) {
     patternTree.constructTree();
     final List<IDeviceID> deviceIDs = patternTree.getAllDevicePatterns();
-    final Map<String, List<IDeviceID>> databaseToDeviceMap =
-        partitionCache.getDatabaseToDevice(deviceIDs, true, true, userName);
-    SchemaPartition schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
-    if (null == schemaPartition) {
+    SchemaPartition schemaPartition;
+    while (true) {
+      final Map<String, List<IDeviceID>> databaseToDeviceMap =
+          partitionCache.getDatabaseToDevice(deviceIDs, true, true, userName);
+      schemaPartition = partitionCache.getSchemaPartition(databaseToDeviceMap);
+      if (schemaPartition != null) {
+        break;
+      }
+      final long schemaPartitionCacheGeneration =
+          partitionCache.getSchemaPartitionCacheGeneration();
       final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
       final boolean treeLockReleased =
           schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
@@ -179,9 +200,15 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
               client.getOrCreateSchemaPartitionTable(constructSchemaPartitionReq(patternTree));
           if (schemaPartitionTableResp.getStatus().getCode()
               == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-            schemaPartition = parseSchemaPartitionTableResp(schemaPartitionTableResp);
-            partitionCache.updateSchemaPartitionCache(
-                schemaPartitionTableResp.getSchemaPartitionTable());
+            schemaPartition =
+                parseSchemaPartitionTableRespIfCurrent(
+                    schemaPartitionTableResp, schemaPartitionCacheGeneration);
+            if (schemaPartition != null
+                && !partitionCache.updateSchemaPartitionCache(
+                    schemaPartitionTableResp.getSchemaPartitionTable(),
+                    schemaPartitionCacheGeneration)) {
+              schemaPartition = null;
+            }
           } else {
             throw new IoTDBRuntimeException(
                 schemaPartitionTableResp.getStatus().getMessage(),
@@ -201,6 +228,9 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
         if (tableLockReleased) {
           schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
         }
+      }
+      if (schemaPartition != null) {
+        break;
       }
     }
     return schemaPartition;
@@ -504,11 +534,17 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
     final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
     partitionCache.checkAndAutoCreateDatabase(database, isAutoCreate, userName, context);
 
-    SchemaPartition schemaPartition =
-        Objects.nonNull(deviceIDs)
-            ? partitionCache.getSchemaPartition(Collections.singletonMap(database, deviceIDs))
-            : null;
-    if (null == schemaPartition) {
+    SchemaPartition schemaPartition;
+    while (true) {
+      schemaPartition =
+          Objects.nonNull(deviceIDs)
+              ? partitionCache.getSchemaPartition(Collections.singletonMap(database, deviceIDs))
+              : null;
+      if (schemaPartition != null) {
+        break;
+      }
+      final long schemaPartitionCacheGeneration =
+          partitionCache.getSchemaPartitionCacheGeneration();
       final boolean treeLockReleased =
           schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
       final boolean tableLockReleased =
@@ -531,9 +567,15 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
                       Collections.singletonMap(database, partitionSlots));
           if (schemaPartitionTableResp.getStatus().getCode()
               == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-            schemaPartition = parseSchemaPartitionTableResp(schemaPartitionTableResp);
-            partitionCache.updateSchemaPartitionCache(
-                schemaPartitionTableResp.getSchemaPartitionTable());
+            schemaPartition =
+                parseSchemaPartitionTableRespIfCurrent(
+                    schemaPartitionTableResp, schemaPartitionCacheGeneration);
+            if (schemaPartition != null
+                && !partitionCache.updateSchemaPartitionCache(
+                    schemaPartitionTableResp.getSchemaPartitionTable(),
+                    schemaPartitionCacheGeneration)) {
+              schemaPartition = null;
+            }
           } else {
             throw new IoTDBRuntimeException(
                 schemaPartitionTableResp.getStatus().getMessage(),
@@ -554,8 +596,27 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
           schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
         }
       }
+      if (schemaPartition != null) {
+        break;
+      }
     }
     return schemaPartition;
+  }
+
+  @Nullable
+  private SchemaPartition parseSchemaPartitionTableRespIfCurrent(
+      final TSchemaPartitionTableResp schemaPartitionTableResp, final long expectedGeneration) {
+    if (partitionCache.getSchemaPartitionCacheGeneration() != expectedGeneration) {
+      return null;
+    }
+    try {
+      return parseSchemaPartitionTableResp(schemaPartitionTableResp);
+    } catch (final RuntimeException e) {
+      if (partitionCache.getSchemaPartitionCacheGeneration() != expectedGeneration) {
+        return null;
+      }
+      throw e;
+    }
   }
 
   /** split data partition query param by database */
