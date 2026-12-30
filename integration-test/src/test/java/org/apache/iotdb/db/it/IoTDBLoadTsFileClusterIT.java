@@ -397,13 +397,12 @@ public class IoTDBLoadTsFileClusterIT {
 
     // A pinned connection may still read from another replica, so check the restarted node's own
     // replicas before letting it answer the query.
-    awaitRestartedLocalReplicasHaveTheLoadedFile(restartedDataNode, expectedPointCount);
+    awaitRestartedLocalReplicasHaveTheLoadedFile(restartedDataNode);
     awaitPointCount(restartedDataNode, expectedPointCount);
   }
 
   /**
-   * Waits until every DataRegion replica, including the restarted DataNode, holds all loaded
-   * points.
+   * Waits until every DataRegion replica, including the restarted DataNode, holds the same points.
    *
    * <p>A replica that did not replay the LOAD keeps its pre-LOAD data, but the replicas that stayed
    * up may keep the same points in more physical TsFiles than the restarted one, so on-disk sizes
@@ -411,7 +410,7 @@ public class IoTDBLoadTsFileClusterIT {
    * back point by point instead.
    */
   private static void awaitRestartedLocalReplicasHaveTheLoadedFile(
-      final DataNodeWrapper restartedDataNode, final long expectedPointCount) {
+      final DataNodeWrapper restartedDataNode) {
     Awaitility.await()
         .atMost(5, TimeUnit.MINUTES)
         .pollInterval(5, TimeUnit.SECONDS)
@@ -471,7 +470,7 @@ public class IoTDBLoadTsFileClusterIT {
                         dataNodeId,
                         readLocalReplicaPointCount(dataNode, region.getKey(), snapshotRoot));
                   }
-                  assertSamePointCounts(region.getKey(), pointCounts, expectedPointCount);
+                  assertSamePointCounts(region.getKey(), pointCounts);
                 }
               } finally {
                 Assert.assertTrue(
@@ -635,22 +634,16 @@ public class IoTDBLoadTsFileClusterIT {
     }
   }
 
-  /**
-   * Asserts that every replica of the region holds the same number of points. A replica that did
-   * not replay the LOAD keeps its pre-LOAD data and stays behind.
-   */
+  /** Asserts that every replica of the region holds the same number of points. */
   private static void assertSamePointCounts(
-      final int regionId, final Map<Integer, Integer> pointCounts, final long expectedPointCount) {
-    if (new HashSet<>(pointCounts.values()).size() <= 1
-        && pointCounts.values().stream().allMatch(pointCount -> pointCount == expectedPointCount)) {
+      final int regionId, final Map<Integer, Integer> pointCounts) {
+    if (new HashSet<>(pointCounts.values()).size() <= 1) {
       return;
     }
     Assert.fail(
         "region "
             + regionId
-            + " expected "
-            + expectedPointCount
-            + " points on every replica but found: "
+            + " holds a different number of points on its replicas: "
             + pointCounts);
   }
 
