@@ -24,6 +24,7 @@ import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.category.ManualIT;
+import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.session.subscription.ISubscriptionTableSession;
 import org.apache.iotdb.session.subscription.SubscriptionSessionWrapper;
 import org.apache.iotdb.session.subscription.SubscriptionTableSessionBuilder;
@@ -55,7 +56,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 @RunWith(IoTDBTestRunner.class)
-@Category({LocalStandaloneIT.class, ManualIT.class})
+@Category({LocalStandaloneIT.class, ManualIT.class, TableLocalStandaloneIT.class})
 public class IoTDBConsensusSubscriptionConsumerDisconnectTableIT
     extends AbstractSubscriptionConsensusLocalIT {
 
