@@ -143,9 +143,12 @@ public class PrefixTreePattern extends TreePattern {
   @Override
   public boolean matchesMeasurement(final IDeviceID device, String measurement) {
     final String deviceStr = device.toString();
-    // We assume that the device is already matched.
+    // A device may match another branch of a union but not this prefix.
     if (pattern.length() <= deviceStr.length()) {
-      return true;
+      return deviceStr.startsWith(pattern);
+    }
+    if (!pattern.startsWith(deviceStr)) {
+      return false;
     }
 
     // For example, pattern is "root.a.b.c", device is "root.a.b",

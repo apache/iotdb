@@ -104,9 +104,9 @@ public class WithExclusionTreePattern extends TreePattern {
 
   @Override
   public boolean matchesMeasurement(final IDeviceID device, final String measurement) {
-    // The core logic: Must match inclusion AND NOT match exclusion.
     return inclusionPattern.matchesMeasurement(device, measurement)
-        && !exclusionPattern.matchesMeasurement(device, measurement);
+        && (!exclusionPattern.mayOverlapWithDevice(device)
+            || !exclusionPattern.matchesMeasurement(device, measurement));
   }
 
   @Override
