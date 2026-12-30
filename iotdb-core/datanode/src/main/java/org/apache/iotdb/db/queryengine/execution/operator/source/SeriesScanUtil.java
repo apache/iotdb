@@ -141,7 +141,7 @@ public class SeriesScanUtil implements Accountable {
 
   protected SeriesScanOptions scanOptions;
   private final PaginationController paginationController;
-  private boolean runtimeFilterExhausted;
+  private boolean filterExhausted;
 
   private static final SeriesScanCostMetricSet SERIES_SCAN_COST_METRIC_SET =
       SeriesScanCostMetricSet.getInstance();
@@ -227,13 +227,19 @@ public class SeriesScanUtil implements Accountable {
     }
 
     if (satisfiedTimeRange == null) {
-      long startTime = Long.MAX_VALUE;
-      long endTime = Long.MIN_VALUE;
       if (scanOptions.getGlobalTimeFilter() == null) {
         satisfiedTimeRange = new TimeRange(Long.MIN_VALUE, Long.MAX_VALUE);
         return;
       }
-      for (TimeRange timeRange : context.getGlobalTimeFilterTimeRanges()) {
+      List<TimeRange> timeRanges = context.getGlobalTimeFilterTimeRanges();
+      if (timeRanges.isEmpty()) {
+        // Contradictory time predicates can reach the scan even when files are available.
+        filterExhausted = true;
+        return;
+      }
+      long startTime = Long.MAX_VALUE;
+      long endTime = Long.MIN_VALUE;
+      for (TimeRange timeRange : timeRanges) {
         startTime = Math.min(startTime, timeRange.getMin());
         endTime = Math.max(endTime, timeRange.getMax());
       }
@@ -284,7 +290,7 @@ public class SeriesScanUtil implements Accountable {
   // execution time slice.
   public Optional<Boolean> hasNextFile() throws IOException {
     checkFragmentInstanceState();
-    if (runtimeFilterExhausted || !paginationController.hasCurLimit()) {
+    if (filterExhausted || !paginationController.hasCurLimit()) {
       return Optional.of(false);
     }
 
@@ -398,7 +404,7 @@ public class SeriesScanUtil implements Accountable {
    * @throws IllegalStateException illegal state
    */
   public Optional<Boolean> hasNextChunk() throws IOException {
-    if (runtimeFilterExhausted || !paginationController.hasCurLimit()) {
+    if (filterExhausted || !paginationController.hasCurLimit()) {
       return Optional.of(false);
     }
 
@@ -575,7 +581,7 @@ public class SeriesScanUtil implements Accountable {
   @SuppressWarnings("squid:S3776")
   // Suppress high Cognitive Complexity warning
   public boolean hasNextPage() throws IOException {
-    if (runtimeFilterExhausted || !paginationController.hasCurLimit()) {
+    if (filterExhausted || !paginationController.hasCurLimit()) {
       return false;
     }
 
@@ -1003,7 +1009,7 @@ public class SeriesScanUtil implements Accountable {
     for (int i = 0; i < positionCount; i++) {
       if (!filter.mayQualify(tsBlock.getTimeByIndex(i))) {
         keepCount = i;
-        runtimeFilterExhausted = true;
+        filterExhausted = true;
         break;
       }
     }
@@ -2078,7 +2084,7 @@ public class SeriesScanUtil implements Accountable {
           }
           dataSource.setSeqTsFileResourceInvalidated(curSeqFileIndex);
           if (!dataSource.hasValidResource()) {
-            runtimeFilterExhausted = true;
+            filterExhausted = true;
             return false;
           }
         }
@@ -2103,7 +2109,7 @@ public class SeriesScanUtil implements Accountable {
           }
           dataSource.setUnseqTsFileResourceInvalidated(curUnseqFileIndex);
           if (!dataSource.hasValidResource()) {
-            runtimeFilterExhausted = true;
+            filterExhausted = true;
             return false;
           }
         }
@@ -2233,7 +2239,7 @@ public class SeriesScanUtil implements Accountable {
           }
           dataSource.setSeqTsFileResourceInvalidated(curSeqFileIndex);
           if (!dataSource.hasValidResource()) {
-            runtimeFilterExhausted = true;
+            filterExhausted = true;
             return false;
           }
         }
@@ -2258,7 +2264,7 @@ public class SeriesScanUtil implements Accountable {
           }
           dataSource.setUnseqTsFileResourceInvalidated(curUnseqFileIndex);
           if (!dataSource.hasValidResource()) {
-            runtimeFilterExhausted = true;
+            filterExhausted = true;
             return false;
           }
         }
