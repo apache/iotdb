@@ -366,7 +366,9 @@ public class PipeEventCollector implements EventCollector {
   }
 
   public void cancelProcessorOutputRateLimitRequest() {
-    PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, this);
+    if (processorOutputRateLimitBytesPerSecond > 0) {
+      PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, this);
+    }
   }
 
   public long getCollectInvocationCount() {

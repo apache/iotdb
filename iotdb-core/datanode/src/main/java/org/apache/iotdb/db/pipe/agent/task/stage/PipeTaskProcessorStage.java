@@ -48,6 +48,8 @@ import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.slf4j.helpers.MessageFormatter;
+
 public class PipeTaskProcessorStage extends PipeTaskStage {
 
   private final PipeProcessorSubtaskExecutor executor;
@@ -87,26 +89,18 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             || PipeRuntimeMeta.isSourceExternal(regionId);
     final PipeParameters normalizedProcessorParameters =
         PipePluginAgent.normalizeProcessorParameters(pipeProcessorParameters);
+    final String processorName =
+        normalizedProcessorParameters.getStringOrDefault(
+            PipeProcessorConstant.PROCESSOR_KEY,
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName());
     final double processorOutputRateLimitBytesPerSecond =
-        normalizedProcessorParameters.getDoubleOrDefault(
-            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_KEY,
-            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE);
-    if (!Double.isFinite(processorOutputRateLimitBytesPerSecond)) {
-      throw new PipeException(
-          String.format(
-              PipeMessages.EXCEPTION_PROCESSOR_OUTPUT_RATE_LIMIT_MUST_BE_FINITE_ARG_C6358EAD,
-              processorOutputRateLimitBytesPerSecond));
-    }
+        getOutputRateLimitBytesPerSecond(processorName, normalizedProcessorParameters);
     final PipeProcessor pipeProcessor =
         (isDataRegionSource
                 ? PipeDataNodeAgent.plugin().dataRegion()
                 : PipeDataNodeAgent.plugin().schemaRegion())
             .getConfiguredProcessor(
-                normalizedProcessorParameters.getStringOrDefault(
-                    PipeProcessorConstant.PROCESSOR_KEY,
-                    BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()),
-                normalizedProcessorParameters,
-                runtimeConfiguration);
+                processorName, normalizedProcessorParameters, runtimeConfiguration);
 
     // Should add creation time in taskID, because subtasks are stored in the hashmap
     // PipeProcessorSubtaskWorker.subtasks, and deleted subtasks will be removed by
@@ -137,6 +131,28 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             pipeSinkOutputEventCollector);
 
     this.executor = executor;
+  }
+
+  static double getOutputRateLimitBytesPerSecond(
+      final String processorName, final PipeParameters parameters) {
+    // Only the built-in pass-through processor can retry a pending TsFile tablet without
+    // replaying a partial output batch or advancing processor state a second time.
+    if (!BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName().equals(processorName)) {
+      return PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE;
+    }
+
+    final double rateLimit =
+        parameters.getDoubleOrDefault(
+            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_KEY,
+            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE);
+    if (!Double.isFinite(rateLimit)) {
+      throw new PipeException(
+          MessageFormatter.format(
+                  PipeMessages.EXCEPTION_PROCESSOR_OUTPUT_RATE_LIMIT_MUST_BE_FINITE_ARG_C6358EAD,
+                  rateLimit)
+              .getMessage());
+    }
+    return rateLimit;
   }
 
   @Override
