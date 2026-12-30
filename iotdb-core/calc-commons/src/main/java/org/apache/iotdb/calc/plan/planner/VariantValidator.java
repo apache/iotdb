@@ -20,14 +20,18 @@
 package org.apache.iotdb.calc.plan.planner;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
+import org.apache.iotdb.calc.utils.constant.SqlConstant;
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction;
 
 import org.apache.tsfile.read.common.type.Type;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isCharType;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isNumericType;
@@ -36,71 +40,106 @@ import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isVariantType;
 
 /**
- * Inline validation of VARIANT arguments when the operator is built. The FE {@code
- * VariantTypeRefiner} replaces the VARIANT placeholder of a scan column with its superType, so a
- * non-VARIANT argument type here is the superType and is validated as such. A leftover VARIANT
- * placeholder (or no type at all) means the superType is unresolved — no device type reported, or
- * mixed families. Keys (GROUP BY / ORDER BY / DISTINCT / JOIN) and orderable aggregate arguments
- * (min/max/extreme, *_by order key) are rejected in that case because no hash or comparator can be
- * built; other aggregate and scalar arguments are let through and execution fails on the per-value
- * mismatch.
+ * Validation of VARIANT arguments, run by the FE {@code VariantTypeRefiner} after it replaces the
+ * VARIANT placeholder of a scan column with its superType: a non-VARIANT argument type here is the
+ * superType and is validated as such. A leftover VARIANT placeholder means the superType is
+ * unresolved — no device type reported, or mixed families — and the argument is rejected, because
+ * no hash, comparator or typed function can be built from it.
  */
-public final class VariantOperatorValidator {
+public final class VariantValidator {
 
   /** Aggregates whose value argument must be INT32/INT64/FLOAT/DOUBLE. */
   private static final Set<String> MATH_NUMERIC_AGGREGATES =
       Set.of(
-          "avg",
-          "sum",
-          "extreme",
-          "integral",
-          "stddev",
-          "stddev_pop",
-          "stddev_samp",
-          "variance",
-          "var_pop",
-          "var_samp",
-          "rate",
-          "increase",
-          "irate",
-          "delta");
+          SqlConstant.AVG,
+          SqlConstant.SUM,
+          SqlConstant.EXTREME,
+          SqlConstant.INTEGRAL,
+          SqlConstant.STDDEV,
+          SqlConstant.STDDEV_POP,
+          SqlConstant.STDDEV_SAMP,
+          SqlConstant.VARIANCE,
+          SqlConstant.VAR_POP,
+          SqlConstant.VAR_SAMP,
+          SqlConstant.RATE,
+          SqlConstant.INCREASE,
+          SqlConstant.IRATE,
+          SqlConstant.DELTA);
 
   /** Aggregates whose value argument must be numeric or TIMESTAMP. */
   private static final Set<String> NUMERIC_AGGREGATES =
-      Set.of("skewness", "kurtosis", "percentile", "approx_percentile");
+      Set.of(
+          SqlConstant.SKEWNESS,
+          SqlConstant.KURTOSIS,
+          SqlConstant.PERCENTILE,
+          SqlConstant.APPROX_PERCENTILE);
 
   /** Aggregates whose two arguments must both be numeric or TIMESTAMP. */
   private static final Set<String> TWO_NUMERIC_AGGREGATES =
-      Set.of("corr", "covar_pop", "covar_samp", "regr_slope", "regr_intercept");
+      Set.of(
+          SqlConstant.CORR,
+          SqlConstant.COVAR_POP,
+          SqlConstant.COVAR_SAMP,
+          SqlConstant.REGR_SLOPE,
+          SqlConstant.REGR_INTERCEPT);
 
   /** Scalar math functions whose argument must be INT32/INT64/FLOAT/DOUBLE. */
   private static final Set<String> MATH_NUMERIC_SCALAR_FUNCTIONS =
-      Set.of(
-          "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "degrees", "radians",
-          "abs", "sign", "ceil", "floor", "exp", "ln", "log10", "sqrt", "round");
+      scalarNames(
+          TableBuiltinScalarFunction.SIN,
+          TableBuiltinScalarFunction.COS,
+          TableBuiltinScalarFunction.TAN,
+          TableBuiltinScalarFunction.ASIN,
+          TableBuiltinScalarFunction.ACOS,
+          TableBuiltinScalarFunction.ATAN,
+          TableBuiltinScalarFunction.SINH,
+          TableBuiltinScalarFunction.COSH,
+          TableBuiltinScalarFunction.TANH,
+          TableBuiltinScalarFunction.DEGREES,
+          TableBuiltinScalarFunction.RADIANS,
+          TableBuiltinScalarFunction.ABS,
+          TableBuiltinScalarFunction.SIGN,
+          TableBuiltinScalarFunction.CEIL,
+          TableBuiltinScalarFunction.FLOOR,
+          TableBuiltinScalarFunction.EXP,
+          TableBuiltinScalarFunction.LN,
+          TableBuiltinScalarFunction.LOG10,
+          TableBuiltinScalarFunction.SQRT,
+          TableBuiltinScalarFunction.ROUND);
 
   /** Scalar string functions whose string arguments must be TEXT/STRING. */
   private static final Set<String> CHAR_SCALAR_FUNCTIONS =
-      Set.of(
-          "upper",
-          "lower",
-          "replace",
-          "substring",
-          "trim",
-          "ltrim",
-          "rtrim",
-          "regexp_like",
-          "strpos",
-          "starts_with",
-          "ends_with",
-          "concat",
-          "strcmp");
+      scalarNames(
+          TableBuiltinScalarFunction.UPPER,
+          TableBuiltinScalarFunction.LOWER,
+          TableBuiltinScalarFunction.REPLACE,
+          TableBuiltinScalarFunction.SUBSTRING,
+          TableBuiltinScalarFunction.TRIM,
+          TableBuiltinScalarFunction.LTRIM,
+          TableBuiltinScalarFunction.RTRIM,
+          TableBuiltinScalarFunction.REGEXP_LIKE,
+          TableBuiltinScalarFunction.STRPOS,
+          TableBuiltinScalarFunction.STARTS_WITH,
+          TableBuiltinScalarFunction.ENDS_WITH,
+          TableBuiltinScalarFunction.CONCAT,
+          TableBuiltinScalarFunction.STRCMP);
 
   /** Orderable aggregate argument positions: min/max/extreme value, max_by/min_by order key. */
   private static final Map<String, Integer> ORDERABLE_ARGUMENT_POSITIONS =
-      Map.of("min", 0, "max", 0, "extreme", 0, "max_by", 1, "min_by", 1);
+      Map.of(
+          SqlConstant.MIN, 0,
+          SqlConstant.MAX, 0,
+          SqlConstant.EXTREME, 0,
+          SqlConstant.MAX_BY, 1,
+          SqlConstant.MIN_BY, 1);
 
-  private VariantOperatorValidator() {}
+  private VariantValidator() {}
+
+  private static Set<String> scalarNames(TableBuiltinScalarFunction... functions) {
+    return Arrays.stream(functions)
+        .map(TableBuiltinScalarFunction::getFunctionName)
+        .collect(Collectors.toUnmodifiableSet());
+  }
 
   public static void validateAggregate(String functionName, List<Type> argumentTypes) {
     String name = functionName.toLowerCase(Locale.ENGLISH);
@@ -163,7 +202,7 @@ public final class VariantOperatorValidator {
           argumentTypes,
           0,
           true);
-      if ("round".equals(name)) {
+      if (TableBuiltinScalarFunction.ROUND.getFunctionName().equals(name)) {
         checkNumericArgument(
             CalcMessages
                 .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_AF849851,
@@ -176,7 +215,7 @@ public final class VariantOperatorValidator {
       checkCharArgument(functionName, argumentTypes, 0);
       // substring's remaining arguments are integer positions, all other string functions take
       // string arguments only
-      if (!"substring".equals(name)) {
+      if (!TableBuiltinScalarFunction.SUBSTRING.getFunctionName().equals(name)) {
         for (int i = 1; i < argumentTypes.size(); i++) {
           checkCharArgument(functionName, argumentTypes, i);
         }
@@ -185,9 +224,8 @@ public final class VariantOperatorValidator {
   }
 
   /**
-   * An orderable aggregation argument on an unresolved VARIANT column fails the build with a clear
-   * message instead of a datatype error at execution: without a superType the values have no common
-   * order.
+   * An orderable aggregation argument on an unresolved VARIANT column is rejected: without a
+   * superType the values have no common order.
    */
   private static void checkOrderableArgument(
       String functionName, List<Type> argumentTypes, int position) {
@@ -210,8 +248,15 @@ public final class VariantOperatorValidator {
       return;
     }
     Type type = argumentTypes.get(position);
-    if (type == null || isVariantType(type) || isUnknownType(type)) {
-      return; // unresolved superType, deferred to execution
+    if (type == null) {
+      return; // the argument is not a plain column reference; nothing to validate statically
+    }
+    if (isUnknownType(type)) {
+      return;
+    }
+    if (isVariantType(type)) {
+      // the superType is unresolved — no device type reported, or mixed families
+      throw new SemanticException(String.format(message, functionName, "null"));
     }
     boolean numeric = mathSupportedOnly ? isSupportedMathNumericType(type) : isNumericType(type);
     if (!numeric) {
@@ -225,8 +270,20 @@ public final class VariantOperatorValidator {
       return;
     }
     Type type = argumentTypes.get(position);
-    if (type == null || isVariantType(type) || isUnknownType(type)) {
-      return; // unresolved superType, deferred to execution
+    if (type == null) {
+      return; // the argument is not a plain column reference; nothing to validate statically
+    }
+    if (isUnknownType(type)) {
+      return;
+    }
+    if (isVariantType(type)) {
+      // the superType is unresolved — no device type reported, or mixed families
+      throw new SemanticException(
+          String.format(
+              CalcMessages
+                  .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_STRING_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_986CD18C,
+              functionName,
+              "null"));
     }
     if (!isCharType(type)) {
       throw new SemanticException(

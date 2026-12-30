@@ -159,7 +159,7 @@ public class TableMetadataImpl implements Metadata {
 
     // VARIANT participates without validation at analyze time: comparison yields BOOLEAN, any
     // other operator yields a VARIANT placeholder that VariantTypeRefiner re-infers from the
-    // column superType; the family check happens when BE builds the operator.
+    // column superType; the family check happens in the VariantTypeRefiner.
     if (argumentTypes.contains(VARIANT)) {
       return switch (operatorType) {
         case EQUAL,
@@ -254,7 +254,8 @@ public class TableMetadataImpl implements Metadata {
 
     // VARIANT participates without validation at analyze time. Functions with a statically known
     // output type keep it (e.g. count is always INT64); the rest yields a VARIANT placeholder that
-    // VariantTypeRefiner re-infers from the column superType.
+    // VariantTypeRefiner re-infers from the column superType; the argument family is validated in
+    // the VariantTypeRefiner.
     if (argumentTypes.contains(VARIANT)) {
       switch (functionName.toLowerCase(Locale.ENGLISH)) {
         case SqlConstant.COUNT:

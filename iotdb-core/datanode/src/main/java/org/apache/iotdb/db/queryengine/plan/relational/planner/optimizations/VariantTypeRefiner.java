@@ -19,7 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations;
 
-import org.apache.iotdb.calc.plan.planner.VariantOperatorValidator;
+import org.apache.iotdb.calc.plan.planner.VariantValidator;
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
@@ -102,9 +102,10 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
  *   <li>re-infers placeholder-typed project expressions bottom-up from the refined inputs;
  *   <li>refines the output of value-type aggregates (MIN/MAX/EXTREME/PERCENTILE/APPROX_PERCENTILE,
  *       also as window functions) to the argument superType;
- *   <li>validates the variant column keys and function arguments ({@link
- *       VariantOperatorValidator}): a VARIANT column without a resolvable superType cannot be a
- *       sort / join / group / hash key, and a refined superType must fit the function family;
+ *   <li>validates the variant column keys and function arguments ({@link VariantValidator}): a
+ *       VARIANT column without a resolvable superType cannot be used as a sort / join / group /
+ *       hash key or as a typed function argument, and a refined superType must fit the function
+ *       family;
  *   <li>updates the response dataset header of refined output columns.
  * </ol>
  *
@@ -176,8 +177,9 @@ public class VariantTypeRefiner implements PlanOptimizer {
     @Override
     public Void visitProject(ProjectNode projectNode, Void ignored) {
       visitPlan(projectNode, null);
-      refineProject(projectNode);
+      // validate before re-inference so the VARIANT-specific messages take precedence
       projectNode.getAssignments().getMap().values().forEach(this::validateScalarFunctions);
+      refineProject(projectNode);
       return null;
     }
 
@@ -200,7 +202,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
                 validateAggregate(aggregation);
               });
       for (Symbol groupingKey : aggregationNode.getGroupingKeys()) {
-        VariantOperatorValidator.validateKey(symbolType(groupingKey), "GROUP BY");
+        VariantValidator.validateKey(symbolType(groupingKey), "GROUP BY");
       }
       // a variant column group key is materialized with its declared (refined) type, so the
       // response header follows the superType like the other computed outputs
@@ -223,7 +225,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
                 refineValueTypedOutput(
                     symbol, function.getResolvedFunction(), function.getArguments());
                 if (function.getResolvedFunction().getFunctionKind() == FunctionKind.AGGREGATE) {
-                  VariantOperatorValidator.validateAggregate(
+                  VariantValidator.validateAggregate(
                       function.getResolvedFunction().getSignature().getName(),
                       argumentSymbolTypes(function.getArguments()));
                 }
@@ -270,8 +272,8 @@ public class VariantTypeRefiner implements PlanOptimizer {
     public Void visitJoin(JoinNode joinNode, Void ignored) {
       visitPlan(joinNode, null);
       for (JoinNode.EquiJoinClause criterion : joinNode.getCriteria()) {
-        VariantOperatorValidator.validateKey(symbolType(criterion.getLeft()), "JOIN");
-        VariantOperatorValidator.validateKey(symbolType(criterion.getRight()), "JOIN");
+        VariantValidator.validateKey(symbolType(criterion.getLeft()), "JOIN");
+        VariantValidator.validateKey(symbolType(criterion.getRight()), "JOIN");
       }
       return null;
     }
@@ -279,9 +281,8 @@ public class VariantTypeRefiner implements PlanOptimizer {
     @Override
     public Void visitSemiJoin(SemiJoinNode semiJoinNode, Void ignored) {
       visitPlan(semiJoinNode, null);
-      VariantOperatorValidator.validateKey(symbolType(semiJoinNode.getSourceJoinSymbol()), "JOIN");
-      VariantOperatorValidator.validateKey(
-          symbolType(semiJoinNode.getFilteringSourceJoinSymbol()), "JOIN");
+      VariantValidator.validateKey(symbolType(semiJoinNode.getSourceJoinSymbol()), "JOIN");
+      VariantValidator.validateKey(symbolType(semiJoinNode.getFilteringSourceJoinSymbol()), "JOIN");
       return null;
     }
 
@@ -289,7 +290,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
     public Void visitMarkDistinct(MarkDistinctNode markDistinctNode, Void ignored) {
       visitPlan(markDistinctNode, null);
       for (Symbol distinctSymbol : markDistinctNode.getDistinctSymbols()) {
-        VariantOperatorValidator.validateKey(symbolType(distinctSymbol), "DISTINCT");
+        VariantValidator.validateKey(symbolType(distinctSymbol), "DISTINCT");
       }
       return null;
     }
@@ -326,7 +327,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
     public Void visitRowNumber(RowNumberNode rowNumberNode, Void ignored) {
       visitPlan(rowNumberNode, null);
       for (Symbol partitionSymbol : rowNumberNode.getPartitionBy()) {
-        VariantOperatorValidator.validateKey(symbolType(partitionSymbol), "PARTITION BY");
+        VariantValidator.validateKey(symbolType(partitionSymbol), "PARTITION BY");
       }
       return null;
     }
@@ -342,22 +343,23 @@ public class VariantTypeRefiner implements PlanOptimizer {
      * Validates the variant column keys and arguments of the operator once the symbol types are
      * refined: a VARIANT column without a resolvable superType stays as the VARIANT placeholder,
      * which cannot be used as a sort / join / group / hash key, and a refined superType must fit
-     * the function family (see {@link VariantOperatorValidator}). The BE operators no longer
-     * perform these checks themselves.
+     * the function family (see {@link VariantValidator}). The BE operators no longer perform these
+     * checks themselves.
      */
     private void validateAggregate(AggregationNode.Aggregation aggregation) {
       List<Type> argumentTypes = argumentSymbolTypes(aggregation.getArguments());
       String functionName = aggregation.getResolvedFunction().getSignature().getName();
-      VariantOperatorValidator.validateAggregate(functionName, argumentTypes);
+      VariantValidator.validateAggregate(functionName, argumentTypes);
       // DISTINCT aggregation keys and approx_count_distinct values are hashed by type, like GROUP
       // BY keys
-      if (aggregation.isDistinct() || "approx_count_distinct".equalsIgnoreCase(functionName)) {
+      if (aggregation.isDistinct()
+          || SqlConstant.APPROX_COUNT_DISTINCT.equalsIgnoreCase(functionName)) {
         List<Type> hashKeyTypes =
             aggregation.isDistinct()
                 ? argumentTypes
                 : argumentTypes.isEmpty() ? argumentTypes : argumentTypes.subList(0, 1);
         for (Type keyType : hashKeyTypes) {
-          VariantOperatorValidator.validateKey(keyType, "DISTINCT");
+          VariantValidator.validateKey(keyType, "DISTINCT");
         }
       }
     }
@@ -373,7 +375,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
 
     private void validateWindowSpecification(DataOrganizationSpecification specification) {
       for (Symbol partitionSymbol : specification.getPartitionBy()) {
-        VariantOperatorValidator.validateKey(symbolType(partitionSymbol), "PARTITION BY");
+        VariantValidator.validateKey(symbolType(partitionSymbol), "PARTITION BY");
       }
       specification
           .getOrderingScheme()
@@ -382,20 +384,20 @@ public class VariantTypeRefiner implements PlanOptimizer {
 
     private void validateOrderingKeys(OrderingScheme orderingScheme, String operation) {
       for (Symbol orderSymbol : orderingScheme.getOrderBy()) {
-        VariantOperatorValidator.validateKey(symbolType(orderSymbol), operation);
+        VariantValidator.validateKey(symbolType(orderSymbol), operation);
       }
     }
 
     private void validateFillGroupingKeys(List<Symbol> groupingKeys) {
       for (Symbol key : groupingKeys) {
-        VariantOperatorValidator.validateKey(symbolType(key), "FILL_GROUP");
+        VariantValidator.validateKey(symbolType(key), "FILL_GROUP");
       }
     }
 
     /** Validates the scalar function arguments of an expression tree (e.g. {@code sin(v)}). */
     private void validateScalarFunctions(Expression expression) {
       if (expression instanceof FunctionCall functionCall) {
-        VariantOperatorValidator.validateScalar(
+        VariantValidator.validateScalar(
             functionCall.getName().getSuffix(), argumentSymbolTypes(functionCall.getArguments()));
       }
       for (Node child : expression.getChildren()) {
@@ -627,13 +629,8 @@ public class VariantTypeRefiner implements PlanOptimizer {
     }
 
     private Type inferType(Expression expression) {
-      try {
-        return typeAnalyzer.getType(session, typeProvider, expression);
-      } catch (SemanticException e) {
-        // The superType proves the expression invalid; keep the placeholder so the BE validator
-        // rejects it at operator build time with its own message.
-        return null;
-      }
+      // the validated symbol types prove the expression invalid: report the analyzer's error here
+      return typeAnalyzer.getType(session, typeProvider, expression);
     }
   }
 }

@@ -2353,7 +2353,9 @@ public class ExpressionAnalyzer {
     private void coerceType(
         Expression expression, Type actualType, Type expectedType, String message) {
       if (!actualType.equals(expectedType)) {
-        // VARIANT in a boolean context is let through (zero validation); execution rejects it.
+        // VARIANT in a boolean context is let through (zero validation); the refined superType is
+        // rejected when the operator is built (a non-boolean operand fails the transformer type
+        // check).
         if (actualType == VARIANT && expectedType == BOOLEAN) {
           return;
         }
