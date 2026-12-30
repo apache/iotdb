@@ -5429,6 +5429,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               AlterOrDropTableOperationType.ADD_COLUMN,
               TsTableColumnSchemaUtil.serialize(columnSchemaList),
               isView,
+              tableIfExists,
+              columnIfExists,
               client);
 
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == tsStatus.getCode()
@@ -5943,6 +5945,49 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final boolean isView,
       final ConfigNodeClient client)
       throws TException {
+    return sendAlterReq2ConfigNode(
+        database, tableName, queryId, type, updateInfo, isView, false, false, false, client);
+  }
+
+  private TSStatus sendAlterReq2ConfigNode(
+      final String database,
+      final String tableName,
+      final String queryId,
+      final AlterOrDropTableOperationType type,
+      final byte[] updateInfo,
+      final boolean isView,
+      final boolean tableIfExists,
+      final boolean columnIfNotExists,
+      final ConfigNodeClient client)
+      throws TException {
+    // A new DataNode always carries both flags for ADD COLUMN, including explicit false values.
+    // Their presence tells ConfigNode that the sender understands the current existence semantics;
+    // legacy DataNodes omit both fields and keep the previous behavior during a rolling upgrade.
+    return sendAlterReq2ConfigNode(
+        database,
+        tableName,
+        queryId,
+        type,
+        updateInfo,
+        isView,
+        true,
+        tableIfExists,
+        columnIfNotExists,
+        client);
+  }
+
+  private TSStatus sendAlterReq2ConfigNode(
+      final String database,
+      final String tableName,
+      final String queryId,
+      final AlterOrDropTableOperationType type,
+      final byte[] updateInfo,
+      final boolean isView,
+      final boolean sendExistenceFlags,
+      final boolean tableIfExists,
+      final boolean columnIfNotExists,
+      final ConfigNodeClient client)
+      throws TException {
     TSStatus tsStatus;
     final TAlterOrDropTableReq req = new TAlterOrDropTableReq();
     req.setDatabase(database);
@@ -5951,6 +5996,10 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     req.setOperationType(type.getTypeValue());
     req.setUpdateInfo(updateInfo);
     req.setIsView(isView);
+    if (sendExistenceFlags) {
+      req.setTableIfExists(tableIfExists);
+      req.setColumnIfNotExists(columnIfNotExists);
+    }
 
     do {
       try {
