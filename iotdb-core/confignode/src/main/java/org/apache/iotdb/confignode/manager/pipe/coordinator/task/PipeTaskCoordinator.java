@@ -21,6 +21,8 @@ package org.apache.iotdb.confignode.manager.pipe.coordinator.task;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.confignode.consensus.request.read.pipe.task.ShowPipePlanV2;
 import org.apache.iotdb.confignode.consensus.response.pipe.task.PipeTableResp;
 import org.apache.iotdb.confignode.i18n.ConfigNodeMessages;
@@ -44,6 +46,8 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class PipeTaskCoordinator {
@@ -135,6 +139,8 @@ public class PipeTaskCoordinator {
                   pipeName,
                   pipeName));
     }
+    prepareSourceAuthenticationForAlter(
+        currentPipeMeta.getStaticMeta().getExtractorParameters().getAttribute(), req);
     if (!PipeConfigNodeAgent.isPipeDataInsertionEnabled(
         getUpdatedSourceParameters(req, currentPipeMeta))) {
       return pipeDataInsertionDisabledStatus();
@@ -144,6 +150,81 @@ public class PipeTaskCoordinator {
       LOGGER.warn("Failed to alter pipe {}. Result status: {}.", req.getPipeName(), status);
     }
     return status;
+  }
+
+  static void prepareSourceAuthenticationForAlter(
+      final Map<String, String> currentSourceAttributes, final TAlterPipeReq request) {
+    if (!request.isSetAlteringUserName()
+        || !request.isSetAlteringUserId()
+        || !request.isSetAlteringCliHostname()) {
+      return;
+    }
+
+    final Map<String, String> updatedSourceAttributes =
+        new HashMap<>(
+            request.getExtractorAttributes() == null
+                ? Collections.emptyMap()
+                : request.getExtractorAttributes());
+    final PipeParameters currentSourceParameters = new PipeParameters(currentSourceAttributes);
+    final PipeParameters updatedSourceParameters = new PipeParameters(updatedSourceAttributes);
+    final boolean isCurrentAuthenticationInjected =
+        currentSourceParameters.getBooleanOrDefault(
+            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
+    final boolean isUpdatedAuthenticationInjected =
+        updatedSourceParameters.getBooleanOrDefault(
+            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
+    final boolean hasUpdatedAuthenticationAttributes =
+        updatedSourceParameters.hasAnyAttributes(
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
+            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID,
+            PipeSourceConstant.SOURCE_IOTDB_USER_ID,
+            PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME);
+
+    if (!request.isReplaceAllExtractorAttributes
+        && !isCurrentAuthenticationInjected
+        && isUpdatedAuthenticationInjected) {
+      updatedSourceAttributes.keySet().removeIf(PipeTaskCoordinator::isSourceAuthenticationKey);
+      updatedSourceAttributes.remove(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY);
+    } else if (isCurrentAuthenticationInjected
+        && (isUpdatedAuthenticationInjected || !hasUpdatedAuthenticationAttributes)) {
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_USER_KEY, request.getAlteringUserName());
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, request.getAlteringUserName());
+      updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "");
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_USER_ID, String.valueOf(request.getAlteringUserId()));
+      updatedSourceAttributes.put(
+          PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, request.getAlteringCliHostname());
+      updatedSourceAttributes.put(
+          SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString());
+    }
+
+    request.setExtractorAttributes(updatedSourceAttributes);
+  }
+
+  private static boolean isSourceAuthenticationKey(final String attributeKey) {
+    if (attributeKey == null) {
+      return false;
+    }
+    String key = attributeKey.trim().toLowerCase(Locale.ROOT);
+    for (String prefix : new String[] {"extractor.", "source."}) {
+      if (key.startsWith(prefix)) {
+        key = key.substring(prefix.length());
+        break;
+      }
+    }
+    return key.equals("user")
+        || key.equals("username")
+        || key.equals("password")
+        || key.equals("user-id")
+        || key.equals("userid")
+        || key.equals("cli-hostname");
   }
 
   /** Caller should ensure that the method is called in the lock {@link #lock()}. */

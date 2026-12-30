@@ -761,6 +761,9 @@ struct TAlterPipeReq {
     6: optional map<string, string> extractorAttributes
     7: optional bool isReplaceAllExtractorAttributes
     8: optional bool ifExistsCondition
+    9: optional i64 alteringUserId
+    10: optional string alteringUserName
+    11: optional string alteringCliHostname
 }
 
 struct TDropPipeReq {

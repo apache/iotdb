@@ -21,6 +21,8 @@ package org.apache.iotdb.db.queryengine.plan.execution.config;
 
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.SessionInfo;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.AlterPipeStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
@@ -31,6 +33,9 @@ import org.junit.Test;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
 public class ConfigTaskVisitorTest {
 
   @Test
@@ -39,9 +44,26 @@ public class ConfigTaskVisitorTest {
     statement.setPipeName("pipe");
     statement.setExtractorAttributes(new HashMap<>());
 
-    new ConfigTaskVisitor().visitAlterPipe(statement, null);
+    new ConfigTaskVisitor().visitAlterPipe(statement, createContext());
 
     Assert.assertTrue(statement.getExtractorAttributes().isEmpty());
+  }
+
+  @Test
+  public void testPartialSourceAlterDoesNotReplaceStoredAuthenticationBeforeConfigNodeMerge() {
+    final AlterPipeStatement statement = new AlterPipeStatement(StatementType.ALTER_PIPE);
+    statement.setPipeName("pipe");
+    statement.setExtractorAttributes(
+        new HashMap<>(Map.of(PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.**")));
+
+    new ConfigTaskVisitor().visitAlterPipe(statement, createContext());
+
+    Assert.assertEquals(
+        Map.of(PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.**"),
+        statement.getExtractorAttributes());
+    Assert.assertEquals(-1L, statement.getAlteringUserId());
+    Assert.assertEquals("pipeOperator", statement.getAlteringUserName());
+    Assert.assertEquals("client-host", statement.getAlteringCliHostname());
   }
 
   @Test
@@ -106,5 +128,14 @@ public class ConfigTaskVisitorTest {
             PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY));
     Assert.assertFalse(
         parameters.getBooleanOrDefault(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, true));
+  }
+
+  private MPPQueryContext createContext() {
+    final MPPQueryContext context = mock(MPPQueryContext.class);
+    final SessionInfo session = mock(SessionInfo.class);
+    when(session.getUserName()).thenReturn("pipeOperator");
+    when(context.getSession()).thenReturn(session);
+    when(context.getClientHostName()).thenReturn("client-host");
+    return context;
   }
 }

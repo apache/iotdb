@@ -535,6 +535,10 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
   @Override
   public IConfigTask visitAlterPipe(
       AlterPipeStatement alterPipeStatement, MPPQueryContext context) {
+    alterPipeStatement.setAlteringUserId(-1);
+    alterPipeStatement.setAlteringUserName(
+        context.getSession() == null ? null : context.getSession().getUserName());
+    alterPipeStatement.setAlteringCliHostname(context.getClientHostName());
     final Map<String, String> sourceAttributes = alterPipeStatement.getExtractorAttributes();
     if (sourceAttributes != null && !sourceAttributes.isEmpty()) {
       if (alterPipeStatement.isReplaceAllExtractorAttributes()) {
@@ -653,13 +657,6 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
               PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY);
       bindExplicitSourceAuthentication(
           sourceAttributes, username, password, context.getClientHostName());
-    } else {
-      if (context.getSession() == null || context.getSession().getUserName() == null) {
-        throw new SemanticException(
-            DataNodePipeMessages.EXCEPTION_PIPE_SOURCE_CREATOR_IDENTITY_IS_UNAVAILABLE_DE842934);
-      }
-      bindSourceAuthenticationToUser(
-          sourceAttributes, context.getSession().getUserName(), context.getClientHostName());
     }
   }
 

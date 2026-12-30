@@ -22,6 +22,8 @@ package org.apache.iotdb.confignode.manager.pipe.coordinator.task;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
+import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.CreatePipePlanV2;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.task.DropPipePlanV2;
@@ -121,6 +123,79 @@ public class PipeTaskCoordinatorTest {
         coordinator.alterPipe(alterRequest(true)).getCode());
     verifyNoMoreInteractions(configManager);
     Assert.assertFalse(pipeTaskInfo.isPipeExisted("p"));
+  }
+
+  @Test
+  public void testAlterRebindsInjectedSourceAuthenticationToCurrentUser() {
+    final Map<String, String> currentSourceAttributes =
+        new HashMap<>(
+            Map.of(
+                PipeSourceConstant.SOURCE_IOTDB_USER_KEY, "pipeCreator",
+                PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "pipeCreator",
+                PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "",
+                PipeSourceConstant.SOURCE_IOTDB_USER_ID, "0",
+                PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, "creator-host",
+                SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString()));
+    final TAlterPipeReq request =
+        alterRequest(false)
+            .setExtractorAttributes(new HashMap<>())
+            .setAlteringUserId(10001L)
+            .setAlteringUserName("pipeOperator")
+            .setAlteringCliHostname("operator-host");
+
+    PipeTaskCoordinator.prepareSourceAuthenticationForAlter(currentSourceAttributes, request);
+
+    Assert.assertEquals(
+        "pipeOperator",
+        request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_USER_KEY));
+    Assert.assertEquals(
+        "10001", request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
+    Assert.assertEquals(
+        "operator-host",
+        request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME));
+    Assert.assertEquals(
+        Boolean.TRUE.toString(),
+        request.getExtractorAttributes().get(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY));
+  }
+
+  @Test
+  public void testAlterKeepsExplicitSourceAuthenticationOnPartialUpdate() {
+    final Map<String, String> currentSourceAttributes =
+        new HashMap<>(
+            Map.of(
+                PipeSourceConstant.SOURCE_IOTDB_USER_KEY, "pipeReader",
+                PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "pipeReader",
+                PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "hashed-password",
+                SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString()));
+    final Map<String, String> updatedSourceAttributes = new HashMap<>();
+    updatedSourceAttributes.put(PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.**");
+    updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_KEY, "pipeOperator");
+    updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "pipeOperator");
+    updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "");
+    updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_ID, "10001");
+    updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, "operator-host");
+    updatedSourceAttributes.put(
+        SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString());
+    final TAlterPipeReq request =
+        alterRequest(false)
+            .setExtractorAttributes(updatedSourceAttributes)
+            .setAlteringUserId(10001L)
+            .setAlteringUserName("pipeOperator")
+            .setAlteringCliHostname("operator-host");
+
+    PipeTaskCoordinator.prepareSourceAuthenticationForAlter(currentSourceAttributes, request);
+
+    Assert.assertEquals(
+        "pipeReader",
+        request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_USER_KEY));
+    Assert.assertEquals(
+        "hashed-password",
+        request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY));
+    Assert.assertEquals(
+        Boolean.FALSE.toString(),
+        request.getExtractorAttributes().get(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY));
+    Assert.assertEquals(
+        "root.sg.**", request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_PATH_KEY));
   }
 
   @Test
