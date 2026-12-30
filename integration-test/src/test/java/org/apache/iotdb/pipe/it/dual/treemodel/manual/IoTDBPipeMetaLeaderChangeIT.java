@@ -169,27 +169,13 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
               + ".wf01.GPS.status0 with datatype=BOOLEAN,encoding=PLAIN");
     }
     TestUtils.awaitDatabaseRegionsRunningIfExists(senderEnv, databaseWithSchemaRegion, false);
+    awaitFirstSchemaRegionLeader("SchemaRegion leader election before ConfigNode failover", 60);
 
     failOverConfigNode();
 
-    final AtomicReference<Integer> pipeDataNodeIndex = new AtomicReference<>();
-    Awaitility.await()
-        .alias("SchemaRegion leader election after ConfigNode failover")
-        .pollInSameThread()
-        .pollDelay(0, TimeUnit.MILLISECONDS)
-        .pollInterval(100, TimeUnit.MILLISECONDS)
-        .atMost(180, TimeUnit.SECONDS)
-        .ignoreExceptions()
-        .until(
-            () -> {
-              final int leaderIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
-              if (leaderIndex >= 0) {
-                pipeDataNodeIndex.set(leaderIndex);
-                return true;
-              }
-              return false;
-            });
-    awaitPipeRunning("testPipe", senderEnv.getDataNodeWrapper(pipeDataNodeIndex.get()));
+    final int pipeDataNodeIndex =
+        awaitFirstSchemaRegionLeader("SchemaRegion leader election after ConfigNode failover", 180);
+    awaitPipeRunning("testPipe", senderEnv.getDataNodeWrapper(pipeDataNodeIndex));
     createDatabases(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(
@@ -197,6 +183,28 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
         "count databases " + CONFIG_DATABASE_PREFIX + "*",
         "count,",
         Collections.singleton("20,"));
+  }
+
+  private int awaitFirstSchemaRegionLeader(final String alias, final long timeoutSeconds)
+      throws Exception {
+    final AtomicReference<Integer> leaderIndex = new AtomicReference<>();
+    Awaitility.await()
+        .alias(alias)
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(100, TimeUnit.MILLISECONDS)
+        .atMost(timeoutSeconds, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .until(
+            () -> {
+              final int dataNodeIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
+              if (dataNodeIndex >= 0) {
+                leaderIndex.set(dataNodeIndex);
+                return true;
+              }
+              return false;
+            });
+    return leaderIndex.get();
   }
 
   // Stop the SchemaRegion leader after ten timeseries, then alter the first and create ten more.
