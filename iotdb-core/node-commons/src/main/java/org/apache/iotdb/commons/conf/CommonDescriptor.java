@@ -569,6 +569,30 @@ public class CommonDescriptor {
                 "subscription_consensus_idle_safe_time_barrier_interval_ms",
                 String.valueOf(config.getSubscriptionConsensusIdleSafeTimeBarrierIntervalMs()))));
     loadPatternMatchingThreshold(properties);
+    loadZstdCompressionLevel(properties);
+  }
+
+  /** Validate on both node types before SET CONFIGURATION persists a cluster-wide change. */
+  public void loadZstdCompressionLevel(TrimProperties properties) throws IOException {
+    final String key = "zstd_compression_level";
+    final String value =
+        properties.getProperty(key, ConfigurationFileUtils.getConfigurationDefaultValue(key));
+    final int level;
+    try {
+      level = Integer.parseInt(value);
+      TSFileDescriptor.getInstance().getConfig().setZstdCompressionLevel(level);
+    } catch (NumberFormatException e) {
+      throw new IOException(
+          String.format(
+              CommonMessages
+                  .EXCEPTION_ZSTD_COMPRESSION_LEVEL_MUST_BE_AN_INTEGER_BUT_WAS_ARG_978DCF25,
+              value),
+          e);
+    } catch (IllegalArgumentException e) {
+      throw new IOException(e.getMessage(), e);
+    }
+    // Removing the property on reload also restores the default in SHOW CONFIGURATION.
+    ConfigurationFileUtils.updateAppliedProperties(key, Integer.toString(level));
   }
 
   static float parseSubscriptionCacheMemoryUsagePercentage(final String value) throws IOException {

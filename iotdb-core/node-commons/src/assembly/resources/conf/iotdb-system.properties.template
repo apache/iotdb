@@ -1902,10 +1902,10 @@ enable_wal_compression=true
 ####################
 
 # IoTConsensus V1 log payload codec: NONE, LZ4, SNAPPY, ZSTD.
-# Compression uses the TsFile implementation and its default codec settings.
+# IoTConsensus uses the TsFile compressor. For ZSTD, it shares zstd_compression_level.
 # Keep NONE during rolling upgrades. Enable only after all peers support log compression.
 # This controls sending; receivers can decode every supported codec even when set to NONE.
-# Independent of WAL/TsFile compression and dn_rpc_thrift_compression_enable.
+# The codec selection is independent of WAL/TsFile compression and dn_rpc_thrift_compression_enable.
 # Buffers smaller than 4 KiB or without a net size benefit are sent uncompressed.
 # Requests with more than 64 MiB of uncompressed log payload are sent uncompressed.
 # The actual RPC frame must still fit the receiving node's Thrift frame limit.
@@ -2002,6 +2002,14 @@ value_encoder=PLAIN
 # And it is also used as the default compressor of time column in aligned timeseries.
 # effectiveMode: hot_reload
 compressor=LZ4
+
+# ZSTD level for TsFile and for IoTConsensus V1 when data_region_iot_log_compression=ZSTD.
+# Changes apply to subsequent compression operations. Existing pages remain readable.
+# The default is 22. The supported range is [-131072, 22]. Negative levels favor speed,
+# and 0 selects the ZSTD library default (3). Pipe transfer compression is configured separately.
+# effectiveMode: hot_reload
+# Datatype: int
+zstd_compression_level=22
 
 ####################
 ### Authorization Configuration

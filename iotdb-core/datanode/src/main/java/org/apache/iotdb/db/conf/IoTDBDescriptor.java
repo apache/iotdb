@@ -2295,6 +2295,7 @@ public class IoTDBDescriptor {
       loadAutoCreateSchemaProps(properties, startUp);
 
       // update tsfile-format config
+      commonDescriptor.loadZstdCompressionLevel(properties);
       loadTsFileProps(properties);
       // update cluster name
       conf.setClusterName(

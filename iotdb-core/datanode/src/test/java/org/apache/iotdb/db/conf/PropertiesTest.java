@@ -33,6 +33,8 @@ import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
+import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.common.conf.TSFileDescriptor;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.junit.Assert;
@@ -43,6 +45,49 @@ import java.util.Properties;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 
 public class PropertiesTest {
+  @Test
+  public void testZstdCompressionLevelStartupAndHotReload() throws Exception {
+    final String key = "zstd_compression_level";
+    final IoTDBDescriptor descriptor = IoTDBDescriptor.getInstance();
+    final TSFileConfig config = TSFileDescriptor.getInstance().getConfig();
+    final int originalLevel = config.getZstdCompressionLevel();
+    final TrimProperties properties = new TrimProperties();
+    try {
+      Assert.assertEquals("22", ConfigurationFileUtils.getConfigurationDefaultValue(key));
+      Assert.assertEquals(
+          ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD,
+          ConfigurationFileUtils.getConfigurationItemsFromTemplate(false).get(key).effectiveMode);
+
+      properties.setProperty(key, " 5 ");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals(5, config.getZstdCompressionLevel());
+
+      properties.setProperty(key, "3");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(3, config.getZstdCompressionLevel());
+      Assert.assertEquals("3", ConfigurationFileUtils.getAppliedProperties().get(key));
+
+      for (String invalid : new String[] {"23", "abc"}) {
+        properties.setProperty(key, invalid);
+        QueryProcessException error =
+            Assert.assertThrows(
+                QueryProcessException.class, () -> descriptor.loadHotModifiedProps(properties));
+        Assert.assertTrue(error.getMessage().contains(key));
+        Assert.assertTrue(error.getMessage().contains(invalid));
+        Assert.assertEquals(3, config.getZstdCompressionLevel());
+        Assert.assertEquals("3", ConfigurationFileUtils.getAppliedProperties().get(key));
+      }
+
+      properties.remove(key);
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(22, config.getZstdCompressionLevel());
+      Assert.assertEquals("22", ConfigurationFileUtils.getAppliedProperties().get(key));
+    } finally {
+      config.setZstdCompressionLevel(originalLevel);
+      ConfigurationFileUtils.updateAppliedProperties(key, Integer.toString(originalLevel));
+    }
+  }
+
   /** The MQTT TsFile topic prefix is off (empty) by default and loaded trimmed. */
   @Test
   public void testMqttTsFileTopicPrefixConfiguration() throws Exception {
