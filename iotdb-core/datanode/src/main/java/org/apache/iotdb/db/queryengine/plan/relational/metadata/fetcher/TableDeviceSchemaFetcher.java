@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.exception.QueryTimeoutException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummary;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.VariantColumnSummaryCollector;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
@@ -51,6 +52,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.schema
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.NonAlignedDeviceEntry;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.VariantAlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.DeviceSchemaRequestCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.IDeviceSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
@@ -277,6 +279,10 @@ public class TableDeviceSchemaFetcher {
     final TsTable tableInstance = DataNodeTableCache.getInstance().getTable(database, table);
     final DeviceEntryFetchContext fetchContext =
         new DeviceEntryFetchContext(queryContext, planNodeId);
+    if (!variantColumns.isEmpty()) {
+      fetchContext.setVariantColumnSummaryCollector(
+          new VariantColumnSummaryCollector(variantColumns));
+    }
     final Map<String, List<DeviceEntry>> deviceEntryMap = new HashMap<>();
     if (!TreeViewSchema.isTreeViewTable(tableInstance)) {
       deviceEntryMap.put(database, new ArrayList<>());
@@ -306,12 +312,14 @@ public class TableDeviceSchemaFetcher {
       DeviceEntryDataSet dataSet;
       dataSet = materializer.finish();
 
-      // while devices are materialized (needs device-level type resolution from tsfile). A device
-      // whose type cannot be resolved must be fed as TSDataType.UNKNOWN: UNKNOWN combines with any
-      // type to that type, and a column with only UNKNOWN types stays unresolved so consumers
-      // defer validation to execution. Until then summaries stay empty (superType = unknown).
+      // The superType fold ran while devices were produced: each produced device carrying variant
+      // column types was fed in appendToMaterializer. A column with no contributing device freezes
+      // to a null superType, which the VariantTypeRefiner rejects when the column is used as a key
+      // or typed function argument.
+      final VariantColumnSummaryCollector variantSummaryCollector =
+          fetchContext.getVariantColumnSummaryCollector();
       final List<VariantColumnSummary> variantColumnSummaries =
-          variantColumns.isEmpty() ? List.of() : List.of();
+          variantSummaryCollector == null ? List.of() : variantSummaryCollector.finish();
 
       return new DeviceEntryDataSetResult(
           deviceEntryMap.isEmpty() ? null : deviceEntryMap.keySet().iterator().next(),
@@ -658,7 +666,7 @@ public class TableDeviceSchemaFetcher {
         deviceEntryList.add(deviceEntry);
       } else {
         queryContext.reserveMemoryForFrontEnd(deviceEntry.ramBytesUsed());
-        appendToMaterializer(materializer, deviceEntry, queryContext);
+        appendToMaterializer(fetchContext, deviceEntry);
       }
       // If we partially hit cache in direct device query, we must fetch for all the predicates
       // because now we do not support combining memory source and other sources
@@ -700,7 +708,7 @@ public class TableDeviceSchemaFetcher {
       deviceEntryMap.computeIfAbsent(database, k -> new ArrayList<>()).add(deviceEntry);
     } else {
       queryContext.reserveMemoryForFrontEnd(deviceEntry.ramBytesUsed());
-      appendToMaterializer(materializer, deviceEntry, queryContext);
+      appendToMaterializer(fetchContext, deviceEntry);
     }
     if (deviceEntry instanceof NonAlignedDeviceEntry) {
       fetchContext.markContainsNonAlignedDevice();
@@ -867,15 +875,15 @@ public class TableDeviceSchemaFetcher {
       if (materializer == null) {
         deviceEntryList.add(deviceEntry);
       } else {
-        appendToMaterializer(materializer, deviceEntry, mppQueryContext);
+        appendToMaterializer(fetchContext, deviceEntry);
       }
     }
   }
 
   private static void appendToMaterializer(
-      AbstractDeviceEntryMaterializer materializer,
-      DeviceEntry deviceEntry,
-      MPPQueryContext queryContext) {
+      final DeviceEntryFetchContext fetchContext, final DeviceEntry deviceEntry) {
+    final AbstractDeviceEntryMaterializer materializer = fetchContext.getMaterializer();
+    final MPPQueryContext queryContext = fetchContext.getQueryContext();
     try {
       materializer.addSeriesPartitionSlot(deviceEntry.getDeviceID());
       long releasedRamBytes = materializer.appendWithMemoryControl(deviceEntry);
@@ -885,6 +893,22 @@ public class TableDeviceSchemaFetcher {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+    collectVariantColumnTypes(fetchContext, deviceEntry);
+  }
+
+  /**
+   * Feeds one produced device into the VARIANT superType fold. Only an entry carrying its
+   * per-column variant types ({@link VariantAlignedDeviceEntry}) contributes; any other entry
+   * carries no type information, so the running accumulator stays untouched (it freezes to a null
+   * superType when no device of the column ever contributes).
+   */
+  private static void collectVariantColumnTypes(
+      final DeviceEntryFetchContext fetchContext, final DeviceEntry deviceEntry) {
+    final VariantColumnSummaryCollector collector = fetchContext.getVariantColumnSummaryCollector();
+    if (collector == null || !(deviceEntry instanceof VariantAlignedDeviceEntry variantEntry)) {
+      return;
+    }
+    collector.collect(variantEntry.getVariantColumnTypes());
   }
 
   private void constructTreeResults(
@@ -918,7 +942,7 @@ public class TableDeviceSchemaFetcher {
       if (materializer == null) {
         deviceEntries.add(deviceEntry);
       } else {
-        appendToMaterializer(materializer, deviceEntry, mppQueryContext);
+        appendToMaterializer(fetchContext, deviceEntry);
       }
     }
   }
