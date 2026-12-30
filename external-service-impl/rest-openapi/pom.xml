@@ -28,17 +28,6 @@
     </parent>
     <artifactId>rest-openapi</artifactId>
     <name>IoTDB: External-Service-Impl: Rest-OpenAPI</name>
-    <dependencyManagement>
-        <dependencies>
-            <dependency>
-                <groupId>jakarta.platform</groupId>
-                <artifactId>jakarta.jakartaee-bom</artifactId>
-                <version>${jakarta.ee.version}</version>
-                <type>pom</type>
-                <scope>import</scope>
-            </dependency>
-        </dependencies>
-    </dependencyManagement>
     <dependencies>
         <dependency>
             <groupId>io.swagger.core.v3</groupId>

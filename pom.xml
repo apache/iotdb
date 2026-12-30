@@ -88,6 +88,7 @@
     -->
         <iotdb-tools-thrift.version>0.25.0.0</iotdb-tools-thrift.version>
         <jackson.version>2.21.10</jackson.version>
+        <jakarta.ee.version>10.0.0</jakarta.ee.version>
         <java-websocket.version>1.5.4</java-websocket.version>
         <jcip-annotations.version>1.0-1</jcip-annotations.version>
         <jersey.version>3.1.11</jersey.version>
@@ -148,6 +149,13 @@
                 <groupId>com.fasterxml.jackson</groupId>
                 <artifactId>jackson-bom</artifactId>
                 <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>jakarta.platform</groupId>
+                <artifactId>jakarta.jakartaee-bom</artifactId>
+                <version>${jakarta.ee.version}</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
