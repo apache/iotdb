@@ -508,8 +508,7 @@ std::shared_ptr<Binary> VariantColumn::getBinary(int32_t position) const {
   };
   auto toFloatingPointString = [](auto value) {
     char buffer[32];
-    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value,
-                                std::chars_format::general);
+    auto result = std::to_chars(buffer, buffer + sizeof(buffer), value, std::chars_format::general);
     if (result.ec != std::errc()) {
       throw IoTDBException("VariantColumn: failed to format scalar value");
     }

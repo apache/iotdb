@@ -230,8 +230,7 @@ std::unique_ptr<Column> VariantColumnDecoder::readColumn(MyStringBuffer& buffer,
       types[row] = static_cast<TSDataType::TSDataType>(code);
       break;
     default:
-      throw IoTDBException("VariantColumnDecoder: invalid row type code " +
-                           std::to_string(code));
+      throw IoTDBException("VariantColumnDecoder: invalid row type code " + std::to_string(code));
     }
     int group = 0;
     switch (types[row]) {

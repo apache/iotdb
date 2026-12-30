@@ -60,12 +60,10 @@ const std::map<ColumnEncoding, std::shared_ptr<ColumnDecoder>> kEncodingToDecode
     {ColumnEncoding::Rle, std::make_shared<RunLengthColumnDecoder>()},
     {ColumnEncoding::Variant, std::make_shared<VariantColumnDecoder>()}};
 
-const std::map<uint8_t, ColumnEncoding> kByteToEncoding = {{0, ColumnEncoding::ByteArray},
-                                                           {1, ColumnEncoding::Int32Array},
-                                                           {2, ColumnEncoding::Int64Array},
-                                                           {3, ColumnEncoding::BinaryArray},
-                                                           {4, ColumnEncoding::Rle},
-                                                           {6, ColumnEncoding::Variant}};
+const std::map<uint8_t, ColumnEncoding> kByteToEncoding = {
+    {0, ColumnEncoding::ByteArray},  {1, ColumnEncoding::Int32Array},
+    {2, ColumnEncoding::Int64Array}, {3, ColumnEncoding::BinaryArray},
+    {4, ColumnEncoding::Rle},        {6, ColumnEncoding::Variant}};
 
 inline std::shared_ptr<ColumnDecoder> getColumnDecoder(ColumnEncoding encoding) {
   auto it = kEncodingToDecoder.find(encoding);
