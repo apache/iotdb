@@ -19,8 +19,8 @@
 
 openapi: 3.0.0
 info:
-  title: iotdb_rest_common
-  description: IoTDB Rest API for Grafana, Prometheus, etc..
+  title: Apache IoTDB REST API
+  description: Tree model, table model and Grafana APIs for Apache IoTDB.
   license:
     name: Apache 2.0
     url: https://www.apache.org/licenses/LICENSE-2.0.html
@@ -33,6 +33,7 @@ security:
 paths:
   /ping:
     get:
+      security: []
       responses:
         "200":
           description: ExecutionStatus

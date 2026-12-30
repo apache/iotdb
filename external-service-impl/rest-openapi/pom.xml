@@ -49,6 +49,15 @@
             <artifactId>swagger-models-jakarta</artifactId>
         </dependency>
         <dependency>
+            <groupId>io.swagger.core.v3</groupId>
+            <artifactId>swagger-core-jakarta</artifactId>
+            <version>${swagger.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-annotations</artifactId>
         </dependency>
@@ -79,6 +88,15 @@
         </dependency>
     </dependencies>
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/openapi3</directory>
+                <targetPath>openapi3</targetPath>
+                <includes>
+                    <include>iotdb_rest_*.yaml</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <!-- TODO: For some reason the code-generation is run twice -->
             <plugin>

@@ -21,6 +21,7 @@ import org.apache.iotdb.db.conf.rest.IoTDBRestServiceConfig;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
 import org.apache.iotdb.externalservice.api.IExternalService;
 import org.apache.iotdb.rest.i18n.RestMessages;
+import org.apache.iotdb.rest.protocol.IoTDBOpenApiReader;
 import org.apache.iotdb.rest.protocol.filter.ApiOriginFilter;
 import org.apache.iotdb.rpc.RpcSslUtils;
 
@@ -100,6 +101,8 @@ public class RestService implements IExternalService {
         ApiOriginFilter.class, "/*", EnumSet.of(DispatcherType.INCLUDE, DispatcherType.REQUEST));
     ServletHolder holder = context.addServlet(ServletContainer.class, "/*");
     holder.setInitOrder(1);
+    holder.setInitParameter(
+        "openApi.configuration.readerClass", IoTDBOpenApiReader.class.getName());
     // Scanning the parent package would also register the generated @Path interfaces.
     holder.setInitParameter(
         "jersey.config.server.provider.packages",
