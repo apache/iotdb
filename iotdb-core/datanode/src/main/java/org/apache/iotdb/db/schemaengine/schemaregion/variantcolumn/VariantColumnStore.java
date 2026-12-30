@@ -116,7 +116,11 @@ public class VariantColumnStore implements IVariantColumnStore {
 
   @Override
   public Map<String, TSDataType> addDeviceVarColumn(
-      String tableName, int varColumnPointer, List<String> columnNames, List<TSDataType> typeList) {
+      String tableName,
+      int varColumnPointer,
+      List<String> columnNames,
+      List<TSDataType> typeList,
+      Runnable onSlotBound) {
     readWriteLock.writeLock().lock();
     try {
       final VariantColumnHeader columnHeader = tableHeaderMap.get(tableName);
@@ -149,6 +153,7 @@ public class VariantColumnStore implements IVariantColumnStore {
         if (existing == TSDataType.UNKNOWN.getType()) {
           // only unknown can be bound
           types[typeIndex] = type.getType();
+          onSlotBound.run();
         } else if (existing != type.getType()) {
           // another writer has bound a different type, keep it and report the device to the caller
           conflict = true;
@@ -398,7 +403,7 @@ public class VariantColumnStore implements IVariantColumnStore {
       final File snapshot =
           SystemFileFactory.INSTANCE.getFile(snapshotDir, VARIANT_COLUMN_SNAPSHOT);
       if (!snapshot.exists()) {
-        logger.info(DataNodeSchemaMessages.VARIANT_COLUMN_SNAPSHOT_NOT_FOUND_7F96488F, snapshot);
+        logger.error(DataNodeSchemaMessages.VARIANT_COLUMN_SNAPSHOT_NOT_FOUND_7F96488F, snapshot);
         return;
       }
       try (final BufferedInputStream inputStream =
@@ -423,6 +428,18 @@ public class VariantColumnStore implements IVariantColumnStore {
               ? variantColumnType.get(varColumnPointer)
               : null;
       return types == null ? 0 : deviceArrayMemory(types);
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
+  }
+
+  @Override
+  public boolean isValidDeviceVarColumnPointer(final int varColumnPointer) {
+    readWriteLock.readLock().lock();
+    try {
+      return varColumnPointer >= 0
+          && varColumnPointer < variantColumnType.size()
+          && variantColumnType.get(varColumnPointer) != null;
     } finally {
       readWriteLock.readLock().unlock();
     }

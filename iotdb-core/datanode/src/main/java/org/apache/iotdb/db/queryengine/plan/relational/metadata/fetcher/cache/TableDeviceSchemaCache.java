@@ -337,6 +337,11 @@ public class TableDeviceSchemaCache {
    * SchemaRegion. The types are aligned with the latest TsTable; the update is skipped when the
    * table is gone or its version no longer equals {@code tableVersion}.
    *
+   * <p>Called for the backfill after both device schema RPCs of a write: the first, read-only
+   * FetchDevice writes the full snapshot, the second CreateOrUpdateDevice writes the bound types
+   * and the conflict corrections. A skipped update only leaves the cache unchanged; the caller
+   * still validates with the values it received.
+   *
    * @param tableVersion version of the TsTable snapshot the fetched types correspond to
    * @param variantColumnTypes bound type of each fetched variant column by column name; columns no
    *     longer present in the latest table are ignored and latest variant columns absent from the

@@ -1502,7 +1502,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   }
 
   @Override
-  public Map<List<String>, Map<String, TSDataType>> createOrUpdateTableDevice(
+  public Map<IDeviceID, Map<String, TSDataType>> createOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode) {
     throw new UnsupportedOperationException(DataNodeSchemaMessages.TABLE_MODEL_NOT_SUPPORT_PBTREE);
   }

@@ -91,6 +91,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -295,7 +296,11 @@ public class TableDeviceSchemaFetcher {
         variantColumns,
         resolveVariantColumnIndices(
             variantColumns,
-            tableInstance.getAttributeAndVariantColumnInfo().variantColumnIndexMap));
+            tableInstance.getAttributeAndVariantColumnInfo().variantColumnIndexMap,
+            columnName ->
+                new SemanticException(
+                    DataNodeQueryMessages
+                        .EXCEPTION_THE_TABLE_SCHEMA_HAS_CHANGED_PLEASE_RETRY_LATER_265CE324)));
     final Map<String, List<DeviceEntry>> deviceEntryMap = new HashMap<>();
     if (!TreeViewSchema.isTreeViewTable(tableInstance)) {
       deviceEntryMap.put(database, new ArrayList<>());
@@ -1026,10 +1031,12 @@ public class TableDeviceSchemaFetcher {
     }
   }
 
-  // Maps the VARIANT columns requested by a query to their indices in TsTable variant column
-  // order. The returned list keeps the request order.
-  private static List<Integer> resolveVariantColumnIndices(
-      final List<String> variantColumns, final Map<String, Integer> variantColumnIndexMap) {
+  // Maps requested VARIANT column names to their indices in TsTable variant column order. The
+  // returned list keeps the request order;
+  static List<Integer> resolveVariantColumnIndices(
+      final List<String> variantColumns,
+      final Map<String, Integer> variantColumnIndexMap,
+      final Function<String, SemanticException> missingColumnExceptionFactory) {
     if (variantColumns.isEmpty()) {
       return Collections.emptyList();
     }
@@ -1037,17 +1044,16 @@ public class TableDeviceSchemaFetcher {
     for (final String columnName : variantColumns) {
       final Integer index = variantColumnIndexMap.get(columnName);
       if (Objects.isNull(index)) {
-        throw new SemanticException(
-            DataNodeQueryMessages
-                .EXCEPTION_THE_TABLE_SCHEMA_HAS_CHANGED_PLEASE_RETRY_LATER_265CE324);
+        throw missingColumnExceptionFactory.apply(columnName);
       }
       variantColumnIndices.add(index);
     }
     return variantColumnIndices;
   }
 
-  // Variant info is fetched in full and aligned with the fetched TsTable snapshot; the cache
-  // itself checks that the latest TsTable still has the same version before writing back
+  // First-RPC (read-only FetchDevice) backfill: variant info is fetched in full and aligned with
+  // the fetched TsTable snapshot; the cache itself checks that the latest TsTable still has the
+  // same version before writing back
   private void updateVariantColumnCache(
       final String database,
       final IDeviceID deviceID,

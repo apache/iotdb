@@ -92,6 +92,7 @@ public class SchemaRegionListeningFilter {
           Collections.unmodifiableList(
               Arrays.asList(
                   PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE,
+                  PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE_VARIANT,
                   PlanNodeType.TABLE_DEVICE_ATTRIBUTE_UPDATE)));
 
     } catch (final IllegalPathException ignore) {
@@ -105,8 +106,7 @@ public class SchemaRegionListeningFilter {
           || node.getType() == PlanNodeType.PIPE_ENRICHED_NON_WRITE
           || OPTION_PLAN_MAP.values().stream().anyMatch(types -> types.contains(node.getType()))
               && (node.getType() != PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE
-                  || !((CreateOrUpdateTableDeviceNode) node).getAttributeNameList().isEmpty()
-                  || ((CreateOrUpdateTableDeviceNode) node).getVariantColumnNum() > 0);
+                  || !((CreateOrUpdateTableDeviceNode) node).getAttributeNameList().isEmpty());
     } catch (final Exception e) {
       // Some plan nodes may not contain "getType()" implementation
       return false;

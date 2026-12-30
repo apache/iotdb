@@ -854,4 +854,7 @@ public final class DataNodeSchemaMessages {
 
   public static final String VARIANT_COLUMN_SNAPSHOT_VERSION_UNSUPPORTED_9BECA34F =
       "Unsupported variant column snapshot version %d";
+
+  public static final String VARIANT_COLUMN_POINTER_SLOT_MISSING_B4E80F04 =
+      "Variant column pointer %d of device %s refers to a missing or released slot in the variant column snapshot of table %s.";
 }

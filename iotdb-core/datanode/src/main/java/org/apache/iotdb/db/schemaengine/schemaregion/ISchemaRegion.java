@@ -374,7 +374,7 @@ public interface ISchemaRegion {
 
   // region table device management
 
-  Map<List<String>, Map<String, TSDataType>> createOrUpdateTableDevice(
+  Map<IDeviceID, Map<String, TSDataType>> createOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode) throws MetadataException;
 
   void updateTableDeviceAttribute(final TableDeviceAttributeUpdateNode updateNode)

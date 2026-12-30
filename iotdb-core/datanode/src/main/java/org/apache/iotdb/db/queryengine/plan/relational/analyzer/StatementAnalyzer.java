@@ -6373,10 +6373,12 @@ public class StatementAnalyzer {
           sessionContext.getUserName(),
           new QualifiedObjectName(node.getDatabase(), node.getTableName()),
           queryContext);
-      analyzeTraverseDevice(node, context, node.getWhere().isPresent());
-
       final TsTable table =
           DataNodeTableCache.getInstance().getTable(node.getDatabase(), node.getTableName());
+      node.setVariantColumnNames(
+          new ArrayList<>(table.getAttributeAndVariantColumnInfo().variantColumnIndexMap.keySet()));
+      analyzeTraverseDevice(node, context, node.getWhere().isPresent());
+
       if (!node.parseRawExpression(
           table,
           table.getColumnList().stream()

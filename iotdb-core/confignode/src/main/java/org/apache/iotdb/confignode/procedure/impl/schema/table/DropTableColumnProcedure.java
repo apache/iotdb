@@ -67,8 +67,8 @@ public class DropTableColumnProcedure
   private static final Logger LOGGER = LoggerFactory.getLogger(DropTableColumnProcedure.class);
 
   private String columnName;
-  private boolean isAttributeColumn;
-  private TsTableColumnKind columnKind;
+  // Set by CHECK_AND_INVALIDATE_COLUMN; FIELD is only a placeholder for the initial state
+  private TsTableColumnKind columnKind = TsTableColumnKind.FIELD;
   private final ModFileDeletionProgress modProgress =
       new ModFileDeletionProgress(
           this::getProcId,
@@ -187,7 +187,6 @@ public class DropTableColumnProcedure
       // ClusterSchemaInfo#preDeleteColumn encodes the kind of the column to be removed in the
       // message of the success status
       columnKind = TsTableColumnKind.deserialize(Byte.parseByte(status.getMessage()));
-      isAttributeColumn = columnKind == TsTableColumnKind.ATTRIBUTE;
       setNextState(DropTableColumnState.INVALIDATE_CACHE);
     } else {
       setFailure(new ProcedureException(new IoTDBException(status)));
@@ -196,7 +195,8 @@ public class DropTableColumnProcedure
 
   private void invalidateCache(final ConfigNodeProcedureEnv env) {
     TInvalidateColumnCacheReq req =
-        new TInvalidateColumnCacheReq(database, tableName, columnName, isAttributeColumn);
+        new TInvalidateColumnCacheReq(
+            database, tableName, columnName, columnKind == TsTableColumnKind.ATTRIBUTE);
     req.setColumnKind(columnKind.getValue());
     final boolean proceeded =
         new ClusterCachePropagator(SchemaUtils.filterFencedDataNode(env.getConfigManager()))
@@ -364,7 +364,7 @@ public class DropTableColumnProcedure
     super.serialize(stream);
 
     ReadWriteIOUtils.write(columnName, stream);
-    ReadWriteIOUtils.write(isAttributeColumn, stream);
+    stream.writeByte(columnKind.getValue());
   }
 
   @Override
@@ -372,7 +372,9 @@ public class DropTableColumnProcedure
     super.deserialize(byteBuffer);
 
     this.columnName = ReadWriteIOUtils.readString(byteBuffer);
-    this.isAttributeColumn = ReadWriteIOUtils.readBool(byteBuffer);
+    // The old format stores the attribute flag as a boolean byte (0/1), which reads as
+    // FIELD/ATTRIBUTE
+    this.columnKind = TsTableColumnKind.deserialize(ReadWriteIOUtils.readByte(byteBuffer));
     if (!(this instanceof DropViewColumnProcedure)) {
       modProgress.deserialize(byteBuffer);
     }
@@ -382,11 +384,11 @@ public class DropTableColumnProcedure
   public boolean equals(final Object o) {
     return super.equals(o)
         && Objects.equals(columnName, ((DropTableColumnProcedure) o).columnName)
-        && Objects.equals(isAttributeColumn, ((DropTableColumnProcedure) o).isAttributeColumn);
+        && Objects.equals(columnKind, ((DropTableColumnProcedure) o).columnKind);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(super.hashCode(), columnName, isAttributeColumn);
+    return Objects.hash(super.hashCode(), columnName, columnKind);
   }
 }

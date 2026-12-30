@@ -758,6 +758,11 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
     }
   }
 
+  /**
+   * @return the success status if available, or null otherwise
+   * @throws FragmentInstanceDispatchException if dispatch fails or a write returns a non-success
+   *     status
+   */
   private TSStatus dispatchLocally(final FragmentInstance instance)
       throws FragmentInstanceDispatchException {
     // deserialize ConsensusGroupId

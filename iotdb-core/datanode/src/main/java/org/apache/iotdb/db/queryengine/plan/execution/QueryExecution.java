@@ -939,9 +939,9 @@ public class QueryExecution implements IQueryExecution {
     }
 
     if (tsstatus.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      final byte[] successResponseData = stateMachine.getSuccessResponseData();
-      if (successResponseData != null) {
-        tsstatus.setResponseData(successResponseData);
+      final List<TSStatus> successStatuses = stateMachine.getSuccessStatusesWithData();
+      if (successStatuses != null && !successStatuses.isEmpty()) {
+        tsstatus.setSubStatus(successStatuses);
       }
     }
 

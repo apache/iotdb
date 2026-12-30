@@ -55,7 +55,15 @@ public class DeviceSchemaRequestCache {
   }
 
   public static class FetchMissingDeviceSchema {
+    /**
+     * Device id -> (left: attribute name -> non-null attribute value, right: variant column name ->
+     * bound type), fetched from the schema region for the requested devices that exist there; a
+     * requested device absent from the map does not exist. The left map only contains attributes
+     * with a non-null value, a missing key means the attribute is null. The right map contains
+     * every variant column of the table, with {@link TSDataType#UNKNOWN} for unbound columns.
+     */
     private volatile Map<IDeviceID, Pair<Map<String, Binary>, Map<String, TSDataType>>> result;
+
     private volatile boolean done = false;
     private volatile long queryId = -1;
 

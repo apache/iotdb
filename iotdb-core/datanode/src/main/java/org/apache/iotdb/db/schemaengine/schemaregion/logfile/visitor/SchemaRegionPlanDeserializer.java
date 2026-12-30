@@ -29,6 +29,7 @@ import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.AlterEncodingCompressorNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -484,6 +485,13 @@ public class SchemaRegionPlanDeserializer implements IDeserializer<ISchemaRegion
     public ISchemaRegionPlan visitDropTableVariantColumn(
         final TableVariantColumnDropNode dropTableVariantColumnPlan, final ByteBuffer buffer) {
       return (TableVariantColumnDropNode) PlanNodeType.deserialize(buffer);
+    }
+
+    @Override
+    public ISchemaRegionPlan visitCreateOrUpdateTableDeviceVariant(
+        final CreateOrUpdateTableDeviceVariantNode createOrUpdateTableDeviceVariantNode,
+        final ByteBuffer buffer) {
+      return (CreateOrUpdateTableDeviceVariantNode) PlanNodeType.deserialize(buffer);
     }
 
     @Override

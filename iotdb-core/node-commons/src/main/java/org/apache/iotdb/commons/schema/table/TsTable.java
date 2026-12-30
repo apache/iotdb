@@ -229,8 +229,7 @@ public class TsTable {
         final TsTableColumnSchema columnSchema = entry.getValue();
         if (TsTableColumnCategory.ATTRIBUTE.equals(columnSchema.getColumnCategory())) {
           hasAttributeColumn = true;
-        }
-        if (TSDataType.VARIANT.equals(columnSchema.getDataType())) {
+        } else if (TSDataType.VARIANT.equals(columnSchema.getDataType())) {
           variantColumnIndexMap.put(entry.getKey(), variantColumnIndexMap.size());
         }
       }

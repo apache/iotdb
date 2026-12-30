@@ -42,6 +42,8 @@ public interface IVariantColumnStore {
    * conflict.
    *
    * @param typeList a {@code null} element means the column does not bind in this call
+   * @param onSlotBound invoked once for each slot newly bound by this call (UNKNOWN -> given type),
+   *     under the store write lock; not invoked on conflicts
    * @return null if every requested column is bound to the requested type (or already was); the
    *     bound type of every variant column of the device after this call, keyed by column name with
    *     {@link TSDataType#UNKNOWN} for unbound columns, if any requested column conflicts with an
@@ -51,7 +53,8 @@ public interface IVariantColumnStore {
       final String tableName,
       final int varColumnPointer,
       final List<String> columnNames,
-      final List<TSDataType> typeList);
+      final List<TSDataType> typeList,
+      final Runnable onSlotBound);
 
   /**
    * Get the bound types of all variant columns of one device.
@@ -107,4 +110,10 @@ public interface IVariantColumnStore {
    * @return the memory size, or 0 if the pointer is invalid or recycled
    */
   long getDeviceVarTypesMemory(final int varColumnPointer);
+
+  /**
+   * Whether the given device pointer refers to an occupied slot, i.e. the pointer is in range and
+   * its slot has not been released.
+   */
+  boolean isValidDeviceVarColumnPointer(final int varColumnPointer);
 }

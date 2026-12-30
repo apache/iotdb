@@ -69,6 +69,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.Ta
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolsExtractor;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -678,11 +679,18 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
                         .stream()
                         .map(UpdateDetailContainer::sizeOf)
                         .reduce(0L, Long::sum));
-                if (deviceInfo.getVariantColumnPointer() >= 0) {
+                final int variantColumnPointer = deviceInfo.getVariantColumnPointer();
+                if (variantColumnPointer >= 0) {
+                  if (!variantColumnStore.isValidDeviceVarColumnPointer(variantColumnPointer)) {
+                    throw new IllegalStateException(
+                        String.format(
+                            DataNodeSchemaMessages.VARIANT_COLUMN_POINTER_SLOT_MISSING_B4E80F04,
+                            variantColumnPointer,
+                            tableDeviceMode.getName(),
+                            tableName));
+                  }
                   regionStatistics.addTableVariantMemory(
-                      tableName,
-                      variantColumnStore.getDeviceVarTypesMemory(
-                          deviceInfo.getVariantColumnPointer()));
+                      tableName, variantColumnStore.getDeviceVarTypesMemory(variantColumnPointer));
                 }
               },
               tagManager::readTags,
@@ -1519,13 +1527,24 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
   }
 
   @Override
-  public Map<List<String>, Map<String, TSDataType>> createOrUpdateTableDevice(
+  public Map<IDeviceID, Map<String, TSDataType>> createOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode node) throws MetadataException {
     final String tableName = node.getTableName();
-    final int variantColumnNum = node.getVariantColumnNum();
-    final List<String> variantColumnNames = node.getVariantColumnNames();
-    final List<TSDataType[]> variantColumnTypeList = node.getVariantColumnTypeList();
-    final Map<List<String>, Map<String, TSDataType>> variantColumnCorrections = new HashMap<>();
+    final int variantColumnNum;
+    final List<String> variantColumnNames;
+    final List<TSDataType[]> variantColumnTypeList;
+    if (node instanceof CreateOrUpdateTableDeviceVariantNode) {
+      final CreateOrUpdateTableDeviceVariantNode variantNode =
+          (CreateOrUpdateTableDeviceVariantNode) node;
+      variantColumnNum = variantNode.getVariantColumnNum();
+      variantColumnNames = variantNode.getVariantColumnNames();
+      variantColumnTypeList = variantNode.getVariantColumnTypeList();
+    } else {
+      variantColumnNum = 0;
+      variantColumnNames = Collections.emptyList();
+      variantColumnTypeList = Collections.emptyList();
+    }
+    final Map<IDeviceID, Map<String, TSDataType>> variantColumnCorrections = new HashMap<>();
     final AtomicBoolean variantColumnUpdated = new AtomicBoolean(false);
     boolean createdDevice = false;
     for (int i = 0; i < node.getDeviceIdList().size(); i++) {
@@ -1571,18 +1590,23 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
                   deviceAttributeCacheUpdater.afterUpdate();
                 }
                 if (needVariantBinding) {
-                  variantColumnUpdated.set(true);
                   final int variantColumnPointer = deviceInfo.getVariantColumnPointer();
                   if (variantColumnPointer < 0) {
                     deviceInfo.setVariantColumnPointer(
                         variantColumnStore.initDeviceVarColumn(
                             tableName, variantColumnNames, variantTypes, variantColumnNum));
+                    variantColumnUpdated.set(true);
                   } else {
                     final Map<String, TSDataType> conflictTypes =
                         variantColumnStore.addDeviceVarColumn(
-                            tableName, variantColumnPointer, variantColumnNames, variantTypes);
+                            tableName,
+                            variantColumnPointer,
+                            variantColumnNames,
+                            variantTypes,
+                            () -> variantColumnUpdated.set(true));
                     if (conflictTypes != null) {
-                      variantColumnCorrections.put(Arrays.asList(deviceId), conflictTypes);
+                      variantColumnCorrections.put(
+                          convertTagValuesToDeviceID(tableName, deviceId), conflictTypes);
                     }
                   }
                 }
@@ -2226,6 +2250,13 @@ public class SchemaRegionMemoryImpl implements ISchemaRegion {
       } catch (final MetadataException e) {
         return new RecoverOperationResult(e);
       }
+    }
+
+    @Override
+    public RecoverOperationResult visitCreateOrUpdateTableDeviceVariant(
+        final CreateOrUpdateTableDeviceVariantNode createOrUpdateTableDeviceVariantNode,
+        final SchemaRegionMemoryImpl context) {
+      return visitCreateOrUpdateTableDevice(createOrUpdateTableDeviceVariantNode, context);
     }
 
     @Override

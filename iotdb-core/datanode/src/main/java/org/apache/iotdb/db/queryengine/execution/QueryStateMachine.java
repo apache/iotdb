@@ -58,8 +58,9 @@ public class QueryStateMachine {
   private final AtomicReference<Throwable> failureException = new AtomicReference<>();
   private final AtomicReference<FailureStatus> failureStatus = new AtomicReference<>();
 
-  // responseData carried by the successful fragment instance statuses, merged into one buffer
-  private final AtomicReference<byte[]> successResponseData = new AtomicReference<>();
+  // Statuses of the successful fragment instances that carry a response payload; attached to the
+  // final status as subStatus so each fragment instance keeps its own payload boundary
+  private final AtomicReference<List<TSStatus>> successStatusesWithData = new AtomicReference<>();
 
   public QueryStateMachine(QueryId queryId, ExecutorService executor) {
     this.queryState =
@@ -84,7 +85,7 @@ public class QueryStateMachine {
     queryState.set(QUEUED);
     failureException.set(null);
     failureStatus.set(null);
-    successResponseData.set(null);
+    successStatusesWithData.set(null);
   }
 
   public void transitionToPlanned() {
@@ -167,35 +168,22 @@ public class QueryStateMachine {
     if (successStatuses == null || successStatuses.isEmpty()) {
       return;
     }
-    final List<byte[]> payloads = new ArrayList<>();
-    int totalSize = 0;
+    final List<TSStatus> statusesWithData = new ArrayList<>();
     for (final TSStatus status : successStatuses) {
       if (status != null && status.isSetResponseData()) {
         final byte[] data = status.getResponseData();
         if (data != null && data.length > 0) {
-          payloads.add(data);
-          totalSize += data.length;
+          statusesWithData.add(status);
         }
       }
     }
-    if (totalSize == 0) {
-      return;
+    if (!statusesWithData.isEmpty()) {
+      successStatusesWithData.set(statusesWithData);
     }
-    if (payloads.size() == 1) {
-      successResponseData.set(payloads.get(0));
-      return;
-    }
-    final byte[] merged = new byte[totalSize];
-    int offset = 0;
-    for (final byte[] data : payloads) {
-      System.arraycopy(data, 0, merged, offset, data.length);
-      offset += data.length;
-    }
-    successResponseData.set(merged);
   }
 
-  public byte[] getSuccessResponseData() {
-    return successResponseData.get();
+  public List<TSStatus> getSuccessStatusesWithData() {
+    return successStatusesWithData.get();
   }
 
   private boolean transitionToDoneState(QueryState doneState) {

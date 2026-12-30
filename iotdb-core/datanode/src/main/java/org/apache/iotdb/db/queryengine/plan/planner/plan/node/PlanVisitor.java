@@ -135,6 +135,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.TreeDeviceVi
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.TreeNonAlignedDeviceViewScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -531,6 +532,11 @@ public interface PlanVisitor<R, C> extends ICoreQueryPlanVisitor<R, C> {
 
   default R visitCreateOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode node, final C context) {
+    return visitPlan(node, context);
+  }
+
+  default R visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode node, final C context) {
     return visitPlan(node, context);
   }
 

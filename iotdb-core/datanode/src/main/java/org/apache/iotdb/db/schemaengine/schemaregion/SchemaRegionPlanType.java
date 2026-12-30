@@ -66,6 +66,7 @@ public enum SchemaRegionPlanType {
   DELETE_TABLE_DEVICES_IN_BLACK_LIST((byte) 107),
   DROP_TABLE_ATTRIBUTE((byte) 108),
   DROP_TABLE_VARIANT((byte) 109),
+  CREATE_TABLE_DEVICE_VARIANT((byte) 110),
 
   // query plan doesn't need any ser/deSer, thus use one type to represent all
   READ_SCHEMA(Byte.MAX_VALUE);

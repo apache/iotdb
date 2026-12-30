@@ -175,6 +175,10 @@ public class TypeUtil {
     }
   }
 
+  // TODO: VARIANT is currently handled as text via Column#getBinary, which converts scalar values
+  // to text and loses the concrete type of each value (e.g. INT32 42 and STRING "42" collide in
+  // FlatHash). Encode VARIANT keys with the type tag and typed payload consistently in size
+  // calculation, flat read/write, equality and hash.
   public static int getFlatVariableWidthSize(Type type, Column column, int position) {
     switch (type.getTypeEnum()) {
       case BOOLEAN:

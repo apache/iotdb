@@ -277,9 +277,16 @@ public class TableDeviceQuerySource implements ISchemaSource<IDeviceSchemaInfo> 
       } else if (TSDataType.VARIANT.equals(columnSchema.getDataType())) {
         final TSDataType boundType =
             schemaInfo.getVariantColumnTypes().get(columnSchema.getColumnName());
-        builder
-            .getColumnBuilder(resultIndex)
-            .writeInt((Objects.isNull(boundType) ? TSDataType.UNKNOWN : boundType).getType());
+        final TSDataType type = Objects.isNull(boundType) ? TSDataType.UNKNOWN : boundType;
+        // SQL SHOW DEVICES displays the bound type name; internal queries keep the compact type
+        // code
+        if (TSDataType.STRING.equals(builder.getType(resultIndex))) {
+          builder
+              .getColumnBuilder(resultIndex)
+              .writeBinary(new Binary(type.name(), TSFileConfig.STRING_CHARSET));
+        } else {
+          builder.getColumnBuilder(resultIndex).writeInt(type.getType());
+        }
       }
       resultIndex++;
     }

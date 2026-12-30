@@ -26,6 +26,7 @@ import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.AlterEncodingCompressorNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -554,6 +555,13 @@ public class SchemaRegionPlanSerializer implements ISerializer<ISchemaRegionPlan
         final TableVariantColumnDropNode dropTableVariantColumnPlan,
         final DataOutputStream outputStream) {
       return visitPlanNode(dropTableVariantColumnPlan, outputStream);
+    }
+
+    @Override
+    public SchemaRegionPlanSerializationResult visitCreateOrUpdateTableDeviceVariant(
+        final CreateOrUpdateTableDeviceVariantNode createOrUpdateTableDeviceVariantNode,
+        final DataOutputStream outputStream) {
+      return visitPlanNode(createOrUpdateTableDeviceVariantNode, outputStream);
     }
 
     @Override

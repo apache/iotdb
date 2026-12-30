@@ -22,6 +22,7 @@ package org.apache.iotdb.db.schemaengine.schemaregion;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.AlterEncodingCompressorNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -138,6 +139,12 @@ public abstract class SchemaRegionPlanVisitor<R, C> {
   public R visitCreateOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode, final C context) {
     return visitSchemaRegionPlan(createOrUpdateTableDeviceNode, context);
+  }
+
+  public R visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode createOrUpdateTableDeviceVariantNode,
+      final C context) {
+    return visitSchemaRegionPlan(createOrUpdateTableDeviceVariantNode, context);
   }
 
   public R visitUpdateTableDeviceAttribute(

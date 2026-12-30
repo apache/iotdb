@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata;
 
+import org.apache.iotdb.commons.exception.SemanticException;
+
 import org.apache.tsfile.enums.TSDataType;
 
 import java.util.Collections;
@@ -99,4 +101,18 @@ public interface ITableDeviceSchemaValidation {
   default void setVariantColumnType(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
     // do nothing
   }
+
+  /**
+   * Validate each non-null VARIANT value against the registered type for its device and field, or
+   * the first non-null input type if unbound. All-null inputs require no new binding. Check type
+   * compatibility without modifying the input values.
+   *
+   * <p>Call after {@link #setVariantColumnType} and before reading attributes or updating device
+   * metadata. With partial inserts enabled, exclude rows with no valid FIELD from attribute
+   * updates.
+   *
+   * @throws SemanticException if a type mismatch occurs with partial inserts disabled, or if no row
+   *     has a valid FIELD
+   */
+  default void validateVariantValues() {}
 }

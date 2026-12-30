@@ -70,42 +70,6 @@ public class CreateOrUpdateDevice extends Statement {
       final String table,
       final @Nonnull List<Object[]> deviceIdList,
       final List<String> attributeNameList,
-      final @Nonnull List<Object[]> attributeValueList) {
-    this(
-        database,
-        table,
-        deviceIdList,
-        attributeNameList,
-        attributeValueList,
-        0,
-        Collections.emptyList(),
-        Collections.emptyList());
-  }
-
-  public CreateOrUpdateDevice(
-      final String database,
-      final String table,
-      final @Nonnull List<Object[]> deviceIdList,
-      final List<String> attributeNameList,
-      final @Nonnull List<Object[]> attributeValueList,
-      final int variantColumnNum,
-      final List<TSDataType[]> variantColumnTypeList) {
-    this(
-        database,
-        table,
-        deviceIdList,
-        attributeNameList,
-        attributeValueList,
-        variantColumnNum,
-        Collections.emptyList(),
-        variantColumnTypeList);
-  }
-
-  public CreateOrUpdateDevice(
-      final String database,
-      final String table,
-      final @Nonnull List<Object[]> deviceIdList,
-      final List<String> attributeNameList,
       final @Nonnull List<Object[]> attributeValueList,
       final int variantColumnNum,
       final List<String> variantColumnNames,
@@ -115,11 +79,14 @@ public class CreateOrUpdateDevice extends Statement {
     this.table = table;
     // Truncate the tailing null
     this.deviceIdList = truncateTailingNull(deviceIdList);
-    this.attributeNameList = attributeNameList;
+    this.attributeNameList =
+        Objects.nonNull(attributeNameList) ? attributeNameList : Collections.emptyList();
     this.attributeValueList = attributeValueList;
     this.variantColumnNum = variantColumnNum;
-    this.variantColumnNames = variantColumnNames;
-    this.variantColumnTypeList = variantColumnTypeList;
+    this.variantColumnNames =
+        Objects.nonNull(variantColumnNames) ? variantColumnNames : Collections.emptyList();
+    this.variantColumnTypeList =
+        Objects.nonNull(variantColumnTypeList) ? variantColumnTypeList : Collections.emptyList();
   }
 
   public String getDatabase() {
@@ -152,6 +119,23 @@ public class CreateOrUpdateDevice extends Statement {
 
   public List<TSDataType[]> getVariantColumnTypeList() {
     return variantColumnTypeList;
+  }
+
+  /** Whether any device binds at least one variant column type in this request. */
+  public boolean hasVariantBinding() {
+    if (Objects.isNull(variantColumnTypeList)) {
+      return false;
+    }
+    for (final TSDataType[] types : variantColumnTypeList) {
+      if (Objects.nonNull(types)) {
+        for (final TSDataType type : types) {
+          if (Objects.nonNull(type)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   @Override

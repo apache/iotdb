@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.schema.table.TsTable;
@@ -91,10 +92,16 @@ public class TableDeviceSchemaValidator {
     // Indices of the variant columns written by this statement in table order, aligned with
     // variantColumnNameList; the cache is queried for only these columns
     final List<Integer> variantColumnIndices =
-        resolveVariantColumnIndices(
+        TableDeviceSchemaFetcher.resolveVariantColumnIndices(
             variantColumnNameList,
             attributeAndVariantColumnInfo.variantColumnIndexMap,
-            schemaValidation.getTableName());
+            columnName ->
+                new SemanticException(
+                    String.format(
+                        DataNodeQueryMessages
+                            .EXCEPTION_COLUMN_ARG_IS_NOT_A_VARIANT_COLUMN_OF_TABLE_ARG_929B64B3,
+                        columnName,
+                        schemaValidation.getTableName())));
 
     // In normal inserts, null attributes mean no-op. Raw null is reserved for explicit clears.
     final List<Object[]> attributeValueList =
@@ -109,7 +116,8 @@ public class TableDeviceSchemaValidator {
     }
     // 1. Classify devices whose cached schema snapshot is incomplete.
     ValidateResult validateResult =
-        findDevicesToFetch(schemaValidation, variantColumnIndices, attributeAndVariantColumnInfo);
+        findDevicesToFetch(
+            schemaValidation, deviceIdList, variantColumnIndices, attributeAndVariantColumnInfo);
     if (LOGGER.isDebugEnabled()) {
       LOGGER.debug(
           DataNodeQueryMessages.DEVICES_ARE_MISSING, validateResult.missingDeviceIndexList.size());
@@ -126,6 +134,7 @@ public class TableDeviceSchemaValidator {
         validateDeviceSnapshots(
             schemaValidation,
             validateResult,
+            deviceIdList,
             attributeValueList,
             variantColumnIndices,
             attributeAndVariantColumnInfo);
@@ -139,7 +148,7 @@ public class TableDeviceSchemaValidator {
           attributeAndVariantColumnInfo);
     }
 
-    // todo  call back
+    schemaValidation.validateVariantValues();
 
     if (!tableHasAttributeColumns && (context == null || !context.isTestInsert())) {
       validateResult.missingDeviceIndexList.forEach(
@@ -154,13 +163,13 @@ public class TableDeviceSchemaValidator {
   // Classifies devices whose cached schema snapshot is incomplete and thus need a full fetch.
   private ValidateResult findDevicesToFetch(
       final ITableDeviceSchemaValidation schemaValidation,
+      final List<Object[]> deviceIdList,
       final List<Integer> variantColumnIndices,
       final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo) {
     final ValidateResult result = new ValidateResult();
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final String database = schemaValidation.getDatabase();
     final String tableName = schemaValidation.getTableName();
-    final List<Object[]> deviceIdList = schemaValidation.getDeviceIdList();
     final List<String> variantColumnNameList = schemaValidation.getVariantColumnNameList();
     final boolean tableHasAttributeColumns = attributeAndVariantColumnInfo.hasAttributeColumn;
 
@@ -178,7 +187,10 @@ public class TableDeviceSchemaValidator {
         // Device-level miss, or the cached attribute / variant info is outdated or missing
         result.missingDeviceIndexList.add(i);
       } else {
-        final Map<String, TSDataType> variantTypes = new HashMap<>(variantColumnNameList.size());
+        final Map<String, TSDataType> variantTypes =
+            variantColumnNameList.isEmpty()
+                ? Collections.emptyMap()
+                : new HashMap<>(variantColumnNameList.size());
         for (int k = 0; k < variantColumnNameList.size(); k++) {
           variantTypes.put(variantColumnNameList.get(k), cached.getRight().get(k));
         }
@@ -233,75 +245,54 @@ public class TableDeviceSchemaValidator {
 
   // Maps the variant columns written by the statement to their indices in the table's variant
   // column order, aligned with variantColumnNameList.
-  private static List<Integer> resolveVariantColumnIndices(
-      final List<String> variantColumnNameList,
-      final Map<String, Integer> variantColumnIndexMap,
-      final String tableName) {
-    if (variantColumnNameList.isEmpty()) {
-      return Collections.emptyList();
-    }
-    final List<Integer> variantColumnIndices = new ArrayList<>(variantColumnNameList.size());
-    for (final String variantColumnName : variantColumnNameList) {
-      final Integer index = variantColumnIndexMap.get(variantColumnName);
-      if (Objects.isNull(index)) {
-        throw new SemanticException(
-            String.format(
-                DataNodeQueryMessages
-                    .EXCEPTION_COLUMN_ARG_IS_NOT_A_VARIANT_COLUMN_OF_TABLE_ARG_929B64B3,
-                variantColumnName,
-                tableName));
-      }
-      variantColumnIndices.add(index);
-    }
-    return variantColumnIndices;
-  }
-
   // Validates all devices in one pass: missing devices are collected for creation, complete
   // snapshots are checked against the written attribute values and variant types; devices to
   // create or update are assembled with their variant column types to bind.
   private ValidateResult validateDeviceSnapshots(
       final ITableDeviceSchemaValidation schemaValidation,
       final ValidateResult previousValidateResult,
+      final List<Object[]> deviceIdList,
       final List<Object[]> attributeValueList,
       final List<Integer> variantColumnIndices,
       final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo) {
     final ValidateResult result = new ValidateResult();
     result.missingDeviceIndexList.addAll(previousValidateResult.missingDeviceIndexList);
     result.deviceSnapshotMap.putAll(previousValidateResult.deviceSnapshotMap);
-    final List<Object[]> deviceIdList = schemaValidation.getDeviceIdList();
+
     final List<String> attributeKeyList = schemaValidation.getAttributeColumnNameList();
     final List<String> variantColumnNameList = schemaValidation.getVariantColumnNameList();
     final List<TSDataType[]> variantColumnTypeList = schemaValidation.getVariantColumnTypeList();
     final int variantColumnNum = attributeAndVariantColumnInfo.variantColumnIndexMap.size();
+
     for (int i = 0, deviceCount = deviceIdList.size(); i < deviceCount; i++) {
       final Pair<Map<String, Binary>, Map<String, TSDataType>> snapshot =
           previousValidateResult.deviceSnapshotMap.get(i);
-      final TSDataType[] variantColumnTypesToBind = new TSDataType[variantColumnNum];
+      final TSDataType[] variantColumnTypesToBind;
       final boolean needCreateOrUpdate;
       if (snapshot == null) {
         // Device does not exist yet: create it and bind all variant columns written for it
-        fillVariantColumnTypesToBind(
-            variantColumnTypesToBind,
-            i,
-            variantColumnNameList,
-            variantColumnIndices,
-            variantColumnTypeList);
+        variantColumnTypesToBind =
+            fillVariantColumnTypesToBind(
+                variantColumnNum,
+                i,
+                variantColumnNameList,
+                variantColumnIndices,
+                variantColumnTypeList);
         needCreateOrUpdate = true;
       } else {
         final boolean attributeUpdate =
             isAttributeUpdateRequired(
                 attributeKeyList, attributeValueList.get(i), snapshot.getLeft());
-        final boolean variantUpdate =
-            !variantColumnNameList.isEmpty()
-                && validateVariantColumns(
-                    schemaValidation,
-                    i,
-                    snapshot.getRight(),
-                    variantColumnNameList,
-                    variantColumnIndices,
-                    variantColumnTypeList,
-                    variantColumnTypesToBind);
-        needCreateOrUpdate = attributeUpdate || variantUpdate;
+        variantColumnTypesToBind =
+            validateVariantColumns(
+                schemaValidation,
+                i,
+                variantColumnNum,
+                snapshot.getRight(),
+                variantColumnNameList,
+                variantColumnIndices,
+                variantColumnTypeList);
+        needCreateOrUpdate = attributeUpdate || Objects.nonNull(variantColumnTypesToBind);
       }
       if (needCreateOrUpdate) {
         result.createOrUpdateDeviceIdList.add(deviceIdList.get(i));
@@ -313,22 +304,26 @@ public class TableDeviceSchemaValidator {
     return result;
   }
 
-  // Applies the bound types of the variant columns of one device to the write statement, fills
-  // the types to bind for unbound slots and returns whether any slot needs binding.
-  private static boolean validateVariantColumns(
+  // Applies the bound types of the variant columns of one device to the write statement and
+  // returns the types to bind, aligned with the table's variant columns, or null if no slot needs
+  // binding. The array is materialized only when the first slot to bind is found.
+  private static TSDataType[] validateVariantColumns(
       final ITableDeviceSchemaValidation schemaValidation,
       final int deviceIndex,
+      final int variantColumnNum,
       final Map<String, TSDataType> variantTypes,
       final List<String> variantColumnNameList,
       final List<Integer> variantColumnIndices,
-      final List<TSDataType[]> variantColumnTypeList,
-      final TSDataType[] variantColumnTypesToBind) {
+      final List<TSDataType[]> variantColumnTypeList) {
+    if (variantColumnNameList.isEmpty()) {
+      return null;
+    }
     final TSDataType[] parserTypes = variantColumnTypeList.get(deviceIndex);
     if (Objects.isNull(parserTypes)) {
-      return false;
+      return null;
     }
 
-    boolean needBind = false;
+    TSDataType[] variantColumnTypesToBind = null;
     for (int k = 0; k < variantColumnNameList.size(); k++) {
       final TSDataType parserType = parserTypes[k];
       if (Objects.isNull(parserType)) {
@@ -338,7 +333,9 @@ public class TableDeviceSchemaValidator {
       final TSDataType boundType = variantTypes.get(variantColumnNameList.get(k));
       if (Objects.isNull(boundType) || boundType == TSDataType.UNKNOWN) {
         // Confirmed unbound slot needs binding
-        needBind = true;
+        if (variantColumnTypesToBind == null) {
+          variantColumnTypesToBind = new TSDataType[variantColumnNum];
+        }
         variantColumnTypesToBind[variantColumnIndices.get(k)] = parserType;
       } else if (boundType != parserType) {
         // Pass the bound type back when it differs from the written type; the write path decides
@@ -346,29 +343,35 @@ public class TableDeviceSchemaValidator {
         schemaValidation.setVariantColumnType(deviceIndex, k, boundType);
       }
     }
-    return needBind;
+    return variantColumnTypesToBind;
   }
 
-  // All variant columns written for a new device shall be bound
-  private static void fillVariantColumnTypesToBind(
-      final TSDataType[] variantColumnTypesToBind,
+  // Collects the variant column types to bind for a new device, aligned with the table's variant
+  // columns, or null if the device binds no variant column
+  private static TSDataType[] fillVariantColumnTypesToBind(
+      final int variantColumnNum,
       final int deviceIndex,
       final List<String> variantColumnNameList,
       final List<Integer> variantColumnIndices,
       final List<TSDataType[]> variantColumnTypeList) {
     if (variantColumnNameList.isEmpty()) {
-      return;
+      return null;
     }
     final TSDataType[] parserTypes = variantColumnTypeList.get(deviceIndex);
     if (Objects.isNull(parserTypes)) {
-      return;
+      return null;
     }
+    TSDataType[] variantColumnTypesToBind = null;
     for (int k = 0, size = variantColumnNameList.size(); k < size; k++) {
       final TSDataType parserType = parserTypes[k];
       if (Objects.nonNull(parserType)) {
+        if (variantColumnTypesToBind == null) {
+          variantColumnTypesToBind = new TSDataType[variantColumnNum];
+        }
         variantColumnTypesToBind[variantColumnIndices.get(k)] = parserType;
       }
     }
+    return variantColumnTypesToBind;
   }
 
   static boolean isAttributeUpdateRequired(
@@ -466,24 +469,35 @@ public class TableDeviceSchemaValidator {
       throw new IoTDBRuntimeException(
           executionResult.status.getMessage(), executionResult.status.getCode());
     }
-    if (executionResult.status.isSetResponseData()) {
-      applyVariantColumnUpdateResults(
-          schemaValidation,
-          validateResult,
-          executionResult.status.getResponseData(),
-          variantColumnIndices,
-          attributeAndVariantColumnInfo);
-    }
+    // The SchemaRegion only puts a payload into the success status when some device conflicts, so
+    // an absent subStatus means an empty set of corrections
+    applyVariantColumnUpdateResults(
+        schemaValidation,
+        validateResult,
+        executionResult.status.isSetSubStatus()
+            ? executionResult.status.getSubStatus()
+            : Collections.emptyList(),
+        variantColumnIndices,
+        attributeAndVariantColumnInfo);
   }
 
+  // Second-RPC (CreateOrUpdateDevice) backfill: conflict corrections returned by the SchemaRegion
+  // override the submitted types in the local cache, while the other submitted types are merged
+  // into the cached snapshot the device had before the RPC
   private static void applyVariantColumnUpdateResults(
       final ITableDeviceSchemaValidation schemaValidation,
       final ValidateResult validateResult,
-      final byte[] responseData,
+      final List<TSStatus> statusesWithData,
       final List<Integer> variantColumnIndices,
       final TsTable.AttributeAndVariantInfo attributeAndVariantColumnInfo) {
-    final Map<List<String>, Map<String, TSDataType>> corrections =
-        VariantColumnUpdateSerde.deserialize(responseData);
+    final Map<IDeviceID, Map<String, TSDataType>> corrections =
+        statusesWithData.stream()
+            .filter(TSStatus::isSetResponseData)
+            .map(status -> VariantColumnUpdateSerde.deserialize(status.getResponseData()))
+            .flatMap(map -> map.entrySet().stream())
+            .collect(
+                Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (left, right) -> right));
+
     final TableDeviceSchemaCache cache = TableDeviceSchemaCache.getInstance();
     final String database = schemaValidation.getDatabase();
     final String tableName = schemaValidation.getTableName();
@@ -497,7 +511,7 @@ public class TableDeviceSchemaValidator {
       final IDeviceID deviceID = convertTagValuesToDeviceID(tableName, (String[]) rawDeviceId);
       final int deviceIndex = validateResult.createOrUpdateDeviceIndexList.get(p);
       final TSDataType[] variantColumnTypesToBind = validateResult.variantColumnTypesToBind.get(p);
-      final Map<String, TSDataType> correction = corrections.get(deviceIdKey(rawDeviceId));
+      final Map<String, TSDataType> correction = corrections.get(deviceID);
       if (correction != null) {
         // Another writer bound a different type concurrently, so the SchemaRegion result overrides
         // the submitted types
@@ -512,6 +526,7 @@ public class TableDeviceSchemaValidator {
             correction,
             variantColumnIndices);
       } else if (variantColumnNum > 0
+          && variantColumnTypesToBind != null
           && validateResult.deviceSnapshotMap.get(deviceIndex) != null) {
         // The submitted types are bound as requested; merge them into the local cache
         updateCacheWithBoundTypes(
@@ -588,14 +603,6 @@ public class TableDeviceSchemaValidator {
     }
   }
 
-  private static List<String> deviceIdKey(final Object[] deviceId) {
-    final List<String> key = new ArrayList<>(deviceId.length);
-    for (final Object segment : deviceId) {
-      key.add(Objects.isNull(segment) ? null : segment.toString());
-    }
-    return key;
-  }
-
   public static void checkObject4DeviceId(final Object[] deviceId) {
     throw new SemanticException(DataNodeQueryMessages.THE_OBJECT_TYPE_COLUMN_IS_NOT_SUPPORTED);
   }
@@ -613,7 +620,8 @@ public class TableDeviceSchemaValidator {
     final List<Object[]> createOrUpdateDeviceIdList = new ArrayList<>();
     final List<Integer> createOrUpdateDeviceIndexList = new ArrayList<>();
     final List<Object[]> createOrUpdateAttributeValueList = new ArrayList<>();
-    // Variant column types to bind per device, in table order
+    // Variant column types to bind per device, in table order; a null element means the device
+    // binds no variant column
     final List<TSDataType[]> variantColumnTypesToBind = new ArrayList<>();
   }
 }

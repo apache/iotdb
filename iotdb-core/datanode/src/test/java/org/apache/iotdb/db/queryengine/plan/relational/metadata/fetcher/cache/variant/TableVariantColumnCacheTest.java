@@ -23,8 +23,10 @@ import org.apache.tsfile.enums.TSDataType;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 public class TableVariantColumnCacheTest {
 
@@ -43,13 +45,19 @@ public class TableVariantColumnCacheTest {
   public void testUpdateReplacesWholeArray() {
     final TableVariantColumnCache cache =
         new TableVariantColumnCache(Collections.singletonList(TSDataType.INT32));
-    final int growDelta =
-        cache.updateVarColumnType(
-            Arrays.asList(TSDataType.INT32, TSDataType.DOUBLE, TSDataType.UNKNOWN));
+    // 17 entries cross the object alignment boundary of the backing byte[], so the estimated
+    // size delta is non-zero regardless of the object alignment of the JVM
+    final List<TSDataType> grownTypes =
+        new ArrayList<>(Collections.nCopies(17, TSDataType.UNKNOWN));
+    grownTypes.set(0, TSDataType.INT32);
+    grownTypes.set(1, TSDataType.DOUBLE);
+    final int growDelta = cache.updateVarColumnType(grownTypes);
     Assert.assertTrue(growDelta > 0);
-    Assert.assertEquals(
-        Arrays.asList(TSDataType.INT32, TSDataType.DOUBLE, TSDataType.UNKNOWN),
-        cache.getVarColumnType(Arrays.asList(0, 1, 2)));
+    final List<Integer> allIndices = new ArrayList<>(17);
+    for (int i = 0; i < 17; i++) {
+      allIndices.add(i);
+    }
+    Assert.assertEquals(grownTypes, cache.getVarColumnType(allIndices));
 
     final int shrinkDelta = cache.updateVarColumnType(Collections.singletonList(TSDataType.INT64));
     Assert.assertTrue(shrinkDelta < 0);

@@ -44,6 +44,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTablet
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalDeleteDataNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertTabletNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.CreateOrUpdateDevice;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Delete;
@@ -68,6 +69,7 @@ import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -291,6 +293,20 @@ public class PipePlanToStatementVisitor implements PlanVisitor<Object, Void> {
   @Override
   public CreateOrUpdateDevice visitCreateOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode node, final Void context) {
+    return new CreateOrUpdateDevice(
+        node.getDatabase(),
+        node.getTableName(),
+        node.getDeviceIdList(),
+        node.getAttributeNameList(),
+        node.getAttributeValueList(),
+        0,
+        Collections.emptyList(),
+        Collections.emptyList());
+  }
+
+  @Override
+  public CreateOrUpdateDevice visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode node, final Void context) {
     return new CreateOrUpdateDevice(
         node.getDatabase(),
         node.getTableName(),

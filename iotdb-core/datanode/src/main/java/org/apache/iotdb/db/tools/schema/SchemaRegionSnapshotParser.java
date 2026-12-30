@@ -115,11 +115,11 @@ public class SchemaRegionSnapshotParser {
     return null;
   }
 
-  // TODO: accept the variant column snapshot path and hand it to SRStatementGenerator
   public static SRStatementGenerator translate2Statements(
       final Path mtreePath,
       final Path tagFilePath,
       final Path attributePath,
+      final Path variantColumnPath,
       final PartialPath databasePath)
       throws IOException {
     if (mtreePath == null) {
@@ -131,6 +131,10 @@ public class SchemaRegionSnapshotParser {
     final File attributeFile =
         Objects.nonNull(attributePath) && attributePath.toFile().exists()
             ? attributePath.toFile()
+            : null;
+    final File variantColumnFile =
+        Objects.nonNull(variantColumnPath) && variantColumnPath.toFile().exists()
+            ? variantColumnPath.toFile()
             : null;
 
     if (!mtreefile.exists()) {
@@ -159,6 +163,15 @@ public class SchemaRegionSnapshotParser {
               attributeFile.getName(),
               SchemaConstant.DEVICE_ATTRIBUTE_SNAPSHOT));
     }
-    return new SRStatementGenerator(mtreefile, tagfile, attributeFile, databasePath);
+    if (variantColumnFile != null
+        && !variantColumnFile.getName().equals(SchemaConstant.VARIANT_COLUMN_SNAPSHOT)) {
+      throw new IllegalArgumentException(
+          String.format(
+              DataNodeMiscMessages.MISC_EXCEPTION_S_IS_NOT_ALLOWED_ONLY_SUPPORT_S_1B06E0B7,
+              variantColumnFile.getName(),
+              SchemaConstant.VARIANT_COLUMN_SNAPSHOT));
+    }
+    return new SRStatementGenerator(
+        mtreefile, tagfile, attributeFile, variantColumnFile, databasePath);
   }
 }

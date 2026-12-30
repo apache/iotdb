@@ -29,6 +29,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.execution.operator.schema.source.TableDeviceQuerySource;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Analysis;
@@ -39,6 +40,7 @@ import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -95,16 +97,17 @@ public class ShowDevice extends AbstractQueryDeviceWithCache {
   @Override
   public void setColumnHeaderList() {
     super.setColumnHeaderList();
+    // table is the SQL AST Table, non-null only for SQL SHOW DEVICES,
+    // internal lookup device -> int32
+    // user sql lookup device -> String
+    final TSDataType variantColumnType =
+        Objects.isNull(table) ? TSDataType.INT32 : TSDataType.STRING;
+    for (final String variantColumnName : getVariantColumnNames()) {
+      columnHeaderList.add(new ColumnHeader(variantColumnName, variantColumnType));
+    }
     if (needAligned()) {
       columnHeaderList.add(new ColumnHeader(ShowDevice.ALIGNED_HEADER, TSDataType.BOOLEAN));
       columnHeaderList.add(new ColumnHeader(ShowDevice.DATABASE_HEADER, TSDataType.STRING));
-    } else {
-      // Variant columns carry the bound type code of the device, UNKNOWN if unbound
-      final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName);
-      for (final String variantColumnName :
-          table.getAttributeAndVariantColumnInfo().variantColumnIndexMap.keySet()) {
-        columnHeaderList.add(new ColumnHeader(variantColumnName, TSDataType.INT32));
-      }
     }
   }
 
@@ -145,17 +148,16 @@ public class ShowDevice extends AbstractQueryDeviceWithCache {
     }
 
     final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName);
+    final List<TsTableColumnSchema> columnSchemaList =
+        columnHeaderList.stream()
+            .map(columnHeader -> table.getColumnSchema(columnHeader.getColumnName()))
+            .collect(Collectors.toList());
     results
         .subList(startIndex, endIndex)
         .forEach(
             result ->
                 TableDeviceQuerySource.transformToTableDeviceTsBlockColumns(
-                    result,
-                    tsBlockBuilder,
-                    columnHeaderList.stream()
-                        .map(columnHeader -> table.getColumnSchema(columnHeader.getColumnName()))
-                        .collect(Collectors.toList()),
-                    1));
+                    result, tsBlockBuilder, columnSchemaList, 1));
     return tsBlockBuilder.build();
   }
 

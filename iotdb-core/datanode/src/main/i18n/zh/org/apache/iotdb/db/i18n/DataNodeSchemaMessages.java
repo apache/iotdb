@@ -840,4 +840,7 @@ public final class DataNodeSchemaMessages {
 
   public static final String VARIANT_COLUMN_SNAPSHOT_VERSION_UNSUPPORTED_9BECA34F =
       "不支持的 variant 列快照版本 %d";
+
+  public static final String VARIANT_COLUMN_POINTER_SLOT_MISSING_B4E80F04 =
+      "variant 列指针 %d（设备 %s）指向表 %s 的 variant 列快照中不存在或已释放的槽位。";
 }

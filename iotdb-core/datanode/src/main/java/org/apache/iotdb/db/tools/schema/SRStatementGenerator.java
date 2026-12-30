@@ -44,7 +44,10 @@ import org.apache.iotdb.db.schemaengine.schemaregion.attribute.IDeviceAttributeS
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.IMemMNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.mnode.info.TableDeviceInfo;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.snapshot.MemMTreeSnapshotUtil;
+import org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn.IVariantColumnStore;
+import org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn.VariantColumnStore;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.Constants;
 import org.apache.tsfile.utils.Pair;
@@ -66,6 +69,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -105,6 +109,8 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
       new MemSchemaRegionStatistics(-1, SchemaEngine.getInstance().getSchemaEngineStatistics());
   private final IDeviceAttributeStore deviceAttributeStore =
       new DeviceAttributeStore(schemaRegionStatistics);
+  private final IVariantColumnStore variantColumnStore =
+      new VariantColumnStore(schemaRegionStatistics);
 
   // Help to record the state of traversing
   private final Deque<IMemMNode> ancestors = new ArrayDeque<>();
@@ -133,12 +139,15 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
   private List<Object[]> tableDeviceIdList = new ArrayList<>();
   private List<String> attributeNameList = null;
   private List<Object[]> attributeValueList = new ArrayList<>();
+  private List<String> variantColumnNames = null;
+  private List<TSDataType[]> variantColumnTypeList = new ArrayList<>();
   private boolean isClosed = false;
 
   public SRStatementGenerator(
       final File mtreeFile,
       final File tagFile,
       final File attributeFile,
+      final File variantColumnFile,
       final PartialPath databaseFullPath)
       throws IOException {
 
@@ -152,6 +161,9 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
 
     if (Objects.nonNull(attributeFile)) {
       deviceAttributeStore.loadFromSnapshot(attributeFile.getParentFile());
+    }
+    if (Objects.nonNull(variantColumnFile)) {
+      variantColumnStore.loadFromSnapshot(variantColumnFile.getParentFile());
     }
 
     this.databaseFullPath = databaseFullPath;
@@ -212,6 +224,7 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
               tagFileChannel.close();
             }
             deviceAttributeStore.clear();
+            variantColumnStore.clear();
           } catch (final IOException e) {
             lastExcept = e;
           } finally {
@@ -240,6 +253,7 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
           tagFileChannel.close();
         }
         deviceAttributeStore.clear();
+        variantColumnStore.clear();
       } catch (final IOException e) {
         lastExcept = e;
       } finally {
@@ -346,18 +360,25 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
   }
 
   private void emitDevice() {
-    if (Objects.nonNull(attributeNameList)) {
-      statements.add(
-          new CreateOrUpdateDevice(
-              databaseFullPath.getNodes()[1],
-              this.tableName,
-              tableDeviceIdList,
-              attributeNameList,
-              attributeValueList));
-      this.tableDeviceIdList = new ArrayList<>();
-      this.attributeNameList = null;
-      this.attributeValueList = new ArrayList<>();
+    if (tableDeviceIdList.isEmpty()) {
+      return;
     }
+    final boolean hasVariantBinding = Objects.nonNull(variantColumnNames);
+    statements.add(
+        new CreateOrUpdateDevice(
+            databaseFullPath.getNodes()[1],
+            this.tableName,
+            tableDeviceIdList,
+            attributeNameList,
+            attributeValueList,
+            hasVariantBinding ? variantColumnNames.size() : 0,
+            variantColumnNames,
+            hasVariantBinding ? variantColumnTypeList : Collections.emptyList()));
+    this.tableDeviceIdList = new ArrayList<>();
+    this.attributeNameList = null;
+    this.attributeValueList = new ArrayList<>();
+    this.variantColumnNames = null;
+    this.variantColumnTypeList = new ArrayList<>();
   }
 
   private class MNodeTranslator extends MNodeVisitor<List<Object>, PartialPath> {
@@ -449,12 +470,14 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
       final IDeviceMNode<?> deviceMNode = node.getAsDeviceMNode();
       if (deviceMNode.isUseTemplate()) {
         return Collections.singletonList(new ActivateTemplateStatement(path));
-      } else if (deviceMNode.getDeviceInfo() instanceof TableDeviceInfo
-          && ((TableDeviceInfo<?>) deviceMNode.getDeviceInfo()).getAttributePointer() > -1) {
+      } else if (deviceMNode.getDeviceInfo() instanceof TableDeviceInfo) {
+        final TableDeviceInfo<?> deviceInfo = (TableDeviceInfo<?>) deviceMNode.getDeviceInfo();
         final Map<String, Binary> tableAttributes =
-            deviceAttributeStore.getAttributes(
-                ((TableDeviceInfo<?>) deviceMNode.getDeviceInfo()).getAttributePointer());
-        if (tableAttributes.isEmpty()) {
+            deviceInfo.getAttributePointer() > -1
+                ? deviceAttributeStore.getAttributes(deviceInfo.getAttributePointer())
+                : new HashMap<>();
+        final TSDataType[] variantColumnTypes = getVariantColumnTypes(deviceInfo);
+        if (tableAttributes.isEmpty() && Objects.isNull(variantColumnTypes)) {
           return null;
         }
         if (Objects.isNull(attributeNameList)) {
@@ -475,11 +498,43 @@ public class SRStatementGenerator implements Iterator<Object>, Iterable<Object> 
             });
         attributeValueList.add(attributeValues.toArray());
         tableDeviceIdList.add(Arrays.copyOfRange(path.getNodes(), 3, path.getNodeLength()));
+        variantColumnTypeList.add(variantColumnTypes);
         if (tableDeviceIdList.size() >= MAX_SCHEMA_BATCH_SIZE) {
           emitDevice();
         }
       }
       return null;
+    }
+
+    // Returns the bound types of the device's variant columns aligned with variantColumnNames, or
+    // null if the device binds no variant column
+    private TSDataType[] getVariantColumnTypes(final TableDeviceInfo<?> deviceInfo) {
+      if (deviceInfo.getVariantColumnPointer() < 0) {
+        return null;
+      }
+      final Map<String, TSDataType> deviceVariantTypes =
+          variantColumnStore.getDeviceVarColumns(tableName, deviceInfo.getVariantColumnPointer());
+      if (deviceVariantTypes.isEmpty()) {
+        return null;
+      }
+      final List<String> candidateColumnNames =
+          Objects.nonNull(variantColumnNames)
+              ? variantColumnNames
+              : new ArrayList<>(deviceVariantTypes.keySet());
+      final TSDataType[] variantColumnTypes = new TSDataType[candidateColumnNames.size()];
+      boolean hasBinding = false;
+      for (int i = 0; i < candidateColumnNames.size(); i++) {
+        final TSDataType type = deviceVariantTypes.get(candidateColumnNames.get(i));
+        if (Objects.nonNull(type) && !TSDataType.UNKNOWN.equals(type)) {
+          variantColumnTypes[i] = type;
+          hasBinding = true;
+        }
+      }
+      if (!hasBinding) {
+        return null;
+      }
+      variantColumnNames = candidateColumnNames;
+      return variantColumnTypes;
     }
   }
 

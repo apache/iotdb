@@ -87,6 +87,9 @@ public abstract class AbstractTraverseDevice extends Statement {
   // If there are no attribute columns, we can skip returning it to save time
   private List<String> attributeColumns;
 
+  // VARIANT column names in table column order
+  private List<String> variantColumnNames;
+
   // For sql-input show device usage
   protected AbstractTraverseDevice(
       final NodeLocation location, final Table table, final Expression where) {
@@ -199,6 +202,14 @@ public abstract class AbstractTraverseDevice extends Statement {
 
   public List<String> getAttributeColumns() {
     return attributeColumns;
+  }
+
+  public void setVariantColumnNames(final List<String> variantColumnNames) {
+    this.variantColumnNames = variantColumnNames;
+  }
+
+  public List<String> getVariantColumnNames() {
+    return variantColumnNames;
   }
 
   public List<ColumnHeader> getColumnHeaderList() {

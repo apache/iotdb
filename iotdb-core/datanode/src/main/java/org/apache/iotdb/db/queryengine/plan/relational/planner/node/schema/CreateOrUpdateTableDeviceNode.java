@@ -31,7 +31,6 @@ import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegionPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionPlanType;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionPlanVisitor;
 
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Constants;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
@@ -40,40 +39,28 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.stream.Collectors;
 
 import static org.apache.iotdb.db.storageengine.dataregion.memtable.DeviceIDFactory.convertRawDeviceIDs2PartitionKeys;
 
 public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISchemaRegionPlan {
 
-  private final String database;
+  // Package-private so subclasses (e.g. CreateOrUpdateTableDeviceVariantNode) share the layout
+  final String database;
 
-  private final String tableName;
+  final String tableName;
 
-  private final List<Object[]> deviceIdList;
+  final List<Object[]> deviceIdList;
 
-  private final List<String> attributeNameList;
+  final List<String> attributeNameList;
 
-  private final List<Object[]> attributeValueList;
+  final List<Object[]> attributeValueList;
 
-  // Total number of VARIANT columns of the table, needed to initialize the variant types array of
-  // a newly created device
-  private final int variantColumnNum;
-
-  // VARIANT column names in TsTable variant column order, aligned with variantColumnNum
-  private final List<String> variantColumnNames;
-
-  // Variant binding payload: for each device, the concrete types to bind aligned with the table's
-  // VARIANT columns in TsTable order; a null element means no binding for that column
-  private final List<TSDataType[]> variantColumnTypeList;
-
-  private TRegionReplicaSet regionReplicaSet;
+  TRegionReplicaSet regionReplicaSet;
 
   private transient List<IDeviceID> partitionKeyList;
 
@@ -87,60 +74,12 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
       final List<Object[]> deviceIdList,
       final List<String> attributeNameList,
       final List<Object[]> attributeValueList) {
-    this(
-        id,
-        database,
-        tableName,
-        deviceIdList,
-        attributeNameList,
-        attributeValueList,
-        0,
-        Collections.emptyList(),
-        null);
-  }
-
-  public CreateOrUpdateTableDeviceNode(
-      final PlanNodeId id,
-      final String database,
-      final String tableName,
-      final List<Object[]> deviceIdList,
-      final List<String> attributeNameList,
-      final List<Object[]> attributeValueList,
-      final int variantColumnNum,
-      final List<TSDataType[]> variantColumnTypeList) {
-    this(
-        id,
-        database,
-        tableName,
-        deviceIdList,
-        attributeNameList,
-        attributeValueList,
-        variantColumnNum,
-        Collections.emptyList(),
-        variantColumnTypeList);
-  }
-
-  public CreateOrUpdateTableDeviceNode(
-      final PlanNodeId id,
-      final String database,
-      final String tableName,
-      final List<Object[]> deviceIdList,
-      final List<String> attributeNameList,
-      final List<Object[]> attributeValueList,
-      final int variantColumnNum,
-      final List<String> variantColumnNames,
-      final List<TSDataType[]> variantColumnTypeList) {
     super(id);
     this.database = database;
     this.tableName = tableName;
     this.deviceIdList = deviceIdList;
     this.attributeNameList = attributeNameList;
     this.attributeValueList = attributeValueList;
-    this.variantColumnNum = variantColumnNum;
-    this.variantColumnNames =
-        Objects.isNull(variantColumnNames) ? Collections.emptyList() : variantColumnNames;
-    this.variantColumnTypeList =
-        Objects.isNull(variantColumnTypeList) ? Collections.emptyList() : variantColumnTypeList;
   }
 
   // In this constructor, we don't need to truncate tailing nulls for deviceIdList, because this
@@ -153,64 +92,12 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
       final List<Object[]> deviceIdList,
       final List<String> attributeNameList,
       final List<Object[]> attributeValueList) {
-    this(
-        id,
-        regionReplicaSet,
-        database,
-        tableName,
-        deviceIdList,
-        attributeNameList,
-        attributeValueList,
-        0,
-        Collections.emptyList(),
-        null);
-  }
-
-  public CreateOrUpdateTableDeviceNode(
-      final PlanNodeId id,
-      final TRegionReplicaSet regionReplicaSet,
-      final String database,
-      final String tableName,
-      final List<Object[]> deviceIdList,
-      final List<String> attributeNameList,
-      final List<Object[]> attributeValueList,
-      final int variantColumnNum,
-      final List<TSDataType[]> variantColumnTypeList) {
-    this(
-        id,
-        regionReplicaSet,
-        database,
-        tableName,
-        deviceIdList,
-        attributeNameList,
-        attributeValueList,
-        variantColumnNum,
-        Collections.emptyList(),
-        variantColumnTypeList);
-  }
-
-  public CreateOrUpdateTableDeviceNode(
-      final PlanNodeId id,
-      final TRegionReplicaSet regionReplicaSet,
-      final String database,
-      final String tableName,
-      final List<Object[]> deviceIdList,
-      final List<String> attributeNameList,
-      final List<Object[]> attributeValueList,
-      final int variantColumnNum,
-      final List<String> variantColumnNames,
-      final List<TSDataType[]> variantColumnTypeList) {
     super(id);
     this.database = database;
     this.tableName = tableName;
     this.deviceIdList = deviceIdList;
     this.attributeNameList = attributeNameList;
     this.attributeValueList = attributeValueList;
-    this.variantColumnNum = variantColumnNum;
-    this.variantColumnNames =
-        Objects.isNull(variantColumnNames) ? Collections.emptyList() : variantColumnNames;
-    this.variantColumnTypeList =
-        Objects.isNull(variantColumnTypeList) ? Collections.emptyList() : variantColumnTypeList;
     this.regionReplicaSet = regionReplicaSet;
   }
 
@@ -237,18 +124,6 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
 
   public List<Object[]> getAttributeValueList() {
     return attributeValueList;
-  }
-
-  public int getVariantColumnNum() {
-    return variantColumnNum;
-  }
-
-  public List<String> getVariantColumnNames() {
-    return variantColumnNames;
-  }
-
-  public List<TSDataType[]> getVariantColumnTypeList() {
-    return variantColumnTypeList;
   }
 
   @Override
@@ -282,10 +157,7 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
         tableName,
         deviceIdList,
         attributeNameList,
-        attributeValueList,
-        variantColumnNum,
-        variantColumnNames,
-        variantColumnTypeList);
+        attributeValueList);
   }
 
   @Override
@@ -301,6 +173,18 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
   @Override
   protected void serializeAttributes(final ByteBuffer byteBuffer) {
     PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE.serialize(byteBuffer);
+    writeAttributes(byteBuffer);
+  }
+
+  @Override
+  protected void serializeAttributes(final DataOutputStream stream) throws IOException {
+    PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE.serialize(stream);
+    writeAttributes(stream);
+  }
+
+  // Shared by the subclasses that extend the layout with extra trailing fields before the plan node
+  // id
+  protected void writeAttributes(final ByteBuffer byteBuffer) {
     ReadWriteIOUtils.write(database, byteBuffer);
     ReadWriteIOUtils.write(tableName, byteBuffer);
     ReadWriteIOUtils.write(deviceIdList.size(), byteBuffer);
@@ -323,29 +207,9 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
         ReadWriteIOUtils.writeObject(null, byteBuffer);
       }
     }
-    ReadWriteIOUtils.write(variantColumnNum, byteBuffer);
-    ReadWriteIOUtils.write(variantColumnNames.size(), byteBuffer);
-    for (final String variantColumnName : variantColumnNames) {
-      ReadWriteIOUtils.write(variantColumnName, byteBuffer);
-    }
-    for (int i = 0; i < deviceIdList.size(); i++) {
-      final TSDataType[] variantColumnTypes =
-          i < variantColumnTypeList.size() ? variantColumnTypeList.get(i) : null;
-      for (int j = 0; j < variantColumnNum; j++) {
-        final TSDataType variantColumnType =
-            Objects.nonNull(variantColumnTypes) && j < variantColumnTypes.length
-                ? variantColumnTypes[j]
-                : null;
-        ReadWriteIOUtils.write(
-            Objects.isNull(variantColumnType) ? (byte) -1 : variantColumnType.getType(),
-            byteBuffer);
-      }
-    }
   }
 
-  @Override
-  protected void serializeAttributes(final DataOutputStream stream) throws IOException {
-    PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE.serialize(stream);
+  protected void writeAttributes(final DataOutputStream stream) throws IOException {
     ReadWriteIOUtils.write(database, stream);
     ReadWriteIOUtils.write(tableName, stream);
     ReadWriteIOUtils.write(deviceIdList.size(), stream);
@@ -367,26 +231,31 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
         ReadWriteIOUtils.writeObject(Constants.NONE, stream);
       }
     }
-    ReadWriteIOUtils.write(variantColumnNum, stream);
-    ReadWriteIOUtils.write(variantColumnNames.size(), stream);
-    for (final String variantColumnName : variantColumnNames) {
-      ReadWriteIOUtils.write(variantColumnName, stream);
-    }
-    for (int i = 0; i < deviceIdList.size(); i++) {
-      final TSDataType[] variantColumnTypes =
-          i < variantColumnTypeList.size() ? variantColumnTypeList.get(i) : null;
-      for (int j = 0; j < variantColumnNum; j++) {
-        final TSDataType variantColumnType =
-            Objects.nonNull(variantColumnTypes) && j < variantColumnTypes.length
-                ? variantColumnTypes[j]
-                : null;
-        ReadWriteIOUtils.write(
-            Objects.isNull(variantColumnType) ? (byte) -1 : variantColumnType.getType(), stream);
-      }
+  }
+
+  protected static final class CommonAttributes {
+
+    final String database;
+    final String tableName;
+    final List<Object[]> deviceIdList;
+    final List<String> attributeNameList;
+    final List<Object[]> attributeValueList;
+
+    CommonAttributes(
+        final String database,
+        final String tableName,
+        final List<Object[]> deviceIdList,
+        final List<String> attributeNameList,
+        final List<Object[]> attributeValueList) {
+      this.database = database;
+      this.tableName = tableName;
+      this.deviceIdList = deviceIdList;
+      this.attributeNameList = attributeNameList;
+      this.attributeValueList = attributeValueList;
     }
   }
 
-  public static CreateOrUpdateTableDeviceNode deserialize(final ByteBuffer buffer) {
+  protected static CommonAttributes readAttributes(final ByteBuffer buffer) {
     final String database = ReadWriteIOUtils.readString(buffer);
     final String tableName = ReadWriteIOUtils.readString(buffer);
     final int deviceNum = ReadWriteIOUtils.readInt(buffer);
@@ -415,36 +284,23 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
       }
       attributeValueList.add(deviceAttributeValues);
     }
-    final int variantColumnNum = ReadWriteIOUtils.readInt(buffer);
-    final int variantColumnNameNum = ReadWriteIOUtils.readInt(buffer);
-    final List<String> variantColumnNames = new ArrayList<>(variantColumnNameNum);
-    for (int i = 0; i < variantColumnNameNum; i++) {
-      variantColumnNames.add(ReadWriteIOUtils.readString(buffer));
-    }
-    final List<TSDataType[]> variantColumnTypeList = new ArrayList<>(deviceNum);
-    for (int i = 0; i < deviceNum; i++) {
-      final TSDataType[] variantColumnTypes = new TSDataType[variantColumnNum];
-      for (int j = 0; j < variantColumnNum; j++) {
-        final byte typeCode = ReadWriteIOUtils.readByte(buffer);
-        variantColumnTypes[j] = typeCode < 0 ? null : TSDataType.getTsDataType(typeCode);
-      }
-      variantColumnTypeList.add(variantColumnTypes);
-    }
+    return new CommonAttributes(
+        database, tableName, deviceIdList, attributeNameList, attributeValueList);
+  }
+
+  public static CreateOrUpdateTableDeviceNode deserialize(final ByteBuffer buffer) {
+    final CommonAttributes attributes = readAttributes(buffer);
     final PlanNodeId planNodeId = PlanNodeId.deserialize(buffer);
     return new CreateOrUpdateTableDeviceNode(
         planNodeId,
-        database,
-        tableName,
-        deviceIdList,
-        attributeNameList,
-        attributeValueList,
-        variantColumnNum,
-        variantColumnNames,
-        variantColumnTypeList);
+        attributes.database,
+        attributes.tableName,
+        attributes.deviceIdList,
+        attributes.attributeNameList,
+        attributes.attributeValueList);
   }
 
-  @Override
-  public List<WritePlanNode> splitByPartition(final IAnalysis analysis) {
+  protected Map<TRegionReplicaSet, List<Integer>> partitionDeviceIndices(final IAnalysis analysis) {
     final Map<TRegionReplicaSet, List<Integer>> splitMap = new HashMap<>();
     final List<IDeviceID> partitionKeyList = getPartitionKeyList();
     for (int i = 0; i < partitionKeyList.size(); i++) {
@@ -455,16 +311,19 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
               .getSchemaRegionReplicaSet(database, partitionKeyList.get(i));
       splitMap.computeIfAbsent(regionReplicaSet, k -> new ArrayList<>()).add(i);
     }
+    return splitMap;
+  }
+
+  @Override
+  public List<WritePlanNode> splitByPartition(final IAnalysis analysis) {
+    final Map<TRegionReplicaSet, List<Integer>> splitMap = partitionDeviceIndices(analysis);
     final List<WritePlanNode> result = new ArrayList<>(splitMap.size());
     for (final Map.Entry<TRegionReplicaSet, List<Integer>> entry : splitMap.entrySet()) {
       final List<Object[]> subDeviceIdList = new ArrayList<>(entry.getValue().size());
       final List<Object[]> subAttributeValueList = new ArrayList<>(entry.getValue().size());
-      final List<TSDataType[]> subVariantColumnTypeList = new ArrayList<>(entry.getValue().size());
       for (final Integer index : entry.getValue()) {
         subDeviceIdList.add(deviceIdList.get(index));
         subAttributeValueList.add(attributeValueList.get(index));
-        subVariantColumnTypeList.add(
-            index < variantColumnTypeList.size() ? variantColumnTypeList.get(index) : null);
       }
       result.add(
           new CreateOrUpdateTableDeviceNode(
@@ -474,10 +333,7 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
               tableName,
               subDeviceIdList,
               attributeNameList,
-              subAttributeValueList,
-              variantColumnNum,
-              variantColumnNames,
-              subVariantColumnTypeList));
+              subAttributeValueList));
     }
     return result;
   }
@@ -504,24 +360,8 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
         && Objects.equals(deviceIdList, node.deviceIdList)
         && Objects.equals(attributeNameList, node.attributeNameList)
         && Objects.equals(attributeValueList, node.attributeValueList)
-        && variantColumnNum == node.variantColumnNum
-        && Objects.equals(variantColumnNames, node.variantColumnNames)
-        && variantColumnTypeListEquals(variantColumnTypeList, node.variantColumnTypeList)
         && Objects.equals(regionReplicaSet, node.regionReplicaSet)
         && Objects.equals(partitionKeyList, node.partitionKeyList);
-  }
-
-  private static boolean variantColumnTypeListEquals(
-      final List<TSDataType[]> left, final List<TSDataType[]> right) {
-    if (left.size() != right.size()) {
-      return false;
-    }
-    for (int i = 0; i < left.size(); i++) {
-      if (!Arrays.equals(left.get(i), right.get(i))) {
-        return false;
-      }
-    }
-    return true;
   }
 
   @Override
@@ -533,9 +373,6 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
         deviceIdList,
         attributeNameList,
         attributeValueList,
-        variantColumnNum,
-        variantColumnNames,
-        variantColumnTypeList.stream().map(Arrays::hashCode).collect(Collectors.toList()),
         regionReplicaSet,
         partitionKeyList);
   }
