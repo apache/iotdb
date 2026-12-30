@@ -373,6 +373,11 @@ public class ConfigurationFileUtils {
       // load hot modified properties
       if (loadHotModifiedPropertiesFunc != null) {
         loadHotModifiedPropertiesFunc.loadHotModifiedProperties(mergedProps);
+        // A loader can drop an invalid setting while applying the rest of the update.
+        newConfigItems.keySet().retainAll(mergedProps.keySet());
+        if (newConfigItems.isEmpty()) {
+          return;
+        }
       }
 
       // generate new configuration file content in memory

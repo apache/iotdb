@@ -2007,6 +2007,7 @@ compressor=LZ4
 # Changes apply to subsequent compression operations. Existing pages remain readable.
 # The default is 22. The supported range is [-131072, 22]. Negative levels favor speed,
 # and 0 selects the ZSTD library default (3). Pipe transfer compression is configured separately.
+# Invalid values log a warning and leave the current level unchanged.
 # effectiveMode: hot_reload
 # Datatype: int
 zstd_compression_level=22

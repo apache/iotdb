@@ -137,10 +137,15 @@ public class IoTDBSetConfigurationIT {
         statement.execute("SET CONFIGURATION \"zstd_compression_level\"=\"3\"");
         assertAppliedConfiguration(0, key, "3");
         assertAppliedConfiguration(dataNodeId, key, "3");
-        assertSetConfigurationFailed(
-            statement, "SET CONFIGURATION \"zstd_compression_level\"=\"23\"", key);
-        assertAppliedConfiguration(0, key, "3");
-        assertAppliedConfiguration(dataNodeId, key, "3");
+        for (String invalid : Arrays.asList("23", "abc")) {
+          statement.execute("SET CONFIGURATION \"zstd_compression_level\"=\"" + invalid + "\"");
+          assertAppliedConfiguration(0, key, "3");
+          assertAppliedConfiguration(dataNodeId, key, "3");
+          for (AbstractNodeWrapper node : EnvFactory.getEnv().getNodeWrapperList()) {
+            assertTrue(checkConfigFileContains(node, key + "=3"));
+            assertFalse(checkConfigFileContains(node, key + "=" + invalid));
+          }
+        }
 
         statement.execute("INSERT INTO root.zstd_level.d(time,s) VALUES (2,22)");
         statement.execute("FLUSH root.zstd_level");

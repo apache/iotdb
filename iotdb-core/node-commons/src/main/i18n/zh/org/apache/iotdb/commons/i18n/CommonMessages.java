@@ -379,6 +379,6 @@ public final class CommonMessages {
       EXCEPTION_PATTERN_MATCHING_THRESHOLD_MUST_BE_GREATER_THAN_0_BUT_WAS_ARG_793E5A4D =
           "pattern_matching_threshold 必须大于 0，但实际为 %d。";
   public static final String
-      EXCEPTION_ZSTD_COMPRESSION_LEVEL_MUST_BE_AN_INTEGER_BUT_WAS_ARG_978DCF25 =
-          "zstd_compression_level 必须为整数，但实际为 %s。";
+      LOG_IGNORING_INVALID_ZSTD_COMPRESSION_LEVEL_ARG_KEEPING_LEVEL_ARG_3536FD6F =
+          "忽略无效的 zstd_compression_level 值 '{}'，继续使用压缩级别 {}。";
 }

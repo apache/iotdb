@@ -573,27 +573,24 @@ public class CommonDescriptor {
                 String.valueOf(config.getSubscriptionConsensusIdleSafeTimeBarrierIntervalMs()))));
   }
 
-  /** Validate on both node types before SET CONFIGURATION persists a cluster-wide change. */
+  /** Keep the current level when the configured value is malformed or outside the ZSTD range. */
   public void loadZstdCompressionLevel(TrimProperties properties) throws IOException {
     final String key = "zstd_compression_level";
     final String value =
         properties.getProperty(key, ConfigurationFileUtils.getConfigurationDefaultValue(key));
-    final int level;
+    final TSFileConfig tsFileConfig = TSFileDescriptor.getInstance().getConfig();
     try {
-      level = Integer.parseInt(value);
-      TSFileDescriptor.getInstance().getConfig().setZstdCompressionLevel(level);
-    } catch (NumberFormatException e) {
-      throw new IOException(
-          String.format(
-              CommonMessages
-                  .EXCEPTION_ZSTD_COMPRESSION_LEVEL_MUST_BE_AN_INTEGER_BUT_WAS_ARG_978DCF25,
-              value),
-          e);
+      tsFileConfig.setZstdCompressionLevel(Integer.parseInt(value));
     } catch (IllegalArgumentException e) {
-      throw new IOException(e.getMessage(), e);
+      LOGGER.warn(
+          CommonMessages.LOG_IGNORING_INVALID_ZSTD_COMPRESSION_LEVEL_ARG_KEEPING_LEVEL_ARG_3536FD6F,
+          value,
+          tsFileConfig.getZstdCompressionLevel());
+      // Keep the invalid value out of SHOW CONFIGURATION and the file written by SET CONFIGURATION.
+      properties.remove(key);
     }
-    // Removing the property on reload also restores the default in SHOW CONFIGURATION.
-    ConfigurationFileUtils.updateAppliedProperties(key, Integer.toString(level));
+    ConfigurationFileUtils.updateAppliedProperties(
+        key, Integer.toString(tsFileConfig.getZstdCompressionLevel()));
   }
 
   static float parseSubscriptionCacheMemoryUsagePercentage(final String value) throws IOException {

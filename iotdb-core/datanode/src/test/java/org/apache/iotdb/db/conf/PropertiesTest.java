@@ -29,6 +29,10 @@ import org.apache.iotdb.commons.utils.RegionMigrationFileRemoveRateLimiter;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceConfig;
 import org.apache.iotdb.db.conf.rest.IoTDBRestServiceDescriptor;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -39,6 +43,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.junit.Assert;
 import org.junit.Test;
+import org.slf4j.LoggerFactory;
 
 import java.util.Properties;
 
@@ -52,11 +57,25 @@ public class PropertiesTest {
     final TSFileConfig config = TSFileDescriptor.getInstance().getConfig();
     final int originalLevel = config.getZstdCompressionLevel();
     final TrimProperties properties = new TrimProperties();
+    final Logger logger = (Logger) LoggerFactory.getLogger(CommonDescriptor.class);
+    final Level originalLogLevel = logger.getLevel();
+    final ListAppender<ILoggingEvent> warnings = new ListAppender<>();
+    logger.setLevel(Level.WARN);
+    warnings.start();
+    logger.addAppender(warnings);
     try {
       Assert.assertEquals("22", ConfigurationFileUtils.getConfigurationDefaultValue(key));
       Assert.assertEquals(
           ConfigurationFileUtils.EffectiveModeType.HOT_RELOAD,
           ConfigurationFileUtils.getConfigurationItemsFromTemplate(false).get(key).effectiveMode);
+
+      config.setZstdCompressionLevel(22);
+      properties.setProperty(key, "abc");
+      descriptor.loadProperties(properties);
+      Assert.assertEquals(22, config.getZstdCompressionLevel());
+      Assert.assertEquals("22", ConfigurationFileUtils.getAppliedProperties().get(key));
+      Assert.assertEquals(1, warnings.list.size());
+      Assert.assertEquals(Level.WARN, warnings.list.get(0).getLevel());
 
       properties.setProperty(key, " 5 ");
       descriptor.loadProperties(properties);
@@ -67,22 +86,30 @@ public class PropertiesTest {
       Assert.assertEquals(3, config.getZstdCompressionLevel());
       Assert.assertEquals("3", ConfigurationFileUtils.getAppliedProperties().get(key));
 
-      for (String invalid : new String[] {"23", "abc"}) {
+      for (String invalid : new String[] {"23", "-131073", "abc", "2147483648"}) {
+        warnings.list.clear();
         properties.setProperty(key, invalid);
-        QueryProcessException error =
-            Assert.assertThrows(
-                QueryProcessException.class, () -> descriptor.loadHotModifiedProps(properties));
-        Assert.assertTrue(error.getMessage().contains(key));
-        Assert.assertTrue(error.getMessage().contains(invalid));
+        descriptor.loadHotModifiedProps(properties);
+        Assert.assertEquals(1, warnings.list.size());
+        final ILoggingEvent warning = warnings.list.get(0);
+        Assert.assertEquals(Level.WARN, warning.getLevel());
+        Assert.assertTrue(warning.getFormattedMessage().contains(key));
+        Assert.assertTrue(warning.getFormattedMessage().contains(invalid));
         Assert.assertEquals(3, config.getZstdCompressionLevel());
         Assert.assertEquals("3", ConfigurationFileUtils.getAppliedProperties().get(key));
       }
 
+      properties.setProperty(key, "7");
+      descriptor.loadHotModifiedProps(properties);
+      Assert.assertEquals(7, config.getZstdCompressionLevel());
       properties.remove(key);
       descriptor.loadHotModifiedProps(properties);
       Assert.assertEquals(22, config.getZstdCompressionLevel());
       Assert.assertEquals("22", ConfigurationFileUtils.getAppliedProperties().get(key));
     } finally {
+      logger.detachAppender(warnings);
+      logger.setLevel(originalLogLevel);
+      warnings.stop();
       config.setZstdCompressionLevel(originalLevel);
       ConfigurationFileUtils.updateAppliedProperties(key, Integer.toString(originalLevel));
     }

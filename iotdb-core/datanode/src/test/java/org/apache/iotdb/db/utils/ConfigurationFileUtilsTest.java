@@ -77,6 +77,25 @@ public class ConfigurationFileUtilsTest {
   }
 
   @Test
+  public void testUpdateConfigurationSkipsOnlySettingsDroppedByLoader() throws Exception {
+    dir.mkdirs();
+    File file = new File(dir, CommonConfig.SYSTEM_CONFIG_NAME);
+    generateFile(file, "zstd_compression_level=3\npattern_matching_threshold=1000\n");
+    Properties changes = new Properties();
+    changes.setProperty("zstd_compression_level", "abc");
+    changes.setProperty("pattern_matching_threshold", "2000");
+    ConfigurationFileUtils.updateConfiguration(
+        file, changes, merged -> merged.remove("zstd_compression_level"));
+
+    Properties persisted = new Properties();
+    try (FileReader reader = new FileReader(file)) {
+      persisted.load(reader);
+    }
+    Assert.assertEquals("3", persisted.getProperty("zstd_compression_level"));
+    Assert.assertEquals("2000", persisted.getProperty("pattern_matching_threshold"));
+  }
+
+  @Test
   public void checkIoTDBSystemTemplateFileFormat() throws IOException {
     Map<String, ConfigurationFileUtils.DefaultConfigurationItem> configurationItemsFromTemplate =
         ConfigurationFileUtils.getConfigurationItemsFromTemplate(false);
