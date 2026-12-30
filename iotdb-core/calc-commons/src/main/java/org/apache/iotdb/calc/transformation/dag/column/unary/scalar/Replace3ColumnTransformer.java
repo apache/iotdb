@@ -105,6 +105,7 @@ public class Replace3ColumnTransformer extends TernaryColumnTransformer {
 
   @Override
   protected void checkType() {
+    super.checkType();
     // do nothing
   }
 }

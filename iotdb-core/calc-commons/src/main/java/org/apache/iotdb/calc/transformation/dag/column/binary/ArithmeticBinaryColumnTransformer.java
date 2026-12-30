@@ -70,6 +70,7 @@ public abstract class ArithmeticBinaryColumnTransformer extends BinaryColumnTran
 
   @Override
   protected void checkType() {
+    super.checkType();
     if (!leftTransformer.isReturnTypeNumeric() || !rightTransformer.isReturnTypeNumeric()) {
       throw new UnsupportedOperationException(CalcMessages.UNSUPPORTED_TYPE_BINARY);
     }

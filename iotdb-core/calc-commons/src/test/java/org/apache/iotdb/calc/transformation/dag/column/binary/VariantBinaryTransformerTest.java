@@ -159,16 +159,18 @@ public class VariantBinaryTransformerTest {
   }
 
   @Test
-  public void testUnresolvedVariantRejectedAtExecution() {
+  public void testUnresolvedVariantRejectedAtBuild() {
     Column values = variantNumericColumn();
     Column literal = new LongColumn(3, Optional.empty(), new long[] {7, 7, 7});
 
-    CompareGreaterThanColumnTransformer compare =
-        new CompareGreaterThanColumnTransformer(
-            BOOLEAN,
-            new FixedColumnTransformer(VARIANT, values),
-            new FixedColumnTransformer(INT64, literal));
-    compare.addReferenceCount();
-    assertThrows(UnSupportedDataTypeException.class, compare::tryEvaluate);
+    // the child declared type VARIANT placeholder (unresolved superType) is rejected when the
+    // transformer is built (checkType)
+    assertThrows(
+        UnSupportedDataTypeException.class,
+        () ->
+            new CompareGreaterThanColumnTransformer(
+                BOOLEAN,
+                new FixedColumnTransformer(VARIANT, values),
+                new FixedColumnTransformer(INT64, literal)));
   }
 }

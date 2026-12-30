@@ -69,7 +69,7 @@ public class ${className} extends UnaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    // do nothing
+    super.checkType();
   }
 
   public static ${type.dataType} transform(${type.dataType} value){

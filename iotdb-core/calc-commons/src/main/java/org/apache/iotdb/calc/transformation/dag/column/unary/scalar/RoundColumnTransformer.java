@@ -73,6 +73,7 @@ public class RoundColumnTransformer extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
+    super.checkType();
     if (!leftTransformer.isReturnTypeNumeric() || !rightTransformer.isReturnTypeNumeric()) {
       throw new UnsupportedOperationException(CalcMessages.UNSUPPORTED_TYPE_BINARY);
     }

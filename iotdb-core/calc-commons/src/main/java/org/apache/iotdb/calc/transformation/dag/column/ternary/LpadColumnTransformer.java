@@ -88,5 +88,7 @@ public class LpadColumnTransformer extends TernaryColumnTransformer {
   }
 
   @Override
-  protected void checkType() {}
+  protected void checkType() {
+    super.checkType();
+  }
 }

@@ -1057,6 +1057,66 @@ public class TypeServices {
                     };
               };
 
+  /**
+   * Writes the absolute value of the value at {@code position} into {@code builder}. The declared
+   * type of the column drives both the read getter and the result width, so the logical type is
+   * preserved (e.g. INT32 in, INT32 out).
+   */
+  public static final TypeService<UnaryNumericValueTransformer> ABS_VALUE_TRANSFORMER_SERVICE =
+      type ->
+          switch (type.getTypeEnum()) {
+            case DOUBLE ->
+                (column, builder, position) ->
+                    builder.writeDouble(Math.abs(type.getDouble(column, position)));
+            case FLOAT ->
+                (column, builder, position) ->
+                    builder.writeFloat(Math.abs(type.getFloat(column, position)));
+            case INT32 ->
+                (column, builder, position) ->
+                    builder.writeInt(Math.abs(type.getInt(column, position)));
+            case INT64, TIMESTAMP ->
+                (column, builder, position) ->
+                    builder.writeLong(Math.abs(type.getLong(column, position)));
+            case BOOLEAN, DATE, TEXT, STRING, BLOB, OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
+                // unsupported input type: leave the row unwritten, same as before
+                (column, builder, position) -> {};
+          };
+
+  /**
+   * Writes the sign of the value at {@code position} into {@code builder}. The declared type of the
+   * column drives both the read getter and the result width, so the logical type is preserved (e.g.
+   * INT32 in, INT32 out).
+   */
+  public static final TypeService<UnaryNumericValueTransformer> SIGN_VALUE_TRANSFORMER_SERVICE =
+      type ->
+          switch (type.getTypeEnum()) {
+            case DOUBLE ->
+                (column, builder, position) ->
+                    builder.writeDouble(Math.signum(type.getDouble(column, position)));
+            case FLOAT ->
+                (column, builder, position) ->
+                    builder.writeFloat(Math.signum(type.getFloat(column, position)));
+            case INT32 ->
+                (column, builder, position) ->
+                    builder.writeInt((int) Math.signum(type.getInt(column, position)));
+            case INT64 ->
+                (column, builder, position) ->
+                    builder.writeLong((long) Math.signum(type.getLong(column, position)));
+            case BOOLEAN,
+                DATE,
+                TIMESTAMP,
+                TEXT,
+                STRING,
+                BLOB,
+                OBJECT,
+                VARIANT,
+                ROW,
+                UNKNOWN,
+                VECTOR ->
+                // unsupported input type: leave the row unwritten, same as before
+                (column, builder, position) -> {};
+          };
+
   /** Writes a statistics value into a reusable primitive result. */
   public static final TypeService<StatisticsValueSetter> STATISTICS_VALUE_SETTER_SERVICE =
       type ->
@@ -4792,6 +4852,8 @@ public class TypeServices {
     RANGE_FRAME_COMPARATOR_SERVICE.check();
     DEFAULT_ENCODING_BY_TYPE_SERVICE.check();
     DEFAULT_VALUE_WRITER_SERVICE.check();
+    ABS_VALUE_TRANSFORMER_SERVICE.check();
+    SIGN_VALUE_TRANSFORMER_SERVICE.check();
     INTERMEDIATE_VALUE_WRITER_SERVICE.check();
     INTERMEDIATE_VALUE_INITIALIZER_SERVICE.check();
     CAST_INPUT_SERVICE.check();
@@ -5163,6 +5225,12 @@ public class TypeServices {
   @FunctionalInterface
   public interface PrimitiveColumnValueSetter {
     TsPrimitiveType set(TsPrimitiveType target, Column column, int position);
+  }
+
+  /** Writes a type-preserving unary numeric transform of the value at {@code position}. */
+  @FunctionalInterface
+  public interface UnaryNumericValueTransformer {
+    void transform(Column column, ColumnBuilder builder, int position);
   }
 
   @FunctionalInterface

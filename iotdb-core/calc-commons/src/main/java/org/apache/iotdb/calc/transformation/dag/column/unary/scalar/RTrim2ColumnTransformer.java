@@ -37,6 +37,7 @@ public class RTrim2ColumnTransformer extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
+    super.checkType();
     // do nothing
   }
 

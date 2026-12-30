@@ -98,7 +98,7 @@ public class ${className} extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    // do nothing
+    super.checkType();
   }
 
   public static ${first.dataType} transform(${first.dataType} left, ${second.dataType} right) {
@@ -243,7 +243,7 @@ public class ${className} extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    // do nothing
+    super.checkType();
   }
 
   public static ${second.dataType} transform(${first.dataType} left, ${second.dataType} right) {
@@ -350,7 +350,7 @@ public class ${className} extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
-    // do nothing
+    super.checkType();
   }
 
   public static ${resultType} transform(${first.dataType} left, ${second.dataType} right) {

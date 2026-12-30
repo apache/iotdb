@@ -24,7 +24,6 @@ import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransfor
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
 public class AsinColumnTransformer extends UnaryColumnTransformer {
@@ -55,14 +54,6 @@ public class AsinColumnTransformer extends UnaryColumnTransformer {
   }
 
   private void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    if (TSDataType.DOUBLE.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.asin(column.getDouble(i)));
-    } else if (TSDataType.FLOAT.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.asin(column.getFloat(i)));
-    } else if (TSDataType.INT32.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.asin(column.getInt(i)));
-    } else if (TSDataType.INT64.equals(column.getDataType())) {
-      columnBuilder.writeDouble(Math.asin((double) column.getLong(i)));
-    }
+    columnBuilder.writeDouble(Math.asin(getChildType().getDouble(column, i)));
   }
 }

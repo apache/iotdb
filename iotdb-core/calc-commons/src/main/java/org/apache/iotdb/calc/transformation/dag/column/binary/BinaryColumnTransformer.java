@@ -20,12 +20,9 @@
 package org.apache.iotdb.calc.transformation.dag.column.binary;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
-import org.apache.iotdb.calc.transformation.dag.column.DeclaredTypeVariantColumn;
-import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
 public abstract class BinaryColumnTransformer extends ColumnTransformer {
@@ -34,18 +31,11 @@ public abstract class BinaryColumnTransformer extends ColumnTransformer {
 
   protected final ColumnTransformer rightTransformer;
 
-  /** Declared data types of the children, used to adapt their VariantColumns before transform. */
-  private final TSDataType leftDataType;
-
-  private final TSDataType rightDataType;
-
   protected BinaryColumnTransformer(
       Type returnType, ColumnTransformer leftTransformer, ColumnTransformer rightTransformer) {
     super(returnType);
     this.leftTransformer = leftTransformer;
     this.rightTransformer = rightTransformer;
-    this.leftDataType = InternalTypeManager.getTSDataType(leftTransformer.getType());
-    this.rightDataType = InternalTypeManager.getTSDataType(rightTransformer.getType());
     checkType();
   }
 
@@ -55,9 +45,8 @@ public abstract class BinaryColumnTransformer extends ColumnTransformer {
     rightTransformer.tryEvaluate();
     // attention: get positionCount before calling getColumn
     int positionCount = leftTransformer.getColumnCachePositionCount();
-    Column leftColumn = DeclaredTypeVariantColumn.adapt(leftTransformer.getColumn(), leftDataType);
-    Column rightColumn =
-        DeclaredTypeVariantColumn.adapt(rightTransformer.getColumn(), rightDataType);
+    Column leftColumn = leftTransformer.getColumn();
+    Column rightColumn = rightTransformer.getColumn();
 
     ColumnBuilder builder = returnType.createColumnBuilder(positionCount);
     doTransform(leftColumn, rightColumn, builder, positionCount);
@@ -69,12 +58,11 @@ public abstract class BinaryColumnTransformer extends ColumnTransformer {
     leftTransformer.evaluateWithSelection(selection);
     // attention: get positionCount before calling getColumn
     int positionCount = leftTransformer.getColumnCachePositionCount();
-    Column leftColumn = DeclaredTypeVariantColumn.adapt(leftTransformer.getColumn(), leftDataType);
+    Column leftColumn = leftTransformer.getColumn();
     // When the rightTransformer has the same constant as the leftTransformer, the leftTransformer's
     // cache will be cleared, so need to getColumn before evaluate rightTransformer.
     rightTransformer.evaluateWithSelection(selection);
-    Column rightColumn =
-        DeclaredTypeVariantColumn.adapt(rightTransformer.getColumn(), rightDataType);
+    Column rightColumn = rightTransformer.getColumn();
 
     ColumnBuilder builder = returnType.createColumnBuilder(positionCount);
     doTransform(leftColumn, rightColumn, builder, positionCount, selection);
@@ -92,6 +80,16 @@ public abstract class BinaryColumnTransformer extends ColumnTransformer {
       ColumnBuilder builder,
       int positionCount,
       boolean[] selection);
+
+  /**
+   * Rejects a child whose declared type is still the VARIANT placeholder (unresolved superType).
+   * Subclasses overriding this must call {@code super.checkType()} first.
+   */
+  @Override
+  protected void checkType() {
+    checkChildType(leftTransformer.getType());
+    checkChildType(rightTransformer.getType());
+  }
 
   public ColumnTransformer getLeftTransformer() {
     return leftTransformer;

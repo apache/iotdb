@@ -23,6 +23,7 @@ import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.commons.exception.SemanticException;
 
 import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
@@ -149,5 +150,44 @@ public class VariantCastTransformerTest {
     assertEquals(3, result.getPositionCount());
     assertEquals(42.0, result.getDouble(0), 0.0);
     assertTrue(result.isNull(1));
+  }
+
+  @Test
+  public void testCastOnRleWrappedVariantColumn() {
+    // A single repeated variant value comes as an RLE column wrapping the VariantColumn.
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 1);
+    builder.writeBinary(new Binary("RUN", StandardCharsets.UTF_8));
+    Column rleColumn = new RunLengthEncodedColumn(builder.build(), 3);
+
+    TryCastFunctionColumnTransformer cast =
+        new TryCastFunctionColumnTransformer(
+            DOUBLE, new FixedColumnTransformer(VARIANT, rleColumn), ZoneId.systemDefault());
+    cast.addReferenceCount();
+    cast.tryEvaluate();
+
+    Column result = cast.getColumn();
+    assertEquals(3, result.getPositionCount());
+    // the row-level type of the wrapped value drives the cast: TEXT is not convertible to DOUBLE
+    assertTrue(result.isNull(0));
+    assertTrue(result.isNull(1));
+    assertTrue(result.isNull(2));
+  }
+
+  @Test
+  public void testCastRleWrappedNumericVariantToText() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 1);
+    builder.writeInt(42);
+    Column rleColumn = new RunLengthEncodedColumn(builder.build(), 2);
+
+    CastFunctionColumnTransformer cast =
+        new CastFunctionColumnTransformer(
+            TEXT, new FixedColumnTransformer(INT64, rleColumn), ZoneId.systemDefault());
+    cast.addReferenceCount();
+    cast.tryEvaluate();
+
+    Column result = cast.getColumn();
+    assertEquals(2, result.getPositionCount());
+    assertEquals("42", result.getBinary(0).getStringValue(StandardCharsets.UTF_8));
+    assertEquals("42", result.getBinary(1).getStringValue(StandardCharsets.UTF_8));
   }
 }

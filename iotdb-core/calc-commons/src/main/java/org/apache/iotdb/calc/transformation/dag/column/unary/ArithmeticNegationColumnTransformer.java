@@ -58,6 +58,7 @@ public class ArithmeticNegationColumnTransformer extends UnaryColumnTransformer 
 
   @Override
   protected final void checkType() {
+    super.checkType();
     if (!childColumnTransformer.isReturnTypeNumeric()) {
       throw new UnsupportedOperationException(
           CalcMessages.EXCEPTION_UNSUPPORTED_TYPE_FF7F518D

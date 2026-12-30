@@ -41,6 +41,7 @@ public class Like2ColumnTransformer extends BinaryColumnTransformer {
 
   @Override
   protected void checkType() {
+    super.checkType();
     if (!isCharType(leftTransformer.getType())) {
       throw new UnsupportedOperationException(
           CalcMessages.EXCEPTION_UNSUPPORTED_TYPE_FF7F518D

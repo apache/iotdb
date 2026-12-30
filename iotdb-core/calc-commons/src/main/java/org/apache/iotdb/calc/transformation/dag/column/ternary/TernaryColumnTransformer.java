@@ -91,6 +91,17 @@ public abstract class TernaryColumnTransformer extends ColumnTransformer {
       int positionCount,
       boolean[] selection);
 
+  /**
+   * Rejects a child whose declared type is still the VARIANT placeholder (unresolved superType).
+   * Subclasses overriding this must call {@code super.checkType()} first.
+   */
+  @Override
+  protected void checkType() {
+    checkChildType(firstColumnTransformer.getType());
+    checkChildType(secondColumnTransformer.getType());
+    checkChildType(thirdColumnTransformer.getType());
+  }
+
   public ColumnTransformer getFirstColumnTransformer() {
     return firstColumnTransformer;
   }

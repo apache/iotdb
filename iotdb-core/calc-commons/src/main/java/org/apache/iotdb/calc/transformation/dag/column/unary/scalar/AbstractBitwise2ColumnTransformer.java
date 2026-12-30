@@ -35,6 +35,7 @@ public abstract class AbstractBitwise2ColumnTransformer extends BinaryColumnTran
 
   @Override
   protected void checkType() {
+    super.checkType();
     // do nothing
   }
 

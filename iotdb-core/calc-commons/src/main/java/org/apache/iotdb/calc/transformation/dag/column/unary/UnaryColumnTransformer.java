@@ -20,35 +20,24 @@
 package org.apache.iotdb.calc.transformation.dag.column.unary;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
-import org.apache.iotdb.calc.transformation.dag.column.DeclaredTypeVariantColumn;
-import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
 public abstract class UnaryColumnTransformer extends ColumnTransformer {
   protected ColumnTransformer childColumnTransformer;
 
-  /**
-   * Declared data type of the child expression. A VariantColumn carrying a refined superType is
-   * adapted to a view reporting this type before {@code doTransform}, so subclasses keep
-   * dispatching on {@code column.getDataType()}.
-   */
-  private final TSDataType childDataType;
-
   protected UnaryColumnTransformer(Type returnType, ColumnTransformer childColumnTransformer) {
     super(returnType);
     this.childColumnTransformer = childColumnTransformer;
-    this.childDataType = InternalTypeManager.getTSDataType(childColumnTransformer.getType());
     checkType();
   }
 
   @Override
   public void evaluate() {
     childColumnTransformer.tryEvaluate();
-    Column column = adaptChildColumn(childColumnTransformer.getColumn());
+    Column column = childColumnTransformer.getColumn();
     ColumnBuilder columnBuilder = returnType.createColumnBuilder(column.getPositionCount());
     doTransform(column, columnBuilder);
     initializeColumnCache(columnBuilder.build());
@@ -57,7 +46,7 @@ public abstract class UnaryColumnTransformer extends ColumnTransformer {
   @Override
   public void evaluateWithSelection(boolean[] selection) {
     childColumnTransformer.evaluateWithSelection(selection);
-    Column column = adaptChildColumn(childColumnTransformer.getColumn());
+    Column column = childColumnTransformer.getColumn();
     ColumnBuilder columnBuilder = returnType.createColumnBuilder(column.getPositionCount());
     doTransform(column, columnBuilder, selection);
     initializeColumnCache(columnBuilder.build());
@@ -65,21 +54,26 @@ public abstract class UnaryColumnTransformer extends ColumnTransformer {
   }
 
   /**
-   * Adapts a VariantColumn child to a view reporting the refined superType, so {@code doTransform}
-   * keeps dispatching on {@code column.getDataType()}. Transformers that handle VARIANT inputs
-   * themselves (e.g. CAST) override this to receive the raw column.
+   * The declared type of the child expression. Transformers read the child column through this type
+   * ({@code getChildType().getLong(column, i)}): a VariantColumn reports {@code getDataType() ==
+   * VARIANT} but its getters read the value by the row's logical type.
    */
-  protected Column adaptChildColumn(Column column) {
-    return DeclaredTypeVariantColumn.adapt(column, childDataType);
+  protected Type getChildType() {
+    return childColumnTransformer.getType();
   }
 
   public ColumnTransformer getChildColumnTransformer() {
     return childColumnTransformer;
   }
 
+  /**
+   * Rejects a child whose declared type is still the VARIANT placeholder (unresolved superType).
+   * Subclasses overriding this must call {@code super.checkType()} first; CAST reads a VARIANT
+   * child value by value through each value's actual type and is the only exception.
+   */
   @Override
   protected void checkType() {
-    // do nothing
+    checkChildType(getChildType());
   }
 
   protected abstract void doTransform(Column column, ColumnBuilder columnBuilder);

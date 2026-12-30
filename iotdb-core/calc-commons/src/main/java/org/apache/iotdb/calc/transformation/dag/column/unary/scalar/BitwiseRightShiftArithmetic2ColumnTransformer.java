@@ -24,8 +24,8 @@ import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 
 public class BitwiseRightShiftArithmetic2ColumnTransformer
     extends AbstractBitwise2ColumnTransformer {
@@ -38,25 +38,27 @@ public class BitwiseRightShiftArithmetic2ColumnTransformer
   @Override
   protected void transform(
       Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, int i) {
-    if (TSDataType.INT32.equals(leftColumn.getDataType())) {
-      int leftValue = leftColumn.getInt(i);
-      if (TSDataType.INT32.equals(rightColumn.getDataType())) {
-        int rightValue = rightColumn.getInt(i);
+    Type leftType = getLeftTransformer().getType();
+    Type rightType = getRightTransformer().getType();
+    if (leftType.getTypeEnum() == TypeEnum.INT32) {
+      int leftValue = leftType.getInt(leftColumn, i);
+      if (rightType.getTypeEnum() == TypeEnum.INT32) {
+        int rightValue = rightType.getInt(rightColumn, i);
         columnBuilder.writeInt(
             BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
-      } else if (TSDataType.INT64.equals(rightColumn.getDataType())) {
-        long rightValue = rightColumn.getLong(i);
+      } else if (rightType.getTypeEnum() == TypeEnum.INT64) {
+        long rightValue = rightType.getLong(rightColumn, i);
         columnBuilder.writeInt(
             BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
       }
-    } else if (TSDataType.INT64.equals(leftColumn.getDataType())) {
-      long leftValue = leftColumn.getLong(i);
-      if (TSDataType.INT32.equals(rightColumn.getDataType())) {
-        int rightValue = rightColumn.getInt(i);
+    } else if (leftType.getTypeEnum() == TypeEnum.INT64) {
+      long leftValue = leftType.getLong(leftColumn, i);
+      if (rightType.getTypeEnum() == TypeEnum.INT32) {
+        int rightValue = rightType.getInt(rightColumn, i);
         columnBuilder.writeLong(
             BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
-      } else if (TSDataType.INT64.equals(rightColumn.getDataType())) {
-        long rightValue = rightColumn.getLong(i);
+      } else if (rightType.getTypeEnum() == TypeEnum.INT64) {
+        long rightValue = rightType.getLong(rightColumn, i);
         columnBuilder.writeLong(
             BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
       }

@@ -80,15 +80,16 @@ public class VariantScalarTransformerTest {
   }
 
   @Test
-  public void testUnresolvedVariantRejectedAtExecution() {
+  public void testUnresolvedVariantRejectedAtBuild() {
     VariantColumnBuilder builder = new VariantColumnBuilder(null, 1);
     builder.writeInt(1);
     Column variantColumn = builder.build();
 
-    SinColumnTransformer sin =
-        new SinColumnTransformer(DOUBLE, new FixedColumnTransformer(VARIANT, variantColumn));
-    sin.addReferenceCount();
-    assertThrows(UnSupportedDataTypeException.class, sin::tryEvaluate);
+    // the child declared type VARIANT placeholder (unresolved superType) is rejected when the
+    // transformer is built (checkType)
+    assertThrows(
+        UnSupportedDataTypeException.class,
+        () -> new SinColumnTransformer(DOUBLE, new FixedColumnTransformer(VARIANT, variantColumn)));
   }
 
   @Test

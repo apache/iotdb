@@ -33,6 +33,7 @@ public abstract class LogicBinaryColumnTransformer extends BinaryColumnTransform
 
   @Override
   protected void checkType() {
+    super.checkType();
     if (!leftTransformer.typeEquals(TypeEnum.BOOLEAN)
         || !rightTransformer.typeEquals(TypeEnum.BOOLEAN)) {
       throw new UnsupportedOperationException(CalcMessages.UNSUPPORTED_TYPE_BINARY);

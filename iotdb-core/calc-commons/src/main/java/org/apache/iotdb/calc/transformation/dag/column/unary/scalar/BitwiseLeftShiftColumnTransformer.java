@@ -24,7 +24,6 @@ import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
 public class BitwiseLeftShiftColumnTransformer extends AbstractBitwiseColumnTransformer {
@@ -36,12 +35,17 @@ public class BitwiseLeftShiftColumnTransformer extends AbstractBitwiseColumnTran
 
   @Override
   protected void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    if (TSDataType.INT32.equals(column.getDataType())) {
-      int leftValue = column.getInt(i);
-      columnBuilder.writeInt(BitwiseUtils.bitwiseLeftShiftTransform(leftValue, rightValue));
-    } else if (TSDataType.INT64.equals(column.getDataType())) {
-      long leftValue = column.getLong(i);
-      columnBuilder.writeLong(BitwiseUtils.bitwiseLeftShiftTransform(leftValue, rightValue));
+    Type childType = getChildType();
+    switch (childType.getTypeEnum()) {
+      case INT32 ->
+          columnBuilder.writeInt(
+              BitwiseUtils.bitwiseLeftShiftTransform(childType.getInt(column, i), rightValue));
+      case INT64 ->
+          columnBuilder.writeLong(
+              BitwiseUtils.bitwiseLeftShiftTransform(childType.getLong(column, i), rightValue));
+      default -> {
+        // unsupported input type: leave the row unwritten
+      }
     }
   }
 }
