@@ -209,7 +209,7 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
       sourceAttributes.put("source.realtime.enable", "false");
       sourceAttributes.put("user", "root");
       processorAttributes.put("processor", "do-nothing-processor");
-      processorAttributes.put("processor.output.rate-limit-bytes-per-second", "2048");
+      processorAttributes.put("processor.output.parsed-event-rate-limit-bytes-per-second", "2048");
       sinkAttributes.put("sink", "iotdb-thrift-sink");
       sinkAttributes.put("sink.format", "tablet");
       sinkAttributes.put("sink.batch.enable", "false");

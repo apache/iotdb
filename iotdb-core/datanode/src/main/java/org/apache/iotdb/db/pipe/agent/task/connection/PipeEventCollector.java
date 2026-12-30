@@ -383,6 +383,11 @@ public class PipeEventCollector implements EventCollector {
     }
   }
 
+  public long getProcessorOutputRateLimitWaitTimeInNanos() {
+    return PipeProcessorOutputRateLimiter.getPendingRequestWaitTimeInNanos(
+        pipeName, creationTime, this);
+  }
+
   public long getCollectInvocationCount() {
     return collectInvocationCount.get();
   }

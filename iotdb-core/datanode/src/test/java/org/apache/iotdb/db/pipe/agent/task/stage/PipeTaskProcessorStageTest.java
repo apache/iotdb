@@ -62,6 +62,8 @@ public class PipeTaskProcessorStageTest {
     return PipeTaskProcessorStage.getOutputRateLimitBytesPerSecond(
         processor,
         new PipeParameters(
-            Map.of(PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_KEY, rate)));
+            Map.of(
+                PipeProcessorConstant.PROCESSOR_PARSED_EVENT_RATE_LIMIT_BYTES_PER_SECOND_KEY,
+                rate)));
   }
 }

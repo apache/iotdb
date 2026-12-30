@@ -383,14 +383,25 @@ public class PipeProcessorSubtask extends PipeReportableSubtask {
   }
 
   void onProcessorOutputRateLimitYield() {
-    final long retryDelayInNanos =
+    final long hotReloadCheckIntervalInNanos =
         TimeUnit.MILLISECONDS.toNanos(
             Math.max(1, PipeConfig.getInstance().getRateLimiterHotReloadCheckIntervalMs()));
+    final long pendingRequestWaitTimeInNanos =
+        outputEventCollector.getProcessorOutputRateLimitWaitTimeInNanos();
+    final long retryDelayInNanos =
+        Math.max(1, Math.min(hotReloadCheckIntervalInNanos, pendingRequestWaitTimeInNanos));
     outputRateLimitRetryTimeInNanos = System.nanoTime() + retryDelayInNanos;
   }
 
   boolean isWaitingForProcessorOutputRateLimit() {
     return System.nanoTime() < outputRateLimitRetryTimeInNanos;
+  }
+
+  long getOutputRateLimitRetryDelayInNanos() {
+    final long retryTimeInNanos = outputRateLimitRetryTimeInNanos;
+    return retryTimeInNanos == Long.MIN_VALUE
+        ? Long.MAX_VALUE
+        : Math.max(0, retryTimeInNanos - System.nanoTime());
   }
 
   public boolean isStoppedByException() {

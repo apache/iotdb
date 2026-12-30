@@ -165,6 +165,53 @@ public class PipeProcessorSubtaskExecutionGuardTest {
   }
 
   @Test
+  public void testOutputRateLimitRetryUsesPendingRequestWaitTime() {
+    final CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    final int originalCheckInterval = config.getRateLimiterHotReloadCheckIntervalMs();
+    final String pipeName = "rateLimitRetryDelay";
+    final long creationTime = System.nanoTime();
+    final long rateLimitBytesPerSecond = 1L << 20;
+    final Object firstRegion = new Object();
+    final UnboundedBlockingPendingQueue<Event> outputQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeEventCollector collector =
+        new PipeEventCollector(
+            outputQueue, creationTime, 0, 0, pipeName, true, false, rateLimitBytesPerSecond, false);
+    final ParserSubtask subtask =
+        new ParserSubtask(pipeName, () -> null, new DoNothingProcessor(), creationTime, collector);
+
+    try {
+      config.setRateLimiterHotReloadCheckIntervalMs(1000);
+      Assert.assertTrue(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName,
+              creationTime,
+              rateLimitBytesPerSecond,
+              rateLimitBytesPerSecond,
+              firstRegion,
+              () -> true));
+      Assert.assertFalse(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName,
+              creationTime,
+              rateLimitBytesPerSecond,
+              rateLimitBytesPerSecond / 4,
+              collector,
+              () -> true));
+
+      subtask.onProcessorOutputRateLimitYield();
+      final long retryDelayInNanos = subtask.getOutputRateLimitRetryDelayInNanos();
+      Assert.assertTrue(retryDelayInNanos > 0);
+      Assert.assertTrue(retryDelayInNanos < TimeUnit.MILLISECONDS.toNanos(500));
+    } finally {
+      subtask.close();
+      outputQueue.discardAllEvents();
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+      config.setRateLimiterHotReloadCheckIntervalMs(originalCheckInterval);
+    }
+  }
+
+  @Test
   public void testRateLimitResumesAtPendingTabletAndCommitsInOrder() throws Exception {
     final String pipeName = "rateLimitResume";
     final long creationTime = 1;

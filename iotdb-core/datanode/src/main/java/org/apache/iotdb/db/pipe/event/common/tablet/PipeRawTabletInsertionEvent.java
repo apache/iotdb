@@ -61,6 +61,7 @@ public class PipeRawTabletInsertionEvent extends PipeInsertionEvent
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(PipeRawTabletInsertionEvent.class);
   private Tablet tablet;
+  private volatile long tabletMemoryUsageInBytes = -1;
   private String deviceId; // Only used when the tablet is released.
   private final boolean isAligned;
 
@@ -307,9 +308,7 @@ public class PipeRawTabletInsertionEvent extends PipeInsertionEvent
   @Override
   public boolean internallyIncreaseResourceReferenceCount(final String holderMessage) {
     PipeDataNodeResourceManager.memory()
-        .forceResize(
-            allocatedMemoryBlock,
-            PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet) + INSTANCE_SIZE);
+        .forceResize(allocatedMemoryBlock, getTabletMemoryUsageInBytes());
     if (Objects.nonNull(pipeName)) {
       PipeDataNodeSinglePipeMetrics.getInstance()
           .increaseRawTabletEventCount(pipeName, creationTime);
@@ -323,9 +322,23 @@ public class PipeRawTabletInsertionEvent extends PipeInsertionEvent
   }
 
   public long getTabletMemoryUsageInBytes() {
-    return tablet == null
-        ? INSTANCE_SIZE
-        : PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet) + INSTANCE_SIZE;
+    final Tablet currentTablet = tablet;
+    if (currentTablet == null) {
+      return INSTANCE_SIZE;
+    }
+
+    long memoryUsageInBytes = tabletMemoryUsageInBytes;
+    if (memoryUsageInBytes < 0) {
+      synchronized (this) {
+        memoryUsageInBytes = tabletMemoryUsageInBytes;
+        if (memoryUsageInBytes < 0) {
+          memoryUsageInBytes =
+              PipeMemoryWeightUtil.calculateTabletSizeInBytes(currentTablet) + INSTANCE_SIZE;
+          tabletMemoryUsageInBytes = memoryUsageInBytes;
+        }
+      }
+    }
+    return memoryUsageInBytes;
   }
 
   @Override

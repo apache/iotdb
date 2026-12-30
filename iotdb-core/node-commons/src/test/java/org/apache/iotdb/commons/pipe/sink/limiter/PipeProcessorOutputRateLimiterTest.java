@@ -20,6 +20,8 @@ package org.apache.iotdb.commons.pipe.sink.limiter;
 
 import org.junit.Test;
 
+import java.util.concurrent.TimeUnit;
+
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -46,6 +48,44 @@ public class PipeProcessorOutputRateLimiterTest {
       assertTrue(
           PipeProcessorOutputRateLimiter.tryAcquire(
               pipeName, creationTime, 10, 5, secondRegion, () -> true));
+    } finally {
+      PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, firstRegion);
+      PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, secondRegion);
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+    }
+  }
+
+  @Test
+  public void testPendingRequestWaitTimeTracksQuotaDeficit() {
+    final String pipeName = "processorOutputRateLimiterWaitTimeTest";
+    final long creationTime = System.nanoTime();
+    final Object firstRegion = new Object();
+    final Object secondRegion = new Object();
+    final long throughputBytesPerSecond = 1L << 20;
+
+    try {
+      assertTrue(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName,
+              creationTime,
+              throughputBytesPerSecond,
+              throughputBytesPerSecond,
+              firstRegion,
+              () -> true));
+      assertFalse(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName,
+              creationTime,
+              throughputBytesPerSecond,
+              throughputBytesPerSecond / 2,
+              secondRegion,
+              () -> true));
+
+      final long waitTimeInNanos =
+          PipeProcessorOutputRateLimiter.getPendingRequestWaitTimeInNanos(
+              pipeName, creationTime, secondRegion);
+      assertTrue(waitTimeInNanos > 0);
+      assertTrue(waitTimeInNanos < TimeUnit.MILLISECONDS.toNanos(500));
     } finally {
       PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, firstRegion);
       PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, secondRegion);

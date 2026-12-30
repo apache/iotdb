@@ -143,7 +143,7 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
 
     final double rateLimit =
         parameters.getDoubleOrDefault(
-            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_KEY,
+            PipeProcessorConstant.PROCESSOR_PARSED_EVENT_RATE_LIMIT_BYTES_PER_SECOND_KEY,
             PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE);
     if (!Double.isFinite(rateLimit)) {
       throw new PipeException(

@@ -91,6 +91,17 @@ public class PipeProcessorOutputRateLimiter {
     }
   }
 
+  public static long getPendingRequestWaitTimeInNanos(
+      final String pipeName, final long creationTime, final Object requester) {
+    if (pipeName == null || requester == null) {
+      return 0;
+    }
+
+    final PipeProcessorOutputRateLimiter rateLimiter =
+        PIPE_RATE_LIMITER_MAP.get(new Pair<>(pipeName, creationTime));
+    return rateLimiter == null ? 0 : rateLimiter.getPendingRequestWaitTimeInNanos(requester);
+  }
+
   public static void clear(final String pipeName, final long creationTime) {
     PIPE_RATE_LIMITER_MAP.remove(new Pair<>(pipeName, creationTime));
   }
@@ -141,6 +152,33 @@ public class PipeProcessorOutputRateLimiter {
     request.remainingBytes -= availableBytes;
     availableBytes = 0;
     return false;
+  }
+
+  private synchronized long getPendingRequestWaitTimeInNanos(final Object requester) {
+    if (throughputBytesPerSecond <= 0) {
+      return 0;
+    }
+
+    refillAvailableBytes(System.nanoTime());
+    double bytesToAcquire = -availableBytes;
+    boolean foundRequester = false;
+    for (final PendingRequest request : pendingRequestQueue) {
+      bytesToAcquire += request.remainingBytes;
+      if (request.requester == requester) {
+        foundRequester = true;
+        break;
+      }
+    }
+    if (!foundRequester || bytesToAcquire <= 0) {
+      return 0;
+    }
+
+    final double waitTimeInNanos =
+        bytesToAcquire / throughputBytesPerSecond * TimeUnit.SECONDS.toNanos(1);
+    if (!Double.isFinite(waitTimeInNanos) || waitTimeInNanos >= Long.MAX_VALUE) {
+      return Long.MAX_VALUE;
+    }
+    return Math.max(1, (long) Math.ceil(waitTimeInNanos));
   }
 
   private synchronized void cancelPendingRequest(final Object requester) {

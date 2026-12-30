@@ -99,6 +99,21 @@ public class PipeProcessorSubtaskWorkerTest {
     verify(otherSubtask, times(3)).call();
   }
 
+  @Test
+  public void testOutputRateLimitRetryShortensWorkerSleep() {
+    final PipeProcessorSubtask rateLimitedSubtask = createRunnableSubtask("rateLimitedSubtask");
+    final Set<PipeProcessorSubtask> subtasks = new LinkedHashSet<>();
+    subtasks.add(rateLimitedSubtask);
+    final PipeProcessorSubtaskWorker worker = newWorker(subtasks);
+
+    worker.setSleepingTimeInMilliSecond(1000);
+    when(rateLimitedSubtask.isWaitingForProcessorOutputRateLimit()).thenReturn(true);
+    when(rateLimitedSubtask.getOutputRateLimitRetryDelayInNanos())
+        .thenReturn(TimeUnit.MILLISECONDS.toNanos(5));
+
+    Assert.assertEquals(5, worker.getNextSleepTimeInMilliSecond());
+  }
+
   @BeforeClass
   public static void initializeSubtaskMock() {
     // Mockito/Byte Buddy initialization can be slow in a fresh CI fork. Keep that class loading
