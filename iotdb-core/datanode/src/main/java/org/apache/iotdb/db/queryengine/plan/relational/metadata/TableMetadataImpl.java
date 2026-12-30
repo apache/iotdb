@@ -53,6 +53,7 @@ import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
 import org.apache.iotdb.db.exception.load.LoadAnalyzeTableColumnDisorderException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
 import org.apache.iotdb.db.queryengine.plan.analyze.ClusterPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.relational.function.DataNodeTableBuiltinTableFunction;
@@ -1764,6 +1765,11 @@ public class TableMetadataImpl implements Metadata {
   public DataPartition getCachedDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
     return partitionFetcher.getCachedDataPartition(dataPartitionQueryParams, userName);
+  }
+
+  @Override
+  public AnalyzeUtils.DataPartitionQueryFunc getOrCreateDataPartitionQueryFunc() {
+    return partitionFetcher.getOrCreateDataPartitionQueryFunc();
   }
 
   @Override

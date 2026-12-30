@@ -46,6 +46,7 @@ import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.TableMetadataImpl;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceNormalSchema;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.Delete;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
@@ -87,6 +88,15 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class AnalyzeUtilsTest {
+
+  @Test
+  public void testTableMetadataPartitionQueryFuncForwardsCacheGeneration() {
+    final TableMetadataImpl metadata = new TableMetadataImpl();
+
+    assertEquals(
+        ClusterPartitionFetcher.getInstance().getDataPartitionCacheGeneration(),
+        metadata.getOrCreateDataPartitionQueryFunc().getPartitionCacheGeneration());
+  }
 
   @Test
   public void testSchemaFailureIsNotOverwrittenByPartialInsertError() {
