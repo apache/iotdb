@@ -290,10 +290,15 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertEquals(PrefetchRoundResult.Type.RESCHEDULE_LATER, queue.drivePrefetchOnce().getType());
     assertNull(queue.poll("consumer"));
     assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+    final Map<Integer, Object> replayStates = orderedWriterReplay();
+    assertTrue(replayStates.containsKey(5));
+    final ProgressWALIterator previousWriterIterator = orderedWriterIterator(replayStates, 5);
 
     queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(4, 1, true));
     queue.drivePrefetchOnce();
     assertNull(queue.poll("consumer"));
+    assertTrue(replayStates.containsKey(5));
+    verify(previousWriterIterator, never()).close();
 
     final File data =
         new File(directory, WALFileUtils.getLogFileName(0, 0, WALFileStatus.CONTAINS_SEARCH_INDEX));
@@ -307,6 +312,53 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertNull(queue.poll("consumer"));
     assertEquals(2, conversions.get());
     assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+
+    for (int round = 0; round < 5; round++) {
+      queue.drivePrefetchOnce();
+    }
+    assertFalse(replayStates.containsKey(5));
+    verify(previousWriterIterator).close();
+
+    tracker.recordAppliedProgress(4000, 5, 2);
+    queue.drivePrefetchOnce();
+    assertTrue(replayStates.containsKey(5));
+    assertEquals(1L, orderedWriterConsumedLocalSeq(replayStates, 5));
+  }
+
+  @Test
+  public void testLeaderOnlyHandoffRetirementClosesReplayStateAndReturnsToFastPath()
+      throws Exception {
+    newQueue(
+        walNode(temporaryFolder.newFolder("leader-only-route-hint"), 1),
+        1024 * 1024,
+        TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    assertEquals(Set.of(5), queue.getActiveWriterNodeIds());
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    assertEquals(Set.of(1, 5), queue.getActiveWriterNodeIds());
+    tracker.recordRemoteAppliedProgress(3000, 5, 0);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+
+    final Method getOrCreateWriterReplay =
+        ConsensusPrefetchingQueue.class.getDeclaredMethod("getOrCreateWriterReplay", int.class);
+    getOrCreateWriterReplay.setAccessible(true);
+    getOrCreateWriterReplay.invoke(queue, 5);
+    final Map<Integer, Object> replayStates = orderedWriterReplay();
+    final ProgressWALIterator previousWriterIterator = orderedWriterIterator(replayStates, 5);
+    assertNotNull(previousWriterIterator);
+
+    queue.drivePrefetchOnce();
+
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+    assertFalse(replayStates.containsKey(5));
+    verify(previousWriterIterator).close();
+    assertEventEventually(1, 2000);
+
+    tracker.recordAppliedProgress(4000, 1, 2);
+    assertTrue(pending().offer(request(2, 1, 4000)));
+    queue.drivePrefetchOnce();
+    assertEventEventually(1, 4000);
+    assertTrue(replayStates.isEmpty());
   }
 
   @Test
@@ -1184,6 +1236,31 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     final Field field = ConsensusPrefetchingQueue.class.getDeclaredField("pendingEntries");
     field.setAccessible(true);
     return (BlockingQueue<IndexedConsensusRequest>) field.get(queue);
+  }
+
+  @SuppressWarnings("unchecked")
+  private Map<Integer, Object> orderedWriterReplay() throws Exception {
+    final Field field = ConsensusPrefetchingQueue.class.getDeclaredField("orderedWriterReplay");
+    field.setAccessible(true);
+    return (Map<Integer, Object>) field.get(queue);
+  }
+
+  private ProgressWALIterator orderedWriterIterator(
+      final Map<Integer, Object> replayStates, final int writerNodeId) throws Exception {
+    final Object state = replayStates.get(writerNodeId);
+    assertNotNull(state);
+    final Field field = state.getClass().getDeclaredField("iterator");
+    field.setAccessible(true);
+    return (ProgressWALIterator) field.get(state);
+  }
+
+  private long orderedWriterConsumedLocalSeq(
+      final Map<Integer, Object> replayStates, final int writerNodeId) throws Exception {
+    final Object state = replayStates.get(writerNodeId);
+    assertNotNull(state);
+    final Field field = state.getClass().getDeclaredField("consumedLocalSeq");
+    field.setAccessible(true);
+    return field.getLong(state);
   }
 
   private static WALNode walNode(final File directory, final long currentIndex) {

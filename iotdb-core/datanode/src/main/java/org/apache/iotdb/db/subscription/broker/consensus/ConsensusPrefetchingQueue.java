@@ -452,6 +452,7 @@ public class ConsensusPrefetchingQueue {
   // converting or retaining their Tablets, so a long writer prefix cannot exhaust the memory
   // needed to find an older record from another writer.
   private final Map<Integer, WriterReplayState> orderedWriterReplay = new ConcurrentHashMap<>();
+  private final Map<Integer, Long> retiredLeaderOnlyWriterLocalSeq = new ConcurrentHashMap<>();
   private volatile long lastOrderedWriterWalRollNanos = Long.MIN_VALUE;
   private Map<Integer, SafeFrontier> safeFrontierSnapshot;
   private long safeFrontierSnapshotVersion = Long.MIN_VALUE;
@@ -1363,6 +1364,7 @@ public class ConsensusPrefetchingQueue {
   private void installRecoveryWriterProgress(final RegionProgress regionProgress) {
     recoveryWriterProgressByWriter.clear();
     recoveryWriterProgressByWriter.putAll(regionProgress.getWriterPositions());
+    retiredLeaderOnlyWriterLocalSeq.clear();
     regionProgress
         .getWriterPositions()
         .keySet()
@@ -2036,12 +2038,11 @@ public class ConsensusPrefetchingQueue {
       final int maxTablets = config.getSubscriptionConsensusBatchMaxTabletCount();
       final long maxBatchBytes = config.getSubscriptionConsensusBatchMaxSizeInBytes();
 
-      if (!shouldUseActiveWriterBarriers() && !orderedWriterReplay.isEmpty()) {
-        closeOrderedWriterReplay();
-      }
-
-      if (shouldUseActiveWriterBarriers()
-          && (activeWriterNodeIds.size() > 1 || !orderedWriterReplay.isEmpty())) {
+      if (!shouldUseActiveWriterBarriers()) {
+        if (!orderedWriterReplay.isEmpty()) {
+          closeOrderedWriterReplay();
+        }
+      } else if (activeWriterNodeIds.size() > 1 || hasUnconsumedOrderedWriterReplay()) {
         return driveOrderedWriterReplay(
             observedSeekGeneration,
             maxWalEntries,
@@ -2049,6 +2050,12 @@ public class ConsensusPrefetchingQueue {
             maxBatchBytes,
             batchMaxDelayMs,
             walScanBudget);
+      } else if (!orderedWriterReplay.isEmpty()) {
+        // A completed single-writer replay must not keep the queue on the ordered path. The normal
+        // WAL iterator and writer-frontier logic remain responsible for subsequent single-writer
+        // progress.
+        rememberRetiredLeaderOnlyWriterProgress();
+        closeOrderedWriterReplay();
       }
 
       // Always consume already materialized entries before converting more WAL requests into
@@ -2222,7 +2229,12 @@ public class ConsensusPrefetchingQueue {
     }
     final Map<Integer, SafeFrontier> initialSafeFrontiers = refreshSafeFrontierSnapshot();
     replayActiveWriterNodeIds.forEach(this::getOrCreateWriterReplay);
-    initialSafeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+    initialSafeFrontiers.forEach(
+        (writerNodeId, safe) -> {
+          if (shouldReplayWriterSafeFrontier(writerNodeId, safe, replayActiveWriterNodeIds)) {
+            getOrCreateWriterReplay(writerNodeId);
+          }
+        });
     recoveryWriterProgressByWriter.keySet().forEach(id -> getOrCreateWriterReplay(id.getNodeId()));
     realtimeEntriesByWriter.keySet().forEach(this::getOrCreateWriterReplay);
     for (final IndexedConsensusRequest request : pendingEntries) {
@@ -2258,7 +2270,12 @@ public class ConsensusPrefetchingQueue {
       }
       final Map<Integer, SafeFrontier> safeFrontiers = refreshSafeFrontierSnapshot();
       final int writerCountBeforeFrontierRefresh = orderedWriterReplay.size();
-      safeFrontiers.keySet().forEach(this::getOrCreateWriterReplay);
+      safeFrontiers.forEach(
+          (writerNodeId, safe) -> {
+            if (shouldReplayWriterSafeFrontier(writerNodeId, safe, replayActiveWriterNodeIds)) {
+              getOrCreateWriterReplay(writerNodeId);
+            }
+          });
       if (orderedWriterReplay.size() != writerCountBeforeFrontierRefresh
           && remainingEntryBudget[0] > 0) {
         continue;
@@ -2287,7 +2304,12 @@ public class ConsensusPrefetchingQueue {
           final SafeFrontier safe = safeFrontiers.get(writerNodeId);
           final boolean hasUnreadAppliedProgress =
               Objects.nonNull(safe) && state.consumedLocalSeq < safe.getLocalSeq();
-          if (!hasUnreadAppliedProgress
+          if (Objects.isNull(buffered)
+              && Objects.isNull(state.head)
+              && (Objects.isNull(state.iterator)
+                  || (!state.iterator.hasBufferedNext()
+                      && !state.iterator.hasPendingRequestFragments()))
+              && !hasUnreadAppliedProgress
               && state.caughtUp
               && isLeaderOnlyHandoffWriter(writerNodeId)
               && ((Objects.isNull(safe) && hasMissingSafeFrontierRetirementDelayElapsed(state))
@@ -2295,6 +2317,11 @@ public class ConsensusPrefetchingQueue {
                       && !safe.isLocallyReplayable()
                       && !safe.hasPendingSafeTimeBarrier()))
               && retireLeaderOnlyHandoffWriter(writerNodeId)) {
+            retiredLeaderOnlyWriterLocalSeq.merge(
+                writerNodeId,
+                state.consumedLocalSeq,
+                (previous, candidate) -> Math.max(previous, candidate));
+            closeOrderedWriterReplayState(writerNodeId, state);
             return PrefetchRoundResult.rescheduleNow();
           }
           if (!isWriterRuntimeActive(replayActiveWriterNodeIds, writerNodeId)
@@ -2437,19 +2464,28 @@ public class ConsensusPrefetchingQueue {
   }
 
   private WriterReplayState getOrCreateWriterReplay(final int writerNodeId) {
-    return orderedWriterReplay.computeIfAbsent(
-        writerNodeId,
-        ignored -> {
-          final WriterProgress recovered =
-              recoveryWriterProgressByWriter.get(
-                  new WriterId(consensusGroupIdString, writerNodeId));
-          final WriterProgress materialized = materializedProgressByWriter.get(writerNodeId);
-          return new WriterReplayState(
-              createSubscriptionWALIterator(Long.MIN_VALUE),
-              Math.max(
-                  Objects.nonNull(recovered) ? recovered.getLocalSeq() : 0L,
-                  Objects.nonNull(materialized) ? materialized.getLocalSeq() : 0L));
-        });
+    final Long retiredLocalSeq = retiredLeaderOnlyWriterLocalSeq.get(writerNodeId);
+    final WriterReplayState state =
+        orderedWriterReplay.computeIfAbsent(
+            writerNodeId,
+            ignored -> {
+              final WriterProgress recovered =
+                  recoveryWriterProgressByWriter.get(
+                      new WriterId(consensusGroupIdString, writerNodeId));
+              final WriterProgress materialized = materializedProgressByWriter.get(writerNodeId);
+              return new WriterReplayState(
+                  createSubscriptionWALIterator(Long.MIN_VALUE),
+                  Math.max(
+                      Math.max(
+                          Objects.nonNull(recovered) ? recovered.getLocalSeq() : 0L,
+                          Objects.nonNull(materialized) ? materialized.getLocalSeq() : 0L),
+                      Objects.nonNull(retiredLocalSeq) ? retiredLocalSeq : 0L));
+            });
+    if (Objects.nonNull(retiredLocalSeq)) {
+      state.consumedLocalSeq = Math.max(state.consumedLocalSeq, retiredLocalSeq);
+      retiredLeaderOnlyWriterLocalSeq.remove(writerNodeId, retiredLocalSeq);
+    }
+    return state;
   }
 
   private Map<Integer, SafeFrontier> refreshSafeFrontierSnapshot() {
@@ -2461,6 +2497,39 @@ public class ConsensusPrefetchingQueue {
       safeFrontierSnapshotVersion = snapshot.getVersion();
     }
     return safeFrontierSnapshot;
+  }
+
+  private boolean shouldReplayWriterSafeFrontier(
+      final int writerNodeId,
+      final SafeFrontier safe,
+      final Set<Integer> activeWriterNodeIdsSnapshot) {
+    if (isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+      return true;
+    }
+
+    final Long retiredLocalSeq = retiredLeaderOnlyWriterLocalSeq.get(writerNodeId);
+    if (Objects.isNull(retiredLocalSeq)) {
+      return true;
+    }
+    if (!safe.hasPendingSafeTimeBarrier() && safe.getLocalSeq() <= retiredLocalSeq) {
+      return false;
+    }
+    return true;
+  }
+
+  private void rememberRetiredLeaderOnlyWriterProgress() {
+    if (!TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)
+        || activeWriterNodeIds.size() > 1) {
+      return;
+    }
+    for (final Map.Entry<Integer, WriterReplayState> writer : orderedWriterReplay.entrySet()) {
+      if (!isWriterRuntimeActive(activeWriterNodeIds, writer.getKey())) {
+        retiredLeaderOnlyWriterLocalSeq.merge(
+            writer.getKey(),
+            writer.getValue().consumedLocalSeq,
+            (previous, candidate) -> Math.max(previous, candidate));
+      }
+    }
   }
 
   private boolean fillOrderedWriterHead(
@@ -2711,20 +2780,159 @@ public class ConsensusPrefetchingQueue {
     state.head = null;
   }
 
-  private void closeOrderedWriterReplay() {
-    for (final WriterReplayState state : orderedWriterReplay.values()) {
-      releaseOrderedWriterHead(state);
-      if (Objects.nonNull(state.iterator)) {
-        try {
-          state.iterator.close();
-        } catch (final IOException e) {
-          LOGGER.warn(
-              DataNodePipeMessages
-                  .PIPE_LOG_CONSENSUSPREFETCHINGQUEUE_ERROR_CLOSING_SUBSCRIPTION_WAL_19711C01,
-              this,
-              e);
+  private boolean hasUnconsumedOrderedWriterReplay() {
+    if (!TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)) {
+      return !orderedWriterReplay.isEmpty();
+    }
+
+    final Set<Integer> activeWriterNodeIdsSnapshot = activeWriterNodeIds;
+    final WriterSafeFrontierTracker tracker = serverImpl.getWriterSafeFrontierTracker();
+    long trackerVersion = tracker.getSafeFrontierVersion();
+    Map<Integer, SafeFrontier> safeFrontiers = safeFrontierSnapshot;
+    boolean hasCurrentSafeFrontierSnapshot =
+        Objects.nonNull(safeFrontiers) && safeFrontierSnapshotVersion == trackerVersion;
+    boolean hasInactiveWriterReplayState = false;
+
+    for (final Map.Entry<Integer, WriterReplayState> writer : orderedWriterReplay.entrySet()) {
+      final int writerNodeId = writer.getKey();
+      if (isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+        continue;
+      }
+      hasInactiveWriterReplayState = true;
+      final WriterReplayState state = writer.getValue();
+      if (Objects.nonNull(state.head)
+          || Objects.nonNull(peekRealtimeEntry(writerNodeId))
+          || !state.caughtUp
+          || (Objects.nonNull(state.iterator)
+              && (state.iterator.hasBufferedNext()
+                  || state.iterator.hasPendingRequestFragments()))) {
+        return true;
+      }
+    }
+
+    for (final int writerNodeId : realtimeEntriesByWriter.keySet()) {
+      if (!isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+        return true;
+      }
+    }
+    for (final IndexedConsensusRequest request : pendingEntries) {
+      if (hasComparableWriterProgress(request)
+          && !isWriterRuntimeActive(activeWriterNodeIdsSnapshot, request.getNodeId())) {
+        return true;
+      }
+    }
+
+    boolean hasInactiveRetirementMarker = false;
+    for (final int writerNodeId : retiredLeaderOnlyWriterLocalSeq.keySet()) {
+      if (!isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+        hasInactiveRetirementMarker = true;
+        break;
+      }
+    }
+    if (!hasCurrentSafeFrontierSnapshot && hasInactiveWriterReplayState) {
+      return true;
+    }
+    if (!hasCurrentSafeFrontierSnapshot && hasInactiveRetirementMarker) {
+      safeFrontiers = refreshSafeFrontierSnapshot();
+      trackerVersion = tracker.getSafeFrontierVersion();
+      hasCurrentSafeFrontierSnapshot = safeFrontierSnapshotVersion == trackerVersion;
+    }
+    if (!hasCurrentSafeFrontierSnapshot) {
+      return hasInactiveWriterReplayState
+          || hasInactiveRetirementMarker
+          || activeWriterNodeIdsSnapshot != activeWriterNodeIds
+          || trackerVersion != tracker.getSafeFrontierVersion();
+    }
+
+    boolean hasInactiveWriter = hasInactiveWriterReplayState || hasInactiveRetirementMarker;
+    if (hasCurrentSafeFrontierSnapshot) {
+      for (final int writerNodeId : safeFrontiers.keySet()) {
+        if (!isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+          hasInactiveWriter = true;
+          break;
         }
       }
+    }
+    if (!hasInactiveWriter) {
+      return activeWriterNodeIdsSnapshot != activeWriterNodeIds
+          || trackerVersion != tracker.getSafeFrontierVersion();
+    }
+
+    for (final Map.Entry<Integer, SafeFrontier> safeFrontier : safeFrontiers.entrySet()) {
+      final int writerNodeId = safeFrontier.getKey();
+      if (isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+        continue;
+      }
+      final SafeFrontier safe = safeFrontier.getValue();
+      final WriterReplayState state = orderedWriterReplay.get(writerNodeId);
+      final WriterProgress recovered =
+          recoveryWriterProgressByWriter.get(new WriterId(consensusGroupIdString, writerNodeId));
+      final WriterProgress materialized = materializedProgressByWriter.get(writerNodeId);
+      final Long retiredLocalSeq = retiredLeaderOnlyWriterLocalSeq.get(writerNodeId);
+      final long consumedLocalSeq =
+          Objects.nonNull(state)
+              ? state.consumedLocalSeq
+              : Math.max(
+                  Math.max(
+                      Objects.nonNull(recovered) ? recovered.getLocalSeq() : 0L,
+                      Objects.nonNull(materialized) ? materialized.getLocalSeq() : 0L),
+                  Objects.nonNull(retiredLocalSeq) ? retiredLocalSeq : 0L);
+      if (safe.hasPendingSafeTimeBarrier() || safe.getLocalSeq() > consumedLocalSeq) {
+        return true;
+      }
+    }
+
+    for (final Map.Entry<Integer, WriterReplayState> writer : orderedWriterReplay.entrySet()) {
+      final int writerNodeId = writer.getKey();
+      if (isWriterRuntimeActive(activeWriterNodeIdsSnapshot, writerNodeId)) {
+        continue;
+      }
+      final WriterReplayState state = writer.getValue();
+      if (Objects.nonNull(state.head)
+          || Objects.nonNull(peekRealtimeEntry(writerNodeId))
+          || !state.caughtUp
+          || (Objects.nonNull(state.iterator)
+              && (state.iterator.hasBufferedNext()
+                  || state.iterator.hasPendingRequestFragments()))) {
+        return true;
+      }
+      final SafeFrontier safe = safeFrontiers.get(writerNodeId);
+      if ((Objects.isNull(safe) || safe.getLocalSeq() <= 0L)
+          && !hasMissingSafeFrontierRetirementDelayElapsed(state)) {
+        return true;
+      }
+    }
+
+    // Do not discard a replay cursor against a snapshot that changed while it was inspected.
+    return activeWriterNodeIdsSnapshot != activeWriterNodeIds
+        || trackerVersion != tracker.getSafeFrontierVersion();
+  }
+
+  private void closeOrderedWriterReplayState(
+      final int writerNodeId, final WriterReplayState state) {
+    if (orderedWriterReplay.remove(writerNodeId, state)) {
+      closeOrderedWriterReplayState(state);
+    }
+  }
+
+  private void closeOrderedWriterReplayState(final WriterReplayState state) {
+    releaseOrderedWriterHead(state);
+    if (Objects.nonNull(state.iterator)) {
+      try {
+        state.iterator.close();
+      } catch (final IOException e) {
+        LOGGER.warn(
+            DataNodePipeMessages
+                .PIPE_LOG_CONSENSUSPREFETCHINGQUEUE_ERROR_CLOSING_SUBSCRIPTION_WAL_19711C01,
+            this,
+            e);
+      }
+    }
+  }
+
+  private void closeOrderedWriterReplay() {
+    for (final WriterReplayState state : orderedWriterReplay.values()) {
+      closeOrderedWriterReplayState(state);
     }
     orderedWriterReplay.clear();
     reportedOrderedBrokenWalVersions.clear();
@@ -4859,6 +5067,7 @@ public class ConsensusPrefetchingQueue {
       writerStates.clear();
       clearRecoveryWriterProgress();
       materializedProgressByWriter.clear();
+      retiredLeaderOnlyWriterLocalSeq.clear();
       // A prefetch round that already held the read lock may have reopened admission while this
       // cleanup was waiting for the write lock. Fence and clear once more under the write lock.
       blockRealtimeAdmission(SubscriptionQueueRejectionReason.INACTIVE_OR_CLOSED);
@@ -5220,6 +5429,7 @@ public class ConsensusPrefetchingQueue {
     writerStates.clear();
     clearRecoveryWriterProgress();
     materializedProgressByWriter.clear();
+    retiredLeaderOnlyWriterLocalSeq.clear();
     final RegionProgress committedRegionProgress =
         commitManager.resetState(
             consumerGroupId,
@@ -6157,6 +6367,7 @@ public class ConsensusPrefetchingQueue {
           writerStates.clear();
           clearRecoveryWriterProgress();
           materializedProgressByWriter.clear();
+          retiredLeaderOnlyWriterLocalSeq.clear();
           resetBatchWriterProgress();
 
           memoryBlockedEntryBytes = -1L;
@@ -6416,6 +6627,9 @@ public class ConsensusPrefetchingQueue {
         return;
       }
       this.orderMode = normalizedOrderMode;
+      if (!TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(normalizedOrderMode)) {
+        retiredLeaderOnlyWriterLocalSeq.clear();
+      }
       refreshEffectiveActiveWriterNodeIds();
     }
     LOGGER.info(
