@@ -659,7 +659,8 @@ public class DataNodeTableOperatorGenerator
                         commonParameter.columnSchemaMap,
                         commonParameter.timeColumnName,
                         context.getZoneId(),
-                        TimestampPrecisionUtils.currPrecision));
+                        TimestampPrecisionUtils.currPrecision,
+                        context.getTableTypeProvider()));
               }
               if (isSingleColumn
                   || (pushDownOffsetAndLimitToLeftChildSeriesScanOperator
@@ -2251,7 +2252,8 @@ public class DataNodeTableOperatorGenerator
               columnSchemaMap,
               timeColumnName,
               context.getZoneId(),
-              TimestampPrecisionUtils.currPrecision));
+              TimestampPrecisionUtils.currPrecision,
+              context.getTableTypeProvider()));
     }
     if (scanNode != null) {
       applyTopKRuntimeFilter(scanOptionsBuilder, scanNode, context, topKRuntimeFilter);

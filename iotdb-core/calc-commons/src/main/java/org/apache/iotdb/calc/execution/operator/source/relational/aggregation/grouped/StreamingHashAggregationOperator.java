@@ -30,9 +30,12 @@ import org.apache.iotdb.calc.utils.datastructure.SortKey;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
 
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.primitives.Ints;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.block.column.ColumnBuilder;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.type.Type;
@@ -61,6 +64,8 @@ public class StreamingHashAggregationOperator extends AbstractOperator {
   // used for build result
   private final int[] preGroupedIndexInResult;
   private final int[] unPreGroupedIndexInResult;
+  // declared (refined) types of the pre-grouped group keys, matching preGroupedChannels
+  private final List<Type> preGroupedTypes;
 
   private final int valueColumnsCount;
   private final int resultColumnsCount;
@@ -92,6 +97,7 @@ public class StreamingHashAggregationOperator extends AbstractOperator {
       Operator child,
       List<Integer> preGroupedChannels,
       List<Integer> preGroupedIndexInResult,
+      List<Type> preGroupedTypes,
       List<Type> unPreGroupedTypes,
       List<Integer> unPreGroupedChannels,
       List<Integer> unPreGroupedIndexInResult,
@@ -108,6 +114,7 @@ public class StreamingHashAggregationOperator extends AbstractOperator {
     this.preGroupedChannels = Ints.toArray(preGroupedChannels);
     this.preGroupedIndexInResult = Ints.toArray(preGroupedIndexInResult);
     this.unPreGroupedIndexInResult = Ints.toArray(unPreGroupedIndexInResult);
+    this.preGroupedTypes = ImmutableList.copyOf(preGroupedTypes);
 
     this.groupKeyComparator = groupKeyComparator;
 
@@ -234,7 +241,9 @@ public class StreamingHashAggregationOperator extends AbstractOperator {
       for (int i = 0; i < preGroupedIndexInResult.length; i++) {
         Column column = page.getColumn(preGroupedChannels[i]).getRegion(position, 1);
         result[preGroupedIndexInResult[i]] =
-            new RunLengthEncodedColumn(column, buildResult.getPositionCount());
+            new RunLengthEncodedColumn(
+                materializeVariantKey(column, preGroupedTypes.get(i)),
+                buildResult.getPositionCount());
       }
 
       // unPreGrouped Columns
@@ -253,6 +262,23 @@ public class StreamingHashAggregationOperator extends AbstractOperator {
     } while (!aggregationBuilder.finished());
 
     resetAggregationBuilder();
+  }
+
+  /**
+   * A variant column group key is output with its declared (refined) type, matching the keys the
+   * hash table appends for the un-pre-grouped keys. The given column holds a single position.
+   */
+  private Column materializeVariantKey(Column column, Type keyType) {
+    if (column.getDataType() != TSDataType.VARIANT) {
+      return column;
+    }
+    ColumnBuilder keyBuilder = keyType.createColumnBuilder(1);
+    if (column.isNull(0)) {
+      keyBuilder.appendNull();
+    } else {
+      keyType.write(keyBuilder, column, 0);
+    }
+    return keyBuilder.build();
   }
 
   private int findNextGroupStart(int startPosition, TsBlock page) {

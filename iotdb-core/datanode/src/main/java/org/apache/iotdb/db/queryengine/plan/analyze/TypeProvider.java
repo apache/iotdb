@@ -35,8 +35,10 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
 import static org.apache.iotdb.db.queryengine.plan.expression.leaf.TimestampOperand.TIMESTAMP_EXPRESSION_STRING;
@@ -91,6 +93,20 @@ public class TypeProvider implements ITableTypeProvider {
   // ----------------------used for relational model----------------------------
 
   private Map<Symbol, Type> tableModelTypes = new HashMap<>();
+
+  // Symbols whose physical column is a variant column (row-level types preserved): scan output
+  // symbols of VARIANT columns and aliases of them. Their declared type in {@link
+  // #tableModelTypes} may be the refined superType while the output column stays VARIANT.
+  //
+  // On the BE the declared type drives value reading (widening getters) and comparison / hashing
+  // keys, while the physical type drives output column building: a marked symbol gets
+  // TSDataType.VARIANT (TableOperatorGenerator.getOutputDataType), an unmarked one its declared
+  // type. A pass-through projection keeps the mark; a computed expression does not.
+  //
+  // e.g. v refined to INT64 (INT32 / INT64 values mixed), "SELECT v, v + 1 FROM t": the output
+  // column of v is VARIANT (the scanned VariantColumn passes through untouched, keeping each
+  // row's type tag), while v + 1 is an INT64 column computed through getLong.
+  private Set<Symbol> variantColumnSymbols = new HashSet<>();
 
   public static TypeProvider viewOf(Map<Symbol, Type> types) {
     return new TypeProvider(types);
@@ -153,6 +169,15 @@ public class TypeProvider implements ITableTypeProvider {
     this.tableModelTypes = tableModelTypes;
   }
 
+  public void putVariantColumnSymbol(Symbol symbol) {
+    variantColumnSymbols.add(symbol);
+  }
+
+  @Override
+  public boolean isVariantColumnSymbol(Symbol symbol) {
+    return variantColumnSymbols.contains(symbol);
+  }
+
   public void serialize(ByteBuffer byteBuffer) {
     ReadWriteIOUtils.write(treeModelTypeMap.size(), byteBuffer);
     for (Map.Entry<String, TSDataType> entry : treeModelTypeMap.entrySet()) {
@@ -175,6 +200,11 @@ public class TypeProvider implements ITableTypeProvider {
         ReadWriteIOUtils.write(entry.getKey().getName(), byteBuffer);
         TypeUtil.serialize(entry.getValue(), byteBuffer);
       }
+    }
+
+    ReadWriteIOUtils.write(variantColumnSymbols.size(), byteBuffer);
+    for (Symbol symbol : variantColumnSymbols) {
+      ReadWriteIOUtils.write(symbol.getName(), byteBuffer);
     }
   }
 
@@ -203,6 +233,11 @@ public class TypeProvider implements ITableTypeProvider {
         ReadWriteIOUtils.write(entry.getKey().getName(), stream);
         TypeUtil.serialize(entry.getValue(), stream);
       }
+    }
+
+    ReadWriteIOUtils.write(variantColumnSymbols.size(), stream);
+    for (Symbol symbol : variantColumnSymbols) {
+      ReadWriteIOUtils.write(symbol.getName(), stream);
     }
   }
 
@@ -234,7 +269,13 @@ public class TypeProvider implements ITableTypeProvider {
       }
     }
 
-    return new TypeProvider(typeMap, templatedInfo, tableModelTypes);
+    TypeProvider typeProvider = new TypeProvider(typeMap, templatedInfo, tableModelTypes);
+    int variantCount = ReadWriteIOUtils.readInt(byteBuffer);
+    while (variantCount > 0) {
+      typeProvider.putVariantColumnSymbol(new Symbol(ReadWriteIOUtils.readString(byteBuffer)));
+      variantCount--;
+    }
+    return typeProvider;
   }
 
   @Override

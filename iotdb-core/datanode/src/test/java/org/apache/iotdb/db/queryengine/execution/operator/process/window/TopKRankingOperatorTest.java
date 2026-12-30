@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.execution.operator.process.window;
 
 import org.apache.iotdb.calc.execution.operator.Operator;
+import org.apache.iotdb.calc.execution.operator.SimpleTsBlockWithPositionComparator;
 import org.apache.iotdb.calc.execution.operator.process.TableMergeSortOperator;
 import org.apache.iotdb.calc.execution.operator.process.window.TopKRankingOperator;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
@@ -236,11 +237,12 @@ public class TopKRankingOperatorTest {
             merge,
             TopKRankingNode.RankingType.ROW_NUMBER,
             types,
-            Arrays.asList(0, 1, 2),
+            new SimpleTsBlockWithPositionComparator(
+                types,
+                Collections.singletonList(0),
+                Collections.singletonList(SortOrder.DESC_NULLS_LAST)),
             Collections.singletonList(1),
             Collections.singletonList(TSDataType.TEXT),
-            Collections.singletonList(0),
-            Collections.singletonList(SortOrder.DESC_NULLS_LAST),
             2,
             false,
             Optional.empty(),
@@ -418,10 +420,6 @@ public class TopKRankingOperatorTest {
 
     List<TSDataType> inputDataTypes =
         Arrays.asList(TSDataType.TIMESTAMP, TSDataType.TEXT, TSDataType.INT32);
-    List<Integer> outputChannels = new ArrayList<>();
-    for (int i = 0; i < inputDataTypes.size(); i++) {
-      outputChannels.add(i);
-    }
 
     Operator childOperator = new ChildOperator(timeArray, deviceArray, valueArray, driverContext);
     return new TopKRankingOperator(
@@ -429,11 +427,9 @@ public class TopKRankingOperatorTest {
         childOperator,
         TopKRankingNode.RankingType.ROW_NUMBER,
         inputDataTypes,
-        outputChannels,
+        new SimpleTsBlockWithPositionComparator(inputDataTypes, sortChannels, sortOrders),
         partitionChannels,
         partitionTypes,
-        sortChannels,
-        sortOrders,
         maxRowCountPerPartition,
         partial,
         Optional.empty(),

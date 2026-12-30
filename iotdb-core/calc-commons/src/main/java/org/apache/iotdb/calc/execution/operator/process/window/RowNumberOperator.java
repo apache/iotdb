@@ -24,7 +24,6 @@ import org.apache.iotdb.calc.execution.operator.process.ProcessOperator;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.UpdateMemory;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.hash.GroupByHash;
-import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
@@ -67,6 +66,7 @@ public class RowNumberOperator implements ProcessOperator {
       List<TSDataType> inputDataTypes,
       List<Integer> outputChannels,
       List<Integer> partitionChannels,
+      List<Type> partitionTypes,
       Optional<Integer> maxRowsPerPartition,
       int expectedPositions) {
     this.operatorContext = operatorContext;
@@ -87,16 +87,9 @@ public class RowNumberOperator implements ProcessOperator {
     if (partitionChannels.isEmpty()) {
       this.groupByHash = Optional.empty();
     } else {
-      // Partition data types
-      List<Type> partitionDataTypes = new ArrayList<>();
-      for (int channel : partitionChannels) {
-        TSDataType tsDataType = inputDataTypes.get(channel);
-        Type convertType = InternalTypeManager.fromTSDataType(tsDataType);
-        partitionDataTypes.add(convertType);
-      }
       this.groupByHash =
           Optional.of(
-              createGroupByHash(partitionDataTypes, false, expectedPositions, UpdateMemory.NOOP));
+              createGroupByHash(partitionTypes, false, expectedPositions, UpdateMemory.NOOP));
     }
 
     this.partitionRowCounts = new HashMap<>(expectedPositions);

@@ -57,7 +57,6 @@ import org.apache.tsfile.read.common.type.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -76,9 +75,9 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
  * predicate pushdown and:
  *
  * <ol>
- *   <li>refines the scan column schema and symbol type of each VARIANT column with a resolvable
- *       superType, so the BE pushdown filter conversion and the expression transformers read the
- *       column through the superType;
+ *   <li>refines the symbol type of each VARIANT column with a resolvable superType (the scan column
+ *       stays a VARIANT column), so the BE pushdown filter conversion and the expression
+ *       transformers read the column through the superType;
  *   <li>re-infers placeholder-typed project expressions bottom-up from the refined inputs;
  *   <li>refines the output of value-type aggregates (MIN/MAX/EXTREME/PERCENTILE/APPROX_PERCENTILE,
  *       also as window functions) to the argument superType;
@@ -124,6 +123,8 @@ public class VariantTypeRefiner implements PlanOptimizer {
     private final SessionInfo session;
     private final SymbolAllocator symbolAllocator;
     private final TypeProvider typeProvider;
+    // carried to the fragments: records the symbols whose physical column stays a variant column
+    private final TypeProvider queryTypeProvider;
 
     // Computed outputs whose type was re-inferred; raw VARIANT column outputs are not included
     // and keep their analyzed VARIANT type in the response header.
@@ -134,6 +135,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
       this.session = context.sessionInfo();
       this.symbolAllocator = context.getSymbolAllocator();
       this.typeProvider = symbolAllocator.getTypes();
+      this.queryTypeProvider = context.getQueryContext().getTypeProvider();
     }
 
     @Override
@@ -164,6 +166,13 @@ public class VariantTypeRefiner implements PlanOptimizer {
               (symbol, aggregation) ->
                   refineValueTypedOutput(
                       symbol, aggregation.getResolvedFunction(), aggregation.getArguments()));
+      // a variant column group key is materialized with its declared (refined) type, so the
+      // response header follows the superType like the other computed outputs
+      for (Symbol groupingKey : aggregationNode.getGroupingKeys()) {
+        if (queryTypeProvider.isVariantColumnSymbol(groupingKey)) {
+          refinedSymbols.add(groupingKey);
+        }
+      }
       return null;
     }
 
@@ -294,8 +303,11 @@ public class VariantTypeRefiner implements PlanOptimizer {
     }
 
     /**
-     * Refines the scan assignments of VARIANT columns with a resolvable superType. The refined
-     * column schema feeds the BE pushdown filter conversion and the expression transformers.
+     * Refines the symbol type of each VARIANT column with a resolvable superType. The scan
+     * assignment keeps the VARIANT column schema: the scan operator still outputs a VariantColumn
+     * (each value keeps its row-level type), and the refined symbol type is the declared type the
+     * operators reading the column use (transformers through widening getters, comparators, the
+     * predicate-to-filter conversion).
      */
     private void refineScan(TableScanNode scanNode) {
       Map<String, Type> superTypes = new HashMap<>();
@@ -304,30 +316,21 @@ public class VariantTypeRefiner implements PlanOptimizer {
           superTypes.put(summary.getColumnName(), summary.getSuperType());
         }
       }
-      Map<Symbol, ColumnSchema> assignments = scanNode.getAssignments();
-      Map<Symbol, ColumnSchema> refined = new LinkedHashMap<>(assignments);
-      boolean changed = false;
-      for (Map.Entry<Symbol, ColumnSchema> entry : assignments.entrySet()) {
+      if (superTypes.isEmpty()) {
+        return;
+      }
+      for (Map.Entry<Symbol, ColumnSchema> entry : scanNode.getAssignments().entrySet()) {
         ColumnSchema schema = entry.getValue();
-        Type superType =
-            TsTableColumnCategory.FIELD.equals(schema.getColumnCategory())
-                    && VARIANT.equals(schema.getType())
-                ? superTypes.get(schema.getName())
-                : null;
-        if (superType == null) {
+        if (!TsTableColumnCategory.FIELD.equals(schema.getColumnCategory())
+            || !VARIANT.equals(schema.getType())) {
           continue;
         }
-        refined.put(
-            entry.getKey(),
-            new ColumnSchema(
-                schema.getName(), superType, schema.isHidden(), TsTableColumnCategory.FIELD));
-        if (typeProvider.isSymbolExist(entry.getKey())) {
+        // the scan keeps outputting a VariantColumn for this symbol
+        queryTypeProvider.putVariantColumnSymbol(entry.getKey());
+        Type superType = superTypes.get(schema.getName());
+        if (superType != null && typeProvider.isSymbolExist(entry.getKey())) {
           symbolAllocator.setType(entry.getKey(), superType);
         }
-        changed = true;
-      }
-      if (changed) {
-        scanNode.setAssignments(refined);
       }
     }
 
@@ -347,7 +350,12 @@ public class VariantTypeRefiner implements PlanOptimizer {
                 if (expression instanceof SymbolReference reference) {
                   // an alias is not a computed output, so the response header keeps its analyzed
                   // VARIANT type
-                  refineSymbol(symbol, symbolType(Symbol.from(reference)), false);
+                  Symbol source = Symbol.from(reference);
+                  if (queryTypeProvider.isVariantColumnSymbol(source)) {
+                    // the alias passes the variant column through
+                    queryTypeProvider.putVariantColumnSymbol(symbol);
+                  }
+                  refineSymbol(symbol, symbolType(source), false);
                 } else {
                   refineSymbol(symbol, inferType(expression), true);
                 }

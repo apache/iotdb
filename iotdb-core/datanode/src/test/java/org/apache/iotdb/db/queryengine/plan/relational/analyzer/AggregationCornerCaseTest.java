@@ -191,6 +191,7 @@ public class AggregationCornerCaseTest {
         Collections.singletonList(0),
         Collections.singletonList(0),
         Collections.singletonList(IntType.INT32),
+        Collections.singletonList(IntType.INT32),
         Collections.singletonList(1),
         Collections.singletonList(1),
         getComparatorForTable(

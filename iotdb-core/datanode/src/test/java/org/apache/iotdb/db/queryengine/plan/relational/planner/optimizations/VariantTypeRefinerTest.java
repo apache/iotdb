@@ -88,6 +88,7 @@ import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertTrue;
 
 /**
  * The FE refiner consumes the fetchSchema VARIANT column summary: it rewrites a scan column's
@@ -131,13 +132,25 @@ public class VariantTypeRefinerTest {
     return analysis;
   }
 
+  private static MPPQueryContext newQueryContext() {
+    MPPQueryContext queryContext = new MPPQueryContext(new QueryId("variant_refiner"));
+    queryContext.setHasVariantColumn(true);
+    return queryContext;
+  }
+
   private static PlanNode optimize(
       PlanNode plan, SymbolAllocator symbolAllocator, Analysis analysis) {
+    return optimize(plan, symbolAllocator, analysis, newQueryContext());
+  }
+
+  private static PlanNode optimize(
+      PlanNode plan,
+      SymbolAllocator symbolAllocator,
+      Analysis analysis,
+      MPPQueryContext queryContext) {
     PlannerContext plannerContext =
         new PlannerContext(new TableMetadataImpl(), new InternalTypeManager());
     VariantTypeRefiner refiner = new VariantTypeRefiner(new IrTypeAnalyzer(plannerContext));
-    MPPQueryContext queryContext = new MPPQueryContext(new QueryId("variant_refiner"));
-    queryContext.setHasVariantColumn(true);
     return refiner.optimize(
         plan,
         new PlanOptimizer.Context(
@@ -187,15 +200,39 @@ public class VariantTypeRefinerTest {
   }
 
   @Test
-  public void testScanAssignmentAndSymbolRefinedToSuperType() {
+  public void testScanSymbolRefinedToSuperTypeAssignmentKeepsVariant() {
     SymbolAllocator symbolAllocator = initialSymbolAllocator();
     DeviceTableScanNode scan = scanWithSummary(int64Summary());
+    MPPQueryContext queryContext = newQueryContext();
 
-    PlanNode result = optimize(scan, symbolAllocator, newAnalysis());
+    PlanNode result = optimize(scan, symbolAllocator, newAnalysis(), queryContext);
 
     assertSame(scan, result);
-    assertSame(INT64, scan.getAssignments().get(V).getType());
+    // the scan keeps a VARIANT column schema: the scan operator still outputs a VariantColumn
+    assertSame(VARIANT, scan.getAssignments().get(V).getType());
+    // the symbol type is refined to the superType
     assertSame(INT64, symbolType(symbolAllocator, V));
+    // the symbol is marked as a physical variant column for the fragments
+    assertTrue(queryContext.getTypeProvider().isVariantColumnSymbol(V));
+  }
+
+  @Test
+  public void testVariantColumnSymbolMarkedThroughProjectAlias() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol alias = symbolAllocator.newSymbol("v_alias", VARIANT);
+    DeviceTableScanNode scan = scanWithSummary(int64Summary());
+    ProjectNode project =
+        new ProjectNode(
+            new PlanNodeId("project"),
+            scan,
+            new Assignments(ImmutableMap.of(alias, new SymbolReference("v"))));
+    MPPQueryContext queryContext = newQueryContext();
+
+    optimize(project, symbolAllocator, newAnalysis(), queryContext);
+
+    assertSame(INT64, symbolType(symbolAllocator, alias));
+    // the alias passes the variant column through and is marked as well
+    assertTrue(queryContext.getTypeProvider().isVariantColumnSymbol(alias));
   }
 
   @Test
@@ -323,6 +360,52 @@ public class VariantTypeRefinerTest {
           symbol == firstV || symbol == modeV ? TSDataType.VARIANT : TSDataType.INT64;
       assertEquals(symbol.getName(), expected, updatedHeaders.get(i).getColumnType());
     }
+  }
+
+  @Test
+  public void testGroupKeyOutputHeaderRefinedToSuperType() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol countAll = new Symbol("count_all");
+    symbolAllocator.newSymbol(
+        countAll.getName(), org.apache.tsfile.read.common.type.LongType.INT64);
+
+    Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+    aggregations.put(
+        countAll, aggregation("count", Collections.emptyList(), Collections.emptyList()));
+
+    DeviceTableScanNode scan = scanWithSummary(int64Summary());
+    AggregationNode aggregationNode =
+        new AggregationNode(
+            new PlanNodeId("aggregation"),
+            scan,
+            aggregations,
+            AggregationNode.singleGroupingSet(ImmutableList.of(V)),
+            Collections.emptyList(),
+            AggregationNode.Step.SINGLE,
+            Optional.empty(),
+            Optional.empty());
+    OutputNode output =
+        new OutputNode(
+            new PlanNodeId("output"),
+            aggregationNode,
+            ImmutableList.of("v", "count_all"),
+            ImmutableList.of(V, countAll));
+    Analysis analysis = newAnalysis();
+    DatasetHeader header =
+        new DatasetHeader(
+            new ArrayList<>(
+                List.of(
+                    new ColumnHeader("v", TSDataType.VARIANT),
+                    new ColumnHeader("count_all", TSDataType.INT64))),
+            false);
+    analysis.setRespDatasetHeader(header);
+
+    optimize(output, symbolAllocator, analysis);
+
+    // the group key is output with the refined superType, and the header follows it
+    assertSame(INT64, symbolType(symbolAllocator, V));
+    assertEquals(TSDataType.INT64, header.getColumnHeaders().get(0).getColumnType());
+    assertEquals(TSDataType.INT64, header.getColumnHeaders().get(1).getColumnType());
   }
 
   @Test

@@ -24,6 +24,7 @@ import org.apache.iotdb.calc.execution.operator.process.window.RowNumberOperator
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.db.queryengine.common.FragmentInstanceId;
 import org.apache.iotdb.db.queryengine.common.PlanFragmentId;
 import org.apache.iotdb.db.queryengine.common.QueryId;
@@ -39,6 +40,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
 import org.junit.Test;
 
@@ -48,6 +50,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
+import java.util.stream.Collectors;
 
 import static org.apache.iotdb.db.queryengine.execution.fragment.FragmentInstanceContext.createFragmentInstanceContext;
 import static org.junit.Assert.assertEquals;
@@ -172,6 +175,7 @@ public class RowNumberOperatorTest {
             inputDataTypes,
             outputChannels,
             Collections.singletonList(1),
+            getPartitionTypes(inputDataTypes, Collections.singletonList(1)),
             Optional.empty(),
             10)) {
       assertTrue(operator.isFinished());
@@ -274,8 +278,16 @@ public class RowNumberOperatorTest {
         inputDataTypes,
         outputChannels,
         partitionChannels,
+        getPartitionTypes(inputDataTypes, partitionChannels),
         maxRowsPerPartition,
         10);
+  }
+
+  private List<Type> getPartitionTypes(
+      List<TSDataType> inputDataTypes, List<Integer> partitionChannels) {
+    return partitionChannels.stream()
+        .map(channel -> InternalTypeManager.fromTSDataType(inputDataTypes.get(channel)))
+        .collect(Collectors.toList());
   }
 
   static class ChildOperator implements Operator {

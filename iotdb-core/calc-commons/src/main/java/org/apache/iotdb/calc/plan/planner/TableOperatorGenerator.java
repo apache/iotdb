@@ -22,6 +22,8 @@ package org.apache.iotdb.calc.plan.planner;
 import org.apache.iotdb.calc.execution.filter.TopKRuntimeFilter;
 import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
+import org.apache.iotdb.calc.execution.operator.SimpleTsBlockWithPositionComparator;
+import org.apache.iotdb.calc.execution.operator.TsBlockWithPositionComparator;
 import org.apache.iotdb.calc.execution.operator.process.AssignUniqueIdOperator;
 import org.apache.iotdb.calc.execution.operator.process.CollectOperator;
 import org.apache.iotdb.calc.execution.operator.process.EnforceSingleRowOperator;
@@ -456,8 +458,18 @@ public abstract class TableOperatorGenerator<
     return node.getChildren().stream()
         .map(PlanNode::getOutputSymbols)
         .flatMap(List::stream)
-        .map(s -> getTSDataType(typeProvider.getTableModelType(s)))
+        .map(s -> getOutputDataType(s, typeProvider))
         .collect(Collectors.toList());
+  }
+
+  /**
+   * The data type of the physical column of {@code symbol}: a variant column symbol keeps VARIANT
+   * (row-level types preserved) even though its declared type is the refined superType.
+   */
+  protected TSDataType getOutputDataType(Symbol symbol, ITableTypeProvider typeProvider) {
+    return typeProvider.isVariantColumnSymbol(symbol)
+        ? TSDataType.VARIANT
+        : getTSDataType(typeProvider.getTableModelType(symbol));
   }
 
   @Override
@@ -470,7 +482,10 @@ public abstract class TableOperatorGenerator<
         node.getGapFillGroupingKeys().isEmpty()
             ? null
             : genFillGroupKeyComparator(
-                node.getGapFillGroupingKeys(), node, inputDataTypes, groupingKeysIndexSet);
+                node.getGapFillGroupingKeys(),
+                node,
+                context.getTableTypeProvider(),
+                groupingKeysIndexSet);
     Operator child = node.getChild().accept(this, context);
     if (node.getGapFillGroupingKeys().isEmpty()) { // without group keys
       if (node.getMonthDuration() == 0) { // without month interval
@@ -561,7 +576,10 @@ public abstract class TableOperatorGenerator<
             context.getZoneId());
     Comparator<SortKey> groupKeyComparator =
         node.getGroupingKeys()
-            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .map(
+                keys ->
+                    genFillGroupKeyComparator(
+                        keys, node, context.getTableTypeProvider(), new HashSet<>()))
             .orElse(null);
     Operator child = node.getChild().accept(this, context);
 
@@ -583,7 +601,7 @@ public abstract class TableOperatorGenerator<
   private Comparator<SortKey> genFillGroupKeyComparator(
       List<Symbol> groupingKeys,
       SingleChildProcessNode node,
-      List<TSDataType> inputDataTypes,
+      ITableTypeProvider typeProvider,
       Set<Integer> groupKeysIndex) {
     int groupKeysCount = groupingKeys.size();
     List<SortOrder> sortOrderList = new ArrayList<>(groupKeysCount);
@@ -596,13 +614,15 @@ public abstract class TableOperatorGenerator<
       // QueryPlanner.fillGroup
       sortOrderList.add(ASC_NULLS_LAST);
       int index = columnIndex.get(symbol);
-      // The keys are sorted by the inner SortNode below the fill node, so an unresolved VARIANT
-      // key cannot be ordered; validated here (before the child is built) so the error names
-      // FILL_GROUP instead of that internal ORDER BY.
-      VariantOperatorValidator.validateKey(
-          Type.fromTsDataType(inputDataTypes.get(index)), "FILL_GROUP");
+      // The keys are compared by their declared (refined) type: the physical column may still be a
+      // variant column read through the widening getters. The keys are sorted by the inner SortNode
+      // below the fill node, so an unresolved VARIANT key cannot be ordered; validated here
+      // (before the child is built) so the error names FILL_GROUP instead of that internal ORDER
+      // BY.
+      Type keyType = typeProvider.getTableModelType(symbol);
+      VariantOperatorValidator.validateKey(keyType, "FILL_GROUP");
       groupItemIndexList.add(index);
-      groupItemDataTypeList.add(inputDataTypes.get(index));
+      groupItemDataTypeList.add(getTSDataType(keyType));
     }
     groupKeysIndex.addAll(groupItemIndexList);
     return getComparatorForTable(sortOrderList, groupItemIndexList, groupItemDataTypeList);
@@ -634,7 +654,10 @@ public abstract class TableOperatorGenerator<
     ILinearFill[] fillArray = getLinearFill(inputColumnCount, inputDataTypes);
     Comparator<SortKey> groupKeyComparator =
         node.getGroupingKeys()
-            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .map(
+                keys ->
+                    genFillGroupKeyComparator(
+                        keys, node, context.getTableTypeProvider(), new HashSet<>()))
             .orElse(null);
     Operator child = node.getChild().accept(this, context);
 
@@ -671,7 +694,10 @@ public abstract class TableOperatorGenerator<
             context.getZoneId());
     Comparator<SortKey> groupKeyComparator =
         node.getGroupingKeys()
-            .map(keys -> genFillGroupKeyComparator(keys, node, inputDataTypes, new HashSet<>()))
+            .map(
+                keys ->
+                    genFillGroupKeyComparator(
+                        keys, node, context.getTableTypeProvider(), new HashSet<>()))
             .orElse(null);
     Operator child = node.getChild().accept(this, context);
 
@@ -899,7 +925,7 @@ public abstract class TableOperatorGenerator<
 
   protected List<TSDataType> getOutputColumnTypes(PlanNode node, ITableTypeProvider typeProvider) {
     return node.getOutputSymbols().stream()
-        .map(s -> getTSDataType(typeProvider.getTableModelType(s)))
+        .map(s -> getOutputDataType(s, typeProvider))
         .collect(Collectors.toList());
   }
 
@@ -1579,6 +1605,7 @@ public abstract class TableOperatorGenerator<
         }
       }
 
+      List<Type> preGroupedTypes = preGroupedTypesBuilder.build();
       List<Integer> preGroupedChannels = preGroupedChannelsBuilder.build();
       CommonOperatorContext operatorContext =
           addOperatorContext(
@@ -1590,10 +1617,11 @@ public abstract class TableOperatorGenerator<
           child,
           preGroupedChannels,
           preGroupedIndexInResultBuilder.build(),
+          preGroupedTypes,
           unPreGroupedTypesBuilder.build(),
           unPreGroupedChannelsBuilder.build(),
           unPreGroupedIndexInResultBuilder.build(),
-          genGroupKeyComparator(preGroupedTypesBuilder.build(), preGroupedChannels),
+          genGroupKeyComparator(preGroupedTypes, preGroupedChannels),
           aggregatorBuilder.build(),
           node.getStep(),
           DEFAULT_GROUP_NUMBER,
@@ -1664,6 +1692,7 @@ public abstract class TableOperatorGenerator<
       Operator child,
       List<Integer> preGroupedChannels,
       List<Integer> preGroupedIndexInResult,
+      List<Type> preGroupedTypes,
       List<Type> unPreGroupedTypes,
       List<Integer> unPreGroupedChannels,
       List<Integer> unPreGroupedIndexInResult,
@@ -1679,6 +1708,7 @@ public abstract class TableOperatorGenerator<
         child,
         preGroupedChannels,
         preGroupedIndexInResult,
+        preGroupedTypes,
         unPreGroupedTypes,
         unPreGroupedChannels,
         unPreGroupedIndexInResult,
@@ -1914,9 +1944,14 @@ public abstract class TableOperatorGenerator<
     // - for ALL ROWS PER MATCH: partition by symbols, order by symbols, measures, remaining input
     // symbols.
 
-    // all output column types of the input table
+    // all input column types of the input table: declared (refined) types for the partition/sort
+    // comparison; the output block keeps the physical types (variant columns stay VARIANT)
+    ITableTypeProvider typeProvider = context.getTableTypeProvider();
+    List<Symbol> childSymbols = node.getChild().getOutputSymbols();
     List<TSDataType> inputDataTypes =
-        getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
+        childSymbols.stream()
+            .map(symbol -> getTSDataType(typeProvider.getTableModelType(symbol)))
+            .collect(Collectors.toList());
 
     // input channels to be passed directly to output, excluding MEASURES columns
     ImmutableList.Builder<Integer> outputChannels = ImmutableList.builder();
@@ -1930,15 +1965,16 @@ public abstract class TableOperatorGenerator<
       outputChannels.addAll(partitionChannels);
       for (int i = 0; i < partitionBySymbols.size(); i++) {
         Symbol symbol = partitionBySymbols.get(i);
-        // obtain the absolute index of the symbol in the base table through `childLayout`
-        outputDataTypes.add(inputDataTypes.get(childLayout.get(symbol)));
+        outputDataTypes.add(getOutputDataType(symbol, typeProvider));
       }
     } else {
       // ALL ROWS PER MATCH: all input columns, MEASURES
 
       outputChannels.addAll(
           IntStream.range(0, inputDataTypes.size()).boxed().collect(toImmutableList()));
-      outputDataTypes.addAll(inputDataTypes);
+      for (Symbol symbol : childSymbols) {
+        outputDataTypes.add(getOutputDataType(symbol, typeProvider));
+      }
     }
 
     // add MEASURES columns
@@ -2306,14 +2342,18 @@ public abstract class TableOperatorGenerator<
       sortOrder = orderingScheme.getOrderingList();
     }
 
-    // Output channel
+    // Output channel: the operator reads the input columns through their declared (refined)
+    // types; the pass-through output columns keep the physical type (a variant column symbol
+    // stays VARIANT).
     ImmutableList.Builder<Integer> outputChannels = ImmutableList.builder();
     List<TSDataType> outputDataTypes = new ArrayList<>();
-    List<TSDataType> inputDataTypes =
-        getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
-    for (int i = 0; i < inputDataTypes.size(); i++) {
+    List<Symbol> childOutputSymbols = node.getChild().getOutputSymbols();
+    List<TSDataType> inputDataTypes = new ArrayList<>(childOutputSymbols.size());
+    for (int i = 0; i < childOutputSymbols.size(); i++) {
+      Symbol symbol = childOutputSymbols.get(i);
       outputChannels.add(i);
-      outputDataTypes.add(inputDataTypes.get(i));
+      inputDataTypes.add(getTSDataType(typeProvider.getTableModelType(symbol)));
+      outputDataTypes.add(getOutputDataType(symbol, typeProvider));
     }
 
     // Window functions
@@ -2538,6 +2578,11 @@ public abstract class TableOperatorGenerator<
     List<Integer> partitionChannels = getChannelsForSymbols(partitionBySymbols, childLayout);
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
+    // partition keys are hashed by their declared (refined) types
+    List<Type> partitionTypes =
+        partitionBySymbols.stream()
+            .map(symbol -> context.getTableTypeProvider().getTableModelType(symbol))
+            .collect(toImmutableList());
 
     ImmutableList.Builder<Integer> outputChannels = ImmutableList.builder();
     for (int i = 0; i < inputDataTypes.size(); i++) {
@@ -2558,6 +2603,7 @@ public abstract class TableOperatorGenerator<
         inputDataTypes,
         outputChannels.build(),
         partitionChannels,
+        partitionTypes,
         node.getMaxRowCountPerPartition(),
         10_000);
   }
@@ -2576,8 +2622,11 @@ public abstract class TableOperatorGenerator<
     List<Integer> partitionChannels = getChannelsForSymbols(partitionBySymbols, childLayout);
     List<TSDataType> inputDataTypes =
         getOutputColumnTypes(node.getChild(), context.getTableTypeProvider());
+    ITableTypeProvider typeProvider = context.getTableTypeProvider();
     List<TSDataType> partitionTypes =
-        partitionChannels.stream().map(inputDataTypes::get).collect(toImmutableList());
+        partitionBySymbols.stream()
+            .map(symbol -> getTSDataType(typeProvider.getTableModelType(symbol)))
+            .collect(toImmutableList());
 
     List<Symbol> orderBySymbols = new ArrayList<>();
     Optional<OrderingScheme> orderingScheme = node.getSpecification().getOrderingScheme();
@@ -2594,10 +2643,14 @@ public abstract class TableOperatorGenerator<
               .collect(toImmutableList());
     }
 
-    ImmutableList.Builder<Integer> outputChannels = ImmutableList.builder();
-    for (int i = 0; i < inputDataTypes.size(); i++) {
-      outputChannels.add(i);
-    }
+    // the ranking sort keys are compared by their declared (refined) types; the output block
+    // keeps the physical types
+    List<TSDataType> declaredInputDataTypes =
+        node.getChild().getOutputSymbols().stream()
+            .map(symbol -> getTSDataType(typeProvider.getTableModelType(symbol)))
+            .collect(toImmutableList());
+    TsBlockWithPositionComparator comparator =
+        new SimpleTsBlockWithPositionComparator(declaredInputDataTypes, sortChannels, sortOrder);
 
     // compute the layout of the output from the window operator
     ImmutableMap.Builder<Symbol, Integer> outputMappings = ImmutableMap.builder();
@@ -2614,11 +2667,9 @@ public abstract class TableOperatorGenerator<
         child,
         node.getRankingType(),
         inputDataTypes,
-        outputChannels.build(),
+        comparator,
         partitionChannels,
         partitionTypes,
-        sortChannels,
-        sortOrder,
         node.getMaxRankingPerPartition(),
         node.isPartial(),
         Optional.empty(),
