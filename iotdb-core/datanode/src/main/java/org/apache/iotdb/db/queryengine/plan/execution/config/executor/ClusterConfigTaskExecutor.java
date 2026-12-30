@@ -2555,14 +2555,23 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
     final Map<String, String> mergedSourceAttributes = new HashMap<>();
     final Set<String> mergedReducedKeys = new HashSet<>();
+    final Set<String> mergedModeSnapshotKeys = new HashSet<>();
     for (final SourceParameterEntry entry : sourceAttributeEntries) {
       final String key = entry.key;
       if (isNonSourceScopedAttribute(key)) {
         mergedSourceAttributes.put(key, entry.value);
       } else {
         final String reducedKey = PipeParameters.KeyReducer.reduce(key);
-        if (mergedReducedKeys.add(reducedKey)) {
+        if (REDUCED_EXTRACTOR_MODE_SNAPSHOT_KEY.equalsIgnoreCase(reducedKey)) {
+          final String normalizedReducedKey = reducedKey.toLowerCase(Locale.ROOT);
+          if (!mergedModeSnapshotKeys.add(normalizedReducedKey)) {
+            continue;
+          }
+          mergedSourceAttributes.put(normalizedReducedKey, entry.value);
+        } else if (mergedReducedKeys.add(reducedKey)) {
           mergedSourceAttributes.put(reducedKey, entry.value);
+        } else {
+          continue;
         }
       }
     }
