@@ -74,6 +74,8 @@ public class IoTDBPipeAutoDropIT extends AbstractPipeTreeModelSharedClusterIT {
       // tree clusters. Drop it before the shared tree cleanup so it cannot recreate the table data.
       dropTablePipes(senderEnv);
       dropTablePipes(receiverEnv);
+      waitForUserPipesAbsent(senderEnv, true);
+      waitForUserPipesAbsent(receiverEnv, true);
       super.cleanEnvironment();
       deleteTableDatabases(senderEnv);
       deleteTableDatabases(receiverEnv);
@@ -109,6 +111,7 @@ public class IoTDBPipeAutoDropIT extends AbstractPipeTreeModelSharedClusterIT {
     try (final Connection connection = env.getConnection(BaseEnv.TABLE_SQL_DIALECT);
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, true);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, true);
     }
   }
 

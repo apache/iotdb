@@ -39,20 +39,27 @@ import org.apache.iotdb.confignode.consensus.request.write.pipe.payload.PipeAlte
 import org.apache.iotdb.confignode.consensus.request.write.pipe.payload.PipeDeactivateTemplatePlan;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.payload.PipeDeleteLogicalViewPlan;
 import org.apache.iotdb.confignode.consensus.request.write.pipe.payload.PipeDeleteTimeSeriesPlan;
+import org.apache.iotdb.confignode.consensus.request.write.template.CreateSchemaTemplatePlan;
 import org.apache.iotdb.confignode.manager.ConfigManager;
 import org.apache.iotdb.confignode.manager.PermissionManager;
 import org.apache.iotdb.confignode.manager.pipe.event.PipeConfigRegionWritePlanEvent;
+import org.apache.iotdb.confignode.manager.schema.ClusterSchemaManager;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
+import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesResp;
 import org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp;
 import org.apache.iotdb.confignode.service.ConfigNode;
 import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.exception.write.WriteProcessException;
+import org.apache.tsfile.file.metadata.enums.CompressionType;
+import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.Mockito;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -387,6 +394,55 @@ public class PipeConfigTreePrivilegeParseVisitorTest {
   }
 
   @Test
+  public void testTTLExactPathCoveredByMultiLevelWildcardGrant() {
+    permissionManager.setAuthorizedPaths(
+        Collections.singletonList(new PartialPath(new String[] {"root", "db", "**"})));
+    final SetTTLPlan plan = new SetTTLPlan(new String[] {"root", "db"}, 100);
+
+    final List<ConfigPhysicalPlan> plans = skipVisitor.visitTTL(plan, FAKE_USER_ENTITY);
+
+    Assert.assertEquals(1, plans.size());
+    Assert.assertArrayEquals(
+        new String[] {"root", "db"}, ((SetTTLPlan) plans.get(0)).getPathPattern());
+  }
+
+  @Test
+  public void testAuthenticatedSourceCanTransferUnboundSchemaTemplate() throws Exception {
+    final ConfigNode oldConfigNode = ConfigNode.getInstance();
+    try {
+      final ConfigNode configNode = Mockito.mock(ConfigNode.class);
+      final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+      final PermissionManager permissionManager = Mockito.mock(PermissionManager.class);
+      final ClusterSchemaManager schemaManager = Mockito.mock(ClusterSchemaManager.class);
+      final TGetPathsSetTemplatesResp response =
+          new TGetPathsSetTemplatesResp()
+              .setStatus(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+              .setPathList(Collections.emptyList());
+      Mockito.when(configNode.getConfigManager()).thenReturn(configManager);
+      Mockito.when(configManager.getPermissionManager()).thenReturn(permissionManager);
+      Mockito.when(configManager.getClusterSchemaManager()).thenReturn(schemaManager);
+      Mockito.when(
+              permissionManager.checkUserPrivileges(
+                  Mockito.anyString(), Mockito.any(PrivilegeUnion.class)))
+          .thenReturn(
+              new TPermissionInfoResp(new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode())));
+      Mockito.when(
+              schemaManager.getPathsSetTemplate(
+                  Mockito.eq("template_name"), Mockito.any(PathPatternTree.class)))
+          .thenReturn(response);
+      ConfigNode.setInstance(configNode);
+
+      final CreateSchemaTemplatePlan plan = createSchemaTemplatePlan();
+      final UserEntity sourceUser = new UserEntity(1L, "pipe_source_user", "");
+      Assert.assertEquals(
+          Collections.singletonList(plan), skipVisitor.visitCreateSchemaTemplate(plan, sourceUser));
+      Assert.assertTrue(skipVisitor.visitCreateSchemaTemplate(plan, null).isEmpty());
+    } finally {
+      ConfigNode.setInstance(oldConfigNode);
+    }
+  }
+
+  @Test
   public void testSourcePrivilegeTrimDoesNotFallbackToTableDefaultForTreePlan() throws Exception {
     final PipeConfigRegionWritePlanEvent unauthorizedTreeEvent =
         new PipeConfigRegionWritePlanEvent(
@@ -461,6 +517,18 @@ public class PipeConfigTreePrivilegeParseVisitorTest {
       visitorField.setAccessible(true);
       visitorField.set(this, new PipeConfigTreePrivilegeParseVisitor(skip));
     }
+  }
+
+  private static CreateSchemaTemplatePlan createSchemaTemplatePlan() throws Exception {
+    return new CreateSchemaTemplatePlan(
+        new Template(
+                "template_name",
+                Collections.singletonList("s1"),
+                Collections.singletonList(TSDataType.INT32),
+                Collections.singletonList(TSEncoding.RLE),
+                Collections.singletonList(CompressionType.SNAPPY))
+            .serialize()
+            .array());
   }
 
   private static class TestPermissionManager extends PermissionManager {

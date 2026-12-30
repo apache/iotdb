@@ -20,15 +20,22 @@
 package org.apache.iotdb.db.subscription.receiver;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.consensus.ConfigRegionId;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.confignode.rpc.thrift.TSubscribeReq;
+import org.apache.iotdb.confignode.rpc.thrift.TUnsubscribeReq;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
+import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.protocol.thrift.impl.DataNodeInternalRPCServiceImpl;
 import org.apache.iotdb.db.service.DataNode.DataNodeContext;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
@@ -48,6 +55,7 @@ import org.apache.iotdb.service.rpc.thrift.TPipeSubscribeResp;
 
 import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 import java.lang.reflect.Field;
@@ -807,6 +815,58 @@ public class SubscriptionReceiverV1Test {
     Assert.assertEquals(
         15_000L,
         invokeCalculateConsumerInactivityTimeoutMs(receiver, createConsumerConfig(5_000L)));
+  }
+
+  @Test
+  public void testSubscribeAndUnsubscribeUsePersistedConsumerGroupModel() throws Exception {
+    final String consumerGroupId = "table-group-" + UUID.randomUUID();
+    final String consumerId = "consumer-" + UUID.randomUUID();
+    final Map<String, String> persistedConsumerAttributes = new HashMap<>();
+    persistedConsumerAttributes.put(ConsumerConstant.CONSUMER_ID_KEY, consumerId);
+    persistedConsumerAttributes.put(ConsumerConstant.CONSUMER_GROUP_ID_KEY, consumerGroupId);
+    persistedConsumerAttributes.put(
+        ConsumerConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TABLE_VALUE);
+    final ConsumerGroupMeta consumerGroupMeta =
+        new ConsumerGroupMeta(
+            consumerGroupId,
+            System.currentTimeMillis(),
+            new ConsumerMeta(consumerId, System.currentTimeMillis(), persistedConsumerAttributes));
+    Assert.assertNull(
+        SubscriptionAgent.consumer().handleSingleConsumerGroupMetaChanges(consumerGroupMeta));
+
+    final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager =
+        Mockito.mock(IClientManager.class);
+    final ConfigNodeClient configNodeClient = Mockito.mock(ConfigNodeClient.class);
+    Mockito.when(clientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID))
+        .thenReturn(configNodeClient);
+    Mockito.when(configNodeClient.createSubscription(Mockito.any(TSubscribeReq.class)))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+    Mockito.when(configNodeClient.dropSubscription(Mockito.any(TUnsubscribeReq.class)))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+
+    try {
+      final Map<String, String> clientConsumerAttributes = new HashMap<>();
+      clientConsumerAttributes.put(ConsumerConstant.CONSUMER_ID_KEY, consumerId);
+      clientConsumerAttributes.put(ConsumerConstant.CONSUMER_GROUP_ID_KEY, consumerGroupId);
+      clientConsumerAttributes.put(
+          ConsumerConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TREE_VALUE);
+      final ConsumerConfig clientConsumerConfig = new ConsumerConfig(clientConsumerAttributes);
+      final SubscriptionReceiverV1 receiver = new SubscriptionReceiverV1(clientManager);
+      receiver.subscribe(clientConsumerConfig, Collections.singleton("topic"));
+      receiver.unsubscribe(clientConsumerConfig, Collections.singleton("topic"));
+
+      final ArgumentCaptor<TSubscribeReq> subscribeRequestCaptor =
+          ArgumentCaptor.forClass(TSubscribeReq.class);
+      Mockito.verify(configNodeClient).createSubscription(subscribeRequestCaptor.capture());
+      Assert.assertTrue(subscribeRequestCaptor.getValue().isIsTableModel());
+
+      final ArgumentCaptor<TUnsubscribeReq> unsubscribeRequestCaptor =
+          ArgumentCaptor.forClass(TUnsubscribeReq.class);
+      Mockito.verify(configNodeClient).dropSubscription(unsubscribeRequestCaptor.capture());
+      Assert.assertTrue(unsubscribeRequestCaptor.getValue().isIsTableModel());
+    } finally {
+      SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
+    }
   }
 
   @Test

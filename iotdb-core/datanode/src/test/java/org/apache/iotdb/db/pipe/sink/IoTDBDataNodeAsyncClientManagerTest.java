@@ -23,6 +23,7 @@ import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeAsyncClientManager;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeSyncClientManager;
 import org.apache.iotdb.pipe.api.exception.PipeConnectionException;
@@ -40,6 +41,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.concurrent.ExecutorService;
 import java.util.function.BiConsumer;
 
@@ -79,6 +81,34 @@ public class IoTDBDataNodeAsyncClientManagerTest {
     } finally {
       firstManager.close();
       secondManager.close();
+    }
+  }
+
+  @Test
+  public void testAsyncClientPoolBorrowTimeoutPreservesEndPoint() throws Exception {
+    final TEndPoint endPoint = new TEndPoint("127.0.0.1", 12667);
+    final IoTDBDataNodeAsyncClientManager manager =
+        createAsyncManager(new ArrayList<>(Collections.singletonList(endPoint)));
+    final IClientManager<TEndPoint, AsyncPipeDataTransferServiceClient> clients =
+        Mockito.mock(IClientManager.class);
+    final ClientManagerException borrowException =
+        new ClientManagerException(new NoSuchElementException("borrow timed out"));
+    Mockito.when(clients.borrowClient(endPoint)).thenThrow(borrowException);
+    final Field clientManagerField =
+        IoTDBDataNodeAsyncClientManager.class.getDeclaredField("endPoint2Client");
+    clientManagerField.setAccessible(true);
+    clientManagerField.set(manager, clients);
+
+    try {
+      final IoTDBDataNodeAsyncClientManager.ClientPoolBorrowException exception =
+          Assert.assertThrows(
+              IoTDBDataNodeAsyncClientManager.ClientPoolBorrowException.class,
+              () -> manager.borrowClient());
+
+      Assert.assertSame(endPoint, exception.getEndPoint());
+      Assert.assertSame(borrowException, exception.getCause());
+    } finally {
+      manager.close();
     }
   }
 
@@ -286,6 +316,23 @@ public class IoTDBDataNodeAsyncClientManagerTest {
           getClientResourceKey(firstManager), getClientResourceKey(secondManager));
       Assert.assertNotSame(getEndPoint2Client(firstManager), getEndPoint2Client(secondManager));
       Assert.assertNotSame(getExecutor(firstManager), getExecutor(secondManager));
+    } finally {
+      firstManager.close();
+      secondManager.close();
+    }
+  }
+
+  @Test
+  public void testRequestTypeCounterIsSharedWithClientPool() throws Exception {
+    final List<TEndPoint> endPoints = Collections.singletonList(new TEndPoint("127.0.0.1", 6667));
+    final IoTDBDataNodeAsyncClientManager firstManager = createAsyncManager(endPoints);
+    final IoTDBDataNodeAsyncClientManager secondManager = createAsyncManager(endPoints);
+
+    try {
+      final Field counterField =
+          IoTDBDataNodeAsyncClientManager.class.getDeclaredField("inFlightRequestTypeCounter");
+      counterField.setAccessible(true);
+      Assert.assertSame(counterField.get(firstManager), counterField.get(secondManager));
     } finally {
       firstManager.close();
       secondManager.close();

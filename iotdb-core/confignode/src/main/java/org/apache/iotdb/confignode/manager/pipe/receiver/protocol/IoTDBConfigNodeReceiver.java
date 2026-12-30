@@ -32,6 +32,7 @@ import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.path.PathPatternTree;
 import org.apache.iotdb.commons.path.PathPatternTreeUtils;
+import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePatternOperations;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
@@ -1407,7 +1408,21 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
   @Override
   protected boolean shouldLogin() {
     final IClientSession clientSession = SESSION_MANAGER.getCurrSession();
-    return hasPipeHandshakeCredential || clientSession == null || !clientSession.isLogin();
+    return shouldLogin(
+        hasPipeHandshakeCredential,
+        hasPipeHandshakeCredential && super.shouldLogin(),
+        clientSession != null && clientSession.isLogin(),
+        PipeConfig.getInstance().getPipeReceiverLoginPeriodicVerificationIntervalMs());
+  }
+
+  static boolean shouldLogin(
+      final boolean hasPipeHandshakeCredential,
+      final boolean shouldVerifyPipeCredential,
+      final boolean hasLoggedInSession,
+      final long pipeReceiverLoginPeriodicVerificationIntervalMs) {
+    return hasPipeHandshakeCredential
+        ? pipeReceiverLoginPeriodicVerificationIntervalMs < 0 || shouldVerifyPipeCredential
+        : !hasLoggedInSession;
   }
 
   @Override

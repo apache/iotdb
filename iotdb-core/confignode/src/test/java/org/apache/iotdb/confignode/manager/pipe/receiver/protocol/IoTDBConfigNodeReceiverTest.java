@@ -67,6 +67,19 @@ public class IoTDBConfigNodeReceiverTest {
   }
 
   @Test
+  public void testHandshakeAuthenticationUsesPeriodicVerification() {
+    Assert.assertTrue(IoTDBConfigNodeReceiver.shouldLogin(true, false, false, -1));
+    Assert.assertFalse(IoTDBConfigNodeReceiver.shouldLogin(true, false, false, 300_000));
+    Assert.assertTrue(IoTDBConfigNodeReceiver.shouldLogin(true, true, false, 300_000));
+  }
+
+  @Test
+  public void testSessionAuthenticationDoesNotUsePipeCredentialVerification() {
+    Assert.assertFalse(IoTDBConfigNodeReceiver.shouldLogin(false, true, true, -1));
+    Assert.assertTrue(IoTDBConfigNodeReceiver.shouldLogin(false, false, false, -1));
+  }
+
+  @Test
   public void testRejectsNestedCompressedRequest() throws Exception {
     final TPipeTransferReq handshakeRequest =
         PipeTransferConfigNodeHandshakeV1Req.toTPipeTransferReq(

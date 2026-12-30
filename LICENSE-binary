@@ -228,9 +228,6 @@ com.fasterxml.jackson.module:jackson-module-jakarta-xmlbind-annotations:2.21.10
 com.github.moquette-io.moquette:moquette-broker:v0.18.1
 commons-cli:commons-cli:1.5.0
 io.airlift:units:1.7
-io.micrometer:micrometer-commons:1.17.3
-io.micrometer:micrometer-core:1.17.3
-io.micrometer:micrometer-observation:1.17.3
 io.netty:netty-buffer:4.1.142.Final
 io.netty:netty-codec:4.1.142.Final
 io.netty:netty-codec-http:4.1.142.Final
@@ -297,7 +294,7 @@ EPL 2.0
 ------------
 ch.qos.logback:logback-classic:1.6.8
 ch.qos.logback:logback-core:1.6.8
-jakarta.annotation:jakarta.annotation-api:3.0.0
+jakarta.annotation:jakarta.annotation-api:2.1.1
 jakarta.servlet:jakarta.servlet-api:6.0.0
 jakarta.ws.rs:jakarta.ws.rs-api:3.1.0
 org.glassfish.hk2:hk2-api:3.0.6
@@ -316,7 +313,7 @@ org.glassfish.jersey.media:jersey-media-multipart:3.1.11
 EDL 1.0
 ------------
 jakarta.activation:jakarta.activation-api:2.1.0
-jakarta.xml.bind:jakarta.xml.bind-api:3.0.1
+jakarta.xml.bind:jakarta.xml.bind-api:4.0.0
 org.jvnet.mimepull:mimepull:1.9.15
 
 
