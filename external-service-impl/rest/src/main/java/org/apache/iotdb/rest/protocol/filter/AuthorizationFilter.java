@@ -17,6 +17,7 @@
 
 package org.apache.iotdb.rest.protocol.filter;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.audit.AbstractAuditLogger;
 import org.apache.iotdb.commons.audit.AuditEventType;
 import org.apache.iotdb.commons.audit.AuditLogFields;
@@ -52,7 +53,7 @@ import java.time.ZoneId;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.UUID;
-import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 @WebFilter("/*")
 @Provider
@@ -64,8 +65,15 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
 
   @Context private HttpServletRequest servletRequest;
 
+  private final AbstractAuditLogger auditLogger;
+
   public AuthorizationFilter() throws AuthException {
-    // do nothing
+    this(DNAuditLogger.getInstance(), null);
+  }
+
+  AuthorizationFilter(AbstractAuditLogger auditLogger, HttpServletRequest servletRequest) {
+    this.auditLogger = auditLogger;
+    this.servletRequest = servletRequest;
   }
 
   @Override
@@ -155,21 +163,26 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
     user.setUsername(split[0]);
     user.setPassword(split[1]);
     user.setUserId(AuthorityChecker.getUserId(split[0]).orElse(-1L));
-    TSStatusCode status =
+    TSStatus status =
         authenticate(
             user.getUserId(),
             clientAddress,
             LoginLockManager.getInstance(),
-            () ->
-                AuthorityChecker.checkUser(user.getUsername(), user.getPassword()).getCode()
-                    == TSStatusCode.SUCCESS_STATUS.getStatusCode());
-    auditLogin(
-        DNAuditLogger.getInstance(), user.getUserId(), user.getUsername(), clientAddress, status);
-    if (status != TSStatusCode.SUCCESS_STATUS) {
+            () -> AuthorityChecker.checkUser(user.getUsername(), user.getPassword()));
+    auditLogin(user.getUserId(), user.getUsername(), clientAddress, status.getCode());
+    if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      // Keep backend diagnostics internal and preserve the REST authentication contract.
+      TSStatusCode publicStatus =
+          status.getCode() == TSStatusCode.USER_LOGIN_LOCKED.getStatusCode()
+              ? TSStatusCode.USER_LOGIN_LOCKED
+              : TSStatusCode.WRONG_LOGIN_PASSWORD;
       Response resp =
           Response.status(Status.UNAUTHORIZED)
               .type(MediaType.APPLICATION_JSON)
-              .entity(new ExecutionStatus().code(status.getStatusCode()).message(status.name()))
+              .entity(
+                  new ExecutionStatus()
+                      .code(publicStatus.getStatusCode())
+                      .message(publicStatus.name()))
               .build();
       containerRequestContext.abortWith(resp);
       return null;
@@ -177,46 +190,46 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
     return user;
   }
 
-  static void auditLogin(
-      AbstractAuditLogger logger,
-      long userId,
-      String username,
-      String clientAddress,
-      TSStatusCode status) {
-    logger.log(
+  private void auditLogin(long userId, String username, String clientAddress, int code) {
+    auditLogger.log(
         new AuditLogFields(
             userId,
             username,
             clientAddress,
             AuditEventType.LOGIN,
             AuditLogOperation.CONTROL,
-            status == TSStatusCode.SUCCESS_STATUS),
-        () ->
-            String.format(
-                RestMessages.LOG_REST_LOGIN_FOR_USER_ARG_ID_ARG_RETURNED_ARG_ARG_0016B875,
-                username,
-                userId,
-                status.getStatusCode(),
-                status.name()));
+            code == TSStatusCode.SUCCESS_STATUS.getStatusCode()),
+        () -> {
+          TSStatusCode status = TSStatusCode.representOf(code);
+          return String.format(
+              RestMessages.LOG_REST_LOGIN_FOR_USER_ARG_ID_ARG_RETURNED_ARG_ARG_0016B875,
+              username,
+              userId,
+              code,
+              status == null ? "?" : status.name());
+        });
   }
 
-  static TSStatusCode authenticate(
-      long userId, String clientAddress, LoginLockManager locks, BooleanSupplier checkCredentials) {
+  static TSStatus authenticate(
+      long userId,
+      String clientAddress,
+      LoginLockManager locks,
+      Supplier<TSStatus> checkCredentials) {
     // Unknown users share the sentinel ID and must not share a failure counter.
-    boolean knownUser = userId != -1;
-    if (knownUser && locks.checkLock(userId, clientAddress)) {
-      return TSStatusCode.USER_LOGIN_LOCKED;
+    if (userId == -1) {
+      return checkCredentials.get();
     }
-    if (!checkCredentials.getAsBoolean()) {
-      if (knownUser) {
-        locks.recordFailure(userId, clientAddress);
-      }
-      return TSStatusCode.WRONG_LOGIN_PASSWORD;
+    if (locks.checkLock(userId, clientAddress)) {
+      return new TSStatus(TSStatusCode.USER_LOGIN_LOCKED.getStatusCode());
     }
-    if (knownUser) {
+    TSStatus status = checkCredentials.get();
+    if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       locks.clearFailure(userId, clientAddress);
+    } else {
+      // Match SessionManager.login: every unsuccessful check for a known user counts.
+      locks.recordFailure(userId, clientAddress);
     }
-    return TSStatusCode.SUCCESS_STATUS;
+    return status;
   }
 
   /**
