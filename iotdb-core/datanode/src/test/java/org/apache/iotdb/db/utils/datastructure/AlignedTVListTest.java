@@ -30,6 +30,7 @@ import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
+import org.apache.tsfile.utils.VariantArray;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -393,6 +394,74 @@ public class AlignedTVListTest {
             + LazyBlockList.materializedInstanceRamCost()
             + RamUsageEstimator.sizeOfObjectArray(1),
         tvList.calculateRamSize().getRamSize() - ramSizeBeforeBitmapAllocation);
+  }
+
+  @Test
+  public void testVariantRangeAcrossBlocksWithNullAndFailedRows() {
+    AlignedTVList list = AlignedTVList.newAlignedList(List.of(TSDataType.INT32, TSDataType.INT64));
+    list.putAlignedValue(0, new Object[] {0, 0L});
+    long[] times = new long[ARRAY_SIZE + 5];
+    VariantArray ints = new VariantArray(times.length);
+    VariantArray longs = new VariantArray(times.length);
+    BitMap nulls = new BitMap(times.length);
+    TSStatus[] results = new TSStatus[times.length];
+    for (int i = 2; i < times.length; i++) {
+      times[i] = i;
+      if (i != ARRAY_SIZE + 1 && i != ARRAY_SIZE + 2) {
+        ints.setInt(i, i);
+      }
+      if (i != ARRAY_SIZE + 2) {
+        longs.setLong(i, 10L * i);
+      }
+    }
+    results[2] = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    nulls.mark(ARRAY_SIZE + 1);
+    results[ARRAY_SIZE + 2] = new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode());
+    list.putAlignedValues(
+        times, new Object[] {ints, longs}, new BitMap[] {nulls, null}, 2, times.length, results);
+
+    Assert.assertEquals(times.length - 1, list.rowCount());
+    for (int row = 1; row < list.rowCount(); row++) {
+      Assert.assertEquals(row + 1, list.getTime(row));
+      boolean failed = row == ARRAY_SIZE + 1;
+      Assert.assertEquals(failed || row == ARRAY_SIZE, list.isNullValue(row, 0));
+      Assert.assertEquals(failed, list.isNullValue(row, 1));
+      if (!failed && row != ARRAY_SIZE) {
+        Assert.assertEquals(row + 1, list.getIntByValueIndex(row, 0));
+      }
+      if (!failed) {
+        Assert.assertEquals(10L * (row + 1), list.getLongByValueIndex(row, 1));
+      }
+    }
+    list.clear();
+  }
+
+  @Test
+  public void testVariantCopyWithReorderedRowsAndColumnMask() {
+    AlignedTVList list = AlignedTVList.newAlignedList(List.of(TSDataType.INT32, TSDataType.INT32));
+    VariantArray dense = new VariantArray(4);
+    VariantArray sparse = new VariantArray(4);
+    for (int i = 0; i < 4; i++) {
+      dense.setInt(i, i);
+    }
+    dense.swap(1, 2);
+    sparse.setInt(1, 42);
+    BitMap mask = new BitMap(4);
+    mask.markAll();
+    mask.unmark(1);
+    list.putAlignedValues(
+        new long[] {1, 2, 3, 4},
+        new Object[] {dense, sparse},
+        new BitMap[] {null, mask},
+        new int[] {1, 0},
+        0,
+        4,
+        null);
+    Assert.assertEquals(2, list.getIntByValueIndex(1, 1));
+    Assert.assertEquals(1, list.getIntByValueIndex(2, 1));
+    Assert.assertEquals(42, list.getIntByValueIndex(1, 0));
+    Assert.assertTrue(list.isNullValue(2, 0));
+    list.clear();
   }
 
   @Test

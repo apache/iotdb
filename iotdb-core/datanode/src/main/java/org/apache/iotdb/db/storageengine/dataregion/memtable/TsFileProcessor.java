@@ -656,8 +656,7 @@ public class TsFileProcessor {
     ensureMemTable(infoForMetrics);
     List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList =
         splitTabletByDevice(insertTabletNode, rangeList);
-    if (insertTabletNode instanceof RelationalInsertTabletNode tablet
-        && tablet.hasVariantColumn()) {
+    if (insertTabletNode instanceof RelationalInsertTabletNode tablet) {
       // A conflicting type in a different file must not trigger a flush here.
       for (int i = 0; i < rangeList.size(); i++) {
         tablet.checkDataType(

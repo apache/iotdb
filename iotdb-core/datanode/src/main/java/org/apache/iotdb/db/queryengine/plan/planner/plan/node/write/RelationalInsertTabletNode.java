@@ -70,6 +70,9 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
 
   private boolean singleDevice;
 
+  // Rows and TAG columns are final once the node enters partitioning and execution.
+  private List<Pair<IDeviceID, Integer>> deviceRanges;
+
   public RelationalInsertTabletNode(
       PlanNodeId id,
       PartialPath devicePath,
@@ -416,23 +419,48 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
 
   @Override
   public List<Pair<IDeviceID, Integer>> splitByDevice(int start, int end) {
-    if (singleDevice) {
-      return Collections.singletonList(new Pair<>(getDeviceID(start), end));
-    }
-    List<Pair<IDeviceID, Integer>> result = new ArrayList<>();
-    IDeviceID prevDeviceId = getDeviceID(start);
-
-    int i = start + 1;
-    for (; i < end; i++) {
-      IDeviceID currentDeviceId = getDeviceID(i);
-      if (!currentDeviceId.equals(prevDeviceId)) {
-        result.add(new Pair<>(prevDeviceId, i));
-        prevDeviceId = currentDeviceId;
+    if (deviceRanges == null) {
+      if (singleDevice) {
+        deviceRanges = Collections.singletonList(new Pair<>(getDeviceID(0), rowCount));
+      } else {
+        deviceRanges = new ArrayList<>();
+        IDeviceID previous = getDeviceID(0);
+        for (int row = 1; row < rowCount; row++) {
+          IDeviceID current = getDeviceID(row);
+          if (!current.equals(previous)) {
+            deviceRanges.add(new Pair<>(previous, row));
+            previous = current;
+          }
+        }
+        deviceRanges.add(new Pair<>(previous, rowCount));
       }
     }
-    result.add(new Pair<>(prevDeviceId, end));
+    if (start == 0 && end == rowCount) {
+      return deviceRanges;
+    }
 
+    int first = findDeviceRange(start);
+    int last = findDeviceRange(end - 1);
+    List<Pair<IDeviceID, Integer>> result = new ArrayList<>(deviceRanges.subList(first, last + 1));
+    Pair<IDeviceID, Integer> lastRange = deviceRanges.get(last);
+    if (lastRange.right != end) {
+      result.set(result.size() - 1, new Pair<>(lastRange.left, end));
+    }
     return result;
+  }
+
+  private int findDeviceRange(int row) {
+    int low = 0;
+    int high = deviceRanges.size() - 1;
+    while (low < high) {
+      int mid = (low + high) >>> 1;
+      if (deviceRanges.get(mid).right <= row) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low;
   }
 
   @Override
@@ -549,17 +577,6 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
     return result;
   }
 
-  public boolean hasVariantColumn() {
-    if (dataTypes != null) {
-      for (TSDataType type : dataTypes) {
-        if (type == TSDataType.VARIANT) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
   public void checkDataType(
       IMemTable memTable,
       int start,
@@ -579,24 +596,8 @@ public class RelationalInsertTabletNode extends InsertTabletNode {
 
   @Override
   public void checkDataType(AbstractMemTable memTable) throws DataTypeInconsistentException {
-    if (rowCount > 0 && hasVariantColumn()) {
+    if (rowCount > 0) {
       checkDataType(memTable, 0, splitByDevice(0, rowCount), null);
-      return;
-    }
-    if (singleDevice) {
-      IWritableMemChunkGroup writableMemChunkGroup =
-          memTable.getWritableMemChunkGroup(getDeviceID(0));
-      if (writableMemChunkGroup != null) {
-        writableMemChunkGroup.checkDataType(this);
-      }
-    } else {
-      for (int i = 0; i < rowCount; i++) {
-        IWritableMemChunkGroup writableMemChunkGroup =
-            memTable.getWritableMemChunkGroup(getDeviceID(i));
-        if (writableMemChunkGroup != null) {
-          writableMemChunkGroup.checkDataType(this);
-        }
-      }
     }
   }
 }

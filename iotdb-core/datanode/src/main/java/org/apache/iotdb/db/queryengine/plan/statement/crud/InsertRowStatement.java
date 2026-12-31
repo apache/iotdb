@@ -214,16 +214,24 @@ public class InsertRowStatement extends InsertBaseStatement implements ISchemaVa
   }
 
   @TableModel
-  public boolean validateVariantType(int index, TSDataType type) {
-    if (values[index] == null
-        || type == dataTypes[index]
-        || (type != null && type.isCompatible(dataTypes[index]))) {
-      return true;
+  public void validateAndBindVariantType(int index, TSDataType type) {
+    if (values[index] == null) {
+      if (type == null || type == TSDataType.UNKNOWN) {
+        measurementSchemas[index] = null;
+        return;
+      }
+      dataTypes[index] = type;
+    } else if (dataTypes[index] != type && (type == null || !checkAndCastDataType(index, type))) {
+      SemanticException mismatch = variantTypeMismatch(index, type);
+      if (!IoTDBDescriptor.getInstance().getConfig().isEnablePartialInsert()) {
+        throw mismatch;
+      }
+      markFailedMeasurement(index, mismatch);
+      return;
     }
-    if (!IoTDBDescriptor.getInstance().getConfig().isEnablePartialInsert()) {
-      throw variantTypeMismatch(index, type);
-    }
-    return false;
+    measurementSchemas[index] =
+        new MeasurementSchema(
+            measurements[index], type, EncodingInferenceUtils.getDefaultEncoding(type));
   }
 
   private SemanticException variantTypeMismatch(int index, TSDataType type) {
@@ -234,24 +242,6 @@ public class InsertRowStatement extends InsertBaseStatement implements ISchemaVa
             dataTypes[index],
             type),
         TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode());
-  }
-
-  /** Apply only the binding confirmed by SchemaRegion. */
-  @TableModel
-  public void bindVariantType(int index, TSDataType type) {
-    if (values[index] == null) {
-      if (type == null || type == TSDataType.UNKNOWN) {
-        measurementSchemas[index] = null;
-        return;
-      }
-      dataTypes[index] = type;
-    } else if (dataTypes[index] != type && (type == null || !checkAndCastDataType(index, type))) {
-      markFailedMeasurement(index, variantTypeMismatch(index, type));
-      return;
-    }
-    measurementSchemas[index] =
-        new MeasurementSchema(
-            measurements[index], type, EncodingInferenceUtils.getDefaultEncoding(type));
   }
 
   /**

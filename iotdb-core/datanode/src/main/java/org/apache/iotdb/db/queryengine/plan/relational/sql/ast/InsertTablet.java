@@ -32,7 +32,6 @@ import org.apache.tsfile.utils.VariantArray;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.BitSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +42,6 @@ public class InsertTablet extends WrappedInsertStatement {
   // Device order is shared by IDs, attribute values and VARIANT type arrays.
   private Map<IDeviceID, TSDataType[]> devices;
   private List<TSDataType[]> typesByDevice = List.of();
-  private BitSet rejectedRows;
   private final List<Integer> variantColumns = new ArrayList<>();
 
   public InsertTablet(InsertTabletStatement insertTabletStatement, MPPQueryContext context) {
@@ -105,9 +103,6 @@ public class InsertTablet extends WrappedInsertStatement {
     }
 
     for (int rowIndex = 0; rowIndex < insertTabletStatement.getRowCount(); rowIndex++) {
-      if (rejectedRows != null && rejectedRows.get(rowIndex)) {
-        continue;
-      }
       final Object[] attrValues =
           deviceID2AttributeValues.get(insertTabletStatement.getTableDeviceID(rowIndex));
       for (int attrColNum = 0; attrColNum < attrColumnIndices.size(); attrColNum++) {
@@ -149,7 +144,7 @@ public class InsertTablet extends WrappedInsertStatement {
   @Override
   public void validateVariantValues() {
     if (!variantColumns.isEmpty()) {
-      rejectedRows = getInnerTreeStatement().validateVariantTypes(variantColumns, devices);
+      getInnerTreeStatement().validateAndBindVariantTypes(variantColumns, devices);
     }
   }
 
@@ -157,9 +152,6 @@ public class InsertTablet extends WrappedInsertStatement {
   public void validateDeviceSchema(Metadata metadata, MPPQueryContext context) {
     prepareDevices();
     metadata.validateDeviceSchema(this, context);
-    if (!variantColumns.isEmpty()) {
-      getInnerTreeStatement().bindVariantTypes(variantColumns, devices, rejectedRows);
-    }
   }
 
   // TAG positions and device IDs are final only after table schema validation.

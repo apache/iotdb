@@ -23,7 +23,10 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.analyze.Analysis;
+import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.TableMetadataImpl;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertTabletStatement;
@@ -288,7 +291,7 @@ public class InsertTabletTest {
   }
 
   @Test
-  public void testAllVariantRowsConflictWithBoundTypes() throws Exception {
+  public void testAllVariantRowsConflictBecomeNullAndContinueAnalysis() throws Exception {
     Tablet tablet =
         new Tablet(
             "t",
@@ -300,19 +303,43 @@ public class InsertTabletTest {
       tablet.addValue("d", i, i == 0 ? "a" : "b");
       tablet.addValue(i, "v", TSDataType.STRING, "bad");
     }
-    InsertTablet insert = new InsertTablet(new InsertTabletStatement(tablet, true, "db"), null);
-    assertEquals(List.of("v"), insert.getVariantColumnNameList());
-    insert.setVariantColumnType(0, 0, TSDataType.INT32);
-    insert.setVariantColumnType(1, 0, TSDataType.BOOLEAN);
-    SemanticException failure =
-        assertThrows(SemanticException.class, insert::validateVariantValues);
-    assertEquals(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode(), failure.getErrorCode());
-    assertTrue(failure.getMessage(), failure.getMessage().contains("t.a.v"));
-    assertTrue(failure.getMessage(), failure.getMessage().contains("t.b.v"));
+    InsertTabletStatement statement = new InsertTabletStatement(tablet, true, "db");
+    InsertTablet insert = new InsertTablet(statement, null);
+    Analysis analysis = new Analysis();
+    AnalyzeUtils.validateSchema(
+        analysis,
+        statement,
+        () ->
+            insert.validateDeviceSchema(
+                new TableMetadataImpl() {
+                  @Override
+                  public void validateDeviceSchema(
+                      ITableDeviceSchemaValidation request, MPPQueryContext context) {
+                    assertEquals(List.of("v"), request.getVariantColumnNameList());
+                    request.setVariantColumnType(0, 0, TSDataType.INT32);
+                    request.setVariantColumnType(1, 0, TSDataType.BOOLEAN);
+                    request.validateVariantValues();
+                  }
+                },
+                null));
+
+    assertFalse(analysis.isFinishQueryAfterAnalyze());
+    assertEquals(TSStatusCode.METADATA_ERROR.getStatusCode(), analysis.getFailStatus().getCode());
+    String message = analysis.getFailStatus().getMessage();
+    assertTrue(message, message.contains("t.a.v"));
+    assertTrue(message, message.contains("t.b.v"));
+    assertEquals(2, statement.getRowCount());
+    assertArrayEquals(new long[] {1, 2}, Arrays.copyOf(statement.getTimes(), 2));
+    VariantArray values = (VariantArray) statement.getColumns()[1];
+    for (int row = 0; row < 2; row++) {
+      assertTrue(statement.isNull(row, 1));
+      assertTrue(values.isVacant(row));
+    }
+    assertEquals(2, statement.getVariantFailures().size());
   }
 
   @Test
-  public void testRejectedRowCannotOverwriteAttributes() throws Exception {
+  public void testFailedVariantFieldRetainsRowAndUpdatesAttributes() throws Exception {
     Tablet tablet =
         new Tablet(
             "t",
@@ -322,7 +349,7 @@ public class InsertTabletTest {
     for (int i = 0; i < 3; i++) {
       tablet.addTimestamp(i, i + 1);
       tablet.addValue("d", i, i == 2 ? "b" : "a");
-      tablet.addValue("site", i, i == 1 ? "bad" : "ok");
+      tablet.addValue("site", i, i == 1 ? "east" : "west");
     }
     tablet.addValue(0, "v", TSDataType.INT32, 1);
     tablet.addValue(1, "v", TSDataType.STRING, "invalid");
@@ -335,13 +362,107 @@ public class InsertTabletTest {
           public void validateDeviceSchema(
               ITableDeviceSchemaValidation request, MPPQueryContext context) {
             request.validateVariantValues();
-            assertEquals("ok", request.getAttributeValueList().get(0)[0].toString());
+            assertEquals("east", request.getAttributeValueList().get(0)[0].toString());
           }
         },
         null);
-    assertEquals(2, statement.getRowCount());
-    assertEquals(3L, statement.getTimes()[1]);
-    assertEquals("b", statement.getTableDeviceID(1).segment(1).toString());
-    assertEquals("valid", ((VariantArray) statement.getColumns()[2]).getBinary(1).toString());
+    assertEquals(3, statement.getRowCount());
+    assertArrayEquals(new long[] {1, 2, 3}, Arrays.copyOf(statement.getTimes(), 3));
+    assertEquals("a", statement.getTableDeviceID(1).segment(1).toString());
+    assertTrue(statement.isNull(1, 2));
+    assertTrue(((VariantArray) statement.getColumns()[2]).isVacant(1));
+    assertEquals("b", statement.getTableDeviceID(2).segment(1).toString());
+    assertEquals("valid", ((VariantArray) statement.getColumns()[2]).getBinary(2).toString());
+    assertEquals("east", insert.getAttributeValueList().get(0)[0].toString());
+  }
+
+  @Test
+  public void testValidateAndBindInOnePass() throws Exception {
+    Tablet tablet =
+        new Tablet(
+            "t",
+            List.of("d", "v"),
+            List.of(TSDataType.STRING, TSDataType.VARIANT),
+            List.of(ColumnCategory.TAG, ColumnCategory.FIELD));
+    for (int row = 0; row < 4; row++) {
+      tablet.addTimestamp(row, row + 1);
+      tablet.addValue("d", row, "a");
+    }
+    tablet.addValue(0, "v", TSDataType.INT32, 1);
+    tablet.addValue(1, "v", TSDataType.INT64, 2L);
+    tablet.addValue(3, "v", TSDataType.STRING, "invalid");
+    var statement =
+        new InsertTabletStatement(tablet, true, "db") {
+          private int checkedCells;
+
+          @Override
+          public boolean isNull(int row, int col) {
+            checkedCells++;
+            return super.isNull(row, col);
+          }
+        };
+    new InsertTablet(statement, null)
+        .validateDeviceSchema(
+            new TableMetadataImpl() {
+              @Override
+              public void validateDeviceSchema(
+                  ITableDeviceSchemaValidation request, MPPQueryContext context) {
+                request.setVariantColumnType(0, 0, TSDataType.DOUBLE);
+                statement.checkedCells = 0;
+                request.validateVariantValues();
+                assertEquals(4, statement.checkedCells);
+                VariantArray values = (VariantArray) statement.getColumns()[1];
+                assertEquals(1.0d, values.getObject(0));
+                assertEquals(2.0d, values.getObject(1));
+                assertTrue(values.isVacant(3));
+                assertEquals(4, statement.getRowCount());
+              }
+            },
+            null);
+    assertEquals(4, statement.checkedCells);
+    assertEquals(4, statement.getRowCount());
+    assertArrayEquals(new long[] {1, 2, 3, 4}, Arrays.copyOf(statement.getTimes(), 4));
+    assertTrue(statement.isNull(2, 1));
+    assertTrue(statement.isNull(3, 1));
+    assertEquals(1, statement.getVariantFailures().size());
+  }
+
+  @Test
+  public void testStrictVariantMismatchAbortsMetadataValidation() throws Exception {
+    boolean partial = IoTDBDescriptor.getInstance().getConfig().isEnablePartialInsert();
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setEnablePartialInsert(false);
+      Tablet tablet =
+          new Tablet(
+              "t",
+              List.of("d", "v"),
+              List.of(TSDataType.STRING, TSDataType.VARIANT),
+              List.of(ColumnCategory.TAG, ColumnCategory.FIELD));
+      for (int row = 0; row < 2; row++) {
+        tablet.addTimestamp(row, row + 1);
+        tablet.addValue("d", row, "a");
+      }
+      tablet.addValue(0, "v", TSDataType.INT32, 1);
+      tablet.addValue(1, "v", TSDataType.STRING, "invalid");
+      var metadata =
+          new TableMetadataImpl() {
+            private boolean registered;
+
+            @Override
+            public void validateDeviceSchema(
+                ITableDeviceSchemaValidation request, MPPQueryContext context) {
+              request.setVariantColumnType(0, 0, TSDataType.DOUBLE);
+              request.validateVariantValues();
+              registered = true;
+            }
+          };
+      InsertTablet insert = new InsertTablet(new InsertTabletStatement(tablet, true, "db"), null);
+      SemanticException failure =
+          assertThrows(SemanticException.class, () -> insert.validateDeviceSchema(metadata, null));
+      assertEquals(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode(), failure.getErrorCode());
+      assertFalse(metadata.registered);
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setEnablePartialInsert(partial);
+    }
   }
 }

@@ -118,7 +118,7 @@ public class TableDeviceSchemaValidator {
           existingAttributes);
     }
 
-    // Partial inserts can drop rows and change the last attribute value for a device.
+    // Validate values before creating devices or updating attributes.
     schemaValidation.validateVariantValues();
     final List<Object[]> attributeValueList =
         normalizeNullAttributeValuesForInsert(schemaValidation.getAttributeValueList());
