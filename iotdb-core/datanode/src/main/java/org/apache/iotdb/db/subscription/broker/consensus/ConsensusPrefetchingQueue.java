@@ -1233,10 +1233,9 @@ public class ConsensusPrefetchingQueue {
       final CommittedProgressSnapshot snapshot =
           commitManager.getCommittedProgressSnapshot(consumerGroupId, topicName, consensusGroupId);
       final boolean effectiveStartFromBeginningWhenEmpty =
-          commitManager.isExplicitSeekReset(consumerGroupId, topicName, consensusGroupId)
-              || (snapshot.hasEmptyReplayStartMode()
-                  ? snapshot.isEmptyReplayStartsFromBeginning()
-                  : startFromBeginningWhenEmpty);
+          snapshot.hasEmptyReplayStartMode()
+              ? snapshot.isEmptyReplayStartsFromBeginning()
+              : startFromBeginningWhenEmpty;
       final boolean usePersistedTailSearchIndex =
           !effectiveStartFromBeginningWhenEmpty
               && snapshot.hasEmptyReplayStartAnchor()
