@@ -744,6 +744,22 @@ public class IoTDBRpcDataSet {
     return getDataTypeByTsBlockColumnIndex(getTsBlockColumnIndexForColumnName(columnName));
   }
 
+  /**
+   * Returns the logical type of the value in the current row. A VARIANT column keeps each row's own
+   * type, so this resolves the row's primitive; for every other column it equals the column type.
+   */
+  public TSDataType getRowDataType(int columnIndex) throws StatementExecutionException {
+    checkRecord();
+    int tsBlockColumnIndex = getTsBlockColumnIndexForColumnIndex(columnIndex);
+    TSDataType dataType = getDataTypeByTsBlockColumnIndex(tsBlockColumnIndex);
+    if (dataType != TSDataType.VARIANT || isNull(tsBlockColumnIndex, tsBlockIndex)) {
+      return dataType;
+    }
+    return getColumnByTsBlockColumnIndex(tsBlockColumnIndex)
+        .getTsPrimitiveType(tsBlockIndex)
+        .getDataType();
+  }
+
   private TSDataType getDataTypeByTsBlockColumnIndex(int tsBlockColumnIndex) {
     return tsBlockColumnIndex < 0
         ? TSDataType.TIMESTAMP

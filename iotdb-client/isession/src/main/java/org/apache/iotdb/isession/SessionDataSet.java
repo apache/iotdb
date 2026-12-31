@@ -252,6 +252,10 @@ public class SessionDataSet implements ISessionDataSet {
       Field field;
       if (!ioTDBRpcDataSet.isNull(columnIndex)) {
         TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+        if (dataType == TSDataType.VARIANT) {
+          // a VARIANT value keeps its own logical type, which the Field must carry
+          dataType = ioTDBRpcDataSet.getRowDataType(columnIndex);
+        }
         field = new Field(dataType);
         TypeServices.FIELD_VALUE_READER_SERVICE
             .call(Type.fromTsDataType(dataType))

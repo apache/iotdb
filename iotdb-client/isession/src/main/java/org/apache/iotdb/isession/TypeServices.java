@@ -22,7 +22,9 @@ import org.apache.iotdb.isession.i18n.ISessionMessages;
 import org.apache.iotdb.rpc.IoTDBRpcDataSet;
 import org.apache.iotdb.rpc.StatementExecutionException;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.Field;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 
@@ -42,8 +44,12 @@ final class TypeServices {
                 (dataSet, columnIndex, field) -> field.setFloatV(dataSet.getFloat(columnIndex));
             case DOUBLE ->
                 (dataSet, columnIndex, field) -> field.setDoubleV(dataSet.getDouble(columnIndex));
-            case TEXT, BLOB, STRING, OBJECT, VARIANT ->
+            case TEXT, BLOB, STRING, OBJECT ->
                 (dataSet, columnIndex, field) -> field.setBinaryV(dataSet.getBinary(columnIndex));
+            // A VARIANT row keeps its own logical type: the caller creates the Field with the
+            // row's type (see SessionDataSet) and this dispatches to that type's setter.
+            case VARIANT ->
+                (dataSet, columnIndex, field) -> readVariantFieldValue(dataSet, columnIndex, field);
             case ROW, UNKNOWN, VECTOR ->
                 (dataSet, columnIndex, field) -> {
                   throw new UnSupportedDataTypeException(
@@ -55,6 +61,14 @@ final class TypeServices {
 
   static {
     FIELD_VALUE_READER_SERVICE.check();
+  }
+
+  private static void readVariantFieldValue(IoTDBRpcDataSet dataSet, int columnIndex, Field field)
+      throws StatementExecutionException {
+    TSDataType rowType = dataSet.getRowDataType(columnIndex);
+    TypeServices.FIELD_VALUE_READER_SERVICE
+        .call(Type.fromTsDataType(rowType))
+        .read(dataSet, columnIndex, field);
   }
 
   private TypeServices() {}

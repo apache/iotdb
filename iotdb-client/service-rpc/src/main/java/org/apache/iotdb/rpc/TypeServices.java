@@ -42,10 +42,12 @@ final class TypeServices {
             case FLOAT -> value -> String.valueOf(BytesUtils.bytesToFloat(value));
             case DOUBLE -> value -> String.valueOf(BytesUtils.bytesToDouble(value));
             case TEXT, STRING -> value -> new String(value, StandardCharsets.UTF_8);
-            case OBJECT, VARIANT -> BytesUtils::parseObjectByteArrayToString;
+            case OBJECT -> BytesUtils::parseObjectByteArrayToString;
             case BLOB -> BytesUtils::parseBlobByteArrayToString;
             case DATE -> value -> DateUtils.formatDate(BytesUtils.bytesToInt(value));
-            case ROW, UNKNOWN, VECTOR -> ignored -> null;
+            // A VARIANT row keeps its own logical type and this protocol carries no row type, so
+            // the value is not decoded here (same as the other unsupported types)
+            case VARIANT, ROW, UNKNOWN, VECTOR -> ignored -> null;
           };
 
   static final TypeService<Function<byte[], Object>> JDBC_OBJECT_READER_SERVICE =
@@ -57,10 +59,10 @@ final class TypeServices {
             case FLOAT -> BytesUtils::bytesToFloat;
             case DOUBLE -> BytesUtils::bytesToDouble;
             case TEXT, STRING -> value -> new String(value, StandardCharsets.UTF_8);
-            case OBJECT, BLOB, VARIANT -> Binary::new;
+            case OBJECT, BLOB -> Binary::new;
             case TIMESTAMP -> value -> new Timestamp(BytesUtils.bytesToLong(value));
             case DATE -> value -> DateUtils.parseIntToDate(BytesUtils.bytesToInt(value));
-            case ROW, UNKNOWN, VECTOR -> ignored -> null;
+            case VARIANT, ROW, UNKNOWN, VECTOR -> ignored -> null;
           };
 
   static final TypeService<RpcObjectReader> RPC_OBJECT_READER_SERVICE =
@@ -77,7 +79,7 @@ final class TypeServices {
                     actualType
                         .getBinary(column, position)
                         .getStringValue(TSFileConfig.STRING_CHARSET);
-            case OBJECT, VARIANT ->
+            case OBJECT ->
                 (actualType, column, position, timeFactor) ->
                     BytesUtils.parseObjectByteArrayToString(
                         actualType.getBinary(column, position).getValues());
@@ -88,6 +90,9 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFactor) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
+            case VARIANT ->
+                (actualType, column, position, timeFactor) ->
+                    readVariantObject(column, position, timeFactor);
             case ROW, UNKNOWN, VECTOR -> (actualType, column, position, timeFactor) -> null;
           };
 
@@ -118,7 +123,7 @@ final class TypeServices {
                     actualType
                         .getBinary(column, position)
                         .getStringValue(TSFileConfig.STRING_CHARSET);
-            case OBJECT, VARIANT ->
+            case OBJECT ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) ->
                     BytesUtils.parseObjectByteArrayToString(
                         actualType.getBinary(column, position).getValues());
@@ -129,6 +134,9 @@ final class TypeServices {
             case DATE ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) ->
                     DateUtils.formatDate(actualType.getInt(column, position));
+            case VARIANT ->
+                (actualType, column, position, timeFormat, timePrecision, zoneId) ->
+                    readVariantString(column, position, timeFormat, timePrecision, zoneId);
             case ROW, UNKNOWN, VECTOR ->
                 (actualType, column, position, timeFormat, timePrecision, zoneId) -> null;
           };
@@ -138,6 +146,29 @@ final class TypeServices {
     JDBC_OBJECT_READER_SERVICE.check();
     RPC_OBJECT_READER_SERVICE.check();
     RPC_STRING_READER_SERVICE.check();
+  }
+
+  /**
+   * Resolves the logical type of a single VARIANT row. A VARIANT column keeps each row's own type,
+   * so readers dispatch to that type's reader instead of assuming one column type.
+   */
+  private static Type variantRowType(Column column, int position) {
+    return Type.fromTsDataType(column.getTsPrimitiveType(position).getDataType());
+  }
+
+  private static Object readVariantObject(Column column, int position, int timeFactor) {
+    Type rowType = variantRowType(column, position);
+    return TypeServices.RPC_OBJECT_READER_SERVICE
+        .call(rowType)
+        .read(rowType, column, position, timeFactor);
+  }
+
+  private static String readVariantString(
+      Column column, int position, String timeFormat, String timePrecision, ZoneId zoneId) {
+    Type rowType = variantRowType(column, position);
+    return TypeServices.RPC_STRING_READER_SERVICE
+        .call(rowType)
+        .read(rowType, column, position, timeFormat, timePrecision, zoneId);
   }
 
   private TypeServices() {}
