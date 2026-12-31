@@ -270,6 +270,9 @@ public class FirstByAccumulator implements TableAccumulator {
     int selectPositionCount = mask.getSelectedPositionCount();
     boolean isSelectAll = mask.isSelectAll();
     int[] selectedPositions = isSelectAll ? null : mask.getSelectedPositions();
+    // keep the candidate local: a fixed-type setter mutates the existing primitive, so the field
+    // is written once per block instead of on every update
+    TsPrimitiveType candidate = xResult;
 
     for (int i = 0; i < selectPositionCount; i++) {
       int position = isSelectAll ? i : selectedPositions[i];
@@ -280,15 +283,17 @@ public class FirstByAccumulator implements TableAccumulator {
       boolean isXValueNull = xColumn.isNull(position);
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateFirstTime(isXValueNull, timeColumn.getLong(position)) && !isXValueNull) {
-          xResult = xValueSetter.set(xResult, xColumn, position);
+          candidate = xValueSetter.set(candidate, xColumn, position);
         }
         if (canFinishAfterInit) {
+          xResult = candidate;
           return;
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xResult = xValueSetter.set(xResult, xColumn, position);
+        candidate = xValueSetter.set(candidate, xColumn, position);
       }
     }
+    xResult = candidate;
   }
 
   protected void addIntInput(

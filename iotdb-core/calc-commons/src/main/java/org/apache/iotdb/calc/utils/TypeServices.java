@@ -150,6 +150,7 @@ import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.read.common.type.TypeEnum;
 import org.apache.tsfile.read.common.type.VariantType;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.Binary;
@@ -2644,25 +2645,25 @@ public class TypeServices {
                 case INT32, DATE ->
                     (groupId, bytes, xType, columnBuilder, updater) -> {
                       int value = BytesUtils.bytesToInt(bytes, 0);
-                      readMaxMinByXFromBytes(bytes, Integer.BYTES, xType, columnBuilder);
+                      readGroupedMaxMinByXFromBytes(bytes, Integer.BYTES, xType, columnBuilder);
                       updater.updateInt(groupId, value, columnBuilder.build(), 0);
                     };
                 case INT64, TIMESTAMP ->
                     (groupId, bytes, xType, columnBuilder, updater) -> {
                       long value = BytesUtils.bytesToLongFromOffset(bytes, Long.BYTES, 0);
-                      readMaxMinByXFromBytes(bytes, Long.BYTES, xType, columnBuilder);
+                      readGroupedMaxMinByXFromBytes(bytes, Long.BYTES, xType, columnBuilder);
                       updater.updateLong(groupId, value, columnBuilder.build(), 0);
                     };
                 case FLOAT ->
                     (groupId, bytes, xType, columnBuilder, updater) -> {
                       float value = BytesUtils.bytesToFloat(bytes, 0);
-                      readMaxMinByXFromBytes(bytes, Float.BYTES, xType, columnBuilder);
+                      readGroupedMaxMinByXFromBytes(bytes, Float.BYTES, xType, columnBuilder);
                       updater.updateFloat(groupId, value, columnBuilder.build(), 0);
                     };
                 case DOUBLE ->
                     (groupId, bytes, xType, columnBuilder, updater) -> {
                       double value = BytesUtils.bytesToDouble(bytes, 0);
-                      readMaxMinByXFromBytes(bytes, Double.BYTES, xType, columnBuilder);
+                      readGroupedMaxMinByXFromBytes(bytes, Double.BYTES, xType, columnBuilder);
                       updater.updateDouble(groupId, value, columnBuilder.build(), 0);
                     };
                 case TEXT, STRING, BLOB, OBJECT ->
@@ -2670,13 +2671,13 @@ public class TypeServices {
                       int length = BytesUtils.bytesToInt(bytes, 0);
                       int xOffset = Integer.BYTES + length;
                       Binary value = new Binary(BytesUtils.subBytes(bytes, Integer.BYTES, length));
-                      readMaxMinByXFromBytes(bytes, xOffset, xType, columnBuilder);
+                      readGroupedMaxMinByXFromBytes(bytes, xOffset, xType, columnBuilder);
                       updater.updateBinary(groupId, value, columnBuilder.build(), 0);
                     };
                 case BOOLEAN ->
                     (groupId, bytes, xType, columnBuilder, updater) -> {
                       boolean value = BytesUtils.bytesToBool(bytes, 0);
-                      readMaxMinByXFromBytes(bytes, Byte.BYTES, xType, columnBuilder);
+                      readGroupedMaxMinByXFromBytes(bytes, Byte.BYTES, xType, columnBuilder);
                       updater.updateBoolean(groupId, value, columnBuilder.build(), 0);
                     };
                 case VARIANT, ROW, UNKNOWN, VECTOR ->
@@ -5257,6 +5258,25 @@ public class TypeServices {
       byte[] bytes, int offset, Type xType, ColumnBuilder columnBuilder) {
     if (BytesUtils.bytesToBool(bytes, offset)) {
       columnBuilder.appendNull();
+    } else {
+      xType.write(columnBuilder, bytes, offset + 1);
+    }
+  }
+
+  /**
+   * Reads an x value from the grouped MAX_BY/MIN_BY intermediate bytes. Unlike the ungrouped
+   * format, the grouped serializer stores x in a {@code BinaryBigArray}, so a VARIANT x is written
+   * as a length-prefixed binary (the encoded primitive, tag first) instead of the raw tagged bytes.
+   */
+  private static void readGroupedMaxMinByXFromBytes(
+      byte[] bytes, int offset, Type xType, ColumnBuilder columnBuilder) {
+    if (BytesUtils.bytesToBool(bytes, offset)) {
+      columnBuilder.appendNull();
+    } else if (xType.getTypeEnum() == TypeEnum.VARIANT) {
+      int length = BytesUtils.bytesToInt(bytes, offset + 1);
+      columnBuilder.writeTsPrimitiveType(
+          VariantType.VARIANT.deserialize(
+              ByteBuffer.wrap(bytes, offset + 1 + Integer.BYTES, length)));
     } else {
       xType.write(columnBuilder, bytes, offset + 1);
     }

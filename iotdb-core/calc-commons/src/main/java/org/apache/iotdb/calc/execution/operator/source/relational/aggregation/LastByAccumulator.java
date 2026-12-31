@@ -245,6 +245,9 @@ public class LastByAccumulator implements TableAccumulator {
     int selectPositionCount = mask.getSelectedPositionCount();
     boolean isSelectAll = mask.isSelectAll();
     int[] selectedPositions = isSelectAll ? null : mask.getSelectedPositions();
+    // keep the candidate local: a fixed-type setter mutates the existing primitive, so the field
+    // is written once per block instead of on every update
+    TsPrimitiveType candidate = xResult;
 
     for (int i = 0; i < selectPositionCount; i++) {
       int position = isSelectAll ? i : selectedPositions[i];
@@ -255,16 +258,18 @@ public class LastByAccumulator implements TableAccumulator {
       boolean isXValueNull = xColumn.isNull(position);
       if (!timeColumn.isNull(position)) {
         if (checkAndUpdateLastTime(isXValueNull, timeColumn.getLong(position)) && !isXValueNull) {
-          xResult = xValueSetter.set(xResult, xColumn, position);
+          candidate = xValueSetter.set(candidate, xColumn, position);
         }
       } else if (checkAndUpdateNullTime(isXValueNull) && !isXValueNull) {
-        xResult = xValueSetter.set(xResult, xColumn, position);
+        candidate = xValueSetter.set(candidate, xColumn, position);
       }
       // Descending inputs may finish within this block after the first valid order time.
       if (hasFinalResult()) {
+        xResult = candidate;
         return;
       }
     }
+    xResult = candidate;
   }
 
   private boolean checkAndUpdateLastTime(boolean isXValueNull, long curTime) {

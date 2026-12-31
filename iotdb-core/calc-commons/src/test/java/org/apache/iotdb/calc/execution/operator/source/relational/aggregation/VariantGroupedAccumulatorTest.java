@@ -19,9 +19,12 @@
 
 package org.apache.iotdb.calc.execution.operator.source.relational.aggregation;
 
+import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.GroupedAccumulator;
 import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.GroupedFirstAccumulator;
 import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.GroupedFirstByAccumulator;
 import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.GroupedLastAccumulator;
+import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.GroupedMaxByAccumulator;
+import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.GroupedMinByAccumulator;
 import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.GroupedModeAccumulator;
 
 import org.apache.tsfile.block.column.Column;
@@ -183,6 +186,75 @@ public class VariantGroupedAccumulatorTest {
     assertEquals(3, result.getInt(0));
     assertEquals(TSDataType.INT64, result.getType(1));
     assertEquals(9L, result.getLong(1));
+  }
+
+  @Test
+  public void testMaxByVariantXIntermediateRoundTrip() {
+    // group 0: (x=INT32(7), y=1L), (x=INT64(42), y=2L)
+    VariantColumnBuilder xBuilder = new VariantColumnBuilder(null, 2);
+    xBuilder.writeInt(7).writeLong(42L);
+    Column xColumn = xBuilder.build();
+    Column yColumn = new LongColumn(2, Optional.empty(), new long[] {1L, 2L});
+
+    GroupedMaxByAccumulator left =
+        new GroupedMaxByAccumulator(TSDataType.VARIANT, TSDataType.INT64);
+    left.setGroupCount(1);
+    left.addInput(
+        new int[] {0, 0}, new Column[] {xColumn, yColumn}, AggregationMask.createSelectAll(2));
+
+    VariantColumn directResult = finishVariant(evaluateFinal(left, 1), 1);
+    assertEquals(TSDataType.INT64, directResult.getType(0));
+    assertEquals(42L, directResult.getLong(0));
+
+    BinaryColumnBuilder intermediateBuilder = new BinaryColumnBuilder(null, 1);
+    left.evaluateIntermediate(0, intermediateBuilder);
+
+    GroupedMaxByAccumulator right =
+        new GroupedMaxByAccumulator(TSDataType.VARIANT, TSDataType.INT64);
+    right.setGroupCount(1);
+    right.addIntermediate(new int[] {0}, intermediateBuilder.build());
+
+    VariantColumn result = finishVariant(evaluateFinal(right, 1), 1);
+    assertEquals(TSDataType.INT64, result.getType(0));
+    assertEquals(42L, result.getLong(0));
+  }
+
+  @Test
+  public void testMinByVariantXIntermediateRoundTrip() {
+    VariantColumnBuilder xBuilder = new VariantColumnBuilder(null, 2);
+    xBuilder.writeInt(7).writeLong(42L);
+    Column xColumn = xBuilder.build();
+    Column yColumn = new LongColumn(2, Optional.empty(), new long[] {1L, 2L});
+
+    GroupedMinByAccumulator left =
+        new GroupedMinByAccumulator(TSDataType.VARIANT, TSDataType.INT64);
+    left.setGroupCount(1);
+    left.addInput(
+        new int[] {0, 0}, new Column[] {xColumn, yColumn}, AggregationMask.createSelectAll(2));
+
+    VariantColumn directResult = finishVariant(evaluateFinal(left, 1), 1);
+    assertEquals(TSDataType.INT32, directResult.getType(0));
+    assertEquals(7, directResult.getInt(0));
+
+    BinaryColumnBuilder intermediateBuilder = new BinaryColumnBuilder(null, 1);
+    left.evaluateIntermediate(0, intermediateBuilder);
+
+    GroupedMinByAccumulator right =
+        new GroupedMinByAccumulator(TSDataType.VARIANT, TSDataType.INT64);
+    right.setGroupCount(1);
+    right.addIntermediate(new int[] {0}, intermediateBuilder.build());
+
+    VariantColumn result = finishVariant(evaluateFinal(right, 1), 1);
+    assertEquals(TSDataType.INT32, result.getType(0));
+    assertEquals(7, result.getInt(0));
+  }
+
+  private static ColumnBuilder evaluateFinal(GroupedAccumulator accumulator, int groupCount) {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, groupCount);
+    for (int i = 0; i < groupCount; i++) {
+      accumulator.evaluateFinal(i, builder);
+    }
+    return builder;
   }
 
   @Test
