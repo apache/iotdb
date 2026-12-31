@@ -24,6 +24,8 @@ import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.auth.entity.User;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.exception.MetadataLeaseFencedException;
+import org.apache.iotdb.commons.exception.MetadataLeaseFencedException.LeaseFencedRetryPolicy;
 import org.apache.iotdb.commons.utils.AuthUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.auth.LoginLockManager;
@@ -31,6 +33,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.protocol.session.ClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
 import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
+import org.apache.iotdb.db.schemaengine.lease.MetadataLeaseManager;
 import org.apache.iotdb.rest.protocol.model.ExecutionStatus;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -43,6 +46,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.Socket;
@@ -63,6 +67,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class RestLoginTest {
@@ -125,6 +131,8 @@ public class RestLoginTest {
           .getAuthorCache()
           .putUserCache(USERNAME, new User(USERNAME, AuthUtils.encryptPassword(PASSWORD), USER_ID));
 
+      verifyFencedLoginAudit();
+
       AuthorityChecker.setAccessControl(
           proxy(
               AccessControl.class,
@@ -135,6 +143,71 @@ public class RestLoginTest {
       assertSession(PASSWORD, EXECUTE_STATEMENT_ERROR);
       assertRest(PASSWORD, USER_LOGIN_LOCKED, USER_LOGIN_LOCKED);
     }
+  }
+
+  private static void verifyFencedLoginAudit() throws Exception {
+    MetadataLeaseManager lease = MetadataLeaseManager.getInstance();
+    try {
+      lease.recoveryLeaseForTest(false);
+      Method checkLeaseStatus = MetadataLeaseManager.class.getDeclaredMethod("checkLeaseStatus");
+      checkLeaseStatus.setAccessible(true);
+      checkLeaseStatus.invoke(lease);
+      assertTrue(lease.isFenced());
+      assertFencedLogin(-1L);
+    } finally {
+      lease.recoveryLeaseForTest(true);
+    }
+
+    MetadataLeaseFencedException failure =
+        new MetadataLeaseFencedException(
+            "lease fenced during credential check", LeaseFencedRetryPolicy.RETRY_UNTIL_SUCCESS);
+    AccessControl original = AuthorityChecker.getAccessControl();
+    try {
+      AuthorityChecker.setAccessControl(
+          proxy(
+              AccessControl.class,
+              (p, method, args) -> {
+                throw failure;
+              }));
+      assertSame(failure, assertFencedLogin(USER_ID));
+      RuntimeException auditFailure = new IllegalStateException("audit sink unavailable");
+      RecordingAuditLogger failingLogger =
+          new RecordingAuditLogger() {
+            @Override
+            public void log(IAuditEntity fields, Supplier<String> log) {
+              super.log(fields, log);
+              throw auditFailure;
+            }
+          };
+      assertSame(failure, assertFencedLogin(USER_ID, failingLogger));
+      assertSame(auditFailure, failure.getSuppressed()[0]);
+      assertFalse(LoginLockManager.getInstance().checkLock(USER_ID, ADDRESS.getHostAddress()));
+    } finally {
+      AuthorityChecker.setAccessControl(original);
+    }
+  }
+
+  private static MetadataLeaseFencedException assertFencedLogin(long userId) throws Exception {
+    return assertFencedLogin(userId, new RecordingAuditLogger());
+  }
+
+  private static MetadataLeaseFencedException assertFencedLogin(
+      long userId, RecordingAuditLogger logger) throws Exception {
+    AuthorizationFilter filter = newFilter(logger);
+    AtomicReference<Response> aborted = new AtomicReference<>();
+    AtomicReference<Object> securityContext = new AtomicReference<>();
+    String header = authorizationHeader(PASSWORD);
+    ContainerRequestContext request = newRequest(header, aborted, securityContext);
+    MetadataLeaseFencedException failure =
+        assertThrows(MetadataLeaseFencedException.class, () -> filter.filter(request));
+    assertNull(aborted.get());
+    assertNull(securityContext.get());
+    assertEquals(
+        TSStatusCode.METADATA_LEASE_FENCED_RETRY_REQUIRED.getStatusCode(), failure.getErrorCode());
+    assertAudit(
+        logger, userId, TSStatusCode.METADATA_LEASE_FENCED_RETRY_REQUIRED, PASSWORD, header);
+    assertFalse(logger.message.contains(failure.getMessage()));
+    return failure;
   }
 
   private static void assertSession(String password, TSStatusCode expected) throws Exception {
@@ -166,36 +239,11 @@ public class RestLoginTest {
   private static void assertRest(
       String password, TSStatusCode expected, TSStatusCode audited, long userId) throws Exception {
     RecordingAuditLogger logger = new RecordingAuditLogger();
-    AuthorizationFilter filter =
-        new AuthorizationFilter(
-            logger, proxy(HttpServletRequest.class, (p, method, args) -> ADDRESS.getHostAddress()));
-    String header =
-        "Basic "
-            + Base64.getEncoder()
-                .encodeToString((USERNAME + ":" + password).getBytes(StandardCharsets.UTF_8));
+    AuthorizationFilter filter = newFilter(logger);
+    String header = authorizationHeader(password);
     AtomicReference<Response> aborted = new AtomicReference<>();
     AtomicReference<Object> securityContext = new AtomicReference<>();
-    ContainerRequestContext request =
-        proxy(
-            ContainerRequestContext.class,
-            (p, method, args) -> {
-              switch (method.getName()) {
-                case "getUriInfo":
-                  return proxy(UriInfo.class, (uri, getter, params) -> "rest/v2/query");
-                case "getMethod":
-                  return "POST";
-                case "getHeaderString":
-                  return "authorization".equals(args[0]) ? header : null;
-                case "abortWith":
-                  aborted.set((Response) args[0]);
-                  return null;
-                case "setSecurityContext":
-                  securityContext.set(args[0]);
-                  return null;
-                default:
-                  throw new AssertionError(method);
-              }
-            });
+    ContainerRequestContext request = newRequest(header, aborted, securityContext);
     try {
       filter.filter(request);
       if (expected == SUCCESS_STATUS) {
@@ -212,6 +260,50 @@ public class RestLoginTest {
     } finally {
       filter.filter(request, null);
     }
+    assertAudit(logger, userId, audited, password, header);
+  }
+
+  private static AuthorizationFilter newFilter(RecordingAuditLogger logger) {
+    return new AuthorizationFilter(
+        logger, proxy(HttpServletRequest.class, (p, method, args) -> ADDRESS.getHostAddress()));
+  }
+
+  private static String authorizationHeader(String password) {
+    return "Basic "
+        + Base64.getEncoder()
+            .encodeToString((USERNAME + ":" + password).getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static ContainerRequestContext newRequest(
+      String header, AtomicReference<Response> aborted, AtomicReference<Object> securityContext) {
+    return proxy(
+        ContainerRequestContext.class,
+        (p, method, args) -> {
+          switch (method.getName()) {
+            case "getUriInfo":
+              return proxy(UriInfo.class, (uri, getter, params) -> "rest/v2/query");
+            case "getMethod":
+              return "POST";
+            case "getHeaderString":
+              return "authorization".equals(args[0]) ? header : null;
+            case "abortWith":
+              aborted.set((Response) args[0]);
+              return null;
+            case "setSecurityContext":
+              securityContext.set(args[0]);
+              return null;
+            default:
+              throw new AssertionError(method);
+          }
+        });
+  }
+
+  private static void assertAudit(
+      RecordingAuditLogger logger,
+      long userId,
+      TSStatusCode audited,
+      String password,
+      String header) {
     assertEquals(1, logger.count);
     assertEquals(userId, logger.event.getUserId());
     assertEquals(USERNAME, logger.event.getUsername());

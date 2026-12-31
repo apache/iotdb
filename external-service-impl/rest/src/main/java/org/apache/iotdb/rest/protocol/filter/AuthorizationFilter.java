@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.audit.AuditLogFields;
 import org.apache.iotdb.commons.audit.AuditLogOperation;
 import org.apache.iotdb.commons.auth.AuthException;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.db.audit.DNAuditLogger;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.auth.LoginLockManager;
@@ -162,13 +163,26 @@ public class AuthorizationFilter implements ContainerRequestFilter, ContainerRes
     User user = new User();
     user.setUsername(split[0]);
     user.setPassword(split[1]);
-    user.setUserId(AuthorityChecker.getUserId(split[0]).orElse(-1L));
-    TSStatus status =
-        authenticate(
-            user.getUserId(),
-            clientAddress,
-            LoginLockManager.getInstance(),
-            () -> AuthorityChecker.checkUser(user.getUsername(), user.getPassword()));
+    final TSStatus status;
+    try {
+      user.setUserId(AuthorityChecker.getUserId(split[0]).orElse(-1L));
+      status =
+          authenticate(
+              user.getUserId(),
+              clientAddress,
+              LoginLockManager.getInstance(),
+              () -> AuthorityChecker.checkUser(user.getUsername(), user.getPassword()));
+    } catch (IoTDBRuntimeException failure) {
+      // User lookup can fail before the user ID is known. Preserve the original retry policy.
+      try {
+        auditLogin(user.getUserId(), user.getUsername(), clientAddress, failure.getErrorCode());
+      } catch (RuntimeException auditFailure) {
+        if (auditFailure != failure) {
+          failure.addSuppressed(auditFailure);
+        }
+      }
+      throw failure;
+    }
     auditLogin(user.getUserId(), user.getUsername(), clientAddress, status.getCode());
     if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       // Keep backend diagnostics internal and preserve the REST authentication contract.
