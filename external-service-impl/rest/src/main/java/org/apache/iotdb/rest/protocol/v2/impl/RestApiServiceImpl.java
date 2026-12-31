@@ -48,6 +48,7 @@ import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rest.protocol.handler.AuthorizationHandler;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
+import org.apache.iotdb.rest.protocol.handler.QueryStatusUtils;
 import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.model.ExecutionStatus;
 import org.apache.iotdb.rest.protocol.utils.InsertTabletSortDataUtils;
@@ -168,8 +169,8 @@ public class RestApiServiceImpl extends RestApiService {
 
         finish = true;
 
-        if (result.status.code != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-            && result.status.code != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+        t = QueryStatusUtils.getFailureForCleanup(result.status);
+        if (t != null) {
           return FastLastHandler.buildExecutionStatusResponse(result.status);
         }
 
@@ -370,8 +371,8 @@ public class RestApiServiceImpl extends RestApiService {
               CONFIG.getQueryTimeoutThreshold(),
               true);
       finish = true;
-      if (result.status.code != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          && result.status.code != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+      t = QueryStatusUtils.getFailureForCleanup(result.status);
+      if (t != null) {
         return Response.ok()
             .entity(
                 new ExecutionStatus()

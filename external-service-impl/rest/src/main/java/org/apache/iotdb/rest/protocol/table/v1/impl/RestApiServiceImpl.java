@@ -40,6 +40,7 @@ import org.apache.iotdb.db.utils.CommonUtils;
 import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.rest.i18n.RestMessages;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
+import org.apache.iotdb.rest.protocol.handler.QueryStatusUtils;
 import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.table.v1.NotFoundException;
 import org.apache.iotdb.rest.protocol.table.v1.RestApiService;
@@ -93,8 +94,8 @@ public class RestApiServiceImpl extends RestApiService {
               metadata,
               config.getQueryTimeoutThreshold(),
               true);
-      if (result.status.code != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          && result.status.code != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+      t = QueryStatusUtils.getFailureForCleanup(result.status);
+      if (t != null) {
         return Response.ok()
             .entity(
                 new ExecutionStatus()

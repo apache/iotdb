@@ -38,6 +38,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.ShowStatement;
 import org.apache.iotdb.db.utils.SetThreadName;
 import org.apache.iotdb.rest.protocol.handler.AuthorizationHandler;
 import org.apache.iotdb.rest.protocol.handler.QueryRowLimitUtils;
+import org.apache.iotdb.rest.protocol.handler.QueryStatusUtils;
 import org.apache.iotdb.rest.protocol.handler.RestRequestLogUtils;
 import org.apache.iotdb.rest.protocol.v1.GrafanaApiService;
 import org.apache.iotdb.rest.protocol.v1.handler.ExceptionHandler;
@@ -129,8 +130,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
               schemaFetcher,
               config.getQueryTimeoutThreshold(),
               true);
-      if (result.status.code != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          && result.status.code != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+      t = QueryStatusUtils.getFailureForCleanup(result.status);
+      if (t != null) {
         return Response.ok()
             .entity(
                 new ExecutionStatus()
@@ -209,8 +210,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
               schemaFetcher,
               config.getQueryTimeoutThreshold(),
               true);
-      if (result.status.code != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          && result.status.code != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+      t = QueryStatusUtils.getFailureForCleanup(result.status);
+      if (t != null) {
         return Response.ok()
             .entity(
                 new ExecutionStatus()
@@ -284,8 +285,8 @@ public class GrafanaApiServiceImpl extends GrafanaApiService {
                 schemaFetcher,
                 config.getQueryTimeoutThreshold(),
                 true);
-        if (result.status.code != TSStatusCode.SUCCESS_STATUS.getStatusCode()
-            && result.status.code != TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+        t = QueryStatusUtils.getFailureForCleanup(result.status);
+        if (t != null) {
           return Response.ok()
               .entity(
                   new ExecutionStatus()
