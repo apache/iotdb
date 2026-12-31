@@ -21,9 +21,9 @@ package org.apache.iotdb.db.pipe.agent.task.stage;
 
 import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.consensus.DataRegionId;
-import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.agent.plugin.builtin.processor.donothing.DoNothingProcessor;
 import org.apache.iotdb.commons.pipe.agent.task.connection.EventSupplier;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
@@ -47,8 +47,6 @@ import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.exception.PipeException;
-
-import org.slf4j.helpers.MessageFormatter;
 
 public class PipeTaskProcessorStage extends PipeTaskStage {
 
@@ -141,18 +139,7 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
       return PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE;
     }
 
-    final double rateLimit =
-        parameters.getDoubleOrDefault(
-            PipeProcessorConstant.PROCESSOR_PARSED_EVENT_RATE_LIMIT_BYTES_PER_SECOND_KEY,
-            PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE);
-    if (!Double.isFinite(rateLimit)) {
-      throw new PipeException(
-          MessageFormatter.format(
-                  PipeMessages.EXCEPTION_PROCESSOR_OUTPUT_RATE_LIMIT_MUST_BE_FINITE_ARG_C6358EAD,
-                  rateLimit)
-              .getMessage());
-    }
-    return rateLimit;
+    return DoNothingProcessor.parseOutputRateLimitBytesPerSecond(parameters);
   }
 
   @Override

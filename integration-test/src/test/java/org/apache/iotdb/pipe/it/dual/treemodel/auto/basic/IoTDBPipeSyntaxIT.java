@@ -825,6 +825,39 @@ public class IoTDBPipeSyntaxIT extends AbstractPipeTreeModelSharedClusterIT {
     }
   }
 
+  @Test
+  public void testProcessorOutputRateLimitValidation() throws SQLException {
+    final String key = "processor.output.parsed-event-rate-limit-bytes-per-second";
+    final String create = "CREATE PIPE rate_limit WITH PROCESSOR (";
+    final String sink = ") WITH SINK ('sink'='do-nothing-sink')";
+    try (final Connection connection = senderEnv.getConnection();
+        final Statement statement = connection.createStatement()) {
+      final SQLException createError =
+          Assert.assertThrows(
+              SQLException.class, () -> statement.execute(create + "'" + key + "'='abc'" + sink));
+      Assert.assertTrue(
+          createError.getMessage(),
+          createError.getMessage().startsWith(TSStatusCode.PIPE_ERROR.getStatusCode() + ":")
+              && createError.getMessage().contains("abc"));
+
+      statement.execute(create + "'processor'='do-nothing-processor', '" + key + "'='1024'" + sink);
+      final SQLException alterError =
+          Assert.assertThrows(
+              SQLException.class,
+              () ->
+                  statement.execute(
+                      "ALTER PIPE rate_limit MODIFY PROCESSOR ('" + key + "'='1e309')"));
+      Assert.assertTrue(
+          alterError.getMessage(),
+          alterError.getMessage().startsWith(TSStatusCode.PIPE_ERROR.getStatusCode() + ":")
+              && alterError.getMessage().contains("Infinity"));
+      try (final ResultSet result = statement.executeQuery("SHOW CREATE PIPE rate_limit")) {
+        Assert.assertTrue(result.next());
+        Assert.assertTrue(result.getString("Create Pipe").contains("'" + key + "'='1024'"));
+      }
+    }
+  }
+
   // The compact CREATE PIPE form must accept a sink without an explicit WITH SINK clause.
   @Test
   public void testValidPipeWithoutWithSink() throws SQLException {
