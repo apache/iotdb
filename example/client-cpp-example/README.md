@@ -93,21 +93,17 @@ the generator; on Windows with Visual Studio: `target/Release/`).
 
 ### Option B – CMake only (manual SDK)
 
-1. Build or download the SDK and unpack it so `client/include` and
-   `client/lib` exist (see layout above).
-2. Copy `src/*.{cpp,c}` and `src/CMakeLists.txt` into one directory (or use
-   `src/` as the source tree and place `client/` beside it).
-3. Configure and build:
+Unpack the SDK and run these commands from the directory containing `examples/`, `include/` and `lib/`.
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S examples -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
 Windows (Visual Studio generator):
 
 ```powershell
-cmake -S . -B build -A x64
+cmake -S examples -B build -A x64
 cmake --build build --config Release
 ```
 
@@ -239,20 +235,4 @@ otool -L SessionExample
 - Examples assume IoTDB is listening on `127.0.0.1:6667`; change host/port in
   the source if needed.
 
-## Project layout in this module
-
-```
-client-cpp-example/
-├── pom.xml              # Maven: unpack SDK + invoke CMake
-├── README.md
-├── README_zh.md
-└── src/
-    ├── CMakeLists.txt
-    ├── SessionExample.cpp
-    ├── AlignedTimeseriesSessionExample.cpp
-    ├── MultiSvrNodeClient.cpp
-    └── tree_example.c
-```
-
-After `mvn package`, the runnable tree is under `target/` (sources, `client/`,
-and CMake build output).
+The [SDK module](../../iotdb-client/client-cpp/examples) contains the example sources. Maven builds the examples from the extracted SDK.

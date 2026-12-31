@@ -256,6 +256,8 @@ install(FILES
 if(BUILD_TESTING)
     enable_testing()
     add_subdirectory(test)
+    set(IOTDB_EXAMPLES_REGISTER_TESTS ON)
+    add_subdirectory(examples)
 endif()
 
 message(STATUS "iotdb_session configuration summary:")

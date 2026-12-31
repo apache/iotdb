@@ -91,21 +91,17 @@ Windows + Visual Studio 一般为 `target/Release/`）。
 
 ### 方式 B：仅 CMake（手动准备 SDK）
 
-1. 自行编译或下载 SDK，解压后保证存在 `client/include` 与 `client/lib`（见
-   上文目录结构）。
-2. 将 `src/*.{cpp,c}` 与 `src/CMakeLists.txt` 放在同一目录（或保留 `src/`
-   结构，并在同级放置 `client/`）。
-3. 配置并编译：
+解压 SDK，在包含 `examples/`、`include/` 和 `lib/` 的根目录执行以下命令。
 
 ```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S examples -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
 Windows（Visual Studio 生成器）：
 
 ```powershell
-cmake -S . -B build -A x64
+cmake -S examples -B build -A x64
 cmake --build build --config Release
 ```
 
@@ -233,20 +229,4 @@ otool -L SessionExample
   设置 `RPATH=$ORIGIN`。
 - 示例默认连接 `127.0.0.1:6667`；如需修改地址/端口，请编辑对应源码。
 
-## 本模块目录结构
-
-```
-client-cpp-example/
-├── pom.xml              # Maven：解压 SDK + 调用 CMake
-├── README.md            # 英文说明
-├── README_zh.md         # 中文说明（本文件）
-└── src/
-    ├── CMakeLists.txt
-    ├── SessionExample.cpp
-    ├── AlignedTimeseriesSessionExample.cpp
-    ├── MultiSvrNodeClient.cpp
-    └── tree_example.c
-```
-
-执行 `mvn package` 后，可在 `target/` 下找到源码、`client/` SDK 与 CMake
-构建产物。
+示例源码位于 [SDK 模块](../../iotdb-client/client-cpp/examples)。Maven 使用解压后的 SDK 中的示例进行构建。

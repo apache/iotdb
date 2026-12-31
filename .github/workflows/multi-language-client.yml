@@ -108,7 +108,6 @@ jobs:
         shell: bash
         run: |
           ./mvnw -P with-cpp -pl iotdb-client/client-cpp spotless:check
-          ./mvnw -P with-cpp -pl example/client-cpp-example spotless:check
       - name: Build IoTDB server
         shell: bash
         run: ./mvnw clean install -pl distribution -am -DskipTests
