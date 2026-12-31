@@ -23,6 +23,8 @@ import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.commons.exception.SemanticException;
 
 import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.read.common.block.column.DictionaryColumn;
+import org.apache.tsfile.read.common.block.column.NullColumn;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
@@ -189,5 +191,37 @@ public class VariantCastTransformerTest {
     assertEquals(2, result.getPositionCount());
     assertEquals("42", result.getBinary(0).getStringValue(StandardCharsets.UTF_8));
     assertEquals("42", result.getBinary(1).getStringValue(StandardCharsets.UTF_8));
+  }
+
+  @Test
+  public void testCastDictionaryWrappedVariantToText() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 2);
+    builder.writeInt(7).writeLong(42L);
+    Column dictionaryColumn = DictionaryColumn.create(2, builder.build(), new int[] {1, 0});
+
+    CastFunctionColumnTransformer cast =
+        new CastFunctionColumnTransformer(
+            TEXT, new FixedColumnTransformer(VARIANT, dictionaryColumn), ZoneId.systemDefault());
+    cast.addReferenceCount();
+    cast.tryEvaluate();
+
+    Column result = cast.getColumn();
+    assertEquals("42", result.getBinary(0).getStringValue(StandardCharsets.UTF_8));
+    assertEquals("7", result.getBinary(1).getStringValue(StandardCharsets.UTF_8));
+  }
+
+  @Test
+  public void testCastNullColumnDoesNotReadItsDataType() {
+    Column nullColumn = new NullColumn(2);
+    CastFunctionColumnTransformer cast =
+        new CastFunctionColumnTransformer(
+            DOUBLE, new FixedColumnTransformer(DOUBLE, nullColumn), ZoneId.systemDefault());
+    cast.addReferenceCount();
+    cast.tryEvaluate();
+
+    Column result = cast.getColumn();
+    assertEquals(2, result.getPositionCount());
+    assertTrue(result.isNull(0));
+    assertTrue(result.isNull(1));
   }
 }

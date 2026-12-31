@@ -27,6 +27,9 @@ import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
+import org.apache.tsfile.read.common.block.column.VariantColumn;
 import org.apache.tsfile.read.common.type.ObjectType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
@@ -187,7 +190,24 @@ public class RecordIterator implements Iterator<Record> {
 
     @Override
     public Type getDataType(int columnIndex) {
-      return UDFDataTypeTransformer.transformReadTypeToUDFDataType(dataTypes.get(columnIndex));
+      org.apache.tsfile.read.common.type.Type declaredType = dataTypes.get(columnIndex);
+      if (declaredType.getTypeEnum().name().equals(TSDataType.VARIANT.name())) {
+        return UDFDataTypeTransformer.transformToUDFDataType(
+            getVariantType(childrenColumns.get(columnIndex), index));
+      }
+      return UDFDataTypeTransformer.transformReadTypeToUDFDataType(declaredType);
+    }
+
+    private static TSDataType getVariantType(Column column, int index) {
+      Column source = column;
+      int sourceIndex = index;
+      if (column instanceof RunLengthEncodedColumn runLengthEncodedColumn) {
+        source = runLengthEncodedColumn.getValue();
+        sourceIndex = 0;
+      }
+      return source instanceof VariantColumn variantColumn
+          ? variantColumn.getType(sourceIndex)
+          : TSDataType.VARIANT;
     }
 
     @Override

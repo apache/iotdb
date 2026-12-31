@@ -76,6 +76,28 @@ public class VariantAccumulatorTest {
   }
 
   @Test
+  public void testLastAccumulatorVariantIntermediateRoundTrip() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 2);
+    builder.writeInt(7).writeLong(42L);
+    Column valueColumn = builder.build();
+    Column timeColumn = new LongColumn(2, Optional.empty(), new long[] {1, 2});
+
+    LastAccumulator left = new LastAccumulator(TSDataType.VARIANT);
+    left.addInput(new Column[] {valueColumn, timeColumn}, AggregationMask.createSelectAll(2));
+    BinaryColumnBuilder intermediate = new BinaryColumnBuilder(null, 1);
+    left.evaluateIntermediate(intermediate);
+
+    LastAccumulator right = new LastAccumulator(TSDataType.VARIANT);
+    right.addIntermediate(intermediate.build());
+
+    VariantColumnBuilder output = new VariantColumnBuilder(null, 1);
+    right.evaluateFinal(output);
+    VariantColumn result = (VariantColumn) output.build();
+    assertEquals(TSDataType.INT64, result.getType(0));
+    assertEquals(42L, result.getLong(0));
+  }
+
+  @Test
   public void testModeAccumulatorVariantKeys() {
     VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
     builder.writeLong(5L).writeInt(7).writeLong(5L);

@@ -1334,7 +1334,7 @@ public abstract class TableOperatorGenerator<
    * through the INT64 getters). first/last/mode keep the raw VARIANT value; max_by/min_by keep the
    * returned value (argument 0) raw but compare the key (argument 1) through the superType.
    */
-  static List<TSDataType> resolveAggregationArgumentTypes(
+  protected static List<TSDataType> resolveAggregationArgumentTypes(
       AggregationNode.Aggregation aggregation, ITableTypeProvider typeProvider) {
     return resolveAggregationArgumentTypes(
         aggregation.getResolvedFunction(),
@@ -1354,6 +1354,13 @@ public abstract class TableOperatorGenerator<
       ITableTypeProvider typeProvider) {
     String functionName = resolvedFunction.getSignature().getName();
     List<Type> signatureTypes = resolvedFunction.getSignature().getArgumentTypes();
+    // UDFs own the dispatch over dynamic VARIANT values. Keep their public argument type as
+    // VARIANT instead of replacing it with the column superType used by built-in accumulators.
+    if (getAggregationTypeByFuncName(functionName) == TAggregationType.UDAF) {
+      return signatureTypes.stream()
+          .map(InternalTypeManager::getTSDataType)
+          .collect(Collectors.toList());
+    }
     List<TSDataType> argumentTypes = new ArrayList<>(signatureTypes.size());
     for (int i = 0; i < signatureTypes.size(); i++) {
       TSDataType signatureType = InternalTypeManager.getTSDataType(signatureTypes.get(i));
@@ -1790,14 +1797,12 @@ public abstract class TableOperatorGenerator<
 
       List<TSDataType> inputDataTypes =
           node.getChild().getOutputSymbols().stream()
-              .map(context.getTableTypeProvider()::getTableModelType)
-              .map(InternalTypeManager::getTSDataType)
+              .map(symbol -> getOutputDataType(symbol, context.getTableTypeProvider()))
               .collect(Collectors.toList());
 
       List<TSDataType> outputDataTypes =
           node.getOutputSymbols().stream()
-              .map(context.getTableTypeProvider()::getTableModelType)
-              .map(InternalTypeManager::getTSDataType)
+              .map(symbol -> getOutputDataType(symbol, context.getTableTypeProvider()))
               .collect(Collectors.toList());
 
       int properChannelCount = node.getProperOutputs().size();

@@ -221,6 +221,17 @@ public class LastAccumulator implements TableAccumulator, TypeServices.LastValue
   }
 
   @Override
+  public void updateVariant(TsPrimitiveType value, long time, boolean isOrderTimeNull) {
+    if (isOrderTimeNull) {
+      if (checkAndUpdateNullTime()) {
+        lastValue = value;
+      }
+    } else if (checkAndUpdateLastTime(time)) {
+      lastValue = value;
+    }
+  }
+
+  @Override
   public void updateBoolean(boolean value, long time, boolean isOrderTimeNull) {
     if (isOrderTimeNull) {
       updateBooleanNullTimeValue(value);
@@ -244,13 +255,17 @@ public class LastAccumulator implements TableAccumulator, TypeServices.LastValue
       value = new Binary(TSDataType.getDateStringValue((Integer) value), StandardCharsets.UTF_8);
     }
     if (checkAndUpdateLastTime(statistics[0].getEndTime())) {
-      statisticsValueSetter.set(
-          lastValue,
-          value,
-          () ->
-              new UnSupportedDataTypeException(
-                  String.format(
-                      CalcMessages.UNSUPPORTED_DATA_TYPE_IN_LAST_AGGREGATION, seriesDataType)));
+      if (seriesDataType == TSDataType.VARIANT) {
+        lastValue = TsPrimitiveType.getByType(statistics[0].getType(), value);
+      } else {
+        statisticsValueSetter.set(
+            lastValue,
+            value,
+            () ->
+                new UnSupportedDataTypeException(
+                    String.format(
+                        CalcMessages.UNSUPPORTED_DATA_TYPE_IN_LAST_AGGREGATION, seriesDataType)));
+      }
     }
   }
 

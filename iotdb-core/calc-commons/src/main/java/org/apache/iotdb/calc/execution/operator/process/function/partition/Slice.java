@@ -26,6 +26,8 @@ import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.common.conf.TSFileConfig;
+import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
+import org.apache.tsfile.read.common.block.column.VariantColumn;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
@@ -241,7 +243,25 @@ public class Slice {
 
     @Override
     public Type getDataType(int columnIndex) {
-      return dataTypes.get(columnIndex);
+      Type declaredType = dataTypes.get(columnIndex);
+      if (declaredType == Type.VARIANT) {
+        return getVariantType(originalColumns[columnIndex], offset);
+      }
+      return declaredType;
+    }
+
+    private static Type getVariantType(Column column, int index) {
+      Column source = column;
+      int sourceIndex = index;
+      if (column instanceof RunLengthEncodedColumn runLengthEncodedColumn) {
+        source = runLengthEncodedColumn.getValue();
+        sourceIndex = 0;
+      }
+      if (!(source instanceof VariantColumn variantColumn)) {
+        return Type.VARIANT;
+      }
+      return org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer.transformToUDFDataType(
+          variantColumn.getType(sourceIndex));
     }
 
     @Override

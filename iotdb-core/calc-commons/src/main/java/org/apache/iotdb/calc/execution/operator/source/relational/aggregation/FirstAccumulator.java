@@ -182,13 +182,17 @@ public class FirstAccumulator implements TableAccumulator {
       value = new Binary(TSDataType.getDateStringValue((Integer) value), StandardCharsets.UTF_8);
     }
     if (checkAndUpdateFirstTime(statistics[0].getStartTime())) {
-      statisticsValueSetter.set(
-          firstValue,
-          value,
-          () ->
-              new UnSupportedDataTypeException(
-                  String.format(
-                      CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_AGGREGATION, seriesDataType)));
+      if (seriesDataType == TSDataType.VARIANT) {
+        firstValue = TsPrimitiveType.getByType(statistics[0].getType(), value);
+      } else {
+        statisticsValueSetter.set(
+            firstValue,
+            value,
+            () ->
+                new UnSupportedDataTypeException(
+                    String.format(
+                        CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_AGGREGATION, seriesDataType)));
+      }
     }
   }
 

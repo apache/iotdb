@@ -208,13 +208,17 @@ public class LastByAccumulator implements TableAccumulator {
           yLastTime = yStatistics.getEndTime();
           xIsNull = false;
 
-          xStatisticsValueSetter.set(
-              xResult,
-              xStatistics.getLastValue(),
-              () ->
-                  new UnSupportedDataTypeException(
-                      String.format(
-                          CalcMessages.UNSUPPORTED_DATA_TYPE_IN_LAST_BY_AGGREGATION, yDataType)));
+          if (xDataType == TSDataType.VARIANT) {
+            xResult = TsPrimitiveType.getByType(xStatistics.getType(), xStatistics.getLastValue());
+          } else {
+            xStatisticsValueSetter.set(
+                xResult,
+                xStatistics.getLastValue(),
+                () ->
+                    new UnSupportedDataTypeException(
+                        String.format(
+                            CalcMessages.UNSUPPORTED_DATA_TYPE_IN_LAST_BY_AGGREGATION, yDataType)));
+          }
         }
       }
     } else {

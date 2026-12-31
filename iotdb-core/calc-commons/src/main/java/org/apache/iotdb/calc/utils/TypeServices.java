@@ -2716,11 +2716,18 @@ public class TypeServices {
                       new Binary(BytesUtils.subBytes(bytes, offset + Integer.BYTES, length));
                   updater.updateBinary(value, time, isOrderTimeNull);
                 };
+            case VARIANT ->
+                (bytes, offset, time, isOrderTimeNull, updater) -> {
+                  TsPrimitiveType value =
+                      VariantType.VARIANT.deserialize(
+                          ByteBuffer.wrap(bytes, offset, bytes.length - offset));
+                  updater.updateVariant(value, time, isOrderTimeNull);
+                };
             case BOOLEAN ->
                 (bytes, offset, time, isOrderTimeNull, updater) ->
                     updater.updateBoolean(
                         BytesUtils.bytesToBool(bytes, offset), time, isOrderTimeNull);
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR ->
                 (bytes, offset, time, isOrderTimeNull, updater) -> {
                   throw new UnSupportedDataTypeException(
                       CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum());
@@ -5328,6 +5335,8 @@ public class TypeServices {
     void updateDouble(double value, long time, boolean isOrderTimeNull);
 
     void updateBinary(Binary value, long time, boolean isOrderTimeNull);
+
+    void updateVariant(TsPrimitiveType value, long time, boolean isOrderTimeNull);
 
     void updateBoolean(boolean value, long time, boolean isOrderTimeNull);
   }

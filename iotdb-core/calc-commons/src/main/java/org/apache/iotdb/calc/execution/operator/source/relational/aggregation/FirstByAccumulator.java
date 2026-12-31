@@ -201,13 +201,19 @@ public class FirstByAccumulator implements TableAccumulator {
           yFirstTime = yStatistics.getStartTime();
           xIsNull = false;
 
-          xStatisticsValueSetter.set(
-              xResult,
-              xStatistics.getFirstValue(),
-              () ->
-                  new UnSupportedDataTypeException(
-                      String.format(
-                          CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_BY_AGGREGATION, yDataType)));
+          if (xDataType == TSDataType.VARIANT) {
+            xResult =
+                TsPrimitiveType.getByType(
+                    xStatistics.getType(), xStatistics.getFirstValue());
+          } else {
+            xStatisticsValueSetter.set(
+                xResult,
+                xStatistics.getFirstValue(),
+                () ->
+                    new UnSupportedDataTypeException(
+                        String.format(
+                            CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_BY_AGGREGATION, yDataType)));
+          }
         }
       }
     } else {

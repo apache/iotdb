@@ -40,6 +40,7 @@ import org.apache.iotdb.commons.path.AlignedFullPath;
 import org.apache.iotdb.commons.path.NonAlignedFullPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
+import org.apache.iotdb.commons.queryengine.plan.analyze.ITableTypeProvider;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.parameter.InputLocation;
@@ -1695,7 +1696,7 @@ public class DataNodeTableOperatorGenerator
       }
     }
 
-    boolean[] ret = checkStatisticAndScanOrder(node, timeColumnName);
+    boolean[] ret = checkStatisticAndScanOrder(node, timeColumnName, context.getTypeProvider());
     boolean canUseStatistic = ret[0];
     boolean scanAscending = ret[1];
 
@@ -2385,15 +2386,24 @@ public class DataNodeTableOperatorGenerator
   }
 
   private boolean[] checkStatisticAndScanOrder(
-      AggregationTableScanNode node, String timeColumnName) {
+      AggregationTableScanNode node, String timeColumnName, ITableTypeProvider typeProvider) {
     boolean canUseStatistic = true;
     int ascendingCount = 0, descendingCount = 0;
 
     for (Map.Entry<Symbol, AggregationNode.Aggregation> entry : node.getAggregations().entrySet()) {
       AggregationNode.Aggregation aggregation = entry.getValue();
       String funcName = aggregation.getResolvedFunction().getSignature().getName();
-      Symbol argument = Symbol.from(aggregation.getArguments().get(0));
-      Type argumentType = node.getAssignments().get(argument).getType();
+      // The accumulator is built from the refined argument type (superType for MIN/MAX/SUM/AVG/
+      // EXTREME, VARIANT for FIRST/LAST/*_BY), so decide statistics eligibility from the same
+      // type. count_all carries no value argument, so fall back to the declared column type.
+      List<TSDataType> refinedArgumentTypes =
+          resolveAggregationArgumentTypes(aggregation, typeProvider);
+      Type argumentType =
+          refinedArgumentTypes.isEmpty()
+              ? node.getAssignments()
+                  .get(Symbol.from(aggregation.getArguments().get(0)))
+                  .getType()
+              : Type.fromTsDataType(refinedArgumentTypes.get(0));
 
       switch (funcName) {
         case COUNT:

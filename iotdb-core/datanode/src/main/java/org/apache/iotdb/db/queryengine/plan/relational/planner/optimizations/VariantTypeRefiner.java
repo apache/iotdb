@@ -21,7 +21,6 @@ package org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations;
 
 import org.apache.iotdb.calc.plan.planner.VariantValidator;
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
-import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
@@ -59,19 +58,11 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolRefere
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
-import org.apache.iotdb.commons.udf.utils.UDFDataTypeTransformer;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
-import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableArgumentAnalysis;
-import org.apache.iotdb.db.queryengine.plan.relational.analyzer.tablefunction.TableFunctionInvocationAnalysis;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.IrTypeAnalyzer;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
-import org.apache.iotdb.udf.api.exception.UDFException;
-import org.apache.iotdb.udf.api.relational.table.TableFunctionAnalysis;
-import org.apache.iotdb.udf.api.relational.table.argument.Argument;
-import org.apache.iotdb.udf.api.relational.table.argument.DescribedSchema;
-import org.apache.iotdb.udf.api.relational.table.argument.TableArgument;
 
 import org.apache.tsfile.read.common.type.Type;
 
@@ -427,98 +418,9 @@ public class VariantTypeRefiner implements PlanOptimizer {
      * superType. Pass-through columns take no part in the computation and keep VARIANT.
      */
     private void refineTableFunction(TableFunctionProcessorNode node) {
-      TableFunctionInvocationAnalysis invocation =
-          context.getAnalysis().getTableFunctionNodeAnalysis(node.getPlanNodeId());
-      if (invocation == null) {
-        return;
-      }
-      Map<String, Argument> refinedArguments = refineTableFunctionArguments(invocation, node);
-      if (refinedArguments == null) {
-        return;
-      }
-      TableFunctionAnalysis analysis;
-      try {
-        analysis = context.getMetadata().getTableFunction(node.getName()).analyze(refinedArguments);
-      } catch (UDFException e) {
-        throw new SemanticException(e.getMessage());
-      }
-      analysis
-          .getProperColumnSchema()
-          .ifPresent(
-              schema -> {
-                List<DescribedSchema.Field> fields = schema.getFields();
-                List<Symbol> properOutputs = node.getProperOutputs();
-                for (int i = 0; i < properOutputs.size() && i < fields.size(); i++) {
-                  refineSymbol(
-                      properOutputs.get(i),
-                      UDFDataTypeTransformer.transformUDFDataTypeToReadType(
-                          fields.get(i).getType()),
-                      true);
-                }
-              });
-      node.setTableFunctionHandle(analysis.getTableFunctionHandle());
-    }
-
-    /**
-     * Replaces the VARIANT placeholder of a required table argument field with the UDF type of its
-     * refined superType; returns null when no field is refined.
-     */
-    private Map<String, Argument> refineTableFunctionArguments(
-        TableFunctionInvocationAnalysis invocation, TableFunctionProcessorNode node) {
-      Map<String, Argument> refined = new HashMap<>(invocation.getPassedArguments().size());
-      boolean changed = false;
-      int offset = 0;
-      // table arguments in declaration order, matching the flattened required symbols
-      for (TableArgumentAnalysis tableArgumentAnalysis : invocation.getTableArgumentAnalyses()) {
-        String argumentName = tableArgumentAnalysis.getArgumentName();
-        List<Integer> requiredIndexes = requiredColumnIndexes(invocation, argumentName);
-        if (!(invocation.getPassedArguments().get(argumentName)
-            instanceof TableArgument tableArgument)) {
-          continue;
-        }
-        List<org.apache.iotdb.udf.api.type.Type> fieldTypes =
-            new ArrayList<>(tableArgument.getFieldTypes());
-        boolean fieldChanged = false;
-        for (int j = 0; j < requiredIndexes.size(); j++) {
-          int fieldIndex = requiredIndexes.get(j);
-          int symbolIndex = offset + j;
-          if (fieldTypes.get(fieldIndex) != org.apache.iotdb.udf.api.type.Type.VARIANT
-              || symbolIndex >= node.getRequiredSymbols().size()) {
-            continue;
-          }
-          Type refinedType = symbolType(node.getRequiredSymbols().get(symbolIndex));
-          if (refinedType == null || VARIANT.equals(refinedType)) {
-            continue;
-          }
-          fieldTypes.set(
-              fieldIndex, UDFDataTypeTransformer.transformReadTypeToUDFDataType(refinedType));
-          fieldChanged = true;
-        }
-        offset += requiredIndexes.size();
-        changed |= fieldChanged;
-        refined.put(
-            argumentName,
-            fieldChanged
-                ? new TableArgument(
-                    tableArgument.getFieldNames(),
-                    fieldTypes,
-                    tableArgument.getPartitionBy(),
-                    tableArgument.getOrderBy(),
-                    tableArgument.isRowSemantics())
-                : tableArgument);
-      }
-      for (Map.Entry<String, Argument> entry : invocation.getPassedArguments().entrySet()) {
-        if (!(entry.getValue() instanceof TableArgument)) {
-          refined.put(entry.getKey(), entry.getValue());
-        }
-      }
-      return changed ? refined : null;
-    }
-
-    private static List<Integer> requiredColumnIndexes(
-        TableFunctionInvocationAnalysis invocation, String argumentName) {
-      List<Integer> indexes = invocation.getRequiredColumns().get(argumentName);
-      return indexes == null ? List.of() : indexes;
+      // Table UDFs are the user-facing boundary for VARIANT. Their analyze() method must keep
+      // seeing Type.VARIANT and decide its own dynamic-value semantics; only built-in SQL
+      // operators are refined to the column superType.
     }
 
     /**
