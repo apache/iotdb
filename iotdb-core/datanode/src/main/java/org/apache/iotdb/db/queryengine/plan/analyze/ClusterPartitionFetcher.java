@@ -458,7 +458,7 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
     while (true) {
       final long cacheGeneration = partitionCache.getDataPartitionCacheGeneration();
       final DataPartition dataPartition =
-          withValidationReadLocksReleased(
+          withValidationReadLocksReleasedAndCheckForSchemaChanges(
               context, () -> getOrCreateDataPartition(dataPartitionQueryParams, userName));
       if (cacheGeneration == partitionCache.getDataPartitionCacheGeneration()) {
         return dataPartition;
@@ -483,6 +483,43 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
         schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
       }
     }
+  }
+
+  static <T> T withValidationReadLocksReleasedAndCheckForSchemaChanges(
+      final MPPQueryContext context, final Supplier<T> action) {
+    final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+    final long treeWriteLockGeneration =
+        getWriteLockGenerationIfHeld(
+            context, SchemaLockType.VALIDATE_VS_DELETION_TREE, schemaLockManager);
+    final long tableWriteLockGeneration =
+        getWriteLockGenerationIfHeld(
+            context, SchemaLockType.VALIDATE_VS_DELETION_TABLE, schemaLockManager);
+
+    final T result = withValidationReadLocksReleased(context, action);
+
+    if ((treeWriteLockGeneration >= 0
+            && treeWriteLockGeneration
+                != schemaLockManager.getWriteLockGeneration(
+                    SchemaLockType.VALIDATE_VS_DELETION_TREE))
+        || (tableWriteLockGeneration >= 0
+            && tableWriteLockGeneration
+                != schemaLockManager.getWriteLockGeneration(
+                    SchemaLockType.VALIDATE_VS_DELETION_TABLE))) {
+      throw new IoTDBRuntimeException(
+          DataNodeQueryMessages
+              .EXCEPTION_SCHEMA_CHANGED_WHILE_LOAD_WAS_RESOLVING_DATA_PARTITIONS_RETRY_THE_LOAD_STATEMENT_66108275,
+          TSStatusCode.LOAD_FILE_ERROR.getStatusCode());
+    }
+    return result;
+  }
+
+  private static long getWriteLockGenerationIfHeld(
+      final MPPQueryContext context,
+      final SchemaLockType lockType,
+      final DataNodeSchemaLockManager schemaLockManager) {
+    return context != null && context.getAcquiredLocks().contains(lockType)
+        ? schemaLockManager.getWriteLockGeneration(lockType)
+        : -1;
   }
 
   @Override

@@ -18,10 +18,12 @@
 
 package org.apache.iotdb.db.queryengine.plan.analyze;
 
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.Assert;
 import org.junit.Test;
@@ -37,7 +39,7 @@ public class ClusterPartitionFetcherTest {
 
     try {
       final String result =
-          ClusterPartitionFetcher.withValidationReadLocksReleased(
+          ClusterPartitionFetcher.withValidationReadLocksReleasedAndCheckForSchemaChanges(
               context,
               () -> {
                 Assert.assertFalse(
@@ -54,6 +56,42 @@ public class ClusterPartitionFetcherTest {
           context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TABLE));
     } finally {
       schemaLockManager.releaseReadLock(context);
+    }
+  }
+
+  @Test
+  public void testLoadPartitionFetchFailsWhenSchemaChangesDuringLockRelease() {
+    final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+    for (final SchemaLockType writeLockType :
+        new SchemaLockType[] {
+          SchemaLockType.VALIDATE_VS_DELETION_TREE, SchemaLockType.VALIDATE_VS_DELETION_TABLE
+        }) {
+      final MPPQueryContext context =
+          new MPPQueryContext(new QueryId("load_partition_lock_change_" + writeLockType.name()));
+      schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+
+      try {
+        final IoTDBRuntimeException exception =
+            Assert.assertThrows(
+                IoTDBRuntimeException.class,
+                () ->
+                    ClusterPartitionFetcher.withValidationReadLocksReleasedAndCheckForSchemaChanges(
+                        context,
+                        () -> {
+                          schemaLockManager.takeWriteLock(writeLockType);
+                          schemaLockManager.releaseWriteLock(writeLockType);
+                          return "partition fetched";
+                        }));
+
+        Assert.assertEquals(TSStatusCode.LOAD_FILE_ERROR.getStatusCode(), exception.getErrorCode());
+        Assert.assertTrue(
+            context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TREE));
+        Assert.assertTrue(
+            context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TABLE));
+      } finally {
+        schemaLockManager.releaseReadLock(context);
+      }
     }
   }
 }

@@ -103,6 +103,10 @@ class AutoCreateSchemaExecutor {
         schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
     final boolean tableLockReleased =
         schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+    if (treeLockReleased || tableLockReleased) {
+      // AnalyzeUtils must revalidate even when the subsequent data-partition lookup is a cache hit.
+      context.markSchemaValidationLockReleased();
+    }
     try {
       return coordinator.executeForTreeModel(
           statement,

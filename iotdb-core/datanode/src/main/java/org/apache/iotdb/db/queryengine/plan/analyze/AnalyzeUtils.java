@@ -493,8 +493,15 @@ public class AnalyzeUtils {
       final Runnable restoreSchemaValidationState,
       final Supplier<List<DataPartitionQueryParam>> schemaRevalidation) {
     List<DataPartitionQueryParam> currentQueryParams = dataPartitionQueryParams;
+    if (context != null && context.consumeSchemaValidationLockReleased()) {
+      currentQueryParams =
+          revalidateSchema(analysis, context, restoreSchemaValidationState, schemaRevalidation);
+      if (analysis.isFinishQueryAfterAnalyze()) {
+        return;
+      }
+    }
     DataPartition dataPartition =
-        partitionQueryFunc.getCachedDataPartition(dataPartitionQueryParams, userName);
+        partitionQueryFunc.getCachedDataPartition(currentQueryParams, userName);
     while (dataPartition == null) {
       // A partition-creation RPC can synchronously trigger a ConfigNode procedure that invalidates
       // the schema cache on this DataNode. Do not hold the validation read lock across that RPC,
@@ -515,12 +522,13 @@ public class AnalyzeUtils {
           schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
         }
       }
-      if (treeLockReleased || tableLockReleased) {
-        if (restoreSchemaValidationState != null) {
-          restoreSchemaValidationState.run();
-        }
-        analysis.setFailStatus(null);
-        final List<DataPartitionQueryParam> validatedQueryParams = schemaRevalidation.get();
+      boolean schemaValidationLockWasReleased = treeLockReleased || tableLockReleased;
+      if (context != null) {
+        schemaValidationLockWasReleased |= context.consumeSchemaValidationLockReleased();
+      }
+      if (schemaValidationLockWasReleased) {
+        final List<DataPartitionQueryParam> validatedQueryParams =
+            revalidateSchema(analysis, context, restoreSchemaValidationState, schemaRevalidation);
         if (analysis.isFinishQueryAfterAnalyze()) {
           return;
         }
@@ -536,6 +544,25 @@ public class AnalyzeUtils {
       }
     }
     setDataPartition(analysis, dataPartition);
+  }
+
+  private static List<DataPartitionQueryParam> revalidateSchema(
+      final IAnalysis analysis,
+      final MPPQueryContext context,
+      final Runnable restoreSchemaValidationState,
+      final Supplier<List<DataPartitionQueryParam>> schemaRevalidation) {
+    List<DataPartitionQueryParam> validatedQueryParams;
+    do {
+      if (restoreSchemaValidationState != null) {
+        restoreSchemaValidationState.run();
+      }
+      analysis.setFailStatus(null);
+      validatedQueryParams = schemaRevalidation.get();
+      if (analysis.isFinishQueryAfterAnalyze()) {
+        return validatedQueryParams;
+      }
+    } while (context != null && context.consumeSchemaValidationLockReleased());
+    return validatedQueryParams;
   }
 
   private static boolean sameDataPartitionQueryParams(

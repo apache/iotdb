@@ -108,6 +108,8 @@ public class AutoCreateSchemaExecutorLockTest {
     schemaCache.takeReadLock();
     try {
       assertSame(expected, executor.executeStatement(mock(Statement.class), context));
+      assertTrue(context.consumeSchemaValidationLockReleased());
+      assertFalse(context.consumeSchemaValidationLockReleased());
       assertEquals(2, schemaCache.getReadHoldCount());
       assertTrue(context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TREE));
       assertTrue(context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TABLE));

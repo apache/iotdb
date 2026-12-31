@@ -398,7 +398,75 @@ public class AnalyzeUtilsTest {
     }
 
     assertEquals(1, queryCount.get());
+    assertEquals(1, cacheProbeCount.get());
+    assertSame(revalidatedPartition, analysis.getDataPartitionInfo());
+  }
+
+  @Test
+  public void testSchemaRevalidationRunsAfterAutoCreateLockReleaseOnCacheHit() throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("auto_create_cache_hit"));
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final List<DataPartitionQueryParam> initialQueryParams =
+        Collections.singletonList(
+            new DataPartitionQueryParam(
+                IDeviceID.Factory.DEFAULT_FACTORY.create("root.old.d1"),
+                Collections.singletonList(new TTimePartitionSlot(1))));
+    initialQueryParams.get(0).setDatabaseName("root.old");
+    final List<DataPartitionQueryParam> revalidatedQueryParams =
+        Collections.singletonList(
+            new DataPartitionQueryParam(
+                IDeviceID.Factory.DEFAULT_FACTORY.create("root.new.d1"),
+                Collections.singletonList(new TTimePartitionSlot(1))));
+    revalidatedQueryParams.get(0).setDatabaseName("root.new");
+    final DataPartition initialPartition = Mockito.mock(DataPartition.class);
+    final DataPartition revalidatedPartition = Mockito.mock(DataPartition.class);
+    final AtomicInteger cacheProbeCount = new AtomicInteger();
+    final AtomicInteger queryCount = new AtomicInteger();
+    final AtomicInteger restoreCount = new AtomicInteger();
+    final AtomicInteger revalidationCount = new AtomicInteger();
+    final AnalyzeUtils.DataPartitionQueryFunc partitionQueryFunc =
+        new AnalyzeUtils.DataPartitionQueryFunc() {
+          @Override
+          public DataPartition queryDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            queryCount.incrementAndGet();
+            return initialPartition;
+          }
+
+          @Override
+          public DataPartition getCachedDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            cacheProbeCount.incrementAndGet();
+            return "root.new".equals(params.get(0).getDatabaseName())
+                ? revalidatedPartition
+                : initialPartition;
+          }
+        };
+    final Analysis analysis = new Analysis();
+
+    lockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    context.markSchemaValidationLockReleased();
+    try {
+      AnalyzeUtils.analyzeDataPartition(
+          analysis,
+          initialQueryParams,
+          "user",
+          partitionQueryFunc,
+          context,
+          restoreCount::incrementAndGet,
+          () -> {
+            revalidationCount.incrementAndGet();
+            return revalidatedQueryParams;
+          });
+    } finally {
+      lockManager.releaseReadLock(context);
+    }
+
     assertEquals(2, cacheProbeCount.get());
+    assertEquals(0, queryCount.get());
+    assertEquals(1, restoreCount.get());
+    assertEquals(1, revalidationCount.get());
+    assertFalse(context.consumeSchemaValidationLockReleased());
     assertSame(revalidatedPartition, analysis.getDataPartitionInfo());
   }
 

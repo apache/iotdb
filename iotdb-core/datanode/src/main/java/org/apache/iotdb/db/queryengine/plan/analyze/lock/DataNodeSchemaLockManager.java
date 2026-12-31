@@ -21,11 +21,15 @@ package org.apache.iotdb.db.queryengine.plan.analyze.lock;
 
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class DataNodeSchemaLockManager {
 
   private final ReentrantReadWriteLock[] locks;
+  // Incremented whenever a validation write lock is acquired, allowing readers to detect changes
+  // made while they temporarily released their validation lock.
+  private final AtomicLongArray writeLockGenerations;
 
   private static class DataNodeSchemaLockManagerHold {
     private static final DataNodeSchemaLockManager INSTANCE = new DataNodeSchemaLockManager();
@@ -38,6 +42,7 @@ public class DataNodeSchemaLockManager {
   private DataNodeSchemaLockManager() {
     final int lockNum = SchemaLockType.values().length;
     this.locks = new ReentrantReadWriteLock[lockNum];
+    this.writeLockGenerations = new AtomicLongArray(lockNum);
     for (int i = 0; i < lockNum; i++) {
       locks[i] = new ReentrantReadWriteLock(false);
     }
@@ -60,6 +65,11 @@ public class DataNodeSchemaLockManager {
 
   public void takeWriteLock(final SchemaLockType lockType) {
     locks[lockType.ordinal()].writeLock().lock();
+    writeLockGenerations.incrementAndGet(lockType.ordinal());
+  }
+
+  public long getWriteLockGeneration(final SchemaLockType lockType) {
+    return writeLockGenerations.get(lockType.ordinal());
   }
 
   public boolean releaseReadLock(final MPPQueryContext context, final SchemaLockType lockType) {
