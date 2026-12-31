@@ -715,6 +715,31 @@ public class ConsensusPrefetchingQueueTest {
       assertEquals(5L, queue.getUnreadableWalEntryCount());
       assertTrue(
           ((ErrorPayload) queue.poll("consumer").getCurrentResponse().getPayload()).isCritical());
+
+      // A round can observe the new generation before the old reader is closed.
+      final Field generation = ConsensusPrefetchingQueue.class.getDeclaredField("seekGeneration");
+      generation.setAccessible(true);
+      final long nextGeneration = ((AtomicLong) generation.get(queue)).incrementAndGet();
+      final Method resetRound =
+          ConsensusPrefetchingQueue.class.getDeclaredMethod("resetRoundStateForSeek", long.class);
+      resetRound.setAccessible(true);
+      resetRound.invoke(queue, nextGeneration);
+      reset.invoke(queue, 1L);
+      verify(replacement).close();
+      assertEquals(3L, queue.getUnreadableWalFileCount());
+      assertEquals(5L, queue.getUnreadableWalEntryCount());
+      assertNull(queue.poll("consumer"));
+
+      final ProgressWALIterator afterSeek = mock(ProgressWALIterator.class);
+      when(afterSeek.getSkippedBrokenWalEntryCounts()).thenReturn(Map.of(0L, 5L));
+      setSubscriptionWalIterator(queue, afterSeek);
+      invokeReportUnreadableWalReplayIfNecessary(queue);
+      invokeReportUnreadableWalReplayIfNecessary(queue);
+      assertEquals(4L, queue.getUnreadableWalFileCount());
+      assertEquals(10L, queue.getUnreadableWalEntryCount());
+      assertTrue(
+          ((ErrorPayload) queue.poll("consumer").getCurrentResponse().getPayload()).isCritical());
+      assertNull(queue.poll("consumer"));
     } finally {
       if (queue != null) {
         queue.close();

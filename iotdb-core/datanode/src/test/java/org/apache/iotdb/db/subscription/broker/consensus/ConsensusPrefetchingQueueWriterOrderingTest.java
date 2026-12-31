@@ -464,6 +464,100 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   }
 
   @Test
+  public void testRetiredWriterAdvancesAfterPendingSnapshotBeforeTimedFlush() throws Exception {
+    retirePreviousLeader();
+    assertTrue(pending().offer(request(1, 1, 2000)));
+    advanceInactiveWriterAfterConversion(5);
+
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    assertTrue(pending().isEmpty());
+    assertEquals(1, conversions.get());
+    assertTrue(queue.getRetainedTabletBytes() > 0);
+
+    assertTrue(pending().offer(request(-1, 5, 1000, 1)));
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(2, conversions.get());
+    assertEquals(0L, queue.getRetainedTabletBytes());
+  }
+
+  @Test
+  public void testRetiredWriterAdvancesBeforeFlushingPreviousRoundBatch() throws Exception {
+    retirePreviousLeader();
+    config.setSubscriptionConsensusBatchMaxDelayInMs(60000);
+    config.setSubscriptionConsensusBatchMaxTabletCount(1);
+    assertTrue(pending().offer(request(1, 1, 2000)));
+    queue.drivePrefetchOnce();
+    assertNull(queue.poll("consumer"));
+    assertEquals(1, conversions.get());
+
+    // The second tablet forces a flush while the first is still in the linger batch.
+    tracker.recordAppliedProgress(3000, 1, 2);
+    assertTrue(pending().offer(request(2, 1, 3000)));
+    advanceInactiveWriterAfterConversion(5);
+    assertEquals(PrefetchRoundResult.Type.RESCHEDULE_NOW, queue.drivePrefetchOnce().getType());
+    assertNull(queue.poll("consumer"));
+    assertTrue(pending().isEmpty());
+    assertEquals(3L, queue.getCurrentReadSearchIndex());
+
+    config.setSubscriptionConsensusBatchMaxDelayInMs(0);
+    assertTrue(pending().offer(request(-1, 5, 1000, 1)));
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
+    assertEventEventually(1, 3000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(3, conversions.get());
+    assertEquals(0L, queue.getRetainedTabletBytes());
+  }
+
+  @Test
+  public void testInactiveWriterAdvancesBeforeWalCatchUpFlush() throws Exception {
+    // The first request is from leader 7. Writer 8's older record follows it in the WAL.
+    config.setSubscriptionConsensusBatchMaxWalEntries(1);
+    newQueue(walNode(writeWal(1), 1), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(ConsensusRegionRuntimeState.leaderOnly(2, 7, true));
+    tracker.recordAppliedProgress(2000, 7, 1);
+    advanceInactiveWriterAfterConversion(8);
+
+    for (int round = 0; round < 20 && conversions.get() == 0; round++) {
+      queue.drivePrefetchOnce();
+    }
+    assertEquals(1, conversions.get());
+    assertNull(queue.poll("consumer"));
+
+    config.setSubscriptionConsensusBatchMaxWalEntries(1024);
+    assertEventEventually(8, 1000);
+    assertEventEventually(7, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(2, conversions.get());
+    assertEquals(0L, queue.getRetainedTabletBytes());
+  }
+
+  private void retirePreviousLeader() {
+    newQueue(
+        mock(ConsensusReqReader.class), 1024 * 1024, TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE);
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(2, 5, true, Set.of(1, 5)));
+    queue.applyRuntimeState(new ConsensusRegionRuntimeState(3, 1, true, Set.of(1, 5)));
+    tracker.recordRemoteAppliedProgress(0, 5, 0);
+    tracker.recordAppliedProgress(2000, 1, 1);
+    queue.drivePrefetchOnce();
+    assertEquals(Set.of(1), queue.getActiveWriterNodeIds());
+  }
+
+  private void advanceInactiveWriterAfterConversion(final int writerNodeId) {
+    // The realtime merge reads safe times after converting the snapshotted leader request.
+    doAnswer(
+            invocation -> {
+              tracker.recordRemoteAppliedProgress(1000, writerNodeId, 1);
+              return invocation.callRealMethod();
+            })
+        .when(tracker)
+        .snapshotEffectiveSafePtsWithVersion();
+  }
+
+  @Test
   public void testActiveLeaderProgressDoesNotStartOrderedWriterReplay() throws Exception {
     final File directory = temporaryFolder.newFolder("active-leader-progress");
     try (WALWriter writer =

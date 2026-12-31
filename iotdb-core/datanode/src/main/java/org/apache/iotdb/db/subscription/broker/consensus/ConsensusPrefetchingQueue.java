@@ -455,6 +455,7 @@ public class ConsensusPrefetchingQueue {
   private long orderedReplayStartSearchIndex = Long.MIN_VALUE;
   private int orderedWriterRoundRobinStart;
   private final AtomicLong orderedRequestBytes = new AtomicLong();
+  private long reportedBrokenWalGeneration;
   private final Set<Long> reportedOrderedBrokenWalVersions = ConcurrentHashMap.newKeySet();
   private final Set<Long> reportedFastPathBrokenWalVersions = ConcurrentHashMap.newKeySet();
 
@@ -481,10 +482,16 @@ public class ConsensusPrefetchingQueue {
 
   private enum MaterializationResult {
     SUCCESS,
+    ORDERED_REPLAY_REQUIRED,
     MEMORY_BLOCKED,
     WAL_GAP,
     WAL_SCAN_YIELDED,
-    STALE
+    STALE;
+
+    private boolean isMaterialized() {
+      // A deferred flush leaves the new entry in the writer buffer alongside the reserved batch.
+      return this == SUCCESS || this == ORDERED_REPLAY_REQUIRED;
+    }
   }
 
   private enum InFlightAckResult {
@@ -2086,10 +2093,11 @@ public class ConsensusPrefetchingQueue {
 
       // Always consume already materialized entries before converting more WAL requests into
       // Tablets. Otherwise a full delivery batch can leave an unbounded hidden writer backlog.
-      if (!drainBufferedRealtimeWriters(
-          lingerBatch, observedSeekGeneration, maxTablets, maxBatchBytes)) {
-        resetRoundStateForSeek(seekGeneration.get());
-        return PrefetchRoundResult.rescheduleNow();
+      final MaterializationResult initialDrain =
+          drainBufferedRealtimeWriters(
+              lingerBatch, observedSeekGeneration, maxTablets, maxBatchBytes);
+      if (initialDrain != MaterializationResult.SUCCESS) {
+        return retryFastPath(initialDrain);
       }
       if (!realtimeEntriesByWriter.isEmpty()) {
         blockRealtimeAdmission(SubscriptionQueueRejectionReason.WRITER_BACKLOG);
@@ -2100,11 +2108,7 @@ public class ConsensusPrefetchingQueue {
         return computeIdleRoundResult(walScanBudget);
       }
       if (shouldWaitForSubscriptionMemory()) {
-        if (!lingerBatch.isEmpty() && !flushBatch(lingerBatch, observedSeekGeneration)) {
-          resetRoundStateForSeek(seekGeneration.get());
-          return PrefetchRoundResult.rescheduleNow();
-        }
-        return PrefetchRoundResult.rescheduleAfter(MEMORY_RETRY_SLEEP_MS);
+        return retryFastPath(MaterializationResult.MEMORY_BLOCKED);
       }
       final List<IndexedConsensusRequest> batch;
       if (shouldUseActiveWriterBarriers()) {
@@ -2150,30 +2154,7 @@ public class ConsensusPrefetchingQueue {
                 maxBatchBytes,
                 walScanBudget);
         if (batchResult != MaterializationResult.SUCCESS) {
-          if (batchResult == MaterializationResult.WAL_SCAN_YIELDED) {
-            if (!lingerBatch.isEmpty() && !flushBatch(lingerBatch, observedSeekGeneration)) {
-              resetRoundStateForSeek(seekGeneration.get());
-            }
-            return PrefetchRoundResult.rescheduleNow();
-          }
-          if (batchResult == MaterializationResult.WAL_GAP) {
-            if (!lingerBatch.isEmpty() && !flushBatch(lingerBatch, observedSeekGeneration)) {
-              resetRoundStateForSeek(seekGeneration.get());
-              return PrefetchRoundResult.rescheduleNow();
-            }
-            return PrefetchRoundResult.rescheduleAfter(WAL_GAP_RETRY_SLEEP_MS);
-          }
-          if (batchResult == MaterializationResult.MEMORY_BLOCKED) {
-            // Publish already reserved Tablets immediately so ACK can release their memory. The
-            // blocked request and the unprocessed suffix remain in the bounded pending queue.
-            if (!lingerBatch.isEmpty() && !flushBatch(lingerBatch, observedSeekGeneration)) {
-              resetRoundStateForSeek(seekGeneration.get());
-              return PrefetchRoundResult.rescheduleNow();
-            }
-            return PrefetchRoundResult.rescheduleAfter(MEMORY_RETRY_SLEEP_MS);
-          }
-          resetRoundStateForSeek(seekGeneration.get());
-          return PrefetchRoundResult.rescheduleNow();
+          return retryFastPath(batchResult);
         }
       }
 
@@ -2196,30 +2177,24 @@ public class ConsensusPrefetchingQueue {
         }
         final MaterializationResult walResult =
             tryCatchUpFromWAL(observedSeekGeneration, walScanBudget);
-        if (walResult == MaterializationResult.WAL_SCAN_YIELDED) {
-          return PrefetchRoundResult.rescheduleNow();
-        }
-        if (walResult == MaterializationResult.MEMORY_BLOCKED) {
-          return PrefetchRoundResult.rescheduleAfter(MEMORY_RETRY_SLEEP_MS);
-        }
-        if (walResult == MaterializationResult.STALE) {
-          resetRoundStateForSeek(seekGeneration.get());
-          return PrefetchRoundResult.rescheduleNow();
+        if (walResult != MaterializationResult.SUCCESS) {
+          return retryFastPath(walResult);
         }
       }
 
-      if (!drainBufferedRealtimeWriters(
-          lingerBatch, observedSeekGeneration, maxTablets, maxBatchBytes)) {
-        resetRoundStateForSeek(seekGeneration.get());
-        return PrefetchRoundResult.rescheduleNow();
+      final MaterializationResult finalDrain =
+          drainBufferedRealtimeWriters(
+              lingerBatch, observedSeekGeneration, maxTablets, maxBatchBytes);
+      if (finalDrain != MaterializationResult.SUCCESS) {
+        return retryFastPath(finalDrain);
       }
 
       // Publish reserved Tablets when read-ahead pauses. Leaving this batch lingering at the
       // delivery limit would keep rescheduling pending work that cannot yet be materialized.
       if (!lingerBatch.isEmpty() && hasReachedPrefetchLimit(lingerBatch)) {
-        if (!flushBatch(lingerBatch, observedSeekGeneration)) {
-          resetRoundStateForSeek(seekGeneration.get());
-          return PrefetchRoundResult.rescheduleNow();
+        final MaterializationResult flush = flushFastPathBatch(lingerBatch, observedSeekGeneration);
+        if (flush != MaterializationResult.SUCCESS) {
+          return retryFastPath(flush);
         }
       }
 
@@ -2237,8 +2212,10 @@ public class ConsensusPrefetchingQueue {
               lingerBatch.tablets.size(),
               lingerElapsedMs,
               batchMaxDelayMs);
-          if (!flushBatch(lingerBatch, observedSeekGeneration) && prefetchSuperseded) {
-            return PrefetchRoundResult.dormant();
+          final MaterializationResult flush =
+              flushFastPathBatch(lingerBatch, observedSeekGeneration);
+          if (flush != MaterializationResult.SUCCESS) {
+            return retryFastPath(flush);
           }
         }
       }
@@ -2260,6 +2237,27 @@ public class ConsensusPrefetchingQueue {
       }
       return PrefetchRoundResult.rescheduleAfter(100L);
     }
+  }
+
+  private PrefetchRoundResult retryFastPath(final MaterializationResult result) {
+    // On a gap, budget yield or memory block, publish the reserved prefix so ACK can free memory.
+    // A deferred batch belongs to the ordered merge and must survive the round intact.
+    final MaterializationResult flush =
+        result == MaterializationResult.STALE
+                || result == MaterializationResult.ORDERED_REPLAY_REQUIRED
+            ? result
+            : flushFastPathBatch(lingerBatch, observedSeekGeneration);
+    if (flush == MaterializationResult.STALE) {
+      resetRoundStateForSeek(seekGeneration.get());
+    } else if (flush == MaterializationResult.SUCCESS) {
+      if (result == MaterializationResult.WAL_GAP) {
+        return PrefetchRoundResult.rescheduleAfter(WAL_GAP_RETRY_SLEEP_MS);
+      }
+      if (result == MaterializationResult.MEMORY_BLOCKED) {
+        return PrefetchRoundResult.rescheduleAfter(MEMORY_RETRY_SLEEP_MS);
+      }
+    }
+    return PrefetchRoundResult.rescheduleNow();
   }
 
   private PrefetchRoundResult driveOrderedWriterReplay(
@@ -2436,7 +2434,7 @@ public class ConsensusPrefetchingQueue {
         if (entry.tablets.isEmpty()) {
           if (lingerBatch.isEmpty()) {
             // No linger batch to merge into: keep the existing immediate empty commit path.
-            if (!commitEmptyWriterEntry(lingerBatch, entry, expectedSeekGeneration)) {
+            if (!commitEmptyWriterEntry(entry, expectedSeekGeneration)) {
               return PrefetchRoundResult.rescheduleNow();
             }
           } else {
@@ -3184,8 +3182,6 @@ public class ConsensusPrefetchingQueue {
   }
 
   private void resetRoundStateForSeek(final long newSeekGeneration) {
-    reportedOrderedBrokenWalVersions.clear();
-    reportedFastPathBrokenWalVersions.clear();
     replayProgressObserved = false;
     lastBlockedWriterFrontier = null;
     restorePendingSubscriptionWalCursor(newSeekGeneration);
@@ -3346,16 +3342,18 @@ public class ConsensusPrefetchingQueue {
           ? MaterializationResult.MEMORY_BLOCKED
           : MaterializationResult.SUCCESS;
     }
-    if (!appendPreparedEntryViaRealtimeWriter(
-        batchState, preparedEntry, expectedSeekGeneration, maxTablets, maxBatchBytes)) {
-      return MaterializationResult.STALE;
+    bufferRealtimeEntry(preparedEntry);
+    final MaterializationResult result =
+        drainBufferedRealtimeWriters(batchState, expectedSeekGeneration, maxTablets, maxBatchBytes);
+    if (!result.isMaterialized()) {
+      return result;
     }
     if (fromPending) {
       markAcceptedFromPending();
     } else {
       markAcceptedFromWal();
     }
-    return MaterializationResult.SUCCESS;
+    return result;
   }
 
   /**
@@ -3438,13 +3436,16 @@ public class ConsensusPrefetchingQueue {
         final MaterializationResult appendResult =
             appendRealtimeRequest(
                 request, lingerBatch, expectedSeekGeneration, maxTablets, maxBatchBytes, true);
-        if (appendResult != MaterializationResult.SUCCESS) {
+        if (!appendResult.isMaterialized()) {
           return appendResult;
         }
         markMaterializedProgress(request);
         processedCount++;
         advanceLocalCursorIfPresent(request);
         pendingEntries.consume(request);
+        if (appendResult == MaterializationResult.ORDERED_REPLAY_REQUIRED) {
+          return appendResult;
+        }
         if (hasReachedPrefetchLimit(lingerBatch)) {
           break;
         }
@@ -3578,24 +3579,10 @@ public class ConsensusPrefetchingQueue {
             maxTablets,
             maxBatchBytes,
             walScanBudget);
-    if (materializationResult != MaterializationResult.SUCCESS
-        && materializationResult != MaterializationResult.WAL_SCAN_YIELDED) {
-      if (materializationResult == MaterializationResult.MEMORY_BLOCKED && !batchState.isEmpty()) {
-        if (!flushBatch(batchState, expectedSeekGeneration)) {
-          discardBatch(batchState);
-          return MaterializationResult.STALE;
-        }
-      } else {
-        discardBatch(batchState);
-      }
-      return materializationResult;
-    }
-
-    if (!batchState.isEmpty() && !flushBatch(batchState, expectedSeekGeneration)) {
-      discardBatch(batchState);
-      return MaterializationResult.STALE;
-    }
-    return materializationResult;
+    // retryFastPath handles partial batches on budget yields, memory blocks and replay switches.
+    return materializationResult == MaterializationResult.SUCCESS
+        ? flushFastPathBatch(batchState, expectedSeekGeneration)
+        : materializationResult;
   }
 
   private MaterializationResult pumpFromSubscriptionWAL(
@@ -3654,7 +3641,7 @@ public class ConsensusPrefetchingQueue {
         final MaterializationResult appendResult =
             appendRealtimeRequest(
                 walEntry, batchState, expectedSeekGeneration, maxTablets, maxBatchBytes, false);
-        if (appendResult != MaterializationResult.SUCCESS) {
+        if (!appendResult.isMaterialized()) {
           if (appendResult == MaterializationResult.MEMORY_BLOCKED) {
             // next() has removed this request from the iterator, but replay progress has not
             // advanced. Keep it buffered so the next round retries it without reopening the WAL
@@ -3665,6 +3652,9 @@ public class ConsensusPrefetchingQueue {
         }
         markMaterializedProgress(walEntry);
         advanceWalReplayCursorIfPresent(walEntry);
+        if (appendResult == MaterializationResult.ORDERED_REPLAY_REQUIRED) {
+          return appendResult;
+        }
       } catch (final Exception e) {
         LOGGER.warn(
             DataNodePipeMessages
@@ -3791,6 +3781,14 @@ public class ConsensusPrefetchingQueue {
 
   private void resetSubscriptionWALPosition(final long startSearchIndex) {
     closeSubscriptionWALIterator();
+    // Closing reports the old reader's skipped files against its own generation. A roll or a
+    // retry replaces just the reader, while a seek also starts a new reporting generation.
+    reportedFastPathBrokenWalVersions.clear();
+    final long generation = seekGeneration.get();
+    if (reportedBrokenWalGeneration != generation) {
+      reportedOrderedBrokenWalVersions.clear();
+      reportedBrokenWalGeneration = generation;
+    }
     subscriptionWALIterator = createSubscriptionWALIterator(startSearchIndex);
   }
 
@@ -3851,7 +3849,6 @@ public class ConsensusPrefetchingQueue {
 
   private void closeSubscriptionWALIterator() {
     closeOrderedWriterReplay();
-    reportedFastPathBrokenWalVersions.clear();
     if (Objects.isNull(subscriptionWALIterator)) {
       return;
     }
@@ -4441,17 +4438,6 @@ public class ConsensusPrefetchingQueue {
     releaseTabletMemory(retainedBytes);
   }
 
-  private boolean appendPreparedEntryViaRealtimeWriter(
-      final DeliveryBatchState batchState,
-      final PreparedEntry preparedEntry,
-      final long expectedSeekGeneration,
-      final int maxTablets,
-      final long maxBatchBytes) {
-    bufferRealtimeEntry(preparedEntry);
-    return drainBufferedRealtimeWriters(
-        batchState, expectedSeekGeneration, maxTablets, maxBatchBytes);
-  }
-
   private int getRealtimeBufferedEntryCount() {
     int count = 0;
     for (final NavigableMap<Long, PreparedEntry> writerEntries : realtimeEntriesByWriter.values()) {
@@ -4460,31 +4446,28 @@ public class ConsensusPrefetchingQueue {
     return count;
   }
 
-  private boolean drainBufferedRealtimeWriters(
+  private MaterializationResult drainBufferedRealtimeWriters(
       final DeliveryBatchState batchState,
       final long expectedSeekGeneration,
       final int maxTablets,
       final long maxBatchBytes) {
     while (!realtimeEntriesByWriter.isEmpty()) {
-      final int bufferedBefore = getRealtimeBufferedEntryCount();
       if (!drainRealtimeWriters(batchState, expectedSeekGeneration, maxTablets, maxBatchBytes)) {
-        return false;
+        return MaterializationResult.STALE;
       }
 
-      final int bufferedAfter = getRealtimeBufferedEntryCount();
-      if (bufferedAfter == 0 || prefetchingQueue.size() >= MAX_PREFETCHING_QUEUE_SIZE) {
-        return true;
+      if (realtimeEntriesByWriter.isEmpty()
+          || prefetchingQueue.size() >= MAX_PREFETCHING_QUEUE_SIZE
+          || batchState.isEmpty()) {
+        return MaterializationResult.SUCCESS;
       }
 
-      if (batchState.isEmpty()) {
-        return true;
-      }
-
-      if (!flushBatch(batchState, expectedSeekGeneration)) {
-        return false;
+      final MaterializationResult flush = flushFastPathBatch(batchState, expectedSeekGeneration);
+      if (flush != MaterializationResult.SUCCESS) {
+        return flush;
       }
     }
-    return true;
+    return MaterializationResult.SUCCESS;
   }
 
   private boolean canAppendWriterEntry(
@@ -4595,12 +4578,14 @@ public class ConsensusPrefetchingQueue {
       }
 
       if (writerHead.getTablets().isEmpty()) {
-        if (batchState.isEmpty()
-            || !canAppendWriterEntry(
-                batchState, writerHead, 0L, maxEntries, maxTablets, maxBatchBytes)) {
-          if (!commitEmptyWriterEntry(batchState, writerHead, expectedSeekGeneration)) {
+        if (batchState.isEmpty()) {
+          if (!commitEmptyWriterEntry(writerHead, expectedSeekGeneration)) {
             return false;
           }
+        } else if (!canAppendWriterEntry(
+            batchState, writerHead, 0L, maxEntries, maxTablets, maxBatchBytes)) {
+          // Leave the empty entry buffered until the preceding batch passes the publication check.
+          return true;
         } else {
           // Same treatment as the ordered-replay path: a filtered-empty entry can ride along
           // with the current linger batch and contribute progress without a tablet payload.
@@ -4656,13 +4641,7 @@ public class ConsensusPrefetchingQueue {
   }
 
   private boolean commitEmptyWriterEntry(
-      final DeliveryBatchState batchState,
-      final WriterBufferedEntry entry,
-      final long expectedSeekGeneration) {
-    if (!batchState.isEmpty() && !flushBatch(batchState, expectedSeekGeneration)) {
-      return false;
-    }
-
+      final WriterBufferedEntry entry, final long expectedSeekGeneration) {
     updateBatchWriterProgress(entry.getPhysicalTime(), entry.getWriterNodeId());
     final boolean committed =
         createAndEnqueueEvent(
@@ -4674,6 +4653,28 @@ public class ConsensusPrefetchingQueue {
             expectedSeekGeneration);
     resetBatchWriterProgress();
     return committed;
+  }
+
+  private MaterializationResult flushFastPathBatch(
+      final DeliveryBatchState batchState, final long expectedSeekGeneration) {
+    if (batchState.isEmpty()) {
+      return MaterializationResult.SUCCESS;
+    }
+    final boolean published;
+    if (TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)) {
+      // Progress can arrive during conversion or while the batch lingers between rounds. Serialize
+      // the final check and publication with the tracker update, leaving deferred entries for
+      // driveOrderedWriterReplay to merge without converting or reserving them again.
+      synchronized (serverImpl.getWriterSafeFrontierTracker()) {
+        if (activeWriterNodeIds.size() > 1 || hasUnconsumedOrderedWriterReplay()) {
+          return MaterializationResult.ORDERED_REPLAY_REQUIRED;
+        }
+        published = flushBatch(batchState, expectedSeekGeneration);
+      }
+    } else {
+      published = flushBatch(batchState, expectedSeekGeneration);
+    }
+    return published ? MaterializationResult.SUCCESS : MaterializationResult.STALE;
   }
 
   private boolean flushBatch(
