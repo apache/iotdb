@@ -40,12 +40,19 @@ public abstract class GlobalRateLimiter {
   private final RateLimiter rateLimiter;
 
   public GlobalRateLimiter() {
-    final double throughputBytesPerSecondLimit = throughputBytesPerSecond.get();
-    rateLimiter =
-        // if throughput <= 0, disable rate limiting
-        throughputBytesPerSecondLimit <= 0
-            ? RateLimiter.create(Double.MAX_VALUE)
-            : RateLimiter.create(throughputBytesPerSecondLimit * RATE_LIMITER_PERMITS_PER_BYTE);
+    rateLimiter = createRateLimiter(throughputBytesPerSecond.get());
+  }
+
+  protected GlobalRateLimiter(final double initialThroughputBytesPerSecond) {
+    throughputBytesPerSecond.set(initialThroughputBytesPerSecond);
+    rateLimiter = createRateLimiter(initialThroughputBytesPerSecond);
+  }
+
+  private static RateLimiter createRateLimiter(final double throughputBytesPerSecondLimit) {
+    // if throughput <= 0, disable rate limiting
+    return throughputBytesPerSecondLimit <= 0
+        ? RateLimiter.create(Double.MAX_VALUE)
+        : RateLimiter.create(throughputBytesPerSecondLimit * RATE_LIMITER_PERMITS_PER_BYTE);
   }
 
   public void acquire(final long bytes) {

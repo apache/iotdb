@@ -21,13 +21,19 @@ package org.apache.iotdb.db.pipe.agent.task.subtask.processor;
 
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
+import org.apache.iotdb.commons.consensus.index.impl.SimpleProgressIndex;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.processor.donothing.DoNothingProcessor;
 import org.apache.iotdb.commons.pipe.agent.task.connection.EventSupplier;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskExecutor;
 import org.apache.iotdb.commons.pipe.agent.task.execution.PipeSubtaskScheduler;
+import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeProcessorOutputRateLimiter;
 import org.apache.iotdb.commons.utils.FileUtils;
+import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.agent.task.connection.PipeEventCollector;
 import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
@@ -42,8 +48,12 @@ import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListeningExecutorService;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.TsFileGeneratorUtils;
+import org.apache.tsfile.write.record.Tablet;
+import org.apache.tsfile.write.schema.IMeasurementSchema;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
 
@@ -51,6 +61,8 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -80,6 +92,273 @@ public class PipeProcessorSubtaskExecutionGuardTest {
     executionGuard.enter();
     executionGuard.check();
     executionGuard.exit();
+  }
+
+  @Test
+  public void testOutputRateLimitYieldDoesNotAssignCommitIdOrReleaseEvent() throws Exception {
+    final CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    final int originalCheckInterval = config.getRateLimiterHotReloadCheckIntervalMs();
+    final String pipeName = "collectorRateLimitStop";
+    final long creationTime = System.nanoTime();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeEventCollector collector =
+        new PipeEventCollector(pendingQueue, creationTime, 1, 1, pipeName, false, false, 1, false);
+    final PipeProcessorSubtaskExecutionGuard executionGuard =
+        new PipeProcessorSubtaskExecutionGuard();
+    final List<IMeasurementSchema> schemaList =
+        Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
+    final Tablet tablet = new Tablet("root.db.d1", schemaList, 1);
+    tablet.addTimestamp(0, 1L);
+    tablet.addValue("s1", 0, 1L);
+    final PipeTsFileInsertionEvent sourceTsFileEvent =
+        new PipeTsFileInsertionEvent(
+            false, "root.db", new TsFileResource(new File("source.tsfile")), false);
+    final PipeRawTabletInsertionEvent stoppedEvent =
+        new PipeRawTabletInsertionEvent(
+            false,
+            "root.db",
+            "db",
+            "root.db",
+            tablet,
+            false,
+            pipeName,
+            creationTime,
+            null,
+            sourceTsFileEvent,
+            false);
+    try {
+      config.setRateLimiterHotReloadCheckIntervalMs(10);
+      Assert.assertTrue(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName, creationTime, 1, 1, new Object(), () -> true));
+      collector.setProcessorExecutionGuard(executionGuard);
+      Assert.assertTrue(stoppedEvent.increaseReferenceCount(getClass().getName()));
+
+      executionGuard.start();
+      executionGuard.enter();
+      final PipeProcessorSubtaskYieldException yield;
+      try {
+        yield =
+            Assert.assertThrows(
+                PipeProcessorSubtaskYieldException.class, () -> collector.collect(stoppedEvent));
+      } finally {
+        executionGuard.exit();
+      }
+      Assert.assertEquals(
+          PipeProcessorSubtaskYieldException.Reason.OUTPUT_RATE_LIMIT, yield.getReason());
+      executionGuard.stop();
+      collector.cancelProcessorOutputRateLimitRequest();
+      Assert.assertNull(stoppedEvent.getCommitterKey());
+      Assert.assertFalse(stoppedEvent.isReleased());
+      Assert.assertEquals(1, stoppedEvent.getReferenceCount());
+      Assert.assertEquals(0, pendingQueue.size());
+    } finally {
+      executionGuard.stop();
+      pendingQueue.discardAllEvents();
+      if (stoppedEvent.getReferenceCount() > 0) {
+        stoppedEvent.clearReferenceCount(getClass().getName());
+      }
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+      config.setRateLimiterHotReloadCheckIntervalMs(originalCheckInterval);
+    }
+  }
+
+  @Test
+  public void testOutputRateLimitRetryUsesPendingRequestWaitTime() {
+    final CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    final int originalCheckInterval = config.getRateLimiterHotReloadCheckIntervalMs();
+    final String pipeName = "rateLimitRetryDelay";
+    final long creationTime = System.nanoTime();
+    final long rateLimitBytesPerSecond = 1L << 20;
+    final Object firstRegion = new Object();
+    final UnboundedBlockingPendingQueue<Event> outputQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeEventCollector collector =
+        new PipeEventCollector(
+            outputQueue, creationTime, 0, 0, pipeName, true, false, rateLimitBytesPerSecond, false);
+    final ParserSubtask subtask =
+        new ParserSubtask(pipeName, () -> null, new DoNothingProcessor(), creationTime, collector);
+
+    try {
+      config.setRateLimiterHotReloadCheckIntervalMs(1000);
+      Assert.assertTrue(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName,
+              creationTime,
+              rateLimitBytesPerSecond,
+              rateLimitBytesPerSecond,
+              firstRegion,
+              () -> true));
+      Assert.assertFalse(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName,
+              creationTime,
+              rateLimitBytesPerSecond,
+              rateLimitBytesPerSecond / 4,
+              collector,
+              () -> true));
+
+      subtask.onProcessorOutputRateLimitYield();
+      final long retryDelayInNanos = subtask.getOutputRateLimitRetryDelayInNanos();
+      Assert.assertTrue(retryDelayInNanos > 0);
+      Assert.assertTrue(retryDelayInNanos < TimeUnit.MILLISECONDS.toNanos(500));
+    } finally {
+      subtask.close();
+      outputQueue.discardAllEvents();
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+      config.setRateLimiterHotReloadCheckIntervalMs(originalCheckInterval);
+    }
+  }
+
+  @Test
+  public void testRateLimitResumesAtPendingTabletAndCommitsInOrder() throws Exception {
+    final String pipeName = "rateLimitResume";
+    final long creationTime = 1;
+    final long rate = 1L << 30;
+    final Object otherRegion = new Object();
+    final UnboundedBlockingPendingQueue<Event> queue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter()) {
+          @Override
+          public boolean offer(final Event event) {
+            final boolean offered = super.offer(event);
+            if (size() == 1) {
+              // Put another region ahead of the second tablet without relying on wall-clock timing.
+              Assert.assertFalse(
+                  PipeProcessorOutputRateLimiter.tryAcquire(
+                      pipeName, creationTime, rate, 2 * rate, otherRegion, () -> true));
+            }
+            return offered;
+          }
+        };
+    final File tempDir = Files.createTempDirectory("pipeRateLimitResume").toFile();
+    final PipeTaskMeta meta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, 1);
+    final PipeTsFileInsertionEvent event =
+        createEvent(tempDir, "resume.tsfile", pipeName, creationTime, meta, 2);
+    event.setTsFileParser("scan");
+    final AtomicReference<Event> supplied = new AtomicReference<>(event);
+    final PipeEventCollector collector =
+        new PipeEventCollector(queue, creationTime, 0, 0, pipeName, true, false, rate, false);
+    final PipeProcessorSubtask subtask =
+        new ParserSubtask(
+            pipeName,
+            () -> supplied.getAndSet(null),
+            new DoNothingProcessor(),
+            creationTime,
+            collector);
+    final AtomicInteger transferred = new AtomicInteger();
+    event.addOnTransferredHook(transferred::incrementAndGet);
+    // Initializing the DataNode task agent also initializes the event commit manager.
+    PipeDataNodeAgent.task();
+    final PipeEventCommitManager commits = PipeEventCommitManager.getInstance();
+    commits.register(pipeName, creationTime, 0, "test");
+    try {
+      Assert.assertTrue(event.increaseReferenceCount(getClass().getName()));
+      subtask.allowSubmittingSelf();
+      Assert.assertEquals(
+          PipeProcessorSubtaskYieldException.Reason.OUTPUT_RATE_LIMIT,
+          Assert.assertThrows(PipeProcessorSubtaskYieldException.class, subtask::call).getReason());
+      Assert.assertEquals(1, queue.size());
+      final PipeRawTabletInsertionEvent first = (PipeRawTabletInsertionEvent) queue.peek();
+      Assert.assertEquals("root.testsg.d0", first.getDeviceId());
+      Assert.assertEquals(1, first.getCommitId());
+      Assert.assertFalse(event.isReleased());
+
+      Assert.assertTrue(subtask.disallowSubmittingSelf());
+      PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, otherRegion);
+      subtask.allowSubmittingSelf();
+      Assert.assertTrue(subtask.call());
+      Assert.assertTrue(event.isReleased());
+      Assert.assertEquals(2, collector.getCollectInvocationCount());
+      Assert.assertEquals(2, queue.size());
+      Assert.assertSame(first, queue.peek());
+      final PipeRawTabletInsertionEvent second = (PipeRawTabletInsertionEvent) queue.peekLast();
+      Assert.assertEquals("root.testsg.d1", second.getDeviceId());
+      Assert.assertEquals(2, second.getCommitId());
+
+      // A sink can finish the last tablet first. The earlier commit must still gate progress.
+      Assert.assertTrue(second.decreaseReferenceCount(getClass().getName(), true));
+      Assert.assertEquals(MinimumProgressIndex.INSTANCE, meta.getProgressIndex());
+      Assert.assertEquals(0, transferred.get());
+      Assert.assertTrue(first.decreaseReferenceCount(getClass().getName(), true));
+      Assert.assertEquals(new SimpleProgressIndex(1, 2), meta.getProgressIndex());
+      Assert.assertEquals(1, transferred.get());
+    } finally {
+      subtask.disallowSubmittingSelf();
+      subtask.close();
+      queue.discardAllEvents();
+      event.close();
+      commits.clear(pipeName, creationTime);
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+      FileUtils.deleteFileOrDirectory(tempDir);
+    }
+  }
+
+  @Test
+  public void testRealtimeTabletDoesNotWaitForProcessorOutputRateLimit() throws Exception {
+    final CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    final int originalCheckInterval = config.getRateLimiterHotReloadCheckIntervalMs();
+    final String pipeName = "realtimeBypassesProcessorOutputRateLimit";
+    final long creationTime = System.nanoTime();
+    final UnboundedBlockingPendingQueue<Event> pendingQueue =
+        new UnboundedBlockingPendingQueue<>(new PipeDataRegionEventCounter());
+    final PipeEventCollector collector =
+        new PipeEventCollector(pendingQueue, creationTime, 1, 1, pipeName, false, false, 1, false);
+    final PipeProcessorSubtaskExecutionGuard executionGuard =
+        new PipeProcessorSubtaskExecutionGuard();
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final List<IMeasurementSchema> schemaList =
+        Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64));
+    final Tablet tablet = new Tablet("root.db.d1", schemaList, 1);
+    tablet.addTimestamp(0, 1L);
+    tablet.addValue("s1", 0, 1L);
+    final PipeRawTabletInsertionEvent realtimeEvent =
+        new PipeRawTabletInsertionEvent(
+            false,
+            "root.db",
+            "db",
+            "root.db",
+            tablet,
+            false,
+            pipeName,
+            creationTime,
+            null,
+            null,
+            false);
+    final Thread collectorThread =
+        new Thread(
+            () -> {
+              executionGuard.enter();
+              try {
+                collector.collect(realtimeEvent);
+              } catch (final Throwable e) {
+                failure.set(e);
+              } finally {
+                executionGuard.exit();
+              }
+            });
+
+    try {
+      config.setRateLimiterHotReloadCheckIntervalMs(10);
+      Assert.assertTrue(
+          PipeProcessorOutputRateLimiter.tryAcquire(
+              pipeName, creationTime, 1, 1, new Object(), () -> true));
+      collector.setProcessorExecutionGuard(executionGuard);
+      executionGuard.start();
+      collectorThread.start();
+      collectorThread.join(100);
+      executionGuard.stop();
+      collectorThread.join(TimeUnit.SECONDS.toMillis(1));
+
+      Assert.assertFalse(collectorThread.isAlive());
+      Assert.assertNull(failure.get());
+      Assert.assertEquals(1, pendingQueue.size());
+    } finally {
+      executionGuard.stop();
+      pendingQueue.discardAllEvents();
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
+      config.setRateLimiterHotReloadCheckIntervalMs(originalCheckInterval);
+    }
   }
 
   @Test(timeout = 60000)
@@ -400,14 +679,21 @@ public class PipeProcessorSubtaskExecutionGuardTest {
         final EventSupplier supplier,
         final DoNothingProcessor processor,
         final UnboundedBlockingPendingQueue<Event> outputQueue) {
-      super(
+      this(
           pipeName,
-          pipeName,
-          0,
-          0,
           supplier,
           processor,
+          0,
           new PipeEventCollector(outputQueue, 0, 0, 0, true, false, false));
+    }
+
+    private ParserSubtask(
+        final String pipeName,
+        final EventSupplier supplier,
+        final DoNothingProcessor processor,
+        final long creationTime,
+        final PipeEventCollector collector) {
+      super(pipeName, pipeName, creationTime, 0, supplier, processor, collector);
       // Use the production scheduler without creating the process-wide worker thread pool.
       subtaskScheduler = new PipeSubtaskScheduler(mock(PipeSubtaskExecutor.class));
     }
@@ -478,16 +764,30 @@ public class PipeProcessorSubtaskExecutionGuardTest {
 
   private PipeTsFileInsertionEvent createEvent(
       final File tempDir, final String fileName, final String pipeName) throws Exception {
+    return createEvent(tempDir, fileName, pipeName, 0, null, 1);
+  }
+
+  private PipeTsFileInsertionEvent createEvent(
+      final File tempDir,
+      final String fileName,
+      final String pipeName,
+      final long creationTime,
+      final PipeTaskMeta meta,
+      final int deviceCount)
+      throws Exception {
     final File dataDir = new File(tempDir, "sequence/root.testsg/0/0");
     Files.createDirectories(dataDir.toPath());
     final File tsFile =
         TsFileGeneratorUtils.generateNonAlignedTsFile(
-            new File(dataDir, fileName).getAbsolutePath(), 1, 1, 10, 0, 100, 10, 10);
+            new File(dataDir, fileName).getAbsolutePath(), deviceCount, 1, 10, 0, 100, 10, 10);
     final TsFileResource resource = new TsFileResource(tsFile);
     resource.setStatusForTest(TsFileResourceStatus.NORMAL);
-    final IDeviceID deviceID = IDeviceID.Factory.DEFAULT_FACTORY.create("root.testsg.d0");
-    resource.updateStartTime(deviceID, 0);
-    resource.updateEndTime(deviceID, 9);
+    resource.setProgressIndex(new SimpleProgressIndex(1, 2));
+    for (int i = 0; i < deviceCount; ++i) {
+      final IDeviceID deviceID = IDeviceID.Factory.DEFAULT_FACTORY.create("root.testsg.d" + i);
+      resource.updateStartTime(deviceID, 0);
+      resource.updateEndTime(deviceID, 9);
+    }
 
     return new PipeTsFileInsertionEvent(
         false,
@@ -499,8 +799,8 @@ public class PipeProcessorSubtaskExecutionGuardTest {
         false,
         null,
         pipeName,
-        0,
-        null,
+        creationTime,
+        meta,
         new PrefixTreePattern("root"),
         null,
         null,

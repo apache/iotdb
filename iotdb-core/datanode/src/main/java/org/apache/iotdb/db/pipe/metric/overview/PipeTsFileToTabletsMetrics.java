@@ -147,6 +147,7 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
     private final AtomicLong peakTabletHighWater = new AtomicLong();
     private final Counter tabletCount;
     private final Counter tabletMemory;
+    private final Counter tabletOutputMemory;
     private final Counter tabletRowCount;
     private final Rate tabletRate;
     private final Timer tabletTime;
@@ -176,6 +177,9 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
       tabletMemory =
           service.getOrCreateCounter(
               Metric.PIPE_TSFILE_TO_TABLETS_TOTAL_MEMORY.toString(), MetricLevel.IMPORTANT, tags);
+      tabletOutputMemory =
+          service.getOrCreateCounter(
+              Metric.PIPE_TSFILE_TO_TABLETS_OUTPUT_MEMORY.toString(), MetricLevel.IMPORTANT, tags);
       tabletRowCount =
           service.getOrCreateCounter(
               Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT.toString(), MetricLevel.IMPORTANT, tags);
@@ -250,6 +254,8 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
       service.remove(MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_COUNT.toString(), tags);
       service.remove(
           MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_TOTAL_MEMORY.toString(), tags);
+      service.remove(
+          MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_OUTPUT_MEMORY.toString(), tags);
       service.remove(MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT.toString(), tags);
       service.remove(MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_RATE.toString(), tags);
       service.remove(MetricType.TIMER, Metric.PIPE_TSFILE_TO_TABLETS_TABLET_TIME.toString(), tags);
@@ -391,6 +397,18 @@ public class PipeTsFileToTabletsMetrics implements IMetricSet {
       return;
     }
     group.emptyTabletCount.inc();
+  }
+
+  /**
+   * Records the memory size of a TsFile-derived tablet after it was accepted by the output queue.
+   */
+  public void recordTabletOutput(final String taskID, final long tabletMemorySize) {
+    final PipeMetricGroup group =
+        lookup(taskID, DataNodePipeMessages.FAILED_TO_RECORD_TABLET_GENERATED_PIPEID_DOES);
+    if (group == null) {
+      return;
+    }
+    group.tabletOutputMemory.inc(tabletMemorySize);
   }
 
   /**
