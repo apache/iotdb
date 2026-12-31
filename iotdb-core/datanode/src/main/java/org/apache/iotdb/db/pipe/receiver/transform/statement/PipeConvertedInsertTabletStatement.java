@@ -129,6 +129,10 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
   }
 
   private boolean convertToVariantColumn(final int columnIndex) {
+    if (dataTypes[columnIndex] == TSDataType.OBJECT) {
+      return false;
+    }
+
     final Type sourceType = Type.fromTsDataType(dataTypes[columnIndex]);
     final Object sourceValues = columns[columnIndex];
     final VariantArray targetValues = new VariantArray(rowCount);

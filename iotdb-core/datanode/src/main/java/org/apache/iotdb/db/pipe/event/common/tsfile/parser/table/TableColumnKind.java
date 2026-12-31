@@ -418,42 +418,6 @@ enum TableColumnKind {
     TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
       return new TsPrimitiveType.TsInt(state.decoder.readInt(state.buffer), TSDataType.DATE);
     }
-  },
-  VARIANT {
-    @Override
-    void decode(
-        final TableValuePage state, final Object values, final int offset, final int count) {
-      decodeVariant(state, values, offset, count, TSDataType.VARIANT, null);
-    }
-
-    @Override
-    void decodeWithNulls(
-        final TableValuePage state,
-        final Object values,
-        final int offset,
-        final int count,
-        final BitMap nullMarks) {
-      decodeVariant(state, values, offset, count, TSDataType.VARIANT, nullMarks);
-    }
-
-    @Override
-    void skip(final TableValuePage state, final int count) {
-      final byte[] nullBitmap = state.nullBitmap;
-      int position = state.position;
-      for (int row = 0; row < count; ++row, ++position) {
-        if (TableValuePage.isValuePresent(nullBitmap, position)) {
-          state.decoder.readBinary(state.buffer);
-        }
-      }
-      state.position = position;
-    }
-
-    @Override
-    TsPrimitiveType readVariantValue(final TableValuePage state, final TSDataType dataType) {
-      final Binary value = state.decoder.readBinary(state.buffer);
-      return Type.fromTsDataType(TSDataType.VARIANT)
-          .deserialize(ByteBuffer.wrap(value.getValues()));
-    }
   };
 
   abstract void decode(TableValuePage state, Object values, int offset, int count);
@@ -498,12 +462,8 @@ enum TableColumnKind {
             case BOOLEAN -> BOOLEAN;
             case DATE -> DATE;
             case TEXT, STRING, BLOB, OBJECT -> BINARY;
-            case VARIANT -> VARIANT;
-            // A tablet has no cell for a vector, a row or an unknown value, and such a column
-            // cannot be read as if it were binary: the receiver would get bytes that it cannot
-            // insert. The column is therefore rejected instead of being decoded into a wrong
-            // type
-            case VECTOR, ROW, UNKNOWN ->
+            // VARIANT is a table schema type. A physical value chunk uses its concrete type.
+            case VARIANT, VECTOR, ROW, UNKNOWN ->
                 throw new UnsupportedOperationException(
                     String.format(
                         DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_751BF348,

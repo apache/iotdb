@@ -52,6 +52,15 @@ public class TableChunkDirectTabletReaderVariantTest {
   private static final int ROW_COUNT = 4;
 
   @Test
+  public void testPhysicalVariantChunkTypeIsRejected() {
+    final UnsupportedOperationException exception =
+        Assert.assertThrows(
+            UnsupportedOperationException.class, () -> TableColumnKind.of(TSDataType.VARIANT));
+
+    Assert.assertEquals("Unsupported data type VARIANT", exception.getMessage());
+  }
+
+  @Test
   public void testVariantChunkKeepsActualTypesAndNulls() throws Exception {
     for (final TSDataType actualDataType :
         Arrays.asList(TSDataType.INT32, TSDataType.INT64, TSDataType.STRING)) {
@@ -122,6 +131,56 @@ public class TableChunkDirectTabletReaderVariantTest {
 
       Assert.assertTrue(tablet.isNull(2, 1));
       Assert.assertNull(tablet.getValue(2, 1));
+    }
+  }
+
+  @Test
+  public void testMissingVariantValueChunkIsAllNulls() throws Exception {
+    final File file =
+        new File(
+            Files.createTempDirectory("table-variant-null-reader").toFile(), "variant-null.tsfile");
+    writeTableModelTsFile(file, TSDataType.INT32);
+
+    final List<TSDataType> fieldDataTypes = Collections.singletonList(TSDataType.VARIANT);
+    final List<TSDataType> columnDataTypes = Arrays.asList(TSDataType.STRING, TSDataType.VARIANT);
+    final Tablet tablet =
+        new Tablet(
+            TABLE_NAME,
+            Arrays.asList(DEVICE_COLUMN, VALUE_COLUMN),
+            columnDataTypes,
+            Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+            ROW_COUNT);
+
+    try (final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
+      final IDeviceID deviceID = reader.getAllDevices().get(0);
+      final AbstractAlignedChunkMetadata alignedChunkMetadata =
+          reader.getAlignedChunkMetadata(deviceID, false).get(0);
+      final Chunk timeChunk =
+          reader.readMemChunk((ChunkMetadata) alignedChunkMetadata.getTimeChunkMetadata());
+
+      TableChunkDirectTabletReader.fillDeviceIdColumns(deviceID, tablet, columnDataTypes, 1);
+      try (final TableChunkDirectTabletReader directReader =
+          new TableChunkDirectTabletReader(
+              timeChunk,
+              Collections.singletonList(null),
+              fieldDataTypes,
+              1,
+              Long.MIN_VALUE,
+              Long.MAX_VALUE,
+              false,
+              null,
+              null)) {
+        while (directReader.loadNextPage()) {
+          while (directReader.hasCurrentRow()) {
+            directReader.fillTablet(tablet, tablet.getMaxRowNumber() - tablet.getRowSize());
+          }
+        }
+      }
+    }
+
+    Assert.assertEquals(ROW_COUNT, tablet.getRowSize());
+    for (int row = 0; row < ROW_COUNT; ++row) {
+      Assert.assertTrue(tablet.isNull(row, 1));
     }
   }
 

@@ -309,6 +309,18 @@ public class PipeConvertedInsertTabletStatementTest {
   }
 
   @Test
+  public void testPipeObjectValuesAreRejectedWhenTargetIsVariant() throws Exception {
+    final InsertTabletStatement source = createObjectStatementWithVariantTarget();
+    final Object sourceValues = source.getColumns()[0];
+    final PipeConvertedInsertTabletStatement converted =
+        new PipeConvertedInsertTabletStatement(source);
+
+    Assert.assertFalse(converted.checkAndCastDataType(0, TSDataType.VARIANT));
+    Assert.assertEquals(TSDataType.OBJECT, converted.getDataTypes()[0]);
+    Assert.assertSame(sourceValues, converted.getColumns()[0]);
+  }
+
+  @Test
   public void testPipeDateValuesAreWrappedWithTheirTypeWhenTargetIsVariant() throws Exception {
     assertDateValuesAreWrappedWithTheirTypeWhenTargetIsVariant(
         new PipeConvertedInsertTabletStatement(createTypedDateStatementWithVariantTarget()));
@@ -330,6 +342,18 @@ public class PipeConvertedInsertTabletStatementTest {
     Assert.assertEquals(
         TSDataType.INT32, variantType.getValueAsTsPrimitiveType(values, 1).getDataType());
     Assert.assertEquals(42, variantType.getValueAsTsPrimitiveType(values, 1).getInt());
+  }
+
+  @Test
+  public void testLoadObjectValuesAreRejectedWhenTargetIsVariant() throws Exception {
+    final InsertTabletStatement source = createObjectStatementWithVariantTarget();
+    final Object sourceValues = source.getColumns()[0];
+    final PipeConvertedInsertTabletStatement converted =
+        new LoadConvertedInsertTabletStatement(source, true);
+
+    Assert.assertFalse(converted.checkAndCastDataType(0, TSDataType.VARIANT));
+    Assert.assertEquals(TSDataType.OBJECT, converted.getDataTypes()[0]);
+    Assert.assertSame(sourceValues, converted.getColumns()[0]);
   }
 
   @Test
@@ -383,6 +407,20 @@ public class PipeConvertedInsertTabletStatementTest {
         new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.VARIANT)});
     statement.setTimes(new long[] {1L});
     statement.setColumns(new Object[] {new int[] {DateUtils.parseDateExpressionToInt(date)}});
+    statement.setRowCount(1);
+    return statement;
+  }
+
+  private static InsertTabletStatement createObjectStatementWithVariantTarget() throws Exception {
+    final InsertTabletStatement statement = new InsertTabletStatement();
+    statement.setDevicePath(new PartialPath("root.sg.d1"));
+    statement.setMeasurements(new String[] {"s1"});
+    statement.setDataTypes(new TSDataType[] {TSDataType.OBJECT});
+    statement.setMeasurementSchemas(
+        new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.VARIANT)});
+    statement.setTimes(new long[] {1L});
+    statement.setColumns(
+        new Object[] {new Binary[] {new Binary("object".getBytes(StandardCharsets.UTF_8))}});
     statement.setRowCount(1);
     return statement;
   }

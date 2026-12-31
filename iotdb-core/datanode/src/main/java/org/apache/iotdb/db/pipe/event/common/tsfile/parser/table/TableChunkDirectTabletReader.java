@@ -136,7 +136,8 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
           fieldDataTypes.get(i) == TSDataType.VARIANT && valueChunk != null
               ? valueChunkHeaders[i].getDataType()
               : fieldDataTypes.get(i);
-      columnKinds[i] = TableColumnKind.of(valueDataTypes[i]);
+      // A missing value chunk is an all-null column and has no physical type to decode.
+      columnKinds[i] = valueChunk == null ? null : TableColumnKind.of(valueDataTypes[i]);
     }
   }
 
@@ -162,9 +163,7 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   long binaryValueBytes() {
     long bytes = 0;
     for (int i = 0; i < fieldCount; ++i) {
-      if (fieldDataTypes.get(i) == TSDataType.VARIANT
-          || columnKinds[i] == TableColumnKind.BINARY
-          || columnKinds[i] == TableColumnKind.VARIANT) {
+      if (fieldDataTypes.get(i) == TSDataType.VARIANT || columnKinds[i] == TableColumnKind.BINARY) {
         bytes += pageStates[i].valueBytes;
       }
     }
