@@ -59,6 +59,7 @@ import org.slf4j.LoggerFactory;
 import java.net.SocketTimeoutException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -68,10 +69,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import static org.apache.iotdb.commons.conf.IoTDBConstant.MULTI_LEVEL_PATH_WILDCARD;
+import static org.apache.iotdb.commons.conf.IoTDBConstant.ONE_LEVEL_PATH_WILDCARD;
 
 public class ClusterTemplateManager implements ITemplateManager {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(ClusterTemplateManager.class);
+
+  // A full device path has at least 3 nodes: root.<database>.<device>
+  private static final int DEVICE_PATH_MIN_LENGTH = 3;
 
   // <TemplateId, Template>
   private final Map<Integer, Template> templateIdMap = new ConcurrentHashMap<>();
@@ -82,6 +87,10 @@ public class ClusterTemplateManager implements ITemplateManager {
   private final Map<PartialPath, Integer> pathSetTemplateMap = new ConcurrentHashMap<>();
   // <TemplateId, List<FullPath>>
   private final Map<Integer, List<PartialPath>> templateSetOnPathsMap = new ConcurrentHashMap<>();
+  // The largest node length of the paths ever put into pathSetTemplateMap. It is only ever
+  // increased, so it may over-estimate the current maximum (which only makes
+  // checkAllRelatedTemplate fall back to the full scan) but never under-estimate it.
+  private volatile int maxMountDepth = 0;
 
   // <FullPath, TemplateId>
   private final Map<PartialPath, Integer> pathPreSetTemplateMap = new ConcurrentHashMap<>();
@@ -291,6 +300,30 @@ public class ClusterTemplateManager implements ITemplateManager {
   public Pair<Template, PartialPath> checkTemplateSetInfo(PartialPath devicePath) {
     readWriteLock.readLock().lock();
     try {
+      if (pathSetTemplateMap.isEmpty()) {
+        return null;
+      }
+      final String[] nodes = devicePath.getNodes();
+      // A template can only be mounted on a database, on a device, or on an ancestor of a
+      // device, so a mount path is never deeper than a full device path (>= 3 nodes). For
+      // such inputs we look the path and its ancestors up directly, which turns the former
+      // O(number of mount points) scan into O(path depth).
+      // Shorter inputs (e.g. a database level pattern) keep the original scan so that the
+      // returned result stays identical in every case.
+      if (nodes.length >= DEVICE_PATH_MIN_LENGTH) {
+        Integer templateId = pathSetTemplateMap.get(devicePath);
+        if (templateId != null) {
+          return new Pair<>(templateIdMap.get(templateId), devicePath);
+        }
+        for (int len = nodes.length - 1; len > 0; len--) {
+          final PartialPath ancestor = new PartialPath(Arrays.copyOf(nodes, len));
+          templateId = pathSetTemplateMap.get(ancestor);
+          if (templateId != null) {
+            return new Pair<>(templateIdMap.get(templateId), ancestor);
+          }
+        }
+        return null;
+      }
       for (PartialPath templateSetPath : pathSetTemplateMap.keySet()) {
         if (devicePath.startsWithOrEqual(templateSetPath.getNodes())) {
           return new Pair<>(
@@ -365,6 +398,52 @@ public class ClusterTemplateManager implements ITemplateManager {
   public Map<Integer, Template> checkAllRelatedTemplate(PartialPath pathPattern) {
     readWriteLock.readLock().lock();
     try {
+      if (pathSetTemplateMap.isEmpty()) {
+        return new HashMap<>();
+      }
+      // A mount point on P can only produce the timeseries P.<measurement>. A pattern that is
+      // concrete up to a single trailing '*' (e.g. root.db.dev.*) therefore relates only to mount
+      // points that are an ancestor-or-self of root.db.dev, plus mount points below it. The latter
+      // set is empty as soon as the concrete prefix is at least as deep as the deepest mount point
+      // ever seen (maxMountDepth), which is the common case. In that case the few candidates can be
+      // looked up directly, turning the O(number of mount points) scan into O(path depth). Every
+      // other pattern keeps the original scan so that the result stays identical.
+      final String[] nodes = pathPattern.getNodes();
+      int concretePrefixLength = nodes.length;
+      final boolean singleLevelWildcardTail =
+          concretePrefixLength >= 3
+              && ONE_LEVEL_PATH_WILDCARD.equals(nodes[concretePrefixLength - 1]);
+      if (singleLevelWildcardTail) {
+        // e.g. root.db.dev.* : the trailing '*' consumes the measurement itself
+        concretePrefixLength--;
+      }
+      boolean isConcretePrefix = true;
+      for (int i = 0; i < concretePrefixLength; i++) {
+        if (PathPatternUtil.hasWildcard(nodes[i])) {
+          isConcretePrefix = false;
+          break;
+        }
+      }
+      if (isConcretePrefix
+          && concretePrefixLength >= 1
+          && (!singleLevelWildcardTail || concretePrefixLength >= maxMountDepth)) {
+        final Map<Integer, Template> result = new HashMap<>(2);
+        // up to and including the 1-node prefix "root", which is a legal mount point
+        for (int len = concretePrefixLength; len >= 1; len--) {
+          final PartialPath candidate =
+              len == nodes.length ? pathPattern : new PartialPath(Arrays.copyOf(nodes, len));
+          final Integer templateId = pathSetTemplateMap.get(candidate);
+          if (templateId == null) {
+            continue;
+          }
+          final Template template = templateIdMap.get(templateId);
+          // a null template can never be "related"; keep it out instead of failing the request
+          if (template != null && checkIsRelated(pathPattern, candidate, template)) {
+            result.put(templateId, template);
+          }
+        }
+        return result;
+      }
       Map<Integer, Template> result = new HashMap<>();
       int templateId;
       Template template;
@@ -457,6 +536,7 @@ public class ClusterTemplateManager implements ITemplateManager {
             } else {
               // commit set
               pathSetTemplateMap.put(path, template.getId());
+              maxMountDepth = Math.max(maxMountDepth, path.getNodes().length);
               List<PartialPath> pathList =
                   templateSetOnPathsMap.computeIfAbsent(
                       template.getId(), integer -> new ArrayList<>());
@@ -495,6 +575,7 @@ public class ClusterTemplateManager implements ITemplateManager {
           try {
             PartialPath path = new PartialPath(pathSetTemplate);
             pathSetTemplateMap.put(path, templateId);
+            maxMountDepth = Math.max(maxMountDepth, path.getNodes().length);
             templateSetOnPathsMap
                 .computeIfAbsent(templateId, integer -> new ArrayList<>())
                 .add(path);
@@ -605,6 +686,7 @@ public class ClusterTemplateManager implements ITemplateManager {
           try {
             PartialPath path = new PartialPath(pathSetTemplate);
             pathSetTemplateMap.put(path, templateId);
+            maxMountDepth = Math.max(maxMountDepth, path.getNodes().length);
             templateSetOnPathsMap
                 .computeIfAbsent(templateId, integer -> new ArrayList<>())
                 .add(path);
@@ -689,6 +771,7 @@ public class ClusterTemplateManager implements ITemplateManager {
     templateIdMap.clear();
     templateNameMap.clear();
     pathSetTemplateMap.clear();
+    maxMountDepth = 0;
     templateSetOnPathsMap.clear();
     pathPreSetTemplateMap.clear();
     templatePreSetOnPathsMap.clear();
