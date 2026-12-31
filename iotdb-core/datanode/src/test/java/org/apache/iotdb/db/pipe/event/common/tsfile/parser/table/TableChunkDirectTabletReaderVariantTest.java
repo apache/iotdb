@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.pipe.event.common.tsfile.parser.table;
 
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.AbstractAlignedChunkMetadata;
@@ -57,7 +59,10 @@ public class TableChunkDirectTabletReaderVariantTest {
         Assert.assertThrows(
             UnsupportedOperationException.class, () -> TableColumnKind.of(TSDataType.VARIANT));
 
-    Assert.assertEquals("Unsupported data type VARIANT", exception.getMessage());
+    Assert.assertEquals(
+        String.format(
+            DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_751BF348, TSDataType.VARIANT),
+        exception.getMessage());
   }
 
   @Test
