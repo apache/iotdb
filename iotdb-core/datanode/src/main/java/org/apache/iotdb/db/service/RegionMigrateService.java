@@ -517,18 +517,20 @@ public class RegionMigrateService implements IService {
             originalDataNode,
             TRegionMigrateFailedType.RemoveConsensusGroupFailed,
             runResult);
+        return;
       }
 
       // deleteRegion: delete region data
       runResult = deleteRegion();
 
-      if (isFailed(runResult)) {
+      if (!isDeleteRegionCompleted(runResult)) {
         taskFail(
             taskId,
             tRegionId,
             originalDataNode,
             TRegionMigrateFailedType.DeleteRegionFailed,
             runResult);
+        return;
       }
 
       taskSucceed(taskId, tRegionId, "DeletePeer");
@@ -548,6 +550,8 @@ public class RegionMigrateService implements IService {
         } else {
           SchemaRegionConsensusImpl.getInstance().deleteLocalPeer(regionId);
         }
+      } catch (ConsensusGroupNotExistException e) {
+        // The peer was already removed by an earlier attempt, so continue with local cleanup.
       } catch (ConsensusException e) {
         String errorMsg =
             String.format(
@@ -590,10 +594,16 @@ public class RegionMigrateService implements IService {
       TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
       ConsensusGroupId regionId = ConsensusGroupId.Factory.createFromTConsensusGroupId(tRegionId);
       try {
+        TSStatus deleteStatus;
         if (regionId instanceof DataRegionId) {
-          DataNodeRegionManager.getInstance().deleteDataRegion((DataRegionId) regionId);
+          deleteStatus =
+              DataNodeRegionManager.getInstance().deleteDataRegion((DataRegionId) regionId);
         } else {
-          DataNodeRegionManager.getInstance().deleteSchemaRegion((SchemaRegionId) regionId);
+          deleteStatus =
+              DataNodeRegionManager.getInstance().deleteSchemaRegion((SchemaRegionId) regionId);
+        }
+        if (!isDeleteRegionCompleted(deleteStatus)) {
+          return deleteStatus;
         }
       } catch (Exception e) {
         taskLogger.error(
@@ -661,6 +671,10 @@ public class RegionMigrateService implements IService {
 
   public static boolean isFailed(TSStatus status) {
     return !isSucceed(status);
+  }
+
+  private static boolean isDeleteRegionCompleted(TSStatus status) {
+    return isSucceed(status) || status.getCode() == TSStatusCode.REGION_NOT_EXIST.getStatusCode();
   }
 
   private static TEndPoint getConsensusEndPoint(

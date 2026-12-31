@@ -100,7 +100,7 @@ public class UserDefinedAggregateFunctionAccumulator implements TableAccumulator
 
   @Override
   public long getEstimatedSize() {
-    return INSTANCE_SIZE;
+    return INSTANCE_SIZE + (state == null ? 0 : state.getEstimatedSize());
   }
 
   @Override

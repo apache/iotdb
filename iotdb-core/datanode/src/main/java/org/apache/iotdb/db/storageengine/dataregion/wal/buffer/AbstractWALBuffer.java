@@ -35,6 +35,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 
 public abstract class AbstractWALBuffer implements IWALBuffer {
   private static final Logger logger = LoggerFactory.getLogger(AbstractWALBuffer.class);
@@ -43,10 +44,12 @@ public abstract class AbstractWALBuffer implements IWALBuffer {
   protected final String identifier;
   // directory to store .wal files
   protected final String logDirectory;
-  // disk usage of this node‘s wal files
-  protected long diskUsage = 0;
-  // number of this node‘s wal files
-  protected long fileNum = 0;
+
+  // WAL rolls increase these counters while cleanup can decrease them on another thread.
+  // Each update must be atomic to avoid losing changes to this node's byte and file counts.
+  protected final AtomicLong diskUsage = new AtomicLong();
+  protected final AtomicLong fileNum = new AtomicLong();
+
   // current wal file version id
   protected volatile long currentWALFileVersion;
   // current search index
@@ -156,30 +159,30 @@ public abstract class AbstractWALBuffer implements IWALBuffer {
   }
 
   public long getDiskUsage() {
-    return diskUsage;
+    return diskUsage.get();
   }
 
   public void addDiskUsage(long size) {
-    diskUsage += size;
+    diskUsage.addAndGet(size);
     WALManager.getInstance().addTotalDiskUsage(size);
   }
 
   public void subtractDiskUsage(long size) {
-    diskUsage -= size;
+    diskUsage.addAndGet(-size);
     WALManager.getInstance().subtractTotalDiskUsage(size);
   }
 
   public long getFileNum() {
-    return fileNum;
+    return fileNum.get();
   }
 
   public void addFileNum(long num) {
-    fileNum += num;
+    fileNum.addAndGet(num);
     WALManager.getInstance().addTotalFileNum(num);
   }
 
   public void subtractFileNum(long num) {
-    fileNum -= num;
+    fileNum.addAndGet(-num);
     WALManager.getInstance().subtractTotalFileNum(num);
   }
 

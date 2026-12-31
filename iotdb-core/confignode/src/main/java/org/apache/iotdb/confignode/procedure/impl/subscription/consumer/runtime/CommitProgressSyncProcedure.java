@@ -390,6 +390,14 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
 
   private static RegionProgress mergeRegionProgress(
       final RegionProgress left, final RegionProgress right) {
+    final long leftEpoch = RegionProgress.normalizeSeekEpoch(left.getSeekEpoch());
+    final long rightEpoch = RegionProgress.normalizeSeekEpoch(right.getSeekEpoch());
+    if (rightEpoch > leftEpoch) {
+      return right;
+    }
+    if (leftEpoch > rightEpoch) {
+      return left;
+    }
     final Map<WriterId, WriterProgress> merged = new LinkedHashMap<>(left.getWriterPositions());
     for (final Map.Entry<WriterId, WriterProgress> entry : right.getWriterPositions().entrySet()) {
       merged.merge(
@@ -398,7 +406,11 @@ public class CommitProgressSyncProcedure extends AbstractOperateSubscriptionProc
           (oldProgress, newProgress) ->
               compareWriterProgress(newProgress, oldProgress) > 0 ? newProgress : oldProgress);
     }
-    return new RegionProgress(merged);
+    final long seekEpoch =
+        left.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH
+            ? left.getSeekEpoch()
+            : right.getSeekEpoch();
+    return new RegionProgress(merged).withSeekEpoch(seekEpoch);
   }
 
   private static int compareWriterProgress(

@@ -247,7 +247,8 @@ public class LoadUtil {
 
     final List<File> sourceFiles = new ArrayList<>(files.size());
     for (final String file : files) {
-      sourceFiles.add(new File(file));
+      final File sourceFile = new File(file);
+      sourceFiles.add(sourceFile);
     }
     // The main TsFile must be valid before any TsFile or sidecar is transferred. Pipe acknowledges
     // this method immediately, so deferring validation to the active loader is too late.

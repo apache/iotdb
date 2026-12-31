@@ -35,6 +35,7 @@ import org.apache.iotdb.commons.path.IFullPath;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.utils.TimestampPrecisionUtils;
 import org.apache.iotdb.commons.udf.service.UDFClassLoaderManager;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
@@ -106,6 +107,7 @@ import static org.apache.iotdb.db.queryengine.metric.DriverSchedulerMetricSet.RE
 import static org.apache.iotdb.db.storageengine.dataregion.VirtualDataRegion.EMPTY_QUERY_DATA_SOURCE;
 import static org.apache.iotdb.db.storageengine.dataregion.VirtualDataRegion.UNFINISHED_QUERY_DATA_SOURCE;
 import static org.apache.iotdb.rpc.TSStatusCode.DATE_OUT_OF_RANGE;
+import static org.apache.iotdb.rpc.TSStatusCode.SEMANTIC_ERROR;
 
 public class FragmentInstanceContext extends QueryContext {
 
@@ -646,6 +648,9 @@ public class FragmentInstanceContext extends QueryContext {
         status.setMessage(failure.getMessage());
       } else if (failure instanceof DateTimeParseException) {
         status = new TSStatus(DATE_OUT_OF_RANGE.getStatusCode());
+        status.setMessage(failure.getMessage());
+      } else if (RegexUtils.isPatternAccessThresholdExceeded(failure)) {
+        status = new TSStatus(SEMANTIC_ERROR.getStatusCode());
         status.setMessage(failure.getMessage());
       } else {
         LOGGER.warn(DataNodeQueryMessages.UNKNOWN_EXCEPTION, failure);

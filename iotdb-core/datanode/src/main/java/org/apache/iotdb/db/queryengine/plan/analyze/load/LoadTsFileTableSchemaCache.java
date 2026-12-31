@@ -35,6 +35,7 @@ import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.conf.IoTDBConfig;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.load.LoadAnalyzeException;
+import org.apache.iotdb.db.exception.load.LoadAnalyzeInvalidPathException;
 import org.apache.iotdb.db.exception.load.LoadAnalyzeMissingDatabaseException;
 import org.apache.iotdb.db.exception.load.LoadAnalyzeTypeMismatchException;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
@@ -104,6 +105,7 @@ public class LoadTsFileTableSchemaCache {
   private final LoadTsFileMemoryBlock block;
 
   private String database;
+  private String currentTsFilePath;
   private boolean needToCreateDatabase;
   private Map<String, org.apache.tsfile.file.metadata.TableSchema> tableSchemaMap;
 
@@ -172,6 +174,10 @@ public class LoadTsFileTableSchemaCache {
     this.database = database;
   }
 
+  public void setCurrentTsFilePath(final String currentTsFilePath) {
+    this.currentTsFilePath = currentTsFilePath;
+  }
+
   public void setTableSchemaMap(
       final Map<String, org.apache.tsfile.file.metadata.TableSchema> tableSchemaMap) {
     this.tableSchemaMap = tableSchemaMap;
@@ -179,9 +185,24 @@ public class LoadTsFileTableSchemaCache {
     this.tableVariantColumnIndices.clear();
   }
 
+  public void validateTableSchemaMap() throws LoadAnalyzeException {
+    if (Objects.isNull(tableSchemaMap)) {
+      return;
+    }
+
+    for (final Map.Entry<String, org.apache.tsfile.file.metadata.TableSchema> entry :
+        tableSchemaMap.entrySet()) {
+      validateTableName(entry.getKey());
+      if (Objects.nonNull(entry.getValue())) {
+        validateTableName(entry.getValue().getTableName());
+      }
+    }
+  }
+
   public void autoCreateAndVerify(
       final IDeviceID device, final List<TimeseriesMetadata> measurements)
       throws LoadAnalyzeException {
+    validateTableName(device.getTableName());
     if (isDeviceDeletedByMods(device)) {
       return;
     }
@@ -463,6 +484,7 @@ public class LoadTsFileTableSchemaCache {
 
   public void createTableAndDatabaseIfNecessary(final String tableName)
       throws LoadAnalyzeException {
+    validateTableName(tableName);
     final Map<String, org.apache.tsfile.file.metadata.TableSchema> fileTableSchemaMap =
         this.tableSchemaMap;
     org.apache.tsfile.file.metadata.TableSchema schema =
@@ -534,6 +556,17 @@ public class LoadTsFileTableSchemaCache {
               fileSchema));
     }
     verifyTableDataTypeAndGenerateTagColumnMapper(fileSchema, realSchema);
+  }
+
+  private void validateTableName(final String tableName) throws LoadAnalyzeException {
+    if (Objects.isNull(tableName) || tableName.isEmpty()) {
+      throw new LoadAnalyzeInvalidPathException(
+          String.format(
+              DataNodeQueryMessages
+                  .EXCEPTION_INVALID_TABLE_NAME_ARG_IN_TSFILE_ARG_TABLE_NAME_MUST_NOT_BE_EMPTY_B3A84AA2,
+              tableName,
+              currentTsFilePath));
+    }
   }
 
   public boolean isNeedDecode4DifferentTimeColumn() {

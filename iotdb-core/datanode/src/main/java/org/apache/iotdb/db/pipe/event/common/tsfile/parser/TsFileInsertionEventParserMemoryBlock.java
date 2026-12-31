@@ -30,6 +30,11 @@ public interface TsFileInsertionEventParserMemoryBlock extends AutoCloseable {
 
   long getMemoryUsageInBytes();
 
+  /** The largest size that the block ever reached, for tuning the parser memory budget. */
+  default long getPeakMemoryUsageInBytes() {
+    return getMemoryUsageInBytes();
+  }
+
   void forceResize(long newSizeInBytes);
 
   @Override

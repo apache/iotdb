@@ -35,6 +35,16 @@ public interface State {
    */
   void deserialize(byte[] bytes);
 
+  /**
+   * Estimated heap bytes retained by this state, including the capacity of any buffers.
+   * Accumulators can call this on every input row, so implementations should compute it in constant
+   * time without serialization. A zero estimate preserves compatibility with existing
+   * implementations.
+   */
+  default long getEstimatedSize() {
+    return 0L;
+  }
+
   /** Destroy state. You may release previously binding resource in this method. */
   default void destroyState() {}
   ;

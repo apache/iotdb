@@ -229,15 +229,12 @@ def read_run_length_column(buffer, data_type, position_count):
 
 
 def repeat(column, data_type, position_count):
-    if data_type in (0, 5):
+    if data_type == 0:
         if column.size == 1:
-            return np.full(
-                position_count, column[0], dtype=(bool if data_type == 0 else object)
-            )
-        else:
-            return np.array(column * position_count, dtype=object)
-    else:
-        return column.repeat(position_count)
+            return np.full(position_count, column[0], dtype=bool)
+        return np.array(column * position_count, dtype=object)
+    # np.full can strip trailing NULs from bytes even with dtype=object.
+    return column.repeat(position_count)
 
 
 def read_dictionary_column(buffer, data_type, position_count):

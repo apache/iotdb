@@ -141,8 +141,19 @@ public final class RestMessages {
   public static final String EXCEPTION_THRIFT_SERVICE_IS_UNAVAILABLE_6DF40C0F =
       "thrift service is unavailable";
 
+  public static final String LOG_REST_LOGIN_FOR_USER_ARG_ID_ARG_RETURNED_ARG_ARG_0016B875 =
+      "REST login for user %s (ID=%d) returned %d (%s)";
+
   public static final String EXCEPTION_ILLEGAL_FORMAT_OF_AUTHORIZATION_HEADER_D34F8A26 =
       "Illegal format of authorization header.";
 
   public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "Invalid time zone: %s";
+
+  // --- ExceptionHandler (v1 / v2 / table) ---
+  public static final String LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC =
+      "Status code: %s, REST request: \"%s\" failed because %s";
+
+  public static final String
+      LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C =
+          "Status code: %s, queryId: %s, REST request: \"%s\" failed because %s";
 }

@@ -825,9 +825,11 @@ public class LoadTsFileAnalyzer implements AutoCloseable {
       }
     }
 
+    getOrCreateTableSchemaCache().setCurrentTsFilePath(tsFile.getPath());
     getOrCreateTableSchemaCache().setDatabase(databaseForTableData);
     getOrCreateTableSchemaCache().setTableSchemaMap(tableSchemaMap);
     getOrCreateTableSchemaCache().setCurrentModificationsAndTimeIndex(tsFileResource, reader);
+    getOrCreateTableSchemaCache().validateTableSchemaMap();
 
     while (timeseriesMetadataIterator.hasNext()) {
       final Map<IDeviceID, List<TimeseriesMetadata>> device2TimeseriesMetadata =

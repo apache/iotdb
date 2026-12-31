@@ -151,7 +151,9 @@ public class PipeStaticMeta {
             PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
             PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
             PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
-            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY);
+            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY,
+            PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID,
+            PipeSourceConstant.SOURCE_IOTDB_USER_ID);
   }
 
   public boolean mayNeedCompatibleRootUserForWriteBackSink() {
@@ -171,7 +173,9 @@ public class PipeStaticMeta {
             PipeSinkConstant.CONNECTOR_IOTDB_USERNAME_KEY,
             PipeSinkConstant.SINK_IOTDB_USERNAME_KEY,
             PipeSinkConstant.CONNECTOR_IOTDB_PASSWORD_KEY,
-            PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY);
+            PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY,
+            PipeSinkConstant.CONNECTOR_IOTDB_USER_ID,
+            PipeSinkConstant.SINK_IOTDB_USER_ID);
   }
 
   public void enrichSourceWithRootUserForCompatibility(

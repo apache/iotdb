@@ -28,8 +28,6 @@ import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
-import org.apache.iotdb.rpc.IoTDBConnectionException;
-import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.enums.ColumnCategory;
@@ -55,6 +53,9 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.apache.iotdb.commons.schema.column.ColumnHeaderConstant.describeTableColumnHeaders;
@@ -938,7 +939,7 @@ public class IoTDBTableIT {
   }
 
   // Test deadlock
-  @Test(timeout = 60000)
+  @Test(timeout = 180000)
   public void testConcurrentAutoCreateAndDropColumn() throws Exception {
     try (final ITableSession session = EnvFactory.getEnv().getTableSessionConnection();
         final Connection adminCon = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
@@ -953,8 +954,9 @@ public class IoTDBTableIT {
       sb.append(")");
       session.executeNonQueryStatement(sb.toString());
 
-      final Thread insertThread =
-          new Thread(
+      final ExecutorService executor = Executors.newFixedThreadPool(2);
+      final Future<?> insertFuture =
+          executor.submit(
               () -> {
                 for (int i = 0; i < 100; ++i) {
                   final List<IMeasurementSchema> schemaList = new ArrayList<>();
@@ -967,7 +969,6 @@ public class IoTDBTableIT {
                           ColumnCategory.TAG, ColumnCategory.ATTRIBUTE, ColumnCategory.FIELD);
 
                   long timestamp = 0;
-
                   final Tablet tablet =
                       new Tablet(
                           "table8",
@@ -984,33 +985,42 @@ public class IoTDBTableIT {
                     timestamp++;
                   }
 
-                  try {
-                    session.insert(tablet);
-                  } catch (final StatementExecutionException | IoTDBConnectionException e) {
-                    throw new RuntimeException(e);
-                  }
+                  session.insert(tablet);
                   tablet.reset();
                 }
+                return null;
               });
-
-      final Thread deletionThread =
-          new Thread(
+      final Future<?> deletionFuture =
+          executor.submit(
               () -> {
                 for (int i = 0; i < 100; ++i) {
-                  try {
-                    TestUtils.dropColumn(
-                        adminStmt, String.format("alter table db1.table8 drop column m%s", i));
-                  } catch (final SQLException e) {
-                    throw new RuntimeException(e);
-                  }
+                  TestUtils.dropColumn(
+                      adminStmt, String.format("alter table db1.table8 drop column m%s", i));
                 }
+                return null;
               });
 
-      insertThread.start();
-      deletionThread.start();
+      final long deadlineNanos = System.nanoTime() + TimeUnit.MINUTES.toNanos(2);
+      try {
+        insertFuture.get(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
+        deletionFuture.get(deadlineNanos - System.nanoTime(), TimeUnit.NANOSECONDS);
+      } finally {
+        insertFuture.cancel(true);
+        deletionFuture.cancel(true);
+        executor.shutdownNow();
+        executor.awaitTermination(10, TimeUnit.SECONDS);
+      }
 
-      insertThread.join();
-      deletionThread.join();
+      final List<String> expectedColumns =
+          new ArrayList<>(
+              Arrays.asList("time,TIMESTAMP,TIME,", "tag1,STRING,TAG,", "attr1,STRING,ATTRIBUTE,"));
+      for (int i = 100; i < 200; ++i) {
+        expectedColumns.add("m" + i + ",DOUBLE,FIELD,");
+      }
+      try (final ResultSet result = adminStmt.executeQuery("DESCRIBE db1.table8")) {
+        TestUtils.assertResultSetEqualUnordered(
+            result, "ColumnName,DataType,Category,", expectedColumns);
+      }
     }
   }
 

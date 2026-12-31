@@ -120,10 +120,6 @@ public class IoTDBRestServiceDescriptor {
     conf.setSslProtocol(
         RpcSslUtils.normalizeProtocol(
             trimProperties.getProperty("ssl_protocol", conf.getSslProtocol())));
-    conf.setIdleTimeoutInSeconds(
-        Integer.parseInt(
-            trimProperties.getProperty(
-                "idle_timeout_in_seconds", Integer.toString(conf.getIdleTimeoutInSeconds()))));
   }
 
   public synchronized void loadHotModifiedProps(TrimProperties trimProperties) {

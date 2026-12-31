@@ -24,11 +24,10 @@ import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.DataRegionId;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
+import org.apache.iotdb.commons.subscription.meta.topic.TopicTreePatternUtils;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.iot.IoTConsensus;
@@ -313,7 +312,8 @@ public class ConsensusSubscriptionSetupHandler {
                 tailStartSearchIndex,
                 initialRuntimeVersion,
                 initialActive,
-                hasLocalPersistedState);
+                hasLocalPersistedState,
+                true);
         SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
       } catch (final Exception e) {
         LOGGER.error(
@@ -854,9 +854,14 @@ public class ConsensusSubscriptionSetupHandler {
                   tailStartSearchIndex,
                   initialRuntimeVersion,
                   initialActive,
-                  hasLocalPersistedState);
+                  hasLocalPersistedState,
+                  false);
       commitManager.initializeStateFromTailProposal(
-          consumerGroupId, topicName, groupId, queue.computeTailRegionProgress());
+          consumerGroupId,
+          topicName,
+          groupId,
+          queue.computeTailRegionProgress(),
+          tailStartSearchIndex);
 
       SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
 
@@ -888,16 +893,8 @@ public class ConsensusSubscriptionSetupHandler {
       return new ConsensusLogToTabletConverter(
           null, tablePattern, topicName, null, actualDatabaseName);
     } else {
-      // Tree model: path or pattern
-      if (topicConfig.getAttribute().containsKey(TopicConstant.PATTERN_KEY)) {
-        final String pattern = topicConfig.getAttribute().get(TopicConstant.PATTERN_KEY);
-        treePattern = new PrefixTreePattern(pattern);
-      } else {
-        final String path =
-            topicConfig.getStringOrDefault(
-                TopicConstant.PATH_KEY, TopicConstant.PATH_DEFAULT_VALUE);
-        treePattern = new IoTDBTreePattern(path);
-      }
+      // Tree model: path or pattern, including union and exclusion path syntax.
+      treePattern = TopicTreePatternUtils.parsePatternFromTopicConfig(topicConfig);
     }
 
     return new ConsensusLogToTabletConverter(treePattern, tablePattern, null, actualDatabaseName);

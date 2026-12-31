@@ -37,21 +37,23 @@ public class StreamMissDetector {
   private int minLength;
   private int state;
   private long startTime;
+  private boolean hasStartTime;
   private int missingStartIndex;
   private boolean horizon;
   private double standard;
 
   public StreamMissDetector(int minLength) {
     this.state = 0;
-    this.startTime = -1;
+    this.hasStartTime = false;
     this.minLength = minLength;
   }
 
   public void insert(long time, double value) {
     timeWindow.push(time);
     valueWindow.push(value);
-    if (startTime < 0) {
+    if (!hasStartTime) {
       startTime = time;
+      hasStartTime = true;
     }
     switch (state) {
       case 0:
@@ -59,6 +61,8 @@ public class StreamMissDetector {
           linearRegress(0, getWindowSize());
           double alpha = regression.getRSquare();
           if (Double.isNaN(alpha) || alpha > THRESHOLD) {
+            horizon = Double.isNaN(alpha);
+            standard = valueWindow.get(0);
             missingStartIndex = 0;
             state = 2;
           } else {
@@ -140,18 +144,18 @@ public class StreamMissDetector {
 
   private int backExtend() {
     horizon = Double.isNaN(regression.getRSquare());
-    standard = regression.getIntercept();
+    standard = valueWindow.get(getWindowSize());
     int bindex = getWindowSize();
     while (bindex > 0) {
       bindex--;
       regression.addData((double) timeWindow.get(bindex) - startTime, valueWindow.get(bindex));
       double alpha = regression.getRSquare();
       if ((horizon && valueWindow.get(bindex) != standard) || (!horizon && alpha < THRESHOLD)) {
-        break;
+        regression.removeData((double) timeWindow.get(bindex) - startTime, valueWindow.get(bindex));
+        return bindex + 1;
       }
     }
-    regression.removeData((double) timeWindow.get(bindex) - startTime, valueWindow.get(bindex));
-    return bindex + 1;
+    return 0;
   }
 
   private void linearRegress(int start, int end) {

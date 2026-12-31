@@ -21,6 +21,7 @@ package org.apache.iotdb.pipe.it.dual.treemodel.auto.basic;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeRequestType;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
@@ -30,33 +31,57 @@ import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.MultiClusterIT2DualTreeAutoBasic;
+import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.pipe.it.dual.PipeTestUtils;
 import org.apache.iotdb.pipe.it.dual.treemodel.auto.AbstractPipeTreeModelSharedClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.service.rpc.thrift.IClientRPCService;
 
 import org.apache.http.client.methods.HttpPost;
 import org.apache.http.entity.StringEntity;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClientBuilder;
+import org.apache.thrift.protocol.TBinaryProtocol;
+import org.apache.thrift.transport.TMemoryInputTransport;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
 import java.sql.Connection;
+import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.apache.iotdb.db.it.IoTDBRestServiceIT.getHttpPost;
@@ -145,6 +170,187 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
           isolateDatabasePaths("Time,root.vehicle.d0.s1,"),
           isolateDatabasePaths(
               Collections.unmodifiableSet(new HashSet<>(Arrays.asList("0,1.0,", "1,1.0,")))));
+    }
+  }
+
+  static void testDropAndRecreateWhileWaitingForTsFileSealResponse(
+      final BaseEnv senderEnv,
+      final BaseEnv receiverEnv,
+      final String pipeName,
+      final String database,
+      final String sink)
+      throws Exception {
+    final DataNodeWrapper receiver = receiverEnv.getDataNodeWrapper(0);
+    final String query = "select value from " + database + ".device where time=2";
+    final String header = "Time," + database + ".device.value,";
+
+    TestUtils.executeNonQuery(senderEnv, "create database " + database);
+    TestUtils.executeNonQueries(
+        receiverEnv,
+        Arrays.asList(
+            "create database " + database,
+            "create timeseries " + database + ".device.value with datatype=INT32, encoding=PLAIN"),
+        null);
+
+    try (final SealResponseProxy proxy =
+        new SealResponseProxy(new InetSocketAddress(receiver.getIp(), receiver.getPort()))) {
+      final String createPipeSql =
+          String.format(
+              "create pipe %s with source ('source.history.enable'='false',"
+                  + "'source.realtime.mode'='batch','inclusion'='data.insert','path'='%s.**')"
+                  + " with sink ('sink'='%s','sink.format'='tsfile','sink.batch.enable'='false',"
+                  + "'sink.leader-cache.enable'='false','sink.node-urls'='%s:%d')",
+              pipeName,
+              database,
+              sink,
+              proxy.listener.getInetAddress().getHostAddress(),
+              proxy.listener.getLocalPort());
+      TestUtils.executeNonQuery(senderEnv, createPipeSql);
+      TestUtils.executeNonQueries(
+          senderEnv,
+          Arrays.asList(
+              "create timeseries " + database + ".device.value with datatype=INT32, encoding=PLAIN",
+              "insert into " + database + ".device(time, value) values (1, 1)",
+              "flush"),
+          null);
+
+      proxy.sealSent.get(60, TimeUnit.SECONDS);
+      CompletableFuture.runAsync(
+              () -> {
+                try (final Connection connection = senderEnv.getConnection();
+                    final Statement statement = connection.createStatement()) {
+                  statement.execute("drop pipe " + pipeName);
+                  statement.execute(createPipeSql);
+                } catch (final Exception e) {
+                  throw new AssertionError(e);
+                }
+              })
+          .get(30, TimeUnit.SECONDS);
+
+      // The proxy never forwards the old seal reply, including after reconnect.
+      proxy.senderDisconnected.get(10, TimeUnit.SECONDS);
+      TestUtils.executeNonQueries(
+          senderEnv,
+          Arrays.asList("insert into " + database + ".device(time, value) values (2, 2)", "flush"),
+          null);
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv, query, header, Collections.singleton("2,2,"), 60);
+    }
+  }
+
+  @Test
+  public void testDropPipeWithGloballyRateLimitedSinkAndRecreate() throws Exception {
+    testDropPipeWithGloballyRateLimitedSinkAndRecreate("rateLimitedDropPipe", "iotdb-thrift-sink");
+    testDropPipeWithGloballyRateLimitedSinkAndRecreate(
+        "rateLimitedSyncDropPipe", "iotdb-thrift-sync-sink");
+  }
+
+  private void testDropPipeWithGloballyRateLimitedSinkAndRecreate(
+      final String pipeNamePrefix, final String sinkName) throws Exception {
+    final String pipeName = pipeNamePrefix + testId;
+    final String database = "root." + pipeName;
+    final Map<Path, byte[]> originalConfigFiles = readSenderConfigFiles();
+    boolean rateLimitSet = false;
+
+    try {
+      TestUtils.executeNonQuery(senderEnv, "create database " + database);
+      TestUtils.executeNonQueries(
+          receiverEnv,
+          Arrays.asList(
+              "create database " + database,
+              "create timeseries "
+                  + database
+                  + ".device.value with datatype=INT32, encoding=PLAIN"),
+          null);
+      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database, sinkName));
+
+      final String query = "select value from " + database + ".device";
+      final String header = "Time," + database + ".device.value,";
+      // The first write can create the DataRegion and reach the receiver as a TsFile.
+      // Wait for the Pipe to become active before limiting the transfer rate.
+      TestUtils.executeNonQuery(
+          senderEnv, "insert into " + database + ".device(time, value) values (0, 0)");
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv, query, header, Collections.singleton("0,0,"), 60);
+
+      final Set<String> rowsBeforeLimit = Set.of("0,0,", "1,1,");
+      TestUtils.executeNonQuery(
+          senderEnv, "insert into " + database + ".device(time, value) values (1, 1)");
+      TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, rowsBeforeLimit, 60);
+
+      rateLimitSet = true;
+      appendGlobalSinkRateLimit(originalConfigFiles, 1);
+      loadSenderConfiguration();
+
+      // Each sending DataNode has its own rate limiter and can send its first request immediately.
+      // Allow those initial bursts while verifying that only a bounded subset reaches the receiver.
+      final AtomicReference<Set<String>> previousRows = new AtomicReference<>();
+      final List<String> initialInserts = new ArrayList<>();
+      for (int timestamp = 2; timestamp < 100; timestamp++) {
+        initialInserts.add(
+            String.format(
+                "insert into %s.device(time, value) values (%d, %d)",
+                database, timestamp, timestamp));
+      }
+      initialInserts.add("flush");
+      TestUtils.executeNonQueries(senderEnv, initialInserts);
+
+      try (final Connection connection = receiverEnv.getConnection();
+          final Statement statement = connection.createStatement()) {
+        await()
+            .pollInSameThread()
+            .pollDelay(0, TimeUnit.MILLISECONDS)
+            .pollInterval(100, TimeUnit.MILLISECONDS)
+            .during(2, TimeUnit.SECONDS)
+            .atMost(5, TimeUnit.SECONDS)
+            .untilAsserted(
+                () -> {
+                  final Set<String> currentRows = new HashSet<>();
+                  try (final ResultSet resultSet = statement.executeQuery(query)) {
+                    while (resultSet.next()) {
+                      currentRows.add(resultSet.getString(1) + "," + resultSet.getString(2) + ",");
+                    }
+                  }
+                  Assert.assertTrue(currentRows.containsAll(rowsBeforeLimit));
+                  Assert.assertTrue(
+                      currentRows.size()
+                          <= rowsBeforeLimit.size() + senderEnv.getDataNodeWrapperList().size());
+                  final Set<String> previous = previousRows.getAndSet(currentRows);
+                  if (previous != null) {
+                    Assert.assertEquals(previous, currentRows);
+                  }
+                });
+      }
+      final Set<String> rowsBeforeDrop = new HashSet<>(previousRows.get());
+
+      CompletableFuture.runAsync(
+              () -> TestUtils.executeNonQuery(senderEnv, "drop pipe " + pipeName))
+          .get(60, TimeUnit.SECONDS);
+
+      restoreSenderConfigFiles(originalConfigFiles);
+      loadSenderConfiguration();
+      rateLimitSet = false;
+
+      TestUtils.executeNonQuery(senderEnv, createRateLimitedPipeSql(pipeName, database, sinkName));
+
+      final List<String> recoveryInserts = new ArrayList<>();
+      final Set<String> expectedRows = new HashSet<>(rowsBeforeDrop);
+      for (int timestamp = 100; timestamp < 110; timestamp++) {
+        recoveryInserts.add(
+            String.format(
+                "insert into %s.device(time, value) values (%d, %d)",
+                database, timestamp, timestamp));
+        expectedRows.add(timestamp + "," + timestamp + ",");
+      }
+      recoveryInserts.add("flush");
+      TestUtils.executeNonQueries(senderEnv, recoveryInserts);
+
+      TestUtils.assertDataEventuallyOnEnv(receiverEnv, query, header, expectedRows, 60);
+    } finally {
+      if (rateLimitSet) {
+        restoreSenderConfigFiles(originalConfigFiles);
+        loadSenderConfiguration();
+      }
     }
   }
 
@@ -715,6 +921,56 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
     }
   }
 
+  private Map<Path, byte[]> readSenderConfigFiles() throws Exception {
+    final Map<Path, byte[]> configFiles = new LinkedHashMap<>();
+    for (final DataNodeWrapper dataNode : senderEnv.getDataNodeWrapperList()) {
+      final Path configPath = Paths.get(dataNode.getNodePath(), "conf", "iotdb-system.properties");
+      configFiles.put(configPath, Files.readAllBytes(configPath));
+    }
+    return configFiles;
+  }
+
+  private void appendGlobalSinkRateLimit(
+      final Map<Path, byte[]> originalConfigFiles, final long bytesPerSecond) throws Exception {
+    for (final Path configPath : originalConfigFiles.keySet()) {
+      Files.writeString(
+          configPath,
+          System.lineSeparator()
+              + "pipe_all_sinks_rate_limit_bytes_per_second="
+              + bytesPerSecond
+              + System.lineSeparator(),
+          StandardCharsets.UTF_8,
+          StandardOpenOption.APPEND);
+    }
+  }
+
+  private void restoreSenderConfigFiles(final Map<Path, byte[]> originalConfigFiles)
+      throws Exception {
+    for (final Map.Entry<Path, byte[]> configFile : originalConfigFiles.entrySet()) {
+      Files.write(configFile.getKey(), configFile.getValue());
+    }
+  }
+
+  private void loadSenderConfiguration() throws Exception {
+    try (final Connection connection = senderEnv.getConnection();
+        final Statement statement = connection.createStatement()) {
+      statement.execute("LOAD CONFIGURATION ON CLUSTER");
+    }
+  }
+
+  private String createRateLimitedPipeSql(
+      final String pipeName, final String database, final String sinkName) {
+    return String.format(
+        "create pipe %s with source ('source.history.enable'='false',"
+            + "'source.realtime.enable'='true','source.realtime.mode'='forced-log',"
+            + "'inclusion'='data','path'='%s.**') with sink ('sink'='%s',"
+            + "'sink.batch.enable'='false','sink.format'='tablet','sink.node-urls'='%s')",
+        pipeName,
+        database,
+        sinkName,
+        receiverEnv.getDataNodeWrapperList().get(0).getIpAndPortString());
+  }
+
   private String isolateDatabasePaths(final String value) {
     return value
         .replace("root.vehicle", database("vehicle"))
@@ -742,5 +998,109 @@ public class IoTDBPipeDataSinkIT extends AbstractPipeTreeModelSharedClusterIT {
 
   private String database(final String name) {
     return "root." + name + "_test_" + testId;
+  }
+
+  static final class SealResponseProxy implements AutoCloseable {
+    private final ServerSocket listener = new ServerSocket(0, 16, InetAddress.getLoopbackAddress());
+    private final Set<Socket> connections = ConcurrentHashMap.newKeySet();
+    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private final AtomicReference<Socket> blockedSender = new AtomicReference<>();
+    private final CompletableFuture<Void> sealSent = new CompletableFuture<>();
+    private final CompletableFuture<Void> senderDisconnected = new CompletableFuture<>();
+
+    private SealResponseProxy(final InetSocketAddress receiver) throws IOException {
+      executor.execute(
+          () -> {
+            try {
+              while (!listener.isClosed()) {
+                final Socket sender = listener.accept();
+                connections.add(sender);
+                executor.execute(() -> forward(sender, receiver));
+              }
+            } catch (final IOException e) {
+              if (!listener.isClosed()) {
+                sealSent.completeExceptionally(e);
+              }
+            }
+          });
+    }
+
+    private void forward(final Socket sender, final InetSocketAddress receiverAddress) {
+      try (final Socket senderSocket = sender;
+          final Socket receiver = new Socket()) {
+        connections.add(receiver);
+        try {
+          receiver.connect(receiverAddress, 5_000);
+          final DataInputStream senderInput = new DataInputStream(senderSocket.getInputStream());
+          final DataOutputStream senderOutput =
+              new DataOutputStream(senderSocket.getOutputStream());
+          final DataInputStream receiverInput = new DataInputStream(receiver.getInputStream());
+          final DataOutputStream receiverOutput = new DataOutputStream(receiver.getOutputStream());
+          while (!Thread.currentThread().isInterrupted()) {
+            final byte[] request = readFrame(senderInput);
+            writeFrame(receiverOutput, request);
+            if (isTsFileSeal(request) && blockedSender.compareAndSet(null, senderSocket)) {
+              sealSent.complete(null);
+              // Keep the old connection open until the sender closes it.
+              if (senderInput.read() != -1) {
+                throw new IOException(
+                    "Received another request on the connection awaiting a seal reply");
+              }
+              senderDisconnected.complete(null);
+              return;
+            }
+            writeFrame(senderOutput, readFrame(receiverInput));
+          }
+        } finally {
+          connections.remove(receiver);
+        }
+      } catch (final EOFException ignored) {
+        // The sender can close idle connections at any point.
+      } catch (final Exception e) {
+        if (!listener.isClosed() && blockedSender.get() == sender) {
+          senderDisconnected.completeExceptionally(e);
+        }
+      } finally {
+        connections.remove(sender);
+      }
+    }
+
+    private static boolean isTsFileSeal(final byte[] frame) throws Exception {
+      final TBinaryProtocol protocol = new TBinaryProtocol(new TMemoryInputTransport(frame));
+      if (!"pipeTransfer".equals(protocol.readMessageBegin().name)) {
+        return false;
+      }
+      final IClientRPCService.pipeTransfer_args args = new IClientRPCService.pipeTransfer_args();
+      args.read(protocol);
+      final short type = args.getReq().getType();
+      return type == PipeRequestType.TRANSFER_TS_FILE_SEAL.getType()
+          || type == PipeRequestType.TRANSFER_TS_FILE_SEAL_WITH_MOD.getType();
+    }
+
+    private static byte[] readFrame(final DataInputStream input) throws IOException {
+      final int length = input.readInt();
+      final byte[] frame = input.readNBytes(length);
+      if (frame.length != length) {
+        throw new EOFException();
+      }
+      return frame;
+    }
+
+    private static void writeFrame(final DataOutputStream output, final byte[] frame)
+        throws IOException {
+      output.writeInt(frame.length);
+      output.write(frame);
+      output.flush();
+    }
+
+    @Override
+    public void close() throws Exception {
+      listener.close();
+      executor.shutdownNow();
+      for (final Socket socket : connections) {
+        socket.close();
+      }
+      Assert.assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
+    }
   }
 }
