@@ -136,8 +136,16 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
           fieldDataTypes.get(i) == TSDataType.VARIANT && valueChunk != null
               ? valueChunkHeaders[i].getDataType()
               : fieldDataTypes.get(i);
-      // A missing value chunk is an all-null column and has no physical type to decode.
-      columnKinds[i] = valueChunk == null ? null : TableColumnKind.of(valueDataTypes[i]);
+      if (valueChunk == null) {
+        // An all-null VARIANT column has no physical type, but unsupported schema types still need
+        // to be rejected even when there is no chunk to decode.
+        if (valueDataTypes[i] != TSDataType.VARIANT) {
+          TableColumnKind.of(valueDataTypes[i]);
+        }
+        columnKinds[i] = null;
+      } else {
+        columnKinds[i] = TableColumnKind.of(valueDataTypes[i]);
+      }
     }
   }
 
