@@ -122,10 +122,7 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
     super.cleanEnvironment();
   }
 
-  // Create ten databases, stop the ConfigNode leader, then create ten more through the new leader;
-  // the receiver must contain all twenty under this scenario's database prefix.
-  @Test
-  public void testConfigNodeLeaderChange() throws Exception {
+  private void startTestPipe() throws Exception {
     final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
 
     final String receiverIp = receiverDataNode.getIp();
@@ -159,14 +156,18 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe("testPipe").getCode());
     }
+  }
 
+  // Create ten databases, stop the ConfigNode leader, then create ten more through the new leader.
+  @Test
+  public void testConfigNodeLeaderChange() throws Exception {
+    startTestPipe();
     createDatabases(0, 10);
     final String databaseWithSchemaRegion = CONFIG_DATABASE_PREFIX + "0";
+    final String timeseries = databaseWithSchemaRegion + ".wf01.GPS.status0";
     try (final ISession session = senderEnv.getSessionConnection()) {
       session.executeNonQueryStatement(
-          "create timeSeries "
-              + databaseWithSchemaRegion
-              + ".wf01.GPS.status0 with datatype=BOOLEAN,encoding=PLAIN");
+          "create timeSeries " + timeseries + " with datatype=BOOLEAN,encoding=PLAIN");
     }
     TestUtils.awaitDatabaseRegionsRunningIfExists(senderEnv, databaseWithSchemaRegion, false);
     awaitFirstSchemaRegionLeader("SchemaRegion leader election before ConfigNode failover", 60);
@@ -183,6 +184,38 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
         "count databases " + CONFIG_DATABASE_PREFIX + "*",
         "count,",
         Collections.singleton("20,"));
+
+    // Database events can arrive before schema events. Dropping the database during SchemaRegion
+    // creation can block the next test's schema allocation on the shared receiver.
+    awaitReceiverTimeseries(timeseries);
+  }
+
+  @Test
+  public void testSchemaReplicationAfterSharedClusterCleanup() throws Exception {
+    replicateSchema("root.meta_before_cleanup");
+    cleanEnvironment();
+    replicateSchema("root.meta_after_cleanup");
+  }
+
+  private void replicateSchema(final String database) throws Exception {
+    startTestPipe();
+    final String timeseries = database + ".d.s";
+    try (final ISession session = senderEnv.getSessionConnection()) {
+      session.executeNonQueryStatement("create database " + database);
+      // Make the database visible first regardless of how the pipe schedules its two tasks.
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv, "count databases " + database, "count,", Collections.singleton("1,"));
+      session.executeNonQueryStatement("create timeseries " + timeseries + " with datatype=INT64");
+    }
+    awaitReceiverTimeseries(timeseries);
+  }
+
+  private void awaitReceiverTimeseries(final String timeseries) {
+    TestUtils.assertDataEventuallyOnEnv(
+        receiverEnv,
+        "count timeseries " + timeseries,
+        "count(timeseries),",
+        Collections.singleton("1,"));
   }
 
   private int awaitFirstSchemaRegionLeader(final String alias, final long timeoutSeconds)
@@ -211,39 +244,7 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
   // Failover must preserve all twenty timeseries and merge the alias, tags and attributes remotely.
   @Test
   public void testSchemaRegionLeaderChange() throws Exception {
-    final DataNodeWrapper receiverDataNode = receiverEnv.getDataNodeWrapper(0);
-
-    final String receiverIp = receiverDataNode.getIp();
-    final int receiverPort = receiverDataNode.getPort();
-
-    try (final SyncConfigNodeIServiceClient client =
-        (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-      final Map<String, String> sourceAttributes = new HashMap<>();
-      final Map<String, String> processorAttributes = new HashMap<>();
-      final Map<String, String> sinkAttributes = new HashMap<>();
-
-      sourceAttributes.put("source.inclusion", "all");
-      sourceAttributes.put("source.inclusion.exclusion", "");
-      sourceAttributes.put("source.forwarding-pipe-requests", "false");
-      sourceAttributes.put("user", SessionConfig.DEFAULT_USER);
-
-      sinkAttributes.put("sink", "iotdb-thrift-sink");
-      sinkAttributes.put("sink.ip", receiverIp);
-      sinkAttributes.put("sink.port", Integer.toString(receiverPort));
-      sinkAttributes.put("sink.exception.conflict.resolve-strategy", "retry");
-      sinkAttributes.put("sink.exception.conflict.retry-max-time-seconds", "-1");
-
-      final TSStatus status =
-          client.createPipe(
-              new TCreatePipeReq("testPipe", sinkAttributes)
-                  .setExtractorAttributes(sourceAttributes)
-                  .setProcessorAttributes(processorAttributes));
-
-      Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
-
-      Assert.assertEquals(
-          TSStatusCode.SUCCESS_STATUS.getStatusCode(), client.startPipe("testPipe").getCode());
-    }
+    startTestPipe();
 
     // Close this phase's session before stopping a node; client reconnection is not under test.
     try (final ISession session = senderEnv.getSessionConnection()) {
