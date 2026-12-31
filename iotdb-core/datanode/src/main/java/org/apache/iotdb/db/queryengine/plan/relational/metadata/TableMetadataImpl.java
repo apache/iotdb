@@ -1708,6 +1708,7 @@ public class TableMetadataImpl implements Metadata {
             tableName.getObjectName(),
             expressionList,
             attributeColumns,
+            variantColumns,
             context,
             planNodeId);
   }

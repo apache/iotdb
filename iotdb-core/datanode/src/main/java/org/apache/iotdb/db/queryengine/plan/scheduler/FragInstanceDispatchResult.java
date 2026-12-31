@@ -21,6 +21,9 @@ package org.apache.iotdb.db.queryengine.plan.scheduler;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 
+import java.util.Collections;
+import java.util.List;
+
 public class FragInstanceDispatchResult {
   private boolean successful;
 
@@ -28,9 +31,17 @@ public class FragInstanceDispatchResult {
 
   private final boolean failureCausedByInterruption;
 
+  // Statuses of the successful fragment instances
+  private final List<TSStatus> successStatuses;
+
   public FragInstanceDispatchResult(boolean successful) {
+    this(successful, Collections.emptyList());
+  }
+
+  public FragInstanceDispatchResult(boolean successful, List<TSStatus> successStatuses) {
     this.successful = successful;
     this.failureCausedByInterruption = false;
+    this.successStatuses = successStatuses == null ? Collections.emptyList() : successStatuses;
   }
 
   public FragInstanceDispatchResult(TSStatus failureStatus) {
@@ -41,6 +52,7 @@ public class FragInstanceDispatchResult {
     this.successful = false;
     this.failureStatus = failureStatus;
     this.failureCausedByInterruption = failureCausedByInterruption;
+    this.successStatuses = Collections.emptyList();
   }
 
   public boolean isSuccessful() {
@@ -53,5 +65,9 @@ public class FragInstanceDispatchResult {
 
   public boolean isFailureCausedByInterruption() {
     return failureCausedByInterruption;
+  }
+
+  public List<TSStatus> getSuccessStatuses() {
+    return successStatuses;
   }
 }

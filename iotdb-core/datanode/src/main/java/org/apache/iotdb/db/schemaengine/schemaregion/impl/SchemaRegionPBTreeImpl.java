@@ -53,6 +53,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.metric.ISchemaRegionMetric;
 import org.apache.iotdb.db.schemaengine.metric.SchemaRegionCachedMetric;
 import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaRegionStatistics;
@@ -1527,7 +1528,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   }
 
   @Override
-  public void createOrUpdateTableDevice(
+  public Map<IDeviceID, Map<String, TSDataType>> createOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode) {
     throw new UnsupportedOperationException(DataNodeSchemaMessages.TABLE_MODEL_NOT_SUPPORT_PBTREE);
   }
@@ -1544,6 +1545,11 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
 
   @Override
   public void dropTableAttribute(final TableAttributeColumnDropNode dropTableAttributeNode) {
+    throw new UnsupportedOperationException(DataNodeSchemaMessages.TABLE_MODEL_NOT_SUPPORT_PBTREE);
+  }
+
+  @Override
+  public void dropTableVariantColumn(final TableVariantColumnDropNode dropTableVariantColumnNode) {
     throw new UnsupportedOperationException(DataNodeSchemaMessages.TABLE_MODEL_NOT_SUPPORT_PBTREE);
   }
 

@@ -54,7 +54,6 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -147,7 +146,8 @@ public class IoTDBVariantInsertValuesIT {
       assertTrue(error.getMessage(), error.getMessage().contains("a.v"));
       assertTrue(error.getMessage(), error.getMessage().contains("a.aux"));
       try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM samples")) {
-        TestUtils.assertResultSetEqualUnordered(devices, "d,site,", List.of("a,west,", "b,south,"));
+        TestUtils.assertResultSetEqualUnordered(
+            devices, "d,site,v,aux,", List.of("a,west,DOUBLE,INT64,", "b,south,STRING,TIMESTAMP,"));
       }
       statement.execute("FLUSH");
     }
@@ -292,7 +292,8 @@ public class IoTDBVariantInsertValuesIT {
                 .getMessage()
                 .startsWith(String.valueOf(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode())));
         try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM conflicts")) {
-          assertFalse(devices.next());
+          TestUtils.assertResultSetEqualUnordered(
+              devices, "d,site,v,", List.of("a,null,INT32,", "b,null,DOUBLE,"));
         }
 
         statement.execute("INSERT INTO conflicts VALUES (4,'a','before',NULL)");
@@ -308,9 +309,8 @@ public class IoTDBVariantInsertValuesIT {
                 .getMessage()
                 .startsWith(String.valueOf(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode())));
         try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM conflicts")) {
-          assertTrue(devices.next());
-          assertEquals("before", devices.getString("site"));
-          assertFalse(devices.next());
+          TestUtils.assertResultSetEqualUnordered(
+              devices, "d,site,v,", List.of("a,after,INT32,", "b,null,DOUBLE,"));
         }
       } finally {
         statement.execute("SET CONFIGURATION enable_partial_insert='true'");

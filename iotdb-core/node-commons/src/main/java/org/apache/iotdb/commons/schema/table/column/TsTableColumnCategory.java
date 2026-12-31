@@ -115,4 +115,22 @@ public enum TsTableColumnCategory {
   public byte getCategory() {
     return category;
   }
+
+  // A drop-column kind crosses the drop status message, the procedure log and the DataNode RPCs as
+  // one byte: 0 = FIELD, 1 = ATTRIBUTE, 2 = VARIANT. 0/1 keep the legacy isAttributeColumn
+  // boolean encoding.
+  public static byte encodeDropKind(final TsTableColumnCategory category, final boolean isVariant) {
+    if (isVariant) {
+      return 2;
+    }
+    return category == ATTRIBUTE ? (byte) 1 : (byte) 0;
+  }
+
+  public static TsTableColumnCategory decodeDropKindCategory(final byte dropKind) {
+    return dropKind == 1 ? ATTRIBUTE : FIELD;
+  }
+
+  public static boolean decodeDropKindIsVariant(final byte dropKind) {
+    return dropKind == 2;
+  }
 }

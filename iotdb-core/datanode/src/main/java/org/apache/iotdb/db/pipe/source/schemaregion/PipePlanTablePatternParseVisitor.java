@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalDeleteDataNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
 
@@ -42,6 +43,14 @@ public class PipePlanTablePatternParseVisitor
   @Override
   public Optional<PlanNode> visitCreateOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode node, final TablePattern pattern) {
+    return pattern.matchesDatabase(node.getDatabase()) && pattern.matchesTable(node.getTableName())
+        ? Optional.of(node)
+        : Optional.empty();
+  }
+
+  @Override
+  public Optional<PlanNode> visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode node, final TablePattern pattern) {
     return pattern.matchesDatabase(node.getDatabase()) && pattern.matchesTable(node.getTableName())
         ? Optional.of(node)
         : Optional.empty();

@@ -158,6 +158,7 @@ public class TableDeviceSchemaFetcherTest {
                 TABLE,
                 List.of(tupleIn("1", "2", "3", "2"), filter),
                 List.of("label"),
+                Collections.emptyList(),
                 context,
                 context.getQueryId().genPlanNodeId())
             .getDataSet()) {

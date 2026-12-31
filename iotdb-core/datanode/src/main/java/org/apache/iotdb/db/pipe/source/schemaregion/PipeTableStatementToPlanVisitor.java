@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.AstVisitor;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.CreateOrUpdateDevice;
 
@@ -39,12 +40,23 @@ public class PipeTableStatementToPlanVisitor implements AstVisitor<PlanNode, Voi
 
   @Override
   public PlanNode visitCreateOrUpdateDevice(final CreateOrUpdateDevice node, final Void context) {
-    return new CreateOrUpdateTableDeviceNode(
-        new PlanNodeId(""),
-        node.getDatabase(),
-        node.getTable(),
-        node.getDeviceIdList(),
-        node.getAttributeNameList(),
-        node.getAttributeValueList());
+    return node.hasVariantBinding()
+        ? new CreateOrUpdateTableDeviceVariantNode(
+            new PlanNodeId(""),
+            node.getDatabase(),
+            node.getTable(),
+            node.getDeviceIdList(),
+            node.getAttributeNameList(),
+            node.getAttributeValueList(),
+            node.getVariantColumnNum(),
+            node.getVariantColumnNames(),
+            node.getVariantColumnTypeList())
+        : new CreateOrUpdateTableDeviceNode(
+            new PlanNodeId(""),
+            node.getDatabase(),
+            node.getTable(),
+            node.getDeviceIdList(),
+            node.getAttributeNameList(),
+            node.getAttributeValueList());
   }
 }

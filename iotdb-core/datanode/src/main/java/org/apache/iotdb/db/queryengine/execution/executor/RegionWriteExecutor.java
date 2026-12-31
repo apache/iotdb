@@ -74,6 +74,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.ObjectNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalDeleteDataNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalInsertTabletNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
 import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegion;
@@ -1219,6 +1220,13 @@ public class RegionWriteExecutor {
       return executeCreateOrUpdateTableDevice(node, context, false);
     }
 
+    @Override
+    public RegionExecutionResult visitCreateOrUpdateTableDeviceVariant(
+        final CreateOrUpdateTableDeviceVariantNode node,
+        final WritePlanNodeExecutionContext context) {
+      return executeCreateOrUpdateTableDevice(node, context, false);
+    }
+
     private RegionExecutionResult executeCreateOrUpdateTableDevice(
         final CreateOrUpdateTableDeviceNode node,
         final WritePlanNodeExecutionContext context,
@@ -1335,6 +1343,13 @@ public class RegionWriteExecutor {
     @Override
     public RegionExecutionResult visitCreateOrUpdateTableDevice(
         final CreateOrUpdateTableDeviceNode node, final WritePlanNodeExecutionContext context) {
+      return visitor.executeCreateOrUpdateTableDevice(node, context, true);
+    }
+
+    @Override
+    public RegionExecutionResult visitCreateOrUpdateTableDeviceVariant(
+        final CreateOrUpdateTableDeviceVariantNode node,
+        final WritePlanNodeExecutionContext context) {
       return visitor.executeCreateOrUpdateTableDevice(node, context, true);
     }
   }

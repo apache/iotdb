@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchemaUtil;
 import org.apache.iotdb.commons.utils.CommonDateTimeUtils;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 
@@ -102,8 +103,9 @@ public class TsTable {
   private transient Boolean needLastCache = null;
   private transient int tagNums = 0;
   private transient int fieldNum = 0;
-  // Column mutations invalidate this cache so callers can avoid rescanning the schema on each use.
-  private transient volatile Boolean hasAttributeColumns = null;
+  // Cached ATTRIBUTE/VARIANT column info. Column mutations invalidate the whole value so callers
+  // can avoid rescanning the schema on each use.
+  private transient volatile AttributeAndVariantInfo columnInfo = null;
 
   // Initiated during creation and never changed the reference
   private transient TsTableColumnSchema timeColumnSchema;
@@ -183,34 +185,70 @@ public class TsTable {
     }
   }
 
+  public static class AttributeAndVariantInfo {
+
+    public final boolean hasAttributeColumn;
+    // VARIANT column name -> its index among the VARIANT columns in table column order. The index
+    // is the position used to access the per-device variant column cache.
+    public final Map<String, Integer> variantColumnIndexMap;
+    // Version of this table when the info was read. Null only for the synthetic "table absent"
+    // value returned by callers when the table does not exist.
+    public final Pair<Long, Long> tableVersion;
+
+    public AttributeAndVariantInfo(
+        final boolean hasAttributeColumn,
+        final Map<String, Integer> variantColumnIndexMap,
+        final Pair<Long, Long> tableVersion) {
+      this.hasAttributeColumn = hasAttributeColumn;
+      this.variantColumnIndexMap = variantColumnIndexMap;
+      this.tableVersion = tableVersion;
+    }
+  }
+
   /**
-   * Checks whether this table contains an ATTRIBUTE column, caching the result until its schema
-   * changes.
+   * Collects whether this table has an ATTRIBUTE column and the VARIANT column name-to-index
+   * mapping in one scan, caching the result as one immutable value until its schema changes.
    *
-   * @return true if the table contains an ATTRIBUTE column
+   * @return whether the table has an ATTRIBUTE column and the index of each VARIANT column
    */
-  public boolean hasAttributeColumns() {
+  public AttributeAndVariantInfo getAttributeAndVariantColumnInfo() {
     final long versionBefore = instanceVersion.get();
-    final Boolean cachedResult = hasAttributeColumns;
-    if (cachedResult != null && isNotWrite.get() && instanceVersion.get() == versionBefore) {
-      return cachedResult;
+    final AttributeAndVariantInfo cached = columnInfo;
+    if (cached != null && isNotWrite.get() && instanceVersion.get() == versionBefore) {
+      return cached;
     }
 
     readWriteLock.readLock().lock();
     try {
-      Boolean result = hasAttributeColumns;
-      if (result == null) {
-        result =
-            columnSchemaMap.values().stream()
-                .anyMatch(
-                    columnSchema ->
-                        TsTableColumnCategory.ATTRIBUTE.equals(columnSchema.getColumnCategory()));
-        hasAttributeColumns = result;
+      if (columnInfo != null) {
+        return columnInfo;
       }
-      return result;
+      boolean hasAttributeColumn = false;
+      final LinkedHashMap<String, Integer> variantColumnIndexMap = new LinkedHashMap<>();
+      for (final Map.Entry<String, TsTableColumnSchema> entry : columnSchemaMap.entrySet()) {
+        final TsTableColumnSchema columnSchema = entry.getValue();
+        if (TsTableColumnCategory.ATTRIBUTE.equals(columnSchema.getColumnCategory())) {
+          hasAttributeColumn = true;
+        } else if (TSDataType.VARIANT.equals(columnSchema.getDataType())) {
+          variantColumnIndexMap.put(entry.getKey(), variantColumnIndexMap.size());
+        }
+      }
+      columnInfo =
+          new AttributeAndVariantInfo(
+              hasAttributeColumn,
+              variantColumnIndexMap.isEmpty()
+                  ? Collections.emptyMap()
+                  : Collections.unmodifiableMap(variantColumnIndexMap),
+              getInstanceVersion());
+      return columnInfo;
     } finally {
       readWriteLock.readLock().unlock();
     }
+  }
+
+  /** Drops the cached ATTRIBUTE/VARIANT column info so that it is rebuilt on the next access. */
+  public void invalidateAttributeAndVariantColumnInfo() {
+    columnInfo = null;
   }
 
   // No need to acquire lock, because the time column is fixed after table creation
@@ -236,6 +274,8 @@ public class TsTable {
     readWriteLock.writeLock().lock();
     isNotWrite.set(false);
     try {
+      // Any write may change column schemas, so invalidate the cached column info unconditionally.
+      columnInfo = null;
       writeOperation.run();
     } finally {
       instanceVersion.incrementAndGet();
@@ -286,7 +326,6 @@ public class TsTable {
     executeWrite(
         () -> {
           columnSchemaMap.put(columnSchema.getColumnName(), columnSchema);
-          hasAttributeColumns = null;
           if (columnSchema.getColumnCategory().equals(TsTableColumnCategory.TAG)) {
             tagNums++;
             tagColumnIndexMap.put(columnSchema.getColumnName(), tagNums - 1);
@@ -315,7 +354,6 @@ public class TsTable {
     oldProps.computeIfAbsent(TreeViewSchema.ORIGINAL_NAME, k -> schema.getColumnName());
     schema.setColumnName(newName);
     columnSchemaMap.put(newName, schema);
-    hasAttributeColumns = null;
 
     if (TsTableColumnCategory.TAG.equals(schema.getColumnCategory())) {
       final Integer ordinal = tagColumnIndexMap.remove(oldName);
@@ -335,7 +373,6 @@ public class TsTable {
                 SchemaMessages.CANNOT_REMOVE_TAG_COLUMN + columnName);
           } else if (columnSchema != null) {
             columnSchemaMap.remove(columnName);
-            hasAttributeColumns = null;
             if (columnSchema.getColumnCategory().equals(TsTableColumnCategory.FIELD)) {
               fieldNum--;
             }

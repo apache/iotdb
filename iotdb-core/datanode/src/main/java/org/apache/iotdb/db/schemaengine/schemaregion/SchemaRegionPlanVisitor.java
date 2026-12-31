@@ -22,6 +22,7 @@ package org.apache.iotdb.db.schemaengine.schemaregion;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.AlterEncodingCompressorNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -29,6 +30,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.IActivateTemplateInClusterPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.IAutoCreateDeviceMNodePlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.IChangeAliasPlan;
@@ -139,6 +141,12 @@ public abstract class SchemaRegionPlanVisitor<R, C> {
     return visitSchemaRegionPlan(createOrUpdateTableDeviceNode, context);
   }
 
+  public R visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode createOrUpdateTableDeviceVariantNode,
+      final C context) {
+    return visitSchemaRegionPlan(createOrUpdateTableDeviceVariantNode, context);
+  }
+
   public R visitUpdateTableDeviceAttribute(
       final TableDeviceAttributeUpdateNode updateTableDeviceAttributePlan, final C context) {
     return visitSchemaRegionPlan(updateTableDeviceAttributePlan, context);
@@ -179,6 +187,11 @@ public abstract class SchemaRegionPlanVisitor<R, C> {
   public R visitDropTableAttribute(
       final TableAttributeColumnDropNode dropTableAttributePlan, final C context) {
     return visitSchemaRegionPlan(dropTableAttributePlan, context);
+  }
+
+  public R visitDropTableVariantColumn(
+      final TableVariantColumnDropNode dropTableVariantColumnPlan, final C context) {
+    return visitSchemaRegionPlan(dropTableVariantColumnPlan, context);
   }
 
   public R visitAlterEncodingCompressor(

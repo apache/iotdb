@@ -92,6 +92,7 @@ public class SchemaRegionListeningFilter {
           Collections.unmodifiableList(
               Arrays.asList(
                   PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE,
+                  PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE_VARIANT,
                   PlanNodeType.TABLE_DEVICE_ATTRIBUTE_UPDATE)));
 
     } catch (final IllegalPathException ignore) {

@@ -31,13 +31,19 @@ import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Analysis;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.resp.info.impl.ShowDevicesResult;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 
+import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.read.common.block.TsBlock;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -108,16 +114,58 @@ public abstract class AbstractQueryDeviceWithCache extends AbstractTraverseDevic
           hitCacheEntries.values().stream()
               .flatMap(List::stream)
               .map(
-                  deviceEntry ->
-                      ShowDevicesResult.convertDeviceEntry2ShowDeviceResult(
-                          deviceEntry,
-                          attributeColumns,
-                          TreeViewSchema.isTreeViewTable(tableInstance)
-                              ? TreeViewSchema.getPrefixPattern(tableInstance).getNodeLength() - 1
-                              : 0))
+                  deviceEntry -> {
+                    final ShowDevicesResult result =
+                        ShowDevicesResult.convertDeviceEntry2ShowDeviceResult(
+                            deviceEntry,
+                            attributeColumns,
+                            TreeViewSchema.isTreeViewTable(tableInstance)
+                                ? TreeViewSchema.getPrefixPattern(tableInstance).getNodeLength() - 1
+                                : 0);
+                    result.setVariantColumnTypesProvider(
+                        () ->
+                            getCachedVariantColumnTypes(
+                                database, tableInstance, deviceEntry.getDeviceID()));
+                    return result;
+                  })
               .collect(Collectors.toList());
     }
     return needFetch;
+  }
+
+  // Variant types of the cached devices are read lazily from TableDeviceSchemaCache, UNKNOWN when
+  // the variant cache of the device is not loaded
+  private static Map<String, TSDataType> getCachedVariantColumnTypes(
+      final String database, final TsTable tableInstance, final IDeviceID deviceID) {
+    final TsTable.AttributeAndVariantInfo attributeAndVariantInfo =
+        tableInstance.getAttributeAndVariantColumnInfo();
+    final Map<String, Integer> variantColumnIndexMap =
+        attributeAndVariantInfo.variantColumnIndexMap;
+    if (variantColumnIndexMap.isEmpty()) {
+      return Collections.emptyMap();
+    }
+    final int varColumnSize = variantColumnIndexMap.size();
+    final List<Integer> variantColumnIndices = new ArrayList<>(varColumnSize);
+    for (int i = 0; i < varColumnSize; i++) {
+      variantColumnIndices.add(i);
+    }
+    final Pair<Map<String, Binary>, List<TSDataType>> cached =
+        TableDeviceSchemaCache.getInstance()
+            .getAttributeAndVariantType(
+                database,
+                deviceID,
+                attributeAndVariantInfo.hasAttributeColumn,
+                variantColumnIndices);
+    final List<TSDataType> variantTypes = Objects.isNull(cached) ? null : cached.getRight();
+    final Map<String, TSDataType> result = new HashMap<>(varColumnSize);
+    for (final Map.Entry<String, Integer> entry : variantColumnIndexMap.entrySet()) {
+      final TSDataType boundType =
+          Objects.nonNull(variantTypes) && entry.getValue() < variantTypes.size()
+              ? variantTypes.get(entry.getValue())
+              : null;
+      result.put(entry.getKey(), Objects.isNull(boundType) ? TSDataType.UNKNOWN : boundType);
+    }
+    return result;
   }
 
   public static List<ColumnHeader> getDeviceColumnHeaderList(

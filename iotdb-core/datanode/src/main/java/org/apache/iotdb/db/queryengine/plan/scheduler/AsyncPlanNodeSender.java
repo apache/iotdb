@@ -165,6 +165,20 @@ public class AsyncPlanNodeSender {
     return failureFragmentInstanceWithStatusList;
   }
 
+  public List<TSStatus> getSuccessStatuses() {
+    final List<TSStatus> successStatuses = new ArrayList<>();
+    for (Map.Entry<Integer, TSendSinglePlanNodeResp> entry : instanceId2RespMap.entrySet()) {
+      final TSendSinglePlanNodeResp resp = entry.getValue();
+      final TSStatus status = resp.getStatus();
+      if (resp.isAccepted()
+          && status != null
+          && status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+        successStatuses.add(status);
+      }
+    }
+    return successStatuses;
+  }
+
   public boolean needRetry() {
     // retried FI list is not empty and data region replica number is greater than 1
     return !needRetryInstanceIndex.isEmpty()

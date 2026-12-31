@@ -26,6 +26,7 @@ import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.AlterEncodingCompressorNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -33,6 +34,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegionPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.SchemaRegionPlanType;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.impl.ActivateTemplateInClusterPlanImpl;
@@ -109,6 +111,8 @@ public class SchemaRegionWritePlanFactory {
         return new AlterLogicalViewPlanImpl();
       case CREATE_TABLE_DEVICE:
         return CreateOrUpdateTableDeviceNode.MOCK_INSTANCE;
+      case CREATE_TABLE_DEVICE_VARIANT:
+        return CreateOrUpdateTableDeviceVariantNode.MOCK_INSTANCE;
       case UPDATE_TABLE_DEVICE_ATTRIBUTE:
         return TableDeviceAttributeUpdateNode.MOCK_INSTANCE;
       case COMMIT_UPDATE_TABLE_DEVICE_ATTRIBUTE:
@@ -125,6 +129,8 @@ public class SchemaRegionWritePlanFactory {
         return DeleteTableDevicesInBlackListNode.MOCK_INSTANCE;
       case DROP_TABLE_ATTRIBUTE:
         return TableAttributeColumnDropNode.MOCK_INSTANCE;
+      case DROP_TABLE_VARIANT:
+        return TableVariantColumnDropNode.MOCK_INSTANCE;
       default:
         throw new UnsupportedOperationException(
             String.format(
