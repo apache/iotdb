@@ -141,6 +141,9 @@ public class TimePartitionManager {
     boolean degraded;
     try {
       degraded = replacedDataRegion.degradeFlushTimeMap(replaced.partitionId);
+      if (!degraded && !replacedDataRegion.isFlushTimeMapDegraded(replaced.partitionId)) {
+        return false;
+      }
     } catch (RuntimeException e) {
       logger.warn(
           StorageEngineMessages.STORAGE_LOG_FAILED_TO_DEGRADE_LASTFLUSHTIMEMAP_OF_REPLACED_47B56998,
@@ -297,6 +300,11 @@ public class TimePartitionManager {
     if (dataRegion != null) {
       try {
         degraded = dataRegion.degradeFlushTimeMap(timePartitionInfo.partitionId);
+        if (!degraded && !dataRegion.isFlushTimeMapDegraded(timePartitionInfo.partitionId)) {
+          // The region is inserting, so its flush-time map was left unchanged. Keep its memory
+          // accounting and retry degradation during a later memory-manager pass.
+          return false;
+        }
       } catch (RuntimeException e) {
         // The LastFlushTimeMap is not degraded, so its memory is still occupied. Keep the entry
         // and its memory accounting, it can be degraded again later.

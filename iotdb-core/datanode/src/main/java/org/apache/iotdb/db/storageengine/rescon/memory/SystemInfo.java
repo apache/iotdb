@@ -442,7 +442,14 @@ public class SystemInfo {
         new PriorityQueue<>(
             (o1, o2) -> Long.compare(o2.getWorkMemTableRamCost(), o1.getWorkMemTableRamCost()));
     for (DataRegionInfo dataRegionInfo : reportedDatabaseMemCostMap.keySet()) {
-      allTsFileProcessors.addAll(dataRegionInfo.getAllReportedTsp());
+      for (TsFileProcessor processor : dataRegionInfo.getAllReportedTsp()) {
+        if (config.isEnableSeparateData()
+            && processor != currentTsFileProcessor
+            && processor.isSameTimePartition(currentTsFileProcessor)) {
+          continue;
+        }
+        allTsFileProcessors.add(processor);
+      }
     }
     boolean isCurrentTsFileProcessorSelected = false;
     long memCost = 0;
