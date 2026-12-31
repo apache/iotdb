@@ -21,9 +21,11 @@ package org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations;
 
 import org.apache.iotdb.calc.plan.planner.VariantValidator;
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.FunctionKind;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ColumnSchema;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.ResolvedFunction;
@@ -32,38 +34,68 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.DataOrganiza
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingScheme;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ExceptNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GapFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GroupNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.IntersectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LinearFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MarkDistinctNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MergeSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.NextFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PatternRecognitionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PreviousFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.RowNumberNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SemiJoinNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SetOperationNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.StreamSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionProcessorNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRankingNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.AggregationValuePointer;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ClassifierValuePointer;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ExpressionAndValuePointers;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.MatchNumberValuePointer;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ScalarValuePointer;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ValuePointer;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticBinaryExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticUnaryExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.BetweenPredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IfExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LikePredicate;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LogicalExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NotExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
+import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinAggregationFunction;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.header.DatasetHeader;
 import org.apache.iotdb.db.queryengine.plan.analyze.TypeProvider;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.ExpressionAnalyzer;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.RelationId;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.RelationType;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.Scope;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.IrTypeAnalyzer;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.SymbolAllocator;
+import org.apache.iotdb.db.queryengine.plan.relational.security.AccessControl;
+import org.apache.iotdb.db.queryengine.plan.relational.security.AllowAllAccessControl;
 
 import org.apache.tsfile.read.common.type.Type;
 
@@ -76,6 +108,10 @@ import java.util.Map;
 import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
+import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isVariantType;
+import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
+import static org.apache.tsfile.read.common.type.LongType.INT64;
+import static org.apache.tsfile.read.common.type.StringType.STRING;
 import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 /**
@@ -119,6 +155,8 @@ public class VariantTypeRefiner implements PlanOptimizer {
           SqlConstant.PERCENTILE,
           SqlConstant.APPROX_PERCENTILE);
 
+  private static final AccessControl ACCESS_CONTROL = new AllowAllAccessControl();
+
   private final IrTypeAnalyzer typeAnalyzer;
 
   public VariantTypeRefiner(IrTypeAnalyzer typeAnalyzer) {
@@ -141,6 +179,8 @@ public class VariantTypeRefiner implements PlanOptimizer {
     private final TypeProvider typeProvider;
     // carried to the fragments: records the symbols whose physical column stays a variant column
     private final TypeProvider queryTypeProvider;
+    // type view used to type expressions while validating them (overridden for pattern pointers)
+    private TypeProvider currentTypeProvider;
 
     // Computed outputs whose type was re-inferred; raw VARIANT column outputs are not included
     // and keep their analyzed VARIANT type in the response header.
@@ -151,6 +191,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
       this.session = context.sessionInfo();
       this.symbolAllocator = context.getSymbolAllocator();
       this.typeProvider = symbolAllocator.getTypes();
+      this.currentTypeProvider = typeProvider;
       this.queryTypeProvider = context.getQueryContext().getTypeProvider();
     }
 
@@ -163,22 +204,75 @@ public class VariantTypeRefiner implements PlanOptimizer {
     @Override
     public Void visitTableScan(TableScanNode scanNode, Void ignored) {
       refineScan(scanNode);
+      if (scanNode.getPushDownPredicate() != null) {
+        validatePredicate(scanNode.getPushDownPredicate());
+      }
       return null;
     }
 
     @Override
     public Void visitProject(ProjectNode projectNode, Void ignored) {
       visitPlan(projectNode, null);
-      // validate before re-inference so the VARIANT-specific messages take precedence
-      projectNode.getAssignments().getMap().values().forEach(this::validateScalarFunctions);
-      refineProject(projectNode);
+      Map<Symbol, Type> inferredTypes = new HashMap<>();
+      projectNode
+          .getAssignments()
+          .getMap()
+          .forEach(
+              (symbol, expression) -> inferredTypes.put(symbol, validateExpression(expression)));
+      refineProject(projectNode, inferredTypes);
       return null;
     }
 
     @Override
     public Void visitFilter(FilterNode filterNode, Void ignored) {
       visitPlan(filterNode, null);
-      validateScalarFunctions(filterNode.getPredicate());
+      validatePredicate(filterNode.getPredicate());
+      return null;
+    }
+
+    @Override
+    public Void visitUnion(UnionNode unionNode, Void ignored) {
+      visitPlan(unionNode, null);
+      refineSetOperationOutputs(unionNode);
+      return null;
+    }
+
+    @Override
+    public Void visitIntersect(IntersectNode intersectNode, Void ignored) {
+      visitPlan(intersectNode, null);
+      refineSetOperationOutputs(intersectNode);
+      return null;
+    }
+
+    @Override
+    public Void visitExcept(ExceptNode exceptNode, Void ignored) {
+      visitPlan(exceptNode, null);
+      refineSetOperationOutputs(exceptNode);
+      return null;
+    }
+
+    @Override
+    public Void visitPatternRecognition(PatternRecognitionNode node, Void ignored) {
+      visitPlan(node, null);
+      for (Symbol symbol : node.getPartitionBy()) {
+        VariantValidator.validateKey(symbolType(symbol), "PARTITION BY");
+      }
+      node.getOrderingScheme().ifPresent(scheme -> validateOrderingKeys(scheme, "ORDER BY"));
+      node.getHashSymbol()
+          .ifPresent(symbol -> VariantValidator.validateKey(symbolType(symbol), "HASH"));
+
+      node.getVariableDefinitions()
+          .values()
+          .forEach(
+              pointers ->
+                  validatePatternPointers(
+                      pointers,
+                      DataNodeQueryMessages
+                          .EXPRESSION_DEFINING_A_LABEL_MUST_BE_BOOLEAN_ACTUAL_TYPE_S));
+      node.getMeasures()
+          .values()
+          .forEach(
+              measure -> validatePatternPointers(measure.getExpressionAndValuePointers(), null));
       return null;
     }
 
@@ -189,6 +283,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
           .getAggregations()
           .forEach(
               (symbol, aggregation) -> {
+                aggregation.getArguments().forEach(this::validateExpression);
                 refineValueTypedOutput(
                     symbol, aggregation.getResolvedFunction(), aggregation.getArguments());
                 validateAggregate(aggregation);
@@ -216,10 +311,11 @@ public class VariantTypeRefiner implements PlanOptimizer {
           .getWindowFunctions()
           .forEach(
               (symbol, function) -> {
+                function.getArguments().forEach(this::validateExpression);
                 refineValueTypedOutput(
                     symbol, function.getResolvedFunction(), function.getArguments());
                 if (function.getResolvedFunction().getFunctionKind() == FunctionKind.AGGREGATE) {
-                  VariantValidator.validateAggregate(
+                  validateAggregateFunction(
                       function.getResolvedFunction().getSignature().getName(),
                       argumentSymbolTypes(function.getArguments()));
                 }
@@ -343,7 +439,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
     private void validateAggregate(AggregationNode.Aggregation aggregation) {
       List<Type> argumentTypes = argumentSymbolTypes(aggregation.getArguments());
       String functionName = aggregation.getResolvedFunction().getSignature().getName();
-      VariantValidator.validateAggregate(functionName, argumentTypes);
+      validateAggregateFunction(functionName, argumentTypes);
       // DISTINCT aggregation keys and approx_count_distinct values are hashed by type, like GROUP
       // BY keys
       if (aggregation.isDistinct()
@@ -358,13 +454,134 @@ public class VariantTypeRefiner implements PlanOptimizer {
       }
     }
 
+    /**
+     * Validates an aggregate function after refinement: unresolved VARIANT arguments are rejected
+     * by {@link VariantValidator}; refined argument families are validated by the regular metadata
+     * lookup, like analyze. UDAFs own their dynamic VARIANT handling and are skipped.
+     */
+    private void validateAggregateFunction(String functionName, List<Type> argumentTypes) {
+      VariantValidator.validateAggregate(functionName, argumentTypes);
+      if (!TableBuiltinAggregationFunction.getBuiltInAggregateFunctionName()
+          .contains(functionName.toLowerCase(Locale.ENGLISH))) {
+        return;
+      }
+      context.getMetadata().getFunctionReturnType(functionName, argumentTypes);
+    }
+
     private List<Type> argumentSymbolTypes(List<Expression> arguments) {
       List<Type> argumentTypes = new ArrayList<>(arguments.size());
       for (Expression argument : arguments) {
-        argumentTypes.add(
-            argument instanceof SymbolReference ? symbolType(Symbol.from(argument)) : null);
+        argumentTypes.add(expressionType(argument));
       }
       return argumentTypes;
+    }
+
+    private void validatePredicate(Expression predicate) {
+      validateExpression(
+          predicate, DataNodeQueryMessages.WHERE_CLAUSE_MUST_EVALUATE_TO_A_BOOLEAN_ACTUAL_TYPE_S);
+    }
+
+    private void validateBooleanType(Type actualType, String message) {
+      if (actualType == null || !BOOLEAN.equals(actualType)) {
+        throw new SemanticException(
+            String.format(message, actualType == null ? "null" : actualType.getDisplayName()));
+      }
+    }
+
+    /**
+     * Validates a MATCH_RECOGNIZE expression (DEFINE / MEASURES) with the assignment symbols
+     * retyped from their value pointers: a scalar pointer takes the refined type of its input
+     * symbol, instead of the analyze-time VARIANT placeholder it was allocated with.
+     */
+    private void validatePatternPointers(
+        ExpressionAndValuePointers pointers, String booleanMessage) {
+      Map<Symbol, Type> overrides = new HashMap<>();
+      for (ExpressionAndValuePointers.Assignment assignment : pointers.getAssignments()) {
+        Type type = patternAssignmentType(assignment);
+        if (type != null) {
+          overrides.put(assignment.getSymbol(), type);
+        }
+      }
+      TypeProvider previousProvider = currentTypeProvider;
+      if (!overrides.isEmpty()) {
+        TypeProvider overlay = new TypeProvider(new HashMap<>(typeProvider.allTableModelTypes()));
+        overrides.forEach(overlay::putTableModelType);
+        currentTypeProvider = overlay;
+      }
+      try {
+        validateExpression(pointers.getExpression(), booleanMessage);
+        validatePatternAssignments(pointers);
+      } finally {
+        currentTypeProvider = previousProvider;
+      }
+    }
+
+    private Type patternAssignmentType(ExpressionAndValuePointers.Assignment assignment) {
+      ValuePointer pointer = assignment.getValuePointer();
+      if (pointer instanceof ScalarValuePointer scalarPointer) {
+        return symbolType(scalarPointer.getInputSymbol());
+      }
+      if (pointer instanceof MatchNumberValuePointer) {
+        return INT64;
+      }
+      if (pointer instanceof ClassifierValuePointer) {
+        return STRING;
+      }
+      if (pointer instanceof AggregationValuePointer aggregationPointer) {
+        String functionName =
+            aggregationPointer.getFunction().getSignature().getName().toLowerCase(Locale.ENGLISH);
+        if (VALUE_TYPE_AGGREGATES.contains(functionName)
+            && !aggregationPointer.getArguments().isEmpty()) {
+          return expressionType(aggregationPointer.getArguments().get(0));
+        }
+      }
+      return symbolType(assignment.getSymbol());
+    }
+
+    private void validatePatternAssignments(ExpressionAndValuePointers pointers) {
+      for (ExpressionAndValuePointers.Assignment assignment : pointers.getAssignments()) {
+        if (assignment.getValuePointer() instanceof AggregationValuePointer aggregation) {
+          aggregation.getArguments().forEach(this::validateExpression);
+          validateAggregateFunction(
+              aggregation.getFunction().getSignature().getName(),
+              argumentSymbolTypes(aggregation.getArguments()));
+        }
+      }
+    }
+
+    /**
+     * A UNION / INTERSECT / EXCEPT maps each output to one input symbol per child. Refine only when
+     * all branches have the same resolved logical type and agree on whether the physical values
+     * remain VARIANT columns; otherwise retain the VARIANT placeholder for downstream validation.
+     */
+    private void refineSetOperationOutputs(SetOperationNode node) {
+      for (Symbol output : node.getOutputSymbols()) {
+        List<Symbol> inputs = node.getSymbolMapping().get(output);
+        if (inputs.isEmpty()) {
+          continue;
+        }
+        Type commonType = symbolType(inputs.get(0));
+        boolean physicalVariant = queryTypeProvider.isVariantColumnSymbol(inputs.get(0));
+        boolean compatible = commonType != null;
+        for (int i = 1; compatible && i < inputs.size(); i++) {
+          Symbol input = inputs.get(i);
+          compatible =
+              commonType.equals(symbolType(input))
+                  && physicalVariant == queryTypeProvider.isVariantColumnSymbol(input);
+        }
+        if (!compatible) {
+          queryTypeProvider.removeVariantColumnSymbol(output);
+          continue;
+        }
+        if (!VARIANT.equals(commonType)) {
+          refineSymbol(output, commonType, true);
+        }
+        if (physicalVariant) {
+          queryTypeProvider.putVariantColumnSymbol(output);
+        } else {
+          queryTypeProvider.removeVariantColumnSymbol(output);
+        }
+      }
     }
 
     private void validateWindowSpecification(DataOrganizationSpecification specification) {
@@ -388,27 +605,122 @@ public class VariantTypeRefiner implements PlanOptimizer {
       }
     }
 
-    /** Validates the scalar function arguments of an expression tree (e.g. {@code sin(v)}). */
-    private void validateScalarFunctions(Expression expression) {
-      if (expression instanceof FunctionCall functionCall) {
-        VariantValidator.validateScalar(
-            functionCall.getName().getSuffix(), argumentSymbolTypes(functionCall.getArguments()));
-      } else if (expression instanceof LikePredicate likePredicate) {
-        validateLikeOperand(likePredicate.getValue());
-        validateLikeOperand(likePredicate.getPattern());
-        likePredicate.getEscape().ifPresent(this::validateLikeOperand);
+    /**
+     * Re-runs the analyze-time expression validation with the refined symbol types: operators,
+     * function signatures, boolean contexts, LIKE and comparisons are checked by the regular
+     * analyzer. What analyze cannot decide is an unresolved VARIANT placeholder (the analyzer lets
+     * VARIANT through for later refinement); those are rejected here with the VARIANT-specific
+     * error messages.
+     */
+    private Type validateExpression(Expression expression) {
+      return validateExpression(expression, null);
+    }
+
+    private Type validateExpression(Expression expression, String booleanMessage) {
+      Map<NodeRef<Expression>, Type> types = reanalyze(expression);
+      validateExpressionTree(expression, types);
+      Type expressionType = typeOf(types, expression);
+      if (booleanMessage != null) {
+        validateBooleanType(expressionType, booleanMessage);
       }
+      return expressionType;
+    }
+
+    private Map<NodeRef<Expression>, Type> reanalyze(Expression expression) {
+      ExpressionAnalyzer analyzer =
+          ExpressionAnalyzer.createWithoutSubqueries(
+              context.getMetadata(),
+              context.getQueryContext(),
+              ACCESS_CONTROL,
+              session,
+              currentTypeProvider,
+              context.getAnalysis().getParameters(),
+              node ->
+                  new SemanticException(
+                      DataNodeQueryMessages
+                          .EXCEPTION_CONSTANT_EXPRESSION_CANNOT_CONTAIN_A_SUBQUERY_60319D92),
+              context.warningCollector());
+      Scope scope =
+          Scope.builder().withRelationType(RelationId.anonymous(), new RelationType()).build();
+      try {
+        analyzer.analyze(expression, scope);
+      } catch (IllegalArgumentException e) {
+        throw new SemanticException(e.getMessage());
+      }
+      return analyzer.getExpressionTypes();
+    }
+
+    private void validateExpressionTree(
+        Expression expression, Map<NodeRef<Expression>, Type> types) {
       for (Node child : expression.getChildren()) {
         if (child instanceof Expression childExpression) {
-          validateScalarFunctions(childExpression);
+          validateExpressionTree(childExpression, types);
         }
+      }
+      if (expression instanceof FunctionCall functionCall) {
+        List<Type> argumentTypes = new ArrayList<>(functionCall.getArguments().size());
+        for (Expression argument : functionCall.getArguments()) {
+          argumentTypes.add(typeOf(types, argument));
+        }
+        VariantValidator.validateScalar(functionCall.getName().getSuffix(), argumentTypes);
+      } else if (expression instanceof LikePredicate likePredicate) {
+        validateLikeType(typeOf(types, likePredicate.getValue()));
+        validateLikeType(typeOf(types, likePredicate.getPattern()));
+        likePredicate.getEscape().ifPresent(e -> validateLikeType(typeOf(types, e)));
+      } else if (expression instanceof IfExpression ifExpression) {
+        validateBooleanType(
+            typeOf(types, ifExpression.getCondition()),
+            DataNodeQueryMessages.EXCEPTION_CONDITION_MUST_BE_BOOLEAN_COLON_ARG_806C2960);
+      } else if (expression instanceof SearchedCaseExpression caseExpression) {
+        for (WhenClause whenClause : caseExpression.getWhenClauses()) {
+          validateBooleanType(
+              typeOf(types, whenClause.getOperand()),
+              DataNodeQueryMessages.EXCEPTION_WHEN_CLAUSE_OPERAND_MUST_BE_BOOLEAN_ARG_16BDCAFD);
+        }
+      } else if (expression instanceof NotExpression notExpression) {
+        validateBooleanType(
+            typeOf(types, notExpression.getValue()),
+            DataNodeQueryMessages.EXCEPTION_CONDITION_MUST_BE_BOOLEAN_COLON_ARG_806C2960);
+      } else if (expression instanceof LogicalExpression logicalExpression) {
+        for (Expression term : logicalExpression.getTerms()) {
+          validateBooleanType(
+              typeOf(types, term),
+              DataNodeQueryMessages.EXCEPTION_CONDITION_MUST_BE_BOOLEAN_COLON_ARG_806C2960);
+        }
+      } else if (expression instanceof ComparisonExpression comparison) {
+        requireResolvedType(typeOf(types, comparison.getLeft()), "Comparison");
+        requireResolvedType(typeOf(types, comparison.getRight()), "Comparison");
+      } else if (expression instanceof BetweenPredicate between) {
+        requireResolvedType(typeOf(types, between.getValue()), "BETWEEN");
+        requireResolvedType(typeOf(types, between.getMin()), "BETWEEN");
+        requireResolvedType(typeOf(types, between.getMax()), "BETWEEN");
+      } else if (expression instanceof InPredicate inPredicate) {
+        if (inPredicate.getValueList() instanceof InListExpression inList) {
+          requireResolvedType(typeOf(types, inPredicate.getValue()), "IN");
+          for (Expression item : inList.getValues()) {
+            requireResolvedType(typeOf(types, item), "IN");
+          }
+        }
+      } else if (expression instanceof ArithmeticBinaryExpression arithmetic) {
+        requireResolvedType(typeOf(types, arithmetic.getLeft()), "Arithmetic expression");
+        requireResolvedType(typeOf(types, arithmetic.getRight()), "Arithmetic expression");
+      } else if (expression instanceof ArithmeticUnaryExpression unary) {
+        requireResolvedType(typeOf(types, unary.getValue()), "Arithmetic expression");
       }
     }
 
-    /** A VARIANT operand of LIKE must have a string superType. */
-    private void validateLikeOperand(Expression expression) {
-      if (expression instanceof SymbolReference reference) {
-        VariantValidator.validateLike(symbolType(Symbol.from(reference)));
+    private Type typeOf(Map<NodeRef<Expression>, Type> types, Expression expression) {
+      Type type = types.get(NodeRef.of(expression));
+      return type != null ? type : expressionType(expression);
+    }
+
+    private void validateLikeType(Type type) {
+      VariantValidator.validateLike(type);
+    }
+
+    private void requireResolvedType(Type type, String expressionKind) {
+      if (type != null && isVariantType(type)) {
+        VariantValidator.requireResolvedSuperType(type, expressionKind);
       }
     }
 
@@ -473,7 +785,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
      * Re-infers placeholder-typed projections from the already refined inputs; a pass-through
      * {@link SymbolReference} mirrors the refined input type.
      */
-    private void refineProject(ProjectNode projectNode) {
+    private void refineProject(ProjectNode projectNode, Map<Symbol, Type> inferredTypes) {
       projectNode
           .getAssignments()
           .getMap()
@@ -492,7 +804,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
                   }
                   refineSymbol(symbol, symbolType(source), false);
                 } else {
-                  refineSymbol(symbol, inferType(expression), true);
+                  refineSymbol(symbol, inferredTypes.get(symbol), true);
                 }
               });
     }
@@ -541,12 +853,24 @@ public class VariantTypeRefiner implements PlanOptimizer {
     }
 
     private Type symbolType(Symbol symbol) {
-      return typeProvider.isSymbolExist(symbol) ? typeProvider.getTableModelType(symbol) : null;
+      return currentTypeProvider.isSymbolExist(symbol)
+          ? currentTypeProvider.getTableModelType(symbol)
+          : null;
+    }
+
+    private Type expressionType(Expression expression) {
+      return expression instanceof SymbolReference reference
+          ? symbolType(Symbol.from(reference))
+          : inferType(expression);
     }
 
     private Type inferType(Expression expression) {
       // the validated symbol types prove the expression invalid: report the analyzer's error here
-      return typeAnalyzer.getType(session, typeProvider, expression);
+      try {
+        return typeAnalyzer.getType(session, currentTypeProvider, expression);
+      } catch (IllegalArgumentException e) {
+        throw new SemanticException(e.getMessage());
+      }
     }
   }
 }

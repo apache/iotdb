@@ -26,8 +26,10 @@ import org.apache.tsfile.read.common.block.column.BinaryColumnBuilder;
 import org.apache.tsfile.read.common.block.column.LongColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
+import org.apache.tsfile.utils.Binary;
 import org.junit.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Optional;
 
 import static org.junit.Assert.assertEquals;
@@ -133,5 +135,72 @@ public class VariantAccumulatorTest {
     VariantColumn result = (VariantColumn) output.build();
     assertEquals(TSDataType.INT32, result.getType(0));
     assertEquals(3, result.getInt(0));
+  }
+
+  @Test
+  public void testModeAccumulatorVariantDistinguishesLogicalTypes() {
+    // 2 STRING('ABC') and 2 BLOB(X'414243') carry the same bytes but distinct logical types; they
+    // must not be counted together, so INT32(7) x3 is the mode.
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 7);
+    Binary abc = new Binary("ABC", StandardCharsets.UTF_8);
+    builder.writeBinary(TSDataType.STRING, abc);
+    builder.writeBinary(TSDataType.STRING, abc);
+    builder.writeBinary(TSDataType.BLOB, abc);
+    builder.writeBinary(TSDataType.BLOB, abc);
+    builder.writeInt(7).writeInt(7).writeInt(7);
+    Column valueColumn = builder.build();
+
+    TableModeAccumulator accumulator = new TableModeAccumulator(TSDataType.VARIANT);
+    accumulator.addInput(new Column[] {valueColumn}, AggregationMask.createSelectAll(7));
+
+    VariantColumnBuilder output = new VariantColumnBuilder(null, 1);
+    accumulator.evaluateFinal(output);
+    VariantColumn result = (VariantColumn) output.build();
+    assertEquals(TSDataType.INT32, result.getType(0));
+    assertEquals(7, result.getInt(0));
+  }
+
+  @Test
+  public void testModeAccumulatorVariantDistinguishesLogicalTypesIntermediateRoundTrip() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 7);
+    Binary abc = new Binary("ABC", StandardCharsets.UTF_8);
+    builder.writeBinary(TSDataType.STRING, abc);
+    builder.writeBinary(TSDataType.STRING, abc);
+    builder.writeBinary(TSDataType.BLOB, abc);
+    builder.writeBinary(TSDataType.BLOB, abc);
+    builder.writeInt(7).writeInt(7).writeInt(7);
+    Column valueColumn = builder.build();
+
+    TableModeAccumulator left = new TableModeAccumulator(TSDataType.VARIANT);
+    left.addInput(new Column[] {valueColumn}, AggregationMask.createSelectAll(7));
+    BinaryColumnBuilder intermediate = new BinaryColumnBuilder(null, 1);
+    left.evaluateIntermediate(intermediate);
+
+    TableModeAccumulator right = new TableModeAccumulator(TSDataType.VARIANT);
+    right.addIntermediate((BinaryColumn) intermediate.build());
+
+    VariantColumnBuilder output = new VariantColumnBuilder(null, 1);
+    right.evaluateFinal(output);
+    VariantColumn result = (VariantColumn) output.build();
+    assertEquals(TSDataType.INT32, result.getType(0));
+    assertEquals(7, result.getInt(0));
+  }
+
+  @Test
+  public void testModeAccumulatorVariantDistinguishesDateAndInt32() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 5);
+    builder.writeInt(TSDataType.DATE, 20260101);
+    builder.writeInt(TSDataType.DATE, 20260101);
+    builder.writeInt(20260101).writeInt(20260101).writeInt(20260101);
+    Column valueColumn = builder.build();
+
+    TableModeAccumulator accumulator = new TableModeAccumulator(TSDataType.VARIANT);
+    accumulator.addInput(new Column[] {valueColumn}, AggregationMask.createSelectAll(5));
+
+    VariantColumnBuilder output = new VariantColumnBuilder(null, 1);
+    accumulator.evaluateFinal(output);
+    VariantColumn result = (VariantColumn) output.build();
+    assertEquals(TSDataType.INT32, result.getType(0));
+    assertEquals(20260101, result.getInt(0));
   }
 }

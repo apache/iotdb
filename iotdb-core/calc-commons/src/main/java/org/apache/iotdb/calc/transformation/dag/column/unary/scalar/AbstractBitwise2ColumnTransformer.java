@@ -41,13 +41,7 @@ public abstract class AbstractBitwise2ColumnTransformer extends BinaryColumnTran
   @Override
   protected void doTransform(
       Column leftColumn, Column rightColumn, ColumnBuilder builder, int positionCount) {
-    for (int i = 0; i < positionCount; i++) {
-      if (!leftColumn.isNull(i) && !rightColumn.isNull(i)) {
-        transform(leftColumn, rightColumn, builder, i);
-      } else {
-        builder.appendNull();
-      }
-    }
+    transform(leftColumn, rightColumn, builder, null);
   }
 
   @Override
@@ -57,15 +51,14 @@ public abstract class AbstractBitwise2ColumnTransformer extends BinaryColumnTran
       ColumnBuilder builder,
       int positionCount,
       boolean[] selection) {
-    for (int i = 0; i < positionCount; i++) {
-      if (selection[i] && !leftColumn.isNull(i) && !rightColumn.isNull(i)) {
-        transform(leftColumn, rightColumn, builder, i);
-      } else {
-        builder.appendNull();
-      }
-    }
+    transform(leftColumn, rightColumn, builder, selection);
   }
 
+  /**
+   * Transforms the selected rows where both operands are non-null into {@code builder}; {@code
+   * selection} is null when every row is selected. Implementations dispatch on the operand types
+   * once per block.
+   */
   protected abstract void transform(
-      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, int i);
+      Column leftColumn, Column rightColumn, ColumnBuilder builder, boolean[] selection);
 }

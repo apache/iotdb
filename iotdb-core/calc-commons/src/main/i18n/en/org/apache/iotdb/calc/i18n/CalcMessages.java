@@ -652,14 +652,6 @@ public final class CalcMessages {
           "Aggregate function %s requires a numeric argument, but the VARIANT column super type is %s.";
 
   public static final String
-      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_AF849851 =
-          "Scalar function %s requires a numeric argument, but the VARIANT column super type is %s.";
-
-  public static final String
-      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_STRING_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_986CD18C =
-          "Scalar function %s requires a string argument, but the VARIANT column super type is %s.";
-
-  public static final String
       EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465 =
           "VARIANT column cannot be used as %s key because it has no super type.";
 
@@ -667,10 +659,6 @@ public final class CalcMessages {
       EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_AN_ORDERABLE_ARGUMENT_BUT_THE_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_17746E73 =
           "Aggregate function %s requires an orderable argument, but the VARIANT column has no super type.";
 
-  public static final String
-      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_AN_INTEGER_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_6C36C5D0 =
-          "Scalar function %s requires an integer (INT32/INT64) argument, but the VARIANT column super type is %s.";
-
-  public static final String EXCEPTION_VARIANT_COLUMN_LIKE_REQUIRES_A_STRING_SUPER_TYPE_BUT_IS_ARG_9A4E112C =
-      "LIKE requires a string (TEXT/STRING) value, but the VARIANT column super type is %s.";
+  public static final String EXCEPTION_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_FOR_ARG_5F2C9E37 =
+      "%s requires a resolved VARIANT column super type.";
 }

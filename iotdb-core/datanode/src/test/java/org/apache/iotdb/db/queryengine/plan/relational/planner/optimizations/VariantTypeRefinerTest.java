@@ -36,18 +36,35 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.OrderingSche
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.SortOrder;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.AggregationNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.FilterNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Measure;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PatternRecognitionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.RowsPerMatch;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SkipToPosition;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TableFunctionProcessorNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.UnionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.AggregationLabelSet;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.AggregationValuePointer;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ExpressionAndValuePointers;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.IrLabel;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.LogicalIndexPointer;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ScalarValuePointer;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticBinaryExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IfExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.QualifiedName;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SearchedCaseExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Table;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.WhenClause;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.column.ColumnHeader;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
@@ -72,6 +89,7 @@ import org.apache.iotdb.udf.api.relational.table.argument.ScalarArgument;
 import org.apache.iotdb.udf.api.relational.table.argument.TableArgument;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
+import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableListMultimap;
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableMap;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
@@ -164,7 +182,7 @@ public class VariantTypeRefinerTest {
         new PlanOptimizer.Context(
             SESSION_INFO,
             analysis,
-            TEST_MATADATA,
+            new TableMetadataImpl(),
             queryContext,
             symbolAllocator,
             new QueryId("variant_refiner"),
@@ -342,6 +360,299 @@ public class VariantTypeRefinerTest {
   }
 
   @Test
+  public void testNestedScalarExpressionUsesRefinedArgumentType() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol sin = symbolAllocator.newSymbol("sin_v", VARIANT);
+    Expression nested =
+        new ArithmeticBinaryExpression(
+            ArithmeticBinaryExpression.Operator.ADD,
+            new SymbolReference("v"),
+            new LongLiteral("1"));
+    ProjectNode project =
+        new ProjectNode(
+            new PlanNodeId("project"),
+            scanWithSummary(mixedSummary()),
+            new Assignments(
+                ImmutableMap.of(sin, new FunctionCall(QualifiedName.of("sin"), List.of(nested)))));
+
+    assertThrows(SemanticException.class, () -> optimize(project, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testFilterPredicateMustResolveToBoolean() {
+    for (VariantColumnSummary summary : List.of(int64Summary(), mixedSummary())) {
+      SymbolAllocator symbolAllocator = initialSymbolAllocator();
+      FilterNode filter =
+          new FilterNode(
+              new PlanNodeId("filter"), scanWithSummary(summary), new SymbolReference("v"));
+
+      assertThrows(SemanticException.class, () -> optimize(filter, symbolAllocator, newAnalysis()));
+    }
+  }
+
+  @Test
+  public void testPushedDownComparisonRejectsUnresolvedVariant() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    DeviceTableScanNode scan = scanWithSummary(mixedSummary());
+    scan.setPushDownPredicate(
+        new ComparisonExpression(
+            ComparisonExpression.Operator.GREATER_THAN,
+            new SymbolReference("v"),
+            new LongLiteral("1")));
+
+    assertThrows(SemanticException.class, () -> optimize(scan, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testUnionRefinesOutputOnlyWhenBranchesAgree() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol output = symbolAllocator.newSymbol("union_v", VARIANT);
+    UnionNode union =
+        new UnionNode(
+            new PlanNodeId("union"),
+            List.of(scanWithSummary(int64Summary()), scanWithSummary(int64Summary())),
+            ImmutableListMultimap.<Symbol, Symbol>builder().put(output, V).put(output, V).build(),
+            List.of(output));
+    MPPQueryContext queryContext = newQueryContext();
+
+    optimize(union, symbolAllocator, newAnalysis(), queryContext);
+
+    assertSame(INT64, symbolType(symbolAllocator, output));
+    assertTrue(queryContext.getTypeProvider().isVariantColumnSymbol(output));
+  }
+
+  @Test
+  public void testPatternRecognitionDefineRequiresBoolean() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    IrLabel label = new IrLabel("A");
+    PatternRecognitionNode pattern =
+        new PatternRecognitionNode(
+            new PlanNodeId("pattern"),
+            scanWithSummary(int64Summary()),
+            Collections.emptyList(),
+            Optional.empty(),
+            Optional.empty(),
+            Collections.emptyMap(),
+            RowsPerMatch.ONE,
+            Collections.emptySet(),
+            SkipToPosition.PAST_LAST,
+            label,
+            ImmutableMap.of(
+                label,
+                new ExpressionAndValuePointers(new SymbolReference("v"), Collections.emptyList())));
+
+    assertThrows(SemanticException.class, () -> optimize(pattern, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testArithmeticOnUnresolvedVariantRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol plus = symbolAllocator.newSymbol("plus", VARIANT);
+    ProjectNode project =
+        new ProjectNode(
+            new PlanNodeId("project"),
+            scanWithSummary(mixedSummary()),
+            new Assignments(
+                ImmutableMap.of(
+                    plus,
+                    new ArithmeticBinaryExpression(
+                        ArithmeticBinaryExpression.Operator.ADD,
+                        new SymbolReference("v"),
+                        new LongLiteral("1")))));
+
+    assertThrows(SemanticException.class, () -> optimize(project, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testProjectArithmeticRefinedTypeMismatchRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol plus = symbolAllocator.newSymbol("plus", VARIANT);
+    ProjectNode project =
+        new ProjectNode(
+            new PlanNodeId("project"),
+            scanWithSummary(textSummary()),
+            new Assignments(
+                ImmutableMap.of(
+                    plus,
+                    new ArithmeticBinaryExpression(
+                        ArithmeticBinaryExpression.Operator.ADD,
+                        new SymbolReference("v"),
+                        new LongLiteral("1")))));
+
+    assertThrows(SemanticException.class, () -> optimize(project, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testFilterComparisonWithIncompatibleLiteralRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    FilterNode filter =
+        new FilterNode(
+            new PlanNodeId("filter"),
+            scanWithSummary(int64Summary()),
+            new ComparisonExpression(
+                ComparisonExpression.Operator.GREATER_THAN,
+                new SymbolReference("v"),
+                new StringLiteral("abc")));
+
+    assertThrows(SemanticException.class, () -> optimize(filter, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testPushedDownComparisonWithIncompatibleLiteralRejected() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    DeviceTableScanNode scan = scanWithSummary(int64Summary());
+    scan.setPushDownPredicate(
+        new ComparisonExpression(
+            ComparisonExpression.Operator.GREATER_THAN,
+            new SymbolReference("v"),
+            new StringLiteral("abc")));
+
+    assertThrows(SemanticException.class, () -> optimize(scan, symbolAllocator, newAnalysis()));
+  }
+
+  @Test
+  public void testIfConditionAndCaseWhenMustBeBoolean() {
+    for (Expression condition :
+        List.of(
+            new IfExpression(new SymbolReference("v"), new LongLiteral("1"), new LongLiteral("2")),
+            new SearchedCaseExpression(
+                ImmutableList.of(
+                    new WhenClause(new SymbolReference("v"), new LongLiteral("1")))))) {
+      SymbolAllocator symbolAllocator = initialSymbolAllocator();
+      Symbol output = symbolAllocator.newSymbol("out", VARIANT);
+      ProjectNode project =
+          new ProjectNode(
+              new PlanNodeId("project"),
+              scanWithSummary(int64Summary()),
+              new Assignments(ImmutableMap.of(output, condition)));
+
+      assertThrows(
+          SemanticException.class, () -> optimize(project, symbolAllocator, newAnalysis()));
+    }
+  }
+
+  private static DeviceTableScanNode scanWithSummary(VariantColumnSummary summary, Symbol v) {
+    Map<Symbol, ColumnSchema> assignments = new LinkedHashMap<>();
+    assignments.put(TIME, new ColumnSchema("time", TIMESTAMP, false, TsTableColumnCategory.TIME));
+    assignments.put(v, new ColumnSchema("v", VARIANT, false, TsTableColumnCategory.FIELD));
+    DeviceTableScanNode scan =
+        new DeviceTableScanNode(
+            new PlanNodeId("scan"),
+            QualifiedObjectName.valueOf("db.table1"),
+            ImmutableList.of(TIME, v),
+            assignments,
+            Collections.emptyMap());
+    scan.setVariantColumnSummaries(List.of(summary));
+    return scan;
+  }
+
+  @Test
+  public void testUnionMixedBranchesKeepVariantPlaceholder() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol v1 = symbolAllocator.newSymbol("v1", VARIANT);
+    Symbol v2 = symbolAllocator.newSymbol("v2", VARIANT);
+    Symbol output = symbolAllocator.newSymbol("union_v", VARIANT);
+    UnionNode union =
+        new UnionNode(
+            new PlanNodeId("union"),
+            List.of(scanWithSummary(int64Summary(), v1), scanWithSummary(textSummary(), v2)),
+            ImmutableListMultimap.<Symbol, Symbol>builder().put(output, v1).put(output, v2).build(),
+            List.of(output));
+    MPPQueryContext queryContext = newQueryContext();
+
+    optimize(union, symbolAllocator, newAnalysis(), queryContext);
+
+    assertSame(VARIANT, symbolType(symbolAllocator, output));
+    assertFalse(queryContext.getTypeProvider().isVariantColumnSymbol(output));
+  }
+
+  @Test
+  public void testPatternRecognitionScalarPointerUsesInputSuperType() {
+    LogicalIndexPointer pointer = new LogicalIndexPointer(Collections.emptySet(), true, true, 0, 0);
+    Expression define =
+        new ComparisonExpression(
+            ComparisonExpression.Operator.GREATER_THAN,
+            new SymbolReference("ptr"),
+            new LongLiteral("10"));
+
+    for (VariantColumnSummary summary : List.of(int64Summary(), mixedSummary())) {
+      SymbolAllocator symbolAllocator = initialSymbolAllocator();
+      Symbol ptr = symbolAllocator.newSymbol("ptr", VARIANT);
+      IrLabel label = new IrLabel("A");
+      PatternRecognitionNode pattern =
+          new PatternRecognitionNode(
+              new PlanNodeId("pattern"),
+              scanWithSummary(summary),
+              Collections.emptyList(),
+              Optional.empty(),
+              Optional.empty(),
+              Collections.emptyMap(),
+              RowsPerMatch.ONE,
+              Collections.emptySet(),
+              SkipToPosition.PAST_LAST,
+              label,
+              ImmutableMap.of(
+                  label,
+                  new ExpressionAndValuePointers(
+                      define,
+                      ImmutableList.of(
+                          new ExpressionAndValuePointers.Assignment(
+                              ptr, new ScalarValuePointer(pointer, V))))));
+
+      if (summary.getSuperType() != null) {
+        optimize(pattern, symbolAllocator, newAnalysis());
+      } else {
+        assertThrows(
+            SemanticException.class, () -> optimize(pattern, symbolAllocator, newAnalysis()));
+      }
+    }
+  }
+
+  @Test
+  public void testPatternRecognitionAggregateValidatesRefinedInputType() {
+    ResolvedFunction sum =
+        aggregation("sum", List.of(VARIANT), Collections.emptyList()).getResolvedFunction();
+    IrLabel label = new IrLabel("A");
+
+    for (VariantColumnSummary summary : List.of(int64Summary(), mixedSummary())) {
+      SymbolAllocator symbolAllocator = initialSymbolAllocator();
+      Symbol agg = symbolAllocator.newSymbol("agg", VARIANT);
+      Symbol measure = symbolAllocator.newSymbol("m", VARIANT);
+      AggregationValuePointer pointer =
+          new AggregationValuePointer(
+              sum,
+              new AggregationLabelSet(Collections.emptySet(), true),
+              List.of(new SymbolReference("v")),
+              Optional.empty(),
+              Optional.empty());
+      ExpressionAndValuePointers measurePointers =
+          new ExpressionAndValuePointers(
+              new SymbolReference(agg.getName()),
+              ImmutableList.of(new ExpressionAndValuePointers.Assignment(agg, pointer)));
+      PatternRecognitionNode pattern =
+          new PatternRecognitionNode(
+              new PlanNodeId("pattern"),
+              scanWithSummary(summary),
+              Collections.emptyList(),
+              Optional.empty(),
+              Optional.empty(),
+              ImmutableMap.of(measure, new Measure(measurePointers, VARIANT)),
+              RowsPerMatch.ONE,
+              Collections.emptySet(),
+              SkipToPosition.PAST_LAST,
+              label,
+              ImmutableMap.of(label, ExpressionAndValuePointers.TRUE));
+
+      if (summary.getSuperType() != null) {
+        optimize(pattern, symbolAllocator, newAnalysis());
+      } else {
+        assertThrows(
+            SemanticException.class, () -> optimize(pattern, symbolAllocator, newAnalysis()));
+      }
+    }
+  }
+
+  @Test
   public void testProjectPlaceholderExpressionReinferredFromSuperType() {
     SymbolAllocator symbolAllocator = initialSymbolAllocator();
     Symbol plus = symbolAllocator.newSymbol("plus", VARIANT);
@@ -376,6 +687,7 @@ public class VariantTypeRefinerTest {
   @Test
   public void testValueTypeAggregationsRefinedRawValueAggregationsKept() {
     SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    symbolAllocator.newSymbol("p", DOUBLE);
     Symbol minV = new Symbol("min_v");
     Symbol maxV = new Symbol("max_v");
     Symbol extremeV = new Symbol("extreme_v");
@@ -402,7 +714,11 @@ public class VariantTypeRefinerTest {
             List.of(VARIANT, DOUBLE),
             List.of(new SymbolReference("v"), new SymbolReference("p"))));
     aggregations.put(
-        firstV, aggregation("first", List.of(VARIANT), List.of(new SymbolReference("v"))));
+        firstV,
+        aggregation(
+            "first",
+            List.of(VARIANT, TIMESTAMP),
+            List.of(new SymbolReference("v"), new SymbolReference("time"))));
     aggregations.put(
         modeV, aggregation("mode", List.of(VARIANT), List.of(new SymbolReference("v"))));
 
@@ -558,7 +874,10 @@ public class VariantTypeRefinerTest {
     functions.put(
         first,
         windowFunction(
-            "first", FunctionKind.AGGREGATE, List.of(VARIANT), List.of(new SymbolReference("v"))));
+            "first",
+            FunctionKind.AGGREGATE,
+            List.of(VARIANT, TIMESTAMP),
+            List.of(new SymbolReference("v"), new SymbolReference("time"))));
 
     List<Symbol> outputs = new ArrayList<>(functions.keySet());
     List<ColumnHeader> columnHeaders = new ArrayList<>(outputs.size());

@@ -21,46 +21,28 @@ package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransformer;
+import org.apache.iotdb.calc.utils.TypeServices;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 
 public class FloorColumnTransformer extends UnaryColumnTransformer {
+
+  private final TypeServices.UnaryNumericBatch batch;
+
   public FloorColumnTransformer(Type returnType, ColumnTransformer childColumnTransformer) {
     super(returnType, childColumnTransformer);
+    this.batch = TypeServices.FLOOR_VALUE_TRANSFORMER_SERVICE.call(getChildType());
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (!column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
+    batch.transform(column, columnBuilder, null);
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (selection[i] && !column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
-  }
-
-  private void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    // an integer column is its own floor: keep the widening fast path without Math.floor
-    Type childType = getChildType();
-    switch (childType.getTypeEnum()) {
-      case INT32 -> columnBuilder.writeDouble(childType.getInt(column, i));
-      case INT64, TIMESTAMP -> columnBuilder.writeDouble(childType.getLong(column, i));
-      case FLOAT -> columnBuilder.writeDouble(Math.floor(childType.getFloat(column, i)));
-      default -> columnBuilder.writeDouble(Math.floor(childType.getDouble(column, i)));
-    }
+    batch.transform(column, columnBuilder, selection);
   }
 }

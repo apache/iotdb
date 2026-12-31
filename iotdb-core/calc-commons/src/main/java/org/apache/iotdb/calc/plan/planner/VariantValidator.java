@@ -20,37 +20,35 @@
 package org.apache.iotdb.calc.plan.planner;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
-import org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils;
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction;
 
 import org.apache.tsfile.read.common.type.Type;
 
-import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
-import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isCharType;
-import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isNumericType;
-import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isSupportedMathNumericType;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isUnknownType;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isVariantType;
 
 /**
- * Validation of VARIANT arguments, run by the FE {@code VariantTypeRefiner} after it replaces the
- * VARIANT placeholder of a scan column with its superType: a non-VARIANT argument type here is the
- * superType and is validated as such. A leftover VARIANT placeholder means the superType is
- * unresolved — no device type reported, or mixed families — and the argument is rejected, because
- * no hash, comparator or typed function can be built from it.
+ * Validation of unresolved VARIANT arguments, run by the FE {@code VariantTypeRefiner} after it
+ * replaces the VARIANT placeholder of a scan column with its superType.
+ *
+ * <p>The regular analyze pass validates a refined superType: re-running {@code ExpressionAnalyzer}
+ * with the refined types rejects incompatible operators, function families, boolean contexts and
+ * LIKE operands. A leftover VARIANT placeholder means the superType is unresolved — no device type
+ * reported, or mixed families — and is rejected here, because no hash, comparator or typed function
+ * can be built from it. Aggregate function family checks for refined arguments are performed by the
+ * regular metadata function lookup, like analyze.
  */
 public final class VariantValidator {
 
-  /** Aggregates whose value argument must be INT32/INT64/FLOAT/DOUBLE. */
-  private static final Set<String> MATH_NUMERIC_AGGREGATES =
+  /** Aggregates whose value argument has to be resolved to a typed operand. */
+  private static final Set<String> TYPED_AGGREGATES =
       Set.of(
           SqlConstant.AVG,
           SqlConstant.SUM,
@@ -65,77 +63,20 @@ public final class VariantValidator {
           SqlConstant.RATE,
           SqlConstant.INCREASE,
           SqlConstant.IRATE,
-          SqlConstant.DELTA);
-
-  /** Aggregates whose value argument must be numeric or TIMESTAMP. */
-  private static final Set<String> NUMERIC_AGGREGATES =
-      Set.of(
+          SqlConstant.DELTA,
           SqlConstant.SKEWNESS,
           SqlConstant.KURTOSIS,
           SqlConstant.PERCENTILE,
           SqlConstant.APPROX_PERCENTILE);
 
-  /** Aggregates whose two arguments must both be numeric or TIMESTAMP. */
-  private static final Set<String> TWO_NUMERIC_AGGREGATES =
+  /** Aggregates whose two arguments both have to be resolved to typed operands. */
+  private static final Set<String> TWO_TYPED_AGGREGATES =
       Set.of(
           SqlConstant.CORR,
           SqlConstant.COVAR_POP,
           SqlConstant.COVAR_SAMP,
           SqlConstant.REGR_SLOPE,
           SqlConstant.REGR_INTERCEPT);
-
-  /** Scalar math functions whose argument must be INT32/INT64/FLOAT/DOUBLE. */
-  private static final Set<String> MATH_NUMERIC_SCALAR_FUNCTIONS =
-      scalarNames(
-          TableBuiltinScalarFunction.SIN,
-          TableBuiltinScalarFunction.COS,
-          TableBuiltinScalarFunction.TAN,
-          TableBuiltinScalarFunction.ASIN,
-          TableBuiltinScalarFunction.ACOS,
-          TableBuiltinScalarFunction.ATAN,
-          TableBuiltinScalarFunction.SINH,
-          TableBuiltinScalarFunction.COSH,
-          TableBuiltinScalarFunction.TANH,
-          TableBuiltinScalarFunction.DEGREES,
-          TableBuiltinScalarFunction.RADIANS,
-          TableBuiltinScalarFunction.ABS,
-          TableBuiltinScalarFunction.SIGN,
-          TableBuiltinScalarFunction.CEIL,
-          TableBuiltinScalarFunction.FLOOR,
-          TableBuiltinScalarFunction.EXP,
-          TableBuiltinScalarFunction.LN,
-          TableBuiltinScalarFunction.LOG10,
-          TableBuiltinScalarFunction.SQRT,
-          TableBuiltinScalarFunction.ROUND);
-
-  /** Scalar string functions whose string arguments must be TEXT/STRING. */
-  private static final Set<String> CHAR_SCALAR_FUNCTIONS =
-      scalarNames(
-          TableBuiltinScalarFunction.UPPER,
-          TableBuiltinScalarFunction.LOWER,
-          TableBuiltinScalarFunction.REPLACE,
-          TableBuiltinScalarFunction.SUBSTRING,
-          TableBuiltinScalarFunction.TRIM,
-          TableBuiltinScalarFunction.LTRIM,
-          TableBuiltinScalarFunction.RTRIM,
-          TableBuiltinScalarFunction.REGEXP_LIKE,
-          TableBuiltinScalarFunction.STRPOS,
-          TableBuiltinScalarFunction.STARTS_WITH,
-          TableBuiltinScalarFunction.ENDS_WITH,
-          TableBuiltinScalarFunction.CONCAT,
-          TableBuiltinScalarFunction.STRCMP);
-
-  /** Scalar bitwise functions whose arguments must be INT32/INT64. */
-  private static final Set<String> INTEGER_SCALAR_FUNCTIONS =
-      scalarNames(
-          TableBuiltinScalarFunction.BIT_COUNT,
-          TableBuiltinScalarFunction.BITWISE_AND,
-          TableBuiltinScalarFunction.BITWISE_OR,
-          TableBuiltinScalarFunction.BITWISE_XOR,
-          TableBuiltinScalarFunction.BITWISE_NOT,
-          TableBuiltinScalarFunction.BITWISE_LEFT_SHIFT,
-          TableBuiltinScalarFunction.BITWISE_RIGHT_SHIFT,
-          TableBuiltinScalarFunction.BITWISE_RIGHT_SHIFT_ARITHMETIC);
 
   /** Orderable aggregate argument positions: min/max/extreme value, max_by/min_by order key. */
   private static final Map<String, Integer> ORDERABLE_ARGUMENT_POSITIONS =
@@ -148,49 +89,23 @@ public final class VariantValidator {
 
   private VariantValidator() {}
 
-  private static Set<String> scalarNames(TableBuiltinScalarFunction... functions) {
-    return Arrays.stream(functions)
-        .map(TableBuiltinScalarFunction::getFunctionName)
-        .collect(Collectors.toUnmodifiableSet());
-  }
-
+  /**
+   * Rejects an aggregate argument that is still the unresolved VARIANT placeholder. Raw-value
+   * aggregates (first/last/mode/*_by value argument, count) are not listed here and accept an
+   * unresolved VARIANT; refined argument families are validated by the metadata lookup that
+   * VariantTypeRefiner performs for built-in aggregates.
+   */
   public static void validateAggregate(String functionName, List<Type> argumentTypes) {
     String name = functionName.toLowerCase(Locale.ENGLISH);
     Integer orderablePosition = ORDERABLE_ARGUMENT_POSITIONS.get(name);
     if (orderablePosition != null) {
       checkOrderableArgument(functionName, argumentTypes, orderablePosition);
     }
-    if (MATH_NUMERIC_AGGREGATES.contains(name)) {
-      checkNumericArgument(
-          CalcMessages
-              .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_D0677F86,
-          functionName,
-          argumentTypes,
-          0,
-          true);
-    } else if (NUMERIC_AGGREGATES.contains(name)) {
-      checkNumericArgument(
-          CalcMessages
-              .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_D0677F86,
-          functionName,
-          argumentTypes,
-          0,
-          false);
-    } else if (TWO_NUMERIC_AGGREGATES.contains(name)) {
-      checkNumericArgument(
-          CalcMessages
-              .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_D0677F86,
-          functionName,
-          argumentTypes,
-          0,
-          false);
-      checkNumericArgument(
-          CalcMessages
-              .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_D0677F86,
-          functionName,
-          argumentTypes,
-          1,
-          false);
+    if (TYPED_AGGREGATES.contains(name)) {
+      checkResolvedArgument(functionName, argumentTypes, 0);
+    } else if (TWO_TYPED_AGGREGATES.contains(name)) {
+      checkResolvedArgument(functionName, argumentTypes, 0);
+      checkResolvedArgument(functionName, argumentTypes, 1);
     }
   }
 
@@ -205,87 +120,48 @@ public final class VariantValidator {
     }
   }
 
+  /**
+   * A built-in scalar function needs resolved argument types. Typed compatibility for refined
+   * arguments is validated by the regular analyze pass; only a remaining VARIANT placeholder (no
+   * superType) is rejected here. UDFs own their dynamic VARIANT handling at the boundary and are
+   * left to their own analyze().
+   */
   public static void validateScalar(String functionName, List<Type> argumentTypes) {
-    String name = functionName.toLowerCase(Locale.ENGLISH);
-    if (MATH_NUMERIC_SCALAR_FUNCTIONS.contains(name)) {
-      checkNumericArgument(
-          CalcMessages
-              .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_AF849851,
-          functionName,
-          argumentTypes,
-          0,
-          true);
-      if (TableBuiltinScalarFunction.ROUND.getFunctionName().equals(name)) {
-        checkNumericArgument(
-            CalcMessages
-                .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_AF849851,
-            functionName,
-            argumentTypes,
-            1,
-            true);
-      }
-    } else if (CHAR_SCALAR_FUNCTIONS.contains(name)) {
-      checkCharArgument(functionName, argumentTypes, 0);
-      // substring's remaining arguments are integer positions, all other string functions take
-      // string arguments only
-      if (!TableBuiltinScalarFunction.SUBSTRING.getFunctionName().equals(name)) {
-        for (int i = 1; i < argumentTypes.size(); i++) {
-          checkCharArgument(functionName, argumentTypes, i);
-        }
-      }
-    } else if (INTEGER_SCALAR_FUNCTIONS.contains(name)) {
-      for (int i = 0; i < argumentTypes.size(); i++) {
-        checkIntegerArgument(functionName, argumentTypes, i);
+    if (!TableBuiltinScalarFunction.getBuiltInScalarFunctionName()
+        .contains(functionName.toLowerCase(Locale.ENGLISH))) {
+      return;
+    }
+    for (Type argumentType : argumentTypes) {
+      if (argumentType != null && isVariantType(argumentType)) {
+        throw new SemanticException(
+            String.format(
+                CalcMessages.EXCEPTION_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_FOR_ARG_5F2C9E37,
+                "Scalar function " + functionName));
       }
     }
   }
 
   /**
-   * LIKE requires a string (TEXT/STRING) value: a VARIANT argument is valid only once its refined
-   * superType is a string type.
+   * LIKE requires a string (TEXT/STRING) value: refined argument compatibility is validated by
+   * ExpressionAnalyzer, a VARIANT argument is rejected here only when it has no superType.
    */
   public static void validateLike(Type valueType) {
-    if (valueType == null || isVariantType(valueType)) {
-      throw new SemanticException(
-          String.format(
-              CalcMessages
-                  .EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465,
-              "LIKE"));
-    }
-    if (!isCharType(valueType)) {
-      throw new SemanticException(
-          String.format(
-              CalcMessages
-                  .EXCEPTION_VARIANT_COLUMN_LIKE_REQUIRES_A_STRING_SUPER_TYPE_BUT_IS_ARG_9A4E112C,
-              valueType.getDisplayName()));
-    }
+    requireResolvedSuperType(valueType, "LIKE");
   }
 
-  private static void checkIntegerArgument(
-      String functionName, List<Type> argumentTypes, int position) {
-    if (position >= argumentTypes.size()) {
+  /**
+   * Operators that need a typed operand (comparison, BETWEEN, arithmetic) cannot work on an
+   * unresolved VARIANT placeholder: there is no common operator implementation for the mixed
+   * values.
+   */
+  public static void requireResolvedSuperType(Type type, String expressionKind) {
+    if (type != null && !isVariantType(type)) {
       return;
     }
-    Type type = argumentTypes.get(position);
-    if (type == null || isUnknownType(type)) {
-      return;
-    }
-    if (isVariantType(type)) {
-      throw new SemanticException(
-          String.format(
-              CalcMessages
-                  .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_AN_INTEGER_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_6C36C5D0,
-              functionName,
-              "null"));
-    }
-    if (!CommonMetadataUtils.isIntegerNumber(type)) {
-      throw new SemanticException(
-          String.format(
-              CalcMessages
-                  .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_AN_INTEGER_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_6C36C5D0,
-              functionName,
-              type.getDisplayName()));
-    }
+    throw new SemanticException(
+        String.format(
+            CalcMessages.EXCEPTION_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_FOR_ARG_5F2C9E37,
+            expressionKind));
   }
 
   /**
@@ -303,60 +179,23 @@ public final class VariantValidator {
     }
   }
 
-  private static void checkNumericArgument(
-      String message,
-      String functionName,
-      List<Type> argumentTypes,
-      int position,
-      boolean mathSupportedOnly) {
-    if (position >= argumentTypes.size()) {
-      return;
-    }
-    Type type = argumentTypes.get(position);
-    if (type == null) {
-      return; // the argument is not a plain column reference; nothing to validate statically
-    }
-    if (isUnknownType(type)) {
-      return;
-    }
-    if (isVariantType(type)) {
-      // the superType is unresolved — no device type reported, or mixed families
-      throw new SemanticException(String.format(message, functionName, "null"));
-    }
-    boolean numeric = mathSupportedOnly ? isSupportedMathNumericType(type) : isNumericType(type);
-    if (!numeric) {
-      throw new SemanticException(String.format(message, functionName, type.getDisplayName()));
-    }
-  }
-
-  private static void checkCharArgument(
+  /** A typed aggregate argument on an unresolved VARIANT column has no superType to read. */
+  private static void checkResolvedArgument(
       String functionName, List<Type> argumentTypes, int position) {
     if (position >= argumentTypes.size()) {
       return;
     }
     Type type = argumentTypes.get(position);
-    if (type == null) {
-      return; // the argument is not a plain column reference; nothing to validate statically
-    }
-    if (isUnknownType(type)) {
+    if (type == null || isUnknownType(type)) {
       return;
     }
     if (isVariantType(type)) {
-      // the superType is unresolved — no device type reported, or mixed families
       throw new SemanticException(
           String.format(
               CalcMessages
-                  .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_STRING_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_986CD18C,
+                  .EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_A_NUMERIC_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_D0677F86,
               functionName,
               "null"));
-    }
-    if (!isCharType(type)) {
-      throw new SemanticException(
-          String.format(
-              CalcMessages
-                  .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_A_STRING_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_986CD18C,
-              functionName,
-              type.getDisplayName()));
     }
   }
 }

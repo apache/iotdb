@@ -1860,12 +1860,15 @@ public abstract class TableOperatorGenerator<
       List<Map.Entry<Expression, Type>> arguments,
       List<Integer> argumentChannels,
       PatternAggregationTracker patternAggregationTracker,
-      MemoryReservationManager memoryReservationManager) {
+      MemoryReservationManager memoryReservationManager,
+      ITableTypeProvider typeProvider) {
     String functionName = resolvedFunction.getSignature().getName();
     List<TSDataType> originalArgumentTypes =
-        resolvedFunction.getSignature().getArgumentTypes().stream()
-            .map(InternalTypeManager::getTSDataType)
-            .collect(Collectors.toList());
+        resolveAggregationArgumentTypes(
+            resolvedFunction,
+            arguments.stream().map(Map.Entry::getKey).collect(Collectors.toList()),
+            false,
+            typeProvider);
 
     TableAccumulator accumulator =
         createBuiltinAccumulator(
@@ -2042,7 +2045,8 @@ public abstract class TableOperatorGenerator<
                   arguments,
                   valueChannels,
                   patternAggregationTracker,
-                  context.getMemoryReservationManager());
+                  context.getMemoryReservationManager(),
+                  context.getTableTypeProvider());
 
           variableRecognizerAggregatorBuilder.add(variableRecognizerAggregator);
 
@@ -2137,7 +2141,8 @@ public abstract class TableOperatorGenerator<
                   arguments,
                   valueChannels,
                   patternAggregationTracker,
-                  context.getMemoryReservationManager());
+                  context.getMemoryReservationManager(),
+                  context.getTableTypeProvider());
 
           measurePatternAggregatorBuilder.add(measurePatternAggregator);
 

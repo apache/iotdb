@@ -49,27 +49,26 @@ public class VariantValidatorTest {
 
   @Test
   public void testNumericAggregates() {
-    // refined numeric superType passes
+    // refined superTypes pass; their family is validated by the regular metadata lookup
     VariantValidator.validateAggregate("sum", List.of(INT64));
     VariantValidator.validateAggregate("avg", List.of(DOUBLE));
+    VariantValidator.validateAggregate("sum", List.of(TEXT));
     // unresolved superType (leftover VARIANT placeholder) is rejected
     assertRejected(() -> VariantValidator.validateAggregate("sum", List.of(VARIANT)));
     // absent argument types (not a plain column reference) are left to execution
     VariantValidator.validateAggregate("sum", Collections.singletonList(null));
     VariantValidator.validateAggregate("sum", Collections.emptyList());
-    // non-numeric superType is rejected
-    assertRejected(() -> VariantValidator.validateAggregate("sum", List.of(TEXT)));
-    assertRejected(() -> VariantValidator.validateAggregate("stddev_pop", List.of(BOOLEAN)));
-    // sum requires a math numeric type, TIMESTAMP is rejected
-    assertRejected(() -> VariantValidator.validateAggregate("sum", List.of(TIMESTAMP)));
+    assertRejected(() -> VariantValidator.validateAggregate("stddev_pop", List.of(VARIANT)));
   }
 
   @Test
   public void testTwoArgumentAggregates() {
     VariantValidator.validateAggregate("corr", List.of(INT32, TIMESTAMP));
     assertRejected(() -> VariantValidator.validateAggregate("corr", List.of(VARIANT, INT64)));
-    assertRejected(() -> VariantValidator.validateAggregate("corr", List.of(TEXT, INT64)));
-    assertRejected(() -> VariantValidator.validateAggregate("regr_slope", List.of(DOUBLE, TEXT)));
+    assertRejected(() -> VariantValidator.validateAggregate("corr", List.of(INT64, VARIANT)));
+    // refined family compatibility is validated by the metadata lookup
+    VariantValidator.validateAggregate("corr", List.of(TEXT, INT64));
+    VariantValidator.validateAggregate("regr_slope", List.of(DOUBLE, TEXT));
   }
 
   @Test
@@ -107,24 +106,20 @@ public class VariantValidatorTest {
   }
 
   @Test
-  public void testNumericScalarFunctions() {
+  public void testScalarFunctionsRejectUnresolvedVariant() {
     VariantValidator.validateScalar("sin", List.of(INT32));
     VariantValidator.validateScalar("round", List.of(DOUBLE, INT32));
+    VariantValidator.validateScalar("upper", List.of(TEXT));
+    // refined family compatibility is validated by the regular analyze pass
+    VariantValidator.validateScalar("abs", List.of(TEXT));
+    VariantValidator.validateScalar("round", List.of(DOUBLE, TEXT));
+    VariantValidator.validateScalar("upper", List.of(INT64));
+    VariantValidator.validateScalar("substring", List.of(INT64, INT64));
+    VariantValidator.validateScalar("concat", List.of(TEXT, INT64));
     // unresolved superType (leftover VARIANT placeholder) is rejected
     assertRejected(() -> VariantValidator.validateScalar("abs", List.of(VARIANT)));
-    assertRejected(() -> VariantValidator.validateScalar("abs", List.of(TEXT)));
-    assertRejected(() -> VariantValidator.validateScalar("round", List.of(DOUBLE, TEXT)));
-  }
-
-  @Test
-  public void testCharScalarFunctions() {
-    VariantValidator.validateScalar("upper", List.of(TEXT));
-    // substring's positions are integer, only the first argument is a string
-    VariantValidator.validateScalar("substring", List.of(TEXT, INT64, INT64));
-    // unresolved superType (leftover VARIANT placeholder) is rejected
     assertRejected(() -> VariantValidator.validateScalar("concat", List.of(TEXT, VARIANT)));
-    assertRejected(() -> VariantValidator.validateScalar("upper", List.of(INT64)));
-    assertRejected(() -> VariantValidator.validateScalar("substring", List.of(INT64, INT64)));
-    assertRejected(() -> VariantValidator.validateScalar("concat", List.of(TEXT, INT64)));
+    // UDFs own their dynamic VARIANT handling
+    VariantValidator.validateScalar("my_udf", List.of(VARIANT));
   }
 }

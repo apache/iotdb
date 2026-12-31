@@ -58,23 +58,48 @@ public abstract class AbstractCastFunctionColumnTransformer extends UnaryColumnT
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    doTransform(column, columnBuilder, null);
-  }
-
-  @Override
-  protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (isVariantColumn(column)) {
+      transformVariant(column, columnBuilder, null);
+      return;
+    }
     for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if ((selection == null || selection[i]) && !column.isNull(i)) {
-        VariantPosition variantPosition = resolveVariantPosition(column, i);
-        if (variantPosition == null) {
-          transform(column, columnBuilder, i);
-        } else {
-          castVariantValue(variantPosition.column(), columnBuilder, variantPosition.position());
-        }
+      if (!column.isNull(i)) {
+        transform(column, columnBuilder, i);
       } else {
         columnBuilder.appendNull();
       }
     }
+  }
+
+  @Override
+  protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (isVariantColumn(column)) {
+      transformVariant(column, columnBuilder, selection);
+      return;
+    }
+    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+      if (selection[i] && !column.isNull(i)) {
+        transform(column, columnBuilder, i);
+      } else {
+        columnBuilder.appendNull();
+      }
+    }
+  }
+
+  private void transformVariant(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+      if ((selection == null || selection[i]) && !column.isNull(i)) {
+        VariantPosition variantPosition = resolveVariantPosition(column, i);
+        castVariantValue(variantPosition.column(), columnBuilder, variantPosition.position());
+      } else {
+        columnBuilder.appendNull();
+      }
+    }
+  }
+
+  /** Whether the column, or the column it wraps, is a {@link VariantColumn}. */
+  private static boolean isVariantColumn(Column column) {
+    return column.getPositionCount() > 0 && resolveVariantPosition(column, 0) != null;
   }
 
   private static VariantPosition resolveVariantPosition(Column column, int position) {
@@ -118,9 +143,7 @@ public abstract class AbstractCastFunctionColumnTransformer extends UnaryColumnT
       Column column, ColumnBuilder builder, boolean[] selection, boolean tryCast) {
     // A variant column is converted per row from its actual type and never batch-cast. Use the
     // wrapper structure instead of getDataType(), which is unsupported by NullColumn.
-    if (numericCastBatch == null
-        || getChildType().getTypeEnum() == Type.fromTsDataType(TSDataType.VARIANT).getTypeEnum()
-        || (column.getPositionCount() > 0 && resolveVariantPosition(column, 0) != null)) {
+    if (numericCastBatch == null || isVariantColumn(column)) {
       return false;
     }
     numericCastBatch.cast(column, builder, selection, tryCast);

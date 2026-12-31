@@ -29,32 +29,20 @@ import org.apache.tsfile.read.common.type.Type;
 
 public class SignColumnTransformer extends UnaryColumnTransformer {
 
-  private final TypeServices.UnaryNumericValueTransformer valueTransformer;
+  private final TypeServices.UnaryNumericBatch batch;
 
   public SignColumnTransformer(Type returnType, ColumnTransformer childColumnTransformer) {
     super(returnType, childColumnTransformer);
-    this.valueTransformer = TypeServices.SIGN_VALUE_TRANSFORMER_SERVICE.call(getChildType());
+    this.batch = TypeServices.SIGN_VALUE_TRANSFORMER_SERVICE.call(getChildType());
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (!column.isNull(i)) {
-        valueTransformer.transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
+    batch.transform(column, columnBuilder, null);
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (selection[i] && !column.isNull(i)) {
-        valueTransformer.transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
+    batch.transform(column, columnBuilder, selection);
   }
 }

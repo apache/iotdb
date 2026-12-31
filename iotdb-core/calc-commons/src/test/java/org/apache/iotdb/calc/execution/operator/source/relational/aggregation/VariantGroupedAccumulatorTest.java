@@ -258,6 +258,31 @@ public class VariantGroupedAccumulatorTest {
   }
 
   @Test
+  public void testModeVariantDistinguishesLogicalTypes() {
+    // group 0: STRING('ABC') x2 + BLOB('ABC') x2 + INT32(7) x3: STRING and BLOB share payload
+    // bytes but are distinct logical types, so INT32(7) is the mode of group 0
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 7);
+    Binary abc = new Binary("ABC", StandardCharsets.UTF_8);
+    builder.writeBinary(TSDataType.STRING, abc);
+    builder.writeBinary(TSDataType.STRING, abc);
+    builder.writeBinary(TSDataType.BLOB, abc);
+    builder.writeBinary(TSDataType.BLOB, abc);
+    builder.writeInt(7).writeInt(7).writeInt(7);
+    Column values = builder.build();
+
+    GroupedModeAccumulator accumulator = new GroupedModeAccumulator(TSDataType.VARIANT);
+    accumulator.setGroupCount(1);
+    accumulator.addInput(
+        new int[] {0, 0, 0, 0, 0, 0, 0}, new Column[] {values}, AggregationMask.createSelectAll(7));
+
+    VariantColumnBuilder resultBuilder = new VariantColumnBuilder(null, 1);
+    accumulator.evaluateFinal(0, resultBuilder);
+    VariantColumn result = finishVariant(resultBuilder, 1);
+    assertEquals(TSDataType.INT32, result.getType(0));
+    assertEquals(7, result.getInt(0));
+  }
+
+  @Test
   public void testFirstByVariantX() {
     VariantColumnBuilder xBuilder = new VariantColumnBuilder(null, 3);
     xBuilder.writeInt(10).writeLong(7L).writeBinary(new Binary("a", StandardCharsets.UTF_8));

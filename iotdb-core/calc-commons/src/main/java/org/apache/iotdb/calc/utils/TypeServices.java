@@ -171,6 +171,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
+import java.util.function.DoubleUnaryOperator;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
@@ -1058,54 +1059,111 @@ public class TypeServices {
                     };
               };
 
+  private static boolean isSelected(boolean[] selection, int position) {
+    return selection == null || selection[position];
+  }
+
   /**
-   * Writes the absolute value of the value at {@code position} into {@code builder}. The declared
-   * type of the column drives both the read getter and the result width, so the logical type is
-   * preserved (e.g. INT32 in, INT32 out).
+   * Writes the absolute value of each selected non-null row into {@code builder}. The declared type
+   * of the column drives both the read getter and the result width, so the logical type is
+   * preserved (e.g. INT32 in, INT32 out). The child type selects a specialized row loop once per
+   * block (like {@code NUMERIC_CAST_BATCH_SERVICE}), so the per-row reader stays monomorphic for
+   * non-VARIANT columns; a VARIANT column is read through the superType's widening getters.
    */
-  public static final TypeService<UnaryNumericValueTransformer> ABS_VALUE_TRANSFORMER_SERVICE =
+  public static final TypeService<UnaryNumericBatch> ABS_VALUE_TRANSFORMER_SERVICE =
       type ->
           switch (type.getTypeEnum()) {
             case DOUBLE ->
-                (column, builder, position) ->
-                    builder.writeDouble(Math.abs(type.getDouble(column, position)));
-            case FLOAT ->
-                (column, builder, position) ->
-                    builder.writeFloat(Math.abs(type.getFloat(column, position)));
-            case INT32 ->
-                (column, builder, position) ->
-                    builder.writeInt(Math.abs(type.getInt(column, position)));
-            case INT64, TIMESTAMP ->
-                (column, builder, position) ->
-                    builder.writeLong(Math.abs(type.getLong(column, position)));
-            case BOOLEAN, DATE, TEXT, STRING, BLOB, OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
-                (column, builder, position) -> {
-                  throw new UnSupportedDataTypeException(
-                          CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
-                      .setChecked(true);
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(Math.abs(type.getDouble(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
                 };
+            case FLOAT ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeFloat(Math.abs(type.getFloat(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            case INT32 ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeInt(Math.abs(type.getInt(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            case INT64, TIMESTAMP ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeLong(Math.abs(type.getLong(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            case BOOLEAN, DATE, TEXT, STRING, BLOB, OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
+                nullNumericBatch();
           };
 
   /**
-   * Writes the sign of the value at {@code position} into {@code builder}. The declared type of the
-   * column drives both the read getter and the result width, so the logical type is preserved (e.g.
-   * INT32 in, INT32 out).
+   * Writes the sign of each selected non-null row into {@code builder}, with the same per-block
+   * dispatch and type-preserving width as {@link #ABS_VALUE_TRANSFORMER_SERVICE}.
    */
-  public static final TypeService<UnaryNumericValueTransformer> SIGN_VALUE_TRANSFORMER_SERVICE =
+  public static final TypeService<UnaryNumericBatch> SIGN_VALUE_TRANSFORMER_SERVICE =
       type ->
           switch (type.getTypeEnum()) {
             case DOUBLE ->
-                (column, builder, position) ->
-                    builder.writeDouble(Math.signum(type.getDouble(column, position)));
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(Math.signum(type.getDouble(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
             case FLOAT ->
-                (column, builder, position) ->
-                    builder.writeFloat(Math.signum(type.getFloat(column, position)));
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeFloat(Math.signum(type.getFloat(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
             case INT32 ->
-                (column, builder, position) ->
-                    builder.writeInt((int) Math.signum(type.getInt(column, position)));
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeInt((int) Math.signum(type.getInt(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
             case INT64 ->
-                (column, builder, position) ->
-                    builder.writeLong((long) Math.signum(type.getLong(column, position)));
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeLong((long) Math.signum(type.getLong(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
             case BOOLEAN,
                 DATE,
                 TIMESTAMP,
@@ -1117,12 +1175,166 @@ public class TypeServices {
                 ROW,
                 UNKNOWN,
                 VECTOR ->
-                (column, builder, position) -> {
-                  throw new UnSupportedDataTypeException(
-                          CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
-                      .setChecked(true);
+                nullNumericBatch();
+          };
+
+  /**
+   * Writes the ceil of each selected non-null row into {@code builder} as DOUBLE. An integer column
+   * is its own ceil, so it keeps the widening fast path without {@code Math.ceil}.
+   */
+  public static final TypeService<UnaryNumericBatch> CEIL_VALUE_TRANSFORMER_SERVICE =
+      type ->
+          switch (type.getTypeEnum()) {
+            case INT32 ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(type.getInt(column, i));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            case INT64, TIMESTAMP ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(type.getLong(column, i));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            case FLOAT ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(Math.ceil(type.getFloat(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            default ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(Math.ceil(type.getDouble(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
                 };
           };
+
+  /** Floor counterpart of {@link #CEIL_VALUE_TRANSFORMER_SERVICE}. */
+  public static final TypeService<UnaryNumericBatch> FLOOR_VALUE_TRANSFORMER_SERVICE =
+      type ->
+          switch (type.getTypeEnum()) {
+            case INT32 ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(type.getInt(column, i));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            case INT64, TIMESTAMP ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(type.getLong(column, i));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            case FLOAT ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(Math.floor(type.getFloat(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+            default ->
+                (column, builder, selection) -> {
+                  for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                    if (isSelected(selection, i) && !column.isNull(i)) {
+                      builder.writeDouble(Math.floor(type.getDouble(column, i)));
+                    } else {
+                      builder.appendNull();
+                    }
+                  }
+                };
+          };
+
+  /**
+   * Applies a double math function ({@code Math::sin}, ...) to each selected non-null row and
+   * writes the DOUBLE result, with the same per-block dispatch as {@link
+   * #ABS_VALUE_TRANSFORMER_SERVICE}.
+   */
+  public static final TypeService<DoubleFunctionBatchFactory> DOUBLE_FUNCTION_TRANSFORMER_SERVICE =
+      type ->
+          switch (type.getTypeEnum()) {
+            case INT32, DATE ->
+                function ->
+                    (column, builder, selection) -> {
+                      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                        if (isSelected(selection, i) && !column.isNull(i)) {
+                          builder.writeDouble(function.applyAsDouble(type.getInt(column, i)));
+                        } else {
+                          builder.appendNull();
+                        }
+                      }
+                    };
+            case INT64, TIMESTAMP ->
+                function ->
+                    (column, builder, selection) -> {
+                      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                        if (isSelected(selection, i) && !column.isNull(i)) {
+                          builder.writeDouble(function.applyAsDouble(type.getLong(column, i)));
+                        } else {
+                          builder.appendNull();
+                        }
+                      }
+                    };
+            case FLOAT ->
+                function ->
+                    (column, builder, selection) -> {
+                      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                        if (isSelected(selection, i) && !column.isNull(i)) {
+                          builder.writeDouble(function.applyAsDouble(type.getFloat(column, i)));
+                        } else {
+                          builder.appendNull();
+                        }
+                      }
+                    };
+            case DOUBLE, BOOLEAN, TEXT, STRING, BLOB, OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
+                function ->
+                    (column, builder, selection) -> {
+                      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+                        if (isSelected(selection, i) && !column.isNull(i)) {
+                          builder.writeDouble(function.applyAsDouble(type.getDouble(column, i)));
+                        } else {
+                          builder.appendNull();
+                        }
+                      }
+                    };
+          };
+
+  /** Appends null for every row; the fallback of a transform whose input type is not numeric. */
+  private static UnaryNumericBatch nullNumericBatch() {
+    return (column, builder, selection) -> {
+      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+        builder.appendNull();
+      }
+    };
+  }
 
   /** Writes a statistics value into a reusable primitive result. */
   public static final TypeService<StatisticsValueSetter> STATISTICS_VALUE_SETTER_SERVICE =
@@ -5016,6 +5228,9 @@ public class TypeServices {
     DEFAULT_VALUE_WRITER_SERVICE.check();
     ABS_VALUE_TRANSFORMER_SERVICE.check();
     SIGN_VALUE_TRANSFORMER_SERVICE.check();
+    CEIL_VALUE_TRANSFORMER_SERVICE.check();
+    FLOOR_VALUE_TRANSFORMER_SERVICE.check();
+    DOUBLE_FUNCTION_TRANSFORMER_SERVICE.check();
     INTERMEDIATE_VALUE_WRITER_SERVICE.check();
     INTERMEDIATE_VALUE_INITIALIZER_SERVICE.check();
     CAST_INPUT_SERVICE.check();
@@ -5408,10 +5623,19 @@ public class TypeServices {
     TsPrimitiveType set(TsPrimitiveType target, Column column, int position);
   }
 
-  /** Writes a type-preserving unary numeric transform of the value at {@code position}. */
+  /**
+   * Applies a unary numeric transform to every row of a column once per block; {@code selection} is
+   * null when every row is selected.
+   */
   @FunctionalInterface
-  public interface UnaryNumericValueTransformer {
-    void transform(Column column, ColumnBuilder builder, int position);
+  public interface UnaryNumericBatch {
+    void transform(Column column, ColumnBuilder builder, boolean[] selection);
+  }
+
+  /** Creates a {@link UnaryNumericBatch} applying a double-to-double function (Math::sin, ...). */
+  @FunctionalInterface
+  public interface DoubleFunctionBatchFactory {
+    UnaryNumericBatch create(DoubleUnaryOperator function);
   }
 
   @FunctionalInterface

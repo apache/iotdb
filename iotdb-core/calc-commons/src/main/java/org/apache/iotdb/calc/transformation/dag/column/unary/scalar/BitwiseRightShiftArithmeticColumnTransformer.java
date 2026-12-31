@@ -19,38 +19,48 @@
 
 package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
-import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
-import org.apache.tsfile.write.UnSupportedDataTypeException;
+import org.apache.tsfile.read.common.type.TypeEnum;
 
 public class BitwiseRightShiftArithmeticColumnTransformer extends AbstractBitwiseColumnTransformer {
+
+  private final Type childType;
+  private final TypeEnum childEnum;
 
   public BitwiseRightShiftArithmeticColumnTransformer(
       Type returnType, ColumnTransformer childColumnTransformer, long rightValue) {
     super(returnType, childColumnTransformer, rightValue);
+    this.childType = getChildType();
+    this.childEnum = childType.getTypeEnum();
   }
 
   @Override
-  protected void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    Type childType = getChildType();
-    switch (childType.getTypeEnum()) {
-      case INT32 ->
+  protected void transform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (childEnum == TypeEnum.INT32) {
+      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+        if ((selection == null || selection[i]) && !column.isNull(i)) {
           columnBuilder.writeInt(
               BitwiseUtils.bitwiseRightShiftArithmeticTransform(
                   childType.getInt(column, i), rightValue));
-      case INT64 ->
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    } else {
+      for (int i = 0, n = column.getPositionCount(); i < n; i++) {
+        if ((selection == null || selection[i]) && !column.isNull(i)) {
           columnBuilder.writeLong(
               BitwiseUtils.bitwiseRightShiftArithmeticTransform(
                   childType.getLong(column, i), rightValue));
-      default ->
-          throw new UnSupportedDataTypeException(
-                  CalcMessages.UNSUPPORTED_DATA_TYPE + childType.getTypeEnum())
-              .setChecked(true);
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
     }
   }
 }

@@ -38,25 +38,18 @@ public abstract class AbstractBitwiseColumnTransformer extends UnaryColumnTransf
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (!column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
+    transform(column, columnBuilder, null);
   }
 
   @Override
   protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (selection[i] && !column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
+    transform(column, columnBuilder, selection);
   }
 
-  protected abstract void transform(Column column, ColumnBuilder columnBuilder, int i);
+  /**
+   * Transforms the selected non-null rows into {@code columnBuilder}; {@code selection} is null
+   * when every row is selected. Implementations dispatch on the operand type once per block.
+   */
+  protected abstract void transform(
+      Column column, ColumnBuilder columnBuilder, boolean[] selection);
 }

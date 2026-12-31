@@ -19,7 +19,6 @@
 
 package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
-import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
@@ -27,50 +26,48 @@ import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeEnum;
-import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 public class BitwiseRightShiftArithmetic2ColumnTransformer
     extends AbstractBitwise2ColumnTransformer {
 
+  private final Type leftType;
+  private final Type rightType;
+  private final TypeEnum leftEnum;
+
   public BitwiseRightShiftArithmetic2ColumnTransformer(
       Type returnType, ColumnTransformer leftTransformer, ColumnTransformer rightTransformer) {
     super(returnType, leftTransformer, rightTransformer);
+    this.leftType = leftTransformer.getType();
+    this.rightType = rightTransformer.getType();
+    this.leftEnum = leftType.getTypeEnum();
   }
 
   @Override
   protected void transform(
-      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, int i) {
-    Type leftType = getLeftTransformer().getType();
-    Type rightType = getRightTransformer().getType();
-    TypeEnum leftEnum = leftType.getTypeEnum();
-    TypeEnum rightEnum = rightType.getTypeEnum();
-    if ((leftEnum != TypeEnum.INT32 && leftEnum != TypeEnum.INT64)
-        || (rightEnum != TypeEnum.INT32 && rightEnum != TypeEnum.INT64)) {
-      throw new UnSupportedDataTypeException(
-              CalcMessages.UNSUPPORTED_DATA_TYPE + leftEnum + " / " + rightEnum)
-          .setChecked(true);
-    }
+      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, boolean[] selection) {
     if (leftEnum == TypeEnum.INT32) {
-      int leftValue = leftType.getInt(leftColumn, i);
-      if (rightEnum == TypeEnum.INT32) {
-        int rightValue = rightType.getInt(rightColumn, i);
-        columnBuilder.writeInt(
-            BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
-      } else if (rightEnum == TypeEnum.INT64) {
-        long rightValue = rightType.getLong(rightColumn, i);
-        columnBuilder.writeInt(
-            BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if ((selection == null || selection[i])
+            && !leftColumn.isNull(i)
+            && !rightColumn.isNull(i)) {
+          columnBuilder.writeInt(
+              BitwiseUtils.bitwiseRightShiftArithmeticTransform(
+                  leftType.getInt(leftColumn, i), rightType.getLong(rightColumn, i)));
+        } else {
+          columnBuilder.appendNull();
+        }
       }
-    } else if (leftEnum == TypeEnum.INT64) {
-      long leftValue = leftType.getLong(leftColumn, i);
-      if (rightEnum == TypeEnum.INT32) {
-        int rightValue = rightType.getInt(rightColumn, i);
-        columnBuilder.writeLong(
-            BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
-      } else if (rightEnum == TypeEnum.INT64) {
-        long rightValue = rightType.getLong(rightColumn, i);
-        columnBuilder.writeLong(
-            BitwiseUtils.bitwiseRightShiftArithmeticTransform(leftValue, rightValue));
+    } else {
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if ((selection == null || selection[i])
+            && !leftColumn.isNull(i)
+            && !rightColumn.isNull(i)) {
+          columnBuilder.writeLong(
+              BitwiseUtils.bitwiseRightShiftArithmeticTransform(
+                  leftType.getLong(leftColumn, i), rightType.getLong(rightColumn, i)));
+        } else {
+          columnBuilder.appendNull();
+        }
       }
     }
   }

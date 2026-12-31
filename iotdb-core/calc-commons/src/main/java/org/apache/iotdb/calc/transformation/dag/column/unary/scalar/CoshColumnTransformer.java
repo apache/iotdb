@@ -20,40 +20,11 @@
 package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
-import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransformer;
 
-import org.apache.tsfile.block.column.Column;
-import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 
-public class CoshColumnTransformer extends UnaryColumnTransformer {
+public class CoshColumnTransformer extends AbstractDoubleMathColumnTransformer {
   public CoshColumnTransformer(Type returnType, ColumnTransformer childColumnTransformer) {
-    super(returnType, childColumnTransformer);
-  }
-
-  @Override
-  protected void doTransform(Column column, ColumnBuilder columnBuilder) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (!column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
-  }
-
-  @Override
-  protected void doTransform(Column column, ColumnBuilder columnBuilder, boolean[] selection) {
-    for (int i = 0, n = column.getPositionCount(); i < n; i++) {
-      if (selection[i] && !column.isNull(i)) {
-        transform(column, columnBuilder, i);
-      } else {
-        columnBuilder.appendNull();
-      }
-    }
-  }
-
-  private void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    columnBuilder.writeDouble(Math.cosh(getChildType().getDouble(column, i)));
+    super(returnType, childColumnTransformer, Math::cosh);
   }
 }
