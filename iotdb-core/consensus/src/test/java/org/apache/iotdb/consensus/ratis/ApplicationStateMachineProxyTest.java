@@ -50,13 +50,18 @@ import static org.mockito.Mockito.when;
 public class ApplicationStateMachineProxyTest {
 
   @Test
-  public void testFollowerRetriesThrownStorageFailureBeforeApplyingNextEntry() throws Exception {
+  public void testFollowerRetriesThrownStorageFailureWhileManualBeforeNextEntry() throws Exception {
     assertStorageFailureWaitsForRecovery(FailureMode.THROW);
   }
 
   @Test
   public void testFollowerRetriesDiskFullStatusBeforeApplyingNextEntry() throws Exception {
     assertStorageFailureWaitsForRecovery(FailureMode.DISK_FULL_STATUS);
+  }
+
+  @Test
+  public void testFollowerRetriesWriteProcessErrorBeforeApplyingNextEntry() throws Exception {
+    assertStorageFailureWaitsForRecovery(FailureMode.WRITE_PROCESS_ERROR_STATUS);
   }
 
   @Test
@@ -93,11 +98,17 @@ public class ApplicationStateMachineProxyTest {
     try {
       config.setStopping(false);
       config.setNodeStatus(NodeStatus.Running);
+      if (failureMode != FailureMode.DISK_FULL_STATUS) {
+        config.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+      }
       Future<Message> firstApply =
           executor.submit(() -> proxy.applyTransaction(transaction(1)).get());
 
       Assert.assertTrue(stateMachine.failedFirstAttempt.await(5, TimeUnit.SECONDS));
       Assert.assertTrue(Utils.stallApply(TConsensusGroupType.DataRegion, true));
+      if (failureMode != FailureMode.DISK_FULL_STATUS) {
+        Assert.assertEquals(NodeStatus.MANUAL, config.getStatusReason());
+      }
       Assert.assertTrue(proxy.retryWaitEntered.await(5, TimeUnit.SECONDS));
       Assert.assertFalse("The failed log entry must remain pending", firstApply.isDone());
       Future<Message> secondApply =
@@ -157,7 +168,8 @@ public class ApplicationStateMachineProxyTest {
 
   private enum FailureMode {
     THROW,
-    DISK_FULL_STATUS
+    DISK_FULL_STATUS,
+    WRITE_PROCESS_ERROR_STATUS
   }
 
   private static class RecoveringStateMachine extends TestUtils.IntegerCounter {
@@ -182,6 +194,9 @@ public class ApplicationStateMachineProxyTest {
         failedFirstAttempt.countDown();
         if (failureMode == FailureMode.THROW) {
           throw new IllegalStateException("Injected storage failure");
+        }
+        if (failureMode == FailureMode.WRITE_PROCESS_ERROR_STATUS) {
+          return new TSStatus(TSStatusCode.WRITE_PROCESS_ERROR.getStatusCode());
         }
         return new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode());
       }

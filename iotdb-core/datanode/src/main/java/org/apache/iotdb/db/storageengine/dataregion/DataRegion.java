@@ -2838,8 +2838,8 @@ public class DataRegion implements IDataRegionForQuery {
 
   /**
    * Called under insertLock's write lock, after any memory-backpressure wait. Remote consensus
-   * applies continue in administratively requested ReadOnly so replicas can catch up. Storage
-   * failure and shutdown fences still apply to every request.
+   * applies continue in administratively requested ReadOnly when no storage failure is active, so
+   * replicas can catch up. Storage failure and shutdown fences still apply to every request.
    */
   protected void checkIoTConsensusWriteAllowed(boolean generatedByRemoteConsensusLeader)
       throws WriteProcessRejectException {
@@ -2849,7 +2849,8 @@ public class DataRegion implements IDataRegionForQuery {
             || commonConfig.isStopping()
             || (commonConfig.isReadOnly()
                 && !(generatedByRemoteConsensusLeader
-                    && NodeStatus.MANUAL.equals(commonConfig.getStatusReason()))))) {
+                    && NodeStatus.MANUAL.equals(commonConfig.getStatusReason())
+                    && !commonConfig.isReadOnlyDueToStorageFailure())))) {
       throw new WriteProcessRejectException(
           CommonMessages.SYSTEM_READ_ONLY, TSStatusCode.SYSTEM_READ_ONLY.getStatusCode());
     }

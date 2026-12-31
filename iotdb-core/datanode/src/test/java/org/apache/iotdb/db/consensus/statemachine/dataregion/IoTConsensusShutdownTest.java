@@ -771,6 +771,27 @@ public class IoTConsensusShutdownTest {
   }
 
   @Test
+  public void testStorageReadOnlyAfterManualStillRejectsReplicaApply() throws Exception {
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.DISK_FULL);
+
+    InsertRowNode replicaInsert = insertRow(1);
+    replicaInsert.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(), stateMachine.write(replicaInsert).getCode());
+
+    commonConfig.setNodeStatus(NodeStatus.Running);
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+    commonConfig.handleUnrecoverableError(new IOException("injected storage failure"));
+
+    InsertRowNode replicaInsertAfterUnrecoverableError = insertRow(2);
+    replicaInsertAfterUnrecoverableError.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(),
+        stateMachine.write(replicaInsertAfterUnrecoverableError).getCode());
+  }
+
+  @Test
   public void testAsyncWriteAfterTsFileFlushIsRecoveredWhenWalCloses() throws Exception {
     writeAndAssertSuccess(1);
     commonConfig.setNodeStatus(NodeStatus.ReadOnly);

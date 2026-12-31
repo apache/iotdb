@@ -56,6 +56,12 @@ public class UtilsTest {
       Assert.assertTrue(Utils.stallApply(TConsensusGroupType.DataRegion, true));
       commonConfig.setStopping(true);
       Assert.assertFalse(Utils.stallApply(TConsensusGroupType.DataRegion, true));
+      commonConfig.setStopping(false);
+      commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+      commonConfig.handleUnrecoverableError(new RuntimeException("injected storage failure"));
+      Assert.assertEquals(NodeStatus.MANUAL, commonConfig.getStatusReason());
+      Assert.assertTrue(commonConfig.isReadOnlyDueToStorageFailure());
+      Assert.assertTrue(Utils.stallApply(TConsensusGroupType.DataRegion, true));
     } finally {
       commonConfig.setNodeStatusWithReason(previousStatus, previousStatusReason);
       commonConfig.setStopping(previousStopping);

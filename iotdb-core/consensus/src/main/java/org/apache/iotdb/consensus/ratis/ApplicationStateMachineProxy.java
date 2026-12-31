@@ -172,7 +172,8 @@ public class ApplicationStateMachineProxy extends BaseStateMachine {
           ret = new ResponseMessage(result);
           break;
         }
-        if (result.getCode() == TSStatusCode.SYSTEM_READ_ONLY.getStatusCode()
+        if ((result.getCode() == TSStatusCode.SYSTEM_READ_ONLY.getStatusCode()
+                || result.getCode() == TSStatusCode.WRITE_PROCESS_ERROR.getStatusCode())
             && Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly)
             && waitUntilSystemAllowApply(allowApplyWhileReadOnly)) {
           continue;

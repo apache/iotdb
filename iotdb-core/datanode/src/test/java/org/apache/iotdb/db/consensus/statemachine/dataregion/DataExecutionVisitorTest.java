@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.db.exception.BatchProcessException;
 import org.apache.iotdb.db.exception.runtime.TableLostRuntimeException;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.DeleteDataNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertMultiTabletsNode;
@@ -48,7 +49,11 @@ import org.mockito.Mockito;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.mockito.ArgumentMatchers.any;
 
@@ -79,6 +84,75 @@ public class DataExecutionVisitorTest {
   public void testInsertRowsTableLostFailureDoesNotLogStackTrace() throws Exception {
     assertInsertRowsFailureWithoutStackTrace(
         new TableLostRuntimeException("test_db", "test_table"));
+  }
+
+  @Test
+  public void testInsertRowsRetryClearsPreviousDiskFullResult() throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    final InsertRowNode insertRowNode =
+        new InsertRowNode(
+            new PlanNodeId("retry-write"),
+            new PartialPath("root.sg.device"),
+            false,
+            new String[] {"s1"},
+            new TSDataType[] {TSDataType.INT64},
+            1L,
+            new Object[] {1L},
+            false);
+    final InsertRowsNode insertRowsNode =
+        new InsertRowsNode(
+            new PlanNodeId("retry-write"),
+            Collections.singletonList(0),
+            Collections.singletonList(insertRowNode));
+    final InsertRowNode nextEntry =
+        new InsertRowNode(
+            new PlanNodeId("next-entry"),
+            new PartialPath("root.sg.device"),
+            false,
+            new String[] {"s1"},
+            new TSDataType[] {TSDataType.INT64},
+            2L,
+            new Object[] {2L},
+            false);
+    final AtomicInteger attempts = new AtomicInteger();
+    final List<String> appliedEntries = new ArrayList<>();
+    Mockito.doAnswer(
+            invocation -> {
+              if (attempts.getAndIncrement() == 0) {
+                insertRowsNode
+                    .getResults()
+                    .put(
+                        0,
+                        new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode())
+                            .setMessage("injected disk full"));
+                throw new BatchProcessException("injected disk full");
+              }
+              Assert.assertTrue(insertRowsNode.getResults().isEmpty());
+              appliedEntries.add("batch");
+              return null;
+            })
+        .when(dataRegion)
+        .insert(insertRowsNode);
+    Mockito.doAnswer(
+            invocation -> {
+              appliedEntries.add("next");
+              return null;
+            })
+        .when(dataRegion)
+        .insert(nextEntry);
+
+    final DataExecutionVisitor visitor = new DataExecutionVisitor();
+    final TSStatus failedStatus = visitor.visitInsertRows(insertRowsNode, dataRegion);
+    Assert.assertEquals(
+        TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(), failedStatus.getCode());
+
+    final TSStatus recoveredStatus = visitor.visitInsertRows(insertRowsNode, dataRegion);
+    Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), recoveredStatus.getCode());
+    Assert.assertEquals(2, attempts.get());
+
+    final TSStatus nextEntryStatus = visitor.visitInsertRow(nextEntry, dataRegion);
+    Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), nextEntryStatus.getCode());
+    Assert.assertEquals(Arrays.asList("batch", "next"), appliedEntries);
   }
 
   @Test
