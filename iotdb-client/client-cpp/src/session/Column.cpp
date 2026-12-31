@@ -438,8 +438,7 @@ bool VariantColumn::getBoolean(int32_t position) const {
 }
 
 // Java narrows floating-point values toward zero and saturates at the integer limits.
-template <typename Integer>
-static Integer narrowVariantNumber(double value) {
+template <typename Integer> static Integer narrowVariantNumber(double value) {
   if (std::isnan(value))
     return 0;
   // The positive limit is exclusive. Unlike INT64_MAX, 2^63 is exactly representable.
