@@ -21,8 +21,15 @@
 setlocal
 echo Stopping IoTDB Edge (the merged ConfigNode + DataNode process)
 pushd "%~dp0\..\.."
-set "IOTDB_HOME=%cd%"
+if not defined IOTDB_HOME set "IOTDB_HOME=%cd%"
 popd
+@REM Use the same absolute home spelling as start-edge.bat for process matching.
+for %%i in ("%IOTDB_HOME%") do if not "%%~fi"=="" (
+    for %%j in ("%%~fi\.") do (
+        set "IOTDB_HOME=%%~fj"
+        if "%%~fj"=="%%~dj\" set "IOTDB_HOME=%%~fj."
+    )
+)
 powershell -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $plain='-DIOTDB_HOME=' + $env:IOTDB_HOME; $quoted='-DIOTDB_HOME=' + [char]34 + $env:IOTDB_HOME + [char]34; Get-CimInstance Win32_Process -Filter \"name='java.exe'\" | Where-Object { $line=$_.CommandLine; $sameHome=$line -and ($line.Contains($plain + ' ') -or $line.EndsWith($plain) -or $line.Contains($quoted + ' ') -or $line.EndsWith($quoted)); $sameHome -and $line.Contains('org.apache.iotdb.edge.EdgeNode') } | ForEach-Object {" ^
     "& (Join-Path $env:IOTDB_HOME 'conf\windows\iotdb-common.bat') stop-node $_.ProcessId;" ^
     "if ($LASTEXITCODE -ne 0) {" ^

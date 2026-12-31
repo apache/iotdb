@@ -51,7 +51,8 @@ function Invoke-EdgeLauncher {
         [System.Collections.IDictionary]$Ports,
         [string]$Locale = '',
         [string[]]$ExtraLines = @(),
-        [switch]$MissingConfig
+        [switch]$MissingConfig,
+        [switch]$RelativeHome
     )
 
     $script:caseCount++
@@ -88,7 +89,7 @@ function Invoke-EdgeLauncher {
     $startInfo.RedirectStandardOutput = $true
     $startInfo.RedirectStandardError = $true
     $startInfo.RedirectStandardInput = $true
-    $startInfo.EnvironmentVariables['IOTDB_HOME'] = $edgeHome
+    $startInfo.EnvironmentVariables['IOTDB_HOME'] = if ($RelativeHome) { '.\edge installation\' } else { $edgeHome }
     $startInfo.EnvironmentVariables['IOTDB_CONF'] = $configDir
     $startInfo.EnvironmentVariables['JAVA_HOME'] = $javaHome
     $startInfo.EnvironmentVariables['EDGE_TEST_JAVA_ARGS'] = $argsFile
@@ -108,8 +109,9 @@ function Invoke-EdgeLauncher {
         return [pscustomobject]@{
             ExitCode = $process.ExitCode
             Output = $stdout.Result + $stderr.Result
+            HomePath = $edgeHome
             JavaInvoked = Test-Path -LiteralPath $argsFile
-            Arguments = if (Test-Path -LiteralPath $argsFile) { Get-Content -LiteralPath $argsFile -Raw } else { '' }
+            Arguments = if (Test-Path -LiteralPath $argsFile) { Get-Content -LiteralPath $argsFile -Raw -Encoding UTF8 } else { '' }
         }
     } finally {
         $process.Dispose()
@@ -131,8 +133,27 @@ function Assert-LaunchResult {
     Write-Host "PASS: $Name"
 }
 
-function Test-StopLauncher($Role, $Mode) {
-    $nodeHome = Join-Path $testRoot "$Role installation"
+function Start-StopFixture($HomePath, $ReadyFile, $Mode) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.UseShellExecute = $false
+    $start.CreateNoWindow = $true
+    $start.FileName = $javaStub
+    $start.Arguments = 'stop-fixture "' + $ReadyFile + '" ' + $Mode + ' -DIOTDB_HOME="' + $HomePath + '" org.apache.iotdb.edge.EdgeNode'
+    return [Diagnostics.Process]::Start($start)
+}
+
+function Wait-StopFixture($Child, $ReadyFile) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (-not (Test-Path -LiteralPath $ReadyFile)) {
+        if ($Child.HasExited -or $timer.Elapsed.TotalSeconds -gt 10) { throw "Fixture failed to start: $ReadyFile" }
+        Start-Sleep -Milliseconds 50
+    }
+}
+
+function Test-StopLauncher($Role, $Mode, [string]$HomeOverride = '') {
+    $case = "$Role $Mode stop"
+    if ($HomeOverride) { $case += " with IOTDB_HOME set to a $HomeOverride" }
+    $nodeHome = Join-Path $testRoot "$case installation"
     $sbin = Join-Path $nodeHome 'sbin/windows'
     $conf = Join-Path $nodeHome 'conf'
     $confWindows = Join-Path $conf 'windows'
@@ -142,18 +163,21 @@ function Test-StopLauncher($Role, $Mode) {
     $helper = Join-Path $confWindows 'iotdb-common.bat'
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'scripts/conf/windows/iotdb-common.bat') -Destination $helper
     $ready = Join-Path $nodeHome "$Mode.port"
-    $start = [Diagnostics.ProcessStartInfo]::new()
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.FileName = $javaStub
-    $start.Arguments = 'stop-fixture "' + $ready + '" ' + $Mode + ' -DIOTDB_HOME="' + $nodeHome + '" org.apache.iotdb.edge.EdgeNode'
-    $child = [Diagnostics.Process]::Start($start)
+    $fixtureHome = $nodeHome
+    $junction = $null
+    $child = $null
+    $otherChild = $null
     try {
-        $timer = [Diagnostics.Stopwatch]::StartNew()
-        while (-not (Test-Path -LiteralPath $ready)) {
-            if ($child.HasExited -or $timer.Elapsed.TotalSeconds -gt 10) { throw 'Fixture failed to start' }
-            Start-Sleep -Milliseconds 50
+        if ($HomeOverride) {
+            $junction = Join-Path $testRoot 'edge home junction'
+            New-Item -ItemType Junction -Path $junction -Target $nodeHome | Out-Null
+            $fixtureHome = $junction
+            $otherReady = Join-Path $nodeHome 'other.port'
+            $otherChild = Start-StopFixture $nodeHome $otherReady $Mode
+            Wait-StopFixture $otherChild $otherReady
         }
+        $child = Start-StopFixture $fixtureHome $ready $Mode
+        Wait-StopFixture $child $ready
         if ($Mode -eq 'timeout') {
             # Shorten only the helper's wait in this isolated copy of the launcher.
             Copy-Item -LiteralPath $helper -Destination (Join-Path $confWindows 'stop-under-test.bat')
@@ -166,20 +190,41 @@ function Test-StopLauncher($Role, $Mode) {
         $stop.CreateNoWindow = $true
         $stop.FileName = $env:ComSpec
         $stop.Arguments = '/d /c call "' + (Join-Path $sbin $scriptName) + '" -f'
+        $stop.WorkingDirectory = $testRoot
         $stop.EnvironmentVariables['CONFIGNODE_HOME'] = $nodeHome
-        $stop.EnvironmentVariables['IOTDB_HOME'] = $nodeHome
+        if ($Role -eq 'edge' -and -not $HomeOverride) {
+            $stop.EnvironmentVariables.Remove('IOTDB_HOME')
+        } elseif ($HomeOverride -eq 'relative junction') {
+            $stop.EnvironmentVariables['IOTDB_HOME'] = '.\' + (Split-Path -Leaf $junction) + '\'
+        } else {
+            $stop.EnvironmentVariables['IOTDB_HOME'] = $fixtureHome
+        }
         $stop.EnvironmentVariables['PSExecutionPolicyPreference'] = 'AllSigned'
         $command = [Diagnostics.Process]::Start($stop)
         try {
-            if (-not $command.WaitForExit(20000) -or $command.ExitCode -ne 0 -or
-                -not $child.WaitForExit(2000) -or (($child.ExitCode -eq 0) -ne ($Mode -eq 'graceful'))) {
-                throw "$Role $Mode stop failed"
+            if (-not $command.WaitForExit(20000)) {
+                $command.Kill()
+                throw "${case}: stop script timed out"
+            }
+            if ($command.ExitCode -ne 0) {
+                throw "${case}: stop script exited with code $($command.ExitCode)"
+            }
+            if ($otherChild -and $otherChild.HasExited) {
+                throw "${case}: stopped the other Edge fixture (PID $($otherChild.Id)); target still running: $(-not $child.HasExited)"
+            }
+            if (-not $child.WaitForExit(2000) -or (($child.ExitCode -eq 0) -ne ($Mode -eq 'graceful'))) {
+                throw "${case}: target Edge fixture (PID $($child.Id)) did not stop as expected"
             }
         } finally { $command.Dispose() }
-        Write-Host "PASS: $Role $Mode stop"
+        Write-Host "PASS: $case"
     } finally {
-        if (-not $child.HasExited) { $child.Kill(); $child.WaitForExit() }
-        $child.Dispose()
+        foreach ($fixture in @($child, $otherChild)) {
+            if ($fixture) {
+                if (-not $fixture.HasExited) { $fixture.Kill(); $fixture.WaitForExit() }
+                $fixture.Dispose()
+            }
+        }
+        if ($junction -and (Test-Path -LiteralPath $junction)) { [IO.Directory]::Delete($junction) }
     }
 }
 
@@ -227,8 +272,15 @@ internal static class EdgeJavaStub
         Test-StopLauncher $role 'no-event'
     }
     Test-StopLauncher 'datanode' 'timeout'
+    Test-StopLauncher 'edge' 'graceful' -HomeOverride 'junction'
+    Test-StopLauncher 'edge' 'graceful' -HomeOverride 'relative junction'
 
     $freePorts = Get-FreePorts
+    $result = Invoke-EdgeLauncher -Ports $freePorts -RelativeHome
+    Assert-LaunchResult $result $true 'relative IOTDB_HOME with a trailing separator'
+    if (($result.Arguments -split '\r?\n') -cnotcontains "-DIOTDB_HOME=$($result.HomePath)") {
+        throw 'The launcher did not pass the absolute IOTDB_HOME as a single JVM argument'
+    }
     foreach ($locale in @('', '-Dtsfile.locale=zh')) {
         $result = Invoke-EdgeLauncher -Ports $freePorts -Locale $locale
         Assert-LaunchResult $result $true "locale '$locale', custom config and paths with spaces"
