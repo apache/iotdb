@@ -162,6 +162,7 @@ public class IoTDBInsertMultiRowIT {
       fail();
     } catch (SQLException e) {
       assertTrue(
+          "Expected METADATA_ERROR but got " + e.getMessage(),
           e.getMessage().contains(Integer.toString(TSStatusCode.METADATA_ERROR.getStatusCode())));
     }
     try (Statement st2 = connection.createStatement()) {

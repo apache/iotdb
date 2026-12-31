@@ -66,8 +66,11 @@ public class ClusterPartitionFetcherTest {
         new SchemaLockType[] {
           SchemaLockType.VALIDATE_VS_DELETION_TREE, SchemaLockType.VALIDATE_VS_DELETION_TABLE
         }) {
-      final MPPQueryContext context =
-          new MPPQueryContext(new QueryId("load_partition_lock_change_" + writeLockType.name()));
+      final String queryId =
+          writeLockType == SchemaLockType.VALIDATE_VS_DELETION_TREE
+              ? "load_partition_lock_change_tree"
+              : "load_partition_lock_change_table";
+      final MPPQueryContext context = new MPPQueryContext(new QueryId(queryId));
       schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
       schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
 

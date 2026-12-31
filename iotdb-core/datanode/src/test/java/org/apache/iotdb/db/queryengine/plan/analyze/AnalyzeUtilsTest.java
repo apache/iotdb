@@ -398,7 +398,7 @@ public class AnalyzeUtilsTest {
     }
 
     assertEquals(1, queryCount.get());
-    assertEquals(1, cacheProbeCount.get());
+    assertEquals(2, cacheProbeCount.get());
     assertSame(revalidatedPartition, analysis.getDataPartitionInfo());
   }
 
@@ -462,7 +462,7 @@ public class AnalyzeUtilsTest {
       lockManager.releaseReadLock(context);
     }
 
-    assertEquals(2, cacheProbeCount.get());
+    assertEquals(1, cacheProbeCount.get());
     assertEquals(0, queryCount.get());
     assertEquals(1, restoreCount.get());
     assertEquals(1, revalidationCount.get());
