@@ -799,6 +799,7 @@ public class PushPredicateIntoTableScan implements PlanOptimizer {
                               expression, tableScanNode.getAssignments()))
                   .collect(Collectors.toList()),
               attributeColumns,
+              Collections.emptyList(),
               queryContext,
               tableScanNode.getPlanNodeId());
       final DeviceEntryDataSet deviceEntryDataSet = deviceEntryDataSetResult.getDataSet();

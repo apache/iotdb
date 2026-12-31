@@ -103,6 +103,8 @@ public enum TSStatusCode {
   TABLE_IN_PRE_DELETE(555),
   COLUMN_IN_PRE_DELETE(556),
   COLUMN_IN_PRE_ALTER(557),
+  // SchemaRegion rejected a first binding because another writer bound a different type.
+  VARIANT_BINDING_CONFLICT(558),
   ONLY_LOGICAL_VIEW(560),
 
   // Storage Engine

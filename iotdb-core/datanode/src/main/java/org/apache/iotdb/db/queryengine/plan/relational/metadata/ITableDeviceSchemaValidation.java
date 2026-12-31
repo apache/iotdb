@@ -67,36 +67,31 @@ public interface ITableDeviceSchemaValidation {
    */
   List<Object[]> getAttributeValueList();
 
-  /**
-   * @return names of the variant columns carried by this statement, in request order, empty if the
-   *     statement carries no variant column.
-   */
+  /** Names of the VARIANT fields carried by this statement, in request order. */
   default List<String> getVariantColumnNameList() {
     return Collections.emptyList();
   }
 
   /**
-   * @return for each device, the concrete types written to the VARIANT columns, aligned with {@link
-   *     #getVariantColumnNameList()}; a null array or a null element means the column is not
-   *     written for that device. The alignment with the device list and {@link
-   *     #getVariantColumnNameList()} is guaranteed by the implementation. Empty if the statement
-   *     carries no variant column.
+   * Candidate types in {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()} order.
+   * Each entry starts with the first non-null input type, or null for all-null inputs. Treat the
+   * arrays as read-only and use {@link #setVariantColumnType} to apply existing bindings.
    */
   default List<TSDataType[]> getVariantColumnTypeList() {
     return Collections.emptyList();
   }
 
   /**
-   * Replaces the concrete type written to the variant column of the device with the type bound by
-   * the SchemaRegion. It is only called when the bound type differs from the written type; the
-   * bound type may be incompatible with the written type, and the implementation decides whether to
-   * convert the value or report a failure.
-   *
-   * @param deviceIndex index of the device in {@link #getDeviceIdList()}
-   * @param variantColumnIndex index of the variant column in {@link #getVariantColumnNameList()}
-   * @param boundType the type bound by the SchemaRegion
+   * Apply a SchemaRegion binding before {@link #validateVariantValues()}. The indices refer to
+   * {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()}, respectively.
    */
   default void setVariantColumnType(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
-    // do nothing
+    throw new UnsupportedOperationException();
   }
+
+  /**
+   * Validate values after applying existing bindings and before creating devices, updating
+   * attributes or registering new types. Only all-null inputs may remain unbound.
+   */
+  default void validateVariantValues() {}
 }

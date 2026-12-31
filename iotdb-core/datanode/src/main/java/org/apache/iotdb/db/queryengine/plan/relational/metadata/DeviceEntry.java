@@ -115,7 +115,7 @@ public abstract class DeviceEntry implements Accountable {
       attributeColumnValues[attributeColumnValues.length - size - 1] =
           deserializeBinary(byteBuffer);
     }
-    return constructDeviceEntry(iDeviceID, attributeColumnValues, readInt(byteBuffer));
+    return constructDeviceEntry(iDeviceID, attributeColumnValues, readInt(byteBuffer), byteBuffer);
   }
 
   public static DeviceEntry deserialize(final byte[] bytes) {
@@ -154,16 +154,19 @@ public abstract class DeviceEntry implements Accountable {
 
   public enum DeviceEntryType {
     ALIGNED,
-    NON_ALIGNED
+    NON_ALIGNED,
+    VARIANT_ALIGNED
   }
 
   private static DeviceEntry constructDeviceEntry(
-      IDeviceID deviceID, Binary[] attributeColumnValues, int ordinal) {
+      IDeviceID deviceID, Binary[] attributeColumnValues, int ordinal, ByteBuffer byteBuffer) {
     switch (DeviceEntryType.values()[ordinal]) {
       case ALIGNED:
         return new AlignedDeviceEntry(deviceID, attributeColumnValues);
       case NON_ALIGNED:
         return new NonAlignedDeviceEntry(deviceID, attributeColumnValues);
+      case VARIANT_ALIGNED:
+        return VariantAlignedDeviceEntry.deserialize(deviceID, attributeColumnValues, byteBuffer);
       default:
         throw new UnsupportedOperationException(
             String.format(

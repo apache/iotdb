@@ -39,6 +39,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesReq;
 import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesResp;
 import org.apache.iotdb.confignode.rpc.thrift.TGetTemplateResp;
 import org.apache.iotdb.confignode.rpc.thrift.TSetSchemaTemplateReq;
+import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
@@ -105,6 +106,13 @@ public class ClusterTemplateManager implements ITemplateManager {
 
   @Override
   public TSStatus createSchemaTemplate(CreateSchemaTemplateStatement statement) {
+    if (statement.getDataTypes().contains(TSDataType.VARIANT)) {
+      return RpcUtils.getStatus(
+          TSStatusCode.CREATE_TEMPLATE_ERROR,
+          String.format(
+              DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATATYPE_ARG_42D9A3BC,
+              TSDataType.VARIANT));
+    }
     TCreateSchemaTemplateReq req = constructTCreateSchemaTemplateReq(statement);
     try (ConfigNodeClient configNodeClient =
         CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {

@@ -88,11 +88,14 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
    * @param expressionList device filter in conj style, need to remove all the deviceId filter after
    *     index scanning
    * @param attributeColumns attribute column names
+   * @param variantColumns VARIANT field column names involved in this query, in a fixed order;
+   *     empty when none is involved
    */
   DeviceEntryDataSetResult indexScan(
       final QualifiedObjectName tableName,
       final List<Expression> expressionList,
       final List<String> attributeColumns,
+      final List<String> variantColumns,
       final MPPQueryContext context,
       final PlanNodeId planNodeId);
 
