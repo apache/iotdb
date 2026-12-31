@@ -34,7 +34,6 @@ import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.Compacti
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.AbstractCompactionTask;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.task.CompactionTaskSummary;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.schedule.comparator.DefaultCompactionTaskComparatorImpl;
-import org.apache.iotdb.db.utils.datastructure.FixedPriorityBlockingQueue;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.RateLimiter;
 import org.slf4j.Logger;
@@ -52,6 +51,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
+import java.util.function.IntSupplier;
 
 /** CompactionMergeTaskPoolManager provides a ThreadPool tPro queue and run all compaction tasks. */
 @SuppressWarnings("squid:S6548")
@@ -65,17 +66,16 @@ public class CompactionTaskManager implements IService {
 
   private final IoTDBConfig config = IoTDBDescriptor.getInstance().getConfig();
 
-  // The thread pool that executes the compaction task. The default number of threads for this pool
-  // is 10.
+  // The shared thread pool that executes all compaction workers.
   private WrappedThreadPoolExecutor taskExecutionPool;
   private volatile boolean stopAllCompactionWorker = false;
 
   // The thread pool that executes the sub compaction task.
   private WrappedThreadPoolExecutor subCompactionTaskExecutionPool;
 
-  private final FixedPriorityBlockingQueue<AbstractCompactionTask> candidateCompactionTaskQueue =
-      new CompactionTaskQueue(
-          config.getCandidateCompactionTaskQueueSize(), new DefaultCompactionTaskComparatorImpl());
+  // Candidate queues and logical workers grouped by the storage resource they consume.
+  private final Map<CompactionResourceType, CompactionResource> compactionResources =
+      createCompactionResources();
   // <StorageGroup-DataRegionId,futureSet>, it is used to store all compaction tasks under each
   // virtualStorageGroup
   private final Map<String, Map<AbstractCompactionTask, Future<CompactionTaskSummary>>>
@@ -101,6 +101,28 @@ public class CompactionTaskManager implements IService {
   private volatile boolean init = false;
   private AtomicLong compactionConfigVersion = new AtomicLong(0);
 
+  private enum CompactionResourceType {
+    NORMAL
+  }
+
+  private record CompactionResource(
+      CompactionTaskQueue candidateQueue,
+      IntSupplier workerCountSupplier,
+      BiFunction<Integer, CompactionTaskQueue, CompactionWorker> workerFactory) {}
+
+  private Map<CompactionResourceType, CompactionResource> createCompactionResources() {
+    Map<CompactionResourceType, CompactionResource> resources =
+        new EnumMap<>(CompactionResourceType.class);
+    int queueSize = config.getCandidateCompactionTaskQueueSize();
+    resources.put(
+        CompactionResourceType.NORMAL,
+        new CompactionResource(
+            new CompactionTaskQueue(queueSize, new DefaultCompactionTaskComparatorImpl()),
+            () -> Math.max(1, config.getCompactionThreadCount()),
+            CompactionWorker::new));
+    return resources;
+  }
+
   public static CompactionTaskManager getInstance() {
     return INSTANCE;
   }
@@ -121,9 +143,12 @@ public class CompactionTaskManager implements IService {
   public synchronized void start() {
     if (!init) {
       initThreadPool();
-      candidateCompactionTaskQueue.regsitPollLastHook(
-          AbstractCompactionTask::resetCompactionCandidateStatusForAllSourceFiles);
-      candidateCompactionTaskQueue.regsitPollLastHook(AbstractCompactionTask::handleTaskCleanup);
+      for (CompactionResource resource : compactionResources.values()) {
+        CompactionTaskQueue queue = resource.candidateQueue();
+        queue.regsitPollLastHook(
+            AbstractCompactionTask::resetCompactionCandidateStatusForAllSourceFiles);
+        queue.regsitPollLastHook(AbstractCompactionTask::handleTaskCleanup);
+      }
       init = true;
     }
     logger.info(StorageEngineMessages.COMPACTION_TASK_MANAGER_STARTED);
@@ -134,22 +159,35 @@ public class CompactionTaskManager implements IService {
   }
 
   private void initThreadPool() {
-    int compactionThreadNum = IoTDBDescriptor.getInstance().getConfig().getCompactionThreadCount();
+    int totalWorkerNum = compactionResources.values().stream().mapToInt(this::getWorkerCount).sum();
     this.taskExecutionPool =
         (WrappedThreadPoolExecutor)
             IoTDBThreadPoolFactory.newFixedThreadPool(
-                compactionThreadNum, ThreadName.COMPACTION_WORKER.getName());
+                totalWorkerNum, ThreadName.COMPACTION_WORKER.getName());
     this.taskExecutionPool.disableErrorLog();
     this.subCompactionTaskExecutionPool =
         (WrappedThreadPoolExecutor)
             IoTDBThreadPoolFactory.newFixedThreadPool(
-                compactionThreadNum
+                totalWorkerNum
                     * IoTDBDescriptor.getInstance().getConfig().getSubCompactionTaskNum(),
                 ThreadName.COMPACTION_SUB_TASK.getName());
     this.subCompactionTaskExecutionPool.disableErrorLog();
-    for (int i = 0; i < compactionThreadNum; ++i) {
-      taskExecutionPool.submit(new CompactionWorker(i, candidateCompactionTaskQueue));
+    int workerId = 0;
+    for (CompactionResource resource : compactionResources.values()) {
+      int workerCount = getWorkerCount(resource);
+      for (int i = 0; i < workerCount; ++i) {
+        taskExecutionPool.submit(
+            resource.workerFactory().apply(workerId++, resource.candidateQueue()));
+      }
     }
+  }
+
+  private int getWorkerCount(CompactionResource resource) {
+    return Math.max(0, resource.workerCountSupplier().getAsInt());
+  }
+
+  private void clearCandidateQueues() {
+    compactionResources.values().forEach(resource -> resource.candidateQueue().clear());
   }
 
   @Override
@@ -161,7 +199,7 @@ public class CompactionTaskManager implements IService {
       logger.info(StorageEngineMessages.WAITING_TASK_EXECUTION_POOL_SHUTDOWN);
       waitTermination();
       databaseTasks.clear();
-      candidateCompactionTaskQueue.clear();
+      clearCandidateQueues();
     }
   }
 
@@ -182,7 +220,7 @@ public class CompactionTaskManager implements IService {
     if (taskExecutionPool != null) {
       WrappedThreadPoolExecutor tmpThreadPool = taskExecutionPool;
       taskExecutionPool = null;
-      candidateCompactionTaskQueue.clear();
+      clearCandidateQueues();
       while (true) {
         int totalSize = 0;
         for (Map<AbstractCompactionTask, Future<CompactionTaskSummary>> taskMap :
@@ -247,13 +285,16 @@ public class CompactionTaskManager implements IService {
   public boolean shouldSelectCrossSpaceCompactionTask() {
     // If the queue size accounts for less than 0.8 of the total capacity, select cross space
     // compaction task
-    int waitingQueueRestSize =
-        candidateCompactionTaskQueue.getMaxSize() - candidateCompactionTaskQueue.size();
-    return 5 * waitingQueueRestSize >= candidateCompactionTaskQueue.size();
+    CompactionTaskQueue normalQueue =
+        compactionResources.get(CompactionResourceType.NORMAL).candidateQueue();
+    int waitingQueueRestSize = normalQueue.getMaxSize() - normalQueue.size();
+    return 5 * waitingQueueRestSize >= normalQueue.size();
   }
 
   public boolean isWaitingQueueFull() {
-    return candidateCompactionTaskQueue.size() == candidateCompactionTaskQueue.getMaxSize();
+    return compactionResources.values().stream()
+        .map(CompactionResource::candidateQueue)
+        .anyMatch(queue -> queue.size() == queue.getMaxSize());
   }
 
   /**
@@ -266,19 +307,27 @@ public class CompactionTaskManager implements IService {
   public synchronized boolean addTaskToWaitingQueue(AbstractCompactionTask compactionTask)
       throws InterruptedException {
     if (!init
-        || candidateCompactionTaskQueue.contains(compactionTask)
+        || compactionResources.values().stream()
+            .anyMatch(resource -> resource.candidateQueue().contains(compactionTask))
         || isTaskRunning(compactionTask)
         || compactionTask.getCompactionConfigVersion() < getCurrentCompactionConfigVersion()
         || !compactionTask.setSourceFilesToCompactionCandidate()) {
       return false;
     }
+
+    CompactionResourceType resourceType = getResourceType(compactionTask);
+    CompactionTaskQueue targetQueue = compactionResources.get(resourceType).candidateQueue();
     try {
-      candidateCompactionTaskQueue.put(compactionTask);
+      targetQueue.put(compactionTask);
     } catch (InterruptedException | RuntimeException e) {
       compactionTask.resetCompactionCandidateStatusForAllSourceFiles();
       throw e;
     }
     return true;
+  }
+
+  private CompactionResourceType getResourceType(AbstractCompactionTask task) {
+    return CompactionResourceType.NORMAL;
   }
 
   private boolean isTaskRunning(AbstractCompactionTask task) {
@@ -357,7 +406,7 @@ public class CompactionTaskManager implements IService {
 
     databaseTasks.remove(databaseName);
 
-    candidateCompactionTaskQueue.clear();
+    clearCandidateQueues();
     return compactionTaskOfCurSG;
   }
 
@@ -379,11 +428,13 @@ public class CompactionTaskManager implements IService {
   }
 
   public int getTotalTaskCount() {
-    return getExecutingTaskCount() + candidateCompactionTaskQueue.size();
+    return getExecutingTaskCount() + getCompactionCandidateTaskCount();
   }
 
   public int getCompactionCandidateTaskCount() {
-    return candidateCompactionTaskQueue.size();
+    return compactionResources.values().stream()
+        .mapToInt(resource -> resource.candidateQueue().size())
+        .sum();
   }
 
   public synchronized List<AbstractCompactionTask> getRunningCompactionTaskList() {
@@ -409,8 +460,11 @@ public class CompactionTaskManager implements IService {
 
   private void getWaitingTaskStatus(
       Map<CompactionTaskType, Map<CompactionTaskStatus, Integer>> statistic) {
-    List<AbstractCompactionTask> waitingTaskList =
-        this.candidateCompactionTaskQueue.getAllElementAsList();
+    List<AbstractCompactionTask> waitingTaskList = new ArrayList<>();
+    compactionResources
+        .values()
+        .forEach(
+            resource -> waitingTaskList.addAll(resource.candidateQueue().getAllElementAsList()));
     for (AbstractCompactionTask task : waitingTaskList) {
       statistic
           .computeIfAbsent(
@@ -472,7 +526,7 @@ public class CompactionTaskManager implements IService {
     }
     initThreadPool();
     finishedTaskNum.set(0);
-    candidateCompactionTaskQueue.clear();
+    clearCandidateQueues();
     init = true;
     stopAllCompactionWorker = false;
     logger.info(StorageEngineMessages.COMPACTION_TASK_MANAGER_STARTED);
@@ -480,7 +534,7 @@ public class CompactionTaskManager implements IService {
 
   @TestOnly
   public void clearCandidateQueue() {
-    candidateCompactionTaskQueue.clear();
+    clearCandidateQueues();
   }
 
   @TestOnly

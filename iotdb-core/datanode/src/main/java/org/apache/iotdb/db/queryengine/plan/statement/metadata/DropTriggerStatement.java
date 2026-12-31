@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.List;
 
 public class DropTriggerStatement extends Statement implements IConfigStatement {
+  private boolean ifExistsCondition;
   private final String triggerName;
 
   public DropTriggerStatement(String triggerName) {
@@ -40,6 +41,14 @@ public class DropTriggerStatement extends Statement implements IConfigStatement 
 
   public String getTriggerName() {
     return triggerName;
+  }
+
+  public boolean hasIfExistsCondition() {
+    return ifExistsCondition;
+  }
+
+  public void setIfExists(boolean ifExistsCondition) {
+    this.ifExistsCondition = ifExistsCondition;
   }
 
   @Override

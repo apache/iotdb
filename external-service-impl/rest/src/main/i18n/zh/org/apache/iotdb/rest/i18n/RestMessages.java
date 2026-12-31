@@ -134,8 +134,19 @@ public final class RestMessages {
 
   public static final String EXCEPTION_THRIFT_SERVICE_IS_UNAVAILABLE_6DF40C0F = "Thrift 服务不可用";
 
+  public static final String LOG_REST_LOGIN_FOR_USER_ARG_ID_ARG_RETURNED_ARG_ARG_0016B875 =
+      "用户 %s（ID=%d）的 REST 登录返回 %d（%s）";
+
   public static final String EXCEPTION_ILLEGAL_FORMAT_OF_AUTHORIZATION_HEADER_D34F8A26 =
       "授权请求头格式无效。";
 
   public static final String EXCEPTION_INVALID_TIME_ZONE_ARG_43D4C03A = "无效的时区：%s";
+
+  // --- ExceptionHandler (v1 / v2 / table) ---
+  public static final String LOG_STATUS_CODE_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_AF21F9FC =
+      "状态码：%s，REST 请求：\"%s\" 执行失败，原因：%s";
+
+  public static final String
+      LOG_STATUS_CODE_ARG_QUERYID_ARG_REST_REQUEST_ARG_FAILED_BECAUSE_ARG_63CE846C =
+          "状态码：%s，queryId：%s，REST 请求：\"%s\" 执行失败，原因：%s";
 }

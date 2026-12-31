@@ -126,6 +126,23 @@ public class UDFInfo implements SnapshotProcessor {
             ConfigNodeMessages.FAILED_TO_DROP_UDF_THIS_UDF_HAS_NOT_BEEN_CREATED, udfName));
   }
 
+  /**
+   * Validate whether the UDF can be dropped, and return whether the drop can be skipped because the
+   * UDF does not exist and the IF EXISTS condition is set.
+   */
+  public boolean validateBeforeDropping(Model model, String udfName, boolean isSetIfExistsCondition)
+      throws UDFManagementException {
+    if (udfTable.containsUDF(model, udfName)) {
+      return false;
+    }
+    if (isSetIfExistsCondition) {
+      return true;
+    }
+    throw new UDFManagementException(
+        String.format(
+            ConfigNodeMessages.FAILED_TO_DROP_UDF_THIS_UDF_HAS_NOT_BEEN_CREATED, udfName));
+  }
+
   public boolean needToSaveJar(String jarName) {
     return jarMetaKeeper.needToSaveJar(jarName);
   }

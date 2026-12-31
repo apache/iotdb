@@ -109,6 +109,14 @@ public class IoTDBPipeReceiverAutoCreateDisabledIT extends AbstractPipeTreeModel
       final QueryResult firstQueryResult = queryForResult(statement, firstSelectSql);
       statement.execute(createSecondDatabaseSql);
       statement.execute(createSecondTimeSeriesSql);
+
+      // The receiver cannot create schema from inserts, so wait for Pipe's schema transfer first.
+      TestUtils.assertDataEventuallyOnEnv(
+          receiverEnv,
+          "count timeseries root.test.ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz1.**",
+          "count(timeseries),",
+          new HashSet<>(Arrays.asList("1,")));
+
       statement.execute(insertSecondSql);
       final QueryResult secondQueryResult = queryForResult(statement, secondSelectSql);
 

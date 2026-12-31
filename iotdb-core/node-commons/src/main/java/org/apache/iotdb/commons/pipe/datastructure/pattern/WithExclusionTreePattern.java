@@ -111,7 +111,7 @@ public class WithExclusionTreePattern extends TreePattern {
 
   @Override
   public List<PartialPath> getBaseInclusionPaths() {
-    throw new UnsupportedOperationException();
+    return inclusionPattern.getBaseInclusionPaths();
   }
 
   @Override

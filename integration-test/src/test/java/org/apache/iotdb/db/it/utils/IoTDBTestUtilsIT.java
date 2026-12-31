@@ -42,6 +42,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -114,7 +115,7 @@ public class IoTDBTestUtilsIT {
     assertTrue(TestUtils.showDatabasesWithRetry(statement).isEmpty());
 
     assertEquals(2, queryCount.get());
-    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, lastQueryTimeout.get());
     assertEquals(120, queryTimeout.get());
   }
 
@@ -125,8 +126,18 @@ public class IoTDBTestUtilsIT {
       final String dialect = tableModel ? BaseEnv.TABLE_SQL_DIALECT : BaseEnv.TREE_SQL_DIALECT;
       try (final Connection connection = EnvFactory.getEnv().getConnection(dialect);
           final Statement statement = connection.createStatement()) {
-        final String create = "CREATE DATABASE " + database;
+        final String create =
+            "CREATE DATABASE " + (tableModel ? database.toUpperCase(Locale.ROOT) : database);
         statement.execute(create);
+        if (tableModel) {
+          statement.execute(
+              "CREATE TABLE " + database + ".readings (device STRING TAG, value INT64 FIELD)");
+          statement.execute("INSERT INTO " + database + ".readings VALUES (1, 'device1', 1)");
+        } else {
+          statement.execute(
+              "CREATE TIMESERIES " + database + ".d1.s1 WITH DATATYPE=INT64, ENCODING=PLAIN");
+        }
+        TestUtils.awaitDatabaseRegionsRunningIfExists(EnvFactory.getEnv(), database, tableModel);
         final AtomicBoolean observedEmpty = new AtomicBoolean();
         final AtomicBoolean recreated = new AtomicBoolean();
         final Statement racingStatement =
@@ -151,6 +162,7 @@ public class IoTDBTestUtilsIT {
                     });
 
         TestUtils.cleanUserDatabases(racingStatement, tableModel);
+        TestUtils.waitForUserDatabaseRegionsAbsent(statement, tableModel);
 
         assertTrue("Cleanup returned before the late load", recreated.get());
         assertFalse(TestUtils.showDatabasesWithRetry(statement).contains(database));
@@ -173,7 +185,7 @@ public class IoTDBTestUtilsIT {
     TestUtils.waitForDatabasesAbsent(statement, Collections.singletonList("root.test"));
 
     assertEquals(2, queryCount.get());
-    assertEquals(60, lastQueryTimeout.get());
+    assertEquals(120, lastQueryTimeout.get());
     assertEquals(120, queryTimeout.get());
   }
 

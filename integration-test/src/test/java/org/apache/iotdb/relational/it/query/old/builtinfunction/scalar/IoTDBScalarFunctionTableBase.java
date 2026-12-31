@@ -306,6 +306,13 @@ public abstract class IoTDBScalarFunctionTableBase extends IoTDBCastFunctionTabl
         "INSERT INTO trimTable(Time,device_id,s1) values(3, 'd1', '  Test  ')",
         "INSERT INTO trimTable(Time,device_id,s9) values(2, 'd1', 'xy')",
         "INSERT INTO trimTable(Time,device_id,s9) values(3, 'd1', ' T')",
+        // U+3000 (full-width space) is E3 80 80 in UTF-8. Its bytes also occur in '一' (E4 B8 80)
+        // and '「' (E3 80 8C); 'é' (C3 A9) shares its first byte with 'è' (C3 A8).
+        "create table trimUnicodeTable(device_id STRING TAG, s STRING FIELD, t TEXT FIELD, c STRING FIELD)",
+        "INSERT INTO trimUnicodeTable(Time,device_id,s,t,c) values(1, 'd1', '第一', '第一', '　')",
+        "INSERT INTO trimUnicodeTable(Time,device_id,s,t,c) values(2, 'd1', '「A」', '「A」', '　')",
+        "INSERT INTO trimUnicodeTable(Time,device_id,s,t,c) values(3, 'd1', '一　', '一　', '　')",
+        "INSERT INTO trimUnicodeTable(Time,device_id,s,t,c) values(4, 'd1', 'è', 'è', 'é')",
         // upperSQL
         "create table upperTable(device_id STRING TAG, s1 TEXT FIELD, s2 INT32 FIELD, s3 INT64 FIELD, s4 FLOAT FIELD, s5 DOUBLE FIELD, s6 BOOLEAN FIELD, s7 DATE FIELD, s8 TIMESTAMP FIELD, s9 STRING FIELD, s10 BLOB FIELD)",
         "INSERT INTO upperTable(Time,device_id,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10) values(1, 'd1', 'abcd', 1, 1, 1, 1, true, '2021-10-01', 1633046400000, 'abcd', X'abcd')",
@@ -1835,6 +1842,58 @@ public abstract class IoTDBScalarFunctionTableBase extends IoTDBCastFunctionTabl
   }
 
   @Test
+  public void regexpLikeNestedQuantifierBoundedTest() {
+    final String table = "regexpLikeBoundedTable";
+    final String longMismatch = "a".repeat(3000) + "b";
+    try (Connection connection = EnvFactory.getEnv().getTableConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("USE " + DATABASE_NAME);
+      statement.execute(
+          "CREATE TABLE " + table + "(device_id STRING TAG, s1 TEXT FIELD, s2 STRING FIELD)");
+      statement.execute(
+          "INSERT INTO "
+              + table
+              + "(time, device_id, s1, s2) VALUES (1, 'd1', '"
+              + longMismatch
+              + "', '(a+)+s')");
+    } catch (SQLException e) {
+      fail(e.getMessage());
+    }
+
+    try {
+      tableResultSetEqualTest(
+          "SELECT regexp_like(s1, 'a+b') FROM " + table,
+          new String[] {"_col0"},
+          new String[] {"true,"},
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT regexp_like(s1, '(a+)+s') FROM " + table,
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT regexp_like(s1, s2) FROM " + table,
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT regexp_like('" + longMismatch + "', '(a+)+s') FROM " + table,
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+      tableAssertTestFail(
+          "SELECT s1 FROM " + table + " WHERE regexp_like(s1, '(a+)+s')",
+          TSStatusCode.SEMANTIC_ERROR.getStatusCode() + ": Pattern access threshold exceeded",
+          DATABASE_NAME);
+    } finally {
+      try (Connection connection = EnvFactory.getEnv().getTableConnection();
+          Statement statement = connection.createStatement()) {
+        statement.execute("USE " + DATABASE_NAME);
+        statement.execute("DROP TABLE IF EXISTS " + table);
+      } catch (SQLException ignored) {
+        // best-effort cleanup
+      }
+    }
+  }
+
+  @Test
   public void signTestNormal() {
     // case 1: support INT32, INT64, FLOAT, DOUBLE, TIMESTAMP
     String[] expectedHeader =
@@ -2568,6 +2627,26 @@ public abstract class IoTDBScalarFunctionTableBase extends IoTDBCastFunctionTabl
         "select time,s1,s9,trim(BOTH s9 FROM s1), trim(TRAILING s9 FROM s1)from trimTable",
         expectedHeader,
         retArray,
+        DATABASE_NAME);
+  }
+
+  @Test
+  public void trimTestMultiByteTrimCharacter() {
+    // a multi-byte trim character is removed whole and never cuts another character
+    tableResultSetEqualTest(
+        "select trim('　' FROM s), trim(LEADING '　' FROM s), trim(TRAILING '　' FROM s), "
+            + "trim('é' FROM s) from trimUnicodeTable order by time",
+        new String[] {"_col0", "_col1", "_col2", "_col3"},
+        new String[] {
+          "第一,第一,第一,第一,", "「A」,「A」,「A」,「A」,", "一,一　,一,一　,", "è,è,è,è,",
+        },
+        DATABASE_NAME);
+
+    // the same for a trim set taken from a column
+    tableResultSetEqualTest(
+        "select trim(t, c), ltrim(t, c), rtrim(t, c) from trimUnicodeTable order by time",
+        new String[] {"_col0", "_col1", "_col2"},
+        new String[] {"第一,第一,第一,", "「A」,「A」,「A」,", "一,一　,一,", "è,è,è,"},
         DATABASE_NAME);
   }
 

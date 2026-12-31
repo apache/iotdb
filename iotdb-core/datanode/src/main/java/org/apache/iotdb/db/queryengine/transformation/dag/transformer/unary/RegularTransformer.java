@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.queryengine.transformation.dag.transformer.unary;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.transformation.api.LayerReader;
 
@@ -62,7 +63,7 @@ public class RegularTransformer extends UnaryTransformer {
     for (int i = 0; i < count; i++) {
       if (!isNulls[i]) {
         boolean res =
-            pattern.matcher(binaries[i].getStringValue(TSFileConfig.STRING_CHARSET)).find();
+            RegexUtils.find(pattern, binaries[i].getStringValue(TSFileConfig.STRING_CHARSET));
         builder.writeBoolean(res);
       } else {
         builder.appendNull();

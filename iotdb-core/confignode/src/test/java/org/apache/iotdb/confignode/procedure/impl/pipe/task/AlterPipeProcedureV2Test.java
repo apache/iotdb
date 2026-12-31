@@ -36,6 +36,7 @@ import org.apache.iotdb.confignode.procedure.store.ProcedureType;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TPermissionInfoResp;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.utils.PublicBAOS;
@@ -49,10 +50,34 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 public class AlterPipeProcedureV2Test {
+  @Test
+  public void testReplaceRejectsUnknownProcessorWithPaddedSelector() throws Exception {
+    final TAlterPipeReq request =
+        new TAlterPipeReq(
+                "testPipe",
+                Map.of(" PROCESSOR ", "missing-processor"),
+                new HashMap<>(),
+                true,
+                false)
+            .setExtractorAttributes(new HashMap<>());
+    final TestableAlterPipeProcedureV2 procedure =
+        new TestableAlterPipeProcedureV2(request, Mockito.mock(PipeTaskInfo.class));
+    final ConfigNodeProcedureEnv env =
+        Mockito.mock(ConfigNodeProcedureEnv.class, Mockito.RETURNS_DEEP_STUBS);
+    Mockito.when(
+            env.getConfigManager().getPipeManager().getPipePluginCoordinator().getPipePluginInfo())
+        .thenReturn(new PipePluginInfo());
+
+    final PipeException error =
+        assertThrows(PipeException.class, () -> procedure.executeFromValidateTask(env));
+    assertTrue(error.getMessage().contains("missing-processor"));
+  }
+
   @Test
   public void testValidateAuthenticatesNormalizedSourceAndSinkKeys() throws Exception {
     final Map<String, String> sourceAttributes = new HashMap<>();

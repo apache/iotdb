@@ -87,6 +87,8 @@ public class IoTDBJDBCResultSet implements ResultSet {
   private Charset charset = TSFileConfig.STRING_CHARSET;
   private String timeFormat = RpcUtils.DEFAULT_TIME_FORMAT;
   private final long queryId;
+  private final int maxRows;
+  private int rowsReturned;
   private boolean explicitlyClosed = false;
 
   @SuppressWarnings("squid:S107") // ignore Methods should not have too many parameters
@@ -113,6 +115,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
       int totalLength)
       throws SQLException {
     this.queryId = queryId;
+    this.maxRows = statement.getMaxRowsInternal();
     this.ioTDBRpcDataSet =
         new IoTDBRpcDataSet(
             sql,
@@ -233,6 +236,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
             offset,
             totalLength);
     this.statement = (IoTDBStatement) statement;
+    this.maxRows = this.statement.getMaxRowsInternal();
     this.columnTypeList = columnTypeList;
     if (tracingInfo != null) {
       ioTDBRpcTracingInfo = new IoTDBTracingInfo();
@@ -1082,9 +1086,17 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public boolean next() throws SQLException {
     checkOpen();
     try {
-      return ioTDBRpcDataSet.next();
+      if (maxRows == 0) {
+        return ioTDBRpcDataSet.next();
+      }
+      if (ioTDBRpcDataSet.next(maxRows - rowsReturned)) {
+        rowsReturned++;
+        return true;
+      }
+      statement.clearQueryId(queryId);
+      return false;
     } catch (StatementExecutionException | IoTDBConnectionException e) {
-      throw new SQLException(e.getMessage());
+      throw new SQLException(e.getMessage(), e);
     }
   }
 

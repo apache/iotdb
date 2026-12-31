@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.service.metric.enums.Tag;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.ResidentSeriesCounter;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessorInfo;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessorInfoMetrics;
+import org.apache.iotdb.metrics.AbstractMetricService;
 import org.apache.iotdb.metrics.config.MetricConfig;
 import org.apache.iotdb.metrics.config.MetricConfigDescriptor;
 import org.apache.iotdb.metrics.metricsets.IMetricSet;
@@ -44,6 +45,10 @@ import java.util.stream.Collectors;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.fail;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -82,6 +87,68 @@ public class DatabaseMemMetricsTest {
     final IMetricSet first = new DataRegionMetrics(mockDataRegion(1, 100));
     final IMetricSet second = new DataRegionMetrics(mockDataRegion(2, 200));
     checkSumOfTwoOwners(first, second, "database_" + DATABASE, 300, 100);
+  }
+
+  @Test
+  public void testFailedDatabaseMemGaugeRegistrationDoesNotRetainDataRegion() {
+    final DataRegionMetrics failedMetrics = new DataRegionMetrics(mockDataRegion(3, 100));
+    final AbstractMetricService failingService = mock(AbstractMetricService.class);
+    when(failingService.createAutoGauge(
+            eq(Metric.MEM.toString()),
+            any(MetricLevel.class),
+            any(),
+            any(),
+            anyString(),
+            anyString()))
+        .thenThrow(new IllegalStateException("injected gauge registration failure"));
+
+    try {
+      failedMetrics.bindTo(failingService);
+      fail("Expected the injected gauge registration failure");
+    } catch (IllegalStateException expected) {
+      // Expected.
+    }
+
+    final IMetricSet succeedingMetrics = new DataRegionMetrics(mockDataRegion(4, 200));
+    service.addMetricSet(succeedingMetrics);
+    try {
+      assertEquals(200, getMem("database_" + DATABASE).getValue(), 0);
+    } finally {
+      service.removeMetricSet(succeedingMetrics);
+      failedMetrics.unbindFrom(failingService);
+    }
+  }
+
+  @Test
+  public void testFailedChunkMetadataGaugeRegistrationDoesNotRetainProcessorInfo() {
+    final TsFileProcessorInfoMetrics failedMetrics =
+        new TsFileProcessorInfoMetrics(DATABASE, mockTsFileProcessorInfo(100));
+    final AbstractMetricService failingService = mock(AbstractMetricService.class);
+    when(failingService.createAutoGauge(
+            eq(Metric.MEM.toString()),
+            any(MetricLevel.class),
+            any(),
+            any(),
+            anyString(),
+            anyString()))
+        .thenThrow(new IllegalStateException("injected gauge registration failure"));
+
+    try {
+      failedMetrics.bindTo(failingService);
+      fail("Expected the injected gauge registration failure");
+    } catch (IllegalStateException expected) {
+      // Expected.
+    }
+
+    final IMetricSet succeedingMetrics =
+        new TsFileProcessorInfoMetrics(DATABASE, mockTsFileProcessorInfo(200));
+    service.addMetricSet(succeedingMetrics);
+    try {
+      assertEquals(200, getMem("chunkMetaData_" + DATABASE).getValue(), 0);
+    } finally {
+      service.removeMetricSet(succeedingMetrics);
+      failedMetrics.unbindFrom(failingService);
+    }
   }
 
   @Test

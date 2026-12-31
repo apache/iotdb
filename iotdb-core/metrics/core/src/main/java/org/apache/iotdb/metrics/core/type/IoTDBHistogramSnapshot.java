@@ -23,58 +23,35 @@ import org.apache.iotdb.metrics.type.HistogramSnapshot;
 
 import javax.management.ObjectName;
 
-public class IoTDBHistogramSnapshot implements HistogramSnapshot {
+import java.util.function.DoubleSupplier;
 
-  io.micrometer.core.instrument.DistributionSummary distributionSummary;
-  io.micrometer.core.instrument.distribution.HistogramSnapshot histogramSnapshot;
-
-  public IoTDBHistogramSnapshot(
-      io.micrometer.core.instrument.DistributionSummary distributionSummary) {
-    this.distributionSummary = distributionSummary;
-    this.histogramSnapshot = distributionSummary.takeSnapshot();
-  }
-
+record IoTDBHistogramSnapshot(
+    DoubleSupplier total, double mean, double max, double p50, double p99, boolean hasSamples)
+    implements HistogramSnapshot {
   @Override
   public double getValue(double quantile) {
-    int prevIndex = 0;
-    for (int i = 0; i < this.histogramSnapshot.percentileValues().length; i++) {
-      if (this.histogramSnapshot.percentileValues()[i].percentile() <= quantile) {
-        prevIndex = i;
-      }
-      if (this.histogramSnapshot.percentileValues()[i].percentile() >= quantile) {
-        // Find the value of the first matching or most suitable insertion position
-        break;
-      }
-    }
-
-    return this.histogramSnapshot.percentileValues()[prevIndex].value();
+    return quantile >= 0.99 ? p99 : p50;
   }
 
   @Override
   public double getSum() {
-    return this.distributionSummary.totalAmount();
+    // As before, the cumulative sum is read at export time.
+    return total.getAsDouble();
   }
 
   @Override
   public int size() {
-    return this.histogramSnapshot.percentileValues().length;
-  }
-
-  @Override
-  public boolean hasSamples() {
-    io.micrometer.core.instrument.distribution.CountAtBucket[] histogramCounts =
-        histogramSnapshot.histogramCounts();
-    return histogramCounts.length > 0 && histogramCounts[histogramCounts.length - 1].count() > 0;
+    return 2;
   }
 
   @Override
   public double getMax() {
-    return this.histogramSnapshot.max();
+    return max;
   }
 
   @Override
   public double getMean() {
-    return this.histogramSnapshot.mean();
+    return mean;
   }
 
   @Override

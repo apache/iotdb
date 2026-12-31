@@ -31,6 +31,7 @@ import org.apache.iotdb.it.env.MultiEnvFactory;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.awaitility.Awaitility;
 import org.junit.Before;
 import org.junit.ClassRule;
 import org.junit.rules.ExternalResource;
@@ -42,8 +43,10 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** For pipe tests whose cluster configuration stays constant across all methods in a class. */
 public abstract class AbstractPipeTableModelSharedClusterIT
@@ -126,6 +129,8 @@ public abstract class AbstractPipeTableModelSharedClusterIT
       // pipe can recreate the receiver's data during cleanup and contaminate the next method.
       dropUserPipes(senderEnv);
       dropUserPipes(receiverEnv);
+      waitForUserPipesAbsent(senderEnv);
+      waitForUserPipesAbsent(receiverEnv);
       resetCatalog(senderEnv);
       resetCatalog(receiverEnv);
     } catch (Exception e) {
@@ -159,6 +164,36 @@ public abstract class AbstractPipeTableModelSharedClusterIT
     }
   }
 
+  private static void waitForUserPipesAbsent(final BaseEnv env) throws Exception {
+    for (final boolean tableModel : new boolean[] {false, true}) {
+      Awaitility.await()
+          .alias("user " + (tableModel ? "table" : "tree") + " pipes stopped")
+          .pollInSameThread()
+          .pollDelay(0, TimeUnit.MILLISECONDS)
+          .pollInterval(500, TimeUnit.MILLISECONDS)
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                try (final SyncConfigNodeIServiceClient client =
+                    (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
+                  final TShowPipeResp response =
+                      client.showPipe(
+                          new TShowPipeReq()
+                              .setIsTableModel(tableModel)
+                              .setUserName(SessionConfig.DEFAULT_USER));
+                  assertEquals(
+                      TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+                  final List<String> userPipeIds =
+                      response.getPipeInfoList().stream()
+                          .map(TShowPipeInfo::getId)
+                          .filter(id -> !id.startsWith(PipeStaticMeta.SYSTEM_PIPE_PREFIX))
+                          .toList();
+                  assertTrue("User pipes are still present: " + userPipeIds, userPipeIds.isEmpty());
+                }
+              });
+    }
+  }
+
   private static void resetCatalog(final BaseEnv env) throws Exception {
     for (final String dialect :
         new String[] {BaseEnv.TREE_SQL_DIALECT, BaseEnv.TABLE_SQL_DIALECT}) {
@@ -166,6 +201,7 @@ public abstract class AbstractPipeTableModelSharedClusterIT
           final Statement statement = connection.createStatement()) {
         final boolean tableModel = BaseEnv.TABLE_SQL_DIALECT.equals(dialect);
         TestUtils.cleanUserDatabases(statement, tableModel);
+        TestUtils.waitForUserDatabaseRegionsAbsent(statement, tableModel);
         if (BaseEnv.TREE_SQL_DIALECT.equals(dialect)) {
           deleteUsersAndRoles(statement);
         }

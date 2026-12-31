@@ -22,6 +22,9 @@ package org.apache.iotdb.subscription.it.consensus.local.tablemodel;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionCommitContext;
+import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
+import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
 import org.apache.iotdb.session.subscription.ISubscriptionTableSession;
 import org.apache.iotdb.session.subscription.SubscriptionTableSessionBuilder;
 import org.apache.iotdb.session.subscription.consumer.table.SubscriptionTablePullConsumer;
@@ -30,14 +33,18 @@ import org.apache.iotdb.session.subscription.payload.PollResult;
 import org.apache.iotdb.session.subscription.payload.SubscriptionMessage;
 import org.apache.iotdb.session.subscription.payload.SubscriptionRecordHandler;
 
+import org.apache.tsfile.enums.ColumnCategory;
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.read.query.dataset.ResultSet;
+import org.apache.tsfile.write.record.Tablet;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionFactory;
 import org.junit.Assert;
 
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -59,6 +66,7 @@ final class ConsensusSubscriptionTableITSupport {
   private static final Duration DEFAULT_POLL_TIMEOUT = Duration.ofSeconds(1);
   private static final Duration DEFAULT_DRAIN_TIMEOUT = Duration.ofMinutes(2);
   private static final long ALTER_PROBE_INSERT_INTERVAL_MS = 1_000L;
+  private static final long TIME_PARTITION_GAP = 604_800_001L;
   private static final int QUIET_ROUNDS_AFTER_DATA = 3;
   private static final int QUIET_ROUNDS_WITHOUT_DATA = 8;
 
@@ -241,6 +249,45 @@ final class ConsensusSubscriptionTableITSupport {
     return rowKeys;
   }
 
+  static Set<String> insertRowsAsTabletAcrossTimePartitions(
+      final String database,
+      final String tableName,
+      final long startTimestampInclusive,
+      final int rowCount,
+      final int rowsPerTimePartition,
+      final boolean flush)
+      throws Exception {
+    final Set<String> rowKeys = new LinkedHashSet<>();
+
+    try (final ITableSession session = EnvFactory.getEnv().getTableSessionConnection()) {
+      session.executeNonQueryStatement("use " + database);
+      final Tablet tablet =
+          new Tablet(
+              tableName,
+              Arrays.asList("tag1", "s1"),
+              Arrays.asList(TSDataType.STRING, TSDataType.INT64),
+              Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+              rowCount);
+      for (int row = 0; row < rowCount; row++) {
+        final long timestamp =
+            startTimestampInclusive
+                + (row / rowsPerTimePartition) * TIME_PARTITION_GAP
+                + row % rowsPerTimePartition;
+        final int rowIndex = tablet.getRowSize();
+        tablet.addTimestamp(rowIndex, timestamp);
+        tablet.addValue("tag1", rowIndex, tableName + "_tag");
+        tablet.addValue("s1", rowIndex, timestamp * 10L);
+        rowKeys.add(rowKey(database, tableName, timestamp));
+      }
+      session.insert(tablet);
+      if (flush) {
+        session.executeNonQueryStatement("flush");
+      }
+    }
+
+    return rowKeys;
+  }
+
   static Set<String> insertRows(
       final String database,
       final String tableName,
@@ -305,6 +352,40 @@ final class ConsensusSubscriptionTableITSupport {
         .untilAsserted(
             () -> {
               pollAndCommitOnce(consumer, pollTimeout, consumed, emptyRounds);
+              Assert.assertTrue(
+                  atLeastTimeoutMessage(expectedUniqueRows, consumed),
+                  hasDrainedAtLeast(consumed, expectedUniqueRows, emptyRounds.get()));
+            });
+
+    return consumed;
+  }
+
+  static ConsumedRecords pollAndCommitUntilAtLeast(
+      final List<SubscriptionTablePullConsumer> consumers,
+      final int expectedUniqueRows,
+      final int maxPollRounds,
+      final Duration pollTimeout)
+      throws Exception {
+    final ConsumedRecords consumed = new ConsumedRecords();
+    final AtomicInteger emptyRounds = new AtomicInteger(0);
+    awaitDrain(maxPollRounds, pollTimeout)
+        .untilAsserted(
+            () -> {
+              boolean receivedMessages = false;
+              for (final SubscriptionTablePullConsumer consumer : consumers) {
+                final List<SubscriptionMessage> messages = consumer.poll(pollTimeout);
+                if (messages.isEmpty()) {
+                  continue;
+                }
+                receivedMessages = true;
+                consumed.merge(consumeMessages(messages));
+                consumer.commitSync(messages);
+              }
+              if (receivedMessages) {
+                emptyRounds.set(0);
+              } else {
+                emptyRounds.incrementAndGet();
+              }
               Assert.assertTrue(
                   atLeastTimeoutMessage(expectedUniqueRows, consumed),
                   hasDrainedAtLeast(consumed, expectedUniqueRows, emptyRounds.get()));
@@ -469,6 +550,30 @@ final class ConsensusSubscriptionTableITSupport {
     }
   }
 
+  static void cleanupConsumers(
+      final List<SubscriptionTablePullConsumer> consumers,
+      final String topicName,
+      final String... databases) {
+    if (consumers != null) {
+      for (final SubscriptionTablePullConsumer consumer : consumers) {
+        if (consumer == null) {
+          continue;
+        }
+        try {
+          consumer.unsubscribe(topicName);
+        } catch (final Exception ignored) {
+          // ignored on cleanup
+        }
+        try {
+          consumer.close();
+        } catch (final Exception ignored) {
+          // ignored on cleanup
+        }
+      }
+    }
+    cleanup((SubscriptionTablePullConsumer) null, topicName, databases);
+  }
+
   static void pause(final long millis) {
     try {
       Thread.sleep(millis);
@@ -495,6 +600,10 @@ final class ConsensusSubscriptionTableITSupport {
       throws Exception {
     final ConsumedRecords consumed = new ConsumedRecords();
     for (final SubscriptionMessage message : messages) {
+      final SubscriptionCommitContext commitContext = message.getCommitContext();
+      if (commitContext != null) {
+        consumed.addWriterProgress(commitContext.getWriterId(), commitContext.getWriterProgress());
+      }
       for (final ResultSet resultSet : message.getResultSets()) {
         final SubscriptionRecordHandler.SubscriptionResultSet subscriptionResultSet =
             (SubscriptionRecordHandler.SubscriptionResultSet) resultSet;
@@ -709,6 +818,9 @@ final class ConsensusSubscriptionTableITSupport {
 
     private final Set<String> rowKeys = new LinkedHashSet<>();
     private final Set<String> duplicateRowKeys = new LinkedHashSet<>();
+    private final Set<WriterId> outOfOrderWriters = new LinkedHashSet<>();
+    private final Map<WriterId, WriterProgress> firstWriterProgress = new LinkedHashMap<>();
+    private final Map<WriterId, WriterProgress> lastWriterProgress = new LinkedHashMap<>();
     private final Set<String> seenColumns = new LinkedHashSet<>();
     private final Set<String> seenColumnSignatures = new LinkedHashSet<>();
     private final Map<String, Integer> rowsPerTable = new LinkedHashMap<>();
@@ -725,8 +837,29 @@ final class ConsensusSubscriptionTableITSupport {
       rowsPerDatabase.merge(databaseName, 1, Integer::sum);
     }
 
+    void addWriterProgress(final WriterId writerId, final WriterProgress writerProgress) {
+      if (writerId == null || writerProgress == null) {
+        return;
+      }
+      firstWriterProgress.putIfAbsent(writerId, writerProgress);
+      final WriterProgress previousProgress = lastWriterProgress.put(writerId, writerProgress);
+      if (previousProgress != null && compareWriterProgress(writerProgress, previousProgress) < 0) {
+        outOfOrderWriters.add(writerId);
+      }
+    }
+
     void merge(final ConsumedRecords other) {
       rowCount += other.rowCount;
+      outOfOrderWriters.addAll(other.outOfOrderWriters);
+      other.firstWriterProgress.forEach(
+          (writerId, progress) -> {
+            final WriterProgress previousProgress = lastWriterProgress.get(writerId);
+            if (previousProgress != null && compareWriterProgress(progress, previousProgress) < 0) {
+              outOfOrderWriters.add(writerId);
+            }
+            firstWriterProgress.putIfAbsent(writerId, progress);
+          });
+      lastWriterProgress.putAll(other.lastWriterProgress);
       for (final String rowKey : other.rowKeys) {
         if (!rowKeys.add(rowKey)) {
           duplicateRowKeys.add(rowKey);
@@ -740,12 +873,25 @@ final class ConsensusSubscriptionTableITSupport {
           (database, count) -> rowsPerDatabase.merge(database, count, Integer::sum));
     }
 
+    private static int compareWriterProgress(
+        final WriterProgress left, final WriterProgress right) {
+      final int physicalTimeComparison =
+          Long.compare(left.getPhysicalTime(), right.getPhysicalTime());
+      return physicalTimeComparison != 0
+          ? physicalTimeComparison
+          : Long.compare(left.getLocalSeq(), right.getLocalSeq());
+    }
+
     Set<String> getRowKeys() {
       return rowKeys;
     }
 
     Set<String> getDuplicateRowKeys() {
       return duplicateRowKeys;
+    }
+
+    Set<WriterId> getOutOfOrderWriters() {
+      return outOfOrderWriters;
     }
 
     Set<String> getSeenColumns() {

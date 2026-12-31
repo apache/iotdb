@@ -23,6 +23,7 @@ import org.apache.iotdb.calc.execution.schedule.queue.IndexedBlockingQueue;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.exception.CorruptedTsFileException;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.execution.schedule.task.DriverTask;
@@ -36,6 +37,7 @@ import java.io.IOException;
 import java.time.format.DateTimeParseException;
 
 import static org.apache.iotdb.rpc.TSStatusCode.DATE_OUT_OF_RANGE;
+import static org.apache.iotdb.rpc.TSStatusCode.SEMANTIC_ERROR;
 
 /** An abstract executor for {@link DriverTask}. */
 public abstract class AbstractDriverThread extends Thread implements Closeable {
@@ -129,6 +131,10 @@ public abstract class AbstractDriverThread extends Thread implements Closeable {
               next.setAbortCause(
                   new IoTDBRuntimeException(
                       rootCause.getMessage(), DATE_OUT_OF_RANGE.getStatusCode(), true));
+            } else if (RegexUtils.isPatternAccessThresholdExceeded(rootCause)) {
+              next.setAbortCause(
+                  new IoTDBRuntimeException(
+                      rootCause.getMessage(), SEMANTIC_ERROR.getStatusCode(), true));
             } else {
               logger.warn(DataNodeQueryMessages.EXECUTEFAILED, rootCause);
               next.setAbortCause(

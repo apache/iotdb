@@ -28,14 +28,16 @@ import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableF
 
 public class DropTriggerTask implements IConfigTask {
   private final String triggerName;
+  private final boolean ifExistsCondition;
 
   public DropTriggerTask(DropTriggerStatement dropTriggerStatement) {
     this.triggerName = dropTriggerStatement.getTriggerName();
+    this.ifExistsCondition = dropTriggerStatement.hasIfExistsCondition();
   }
 
   @Override
   public ListenableFuture<ConfigTaskResult> execute(IConfigTaskExecutor configTaskExecutor)
       throws InterruptedException {
-    return configTaskExecutor.dropTrigger(triggerName);
+    return configTaskExecutor.dropTrigger(triggerName, ifExistsCondition);
   }
 }

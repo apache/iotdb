@@ -19,12 +19,15 @@
 
 package org.apache.iotdb.db.it;
 
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.cluster.env.AbstractEnv;
+import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 
+import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Assert;
@@ -36,10 +39,17 @@ import org.junit.runner.RunWith;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.apache.iotdb.db.utils.constant.TestConstant.count;
 import static org.apache.iotdb.db.utils.constant.TestConstant.maxValue;
@@ -55,6 +65,9 @@ public class IoTDBRecoverIT {
   private static final Logger logger = LoggerFactory.getLogger(IoTDBRecoverIT.class);
 
   private static final String TEMPERATURE_STR = "root.ln.wf01.wt01.temperature";
+  private static final List<String> TEST_DATABASES =
+      Arrays.asList("root.vehicle.d0", "root.vehicle.d1", "root.ln.wf01.wt01");
+  private static final List<String> DATA_DIRECTORIES = Arrays.asList("sequence", "unsequence");
   private static final String[] creationSqls =
       new String[] {
         "CREATE DATABASE root.vehicle.d0",
@@ -100,6 +113,11 @@ public class IoTDBRecoverIT {
   @Before
   public void setUp() throws SQLException {
     // Recreate the same file layout before each recovery on the shared cluster.
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      TestUtils.waitForDatabasesAbsent(statement, TEST_DATABASES);
+    }
+    awaitDatabaseDataRegionsDeleted();
     prepareData();
   }
 
@@ -108,8 +126,40 @@ public class IoTDBRecoverIT {
     // Remove this class's databases so neither recovered data nor schemas reach the next test.
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {
-      statement.execute("DELETE DATABASE root.vehicle.d0, root.vehicle.d1, root.ln.wf01.wt01");
+      for (final String database : TEST_DATABASES) {
+        TestUtils.deleteDatabaseWithRetry(statement, database);
+      }
+      TestUtils.waitForDatabasesAbsent(statement, TEST_DATABASES);
     }
+    awaitDatabaseDataRegionsDeleted();
+  }
+
+  /** Waits for asynchronous DataRegion deletion before the next recovery recreates these names. */
+  private static void awaitDatabaseDataRegionsDeleted() {
+    Awaitility.await()
+        .atMost(2, TimeUnit.MINUTES)
+        .pollInterval(1, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .until(
+            () -> {
+              for (final DataNodeWrapper dataNode : EnvFactory.getEnv().getDataNodeWrapperList()) {
+                for (final String order : DATA_DIRECTORIES) {
+                  for (final String database : TEST_DATABASES) {
+                    final Path databaseDir =
+                        Paths.get(dataNode.getDataNodeDir(), "data", order, database);
+                    if (!Files.isDirectory(databaseDir)) {
+                      continue;
+                    }
+                    try (Stream<Path> regionDirs = Files.list(databaseDir)) {
+                      if (regionDirs.anyMatch(Files::isDirectory)) {
+                        return false;
+                      }
+                    }
+                  }
+                }
+              }
+              return true;
+            });
   }
 
   /**

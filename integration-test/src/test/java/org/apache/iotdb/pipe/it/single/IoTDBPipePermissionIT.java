@@ -34,6 +34,7 @@ import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.pipe.it.dual.tablemodel.TableModelUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.awaitility.Awaitility;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.ClassRule;
@@ -54,6 +55,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 @RunWith(IoTDBTestRunner.class)
@@ -112,6 +115,7 @@ public class IoTDBPipePermissionIT extends AbstractPipeSingleIT {
     }
     try {
       dropPipes(sharedEnv);
+      waitForUserPipesAbsent(sharedEnv);
       resetCatalog(sharedEnv);
     } catch (Exception e) {
       throw new AssertionError("Failed to reset shared permission test cluster", e);
@@ -146,11 +150,13 @@ public class IoTDBPipePermissionIT extends AbstractPipeSingleIT {
     try (final Connection connection = env.getConnection(BaseEnv.TABLE_SQL_DIALECT);
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, true);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, true);
     }
 
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, false);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, false);
 
       for (final String type : new String[] {"user", "role"}) {
         final List<String> names = new ArrayList<>();
@@ -166,6 +172,36 @@ public class IoTDBPipePermissionIT extends AbstractPipeSingleIT {
           statement.execute("drop " + type + " `" + name.replace("`", "``") + "`");
         }
       }
+    }
+  }
+
+  private static void waitForUserPipesAbsent(final BaseEnv env) throws Exception {
+    for (final boolean tableModel : new boolean[] {false, true}) {
+      Awaitility.await()
+          .alias("user " + (tableModel ? "table" : "tree") + " pipes stopped")
+          .pollInSameThread()
+          .pollDelay(0, TimeUnit.MILLISECONDS)
+          .pollInterval(500, TimeUnit.MILLISECONDS)
+          .atMost(120, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                try (final SyncConfigNodeIServiceClient client =
+                    (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
+                  final TShowPipeResp response =
+                      client.showPipe(
+                          new TShowPipeReq()
+                              .setIsTableModel(tableModel)
+                              .setUserName(SessionConfig.DEFAULT_USER));
+                  assertEquals(
+                      TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+                  final List<String> userPipeIds =
+                      response.getPipeInfoList().stream()
+                          .map(TShowPipeInfo::getId)
+                          .filter(id -> !id.startsWith(PipeStaticMeta.SYSTEM_PIPE_PREFIX))
+                          .toList();
+                  assertTrue("User pipes are still present: " + userPipeIds, userPipeIds.isEmpty());
+                }
+              });
     }
   }
 

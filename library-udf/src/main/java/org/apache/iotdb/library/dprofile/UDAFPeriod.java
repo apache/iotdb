@@ -65,15 +65,22 @@ public class UDAFPeriod implements UDTF {
         value.add(value.getLast());
       }
     }
-    double[] corr = autoCorrelation(value.toArray());
+    collector.putInt(0, estimatePeriod(value.toArray()));
+  }
+
+  /** Estimate a period in samples from values in timestamp order. */
+  public int estimatePeriod(double[] values) {
+    double[] corr = autoCorrelation(values);
     int[] peeks = findPeeks(corr).toArray();
     int period = 0;
     if (peeks.length > 1) {
       int[] gap = Util.variation(peeks);
       period = (int) new IntArrayList(gap).median();
     }
-    collector.putInt(0, period);
+    return period;
   }
+
+  private static final double PEAK_TOLERANCE = 1e-9;
 
   private IntArrayList findPeeks(double[] x) {
     int window = 100;
@@ -81,7 +88,9 @@ public class UDAFPeriod implements UDTF {
     peeks.add(0);
     double threshold = 0.5;
     for (int i = 1; i < Math.min(x.length - 1, window); i++) {
-      if (x[i] > x[i - 1] && x[i] > x[i + 1] && x[i] > threshold) {
+      if (x[i] > x[i - 1] + PEAK_TOLERANCE
+          && x[i] > x[i + 1] + PEAK_TOLERANCE
+          && x[i] > threshold) {
         window = i;
         break;
       }
@@ -102,7 +111,7 @@ public class UDAFPeriod implements UDTF {
     double maxValue = -Double.MAX_VALUE;
     int maxIndex = -1;
     for (int i = startIndex; i < endIndex; i++) {
-      if (x[i] > maxValue) {
+      if (x[i] > maxValue + PEAK_TOLERANCE) {
         maxValue = x[i];
         maxIndex = i;
       }
@@ -120,22 +129,30 @@ public class UDAFPeriod implements UDTF {
 
   /** auto correlation (pearson of subseries). */
   private double pearson(double[] x, int subLength) {
-    double sumX = 0;
-    double sumY = 0;
-    double sumXX = 0;
-    double sumYY = 0;
-    double sumXY = 0;
-    int s1 = 0;
-    int s2 = x.length - subLength;
-    for (int i = 0; i < subLength; i++) {
-      sumX += x[s1 + i];
-      sumY += x[s2 + i];
-      sumXX += x[s1 + i] * x[s1 + i];
-      sumYY += x[s2 + i] * x[s2 + i];
-      sumXY += x[s1 + i] * x[s2 + i];
+    if (subLength < 2) {
+      return 0;
     }
-    return (subLength * sumXY - sumX * sumY)
-        / Math.sqrt(subLength * sumXX - sumX * sumX)
-        / Math.sqrt(subLength * sumYY - sumY * sumY);
+    int offset = x.length - subLength;
+    // Work relative to the first value in each subseries to preserve small oscillations
+    // on a large DC offset and make constant series exactly zero.
+    double meanX = 0;
+    double meanY = 0;
+    for (int i = 0; i < subLength; i++) {
+      meanX += x[i] - x[0];
+      meanY += x[offset + i] - x[offset];
+    }
+    meanX /= subLength;
+    meanY /= subLength;
+    double xx = 0;
+    double yy = 0;
+    double xy = 0;
+    for (int i = 0; i < subLength; i++) {
+      double a = (x[i] - x[0]) - meanX;
+      double b = (x[offset + i] - x[offset]) - meanY;
+      xx += a * a;
+      yy += b * b;
+      xy += a * b;
+    }
+    return xx == 0 || yy == 0 ? 0 : xy / Math.sqrt(xx) / Math.sqrt(yy);
   }
 }

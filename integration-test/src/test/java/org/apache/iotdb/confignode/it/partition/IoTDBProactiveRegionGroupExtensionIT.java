@@ -131,6 +131,7 @@ public class IoTDBProactiveRegionGroupExtensionIT {
 
   @Test
   public void testThreeConfigNodesAndDataNodes() throws Exception {
+    ConfigNodeTestUtils.useLongerConfigNodeElectionTimeouts();
     checkProactiveExtension(
         3, 3, ConsensusFactory.RATIS_CONSENSUS, ConsensusFactory.RATIS_CONSENSUS);
   }

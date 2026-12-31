@@ -32,11 +32,13 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.Enumeration;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class LoginLockManager {
   private static final Logger LOGGER = LoggerFactory.getLogger(LoginLockManager.class);
@@ -45,6 +47,9 @@ public class LoginLockManager {
   private final int failedLoginAttempts;
   private int failedLoginAttemptsPerUser;
   private final int passwordLockTimeMinutes;
+
+  private static final long CLEANUP_INTERVAL_NANOS = TimeUnit.MINUTES.toNanos(1);
+  private final AtomicLong lastCleanupNanos = new AtomicLong(System.nanoTime());
 
   // Lock records storage (in-memory only)
   private final ConcurrentMap<Long, UserLockInfo> userLocks = new ConcurrentHashMap<>();
@@ -144,7 +149,11 @@ public class LoginLockManager {
    * @return true if locked, false otherwise
    */
   public boolean checkLock(long userId, String ip) {
-    cleanExpiredLocks(); // Clean expired records (no failures in window)
+    if (failedLoginAttempts == -1 && failedLoginAttemptsPerUser == -1) {
+      return false;
+    }
+    // Only reclaim unrelated entries periodically. The current keys are always checked below.
+    cleanExpiredLocksIfDue(System.nanoTime());
 
     // Exempt users are never locked if request is from localhost
     if (EXEMPT_USERS.contains(userId) && isFromLocalhost(ip)) {
@@ -195,6 +204,9 @@ public class LoginLockManager {
    * @param ip IP address
    */
   public void recordFailure(long userId, String ip) {
+    if (failedLoginAttempts == -1 && failedLoginAttemptsPerUser == -1) {
+      return;
+    }
     // Exempt users from localhost don't get locked
     if (EXEMPT_USERS.contains(userId) && isFromLocalhost(ip)) {
       return;
@@ -251,9 +263,8 @@ public class LoginLockManager {
           });
     }
 
-    // Check for potential attacks
-    if (failedLoginAttempts != -1 || failedLoginAttemptsPerUser != -1) {
-      checkForPotentialAttacks(userId, ip);
+    if (failedLoginAttempts != -1) {
+      checkForPotentialAttacks(userId, ip, cutoffTime);
     }
   }
 
@@ -264,9 +275,12 @@ public class LoginLockManager {
    * @param ip IP address
    */
   public void clearFailure(long userId, String ip) {
-    String userIpKey = buildUserIpKey(userId, ip);
-    userIpLocks.remove(userIpKey);
-    userLocks.remove(userId);
+    if (failedLoginAttempts != -1) {
+      userIpLocks.remove(buildUserIpKey(userId, ip));
+    }
+    if (failedLoginAttemptsPerUser != -1) {
+      userLocks.remove(userId);
+    }
   }
 
   /**
@@ -290,44 +304,47 @@ public class LoginLockManager {
     }
   }
 
+  void cleanExpiredLocksIfDue(long nowNanos) {
+    long previous = lastCleanupNanos.get();
+    if (nowNanos - previous >= CLEANUP_INTERVAL_NANOS
+        && lastCleanupNanos.compareAndSet(previous, nowNanos)) {
+      cleanExpiredLocks();
+    }
+  }
+
   /** Clean up expired locks (no failures in the sliding window) */
   public void cleanExpiredLocks() {
-    long now = System.currentTimeMillis();
-    long cutoffTime = getLockWindowCutoffTime(now);
-
-    // Clean expired user locks
+    long cutoffTime = getLockWindowCutoffTime(System.currentTimeMillis());
+    // Serialize eviction with recordFailure's compute so a fresh failure cannot be lost.
     userLocks
-        .entrySet()
-        .removeIf(
-            entry -> {
-              UserLockInfo info = entry.getValue();
-              // Remove outdated failures
-              info.removeOldFailures(cutoffTime);
-              if (info.getFailureCount() == 0) {
-                LOGGER.info(DataNodeMiscMessages.USER_UNLOCKED_EXPIRED, entry.getKey());
-                return true;
-              }
-              return false;
-            });
-
-    // Clean expired user@ip locks
+        .keySet()
+        .forEach(
+            userId ->
+                userLocks.computeIfPresent(
+                    userId,
+                    (key, info) -> {
+                      info.removeOldFailures(cutoffTime);
+                      if (info.getFailureCount() > 0) {
+                        return info;
+                      }
+                      LOGGER.info(DataNodeMiscMessages.USER_UNLOCKED_EXPIRED, key);
+                      return null;
+                    }));
     userIpLocks
-        .entrySet()
-        .removeIf(
-            entry -> {
-              UserLockInfo info = entry.getValue();
-              // Remove outdated failures
-              info.removeOldFailures(cutoffTime);
-              if (info.getFailureCount() == 0) {
-                final String[] parts = entry.getKey().split("@", 2);
-                LOGGER.info(
-                    DataNodeMiscMessages.IP_UNLOCKED_EXPIRED,
-                    parts.length == 2 ? parts[1] : "",
-                    parts.length >= 1 ? parts[0] : "");
-                return true;
-              }
-              return false;
-            });
+        .keySet()
+        .forEach(
+            userIp ->
+                userIpLocks.computeIfPresent(
+                    userIp,
+                    (key, info) -> {
+                      info.removeOldFailures(cutoffTime);
+                      if (info.getFailureCount() > 0) {
+                        return info;
+                      }
+                      String[] parts = key.split("@", 2);
+                      LOGGER.info(DataNodeMiscMessages.IP_UNLOCKED_EXPIRED, parts[1], parts[0]);
+                      return null;
+                    }));
   }
 
   // Helper methods
@@ -346,29 +363,35 @@ public class LoginLockManager {
         : currentTimeMillis - lockWindowMs;
   }
 
-  private void checkForPotentialAttacks(long userId, String ip) {
-    // Check if IP is locked by many users
-    Set<Long> usersForIp = new HashSet<>();
-    for (String key : userIpLocks.keySet()) {
-      if (key.endsWith("@" + ip)) {
-        usersForIp.add(Long.parseLong(key.split("@")[0]));
+  private void checkForPotentialAttacks(long userId, String ip, long cutoffTime) {
+    String suffix = "@" + ip;
+    String prefix = userId + "@";
+    int usersForIp = 0;
+    int ipsForUser = 0;
+    for (Map.Entry<String, UserLockInfo> entry : userIpLocks.entrySet()) {
+      String key = entry.getKey();
+      boolean sameIp = key.endsWith(suffix);
+      boolean sameUser = key.startsWith(prefix);
+      if (!sameIp && !sameUser) {
+        continue;
+      }
+      // Entries can remain in the map until the next sweep. Count only active failure records.
+      UserLockInfo info = entry.getValue();
+      info.removeOldFailures(cutoffTime);
+      if (info.getFailureCount() > 0) {
+        if (sameIp) {
+          usersForIp++;
+        }
+        if (sameUser) {
+          ipsForUser++;
+        }
       }
     }
-
-    if (usersForIp.size() > 50) {
-      LOGGER.warn(DataNodeMiscMessages.IP_LOCKED_MULTIPLE_USERS, ip, usersForIp.size());
+    if (usersForIp > 50) {
+      LOGGER.warn(DataNodeMiscMessages.IP_LOCKED_MULTIPLE_USERS, ip, usersForIp);
     }
-
-    // Check if user has many IP locks
-    Set<String> ipsForUser = new HashSet<>();
-    for (String key : userIpLocks.keySet()) {
-      if (key.startsWith(userId + "@")) {
-        ipsForUser.add(key.split("@")[1]);
-      }
-    }
-
-    if (ipsForUser.size() > 100) {
-      LOGGER.warn(DataNodeMiscMessages.USER_MULTIPLE_IP_LOCKS, userId, ipsForUser.size());
+    if (ipsForUser > 100) {
+      LOGGER.warn(DataNodeMiscMessages.USER_MULTIPLE_IP_LOCKS, userId, ipsForUser);
     }
   }
 

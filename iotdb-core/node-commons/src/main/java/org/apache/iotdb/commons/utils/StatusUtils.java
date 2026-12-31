@@ -27,6 +27,7 @@ import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -38,6 +39,67 @@ public class StatusUtils {
   public static final TSStatus INTERNAL_ERROR = getStatus(TSStatusCode.INTERNAL_SERVER_ERROR);
   public static final TSStatus EXECUTE_STATEMENT_ERROR =
       getStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR);
+
+  /** Status codes that represent user-side rejections without modifying schema state. */
+  public static final Set<Integer> USER_EXCEPTION_STATUS_CODES =
+      Collections.unmodifiableSet(
+          new HashSet<>(
+              Arrays.asList(
+                  TSStatusCode.DATABASE_NOT_EXIST.getStatusCode(),
+                  TSStatusCode.DATABASE_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.DATABASE_CONFLICT.getStatusCode(),
+                  TSStatusCode.DATABASE_CONFIG_ERROR.getStatusCode(),
+                  TSStatusCode.UDF_LOAD_CLASS_ERROR.getStatusCode(),
+                  TSStatusCode.DROP_UDF_ERROR.getStatusCode(),
+                  TSStatusCode.UDF_DOWNLOAD_ERROR.getStatusCode(),
+                  TSStatusCode.UDF_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.PATH_NOT_EXIST.getStatusCode(),
+                  TSStatusCode.MEASUREMENT_ALREADY_EXISTS_IN_TEMPLATE.getStatusCode(),
+                  TSStatusCode.SCHEMA_QUOTA_EXCEEDED.getStatusCode(),
+                  TSStatusCode.TABLE_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.TABLE_NOT_EXISTS.getStatusCode(),
+                  TSStatusCode.TABLE_INCOMPATIBLE.getStatusCode(),
+                  TSStatusCode.COLUMN_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.COLUMN_NOT_EXISTS.getStatusCode(),
+                  TSStatusCode.COLUMN_CATEGORY_MISMATCH.getStatusCode(),
+                  TSStatusCode.DATABASE_MODEL.getStatusCode(),
+                  TSStatusCode.TEMPLATE_IS_IN_USE.getStatusCode(),
+                  TSStatusCode.TEMPLATE_NOT_SET.getStatusCode(),
+                  TSStatusCode.TEMPLATE_INCOMPATIBLE.getStatusCode(),
+                  TSStatusCode.UNDEFINED_TEMPLATE.getStatusCode(),
+                  TSStatusCode.TEMPLATE_NOT_ACTIVATED.getStatusCode(),
+                  TSStatusCode.USER_ALREADY_EXIST.getStatusCode(),
+                  TSStatusCode.USER_NOT_EXIST.getStatusCode(),
+                  TSStatusCode.NO_PERMISSION.getStatusCode(),
+                  TSStatusCode.NOT_HAS_PRIVILEGE.getStatusCode(),
+                  TSStatusCode.ROLE_ALREADY_EXIST.getStatusCode(),
+                  TSStatusCode.ROLE_NOT_EXIST.getStatusCode(),
+                  TSStatusCode.USER_ALREADY_HAS_ROLE.getStatusCode(),
+                  TSStatusCode.USER_NOT_HAS_ROLE.getStatusCode(),
+                  TSStatusCode.NOT_HAS_PRIVILEGE_GRANTOPT.getStatusCode(),
+                  TSStatusCode.SEMANTIC_ERROR.getStatusCode(),
+                  TSStatusCode.NO_SUCH_QUERY.getStatusCode(),
+                  // LBAC user errors (invalid LBAC DDL input) are reported back to the client.
+                  TSStatusCode.LBAC_ACCESS_DENIED.getStatusCode(),
+                  TSStatusCode.COMPONENT_NOT_EXISTS.getStatusCode(),
+                  TSStatusCode.COMPONENT_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.POLICY_NOT_EXISTS.getStatusCode(),
+                  TSStatusCode.POLICY_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.LABEL_NOT_EXISTS.getStatusCode(),
+                  TSStatusCode.LABEL_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.ELEMENT_NOT_EXISTS.getStatusCode(),
+                  TSStatusCode.ELEMENT_ALREADY_EXISTS.getStatusCode(),
+                  TSStatusCode.INVALID_COMPONENT_TYPE.getStatusCode(),
+                  TSStatusCode.INVALID_ELEMENT_CLAUSE.getStatusCode(),
+                  TSStatusCode.INVALID_COMMENT_TARGET.getStatusCode(),
+                  TSStatusCode.COMPONENT_IS_REFERENCED.getStatusCode(),
+                  TSStatusCode.POLICY_IS_REFERENCED.getStatusCode(),
+                  TSStatusCode.LABEL_IS_REFERENCED.getStatusCode(),
+                  TSStatusCode.POLICY_NOT_SET.getStatusCode(),
+                  TSStatusCode.POLICY_ALREADY_SET.getStatusCode(),
+                  TSStatusCode.POLICY_CONFLICT.getStatusCode(),
+                  TSStatusCode.LABEL_NOT_SET.getStatusCode(),
+                  TSStatusCode.INVALID_LABEL_VALUE.getStatusCode())));
 
   private static final Set<Integer> NEED_RETRY = new HashSet<>();
 
@@ -253,6 +315,33 @@ public class StatusUtils {
 
   public static boolean isUnknownError(int statusCode) {
     return UNKNOWN_ERRORS.contains(statusCode);
+  }
+
+  /**
+   * Returns whether a failed ConfigNode task status proves that the statement was rejected without
+   * being applied, so a write transaction may treat the failure as deterministic. Shared by
+   * DataNode and ConfigNode so both sides reach the same transaction outcome.
+   */
+  public static boolean isDeterministicTransactionFailure(final TSStatus status) {
+    if (status == null) {
+      return false;
+    }
+    if (status.getCode() == TSStatusCode.MULTIPLE_ERROR.getStatusCode()) {
+      return status.getSubStatus() != null
+          && status.getSubStatus().stream()
+              .allMatch(
+                  subStatus ->
+                      subStatus != null
+                          && (subStatus.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
+                              || USER_EXCEPTION_STATUS_CODES.contains(subStatus.getCode())
+                              || subStatus.getCode()
+                                  == TSStatusCode.COLUMN_IN_PRE_DELETE.getStatusCode()
+                              || subStatus.getCode()
+                                  == TSStatusCode.COLUMN_IN_PRE_ALTER.getStatusCode()));
+    }
+    return USER_EXCEPTION_STATUS_CODES.contains(status.getCode())
+        || status.getCode() == TSStatusCode.COLUMN_IN_PRE_DELETE.getStatusCode()
+        || status.getCode() == TSStatusCode.COLUMN_IN_PRE_ALTER.getStatusCode();
   }
 
   public static int retrieveExitStatusCode(Throwable e) {

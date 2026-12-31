@@ -23,6 +23,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.pipe.agent.task.progress.CommitterKey;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.limiter.TsFileSendRateLimiter;
 import org.apache.iotdb.commons.utils.RetryUtils;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
@@ -81,6 +82,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_ENABLE_SEND_TSFILE_LIMIT;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_ENABLE_SEND_TSFILE_LIMIT_DEFAULT_VALUE;
@@ -515,8 +517,10 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
             : null;
 
     if (Objects.nonNull(modFile)) {
-      transferFilePieces(pipe2WeightMap, modFile, socket, true);
-      transferFilePieces(pipe2WeightMap, tsFile, socket, true);
+      if (!transferFilePieces(pipe2WeightMap, modFile, socket, true)
+          || !transferFilePieces(pipe2WeightMap, tsFile, socket, true)) {
+        return;
+      }
       if (!sendWeighted(
           socket,
           PipeTransferTsFileSealWithModReq.toTPipeTransferBytes(
@@ -538,7 +542,9 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
         LOGGER.info(DataNodePipeMessages.SUCCESSFULLY_TRANSFERRED_FILE, tsFile);
       }
     } else {
-      transferFilePieces(pipe2WeightMap, tsFile, socket, false);
+      if (!transferFilePieces(pipe2WeightMap, tsFile, socket, false)) {
+        return;
+      }
       if (!sendWeighted(
           socket,
           PipeTransferTsFileSealWithModReq.toTPipeTransferBytes(
@@ -560,7 +566,7 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
     }
   }
 
-  private void transferFilePieces(
+  private boolean transferFilePieces(
       final Map<Pair<String, Long>, Double> pipe2WeightMap,
       final File file,
       final AirGapSocket socket,
@@ -578,11 +584,16 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
       final byte[] readBuffer = new byte[readFileBufferSize];
       long position = 0;
       while (true) {
+        if (!arePipeGenerationsAlive(pipe2WeightMap)) {
+          return false;
+        }
         final int readLength = reader.read(readBuffer);
         if (readLength == -1) {
           break;
         }
-        mayLimitRateAndRecordIO(readLength);
+        if (!mayLimitRateAndRecordIO(readLength, () -> arePipeGenerationsAlive(pipe2WeightMap))) {
+          return false;
+        }
 
         final byte[] payload =
             readLength == readFileBufferSize
@@ -609,6 +620,7 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
         }
       }
     }
+    return true;
   }
 
   private int getReadFileBufferSize(final File file) {
@@ -627,11 +639,13 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
     final double compressionRatio =
         uncompressedSize == 0 ? 1 : (double) bytes.length / uncompressedSize;
     for (final Map.Entry<Pair<String, Long>, Long> entry : pipe2BytesAccumulated.entrySet()) {
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           entry.getKey().getLeft(),
           entry.getKey().getRight(),
           socket.getEndPoint(),
-          (long) (entry.getValue() * compressionRatio));
+          (long) (entry.getValue() * compressionRatio))) {
+        return true;
+      }
     }
     return sendBytes(socket, bytes);
   }
@@ -642,13 +656,25 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
     bytes = compressIfNeeded(bytes);
 
     for (final Map.Entry<Pair<String, Long>, Double> entry : pipe2WeightMap.entrySet()) {
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           entry.getKey().getLeft(),
           entry.getKey().getRight(),
           socket.getEndPoint(),
-          (long) (bytes.length * entry.getValue()));
+          (long) (bytes.length * entry.getValue()))) {
+        return true;
+      }
     }
     return sendBytes(socket, bytes);
+  }
+
+  private boolean arePipeGenerationsAlive(final Map<Pair<String, Long>, ?> pipeName2InfoMap) {
+    for (final Pair<String, Long> pipeNameAndCreationTime : pipeName2InfoMap.keySet()) {
+      if (!PipeEndPointRateLimiter.isPipeAlive(
+          pipeNameAndCreationTime.getLeft(), pipeNameAndCreationTime.getRight())) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private byte[] toTPipeTransferBytes(final TPipeTransferReq req) throws IOException {
@@ -668,10 +694,15 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
 
   @Override
   protected void mayLimitRateAndRecordIO(final long requiredBytes) {
+    mayLimitRateAndRecordIO(requiredBytes, () -> true);
+  }
+
+  boolean mayLimitRateAndRecordIO(final long requiredBytes, final BooleanSupplier canContinue) {
     PipeResourceMetrics.getInstance().recordDiskIO(requiredBytes);
     if (enableSendTsFileLimit) {
-      TsFileSendRateLimiter.getInstance().acquire(requiredBytes);
+      return TsFileSendRateLimiter.getInstance().acquire(requiredBytes, canContinue);
     }
+    return canContinue.getAsBoolean();
   }
 
   @Override

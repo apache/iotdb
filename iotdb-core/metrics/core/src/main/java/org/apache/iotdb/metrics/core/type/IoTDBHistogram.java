@@ -20,14 +20,21 @@
 package org.apache.iotdb.metrics.core.type;
 
 import org.apache.iotdb.metrics.type.Histogram;
+import org.apache.iotdb.metrics.type.HistogramSnapshot;
 import org.apache.iotdb.metrics.utils.AbstractMetricMBean;
+
+import java.util.function.LongSupplier;
 
 public class IoTDBHistogram extends AbstractMetricMBean implements Histogram, IoTDBHistogramMBean {
 
-  io.micrometer.core.instrument.DistributionSummary distributionSummary;
+  private final RollingDistribution distribution;
 
-  public IoTDBHistogram(io.micrometer.core.instrument.DistributionSummary distributionSummary) {
-    this.distributionSummary = distributionSummary;
+  public IoTDBHistogram() {
+    this(System::currentTimeMillis);
+  }
+
+  public IoTDBHistogram(LongSupplier clockMillis) {
+    distribution = new RollingDistribution(clockMillis, 1);
   }
 
   @Override
@@ -57,16 +64,18 @@ public class IoTDBHistogram extends AbstractMetricMBean implements Histogram, Io
 
   @Override
   public void update(long value) {
-    distributionSummary.record(value);
+    if (value >= 0) {
+      distribution.record(value);
+    }
   }
 
   @Override
   public long getCount() {
-    return distributionSummary.count();
+    return distribution.count();
   }
 
   @Override
-  public org.apache.iotdb.metrics.type.HistogramSnapshot takeSnapshot() {
-    return new IoTDBHistogramSnapshot(distributionSummary);
+  public HistogramSnapshot takeSnapshot() {
+    return distribution.snapshot();
   }
 }

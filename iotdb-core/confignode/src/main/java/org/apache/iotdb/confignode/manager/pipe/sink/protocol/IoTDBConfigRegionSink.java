@@ -165,11 +165,13 @@ public class IoTDBConfigRegionSink extends IoTDBSslSyncSink {
           compressIfNeeded(
               PipeTransferConfigPlanReq.toTPipeTransferReq(
                   pipeConfigRegionWritePlanEvent.getConfigPhysicalPlan()));
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           pipeConfigRegionWritePlanEvent.getPipeName(),
           pipeConfigRegionWritePlanEvent.getCreationTime(),
           clientAndStatus.getLeft().getEndPoint(),
-          req.getBody().length);
+          req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       clientAndStatus.setRight(false);
@@ -228,17 +230,21 @@ public class IoTDBConfigRegionSink extends IoTDBSslSyncSink {
     final Pair<IoTDBSyncClient, Boolean> clientAndStatus = getClientManager().getClient();
 
     // 1. Transfer snapshotFile, and template File if exists
-    transferFilePieces(
+    if (!transferFilePieces(
         Collections.singletonMap(new Pair<>(pipeName, creationTime), 1.0),
         snapshotFile,
         clientAndStatus,
-        true);
+        true)) {
+      return;
+    }
     if (Objects.nonNull(templateFile)) {
-      transferFilePieces(
+      if (!transferFilePieces(
           Collections.singletonMap(new Pair<>(pipeName, creationTime), 1.0),
           templateFile,
           clientAndStatus,
-          true);
+          true)) {
+        return;
+      }
     }
     // 2. Transfer file seal signal, which means the snapshots are transferred completely
     final TPipeTransferResp resp;
@@ -259,11 +265,13 @@ public class IoTDBConfigRegionSink extends IoTDBSslSyncSink {
                   snapshotEvent.getFileType(),
                   snapshotEvent.toSealTypeString(),
                   snapshotEvent.getAuthUserName()));
-      rateLimitIfNeeded(
+      if (!rateLimitIfNeededAndCheckPipeAlive(
           snapshotEvent.getPipeName(),
           snapshotEvent.getCreationTime(),
           clientAndStatus.getLeft().getEndPoint(),
-          req.getBody().length);
+          req.getBody().length)) {
+        return;
+      }
       resp = clientAndStatus.getLeft().pipeTransfer(req);
     } catch (final Exception e) {
       clientAndStatus.setRight(false);

@@ -72,6 +72,9 @@ public class InnerTimeJoinOperator implements ProcessOperator {
 
   private final Map<InputLocation, Integer> outputColumnMap;
 
+  /** Cached mapping from (childIndex, childValueColumnIndex) to output column index. */
+  private int[][] outputColumnIndexes;
+
   /** Index of the child that is currently fetching input */
   private int currentChildIndex = 0;
 
@@ -153,15 +156,7 @@ public class InnerTimeJoinOperator implements ProcessOperator {
         init = true;
       }
 
-      // collect time that each child has
-      int[][] selectedRowIndexArray = buildTimeColumn(currentEndTime);
-
-      // build value columns for each child
-      if (selectedRowIndexArray[0].length > 0) {
-        for (int i = 0; i < inputOperatorsCount; i++) {
-          buildValueColumns(i, selectedRowIndexArray[i]);
-        }
-      }
+      buildResult(currentEndTime);
     }
 
     // set corresponding inputTsBlock to null if its index already reach its size, friendly for gc
@@ -172,51 +167,100 @@ public class InnerTimeJoinOperator implements ProcessOperator {
     return res;
   }
 
-  // return selected row index for each child's tsblock
-  private int[][] buildTimeColumn(long currentEndTime) {
+  /**
+   * Build the result row by row, so that the result is bounded by max_tsblock_size_in_bytes. If the
+   * result is full before all the rows whose time is not larger than currentEndTime are consumed,
+   * the remaining rows will be output in the next call.
+   */
+  private void buildResult(long currentEndTime) {
     TimeColumnBuilder timeBuilder = resultBuilder.getTimeColumnBuilder();
-    List<List<Integer>> selectedRowIndexArray = new ArrayList<>(inputOperatorsCount);
-    for (int i = 0; i < inputOperatorsCount; i++) {
-      selectedRowIndexArray.add(new ArrayList<>());
-    }
+    Column[][] valueColumns = null;
+    ColumnBuilder[][] valueColumnBuilders = null;
 
     int column0Size = inputTsBlocks[0].getPositionCount();
 
     while (inputIndex[0] < column0Size
         && comparator.canContinueInclusive(
-            inputTsBlocks[0].getTimeByIndex(inputIndex[0]), currentEndTime)) {
+            inputTsBlocks[0].getTimeByIndex(inputIndex[0]), currentEndTime)
+        && !resultBuilder.isFull()) {
       long time = inputTsBlocks[0].getTimeByIndex(inputIndex[0]);
       inputIndex[0]++;
-      boolean allHave = true;
-      for (int i = 1; i < inputOperatorsCount; i++) {
-        int size = inputTsBlocks[i].getPositionCount();
-        updateInputIndex(i, time);
-
-        if (inputIndex[i] == size || inputTsBlocks[i].getTimeByIndex(inputIndex[i]) != time) {
-          allHave = false;
-          break;
-        } else {
-          inputIndex[i]++;
+      if (matchAllChildren(time)) {
+        if (valueColumns == null) {
+          valueColumns = getInputValueColumns();
+          valueColumnBuilders = getValueColumnBuilders();
         }
-      }
-      if (allHave) {
         timeBuilder.writeLong(time);
+        appendMatchedValueRows(valueColumns, valueColumnBuilders);
         resultBuilder.declarePosition();
-        appendOneSelectedRow(selectedRowIndexArray);
       }
     }
 
-    // update inputIndex for each child to the last index larger than currentEndTime
-    for (int i = 0; i < inputOperatorsCount; i++) {
-      updateInputIndexUntilLargerThan(i, currentEndTime);
+    if (!resultBuilder.isFull()) {
+      // all the rows whose time is not larger than currentEndTime are consumed, update inputIndex
+      // for each child to the last index larger than currentEndTime
+      for (int i = 0; i < inputOperatorsCount; i++) {
+        updateInputIndexUntilLargerThan(i, currentEndTime);
+      }
     }
-
-    return transformListToIntArray(selectedRowIndexArray);
   }
 
-  private void appendOneSelectedRow(List<List<Integer>> selectedRowIndexArray) {
+  private boolean matchAllChildren(long time) {
+    for (int i = 1; i < inputOperatorsCount; i++) {
+      int size = inputTsBlocks[i].getPositionCount();
+      updateInputIndex(i, time);
+      if (inputIndex[i] == size || inputTsBlocks[i].getTimeByIndex(inputIndex[i]) != time) {
+        return false;
+      }
+      inputIndex[i]++;
+    }
+    return true;
+  }
+
+  private Column[][] getInputValueColumns() {
+    Column[][] valueColumns = new Column[inputOperatorsCount][];
     for (int i = 0; i < inputOperatorsCount; i++) {
-      selectedRowIndexArray.get(i).add(inputIndex[i] - 1);
+      valueColumns[i] = inputTsBlocks[i].getValueColumns();
+    }
+    return valueColumns;
+  }
+
+  private ColumnBuilder[][] getValueColumnBuilders() {
+    if (outputColumnIndexes == null) {
+      outputColumnIndexes = new int[inputOperatorsCount][];
+      for (int i = 0; i < inputOperatorsCount; i++) {
+        int columnCount = inputTsBlocks[i].getValueColumnCount();
+        outputColumnIndexes[i] = new int[columnCount];
+        for (int j = 0; j < columnCount; j++) {
+          outputColumnIndexes[i][j] = outputColumnMap.get(new InputLocation(i, j));
+        }
+      }
+    }
+    ColumnBuilder[][] valueColumnBuilders = new ColumnBuilder[inputOperatorsCount][];
+    for (int i = 0; i < inputOperatorsCount; i++) {
+      int[] childOutputIndexes = outputColumnIndexes[i];
+      valueColumnBuilders[i] = new ColumnBuilder[childOutputIndexes.length];
+      for (int j = 0; j < childOutputIndexes.length; j++) {
+        valueColumnBuilders[i][j] = resultBuilder.getColumnBuilder(childOutputIndexes[j]);
+      }
+    }
+    return valueColumnBuilders;
+  }
+
+  private void appendMatchedValueRows(
+      Column[][] valueColumns, ColumnBuilder[][] valueColumnBuilders) {
+    for (int i = 0; i < inputOperatorsCount; i++) {
+      appendValueRow(valueColumns[i], valueColumnBuilders[i], inputIndex[i] - 1);
+    }
+  }
+
+  private void appendValueRow(Column[] columns, ColumnBuilder[] columnBuilders, int rowIndex) {
+    for (int i = 0; i < columns.length; i++) {
+      if (columns[i].isNull(rowIndex)) {
+        columnBuilders[i].appendNull();
+      } else {
+        columnBuilders[i].write(columns[i], rowIndex);
+      }
     }
   }
 
@@ -242,49 +286,6 @@ public class InnerTimeJoinOperator implements ProcessOperator {
       if (inputTsBlocks[i].getPositionCount() == inputIndex[i]) {
         inputTsBlocks[i] = null;
         inputIndex[i] = 0;
-      }
-    }
-  }
-
-  private int[][] transformListToIntArray(List<List<Integer>> lists) {
-    if (lists.size() <= 1) {
-      throw new IllegalStateException(
-          DataNodeQueryMessages
-              .QUERY_EXCEPTION_CHILD_SIZE_OF_INNERTIMEJOINOPERATOR_SHOULD_BE_LARGER_THAN_4E7CF105);
-    }
-    int[][] res = new int[lists.size()][lists.get(0).size()];
-    for (int i = 0; i < res.length; i++) {
-      List<Integer> list = lists.get(i);
-      int[] array = res[i];
-      if (list.size() != array.length) {
-        throw new IllegalStateException(
-            DataNodeQueryMessages.ALL_CHILD_SHOULD_HAVE_SAME_TIME_COLUMN_RESULT);
-      }
-      for (int j = 0; j < array.length; j++) {
-        array[j] = list.get(j);
-      }
-    }
-    return res;
-  }
-
-  private void buildValueColumns(int childIndex, int[] selectedRowIndex) {
-    TsBlock tsBlock = inputTsBlocks[childIndex];
-    for (int i = 0, size = inputTsBlocks[childIndex].getValueColumnCount(); i < size; i++) {
-      ColumnBuilder columnBuilder =
-          resultBuilder.getColumnBuilder(outputColumnMap.get(new InputLocation(childIndex, i)));
-      Column column = tsBlock.getColumn(i);
-      if (column.mayHaveNull()) {
-        for (int rowIndex : selectedRowIndex) {
-          if (column.isNull(rowIndex)) {
-            columnBuilder.appendNull();
-          } else {
-            columnBuilder.write(column, rowIndex);
-          }
-        }
-      } else {
-        for (int rowIndex : selectedRowIndex) {
-          columnBuilder.write(column, rowIndex);
-        }
       }
     }
   }
@@ -359,6 +360,7 @@ public class InnerTimeJoinOperator implements ProcessOperator {
       if (children.get(i) != null) {
         children.get(i).close();
       }
+      inputTsBlocks[i] = null;
     }
   }
 

@@ -73,19 +73,30 @@ public interface IInnerSpaceCompactionTaskAdaptor extends IInnerCompactionTaskLo
   /** Runs the configured compaction performer. */
   void perform() throws Exception;
 
-  /** Retires one source file that has no corresponding target. */
-  boolean retireSource(TsFileResource sourceFile) throws IOException;
-
-  /** Completes retirement for sources that have no corresponding target. */
-  void retireSourcesWithoutTargets() throws IOException;
-
   /**
-   * Retires source files after successful target publication and replacement.
+   * Retires consumed source files for inner compaction after target publication and replacement.
+   *
+   * <p>The caller must acquire the write locks of the source files before calling this method and
+   * remains responsible for releasing them.
    *
    * @param updateFileMetrics whether to update FileMetrics after retiring the source files
    * @return whether all source files were retired successfully
    */
-  boolean retireSources(boolean updateFileMetrics) throws IOException;
+  boolean retireForInnerCompaction(boolean updateFileMetrics) throws IOException;
+
+  /**
+   * Retires fully-dirty source files for Settle compaction. These files have no corresponding
+   * target.
+   *
+   * <p>The caller must remove all sources from TsFileManager, when required, and acquire all their
+   * write locks before calling this method. The caller remains responsible for releasing the locks.
+   *
+   * @param sources fully-dirty source files to retire
+   * @param updateFileMetrics whether to update FileMetrics for the deleted source files
+   * @return number of source files whose local resources were deleted
+   */
+  int retireForSettleFullyDirty(List<TsFileResource> sources, boolean updateFileMetrics)
+      throws IOException;
 
   /** Removes targets belonging to an abandoned compaction attempt. */
   void rollbackTargets() throws IOException;

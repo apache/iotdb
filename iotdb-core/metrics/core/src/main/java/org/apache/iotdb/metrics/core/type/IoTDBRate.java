@@ -26,14 +26,6 @@ import org.apache.iotdb.metrics.utils.AbstractMetricMBean;
 import org.apache.ratis.thirdparty.com.codahale.metrics.Clock;
 import org.apache.ratis.thirdparty.com.codahale.metrics.Meter;
 
-/**
- * could not publish to other metrics system exclude jmx and csv, because micrometer assumes that
- * other metrics system have the ability to calculate rate. Details is at
- * https://github.com/micrometer-metrics/micrometer/issues/1935.
- *
- * <p>Now, we only record a gauge for the rate record in micrometer, and we use dropwizard meter to
- * calculate the meter.
- */
 public class IoTDBRate extends AbstractMetricMBean implements Rate, IoTDBRateMBean {
   Meter meter;
 

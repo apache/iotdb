@@ -273,4 +273,6 @@ public final class UtilMessages {
   public static final String EXCEPTION_FROM_ARG_TO_ARG_D2758D41 = "从 %s 到 %s";
   public static final String EXCEPTION_FILE_CHANNEL_WRITE_MADE_NO_PROGRESS_B0F24ACD =
       "文件通道写入未取得进展";
+  public static final String EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728 =
+      "正则表达式模式匹配访问次数超过阈值";
 }

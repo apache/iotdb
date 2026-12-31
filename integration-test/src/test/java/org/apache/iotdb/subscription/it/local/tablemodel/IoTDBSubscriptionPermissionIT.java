@@ -19,13 +19,27 @@
 
 package org.apache.iotdb.subscription.it.local.tablemodel;
 
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.LocalStandaloneIT;
+import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.subscription.config.ConsumerConfig;
+import org.apache.iotdb.rpc.subscription.config.ConsumerConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
+import org.apache.iotdb.rpc.subscription.payload.poll.PollPayload;
+import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionPollRequest;
+import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionPollRequestType;
+import org.apache.iotdb.rpc.subscription.payload.request.PipeSubscribeHandshakeReq;
+import org.apache.iotdb.rpc.subscription.payload.request.PipeSubscribePollReq;
+import org.apache.iotdb.rpc.subscription.payload.request.PipeSubscribeSubscribeReq;
+import org.apache.iotdb.rpc.subscription.payload.request.SubscriptionHeartbeatReq;
+import org.apache.iotdb.service.rpc.thrift.TPipeSubscribeResp;
 import org.apache.iotdb.session.subscription.ISubscriptionTableSession;
+import org.apache.iotdb.session.subscription.SubscriptionSessionWrapper;
 import org.apache.iotdb.session.subscription.SubscriptionTableSessionBuilder;
 import org.apache.iotdb.session.subscription.consumer.AckStrategy;
 import org.apache.iotdb.session.subscription.consumer.ConsumeResult;
@@ -46,9 +60,11 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.util.Arrays;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.apache.iotdb.db.it.utils.TestUtils.assertTableNonQueryTestFail;
@@ -65,6 +81,172 @@ public class IoTDBSubscriptionPermissionIT extends AbstractSubscriptionLocalIT {
   public void setUp() throws Exception {
     EnvFactory.getEnv().getConfig().getCommonConfig().setEnforceStrongPassword(false);
     super.setUp();
+  }
+
+  @Ignore
+  @Test
+  @Category({TableLocalStandaloneIT.class})
+  public void testReconnectedTableConsumerCannotBypassRevokedPermissionWithTreeDialect()
+      throws Exception {
+    final String suffix = UUID.randomUUID().toString().substring(0, 8);
+    final String host = EnvFactory.getEnv().getIP();
+    final int port = Integer.parseInt(EnvFactory.getEnv().getPort());
+    final String username = "sub_dialect_" + suffix;
+    final String password = "Dialect!Test2026";
+    final String database = "sub_dialect_db_" + suffix;
+    final String table = "permission_table";
+    final String topicName = "sub_dialect_topic_" + suffix;
+    final String consumerGroupId = "sub_dialect_group_" + suffix;
+    final String consumerId = "sub_dialect_consumer_" + suffix;
+    boolean userCreated = false;
+    boolean databaseCreated = false;
+    boolean topicCreated = false;
+
+    try {
+      createUser(EnvFactory.getEnv(), username, password);
+      userCreated = true;
+      try (final ITableSession adminSession = EnvFactory.getEnv().getTableSessionConnection()) {
+        adminSession.executeNonQueryStatement("CREATE DATABASE " + database);
+        databaseCreated = true;
+        adminSession.executeNonQueryStatement("USE " + database);
+        adminSession.executeNonQueryStatement(
+            "CREATE TABLE " + table + " (tag1 STRING TAG, s1 INT64 FIELD)");
+        adminSession.executeNonQueryStatement(
+            "GRANT SELECT ON TABLE " + database + "." + table + " TO USER " + username);
+      }
+
+      final Properties topicConfig = new Properties();
+      topicConfig.put(TopicConstant.DATABASE_KEY, database);
+      topicConfig.put(TopicConstant.TABLE_KEY, table);
+      try (final ISubscriptionTableSession rootSession =
+          new SubscriptionTableSessionBuilder().host(host).port(port).build()) {
+        rootSession.createTopic(topicName, topicConfig);
+        topicCreated = true;
+      }
+
+      final ConsumerConfig tableConsumerConfig =
+          createConsumerConfig(
+              username,
+              password,
+              consumerGroupId,
+              consumerId,
+              SystemConstant.SQL_DIALECT_TABLE_VALUE);
+      try (final SubscriptionSessionWrapper initialSession =
+          createSubscriptionSession(host, port, username, password)) {
+        initialSession.open();
+        assertSubscriptionSuccess(
+            initialSession
+                .getSessionConnection()
+                .pipeSubscribe(PipeSubscribeHandshakeReq.toTPipeSubscribeReq(tableConsumerConfig)));
+        assertSubscriptionSuccess(
+            initialSession
+                .getSessionConnection()
+                .pipeSubscribe(PipeSubscribeSubscribeReq.toTPipeSubscribeReq(Set.of(topicName))));
+
+        try (final ITableSession adminSession = EnvFactory.getEnv().getTableSessionConnection()) {
+          adminSession.executeNonQueryStatement(
+              "REVOKE SELECT ON TABLE " + database + "." + table + " FROM USER " + username);
+        }
+
+        final ConsumerConfig treeDialectConsumerConfig =
+            createConsumerConfig(
+                username,
+                password,
+                consumerGroupId,
+                consumerId,
+                SystemConstant.SQL_DIALECT_TREE_VALUE);
+        try (final SubscriptionSessionWrapper reconnectedSession =
+            createSubscriptionSession(host, port, username, password)) {
+          reconnectedSession.open();
+          assertSubscriptionSuccess(
+              reconnectedSession
+                  .getSessionConnection()
+                  .pipeSubscribe(
+                      PipeSubscribeHandshakeReq.toTPipeSubscribeReq(treeDialectConsumerConfig)));
+
+          final TPipeSubscribeResp pollResponse =
+              reconnectedSession
+                  .getSessionConnection()
+                  .pipeSubscribe(
+                      PipeSubscribePollReq.toTPipeSubscribeReq(
+                          new SubscriptionPollRequest(
+                              SubscriptionPollRequestType.POLL.getType(),
+                              new PollPayload(Set.of(topicName)),
+                              1_000L,
+                              1_048_576L)));
+          assertSelectPermissionDenied(pollResponse, database, table);
+
+          final TPipeSubscribeResp heartbeatResponse =
+              reconnectedSession
+                  .getSessionConnection()
+                  .pipeSubscribe(SubscriptionHeartbeatReq.toThriftReq());
+          assertSelectPermissionDenied(heartbeatResponse, database, table);
+        }
+      }
+    } finally {
+      if (topicCreated) {
+        try (final ISubscriptionTableSession rootSession =
+            new SubscriptionTableSessionBuilder().host(host).port(port).build()) {
+          rootSession.dropTopicIfExists(topicName);
+        } catch (final Exception ignored) {
+          // The test environment is cleaned after this test.
+        }
+      }
+      try (final ITableSession adminSession = EnvFactory.getEnv().getTableSessionConnection()) {
+        if (databaseCreated) {
+          adminSession.executeNonQueryStatement("DROP DATABASE " + database);
+        }
+        if (userCreated) {
+          adminSession.executeNonQueryStatement("DROP USER " + username);
+        }
+      } catch (final Exception ignored) {
+        // The test environment is cleaned after this test.
+      }
+    }
+  }
+
+  private static ConsumerConfig createConsumerConfig(
+      final String username,
+      final String password,
+      final String consumerGroupId,
+      final String consumerId,
+      final String sqlDialect) {
+    return new ConsumerConfig(
+        Map.of(
+            ConsumerConstant.CONSUMER_GROUP_ID_KEY,
+            consumerGroupId,
+            ConsumerConstant.CONSUMER_ID_KEY,
+            consumerId,
+            ConsumerConstant.USERNAME_KEY,
+            username,
+            ConsumerConstant.PASSWORD_KEY,
+            password,
+            ConsumerConstant.SQL_DIALECT_KEY,
+            sqlDialect));
+  }
+
+  private static SubscriptionSessionWrapper createSubscriptionSession(
+      final String host, final int port, final String username, final String password) {
+    return new SubscriptionSessionWrapper(
+        new SubscriptionTableSessionBuilder()
+            .host(host)
+            .port(port)
+            .username(username)
+            .password(password));
+  }
+
+  private static void assertSubscriptionSuccess(final TPipeSubscribeResp response) {
+    Assert.assertEquals(
+        response.toString(),
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        response.getStatus().getCode());
+  }
+
+  private static void assertSelectPermissionDenied(
+      final TPipeSubscribeResp response, final String database, final String table) {
+    Assert.assertEquals(TSStatusCode.NO_PERMISSION.getStatusCode(), response.getStatus().getCode());
+    Assert.assertTrue(response.getStatus().getMessage().contains("SELECT"));
+    Assert.assertTrue(response.getStatus().getMessage().contains(database + "." + table));
   }
 
   @Ignore

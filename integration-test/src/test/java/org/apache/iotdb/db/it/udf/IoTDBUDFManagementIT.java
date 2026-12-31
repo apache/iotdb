@@ -361,6 +361,18 @@ public class IoTDBUDFManagementIT {
   }
 
   @Test
+  public void testDropFunctionIfExists() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("drop function if exists if_exists_udf");
+      statement.execute(
+          "create function if_exists_udf as 'org.apache.iotdb.db.query.udf.example.Adder'");
+      statement.execute("drop function if exists if_exists_udf");
+      statement.execute("drop function if exists if_exists_udf");
+    }
+  }
+
+  @Test
   public void testDropBuiltInFunction() throws SQLException { // drop
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {

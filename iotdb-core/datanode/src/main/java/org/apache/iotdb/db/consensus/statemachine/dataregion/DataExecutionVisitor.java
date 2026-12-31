@@ -344,7 +344,10 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
       if (!node.isGeneratedByRemoteConsensusLeader()) {
         modProgress = dataRegion.startTimeSeriesModProgress(node.getPlanNodeId());
       }
+      int remainingPaths = node.getPathList().size();
       for (MeasurementPath path : node.getPathList()) {
+        // The separator can roll into a file that is reclaimed before replication catches up.
+        node.setLastFragment(--remainingPaths == 0);
         MeasurementPath databaseToDelete =
             new MeasurementPath(dataRegion.getDatabaseName() + ".**");
         if (path.matchFullPath(databaseToDelete)

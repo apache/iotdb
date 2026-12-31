@@ -47,6 +47,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -126,6 +127,41 @@ public class IoTDBLoadTableSchemaCompletionIT {
     // The table does not exist and the file describes every column, so LOAD has to create the
     // table with all of them, including the tag column that is only carried by the device id.
     loadAndVerify(AUTO_CREATE_TABLE, SchemaEntry.FULL);
+  }
+
+  @Test
+  public void testLoadTsFileWithEmptyTableNameFailsBeforeCreatingTable() throws Exception {
+    final Path tempDir = Files.createTempDirectory("load-empty-table-name");
+    try {
+      final Path tsFile = writeTableModelTsFile(tempDir, "", SchemaEntry.FULL);
+      assertTsFileContent(tsFile, "", SchemaEntry.FULL);
+
+      try (final Connection connection =
+              EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+          final Statement statement = connection.createStatement()) {
+        statement.execute("USE " + DATABASE);
+        final SQLException exception =
+            Assert.assertThrows(
+                SQLException.class,
+                () -> statement.execute(String.format("LOAD '%s'", tsFile.toAbsolutePath())));
+        Assert.assertTrue(
+            exception.getMessage(), exception.getMessage().contains(tsFile.toString()));
+        Assert.assertTrue(
+            exception.getMessage(), exception.getMessage().contains("Invalid table name ''"));
+        Assert.assertTrue(
+            exception.getMessage(),
+            exception.getMessage().contains("table name must not be empty"));
+
+        try (final ResultSet resultSet = statement.executeQuery("SHOW TABLES")) {
+          while (resultSet.next()) {
+            Assert.assertFalse(
+                "LOAD created a table with an empty name", resultSet.getString(1).isEmpty());
+          }
+        }
+      }
+    } finally {
+      deleteRecursively(tempDir);
+    }
   }
 
   private static void loadAndVerify(final String tableName, final SchemaEntry schemaEntry)
