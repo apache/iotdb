@@ -748,6 +748,19 @@ public class IoTConsensusShutdownTest {
   }
 
   @Test
+  public void testReadOnlyRejectsLocalWriteButAllowsReplicaApply() throws Exception {
+    commonConfig.setNodeStatus(NodeStatus.ReadOnly);
+
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(), stateMachine.write(insertRow(1)).getCode());
+
+    InsertRowNode replicaInsert = insertRow(2);
+    replicaInsert.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(), stateMachine.write(replicaInsert).getCode());
+  }
+
+  @Test
   public void testAsyncWriteAfterTsFileFlushIsRecoveredWhenWalCloses() throws Exception {
     writeAndAssertSuccess(1);
     commonConfig.setNodeStatus(NodeStatus.ReadOnly);
@@ -840,9 +853,10 @@ public class IoTConsensusShutdownTest {
     }
 
     @Override
-    protected void checkIoTConsensusWriteAllowed() throws WriteProcessRejectException {
+    protected void checkIoTConsensusWriteAllowed(boolean generatedByRemoteConsensusLeader)
+        throws WriteProcessRejectException {
       if (!bypassWriteChecks) {
-        super.checkIoTConsensusWriteAllowed();
+        super.checkIoTConsensusWriteAllowed(generatedByRemoteConsensusLeader);
       }
     }
   }

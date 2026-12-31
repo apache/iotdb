@@ -243,12 +243,16 @@ public class Utils {
 
   /**
    * Normally, the RatisConsensus should reject write when system is read-only, i.e, {@link
-   * #rejectWrite(TConsensusGroupType type)}. However, Ratis RaftServer close() will wait for
-   * applyIndex advancing to commitIndex. So when the system is shutting down, RatisConsensus should
-   * still allow statemachine to apply while rejecting new client write requests.
+   * #rejectWrite(TConsensusGroupType type)}. Committed entries from another peer must still apply
+   * on a read-only follower so it can catch up. Ratis RaftServer close() also waits for applyIndex
+   * to advance to commitIndex, so state machine apply remains enabled while the system is shutting
+   * down.
    */
-  public static boolean stallApply(TConsensusGroupType type) {
-    return type == TConsensusGroupType.DataRegion && config.isReadOnly() && !config.isStopping();
+  public static boolean stallApply(TConsensusGroupType type, boolean allowApplyWhileReadOnly) {
+    return type == TConsensusGroupType.DataRegion
+        && config.isReadOnly()
+        && !config.isStopping()
+        && !allowApplyWhileReadOnly;
   }
 
   /** return the max wait duration for retry */

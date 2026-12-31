@@ -33,7 +33,6 @@ import org.apache.iotdb.consensus.common.request.IndexedConsensusRequest;
 import org.apache.iotdb.consensus.config.IoTConsensusConfig;
 import org.apache.iotdb.consensus.config.UserDataTransferAuditClassifier;
 import org.apache.iotdb.consensus.exception.ConsensusGroupModifyPeerException;
-import org.apache.iotdb.consensus.i18n.ConsensusMessages;
 import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.consensus.iot.logdispatcher.LogDispatcher;
 import org.apache.iotdb.consensus.iot.util.FakeConsensusReqReader;
@@ -424,7 +423,7 @@ public class IoTConsensusServerImplTest {
   }
 
   @Test
-  public void testSyncLogBecomesReadOnlyWhileWaiting() throws Exception {
+  public void testSyncLogContinuesWhenReadOnlyWhileWaiting() throws Exception {
     final ScheduledExecutorService backgroundTaskService =
         Executors.newSingleThreadScheduledExecutor();
     final AtomicBoolean readOnly = new AtomicBoolean();
@@ -475,31 +474,8 @@ public class IoTConsensusServerImplTest {
       syncLogThread.join(TimeUnit.SECONDS.toMillis(15));
       assertFalse(syncLogThread.isAlive());
       assertEquals(2, status.get().getSubStatusSize());
-      assertEquals(
-          TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(),
-          status.get().getSubStatus().get(0).getCode());
-      assertEquals(
-          ConsensusMessages.SYNC_LOG_SYSTEM_READ_ONLY,
-          status.get().getSubStatus().get(0).getMessage());
-      assertEquals(
-          TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode(),
-          status.get().getSubStatus().get(1).getCode());
-      assertTrue(stateMachine.getRequestSet().isEmpty());
-      assertEquals(0, server.getEffectiveSafePhysicalTime(1));
-
-      // The sender must be able to retry the complete batch after the replica becomes writable.
-      readOnly.set(false);
-      server.reloadConsensusConfig(
-          IoTConsensusConfig.newBuilder()
-              .setReplication(
-                  IoTConsensusConfig.Replication.newBuilder()
-                      .setMaxPendingBatchesNum(1)
-                      .setMaxWaitingTimeForWaitBatchInMs(100)
-                      .build())
-              .build());
-      final TSStatus retryStatus = server.syncLog(1, request);
       assertTrue(
-          retryStatus.getSubStatus().stream()
+          status.get().getSubStatus().stream()
               .allMatch(s -> s.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()));
       assertEquals(2, stateMachine.getRequestSet().size());
     } finally {

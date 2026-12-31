@@ -1409,7 +1409,7 @@ public class DataRegion implements IDataRegionForQuery {
     writeLock("InsertRow");
     PERFORMANCE_OVERVIEW_METRICS.recordScheduleLockCost(System.nanoTime() - startTime);
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(insertRowNode.isGeneratedByRemoteConsensusLeader());
       if (deleted) {
         return;
       }
@@ -1644,7 +1644,7 @@ public class DataRegion implements IDataRegionForQuery {
     writeLock("insertTablet");
     PERFORMANCE_OVERVIEW_METRICS.recordScheduleLockCost(System.nanoTime() - startTime);
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(insertTabletNode.isGeneratedByRemoteConsensusLeader());
       if (deleted) {
         logger.info(
             StorageEngineMessages
@@ -2834,12 +2834,18 @@ public class DataRegion implements IDataRegionForQuery {
     WritingMetrics.getInstance().recordTimedFlushMemTableCount(count);
   }
 
-  /** Called under insertLock's write lock, after any memory-backpressure wait. */
-  protected void checkIoTConsensusWriteAllowed() throws WriteProcessRejectException {
+  /**
+   * Called under insertLock's write lock, after any memory-backpressure wait. Remote consensus
+   * applies continue in ReadOnly so replicas can catch up. Stopping and storage shutdown fences
+   * still apply to every request.
+   */
+  protected void checkIoTConsensusWriteAllowed(boolean generatedByRemoteConsensusLeader)
+      throws WriteProcessRejectException {
     if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.IOT_CONSENSUS)
         && (ioTConsensusWritesStopped
             || CommonDescriptor.getInstance().getConfig().isStopping()
-            || CommonDescriptor.getInstance().getConfig().isReadOnly())) {
+            || (CommonDescriptor.getInstance().getConfig().isReadOnly()
+                && !generatedByRemoteConsensusLeader))) {
       throw new WriteProcessRejectException(
           CommonMessages.SYSTEM_READ_ONLY, TSStatusCode.SYSTEM_READ_ONLY.getStatusCode());
     }
@@ -3639,7 +3645,7 @@ public class DataRegion implements IDataRegionForQuery {
     boolean hasReleasedLock = false;
 
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(node.isGeneratedByRemoteConsensusLeader());
       if (deleted) {
         return;
       }
@@ -3736,7 +3742,7 @@ public class DataRegion implements IDataRegionForQuery {
     boolean hasReleasedLock = false;
     boolean ioTConsensusDeletionAdmitted = false;
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(node.isGeneratedByRemoteConsensusLeader());
       if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.IOT_CONSENSUS)) {
         ongoingIoTConsensusDeletions++;
         ioTConsensusDeletionAdmitted = true;
@@ -3876,7 +3882,7 @@ public class DataRegion implements IDataRegionForQuery {
     boolean releasedLock = false;
 
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(node.isGeneratedByRemoteConsensusLeader());
       if (deleted) {
         return;
       }
@@ -5464,7 +5470,7 @@ public class DataRegion implements IDataRegionForQuery {
     writeLock("InsertRowsOfOneDevice");
     PERFORMANCE_OVERVIEW_METRICS.recordScheduleLockCost(System.nanoTime() - startTime);
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(insertRowsOfOneDeviceNode.isGeneratedByRemoteConsensusLeader());
       if (deleted) {
         return;
       }
@@ -5588,7 +5594,7 @@ public class DataRegion implements IDataRegionForQuery {
     writeLock("InsertRows");
     PERFORMANCE_OVERVIEW_METRICS.recordScheduleLockCost(System.nanoTime() - startTime);
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(insertRowsNode.isGeneratedByRemoteConsensusLeader());
       if (deleted) {
         return;
       }
@@ -5679,7 +5685,7 @@ public class DataRegion implements IDataRegionForQuery {
     writeLock("insertTablets");
     PERFORMANCE_OVERVIEW_METRICS.recordScheduleLockCost(System.nanoTime() - startTime);
     try {
-      checkIoTConsensusWriteAllowed();
+      checkIoTConsensusWriteAllowed(insertMultiTabletsNode.isGeneratedByRemoteConsensusLeader());
       if (deleted) {
         logger.info(
             StorageEngineMessages

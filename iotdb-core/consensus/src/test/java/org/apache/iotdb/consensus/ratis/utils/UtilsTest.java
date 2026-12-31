@@ -19,7 +19,11 @@
 
 package org.apache.iotdb.consensus.ratis.utils;
 
+import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
+import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.conf.CommonConfig;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.consensus.config.RatisConfig;
@@ -33,6 +37,25 @@ import org.junit.Test;
 import java.util.concurrent.TimeUnit;
 
 public class UtilsTest {
+  @Test
+  public void testReadOnlyRejectsNewWritesButAllowsReplicaApply() {
+    CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
+    NodeStatus previousStatus = commonConfig.getNodeStatus();
+    String previousStatusReason = commonConfig.getStatusReason();
+    boolean previousStopping = commonConfig.isStopping();
+    try {
+      commonConfig.setStopping(false);
+      commonConfig.setNodeStatus(NodeStatus.ReadOnly);
+
+      Assert.assertTrue(Utils.rejectWrite(TConsensusGroupType.DataRegion));
+      Assert.assertTrue(Utils.stallApply(TConsensusGroupType.DataRegion, false));
+      Assert.assertFalse(Utils.stallApply(TConsensusGroupType.DataRegion, true));
+    } finally {
+      commonConfig.setNodeStatusWithReason(previousStatus, previousStatusReason);
+      commonConfig.setStopping(previousStopping);
+    }
+  }
+
   @Test
   public void testEncryption() {
     ConsensusGroupId raw = new ConfigRegionId(100);
