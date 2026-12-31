@@ -40,7 +40,6 @@ import org.apache.iotdb.commons.schema.table.TreeViewSchema;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
-import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.commons.utils.MetadataUtils;
 import org.apache.iotdb.commons.utils.PathUtils;
@@ -1008,8 +1007,9 @@ public class ConfigMTree {
         });
   }
 
-  // Return the kind of the column to be removed
-  public TsTableColumnKind preDeleteColumn(
+  // Return the encoded drop kind of the column to be removed
+  // (see TsTableColumnCategory#encodeDropKind)
+  public byte preDeleteColumn(
       final PartialPath database,
       final String tableName,
       final String columnName,
@@ -1035,7 +1035,8 @@ public class ConfigMTree {
     // Dropping the column makes a pending data type change moot.
     node.removePreAlteredColumn(columnName);
     node.addPreDeletedColumn(columnName);
-    return TsTableColumnKind.fromColumnSchema(columnSchema);
+    return TsTableColumnCategory.encodeDropKind(
+        columnSchema.getColumnCategory(), TSDataType.VARIANT.equals(columnSchema.getDataType()));
   }
 
   public void commitDeleteColumn(

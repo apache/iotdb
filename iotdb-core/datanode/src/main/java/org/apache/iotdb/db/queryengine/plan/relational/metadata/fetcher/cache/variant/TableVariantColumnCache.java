@@ -29,10 +29,8 @@ public class TableVariantColumnCache implements IVariantColumnCache {
   static final int INSTANCE_SIZE =
       (int) RamUsageEstimator.shallowSizeOfInstance(TableVariantColumnCache.class);
 
-  // Indexed by the variant column position in TsTable. TSDataType.UNKNOWN means the slot has been
-  // fetched and is confirmed not bound at SchemaRegion. The array is never modified after creation
-  // and every update replaces the whole reference, so volatile publishes both the new array and
-  // its contents without a lock.
+  // Indexed by the variant column position in TsTable. TSDataType.UNKNOWN means the slot was not
+  // bound when last fetched.query readers must treat a cached UNKNOWN as a cache miss
   private volatile byte[] columnTypes;
 
   public TableVariantColumnCache(final List<TSDataType> dataType) {

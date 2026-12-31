@@ -89,7 +89,7 @@ import org.apache.iotdb.commons.schema.filter.SchemaFilterFactory;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCType;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCUtil;
-import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.commons.schema.template.Template;
 import org.apache.iotdb.commons.schema.view.ViewType;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
@@ -2325,9 +2325,14 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     DataNodeSchemaLockManager.getInstance()
         .takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
     try {
-      final TsTableColumnKind columnKind = TsTableColumnKind.deserialize(req.getColumnKind());
+      final byte dropKind = req.getColumnKind();
       TableDeviceSchemaCache.getInstance()
-          .invalidate(req.getDatabase(), req.getTableName(), req.getColumnName(), columnKind);
+          .invalidate(
+              req.getDatabase(),
+              req.getTableName(),
+              req.getColumnName(),
+              TsTableColumnCategory.decodeDropKindCategory(dropKind),
+              TsTableColumnCategory.decodeDropKindIsVariant(dropKind));
       return StatusUtils.OK;
     } finally {
       DataNodeSchemaLockManager.getInstance()
@@ -2337,33 +2342,34 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
 
   @Override
   public TSStatus deleteColumnData(final TDeleteColumnDataReq req) {
-    final TsTableColumnKind columnKind = TsTableColumnKind.deserialize(req.getColumnKind());
+    final byte dropKind = req.getColumnKind();
+    final TsTableColumnCategory category = TsTableColumnCategory.decodeDropKindCategory(dropKind);
+    final boolean isVariantColumn = TsTableColumnCategory.decodeDropKindIsVariant(dropKind);
     return executeInternalSchemaTask(
         req.getRegionIdList(),
         consensusGroupId -> {
-          switch (columnKind) {
-            case VARIANT:
-              // Variant columns are field columns: the type bindings live in schema regions while
-              // the column data lives in data regions, so the ConfigNode cleans both kinds of
-              // regions and the requested region id tells which one this is
-              return consensusGroupId.getType() == TConsensusGroupType.SchemaRegion
-                  ? new RegionWriteExecutor()
-                      .execute(
-                          new SchemaRegionId(consensusGroupId.getId()),
-                          new TableVariantColumnDropNode(
-                              new PlanNodeId(""), req.getTableName(), req.getColumnName()))
-                      .getStatus()
-                  : deleteDataRegionColumnData(req, consensusGroupId);
-            case ATTRIBUTE:
-              return new RegionWriteExecutor()
-                  .execute(
-                      new SchemaRegionId(consensusGroupId.getId()),
-                      new TableAttributeColumnDropNode(
-                          new PlanNodeId(""), req.getTableName(), req.getColumnName()))
-                  .getStatus();
-            default:
-              return deleteDataRegionColumnData(req, consensusGroupId);
+          if (isVariantColumn) {
+            // Variant columns are field columns: the type bindings live in schema regions while
+            // the column data lives in data regions, so the ConfigNode cleans both kinds of
+            // regions and the requested region id tells which one this is
+            return consensusGroupId.getType() == TConsensusGroupType.SchemaRegion
+                ? new RegionWriteExecutor()
+                    .execute(
+                        new SchemaRegionId(consensusGroupId.getId()),
+                        new TableVariantColumnDropNode(
+                            new PlanNodeId(""), req.getTableName(), req.getColumnName()))
+                    .getStatus()
+                : deleteDataRegionColumnData(req, consensusGroupId);
           }
+          if (category == TsTableColumnCategory.ATTRIBUTE) {
+            return new RegionWriteExecutor()
+                .execute(
+                    new SchemaRegionId(consensusGroupId.getId()),
+                    new TableAttributeColumnDropNode(
+                        new PlanNodeId(""), req.getTableName(), req.getColumnName()))
+                .getStatus();
+          }
+          return deleteDataRegionColumnData(req, consensusGroupId);
         });
   }
 

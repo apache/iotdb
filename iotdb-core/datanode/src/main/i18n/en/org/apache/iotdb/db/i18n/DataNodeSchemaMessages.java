@@ -857,4 +857,8 @@ public final class DataNodeSchemaMessages {
 
   public static final String VARIANT_COLUMN_POINTER_SLOT_MISSING_B4E80F04 =
       "Variant column pointer %d of device %s refers to a missing or released slot in the variant column snapshot of table %s.";
+
+  public static final String
+      EXCEPTION_INVALID_SLOT_ARG_OF_VARIANT_COLUMN_ARG_IN_SNAPSHOT_95D080AF =
+          "Invalid slot %d of variant column %s in snapshot";
 }

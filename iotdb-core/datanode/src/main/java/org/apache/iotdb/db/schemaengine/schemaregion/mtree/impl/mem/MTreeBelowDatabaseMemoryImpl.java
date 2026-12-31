@@ -1406,13 +1406,15 @@ public class MTreeBelowDatabaseMemoryImpl {
                     attributeProvider.apply(
                         ((TableDeviceInfo<IMemMNode>) node.getDeviceInfo()).getAttributePointer(),
                         k));
-            final String tableName = node.getPartialPath().getNodes()[levelOfDB + 1];
-            result.setVariantColumnTypesProvider(
-                () ->
-                    variantProvider.apply(
-                        tableName,
-                        ((TableDeviceInfo<IMemMNode>) node.getDeviceInfo())
-                            .getVariantColumnPointer()));
+            if (node.getDeviceInfo() instanceof TableDeviceInfo) {
+              final String tableName = node.getPartialPath().getNodes()[levelOfDB + 1];
+              result.setVariantColumnTypesProvider(
+                  () ->
+                      variantProvider.apply(
+                          tableName,
+                          ((TableDeviceInfo<IMemMNode>) node.getDeviceInfo())
+                              .getVariantColumnPointer()));
+            }
             return result;
           }
         };
@@ -1518,12 +1520,14 @@ public class MTreeBelowDatabaseMemoryImpl {
                         ((TableDeviceInfo<IMemMNode>) deviceNode.getDeviceInfo())
                             .getAttributePointer(),
                         k));
-            result.setVariantColumnTypesProvider(
-                () ->
-                    variantProvider.apply(
-                        table,
-                        ((TableDeviceInfo<IMemMNode>) deviceNode.getDeviceInfo())
-                            .getVariantColumnPointer()));
+            if (deviceNode.getDeviceInfo() instanceof TableDeviceInfo) {
+              result.setVariantColumnTypesProvider(
+                  () ->
+                      variantProvider.apply(
+                          table,
+                          ((TableDeviceInfo<IMemMNode>) deviceNode.getDeviceInfo())
+                              .getVariantColumnPointer()));
+            }
             next = result;
             break;
           } catch (final PathNotExistException e) {

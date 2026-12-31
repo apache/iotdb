@@ -672,9 +672,13 @@ public class TableDeviceSchemaFetcher {
         Objects.isNull(attributeAndVariantType) ? null : attributeAndVariantType.getLeft();
     final List<TSDataType> variantTypes =
         Objects.isNull(attributeAndVariantType) ? null : attributeAndVariantType.getRight();
+    // A cached UNKNOWN is not a stable answer: another DataNode may bind the slot later without
+    // notifying this cache, so it is also treated as a cache miss and re-fetched from SchemaRegion
     final boolean variantCacheMiss =
         !variantColumnIndices.isEmpty()
-            && (Objects.isNull(variantTypes) || variantTypes.contains(null));
+            && (Objects.isNull(variantTypes)
+                || variantTypes.contains(null)
+                || variantTypes.contains(TSDataType.UNKNOWN));
 
     // 1. AttributeMap == null or variant cache miss means cache miss
     // 2. DeviceEntryList == null means that this is update statement, shall not get from cache and

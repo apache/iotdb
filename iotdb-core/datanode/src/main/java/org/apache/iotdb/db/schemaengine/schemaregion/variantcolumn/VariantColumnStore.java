@@ -403,7 +403,7 @@ public class VariantColumnStore implements IVariantColumnStore {
       final File snapshot =
           SystemFileFactory.INSTANCE.getFile(snapshotDir, VARIANT_COLUMN_SNAPSHOT);
       if (!snapshot.exists()) {
-        logger.error(DataNodeSchemaMessages.VARIANT_COLUMN_SNAPSHOT_NOT_FOUND_7F96488F, snapshot);
+        logger.info(DataNodeSchemaMessages.VARIANT_COLUMN_SNAPSHOT_NOT_FOUND_7F96488F, snapshot);
         return;
       }
       try (final BufferedInputStream inputStream =

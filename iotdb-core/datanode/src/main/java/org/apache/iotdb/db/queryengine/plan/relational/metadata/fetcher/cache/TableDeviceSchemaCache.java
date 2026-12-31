@@ -28,7 +28,7 @@ import org.apache.iotdb.commons.path.PathPatternUtil;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.schema.table.PreDeleteTsTable;
 import org.apache.iotdb.commons.schema.table.TsTable;
-import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.conf.DataNodeMemoryConfig;
@@ -321,9 +321,7 @@ public class TableDeviceSchemaCache {
    *
    * @param columns the variant column positions in TsTable
    * @return the bound types in the same order as {@code columns}, or null if the device's variant
-   *     column cache is not loaded. An element is null when that column has not been fetched into
-   *     the cache yet (cache miss), and {@link TSDataType#UNKNOWN} when it has been fetched and is
-   *     confirmed not bound at SchemaRegion
+   *     column cache is not loaded.
    */
   public List<TSDataType> getVarColumnType(
       final String database, final IDeviceID deviceId, final List<Integer> columns) {
@@ -997,19 +995,20 @@ public class TableDeviceSchemaCache {
       final String database,
       final String tableName,
       final String columnName,
-      final TsTableColumnKind columnKind) {
+      final TsTableColumnCategory columnCategory,
+      final boolean isVariantColumn) {
     readWriteLock.writeLock().lock();
     try {
       // Table cache's invalidate must be guarded by this lock
       DataNodeTableCache.getInstance().invalid(database, tableName, columnName);
       final ToIntFunction<TableDeviceCacheEntry> updateFunction;
-      if (columnKind == TsTableColumnKind.ATTRIBUTE) {
+      if (columnCategory == TsTableColumnCategory.ATTRIBUTE) {
         final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
         updateFunction =
             Objects.nonNull(table) && !hasAttributeColumns(table)
                 ? entry -> -entry.setNoAttributeSchemaIfAttributeSchemaExists()
                 : entry -> -entry.invalidateAttributeColumn(columnName);
-      } else if (columnKind == TsTableColumnKind.VARIANT) {
+      } else if (isVariantColumn) {
         // Removing a variant column shifts the indices of the following variant columns, so the
         // whole type snapshot of every device must be dropped
         updateFunction =

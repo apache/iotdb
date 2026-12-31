@@ -334,16 +334,15 @@ public class TableDeviceCacheEntry {
   }
 
   int updateVarColumnType(final List<TSDataType> dataType) {
-    int size = 0;
     IVariantColumnCache varColumnCache = variantColumnCache.get();
     while (varColumnCache == null) {
-      if (variantColumnCache.compareAndSet(null, new TableVariantColumnCache(dataType))) {
-        size += variantColumnCache.get().estimateSize();
+      final IVariantColumnCache created = new TableVariantColumnCache(dataType);
+      if (variantColumnCache.compareAndSet(null, created)) {
+        return created.estimateSize();
       }
       varColumnCache = variantColumnCache.get();
     }
-    size += varColumnCache.updateVarColumnType(dataType);
-    return size;
+    return varColumnCache.updateVarColumnType(dataType);
   }
 
   int invalidateVariantColumnCache() {

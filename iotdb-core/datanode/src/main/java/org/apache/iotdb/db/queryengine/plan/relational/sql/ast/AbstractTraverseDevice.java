@@ -88,7 +88,7 @@ public abstract class AbstractTraverseDevice extends Statement {
   private List<String> attributeColumns;
 
   // VARIANT column names in table column order
-  private List<String> variantColumnNames;
+  private List<String> variantColumnNames = Collections.emptyList();
 
   // For sql-input show device usage
   protected AbstractTraverseDevice(

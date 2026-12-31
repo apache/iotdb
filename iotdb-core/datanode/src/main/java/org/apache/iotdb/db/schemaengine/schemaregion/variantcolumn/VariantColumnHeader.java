@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn;
 
 import org.apache.iotdb.commons.schema.MemUsageUtil;
+import org.apache.iotdb.db.i18n.DataNodeSchemaMessages;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaRegionStatistics;
 
 import org.apache.tsfile.utils.RamUsageEstimator;
@@ -134,7 +135,11 @@ public class VariantColumnHeader {
       final int slot = ReadWriteIOUtils.readInt(stream);
       if (slot < 0 || slot >= deserializedHighWater || occupied[slot]) {
         throw new IOException(
-            String.format("Invalid slot %d of variant column %s in snapshot", slot, columnName));
+            String.format(
+                DataNodeSchemaMessages
+                    .EXCEPTION_INVALID_SLOT_ARG_OF_VARIANT_COLUMN_ARG_IN_SNAPSHOT_95D080AF,
+                slot,
+                columnName));
       }
       columnIndex.put(columnName, slot);
       occupied[slot] = true;

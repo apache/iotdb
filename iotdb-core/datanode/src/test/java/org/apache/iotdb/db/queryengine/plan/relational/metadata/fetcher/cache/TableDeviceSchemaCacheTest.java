@@ -29,7 +29,7 @@ import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
-import org.apache.iotdb.commons.schema.table.column.TsTableColumnKind;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.db.queryengine.plan.analyze.cache.partition.PartitionCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableDeviceCacheAttributeGuard;
@@ -378,8 +378,8 @@ public class TableDeviceSchemaCacheTest {
       cache.declareLastCache(database1, device, new String[] {measurement1}, true);
       Assert.assertNull(cache.getDeviceAttribute(database1, device));
 
-      cache.invalidate(database1, table1, attributeName1, TsTableColumnKind.ATTRIBUTE);
-      cache.invalidate(database1, table1, attributeName2, TsTableColumnKind.ATTRIBUTE);
+      cache.invalidate(database1, table1, attributeName1, TsTableColumnCategory.ATTRIBUTE, false);
+      cache.invalidate(database1, table1, attributeName2, TsTableColumnCategory.ATTRIBUTE, false);
 
       Assert.assertNull(cache.getDeviceAttribute(database1, device));
     } finally {
@@ -406,8 +406,8 @@ public class TableDeviceSchemaCacheTest {
       final long memoryWithAttributes = cache.getMemoryUsage();
       Assert.assertFalse(cache.getDeviceAttribute(database1, device).isEmpty());
 
-      cache.invalidate(database1, table1, attributeName1, TsTableColumnKind.ATTRIBUTE);
-      cache.invalidate(database1, table1, attributeName2, TsTableColumnKind.ATTRIBUTE);
+      cache.invalidate(database1, table1, attributeName1, TsTableColumnCategory.ATTRIBUTE, false);
+      cache.invalidate(database1, table1, attributeName2, TsTableColumnCategory.ATTRIBUTE, false);
 
       Assert.assertTrue(cache.getMemoryUsage() < memoryWithAttributes);
       Assert.assertEquals(Collections.emptyMap(), cache.getDeviceAttribute(database1, device));

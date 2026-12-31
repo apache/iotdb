@@ -843,4 +843,8 @@ public final class DataNodeSchemaMessages {
 
   public static final String VARIANT_COLUMN_POINTER_SLOT_MISSING_B4E80F04 =
       "variant 列指针 %d（设备 %s）指向表 %s 的 variant 列快照中不存在或已释放的槽位。";
+
+  public static final String
+      EXCEPTION_INVALID_SLOT_ARG_OF_VARIANT_COLUMN_ARG_IN_SNAPSHOT_95D080AF =
+          "快照中槽位 %d 的 variant 列 %s 无效";
 }
