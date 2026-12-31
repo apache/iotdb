@@ -860,6 +860,13 @@ public class PipeTsFileInsertionEvent extends PipeInsertionEvent
   }
 
   @Override
+  protected boolean shouldInheritProgressIndexResolver() {
+    // Generated tablets of a TsFile must wait for the whole parent TsFile chain instead of
+    // inheriting the parent's own commit-time resolver.
+    return false;
+  }
+
+  @Override
   public boolean isGeneratedByPipe() {
     return isGeneratedByPipe;
   }

@@ -445,6 +445,14 @@ public abstract class EnrichedEvent implements Event {
         : (isShouldReportOnCommit() ? getProgressIndex() : MinimumProgressIndex.INSTANCE);
   }
 
+  /**
+   * Copies the commit-time progress resolver from a source event to an event generated from it.
+   * Subclasses decide whether a generated event is allowed to inherit the resolver.
+   */
+  protected void inheritProgressIndexResolver(final EnrichedEvent source) {
+    this.progressIndexResolver = source.progressIndexResolver;
+  }
+
   public List<Runnable> getOnCommittedHooks() {
     return onCommittedHooks;
   }

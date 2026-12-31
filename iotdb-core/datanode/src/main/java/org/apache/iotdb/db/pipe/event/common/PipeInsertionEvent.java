@@ -87,7 +87,15 @@ public abstract class PipeInsertionEvent extends EnrichedEvent {
     return shouldReportGeneratedEventsOnCommit;
   }
 
+  protected boolean shouldInheritProgressIndexResolver() {
+    return true;
+  }
+
   protected void inheritProgressReportPolicy(final EnrichedEvent source) {
+    if (source instanceof PipeInsertionEvent
+        && ((PipeInsertionEvent) source).shouldInheritProgressIndexResolver()) {
+      inheritProgressIndexResolver(source);
+    }
     if (source instanceof PipeInsertionEvent
         && !((PipeInsertionEvent) source).shouldReportGeneratedEventsOnCommit()) {
       skipReportOnCommitAndGeneratedEvents();
