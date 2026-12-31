@@ -1300,25 +1300,25 @@ public class IoTDBDatabaseIT {
         final Statement tree = treeConnection.createStatement();
         final Connection tableConnection = EnvFactory.getEnv().getTableConnection();
         final Statement table = tableConnection.createStatement()) {
-      tree.execute("create database root.drop_cache");
-      tree.execute("insert into root.drop_cache.d1(time, s1) values(1, true)");
-      table.execute("create database drop_cache");
-      table.execute("create table drop_cache.t(id tag, s1 int32 field)");
-      table.execute("insert into drop_cache.t(time, id, s1) values(1, 'd1', 42)");
+      tree.execute("create database root.test");
+      tree.execute("insert into root.test.d1(time, s1) values(1, true)");
+      table.execute("create database test");
+      table.execute("create table test.t(id tag, s1 int32 field)");
+      table.execute("insert into test.t(time, id, s1) values(1, 'd1', 42)");
 
       // Populate the table schema cache on the read nodes before dropping the database.
-      try (final ResultSet rows = table.executeQuery("select s1 from drop_cache.t")) {
+      try (final ResultSet rows = table.executeQuery("select s1 from test.t")) {
         assertTrue(rows.next());
         assertEquals(42, rows.getInt(1));
         assertFalse(rows.next());
       }
 
-      table.execute("drop database drop_cache");
-      table.execute("create database drop_cache");
+      table.execute("drop database test");
+      table.execute("create database test");
       final SQLException missingTable =
-          assertThrows(SQLException.class, () -> table.executeQuery("select * from drop_cache.t"));
-      assertEquals("550: Table 'drop_cache.t' does not exist.", missingTable.getMessage());
-      try (final ResultSet rows = tree.executeQuery("select s1 from root.drop_cache.d1")) {
+          assertThrows(SQLException.class, () -> table.executeQuery("select * from test.t"));
+      assertEquals("550: Table 'test.t' does not exist.", missingTable.getMessage());
+      try (final ResultSet rows = tree.executeQuery("select s1 from root.test.d1")) {
         assertTrue(rows.next());
         assertEquals(1L, rows.getLong(1));
         assertTrue(rows.getBoolean(2));
