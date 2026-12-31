@@ -160,6 +160,23 @@ public class ApplicationStateMachineProxy extends BaseStateMachine {
             && waitBeforeRetry()) {
           continue;
         }
+        if (result.getCode() == TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode()
+            && !Utils.isStopping()) {
+          if (Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly)) {
+            if (waitUntilSystemAllowApply(allowApplyWhileReadOnly)) {
+              continue;
+            }
+          } else if (waitBeforeRetry()) {
+            continue;
+          }
+          ret = new ResponseMessage(result);
+          break;
+        }
+        if (result.getCode() == TSStatusCode.SYSTEM_READ_ONLY.getStatusCode()
+            && Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly)
+            && waitUntilSystemAllowApply(allowApplyWhileReadOnly)) {
+          continue;
+        }
         ret = new ResponseMessage(result);
         break;
       } catch (Throwable rte) {
@@ -192,7 +209,7 @@ public class ApplicationStateMachineProxy extends BaseStateMachine {
   /**
    * @return true if the wait completed normally, false if interrupted
    */
-  private boolean waitUntilSystemAllowApply(final boolean allowApplyWhileReadOnly) {
+  boolean waitUntilSystemAllowApply(final boolean allowApplyWhileReadOnly) {
     try {
       Retriable.attemptUntilTrue(
           () -> !Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly),

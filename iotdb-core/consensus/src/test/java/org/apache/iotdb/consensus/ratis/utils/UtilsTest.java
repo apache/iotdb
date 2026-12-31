@@ -45,10 +45,16 @@ public class UtilsTest {
     boolean previousStopping = commonConfig.isStopping();
     try {
       commonConfig.setStopping(false);
-      commonConfig.setNodeStatus(NodeStatus.ReadOnly);
+      commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
 
       Assert.assertTrue(Utils.rejectWrite(TConsensusGroupType.DataRegion));
+      Assert.assertFalse(Utils.stallApply(TConsensusGroupType.DataRegion, true));
       Assert.assertTrue(Utils.stallApply(TConsensusGroupType.DataRegion, false));
+
+      commonConfig.setNodeStatus(NodeStatus.Running);
+      commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.DISK_FULL);
+      Assert.assertTrue(Utils.stallApply(TConsensusGroupType.DataRegion, true));
+      commonConfig.setStopping(true);
       Assert.assertFalse(Utils.stallApply(TConsensusGroupType.DataRegion, true));
     } finally {
       commonConfig.setNodeStatusWithReason(previousStatus, previousStatusReason);

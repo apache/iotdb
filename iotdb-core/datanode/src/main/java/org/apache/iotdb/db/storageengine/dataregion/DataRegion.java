@@ -25,7 +25,9 @@ import org.apache.iotdb.calc.utils.ObjectTypeUtils;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.common.rpc.thrift.TTimePartitionSlot;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
+import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.concurrent.IoTDBThreadPoolFactory;
+import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.consensus.DataRegionId;
@@ -2836,16 +2838,18 @@ public class DataRegion implements IDataRegionForQuery {
 
   /**
    * Called under insertLock's write lock, after any memory-backpressure wait. Remote consensus
-   * applies continue in ReadOnly so replicas can catch up. Stopping and storage shutdown fences
-   * still apply to every request.
+   * applies continue in administratively requested ReadOnly so replicas can catch up. Storage
+   * failure and shutdown fences still apply to every request.
    */
   protected void checkIoTConsensusWriteAllowed(boolean generatedByRemoteConsensusLeader)
       throws WriteProcessRejectException {
+    final CommonConfig commonConfig = CommonDescriptor.getInstance().getConfig();
     if (config.getDataRegionConsensusProtocolClass().equals(ConsensusFactory.IOT_CONSENSUS)
         && (ioTConsensusWritesStopped
-            || CommonDescriptor.getInstance().getConfig().isStopping()
-            || (CommonDescriptor.getInstance().getConfig().isReadOnly()
-                && !generatedByRemoteConsensusLeader))) {
+            || commonConfig.isStopping()
+            || (commonConfig.isReadOnly()
+                && !(generatedByRemoteConsensusLeader
+                    && NodeStatus.MANUAL.equals(commonConfig.getStatusReason()))))) {
       throw new WriteProcessRejectException(
           CommonMessages.SYSTEM_READ_ONLY, TSStatusCode.SYSTEM_READ_ONLY.getStatusCode());
     }

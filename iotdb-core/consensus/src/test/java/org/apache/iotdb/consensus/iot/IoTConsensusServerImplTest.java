@@ -486,6 +486,66 @@ public class IoTConsensusServerImplTest {
   }
 
   @Test
+  public void testSyncLogRetriesDiskFullBatchWithoutAdvancingSafeTime() throws Exception {
+    final ScheduledExecutorService backgroundTaskService =
+        Executors.newSingleThreadScheduledExecutor();
+    final AtomicBoolean diskFull = new AtomicBoolean(true);
+    final TestStateMachine stateMachine =
+        new TestStateMachine() {
+          @Override
+          public TSStatus write(IConsensusRequest request) {
+            return diskFull.get()
+                ? new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode())
+                : super.write(request);
+          }
+        };
+    final Peer thisNode = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    final IoTConsensusServerImpl server =
+        new IoTConsensusServerImpl(
+            temporaryFolder.getRoot().getAbsolutePath(),
+            null,
+            DirectoryStrategyType.SEQUENCE_STRATEGY,
+            thisNode,
+            Collections.singletonList(thisNode),
+            stateMachine,
+            backgroundTaskService,
+            null,
+            null,
+            IoTConsensusConfig.newBuilder().build());
+    final DeserializedBatchIndexedConsensusRequest request =
+        new DeserializedBatchIndexedConsensusRequest(1, 2, 2, 1, 2);
+    for (int index = 1; index <= 2; index++) {
+      request.add(
+          new IndexedConsensusRequest(
+              index, index, Collections.singletonList(new TestEntry(index, thisNode))));
+    }
+
+    try {
+      TSStatus status = server.syncLog(1, request);
+      assertEquals(2, status.getSubStatusSize());
+      assertEquals(
+          TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(),
+          status.getSubStatus().get(0).getCode());
+      assertEquals(
+          TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode(),
+          status.getSubStatus().get(1).getCode());
+      assertEquals(0, server.getEffectiveSafePhysicalTime(1));
+      assertTrue(stateMachine.getRequestSet().isEmpty());
+
+      diskFull.set(false);
+      status = server.syncLog(1, request);
+      assertTrue(
+          status.getSubStatus().stream()
+              .allMatch(s -> s.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+      assertEquals(2, stateMachine.getRequestSet().size());
+      assertEquals(2, server.getEffectiveSafePhysicalTime(1));
+    } finally {
+      server.stop();
+      backgroundTaskService.shutdownNow();
+    }
+  }
+
+  @Test
   public void testSnapshotTransferAppliesGroupClassifier() {
     final DataRegionId groupId = new DataRegionId(1);
     final UserDataTransferAuditHandler enabledHandler = event -> {};

@@ -35,6 +35,7 @@ import org.apache.iotdb.confignode.rpc.thrift.TShowRegionResp;
 import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.it.env.EnvFactory;
+import org.apache.iotdb.it.env.cluster.node.DataNodeWrapper;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -48,10 +49,13 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -214,6 +218,126 @@ public class IoTDBRegionGroupLeaderDistributionIT {
 
       // Only Running DataNodes may hold leaders after the ReadOnly transition.
       awaitBalancedLeaderDistribution(client, TEST_DATA_NODE_NUM - 1);
+    }
+  }
+
+  @Test
+  public void testReadOnlyReplicaContinuesApplyingLogs() throws Exception {
+    final String database = "root.readonly_sync";
+    final String device = database + ".d0";
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      statement.execute("CREATE DATABASE " + database);
+      statement.execute("CREATE TIMESERIES " + device + ".s INT64");
+      statement.execute("INSERT INTO " + device + "(time,s) VALUES (1,1)");
+    }
+
+    try (SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
+      Awaitility.await("DataRegion replicas and leader are ready")
+          .atMost(RETRY_NUM, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                List<TRegionInfo> replicas = dataRegionReplicas(client, database);
+                Assert.assertEquals(TEST_DATA_NODE_NUM, replicas.size());
+                Assert.assertEquals(
+                    1,
+                    replicas.stream()
+                        .filter(
+                            region ->
+                                RegionRoleType.Leader.getRoleType().equals(region.getRoleType()))
+                        .count());
+              });
+
+      List<TRegionInfo> replicas = dataRegionReplicas(client, database);
+      int leaderId =
+          replicas.stream()
+              .filter(region -> RegionRoleType.Leader.getRoleType().equals(region.getRoleType()))
+              .mapToInt(TRegionInfo::getDataNodeId)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("DataRegion leader is missing"));
+      int readOnlyNodeId =
+          replicas.stream()
+              .mapToInt(TRegionInfo::getDataNodeId)
+              .filter(nodeId -> nodeId != leaderId)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("DataRegion follower is missing"));
+      DataNodeWrapper readOnlyReplica =
+          EnvFactory.getEnv().dataNodeIdToWrapper(readOnlyNodeId).get();
+
+      try (Connection connection =
+              EnvFactory.getEnv().getConnectionWithSpecifiedDataNode(readOnlyReplica);
+          Statement statement = connection.createStatement()) {
+        statement.execute("SET SYSTEM TO READONLY ON LOCAL");
+      }
+      EnvFactory.getEnv()
+          .ensureNodeStatus(
+              Collections.singletonList(readOnlyReplica),
+              Collections.singletonList(NodeStatus.ReadOnly));
+      Awaitility.await("A writable DataRegion leader remains available")
+          .atMost(RETRY_NUM, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                List<TRegionInfo> currentReplicas = dataRegionReplicas(client, database);
+                Assert.assertEquals(TEST_DATA_NODE_NUM, currentReplicas.size());
+                Assert.assertTrue(
+                    currentReplicas.toString(),
+                    currentReplicas.stream()
+                        .anyMatch(
+                            region ->
+                                region.getDataNodeId() != readOnlyNodeId
+                                    && RegionRoleType.Leader.getRoleType()
+                                        .equals(region.getRoleType())));
+              });
+      int currentLeaderId =
+          dataRegionReplicas(client, database).stream()
+              .filter(region -> RegionRoleType.Leader.getRoleType().equals(region.getRoleType()))
+              .mapToInt(TRegionInfo::getDataNodeId)
+              .findFirst()
+              .orElseThrow(() -> new AssertionError("Writable DataRegion leader is missing"));
+      DataNodeWrapper leader = EnvFactory.getEnv().dataNodeIdToWrapper(currentLeaderId).get();
+
+      try (Connection readOnlyConnection =
+              EnvFactory.getEnv().getConnectionWithSpecifiedDataNode(readOnlyReplica);
+          Statement readOnlyStatement = readOnlyConnection.createStatement();
+          Connection leaderConnection =
+              EnvFactory.getEnv().getConnectionWithSpecifiedDataNode(leader);
+          Statement leaderStatement = leaderConnection.createStatement()) {
+        final int lastTime = 10;
+        for (int time = 2; time <= lastTime; time++) {
+          leaderStatement.execute(
+              "INSERT INTO " + device + "(time,s) VALUES (" + time + "," + time + ")");
+        }
+
+        Awaitility.await("Read-only replica applies leader writes")
+            .atMost(RETRY_NUM, TimeUnit.SECONDS)
+            .untilAsserted(() -> assertReplicaRows(readOnlyStatement, device, lastTime));
+      }
+    }
+  }
+
+  private static List<TRegionInfo> dataRegionReplicas(
+      SyncConfigNodeIServiceClient client, String database) throws Exception {
+    TShowRegionResp response =
+        client.showRegion(
+            new TShowRegionReq()
+                .setConsensusGroupType(TConsensusGroupType.DataRegion)
+                .setDatabases(Collections.singletonList(database)));
+    Assert.assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+    return response.getRegionInfoList();
+  }
+
+  private static void assertReplicaRows(Statement statement, String device, int lastTime)
+      throws SQLException {
+    try (ResultSet resultSet =
+        statement.executeQuery("SELECT * FROM " + device + " ORDER BY TIME ASC")) {
+      for (int expected = 1; expected <= lastTime; expected++) {
+        Assert.assertTrue("Missing replica row at time " + expected, resultSet.next());
+        Assert.assertEquals(expected, resultSet.getLong(1));
+        Assert.assertEquals(expected, resultSet.getLong(2));
+      }
+      Assert.assertFalse("Unexpected replica row after time " + lastTime, resultSet.next());
     }
   }
 

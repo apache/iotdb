@@ -749,7 +749,7 @@ public class IoTConsensusShutdownTest {
 
   @Test
   public void testReadOnlyRejectsLocalWriteButAllowsReplicaApply() throws Exception {
-    commonConfig.setNodeStatus(NodeStatus.ReadOnly);
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
 
     assertEquals(
         TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(), stateMachine.write(insertRow(1)).getCode());
@@ -758,6 +758,16 @@ public class IoTConsensusShutdownTest {
     replicaInsert.markAsGeneratedByRemoteConsensusLeader();
     assertEquals(
         TSStatusCode.SUCCESS_STATUS.getStatusCode(), stateMachine.write(replicaInsert).getCode());
+  }
+
+  @Test
+  public void testStorageReadOnlyStillRejectsReplicaApply() throws Exception {
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.DISK_FULL);
+
+    InsertRowNode replicaInsert = insertRow(1);
+    replicaInsert.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(), stateMachine.write(replicaInsert).getCode());
   }
 
   @Test

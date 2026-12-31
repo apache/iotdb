@@ -1785,7 +1785,8 @@ public class IoTConsensusServerImpl {
           // catch up. Storage shutdown is fenced by the state machine.
           TSStatus status = stateMachine.write(insertNode);
           subStatus.add(status);
-          if (RetryUtils.needRetryForWrite(status.getCode())) {
+          if (RetryUtils.needRetryForWrite(status.getCode())
+              || status.getCode() == TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode()) {
             for (int j = i + 1; j < insertNodes.size(); j++) {
               subStatus.add(
                   RpcUtils.getStatus(

@@ -22,6 +22,7 @@ package org.apache.iotdb.consensus.ratis.utils;
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
@@ -241,6 +242,10 @@ public class Utils {
     return type == TConsensusGroupType.DataRegion && config.isReadOnly();
   }
 
+  public static boolean isStopping() {
+    return config.isStopping();
+  }
+
   /**
    * Normally, the RatisConsensus should reject write when system is read-only, i.e, {@link
    * #rejectWrite(TConsensusGroupType type)}. Committed entries from another peer must still apply
@@ -252,7 +257,7 @@ public class Utils {
     return type == TConsensusGroupType.DataRegion
         && config.isReadOnly()
         && !config.isStopping()
-        && !allowApplyWhileReadOnly;
+        && !(allowApplyWhileReadOnly && NodeStatus.MANUAL.equals(config.getStatusReason()));
   }
 
   /** return the max wait duration for retry */
