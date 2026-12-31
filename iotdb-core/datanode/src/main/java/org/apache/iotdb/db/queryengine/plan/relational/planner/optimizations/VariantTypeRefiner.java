@@ -53,6 +53,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKRan
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.WindowNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LikePredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
@@ -392,11 +393,22 @@ public class VariantTypeRefiner implements PlanOptimizer {
       if (expression instanceof FunctionCall functionCall) {
         VariantValidator.validateScalar(
             functionCall.getName().getSuffix(), argumentSymbolTypes(functionCall.getArguments()));
+      } else if (expression instanceof LikePredicate likePredicate) {
+        validateLikeOperand(likePredicate.getValue());
+        validateLikeOperand(likePredicate.getPattern());
+        likePredicate.getEscape().ifPresent(this::validateLikeOperand);
       }
       for (Node child : expression.getChildren()) {
         if (child instanceof Expression childExpression) {
           validateScalarFunctions(childExpression);
         }
+      }
+    }
+
+    /** A VARIANT operand of LIKE must have a string superType. */
+    private void validateLikeOperand(Expression expression) {
+      if (expression instanceof SymbolReference reference) {
+        VariantValidator.validateLike(symbolType(Symbol.from(reference)));
       }
     }
 

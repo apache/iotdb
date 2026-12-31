@@ -20,6 +20,7 @@
 package org.apache.iotdb.calc.plan.planner;
 
 import org.apache.iotdb.calc.i18n.CalcMessages;
+import org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils;
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinScalarFunction;
@@ -124,6 +125,18 @@ public final class VariantValidator {
           TableBuiltinScalarFunction.CONCAT,
           TableBuiltinScalarFunction.STRCMP);
 
+  /** Scalar bitwise functions whose arguments must be INT32/INT64. */
+  private static final Set<String> INTEGER_SCALAR_FUNCTIONS =
+      scalarNames(
+          TableBuiltinScalarFunction.BIT_COUNT,
+          TableBuiltinScalarFunction.BITWISE_AND,
+          TableBuiltinScalarFunction.BITWISE_OR,
+          TableBuiltinScalarFunction.BITWISE_XOR,
+          TableBuiltinScalarFunction.BITWISE_NOT,
+          TableBuiltinScalarFunction.BITWISE_LEFT_SHIFT,
+          TableBuiltinScalarFunction.BITWISE_RIGHT_SHIFT,
+          TableBuiltinScalarFunction.BITWISE_RIGHT_SHIFT_ARITHMETIC);
+
   /** Orderable aggregate argument positions: min/max/extreme value, max_by/min_by order key. */
   private static final Map<String, Integer> ORDERABLE_ARGUMENT_POSITIONS =
       Map.of(
@@ -220,6 +233,58 @@ public final class VariantValidator {
           checkCharArgument(functionName, argumentTypes, i);
         }
       }
+    } else if (INTEGER_SCALAR_FUNCTIONS.contains(name)) {
+      for (int i = 0; i < argumentTypes.size(); i++) {
+        checkIntegerArgument(functionName, argumentTypes, i);
+      }
+    }
+  }
+
+  /**
+   * LIKE requires a string (TEXT/STRING) value: a VARIANT argument is valid only once its refined
+   * superType is a string type.
+   */
+  public static void validateLike(Type valueType) {
+    if (valueType == null || isVariantType(valueType)) {
+      throw new SemanticException(
+          String.format(
+              CalcMessages
+                  .EXCEPTION_VARIANT_COLUMN_CANNOT_BE_USED_AS_ARG_KEY_BECAUSE_IT_HAS_NO_SUPER_TYPE_A18EB465,
+              "LIKE"));
+    }
+    if (!isCharType(valueType)) {
+      throw new SemanticException(
+          String.format(
+              CalcMessages
+                  .EXCEPTION_VARIANT_COLUMN_LIKE_REQUIRES_A_STRING_SUPER_TYPE_BUT_IS_ARG_9A4E112C,
+              valueType.getDisplayName()));
+    }
+  }
+
+  private static void checkIntegerArgument(
+      String functionName, List<Type> argumentTypes, int position) {
+    if (position >= argumentTypes.size()) {
+      return;
+    }
+    Type type = argumentTypes.get(position);
+    if (type == null || isUnknownType(type)) {
+      return;
+    }
+    if (isVariantType(type)) {
+      throw new SemanticException(
+          String.format(
+              CalcMessages
+                  .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_AN_INTEGER_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_6C36C5D0,
+              functionName,
+              "null"));
+    }
+    if (!CommonMetadataUtils.isIntegerNumber(type)) {
+      throw new SemanticException(
+          String.format(
+              CalcMessages
+                  .EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_AN_INTEGER_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_6C36C5D0,
+              functionName,
+              type.getDisplayName()));
     }
   }
 

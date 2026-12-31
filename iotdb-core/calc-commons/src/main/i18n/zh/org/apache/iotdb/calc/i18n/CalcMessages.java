@@ -639,4 +639,11 @@ public final class CalcMessages {
   public static final String
       EXCEPTION_AGGREGATE_FUNCTION_ARG_REQUIRES_AN_ORDERABLE_ARGUMENT_BUT_THE_VARIANT_COLUMN_HAS_NO_SUPER_TYPE_17746E73 =
           "聚合函数 %s 要求可排序的参数，但 VARIANT 列没有超类型。";
+
+  public static final String
+      EXCEPTION_SCALAR_FUNCTION_ARG_REQUIRES_AN_INTEGER_ARGUMENT_BUT_THE_VARIANT_COLUMN_SUPER_TYPE_IS_ARG_6C36C5D0 =
+          "标量函数 %s 需要整数（INT32/INT64）参数，但 VARIANT 列的超类型为 %s。";
+
+  public static final String EXCEPTION_VARIANT_COLUMN_LIKE_REQUIRES_A_STRING_SUPER_TYPE_BUT_IS_ARG_9A4E112C =
+      "LIKE 需要字符串（TEXT/STRING）值，但 VARIANT 列的超类型为 %s。";
 }
