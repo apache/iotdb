@@ -110,7 +110,7 @@ public class LoadTsFileTableSchemaCache {
   /** Tables whose schema has already been created and verified for the file being analyzed. */
   private final Set<String> verifiedTables = new HashSet<>();
 
-  // Preserve the same field order for every device in a table.
+  // table name -> VARIANT field name -> zero-based index shared by every device's type array.
   private final Map<String, Map<String, Integer>> tableVariantColumnIndices = new HashMap<>();
 
   private final Metadata metadata;
@@ -250,7 +250,7 @@ public class LoadTsFileTableSchemaCache {
         }
         // The table declares VARIANT, but the device's series stores the physical chunk type.
         final TSDataType type = measurement.getTsDataType();
-        if (!isUnknownVariantType(type)) {
+        if (isSupportedVariantDataType(type)) {
           types[index] = type;
         }
       }
@@ -325,9 +325,19 @@ public class LoadTsFileTableSchemaCache {
       for (int i = 0; i < columns.size(); i++) {
         final TSDataType sourceType = sourceTypes[i];
         final TSDataType targetType = targetTypes[i];
-        if (sourceType == null
-            || isUnknownVariantType(targetType)
-            || targetType.isCompatible(sourceType)) {
+        if (sourceType == null) {
+          continue;
+        }
+        if (!isSupportedVariantDataType(targetType)) {
+          throw new LoadAnalyzeTypeMismatchException(
+              String.format(
+                  DataNodeQueryMessages
+                      .EXCEPTION_VARIANT_TYPE_BINDING_WAS_NOT_RESOLVED_AFTER_SCHEMA_VALIDATION_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_BE6E437C,
+                  device,
+                  request.getTableName(),
+                  columns.get(i)));
+        }
+        if (targetType.isCompatible(sourceType)) {
           continue;
         }
         final String message =
@@ -349,10 +359,12 @@ public class LoadTsFileTableSchemaCache {
     }
   }
 
-  private static boolean isUnknownVariantType(final TSDataType dataType) {
-    return Objects.isNull(dataType)
-        || dataType == TSDataType.UNKNOWN
-        || dataType == TSDataType.VARIANT;
+  private static boolean isSupportedVariantDataType(final TSDataType dataType) {
+    return dataType != null
+        && dataType != TSDataType.OBJECT
+        && dataType != TSDataType.UNKNOWN
+        && dataType != TSDataType.VECTOR
+        && dataType != TSDataType.VARIANT;
   }
 
   private ITableDeviceSchemaValidation createTableSchemaValidation(

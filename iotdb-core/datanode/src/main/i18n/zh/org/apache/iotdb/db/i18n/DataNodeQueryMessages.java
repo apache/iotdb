@@ -3562,6 +3562,9 @@ public final class DataNodeQueryMessages {
   public static final String
       MESSAGE_VARIANT_DATA_TYPE_MISMATCH_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_SOURCE_TYPE_ARG_TARGET_TYPE_ARG_FA2F8E06 =
           "设备 %s 在表 %s 的 VARIANT 列 %s 数据类型不匹配：源类型为 %s，目标类型为 %s";
+  public static final String
+      EXCEPTION_VARIANT_TYPE_BINDING_WAS_NOT_RESOLVED_AFTER_SCHEMA_VALIDATION_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_BE6E437C =
+          "设备 %s 在表 %s 的 VARIANT 列 %s 经 Schema 验证后仍未确定类型绑定";
   public static final String MESSAGE_FAILED_TO_PROCESS_DATA_REGION_ARG_507E9689 =
       "处理 DataRegion 失败：%s";
   public static final String MESSAGE_FETCH_DEVICE_FOR_INSERT_E0AF591F = "为插入获取设备";

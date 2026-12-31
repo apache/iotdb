@@ -67,6 +67,7 @@ import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.TsFileSequenceReaderTimeseriesMetadataIterator;
 import org.apache.tsfile.read.common.Path;
 import org.apache.tsfile.read.common.type.TypeFactory;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.record.Tablet;
@@ -84,6 +85,7 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.ZoneId;
 import java.util.Arrays;
@@ -659,8 +661,30 @@ public class LoadTsFileAnalyzerTest {
   @Test
   public void testLoadChecksExistingVariantBindingAfterValidation() throws Exception {
     assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.INT64, true);
-    assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.UNKNOWN, true);
-    assertLoadDeviceValidation(TSDataType.VARIANT, null, true);
+  }
+
+  @Test
+  public void testLoadRejectsUnresolvedVariantBindingForNonNullSource() {
+    for (final boolean verifyTypes : new boolean[] {true, false}) {
+      for (final TSDataType binding : new TSDataType[] {TSDataType.UNKNOWN, null}) {
+        final LoadAnalyzeTypeMismatchException exception =
+            Assert.assertThrows(
+                LoadAnalyzeTypeMismatchException.class,
+                () -> assertLoadDeviceValidation(TSDataType.VARIANT, binding, verifyTypes));
+        Assert.assertTrue(exception.getMessage().contains("device1"));
+        Assert.assertTrue(exception.getMessage().contains("s1"));
+      }
+    }
+  }
+
+  @Test
+  public void testLoadAllowsUnresolvedVariantBindingForNullOnlySource() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, null, true, TSDataType.INT32, false);
+  }
+
+  @Test
+  public void testLoadDoesNotSendObjectAsVariantCandidate() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, null, true, TSDataType.OBJECT, true);
   }
 
   @Test
@@ -687,6 +711,16 @@ public class LoadTsFileAnalyzerTest {
 
   private void assertLoadDeviceValidation(
       final TSDataType fieldType, final TSDataType existingBinding, final boolean verifyTypes)
+      throws Exception {
+    assertLoadDeviceValidation(fieldType, existingBinding, verifyTypes, TSDataType.INT32, true);
+  }
+
+  private void assertLoadDeviceValidation(
+      final TSDataType fieldType,
+      final TSDataType existingBinding,
+      final boolean verifyTypes,
+      final TSDataType sourceType,
+      final boolean hasValue)
       throws Exception {
     final Metadata metadata = mock(Metadata.class);
     final MPPQueryContext context = createTableQueryContext("variant_validation", "db", true);
@@ -715,7 +749,9 @@ public class LoadTsFileAnalyzerTest {
                 if (fieldType == TSDataType.VARIANT) {
                   Assert.assertEquals(List.of("s1"), request.getVariantColumnNameList());
                   final TSDataType[] row = request.getVariantColumnTypeList().get(0);
-                  Assert.assertArrayEquals(new TSDataType[] {TSDataType.INT32}, row);
+                  final TSDataType expectedCandidate =
+                      hasValue && sourceType != TSDataType.OBJECT ? sourceType : null;
+                  Assert.assertArrayEquals(new TSDataType[] {expectedCandidate}, row);
                   request.setVariantColumnType(0, 0, existingBinding);
                   Assert.assertEquals(existingBinding, row[0]);
                 } else {
@@ -729,9 +765,15 @@ public class LoadTsFileAnalyzerTest {
 
       final TimeseriesMetadata measurement = new TimeseriesMetadata();
       measurement.setMeasurementId("s1");
-      measurement.setTsDataType(TSDataType.INT32);
-      final Statistics<?> stats = Statistics.getStatsByType(TSDataType.INT32);
-      stats.update(1L, 7);
+      measurement.setTsDataType(sourceType);
+      final Statistics<?> stats = Statistics.getStatsByType(sourceType);
+      if (hasValue) {
+        if (sourceType == TSDataType.OBJECT) {
+          stats.update(1L, new Binary("object".getBytes(StandardCharsets.UTF_8)));
+        } else {
+          stats.update(1L, 7);
+        }
+      }
       measurement.setStatistics(stats);
       cache.autoCreateAndVerify(
           new StringArrayDeviceID(new String[] {"table1", "device1"}), List.of(measurement));
