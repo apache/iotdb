@@ -211,14 +211,14 @@ public class VariantFillTest {
     assertEquals(TSDataType.FLOAT, fltResult.getTsPrimitiveType(1).getDataType());
     assertEquals(15.0f, fltResult.getFloat(1), 0.0f);
 
-    // INT64 + FLOAT -> FLOAT: the INT64 operand is read as a float (no getFloat on TsLong)
+    // INT64 + FLOAT -> DOUBLE: float cannot hold every long value, so the gap widens to double
     VariantColumnBuilder longFlt = new VariantColumnBuilder(null, 3);
     longFlt.writeLong(10L).appendNull().writeFloat(20.0f);
     Column longFltResult =
         freshLinearFill()
             .fill(new LongColumn(3, Optional.empty(), new long[] {0, 10, 20}), longFlt.build(), 0);
-    assertEquals(TSDataType.FLOAT, longFltResult.getTsPrimitiveType(1).getDataType());
-    assertEquals(15.0f, longFltResult.getFloat(1), 0.0f);
+    assertEquals(TSDataType.DOUBLE, longFltResult.getTsPrimitiveType(1).getDataType());
+    assertEquals(15.0, longFltResult.getDouble(1), 0.0);
   }
 
   @Test

@@ -75,8 +75,9 @@ public final class VariantSuperTypeAnalyzer {
     addSuperType(INT32, DOUBLE, DOUBLE);
     addSuperType(DOUBLE, INT32, DOUBLE);
     addSuperType(INT64, INT64, INT64);
-    addSuperType(INT64, FLOAT, FLOAT);
-    addSuperType(FLOAT, INT64, FLOAT);
+    // float cannot hold every long value, so INT64 mixed with FLOAT widens to DOUBLE
+    addSuperType(INT64, FLOAT, DOUBLE);
+    addSuperType(FLOAT, INT64, DOUBLE);
     addSuperType(INT64, DOUBLE, DOUBLE);
     addSuperType(DOUBLE, INT64, DOUBLE);
     addSuperType(FLOAT, FLOAT, FLOAT);
@@ -104,8 +105,8 @@ public final class VariantSuperTypeAnalyzer {
    * Least-common-superType of the current superType and the next device type. {@code null} means
    * the pair has no comparable common type; {@code null} combined with anything stays {@code null}.
    *
-   * <p>Both arguments are scalar device-level actual types (or {@link #UNKNOWN}); a device-internal
-   * mixed {@code VARIANT} has no uniform type and folds to {@code null}.
+   * <p>Both arguments are scalar device-level actual types or UNKNOWN; a device-internal mixed
+   * {@code VARIANT} has no uniform type and folds to {@code null}.
    */
   public static Type superType(Type currentSuperType, Type nextType) {
     // A null accumulator means the column is already incomparable; it absorbs anything.

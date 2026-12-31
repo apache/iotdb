@@ -44,6 +44,22 @@ public class VariantColumnSummaryTest {
   }
 
   @Test
+  public void testInt64WithFloatWidensToDouble() {
+    // float cannot hold every long value, so the common type of INT64 and FLOAT is DOUBLE
+    VariantColumnSummary summary =
+        collect(new TSDataType[] {TSDataType.INT64}, new TSDataType[] {TSDataType.FLOAT});
+    Assert.assertEquals(TypeFactory.getType(TSDataType.DOUBLE), summary.getSuperType());
+    Assert.assertEquals(
+        TypeFactory.getType(TSDataType.DOUBLE),
+        collect(new TSDataType[] {TSDataType.FLOAT}, new TSDataType[] {TSDataType.INT64})
+            .getSuperType());
+    Assert.assertEquals(
+        TypeFactory.getType(TSDataType.FLOAT),
+        collect(new TSDataType[] {TSDataType.INT32}, new TSDataType[] {TSDataType.FLOAT})
+            .getSuperType());
+  }
+
+  @Test
   public void testAllText() {
     VariantColumnSummary summary = collect(new TSDataType[] {TSDataType.TEXT});
     Assert.assertEquals(TypeFactory.getType(TSDataType.TEXT), summary.getSuperType());

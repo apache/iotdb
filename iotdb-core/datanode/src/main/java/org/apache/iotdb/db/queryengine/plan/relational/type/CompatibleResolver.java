@@ -52,13 +52,13 @@ public class CompatibleResolver {
 
     addCondition(INT64, INT32, INT64);
     addCondition(INT64, INT64, INT64);
-    addCondition(INT64, FLOAT, FLOAT);
+    addCondition(INT64, FLOAT, DOUBLE);
     addCondition(INT64, DOUBLE, DOUBLE);
     addCondition(INT64, TIMESTAMP, TIMESTAMP);
     addCondition(INT64, UNKNOWN, INT64);
 
     addCondition(FLOAT, INT32, FLOAT);
-    addCondition(FLOAT, INT64, FLOAT);
+    addCondition(FLOAT, INT64, DOUBLE);
     addCondition(FLOAT, FLOAT, FLOAT);
     addCondition(FLOAT, DOUBLE, DOUBLE);
     addCondition(FLOAT, UNKNOWN, FLOAT);
