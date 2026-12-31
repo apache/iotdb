@@ -751,6 +751,37 @@ public class PipeDataNodeTaskAgentTest {
   }
 
   @Test
+  public void testIsConsensusDataRegionReplicationCompleted() throws Exception {
+    final PipeDataNodeTaskAgent agent = newActiveTaskAgent();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    final int localNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
+    final String pipeName =
+        PipeStaticMeta.CONSENSUS_PIPE_PREFIX
+            + "DataRegion["
+            + REGION_ID
+            + "]_"
+            + localNodeId
+            + "_"
+            + (localNodeId + 1);
+    final PipeMeta pipeMeta =
+        createPipeMeta(
+            new PipeStaticMeta(pipeName, 1L, new HashMap<>(), new HashMap<>(), new HashMap<>()),
+            new SimpleProgressIndex(1, 10),
+            localNodeId);
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    keeper.addPipeMeta(pipeMeta);
+
+    Assert.assertTrue(
+        agent.isConsensusDataRegionReplicationCompleted(REGION_ID, new SimpleProgressIndex(1, 10)));
+    Assert.assertFalse(
+        agent.isConsensusDataRegionReplicationCompleted(REGION_ID, new SimpleProgressIndex(1, 11)));
+    // A region without an outgoing consensus pipe has nothing to wait for.
+    Assert.assertTrue(
+        agent.isConsensusDataRegionReplicationCompleted(
+            REGION_ID + 1, new SimpleProgressIndex(1, 11)));
+  }
+
+  @Test
   public void testCreateMemoryCheckStillRunsWhenNoPipeTasksNeedToBeCreated() throws Exception {
     final boolean originalPipeEnableMemoryCheck =
         CommonDescriptor.getInstance().getConfig().isPipeEnableMemoryChecked();

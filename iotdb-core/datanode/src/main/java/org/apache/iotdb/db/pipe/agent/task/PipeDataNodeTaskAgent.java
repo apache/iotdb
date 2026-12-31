@@ -1251,6 +1251,56 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
   ///////////////////////// Pipe Consensus /////////////////////////
 
+  /**
+   * Returns whether all local outgoing consensus pipes for the given data region have already
+   * committed data at least up to the given progress index. The check is used to avoid compacting
+   * and deleting source TsFiles before every replica has received them.
+   *
+   * <p>If the local node has no outgoing consensus pipe for the region (for example, it is not a
+   * consensus sender), this method returns true.
+   */
+  public boolean isConsensusDataRegionReplicationCompleted(
+      final int dataRegionId, final ProgressIndex progressIndex) {
+    if (progressIndex == null) {
+      return true;
+    }
+
+    final int localNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
+    final String pipeNamePrefix =
+        PipeStaticMeta.CONSENSUS_PIPE_PREFIX
+            + "DataRegion["
+            + dataRegionId
+            + "]_"
+            + localNodeId
+            + "_";
+    if (!tryReadLockWithTimeOut(10)) {
+      // Do not allow compaction if the replication state cannot be inspected.
+      return false;
+    }
+
+    try {
+      for (final PipeMeta pipeMeta : pipeMetaKeeper.getPipeMetaList()) {
+        final String pipeName = pipeMeta.getStaticMeta().getPipeName();
+        if (!pipeName.startsWith(pipeNamePrefix)
+            || !PipeType.CONSENSUS.equals(pipeMeta.getStaticMeta().getPipeType())) {
+          continue;
+        }
+        if (!PipeStatus.RUNNING.equals(pipeMeta.getRuntimeMeta().getStatus().get())) {
+          return false;
+        }
+        final PipeTaskMeta pipeTaskMeta =
+            pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(dataRegionId);
+        if (pipeTaskMeta == null
+            || !pipeTaskMeta.getProgressIndex().isEqualOrAfter(progressIndex)) {
+          return false;
+        }
+      }
+      return true;
+    } finally {
+      releaseReadLock();
+    }
+  }
+
   public ProgressIndex getPipeTaskProgressIndex(final String pipeName, final int consensusGroupId) {
     if (!tryReadLockWithTimeOut(10)) {
       throw new PipeException(

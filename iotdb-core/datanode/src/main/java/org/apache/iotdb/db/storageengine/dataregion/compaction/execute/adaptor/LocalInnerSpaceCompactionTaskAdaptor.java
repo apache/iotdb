@@ -20,8 +20,11 @@
 package org.apache.iotdb.db.storageengine.dataregion.compaction.execute.adaptor;
 
 import org.apache.iotdb.commons.conf.IoTDBConstant;
+import org.apache.iotdb.commons.consensus.index.ProgressIndex;
+import org.apache.iotdb.commons.consensus.index.impl.MinimumProgressIndex;
 import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
 import org.apache.iotdb.db.i18n.StorageEngineMessages;
+import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.service.metrics.FileMetrics;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionRecoverException;
@@ -58,9 +61,24 @@ public class LocalInnerSpaceCompactionTaskAdaptor implements IInnerSpaceCompacti
 
   @Override
   public boolean isCompactionAdmissionAllowed() {
-    return taskContext.tsFileManager.isAllowCompaction()
-        && taskContext.compactionConfigVersion
-            >= CompactionTaskManager.getInstance().getCurrentCompactionConfigVersion();
+    if (!taskContext.tsFileManager.isAllowCompaction()
+        || taskContext.compactionConfigVersion
+            < CompactionTaskManager.getInstance().getCurrentCompactionConfigVersion()) {
+      return false;
+    }
+
+    // Compaction replaces the source TsFiles with a new target. Do not delete the sources until
+    // every replica of this data region has received them through the consensus pipe. Otherwise
+    // a follower that is temporarily down can lose data when the leader compacts the sources.
+    final ProgressIndex maxSourceProgressIndex =
+        filesView.sourceFilesInCompactionPerformer.stream()
+            .map(TsFileResource::getMaxProgressIndex)
+            .reduce(
+                MinimumProgressIndex.INSTANCE,
+                ProgressIndex::updateToMinimumEqualOrIsAfterProgressIndex);
+    return PipeDataNodeAgent.task()
+        .isConsensusDataRegionReplicationCompleted(
+            Integer.parseInt(taskContext.dataRegionId), maxSourceProgressIndex);
   }
 
   @Override
