@@ -115,6 +115,28 @@ public class ShowCreateMetadataTaskTest {
   }
 
   @Test
+  public void testShowCreatePipePluginPreservesRemoteURI() {
+    PipePluginMeta pipePluginMeta =
+        new PipePluginMeta(
+            "my-plugin",
+            "org.example.MyPlugin",
+            false,
+            "my-plugin.jar",
+            "md5",
+            null,
+            "https://example.com/my-plugin.jar");
+
+    assertEquals(
+        "CREATE PIPEPLUGIN `MY-PLUGIN` AS 'org.example.MyPlugin' USING URI "
+            + "'https://example.com/my-plugin.jar'",
+        ShowCreatePipePluginTask.getShowCreatePipePluginSQL(pipePluginMeta, Model.TREE));
+    assertEquals(
+        "CREATE PIPEPLUGIN \"MY-PLUGIN\" AS 'org.example.MyPlugin' USING URI "
+            + "'https://example.com/my-plugin.jar'",
+        ShowCreatePipePluginTask.getShowCreatePipePluginSQL(pipePluginMeta, Model.TABLE));
+  }
+
+  @Test
   public void testShowCreateFunctionAndTriggerSQLCanBeParsed() throws Exception {
     UDFInformation udfInformation =
         new UDFInformation("my-function", "org.example.MyFunction", null, true, "my.jar", null);

@@ -80,11 +80,17 @@ public class ShowCreatePipePluginTask implements IConfigTask {
   }
 
   public static String getShowCreatePipePluginSQL(PipePluginMeta pipePluginMeta, Model model) {
-    return "CREATE PIPEPLUGIN "
-        + (Model.TREE.equals(model)
-            ? ShowCreateFunctionTask.quoteTreeIdentifier(pipePluginMeta.getPluginName())
-            : getIdentifier(pipePluginMeta.getPluginName()))
-        + " AS "
-        + getString(pipePluginMeta.getClassName());
+    StringBuilder builder =
+        new StringBuilder("CREATE PIPEPLUGIN ")
+            .append(
+                Model.TREE.equals(model)
+                    ? ShowCreateFunctionTask.quoteTreeIdentifier(pipePluginMeta.getPluginName())
+                    : getIdentifier(pipePluginMeta.getPluginName()))
+            .append(" AS ")
+            .append(getString(pipePluginMeta.getClassName()));
+    if (pipePluginMeta.getUriString() != null) {
+      builder.append(" USING URI ").append(getString(pipePluginMeta.getUriString()));
+    }
+    return builder.toString();
   }
 }

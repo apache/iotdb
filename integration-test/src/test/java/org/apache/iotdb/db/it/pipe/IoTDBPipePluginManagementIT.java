@@ -38,9 +38,15 @@ import org.junit.runner.RunWith;
 import javax.tools.JavaCompiler;
 import javax.tools.ToolProvider;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -51,6 +57,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.stream.Stream;
@@ -76,6 +84,8 @@ public class IoTDBPipePluginManagementIT {
   private static final String PLUGIN_JAR_NAME = PLUGIN_NAME + ".jar";
   private static final String DIFFERENT_JAR_PLUGIN_NAME = "SHOW_CREATE_PIPE_PLUGIN_REPLAY_IT";
   private static final String DIFFERENT_JAR_NAME = "different-pipe-processor.jar";
+  private static final String REMOTE_URI_PLUGIN_NAME = "SHOW_CREATE_PIPE_PLUGIN_REMOTE_IT";
+  private static final String REMOTE_URI_JAR_NAME = "remote-pipe-processor.jar";
 
   @Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
@@ -148,12 +158,67 @@ public class IoTDBPipePluginManagementIT {
     }
   }
 
+  @Test
+  public void testShowCreatePipePluginPreservesRemoteURI() throws Exception {
+    final Path pluginJar = buildPluginJar(REMOTE_URI_JAR_NAME);
+
+    try (RemoteJarServer remoteJarServer = new RemoteJarServer(pluginJar);
+        Connection treeConnection = EnvFactory.getEnv().getConnection();
+        Statement treeStatement = treeConnection.createStatement();
+        Connection tableConnection = EnvFactory.getEnv().getTableConnection();
+        Statement tableStatement = tableConnection.createStatement()) {
+      final String remoteUri = remoteJarServer.getUri();
+      try {
+        treeStatement.execute("SET CONFIGURATION \"trusted_uri_pattern\"='.*'");
+        treeStatement.execute(
+            String.format(
+                "CREATE PIPEPLUGIN %s AS '%s' USING URI '%s'",
+                REMOTE_URI_PLUGIN_NAME, PLUGIN_CLASS_NAME, remoteUri));
+
+        final String treeCreateSQL =
+            assertShowCreate(
+                treeStatement,
+                "SHOW CREATE PIPEPLUGIN " + REMOTE_URI_PLUGIN_NAME.toLowerCase(Locale.ROOT),
+                "`",
+                REMOTE_URI_PLUGIN_NAME,
+                remoteUri);
+        assertShowCreate(
+            tableStatement,
+            "SHOW CREATE PIPEPLUGIN " + REMOTE_URI_PLUGIN_NAME.toLowerCase(Locale.ROOT),
+            "\"",
+            REMOTE_URI_PLUGIN_NAME,
+            remoteUri);
+
+        treeStatement.execute("DROP PIPEPLUGIN " + REMOTE_URI_PLUGIN_NAME);
+        treeStatement.execute(treeCreateSQL);
+        assertShowCreate(
+            treeStatement,
+            "SHOW CREATE PIPEPLUGIN " + REMOTE_URI_PLUGIN_NAME.toLowerCase(Locale.ROOT),
+            "`",
+            REMOTE_URI_PLUGIN_NAME,
+            remoteUri);
+      } finally {
+        try {
+          treeStatement.execute("DROP PIPEPLUGIN IF EXISTS " + REMOTE_URI_PLUGIN_NAME);
+        } finally {
+          treeStatement.execute("SET CONFIGURATION \"trusted_uri_pattern\"='file:.*'");
+        }
+      }
+    }
+  }
+
   private String assertShowCreate(Statement statement, String sql, String quote)
       throws SQLException {
     return assertShowCreate(statement, sql, quote, PLUGIN_NAME);
   }
 
   private String assertShowCreate(Statement statement, String sql, String quote, String pluginName)
+      throws SQLException {
+    return assertShowCreate(statement, sql, quote, pluginName, null);
+  }
+
+  private String assertShowCreate(
+      Statement statement, String sql, String quote, String pluginName, String uriString)
       throws SQLException {
     try (ResultSet resultSet = statement.executeQuery(sql)) {
       assertEquals(2, resultSet.getMetaData().getColumnCount());
@@ -162,7 +227,12 @@ public class IoTDBPipePluginManagementIT {
       final String createSQL = resultSet.getString(2);
       assertEquals(
           String.format(
-              "CREATE PIPEPLUGIN %s%s%s AS '%s'", quote, pluginName, quote, PLUGIN_CLASS_NAME),
+              "CREATE PIPEPLUGIN %s%s%s AS '%s'%s",
+              quote,
+              pluginName,
+              quote,
+              PLUGIN_CLASS_NAME,
+              uriString == null ? "" : " USING URI '" + uriString + "'"),
           createSQL);
       assertFalse(resultSet.next());
       return createSQL;
@@ -254,5 +324,65 @@ public class IoTDBPipePluginManagementIT {
               });
     }
     return pluginJar;
+  }
+
+  private static final class RemoteJarServer implements AutoCloseable {
+    private final Path pluginJar;
+    private final ServerSocket serverSocket;
+    private final ExecutorService executor;
+    private final String uri;
+
+    private RemoteJarServer(Path pluginJar) throws IOException {
+      this.pluginJar = pluginJar;
+      serverSocket = new ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"));
+      uri = "http://127.0.0.1:" + serverSocket.getLocalPort() + "/" + pluginJar.getFileName();
+      executor = Executors.newSingleThreadExecutor();
+      executor.submit(this::serve);
+    }
+
+    private String getUri() {
+      return uri;
+    }
+
+    private void serve() {
+      while (!serverSocket.isClosed()) {
+        try (Socket socket = serverSocket.accept()) {
+          handle(socket);
+        } catch (IOException e) {
+          if (!serverSocket.isClosed()) {
+            throw new RuntimeException(e);
+          }
+        }
+      }
+    }
+
+    private void handle(Socket socket) throws IOException {
+      final BufferedReader reader =
+          new BufferedReader(
+              new InputStreamReader(socket.getInputStream(), StandardCharsets.ISO_8859_1));
+      String line;
+      while ((line = reader.readLine()) != null && !line.isEmpty()) {
+        // Consume the request headers before writing the response.
+      }
+
+      final byte[] content = Files.readAllBytes(pluginJar);
+      final OutputStream outputStream = socket.getOutputStream();
+      outputStream.write(
+          ("HTTP/1.1 200 OK\r\n"
+                  + "Content-Length: "
+                  + content.length
+                  + "\r\n"
+                  + "Connection: close\r\n"
+                  + "\r\n")
+              .getBytes(StandardCharsets.ISO_8859_1));
+      outputStream.write(content);
+      outputStream.flush();
+    }
+
+    @Override
+    public void close() throws IOException {
+      serverSocket.close();
+      executor.shutdownNow();
+    }
   }
 }
