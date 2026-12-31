@@ -21,6 +21,7 @@ package org.apache.iotdb.db.pipe.sink;
 
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.event.common.schema.PipeSchemaRegionWritePlanEvent;
 import org.apache.iotdb.db.pipe.sink.client.IoTDBDataNodeSyncClientManager;
@@ -41,8 +42,12 @@ import org.junit.Assert;
 import org.junit.Test;
 import org.mockito.Mockito;
 
+import java.io.File;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
 
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_IOTDB_BATCH_DELAY_MS_KEY;
 import static org.apache.iotdb.commons.pipe.config.constant.PipeSinkConstant.CONNECTOR_IOTDB_BATCH_SIZE_KEY;
@@ -60,8 +65,7 @@ public class PipeSchemaRegionSinkTest {
     try {
       final IoTDBDataNodeSyncClientManager clientManager =
           Mockito.mock(IoTDBDataNodeSyncClientManager.class);
-      final org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient client =
-          Mockito.mock(org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
       when(clientManager.getClient()).thenAnswer(invocation -> new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       when(client.pipeTransfer(any(TPipeTransferReq.class))).thenReturn(createSuccessResp());
@@ -92,8 +96,7 @@ public class PipeSchemaRegionSinkTest {
     try {
       final IoTDBDataNodeSyncClientManager clientManager =
           Mockito.mock(IoTDBDataNodeSyncClientManager.class);
-      final org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient client =
-          Mockito.mock(org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
       when(clientManager.getClient()).thenAnswer(invocation -> new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       when(client.pipeTransfer(any(TPipeTransferReq.class))).thenReturn(createSuccessResp());
@@ -124,8 +127,7 @@ public class PipeSchemaRegionSinkTest {
     try {
       final IoTDBDataNodeSyncClientManager clientManager =
           Mockito.mock(IoTDBDataNodeSyncClientManager.class);
-      final org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient client =
-          Mockito.mock(org.apache.iotdb.commons.pipe.sink.client.IoTDBSyncClient.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
       when(clientManager.getClient()).thenAnswer(invocation -> new Pair<>(client, true));
       when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
       when(client.pipeTransfer(any(TPipeTransferReq.class))).thenReturn(createSuccessResp());
@@ -154,6 +156,34 @@ public class PipeSchemaRegionSinkTest {
       Assert.assertTrue(getBatch(sink).isEmpty());
     } finally {
       sink.close();
+    }
+  }
+
+  @Test
+  public void testSyncSinkStopsFileTransferWhenPipeDropsDuringRateLimit() throws Exception {
+    final TestIoTDBSchemaRegionSyncSink sink = new TestIoTDBSchemaRegionSyncSink();
+    final File file = Files.createTempFile("pipe-schema-snapshot", ".snapshot").toFile();
+    try {
+      Files.write(file.toPath(), new byte[] {1});
+      final IoTDBDataNodeSyncClientManager clientManager =
+          Mockito.mock(IoTDBDataNodeSyncClientManager.class);
+      final IoTDBSyncClient client = Mockito.mock(IoTDBSyncClient.class);
+      when(clientManager.getClient()).thenReturn(new Pair<>(client, true));
+      when(client.getEndPoint()).thenReturn(new TEndPoint("127.0.0.1", 6667));
+      setField(sink, "clientManager", clientManager);
+      sink.dropPipeAfterRateLimit = true;
+
+      Assert.assertFalse(
+          sink.transferFilePiecesForTest(
+              Collections.singletonMap(new Pair<>("pipeA", 1L), 1.0),
+              file,
+              new Pair<>(client, true),
+              true));
+
+      verify(client, never()).pipeTransfer(any(TPipeTransferReq.class));
+    } finally {
+      sink.close();
+      Assert.assertTrue(file.delete());
     }
   }
 
@@ -340,6 +370,18 @@ public class PipeSchemaRegionSinkTest {
 
   private static class TestIoTDBSchemaRegionSyncSink extends IoTDBSchemaRegionSink {
 
+    private boolean pipeGenerationAlive = true;
+    private boolean dropPipeAfterRateLimit;
+
+    private boolean transferFilePiecesForTest(
+        final Map<Pair<String, Long>, Double> pipe2WeightMap,
+        final File file,
+        final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
+        final boolean isMultiFile)
+        throws Exception {
+      return transferFilePieces(pipe2WeightMap, file, clientAndStatus, isMultiFile);
+    }
+
     @Override
     public TPipeTransferReq compressIfNeeded(final TPipeTransferReq req) {
       return req;
@@ -351,7 +393,23 @@ public class PipeSchemaRegionSinkTest {
         final long creationTime,
         final TEndPoint endPoint,
         final long bytesLength) {
-      // Do nothing in tests.
+      if (dropPipeAfterRateLimit) {
+        pipeGenerationAlive = false;
+      }
+    }
+
+    @Override
+    protected boolean rateLimitIfNeededAndCheckPipeAlive(
+        final String pipeName,
+        final long creationTime,
+        final TEndPoint endPoint,
+        final long bytesLength) {
+      // These tests use synthetic pipe names without registering them with a task agent.
+      if (!pipeGenerationAlive) {
+        return false;
+      }
+      rateLimitIfNeeded(pipeName, creationTime, endPoint, bytesLength);
+      return pipeGenerationAlive;
     }
   }
 
@@ -376,6 +434,16 @@ public class PipeSchemaRegionSinkTest {
         final AirGapSocket socket,
         final byte[] bytes) {
       sendCount++;
+      return true;
+    }
+
+    @Override
+    protected boolean rateLimitIfNeededAndCheckPipeAlive(
+        final String pipeName,
+        final long creationTime,
+        final TEndPoint endPoint,
+        final long bytesLength) {
+      // These tests use synthetic pipe names without registering them with a task agent.
       return true;
     }
 

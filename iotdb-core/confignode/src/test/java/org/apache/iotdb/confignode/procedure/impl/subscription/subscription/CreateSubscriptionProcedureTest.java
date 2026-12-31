@@ -155,7 +155,8 @@ public class CreateSubscriptionProcedureTest {
 
     CreateSubscriptionProcedure proc =
         new CreateSubscriptionProcedure(
-            new TSubscribeReq("old_consumer", "test_consumer_group", subscribeTopics));
+            new TSubscribeReq("old_consumer", "test_consumer_group", subscribeTopics)
+                .setIsTableModel(true));
 
     ConsumerGroupMeta newConsumerGroupMeta =
         new ConsumerGroupMeta(
@@ -188,12 +189,31 @@ public class CreateSubscriptionProcedureTest {
           (CreateSubscriptionProcedure) ProcedureFactory.getInstance().create(buffer);
 
       assertEquals(proc, proc2);
+      Assert.assertTrue(proc2.getSubscribeReq().isTableModel);
       assertEquals(alterConsumerGroupProcedure, proc2.getAlterConsumerGroupProcedure());
       assertEquals(pipeProcedures, proc2.getCreatePipeProcedures());
     } catch (Exception e) {
       e.printStackTrace();
       fail();
     }
+  }
+
+  @Test
+  public void deserializeShouldReadLegacyProcedureWithoutTableModelFlag() throws Exception {
+    final PublicBAOS byteArrayOutputStream = new PublicBAOS();
+    final DataOutputStream outputStream = new DataOutputStream(byteArrayOutputStream);
+    final CreateSubscriptionProcedure procedure =
+        new CreateSubscriptionProcedure(
+            new TSubscribeReq("consumer", "group", Collections.singleton("topic")));
+
+    procedure.serialize(outputStream);
+    final ByteBuffer legacyBuffer =
+        ByteBuffer.wrap(byteArrayOutputStream.getBuf(), 0, byteArrayOutputStream.size() - 2);
+    final CreateSubscriptionProcedure restoredProcedure =
+        (CreateSubscriptionProcedure) ProcedureFactory.getInstance().create(legacyBuffer);
+
+    Assert.assertFalse(restoredProcedure.getSubscribeReq().isSetIsTableModel());
+    Assert.assertFalse(restoredProcedure.getSubscribeReq().isTableModel);
   }
 
   @Test

@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.confignode.it;
 
+import org.apache.iotdb.confignode.it.utils.ConfigNodeTestUtils;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
@@ -33,7 +34,7 @@ import org.junit.runner.RunWith;
 public class IoTDBConfigNodeSnapshot2IT extends IoTDBConfigNodeSnapshotIT {
   @Before
   public void setUp() throws Exception {
-    // set setConfigNodeRatisSnapshotTriggerThreshold to 1
+    ConfigNodeTestUtils.useLongerConfigNodeElectionTimeouts();
     EnvFactory.getEnv()
         .getConfig()
         .getCommonConfig()

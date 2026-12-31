@@ -766,6 +766,10 @@ public class IoTDBStatement implements Statement {
     return this.maxRows;
   }
 
+  int getMaxRowsInternal() {
+    return maxRows;
+  }
+
   @Override
   public void setMaxRows(int num) throws SQLException {
     checkConnection("setMaxRows");

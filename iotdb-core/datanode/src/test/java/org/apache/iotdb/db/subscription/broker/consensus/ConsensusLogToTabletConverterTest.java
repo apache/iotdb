@@ -173,6 +173,35 @@ public class ConsensusLogToTabletConverterTest {
   }
 
   @Test
+  public void testConvertRelationalInsertRowNodeConvertsDateForSerialization() throws Exception {
+    final ConsensusLogToTabletConverter converter = createConverter("value");
+    final LocalDate date = LocalDate.of(2026, 1, 31);
+    final RelationalInsertRowNode node =
+        new RelationalInsertRowNode(
+            new PlanNodeId("date-row"),
+            new PartialPath(new String[] {StatementTestUtils.tableName()}),
+            true,
+            new String[] {"device_id", "value"},
+            new TSDataType[] {TSDataType.STRING, TSDataType.DATE},
+            1L,
+            new Object[] {
+              new Binary("device_0".getBytes(StandardCharsets.UTF_8)),
+              DateUtils.parseDateExpressionToInt(date)
+            },
+            false,
+            new TsTableColumnCategory[] {TsTableColumnCategory.TAG, TsTableColumnCategory.FIELD});
+
+    final List<Tablet> tablets = converter.convert(node);
+
+    Assert.assertEquals(1, tablets.size());
+    final Tablet tablet = tablets.get(0);
+    Assert.assertArrayEquals(new LocalDate[] {date}, (LocalDate[]) tablet.getValues()[1]);
+    final Tablet deserializedTablet = Tablet.deserialize(tablet.serialize());
+    Assert.assertArrayEquals(
+        new LocalDate[] {date}, (LocalDate[]) deserializedTablet.getValues()[1]);
+  }
+
+  @Test
   public void testConvertRelationalInsertTabletNodeWithSingleMatchedColumn() {
     final ConsensusLogToTabletConverter converter = createConverter("m1");
 
@@ -285,6 +314,31 @@ public class ConsensusLogToTabletConverterTest {
     Assert.assertNull(convertedDates[1]);
     Assert.assertNull(convertedDates[2]);
     Assert.assertNull(convertedDates[3]);
+  }
+
+  @Test
+  public void testConvertTreeInsertRowNodeConvertsDateForSerialization() throws Exception {
+    final ConsensusLogToTabletConverter converter = createTreeConverter();
+    final LocalDate date = LocalDate.of(2026, 2, 1);
+    final InsertRowNode node =
+        new InsertRowNode(
+            new PlanNodeId("tree-date-row"),
+            new PartialPath("root.sg.d1"),
+            false,
+            new String[] {"value"},
+            new TSDataType[] {TSDataType.DATE},
+            1L,
+            new Object[] {DateUtils.parseDateExpressionToInt(date)},
+            false);
+
+    final List<Tablet> tablets = converter.convert(node);
+
+    Assert.assertEquals(1, tablets.size());
+    final Tablet tablet = tablets.get(0);
+    Assert.assertArrayEquals(new LocalDate[] {date}, (LocalDate[]) tablet.getValues()[0]);
+    final Tablet deserializedTablet = Tablet.deserialize(tablet.serialize());
+    Assert.assertArrayEquals(
+        new LocalDate[] {date}, (LocalDate[]) deserializedTablet.getValues()[0]);
   }
 
   @Test

@@ -39,21 +39,13 @@ public class InBinaryMultiColumnTransformer extends InMultiColumnTransformer {
   }
 
   @Override
-  protected boolean satisfy(List<Column> childrenColumns, int index) {
-    Binary value = childrenColumns.get(0).getBinary(index);
-    if (constantSet.contains(value)) {
-      return true;
-    } else {
-      for (int i = 1, size = childrenColumns.size(); i < size; i++) {
-        Column valueColumn = childrenColumns.get(i);
-        if (!valueColumn.isNull(i)) {
-          Type valueType = columnTransformerList.get(i).getType();
-          if (value.equals(valueType.getBinary(valueColumn, index))) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getBinary(index));
+  }
+
+  @Override
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getBinary(index).equals(candidateType.getBinary(candidate, index));
   }
 }

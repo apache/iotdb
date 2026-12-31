@@ -368,6 +368,7 @@ import org.apache.iotdb.mpp.rpc.thrift.TUpdateTriggerLocationReq;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
+import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.service.rpc.thrift.TSInsertRecordReq;
 import org.apache.iotdb.trigger.api.enums.FailureStrategy;
 import org.apache.iotdb.trigger.api.enums.TriggerEvent;
@@ -1867,7 +1868,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
               req.getRegionId(),
               req.getPhysicalTime(),
               req.getWriterNodeId(),
-              req.getLocalSeq());
+              req.getLocalSeq(),
+              req.isSetSeekEpoch() ? req.getSeekEpoch() : RegionProgress.UNKNOWN_SEEK_EPOCH);
       return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     } catch (Exception e) {
       LOGGER.warn(
@@ -3318,11 +3320,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                         location.getDataNodeId(),
                         getConsensusEndPoint(location, regionId)))
             .collect(Collectors.toList());
-    TSStatus status = createNewRegion(regionId, req.getStorageGroup());
-    if (!isSucceed(status)) {
-      return status;
-    }
-    return createNewRegionPeer(regionId, peers);
+    return regionManager.createNewRegionAndCreatePeer(
+        regionId, req.getStorageGroup(), () -> createNewRegionPeer(regionId, peers));
   }
 
   @Override
@@ -3418,10 +3417,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     }
     RegionMigrateService.getInstance().notifyRegionMigration(req);
     return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-  }
-
-  private TSStatus createNewRegion(ConsensusGroupId regionId, String database) {
-    return regionManager.createNewRegion(regionId, database);
   }
 
   @Override
@@ -3611,10 +3606,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
               .setMessage(e.getMessage()),
           Collections.emptyList());
     }
-  }
-
-  private boolean isSucceed(TSStatus status) {
-    return status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode();
   }
 
   private TSStatus createNewRegionPeer(ConsensusGroupId regionId, List<Peer> peers) {

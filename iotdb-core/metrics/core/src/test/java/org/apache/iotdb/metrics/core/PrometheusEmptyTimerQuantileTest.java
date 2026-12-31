@@ -30,20 +30,15 @@ import org.apache.iotdb.metrics.type.Timer;
 import org.apache.iotdb.metrics.utils.MetricInfo;
 import org.apache.iotdb.metrics.utils.MetricType;
 
-import io.micrometer.core.instrument.MockClock;
-import io.micrometer.core.instrument.cumulative.CumulativeDistributionSummary;
-import io.micrometer.core.instrument.cumulative.CumulativeTimer;
-import io.micrometer.core.instrument.distribution.DistributionStatisticConfig;
-import io.micrometer.core.instrument.distribution.pause.NoPauseDetector;
 import org.junit.Test;
 
 import javax.management.ObjectName;
 
 import java.lang.reflect.Method;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -51,24 +46,8 @@ import static org.junit.Assert.assertTrue;
 public class PrometheusEmptyTimerQuantileTest {
   @Test
   public void testQuantilesOmittedWhenPercentileWindowIsEmpty() throws Exception {
-    MockClock clock = new MockClock();
-    DistributionStatisticConfig distributionStatisticConfig =
-        DistributionStatisticConfig.builder()
-            .percentiles(0.5, 0.99)
-            .serviceLevelObjectives(Double.POSITIVE_INFINITY)
-            .bufferLength(2)
-            .build()
-            .merge(DistributionStatisticConfig.DEFAULT)
-            .merge(DistributionStatisticConfig.builder().expiry(Duration.ofMinutes(1)).build());
-    io.micrometer.core.instrument.Timer micrometerTimer =
-        new CumulativeTimer(
-            null,
-            clock,
-            distributionStatisticConfig,
-            NoPauseDetector.INSTANCE,
-            TimeUnit.SECONDS,
-            false);
-    Timer timer = new IoTDBTimer(micrometerTimer);
+    AtomicLong clock = new AtomicLong();
+    Timer timer = new IoTDBTimer(clock::get);
     String timerMetricName = "empty_window_timer_probe";
     MetricInfo timerMetricInfo =
         new MetricInfo(
@@ -79,9 +58,7 @@ public class PrometheusEmptyTimerQuantileTest {
             "type",
             "SHOW");
 
-    io.micrometer.core.instrument.DistributionSummary micrometerHistogram =
-        new CumulativeDistributionSummary(null, clock, distributionStatisticConfig, 1.0, false);
-    Histogram histogram = new IoTDBHistogram(micrometerHistogram);
+    Histogram histogram = new IoTDBHistogram(clock::get);
     String histogramMetricName = "empty_window_histogram_probe";
     MetricInfo histogramMetricInfo = new MetricInfo(MetricType.HISTOGRAM, histogramMetricName);
 
@@ -127,7 +104,7 @@ public class PrometheusEmptyTimerQuantileTest {
     assertTrue(hasQuantileSample(populatedWindowMetrics, histogramMetricName, "0.5"));
     assertTrue(hasQuantileSample(populatedWindowMetrics, histogramMetricName, "0.99"));
 
-    clock.add(Duration.ofMinutes(3));
+    clock.addAndGet(TimeUnit.MINUTES.toMillis(3));
     String expiredWindowMetrics = collectMetrics(reporter);
     assertFalse(hasQuantileSample(expiredWindowMetrics, timerMetricName + "_seconds", "0.5"));
     assertFalse(hasQuantileSample(expiredWindowMetrics, timerMetricName + "_seconds", "0.99"));

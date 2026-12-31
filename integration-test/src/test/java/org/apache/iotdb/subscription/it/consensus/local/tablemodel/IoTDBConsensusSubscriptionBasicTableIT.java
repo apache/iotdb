@@ -34,7 +34,9 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 
@@ -143,6 +145,51 @@ public class IoTDBConsensusSubscriptionBasicTableIT extends AbstractSubscription
       ConsensusSubscriptionTableITSupport.assertNoMoreMessages(consumer, 3, Duration.ofMillis(500));
     } finally {
       ConsensusSubscriptionTableITSupport.cleanup(consumer, ids.getTopic(), database);
+    }
+  }
+
+  @Test
+  public void testFinalTabletBatchAfterIdlePollingWithSharedConsumers() throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers("final_batch_after_idle_polling");
+    final String database = ids.getDatabase();
+    final String tableName = "t1";
+    final int consumerCount = 10;
+    final int rowsPerBatch = 100;
+    final List<SubscriptionTablePullConsumer> consumers = new ArrayList<>(consumerCount);
+
+    try {
+      ConsensusSubscriptionTableITSupport.createDatabaseAndTable(
+          database, tableName, ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      ConsensusSubscriptionTableITSupport.createConsensusTopic(ids.getTopic(), database, tableName);
+      for (int consumerIndex = 0; consumerIndex < consumerCount; consumerIndex++) {
+        final SubscriptionTablePullConsumer consumer =
+            ConsensusSubscriptionTableITSupport.createConsumer(
+                ids.consumer("worker_" + consumerIndex), ids.getConsumerGroupId());
+        consumers.add(consumer);
+        consumer.subscribe(ids.getTopic());
+      }
+
+      final Set<String> firstBatchRowKeys =
+          ConsensusSubscriptionTableITSupport.insertRowsAsTabletAcrossTimePartitions(
+              database, tableName, 100L, rowsPerBatch, 10, true);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords firstBatchConsumed =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumers, rowsPerBatch, 40, Duration.ofMillis(100));
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(firstBatchRowKeys, firstBatchConsumed);
+
+      final Set<String> finalBatchRowKeys =
+          ConsensusSubscriptionTableITSupport.insertRowsAsTabletAcrossTimePartitions(
+              database, tableName, 200L, rowsPerBatch, 10, true);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords finalBatchConsumed =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumers, rowsPerBatch, 40, Duration.ofMillis(100));
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(finalBatchRowKeys, finalBatchConsumed);
+
+      Assert.assertEquals(
+          2 * rowsPerBatch, firstBatchConsumed.getRowCount() + finalBatchConsumed.getRowCount());
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanupConsumers(consumers, ids.getTopic(), database);
     }
   }
 }

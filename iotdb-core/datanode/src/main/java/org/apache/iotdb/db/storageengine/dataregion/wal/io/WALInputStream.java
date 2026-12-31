@@ -268,6 +268,42 @@ public class WALInputStream extends InputStream implements AutoCloseable {
     compressedBuffer = null;
   }
 
+  /** Physical position in a sealed WAL. Extended formats also need the segment's block index. */
+  record ReadPosition(
+      long segmentOffset, int positionInSegment, long blockIndex, long logicalOffset) {}
+
+  ReadPosition getReadPosition() throws IOException {
+    if (suspendedSegmentOffset >= 0) {
+      return new ReadPosition(
+          suspendedSegmentOffset,
+          suspendedSegmentPosition,
+          currentSegmentBlockIndex,
+          logicalReadOffset);
+    }
+    if (dataBuffer != null && dataBuffer.hasRemaining()) {
+      return new ReadPosition(
+          currentSegmentOffset, dataBuffer.position(), currentSegmentBlockIndex, logicalReadOffset);
+    }
+    // At a segment boundary the channel already points at the next header.
+    return new ReadPosition(channel.position(), 0, blockIndex, logicalReadOffset);
+  }
+
+  void restoreReadPosition(ReadPosition position) throws IOException {
+    releaseReadBuffers();
+    suspendedSegmentOffset = -1;
+    suspendedSegmentRemaining = 0;
+    channel.position(position.segmentOffset());
+    blockIndex = position.blockIndex();
+    logicalReadOffset = position.logicalOffset();
+    if (position.positionInSegment() > 0) {
+      loadNextSegment();
+      if (position.positionInSegment() >= dataBuffer.limit()) {
+        throw new EOFException(StorageEngineMessages.UNEXPECTED_END_OF_FILE);
+      }
+      dataBuffer.position(position.positionInSegment());
+    }
+  }
+
   @Override
   public int available() throws IOException {
     long size = (endOffset - channel.position());

@@ -37,6 +37,7 @@ import org.apache.tsfile.encoding.decoder.Decoder;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Pair;
 import org.junit.Assert;
 import org.junit.Assume;
@@ -44,6 +45,7 @@ import org.junit.Test;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -60,6 +62,8 @@ public class TabletRpcDeserializationPerformanceTest {
       "iotdb.tablet.rpc.deserialization.perf.decode.warmup.iterations";
   private static final String DECODE_ITERATIONS_PROPERTY =
       "iotdb.tablet.rpc.deserialization.perf.decode.iterations";
+  private static final String BINARY_VALUE_LENGTH_PROPERTY =
+      "iotdb.tablet.rpc.deserialization.perf.binary.value.length";
 
   private static final String BATCH_TABLETS_PROPERTY =
       "iotdb.tablet.rpc.deserialization.perf.batch.tablets";
@@ -113,6 +117,41 @@ public class TabletRpcDeserializationPerformanceTest {
         rounds,
         NO_OP,
         () -> consume(decodeLegacy(scenario)),
+        NO_OP,
+        () -> consume(decodeOptimized(scenario)));
+  }
+
+  // Compare the legacy and validated readers on identical length-prefixed binary tablet payloads.
+  @Test
+  public void plainBinaryTabletDecodeBenchmark() {
+    assumeEnabled();
+
+    final int columnCount = Integer.getInteger(DECODE_COLUMNS_PROPERTY, 64);
+    final int rowCount = Integer.getInteger(DECODE_ROWS_PROPERTY, 256);
+    final int binaryValueLength = Integer.getInteger(BINARY_VALUE_LENGTH_PROPERTY, 10);
+    final int warmupIterations = Integer.getInteger(DECODE_WARMUP_ITERATIONS_PROPERTY, 500);
+    final int iterations = Integer.getInteger(DECODE_ITERATIONS_PROPERTY, 1_000);
+    final int rounds = Integer.getInteger(ROUNDS_PROPERTY, 5);
+    assertPositive(columnCount, rowCount, binaryValueLength, warmupIterations, iterations, rounds);
+
+    final DecodeScenario scenario =
+        createBinaryDecodeScenario(columnCount, rowCount, binaryValueLength);
+    final DecodedTablet legacy = decodeLegacyBinary(scenario);
+    final DecodedTablet optimized = decodeOptimized(scenario);
+    assertDecodedTabletEquals(legacy, optimized);
+
+    compare(
+        String.format(
+            Locale.ROOT,
+            "PLAIN binary tablet decode benchmark: columns=%d, rows=%d, valueBytes=%d",
+            columnCount,
+            rowCount,
+            binaryValueLength),
+        warmupIterations,
+        iterations,
+        rounds,
+        NO_OP,
+        () -> consume(decodeLegacyBinary(scenario)),
         NO_OP,
         () -> consume(decodeOptimized(scenario)));
   }
@@ -222,6 +261,31 @@ public class TabletRpcDeserializationPerformanceTest {
     return new DecodeScenario(dataTypes, encodings, rowCount, timeBuffer, valueBuffer);
   }
 
+  private static DecodeScenario createBinaryDecodeScenario(
+      int columnCount, int rowCount, int binaryValueLength) {
+    final TSDataType[] dataTypes = new TSDataType[columnCount];
+    final List<TSEncoding> encodings = new ArrayList<>(columnCount + 1);
+    encodings.add(TSEncoding.PLAIN);
+    final ByteBuffer timeBuffer = ByteBuffer.allocate(rowCount * Long.BYTES);
+    for (int row = 0; row < rowCount; row++) {
+      timeBuffer.putLong(row);
+    }
+    timeBuffer.flip();
+
+    final ByteBuffer valueBuffer =
+        ByteBuffer.allocate(columnCount * rowCount * (Integer.BYTES + binaryValueLength));
+    final byte[] binaryValue = new byte[binaryValueLength];
+    for (int column = 0; column < columnCount; column++) {
+      dataTypes[column] = TSDataType.TEXT;
+      encodings.add(TSEncoding.PLAIN);
+      for (int row = 0; row < rowCount; row++) {
+        valueBuffer.putInt(binaryValueLength).put(binaryValue);
+      }
+    }
+    valueBuffer.flip();
+    return new DecodeScenario(dataTypes, encodings, rowCount, timeBuffer, valueBuffer);
+  }
+
   private static DecodedTablet decodeLegacy(DecodeScenario scenario) {
     final LegacyPlainTabletDecoder decoder =
         new LegacyPlainTabletDecoder(scenario.dataTypes, scenario.encodings, scenario.rowCount);
@@ -230,13 +294,32 @@ public class TabletRpcDeserializationPerformanceTest {
         decoder.decodeValues(scenario.valueBuffer.duplicate()));
   }
 
+  private static DecodedTablet decodeLegacyBinary(DecodeScenario scenario) {
+    final ByteBuffer timeBuffer = scenario.timeBuffer.duplicate();
+    final long[] timestamps = new long[scenario.rowCount];
+    for (int row = 0; row < scenario.rowCount; row++) {
+      timestamps[row] = timeBuffer.getLong();
+    }
+
+    final ByteBuffer valueBuffer = scenario.valueBuffer.duplicate();
+    final Object[] columns = new Object[scenario.dataTypes.length];
+    for (int column = 0; column < scenario.dataTypes.length; column++) {
+      columns[column] =
+          TypeServices.StorageEngine.RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE
+              .call(Type.fromTsDataType(scenario.dataTypes[column]))
+              .apply(valueBuffer, scenario.rowCount);
+    }
+    return new DecodedTablet(timestamps, new Pair<>(columns, valueBuffer));
+  }
+
   private static DecodedTablet decodeOptimized(DecodeScenario scenario) {
     final TabletDecoder decoder =
         new TabletDecoder(
             CompressionType.UNCOMPRESSED,
             scenario.dataTypes,
             scenario.encodings,
-            scenario.rowCount);
+            scenario.rowCount,
+            QueryDataSetUtils.getMaximumRpcTabletDecodedSize());
     return new DecodedTablet(
         decoder.decodeTime(scenario.timeBuffer.duplicate()),
         decoder.decodeValues(scenario.valueBuffer.duplicate()));
@@ -387,10 +470,7 @@ public class TabletRpcDeserializationPerformanceTest {
 
   private static void assertDecodedTabletEquals(DecodedTablet expected, DecodedTablet actual) {
     Assert.assertArrayEquals(expected.timestamps, actual.timestamps);
-    Assert.assertEquals(expected.values.left.length, actual.values.left.length);
-    for (int i = 0; i < expected.values.left.length; i++) {
-      Assert.assertArrayEquals((long[]) expected.values.left[i], (long[]) actual.values.left[i]);
-    }
+    Assert.assertTrue(Arrays.deepEquals(expected.values.left, actual.values.left));
     Assert.assertFalse(expected.values.right.hasRemaining());
     Assert.assertFalse(actual.values.right.hasRemaining());
   }

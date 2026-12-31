@@ -35,6 +35,7 @@ import org.apache.iotdb.mpp.rpc.thrift.TPushConsumerGroupMetaResp;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionNotExistsException;
 
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.slf4j.Logger;
@@ -82,7 +83,11 @@ public class AlterConsumerGroupProcedure extends AbstractOperateSubscriptionProc
   public boolean executeFromValidate(ConfigNodeProcedureEnv env) throws SubscriptionException {
     LOGGER.info(ProcedureMessages.ALTERCONSUMERGROUPPROCEDURE_EXECUTEFROMVALIDATE_TRY_TO_VALIDATE);
 
-    validateAndGetOldAndNewMeta(env);
+    try {
+      validateAndGetOldAndNewMeta(env);
+    } catch (final SubscriptionNotExistsException e) {
+      return false;
+    }
     subscriptionInfo
         .get()
         .retainSubscriptionProgress(existingConsumerGroupMeta, updatedConsumerGroupMeta);

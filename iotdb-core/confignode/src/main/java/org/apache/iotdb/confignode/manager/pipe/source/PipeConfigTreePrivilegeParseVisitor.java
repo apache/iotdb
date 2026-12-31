@@ -49,6 +49,7 @@ import org.apache.iotdb.confignode.consensus.request.write.template.CreateSchema
 import org.apache.iotdb.confignode.consensus.request.write.template.ExtendSchemaTemplatePlan;
 import org.apache.iotdb.confignode.i18n.ManagerMessages;
 import org.apache.iotdb.confignode.manager.ConfigManager;
+import org.apache.iotdb.confignode.rpc.thrift.TGetPathsSetTemplatesResp;
 import org.apache.iotdb.confignode.service.ConfigNode;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -148,14 +149,28 @@ public class PipeConfigTreePrivilegeParseVisitor
 
   public boolean canShowSchemaTemplate(final String templateName, final IAuditEntity userEntity) {
     try {
-      return hasGlobalPrivilege(userEntity, PrivilegeType.SYSTEM, templateName, false)
-          || ConfigNode.getInstance()
+      if (hasGlobalPrivilege(userEntity, PrivilegeType.SYSTEM, templateName, false)) {
+        return true;
+      }
+
+      final TGetPathsSetTemplatesResp response =
+          ConfigNode.getInstance()
               .getConfigManager()
               .getClusterSchemaManager()
-              .getPathsSetTemplate(templateName, ALL_MATCH_SCOPE)
-              .getPathList()
-              .stream()
-              .anyMatch(path -> hasReadPrivilege(userEntity, path, true, true));
+              .getPathsSetTemplate(templateName, ALL_MATCH_SCOPE);
+      if (response == null
+          || response.getStatus() == null
+          || response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+          || response.getPathList() == null) {
+        return false;
+      }
+      if (response.getPathList().isEmpty()) {
+        return userEntity != null
+            && userEntity.getUsername() != null
+            && !userEntity.getUsername().isEmpty();
+      }
+      return response.getPathList().stream()
+          .anyMatch(path -> hasReadPrivilege(userEntity, path, true, true));
     } catch (final Exception e) {
       LOGGER.warn(
           ManagerMessages.UN_PARSE_ABLE_PATH_NAME_ENCOUNTERED_DURING_TEMPLATE_PRIVILEGE_TRIMMING,
@@ -514,6 +529,12 @@ public class PipeConfigTreePrivilegeParseVisitor
         partialPath
             .intersectWithPrefixPattern(authorizedPath)
             .forEach(intersectedTree::appendPathPattern);
+        // Keep a concrete target that is exactly covered by the wildcard grant's prefix.
+        if (!partialPath.hasWildcard()
+            && partialPath.matchFullPath(
+                Arrays.copyOf(authorizedPath.getNodes(), authorizedPath.getNodeLength() - 1))) {
+          intersectedTree.appendPathPattern(partialPath);
+        }
       } else if (partialPath.matchFullPath(authorizedPath)) {
         intersectedTree.appendPathPattern(authorizedPath);
       }

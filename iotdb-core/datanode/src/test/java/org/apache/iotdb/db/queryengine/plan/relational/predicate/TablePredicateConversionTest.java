@@ -24,9 +24,15 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.Symbol;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.DoubleLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InListExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.InPredicate;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.NullLiteral;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.StringLiteral;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.db.queryengine.plan.analyze.PredicateUtils;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.PredicateCombineIntoTableScanChecker;
+import org.apache.iotdb.db.queryengine.plan.relational.analyzer.predicate.PredicatePushIntoMetadataChecker;
 
 import org.apache.tsfile.read.common.type.IntType;
 import org.apache.tsfile.read.common.type.LongType;
@@ -38,7 +44,9 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory.FIELD;
 
@@ -55,6 +63,36 @@ public class TablePredicateConversionTest {
   Map<Symbol, ColumnSchema> int32SchemaMap =
       Collections.singletonMap(
           new Symbol("int32Column"), new ColumnSchema("int32Column", IntType.INT32, false, FIELD));
+
+  @Test
+  public void testInListScanPushdown() {
+    Set<String> columns = Set.of(int64Column.getName());
+    LongLiteral one = new LongLiteral("1");
+    Assert.assertTrue(
+        PredicateCombineIntoTableScanChecker.check(
+            columns, in(int64Column, one, new LongLiteral("2"))));
+    Assert.assertFalse(
+        PredicateCombineIntoTableScanChecker.check(
+            columns, in(int64Column, one, new NullLiteral())));
+    Assert.assertFalse(
+        PredicateCombineIntoTableScanChecker.check(columns, in(int64Column, one, int32Column)));
+  }
+
+  @Test
+  public void testInListMetadataPushdown() {
+    SymbolReference tag = new SymbolReference("tag");
+    Set<String> tags = Set.of(tag.getName());
+    StringLiteral a = new StringLiteral("a");
+    Assert.assertTrue(
+        PredicatePushIntoMetadataChecker.check(tags, in(tag, a, new StringLiteral("b"))));
+    Assert.assertFalse(PredicatePushIntoMetadataChecker.check(tags, in(tag, a, new NullLiteral())));
+    Assert.assertFalse(
+        PredicatePushIntoMetadataChecker.check(tags, in(tag, a, new SymbolReference("field"))));
+  }
+
+  private static InPredicate in(SymbolReference input, Expression... candidates) {
+    return new InPredicate(input, new InListExpression(List.of(candidates)));
+  }
 
   @Test
   public void testDoubleLiteralAndInt64Column() {

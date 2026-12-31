@@ -45,6 +45,7 @@ import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ClusterIT;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -296,38 +297,51 @@ public class IoTDBPartitionDurableIT {
 
     try (SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
-      // Wait for shutdown check
-      TShowClusterResp showClusterResp;
-      boolean isShutdownDetected = false;
-      for (int retry = 0; retry < 60; retry++) {
-        TShowDataNodesResp showDataNodesResp = client.showDataNodes();
-        for (TDataNodeInfo dataNodeInfo : showDataNodesResp.getDataNodesInfoList()) {
-          if (stoppedStatus.getStatus().equals(dataNodeInfo.getStatus())) {
-            isShutdownDetected = true;
-            break;
-          }
-        }
-        if (isShutdownDetected) {
-          break;
-        }
-        TimeUnit.SECONDS.sleep(1);
-      }
-      Assert.assertTrue(isShutdownDetected);
-      int runningCnt = 0;
-      int stoppedCnt = 0;
-      showClusterResp = client.showCluster();
-      for (TDataNodeLocation dataNodeLocation : showClusterResp.getDataNodeList()) {
-        if (NodeStatus.Running.getStatus()
-            .equals(showClusterResp.getNodeStatus().get(dataNodeLocation.getDataNodeId()))) {
-          runningCnt += 1;
-        } else if (stoppedStatus
-            .getStatus()
-            .equals(showClusterResp.getNodeStatus().get(dataNodeLocation.getDataNodeId()))) {
-          stoppedCnt += 1;
-        }
-      }
-      Assert.assertEquals(2, runningCnt);
-      Assert.assertEquals(1, stoppedCnt);
+      Awaitility.await()
+          .alias("DataNode shutdown status in SHOW DATA NODES and SHOW CLUSTER")
+          .pollInSameThread()
+          .pollDelay(0, TimeUnit.MILLISECONDS)
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .atMost(60, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                final TShowDataNodesResp showDataNodesResp = client.showDataNodes();
+                Assert.assertEquals(
+                    TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+                    showDataNodesResp.getStatus().getCode());
+                int runningDataNodeCount = 0;
+                int stoppedDataNodeCount = 0;
+                for (final TDataNodeInfo dataNodeInfo : showDataNodesResp.getDataNodesInfoList()) {
+                  if (NodeStatus.Running.getStatus().equals(dataNodeInfo.getStatus())) {
+                    runningDataNodeCount++;
+                  } else if (stoppedStatus.getStatus().equals(dataNodeInfo.getStatus())) {
+                    stoppedDataNodeCount++;
+                  }
+                }
+                Assert.assertEquals(2, runningDataNodeCount);
+                Assert.assertEquals(1, stoppedDataNodeCount);
+
+                final TShowClusterResp showClusterResp = client.showCluster();
+                runningDataNodeCount = 0;
+                stoppedDataNodeCount = 0;
+                for (final TDataNodeLocation dataNodeLocation : showClusterResp.getDataNodeList()) {
+                  final String status =
+                      showClusterResp.getNodeStatus().get(dataNodeLocation.getDataNodeId());
+                  if (NodeStatus.Running.getStatus().equals(status)) {
+                    runningDataNodeCount++;
+                  } else if (stoppedStatus.getStatus().equals(status)) {
+                    stoppedDataNodeCount++;
+                  }
+                }
+                Assert.assertEquals(
+                    "DataNode statuses from SHOW CLUSTER: " + showClusterResp.getNodeStatus(),
+                    2,
+                    runningDataNodeCount);
+                Assert.assertEquals(
+                    "DataNode statuses from SHOW CLUSTER: " + showClusterResp.getNodeStatus(),
+                    1,
+                    stoppedDataNodeCount);
+              });
       // Test getOrCreateDataPartition, ConfigNode should create DataPartition and return
       Map<String, Map<TSeriesPartitionSlot, TTimeSlotList>> partitionSlotsMap =
           ConfigNodeTestUtils.constructPartitionSlotsMap(
@@ -368,7 +382,7 @@ public class IoTDBPartitionDurableIT {
           dataPartitionTableResp.getDataPartitionTable());
 
       // Check Region count
-      runningCnt = 0;
+      int runningCnt = 0;
       int regionUnknownCnt = 0;
       TShowRegionResp showRegionResp = client.showRegion(new TShowRegionReq());
       showRegionResp

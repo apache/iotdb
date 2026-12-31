@@ -395,7 +395,7 @@ uriClause
     ;
 
 dropFunctionStatement
-    : DROP FUNCTION udfName=identifier
+    : DROP FUNCTION (IF EXISTS)? udfName=identifier
     ;
 
 showFunctionsStatement

@@ -24,6 +24,7 @@ import org.junit.Test;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class WriterSafeFrontierTrackerTest {
@@ -37,13 +38,29 @@ public class WriterSafeFrontierTrackerTest {
         tracker.snapshotSafeFrontiers();
     assertEquals(100L, before.get(7).getPhysicalTime());
     assertEquals(10L, before.get(7).getLocalSeq());
+    assertTrue(before.get(7).isLocallyReplayable());
+    assertTrue(before.get(7).hasPendingSafeTimeBarrier());
 
     tracker.recordAppliedProgress(125L, 7, 20L);
     final WriterSafeFrontierTracker.SafeFrontier after = tracker.snapshotSafeFrontiers().get(7);
     assertEquals(130L, after.getPhysicalTime());
     assertEquals(20L, after.getLocalSeq());
+    assertFalse(after.hasPendingSafeTimeBarrier());
     assertEquals(100L, before.get(7).getPhysicalTime());
     assertEquals(10L, before.get(7).getLocalSeq());
+  }
+
+  @Test
+  public void testRemoteAppliedProgressIsNotLocallyReplayable() {
+    final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
+
+    tracker.recordRemoteAppliedProgress(100L, 7, 10L);
+
+    final WriterSafeFrontierTracker.SafeFrontier frontier = tracker.snapshotSafeFrontiers().get(7);
+    assertEquals(100L, frontier.getPhysicalTime());
+    assertEquals(10L, frontier.getLocalSeq());
+    assertFalse(frontier.isLocallyReplayable());
+    assertTrue(frontier.hasRemoteAppliedProgress());
   }
 
   @Test
@@ -123,12 +140,26 @@ public class WriterSafeFrontierTrackerTest {
     final long afterAppliedProgress = tracker.getSafeFrontierVersion();
     assertTrue(afterAppliedProgress > afterWriterRegistration);
     assertEquals(29L, tracker.snapshotSafeFrontiers().get(9).getLocalSeq());
+    assertTrue(tracker.snapshotSafeFrontiers().get(9).hasPendingSafeTimeBarrier());
 
     tracker.recordAppliedProgress(150L, 9, 29L);
     assertEquals(afterAppliedProgress, tracker.getSafeFrontierVersion());
 
     tracker.recordAppliedProgress(150L, 9, 30L);
     assertTrue(tracker.getSafeFrontierVersion() > afterAppliedProgress);
+    assertFalse(tracker.snapshotSafeFrontiers().get(9).hasPendingSafeTimeBarrier());
     assertEquals(200L, tracker.snapshotSafeFrontiers().get(9).getPhysicalTime());
+  }
+
+  @Test
+  public void testAddingPendingBarrierAdvancesSafeFrontierVersion() {
+    final WriterSafeFrontierTracker tracker = new WriterSafeFrontierTracker();
+    tracker.recordAppliedProgress(100L, 9, 10L);
+    final long beforePendingBarrier = tracker.getSafeFrontierVersion();
+
+    tracker.observePendingWriterSafeTimeBarrier(130L, 9, 20L);
+
+    assertTrue(tracker.getSafeFrontierVersion() > beforePendingBarrier);
+    assertTrue(tracker.snapshotSafeFrontiers().get(9).hasPendingSafeTimeBarrier());
   }
 }

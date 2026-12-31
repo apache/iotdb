@@ -800,7 +800,11 @@ public class ConsensusLogToTabletConverter {
       final int columnIndex,
       final TSDataType dataType,
       final Object value) {
-    Type.fromTsDataType(dataType).addValue(rowIndex, value, tablet.getValues()[columnIndex]);
+    final Object tabletValue =
+        dataType == TSDataType.DATE && value instanceof Integer
+            ? DateUtils.parseIntToLocalDate((Integer) value)
+            : value;
+    Type.fromTsDataType(dataType).addValue(rowIndex, tabletValue, tablet.getValues()[columnIndex]);
     // Unmark the bitmap position to indicate this value is NOT null.
     // addTimestamp() triggers initBitMapsWithApiUsage() which marks all positions as null.
     final BitMap[] bitMaps = tablet.getBitMaps();

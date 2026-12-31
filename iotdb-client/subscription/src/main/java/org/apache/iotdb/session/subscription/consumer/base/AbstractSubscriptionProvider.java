@@ -121,6 +121,8 @@ public abstract class AbstractSubscriptionProvider {
   private volatile int requestBodySizeLimit;
 
   private final TEndPoint endPoint;
+  private final ThreadLocal<Map<String, TopicProgress>> committedProgressByTopicForPoll =
+      new ThreadLocal<>();
   private int dataNodeId;
 
   private final String username;
@@ -710,13 +712,33 @@ public abstract class AbstractSubscriptionProvider {
       final long timeoutMs,
       final Map<String, TopicProgress> progressByTopic)
       throws SubscriptionException {
+    final Map<String, TopicProgress> committedProgressByTopic =
+        committedProgressByTopicForPoll.get();
     return poll(
         new SubscriptionPollRequest(
             SubscriptionPollRequestType.POLL.getType(),
             new PollPayload(topicNames),
             timeoutMs,
             session.getThriftMaxFrameSize(),
-            progressByTopic));
+            progressByTopic,
+            committedProgressByTopic == null ? Collections.emptyMap() : committedProgressByTopic));
+  }
+
+  List<SubscriptionPollResponse> poll(
+      final Set<String> topicNames,
+      final long timeoutMs,
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic)
+      throws SubscriptionException {
+    if (committedProgressByTopic == null || committedProgressByTopic.isEmpty()) {
+      return poll(topicNames, timeoutMs, progressByTopic);
+    }
+    committedProgressByTopicForPoll.set(committedProgressByTopic);
+    try {
+      return poll(topicNames, timeoutMs, progressByTopic);
+    } finally {
+      committedProgressByTopicForPoll.remove();
+    }
   }
 
   List<SubscriptionPollResponse> pollFile(

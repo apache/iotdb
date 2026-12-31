@@ -156,6 +156,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
 
   private static final AtomicLong NODE_RETIREMENT_VERSION = new AtomicLong();
 
+  private final IClientManager<ConfigRegionId, ConfigNodeClient> subscriptionClientManager;
+
   private final ThreadLocal<ConsumerConfig> consumerConfigThreadLocal = new ThreadLocal<>();
   private final ThreadLocal<PollTimer> pollTimerThreadLocal = new ThreadLocal<>();
   private volatile String authenticatedUsername;
@@ -173,7 +175,14 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
   private boolean timeoutCleanupSuspended;
   private long observedNodeRetirementVersion = NODE_RETIREMENT_VERSION.get();
 
-  private static final String SQL_DIALECT_TABLE_VALUE = "table";
+  public SubscriptionReceiverV1() {
+    this(CONFIG_NODE_CLIENT_MANAGER);
+  }
+
+  SubscriptionReceiverV1(
+      final IClientManager<ConfigRegionId, ConfigNodeClient> subscriptionClientManager) {
+    this.subscriptionClientManager = subscriptionClientManager;
+  }
 
   @Override
   public final TPipeSubscribeResp handle(final TPipeSubscribeReq req) {
@@ -853,7 +862,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
                   consumerConfig,
                   (PollPayload) request.getPayload(),
                   maxBytes,
-                  request.getProgressByTopic());
+                  request.getProgressByTopic(),
+                  request.getCommittedProgressByTopic());
           break;
         case POLL_FILE:
           final TSStatus tsFileOwnerStatus =
@@ -1048,7 +1058,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
       final ConsumerConfig consumerConfig,
       final PollPayload messagePayload,
       final long maxBytes,
-      final Map<String, TopicProgress> progressByTopic) {
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic) {
     final Set<String> subscribedTopicNames =
         SubscriptionAgent.consumer()
             .getTopicNamesSubscribedByConsumer(
@@ -1060,7 +1071,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
 
     // filter unsubscribed topics
     topicNames.removeIf((topicName) -> !subscribedTopicNames.contains(topicName));
-    return SubscriptionAgent.broker().poll(consumerConfig, topicNames, maxBytes, progressByTopic);
+    return SubscriptionAgent.broker()
+        .poll(consumerConfig, topicNames, maxBytes, progressByTopic, committedProgressByTopic);
   }
 
   private List<SubscriptionEvent> handlePipeSubscribePollTsFileRequest(
@@ -1539,17 +1551,16 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
     // TODO: broker TTL if no consumer in consumer group
   }
 
-  private void subscribe(final ConsumerConfig consumerConfig, final Set<String> topicNames)
+  void subscribe(final ConsumerConfig consumerConfig, final Set<String> topicNames)
       throws SubscriptionException {
     try (final ConfigNodeClient configNodeClient =
-        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+        subscriptionClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TSubscribeReq req =
           new TSubscribeReq()
               .setConsumerId(consumerConfig.getConsumerId())
               .setConsumerGroupId(consumerConfig.getConsumerGroupId())
               .setTopicNames(topicNames)
-              .setIsTableModel(
-                  Objects.equals(consumerConfig.getSqlDialect(), SQL_DIALECT_TABLE_VALUE));
+              .setIsTableModel(isTableModel(consumerConfig));
       final TSStatus tsStatus = configNodeClient.createSubscription(req);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         LOGGER.warn(
@@ -1592,14 +1603,13 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
   void unsubscribe(final ConsumerConfig consumerConfig, final Set<String> topicNames)
       throws SubscriptionException {
     try (final ConfigNodeClient configNodeClient =
-        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+        subscriptionClientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
       final TUnsubscribeReq req =
           new TUnsubscribeReq()
               .setConsumerId(consumerConfig.getConsumerId())
               .setConsumerGroupId(consumerConfig.getConsumerGroupId())
               .setTopicNames(topicNames)
-              .setIsTableModel(
-                  Objects.equals(consumerConfig.getSqlDialect(), SQL_DIALECT_TABLE_VALUE));
+              .setIsTableModel(isTableModel(consumerConfig));
       final TSStatus tsStatus = configNodeClient.dropSubscription(req);
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() != tsStatus.getCode()) {
         LOGGER.warn(
@@ -1686,6 +1696,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
   }
 
   private static boolean isTableModel(final ConsumerConfig consumerConfig) {
-    return SQL_DIALECT_TABLE_VALUE.equalsIgnoreCase(consumerConfig.getSqlDialect());
+    final String consumerGroupId = consumerConfig.getConsumerGroupId();
+    return Objects.nonNull(consumerGroupId)
+        && SubscriptionAgent.consumer().isTableModel(consumerGroupId);
   }
 }

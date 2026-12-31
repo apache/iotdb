@@ -118,11 +118,22 @@ public class ConsensusSubscriptionBroker implements ISubscriptionBroker {
       final Set<String> topicNames,
       final long maxBytes,
       final Map<String, TopicProgress> progressByTopic) {
+    return poll(consumerId, topicNames, maxBytes, progressByTopic, Collections.emptyMap());
+  }
+
+  @Override
+  public List<SubscriptionEvent> poll(
+      final String consumerId,
+      final Set<String> topicNames,
+      final long maxBytes,
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic) {
     return poll(
         consumerId,
         topicNames,
         maxBytes,
         progressByTopic,
+        committedProgressByTopic,
         new PollTimer(System.currentTimeMillis(), SubscriptionAgent.receiver().remainingMs()));
   }
 
@@ -131,6 +142,16 @@ public class ConsensusSubscriptionBroker implements ISubscriptionBroker {
       final Set<String> topicNames,
       final long maxBytes,
       final Map<String, TopicProgress> progressByTopic,
+      final PollTimer timer) {
+    return poll(consumerId, topicNames, maxBytes, progressByTopic, Collections.emptyMap(), timer);
+  }
+
+  List<SubscriptionEvent> poll(
+      final String consumerId,
+      final Set<String> topicNames,
+      final long maxBytes,
+      final Map<String, TopicProgress> progressByTopic,
+      final Map<String, TopicProgress> committedProgressByTopic,
       final PollTimer timer) {
     LOGGER.debug(
         DataNodePipeMessages
@@ -196,9 +217,15 @@ public class ConsensusSubscriptionBroker implements ISubscriptionBroker {
             Objects.nonNull(topicProgress)
                 ? topicProgress.getRegionProgress().get(regionIdStr)
                 : null;
+        final TopicProgress committedTopicProgress = committedProgressByTopic.get(topicName);
+        final RegionProgress committedRegionProgress =
+            Objects.nonNull(committedTopicProgress)
+                ? committedTopicProgress.getRegionProgress().get(regionIdStr)
+                : null;
 
         // All topics and regions share the receiver's remaining budget, including queue lock waits.
-        final SubscriptionEvent event = consensusQueue.poll(consumerId, regionProgress, timer);
+        final SubscriptionEvent event =
+            consensusQueue.poll(consumerId, regionProgress, committedRegionProgress, timer);
         if (Objects.isNull(event)) {
           continue;
         }
@@ -708,7 +735,8 @@ public class ConsensusSubscriptionBroker implements ISubscriptionBroker {
       final long tailStartSearchIndex,
       final long initialRuntimeVersion,
       final boolean initialActive,
-      final boolean replaceDetachedRetention) {
+      final boolean replaceDetachedRetention,
+      final boolean startFromBeginningWhenEmpty) {
     synchronized (queueLifecycleLock) {
       // Get or create the list of queues for this topic
       final List<ConsensusPrefetchingQueue> queues =
@@ -743,7 +771,8 @@ public class ConsensusSubscriptionBroker implements ISubscriptionBroker {
               tailStartSearchIndex,
               initialRuntimeVersion,
               initialActive,
-              replaceDetachedRetention);
+              replaceDetachedRetention,
+              startFromBeginningWhenEmpty);
       queues.add(consensusQueue);
       LOGGER.info(
           DataNodePipeMessages

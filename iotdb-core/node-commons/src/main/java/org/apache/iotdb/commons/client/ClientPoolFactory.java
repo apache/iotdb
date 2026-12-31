@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.client.async.AsyncDataNodeInternalServiceClient;
 import org.apache.iotdb.commons.client.async.AsyncDataNodeMPPDataExchangeServiceClient;
 import org.apache.iotdb.commons.client.async.AsyncIoTConsensusV2ServiceClient;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
+import org.apache.iotdb.commons.client.async.PipeTransferRequestTypeCounter;
 import org.apache.iotdb.commons.client.property.ClientPoolProperty;
 import org.apache.iotdb.commons.client.property.IoTConsensusV2ClientProperty;
 import org.apache.iotdb.commons.client.property.ThriftClientProperty;
@@ -314,13 +315,21 @@ public class ClientPoolFactory {
       implements IClientPoolFactory<TEndPoint, AsyncPipeDataTransferServiceClient> {
 
     private final SSLContext sslContext;
+    private final PipeTransferRequestTypeCounter inFlightRequestTypeCounter;
 
     public AsyncPipeDataTransferServiceClientPoolFactory() {
-      this(null);
+      this(null, null);
     }
 
     public AsyncPipeDataTransferServiceClientPoolFactory(final SSLContext sslContext) {
+      this(sslContext, null);
+    }
+
+    public AsyncPipeDataTransferServiceClientPoolFactory(
+        final SSLContext sslContext,
+        final PipeTransferRequestTypeCounter inFlightRequestTypeCounter) {
       this.sslContext = sslContext;
+      this.inFlightRequestTypeCounter = inFlightRequestTypeCounter;
     }
 
     @Override
@@ -336,7 +345,8 @@ public class ClientPoolFactory {
                       .setSelectorNumOfAsyncClientManager(conf.getPipeAsyncSinkSelectorNumber())
                       .build(),
                   ThreadName.PIPE_ASYNC_SINK_CLIENT_POOL.getName(),
-                  sslContext),
+                  sslContext,
+                  inFlightRequestTypeCounter),
               new ClientPoolProperty.Builder<AsyncPipeDataTransferServiceClient>()
                   .setMaxClientNumForEachNode(conf.getPipeAsyncSinkMaxClientNumber())
                   .build()
@@ -351,13 +361,21 @@ public class ClientPoolFactory {
       implements IClientPoolFactory<TEndPoint, AsyncPipeDataTransferServiceClient> {
 
     private final SSLContext sslContext;
+    private final PipeTransferRequestTypeCounter inFlightRequestTypeCounter;
 
     public AsyncPipeTsFileDataTransferServiceClientPoolFactory() {
-      this(null);
+      this(null, null);
     }
 
     public AsyncPipeTsFileDataTransferServiceClientPoolFactory(final SSLContext sslContext) {
+      this(sslContext, null);
+    }
+
+    public AsyncPipeTsFileDataTransferServiceClientPoolFactory(
+        final SSLContext sslContext,
+        final PipeTransferRequestTypeCounter inFlightRequestTypeCounter) {
       this.sslContext = sslContext;
+      this.inFlightRequestTypeCounter = inFlightRequestTypeCounter;
     }
 
     @Override
@@ -374,7 +392,8 @@ public class ClientPoolFactory {
                       .setPrintLogWhenEncounterException(conf.isPrintLogWhenEncounterException())
                       .build(),
                   ThreadName.PIPE_ASYNC_SINK_CLIENT_POOL.getName(),
-                  sslContext),
+                  sslContext,
+                  inFlightRequestTypeCounter),
               new ClientPoolProperty.Builder<AsyncPipeDataTransferServiceClient>()
                   .setMaxClientNumForEachNode(conf.getPipeAsyncSinkMaxTsFileClientNumber())
                   .build()
