@@ -673,8 +673,7 @@ public class ConsensusPrefetchingQueueTest {
               true);
 
       final ProgressWALIterator iterator = mock(ProgressWALIterator.class);
-      when(iterator.getSkippedBrokenWalFileCount()).thenReturn(1);
-      when(iterator.getSkippedBrokenWalEntryCount()).thenReturn(5L);
+      when(iterator.getSkippedBrokenWalEntryCounts()).thenReturn(Map.of(0L, 5L));
       when(iterator.getSkippedBrokenWalFileDetails(0))
           .thenReturn("file=_0-0-1.wal, versionId=0, error=EOFException");
       setSubscriptionWalIterator(queue, iterator);
@@ -706,7 +705,7 @@ public class ConsensusPrefetchingQueueTest {
       assertEquals(1L, queue.getUnreadableWalFileCount());
       assertEquals(5L, queue.getUnreadableWalEntryCount());
       final ProgressWALIterator replacement = mock(ProgressWALIterator.class);
-      when(replacement.getSkippedBrokenWalFileCount()).thenReturn(2);
+      when(replacement.getSkippedBrokenWalEntryCounts()).thenReturn(Map.of(0L, 5L, 1L, 0L, 2L, 0L));
       // No readable footer: file skips remain observable even when entry counts are unknown.
       when(replacement.getSkippedBrokenWalFileDetails(0))
           .thenReturn("file=_1-1-1.wal, skippedEntries=unknown, error=BrokenWALFileException");

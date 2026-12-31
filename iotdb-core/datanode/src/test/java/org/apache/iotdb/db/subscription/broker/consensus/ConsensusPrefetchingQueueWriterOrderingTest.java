@@ -76,6 +76,7 @@ import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -487,7 +488,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     final Field searchIndexField =
         ConsensusPrefetchingQueue.class.getDeclaredField("nextExpectedSearchIndex");
     searchIndexField.setAccessible(true);
-    ((java.util.concurrent.atomic.AtomicLong) searchIndexField.get(queue)).set(101L);
+    ((AtomicLong) searchIndexField.get(queue)).set(101L);
     final Method resetWalPosition =
         ConsensusPrefetchingQueue.class.getDeclaredMethod(
             "resetSubscriptionWALPosition", long.class);
