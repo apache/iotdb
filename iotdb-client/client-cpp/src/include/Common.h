@@ -184,6 +184,7 @@ public:
     case TSDataType::TEXT:
     case TSDataType::STRING:
     case TSDataType::BLOB:
+    case TSDataType::OBJECT:
       return !stringV.is_initialized();
     case TSDataType::DATE:
       return !dateV.is_initialized() || dateV.value().is_not_a_date();

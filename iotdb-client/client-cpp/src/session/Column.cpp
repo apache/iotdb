@@ -22,6 +22,8 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <limits>
 #include <string>
 
 TimeColumn::TimeColumn(int32_t arrayOffset, int32_t positionCount,
@@ -428,7 +430,11 @@ ColumnEncoding VariantColumn::getEncoding() const {
 }
 
 bool VariantColumn::getBoolean(int32_t position) const {
-  return values_.at(position).boolV.value();
+  const Field& field = values_.at(position);
+  if (field.dataType != TSDataType::BOOLEAN || !field.boolV.is_initialized()) {
+    throw IoTDBException("VariantColumn: value is not boolean");
+  }
+  return field.boolV.value();
 }
 
 int32_t VariantColumn::getInt(int32_t position) const {
@@ -440,10 +446,24 @@ int32_t VariantColumn::getInt(int32_t position) const {
     return static_cast<int32_t>(field.longV.value());
   }
   if (field.dataType == TSDataType::FLOAT) {
-    return static_cast<int32_t>(field.floatV.value());
+    float value = field.floatV.value();
+    if (std::isnan(value))
+      return 0;
+    if (value > std::numeric_limits<int32_t>::max())
+      return std::numeric_limits<int32_t>::max();
+    if (value < std::numeric_limits<int32_t>::min())
+      return std::numeric_limits<int32_t>::min();
+    return static_cast<int32_t>(value);
   }
   if (field.dataType == TSDataType::DOUBLE) {
-    return static_cast<int32_t>(field.doubleV.value());
+    double value = field.doubleV.value();
+    if (std::isnan(value))
+      return 0;
+    if (value > std::numeric_limits<int32_t>::max())
+      return std::numeric_limits<int32_t>::max();
+    if (value < std::numeric_limits<int32_t>::min())
+      return std::numeric_limits<int32_t>::min();
+    return static_cast<int32_t>(value);
   }
   throw IoTDBException("VariantColumn: value is not numeric");
 }
@@ -457,10 +477,24 @@ int64_t VariantColumn::getLong(int32_t position) const {
     return field.longV.value();
   }
   if (field.dataType == TSDataType::FLOAT) {
-    return static_cast<int64_t>(field.floatV.value());
+    float value = field.floatV.value();
+    if (std::isnan(value))
+      return 0;
+    if (value > std::numeric_limits<int64_t>::max())
+      return std::numeric_limits<int64_t>::max();
+    if (value < std::numeric_limits<int64_t>::min())
+      return std::numeric_limits<int64_t>::min();
+    return static_cast<int64_t>(value);
   }
   if (field.dataType == TSDataType::DOUBLE) {
-    return static_cast<int64_t>(field.doubleV.value());
+    double value = field.doubleV.value();
+    if (std::isnan(value))
+      return 0;
+    if (value > std::numeric_limits<int64_t>::max())
+      return std::numeric_limits<int64_t>::max();
+    if (value < std::numeric_limits<int64_t>::min())
+      return std::numeric_limits<int64_t>::min();
+    return static_cast<int64_t>(value);
   }
   throw IoTDBException("VariantColumn: value is not numeric");
 }
@@ -513,8 +547,8 @@ std::shared_ptr<Binary> VariantColumn::getBinary(int32_t position) const {
       throw IoTDBException("VariantColumn: failed to format scalar value");
     }
     std::string output(buffer, result.ptr);
-    if (output.find('.') == std::string::npos && output.find('e') == std::string::npos &&
-        output.find('E') == std::string::npos) {
+    if (std::isfinite(value) && output.find('.') == std::string::npos &&
+        output.find('e') == std::string::npos && output.find('E') == std::string::npos) {
       output += ".0";
     }
     return output;

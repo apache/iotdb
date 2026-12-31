@@ -201,6 +201,9 @@ std::unique_ptr<Column> VariantColumnDecoder::readColumn(MyStringBuffer& buffer,
   if (dataType != TSDataType::VARIANT) {
     throw IoTDBException("Invalid data type for VariantColumnDecoder");
   }
+  if (positionCount < 0) {
+    throw IoTDBException("VariantColumnDecoder: negative position count");
+  }
 
   constexpr uint8_t kNullMarker = 0xff;
   constexpr uint8_t kEndMarker = 0xfe;

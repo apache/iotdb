@@ -666,6 +666,13 @@ public class IoTDBRpcDataSet {
       throw new StatementExecutionException(
           RpcMessages.CANNOT_READ_VARIANT_FROM_TIME_COLUMN_A47B670D);
     }
+    TSDataType declared = getDataTypeByTsBlockColumnIndex(tsBlockColumnIndex);
+    if (declared != TSDataType.VARIANT) {
+      throw new StatementExecutionException(
+          String.format(
+              RpcMessages.EXCEPTION_CANNOT_READ_VARIANT_FROM_A_COLUMN_OF_TYPE_ARG_EDA6D907,
+              declared));
+    }
     if (isNull(tsBlockColumnIndex, tsBlockIndex)) {
       lastReadWasNull = true;
       return null;
@@ -760,6 +767,21 @@ public class IoTDBRpcDataSet {
       throws StatementExecutionException {
     int intValue = getIntByTsBlockColumnIndex(tsBlockColumnIndex);
     return lastReadWasNull ? null : DateUtils.parseIntToLocalDate(intValue);
+  }
+
+  public TSDataType getRowDataType(int columnIndex) throws StatementExecutionException {
+    return getRowDataTypeByTsBlockIndex(getTsBlockColumnIndexForColumnIndex(columnIndex));
+  }
+
+  public TSDataType getRowDataType(String columnName) throws StatementExecutionException {
+    return getRowDataTypeByTsBlockIndex(getTsBlockColumnIndexForColumnName(columnName));
+  }
+
+  private TSDataType getRowDataTypeByTsBlockIndex(int index) throws StatementExecutionException {
+    TSDataType declared = getDataTypeByTsBlockColumnIndex(index);
+    if (declared != TSDataType.VARIANT) return declared;
+    TsPrimitiveType value = getVariantByTsBlockColumnIndex(index);
+    return value == null ? null : value.getDataType();
   }
 
   public TSDataType getDataType(int columnIndex) {

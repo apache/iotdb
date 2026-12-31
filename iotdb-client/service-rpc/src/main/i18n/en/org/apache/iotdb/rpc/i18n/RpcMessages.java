@@ -162,4 +162,6 @@ public final class RpcMessages {
   public static final String EXCEPTION_SERIALIZED_FRAME_SIZE_IS_AT_LEAST_ARG_BYTES_EXCEEDING_THE_CONFIGURED_THRIFT_MAX_FRAME_SIZE_OF_ARG_BYTES_TO_ARG_7EF64898 =
       "Serialized frame size is at least %d bytes, exceeding the configured Thrift max frame size of %d bytes to %s.";
 
+  public static final String EXCEPTION_CANNOT_READ_VARIANT_FROM_A_COLUMN_OF_TYPE_ARG_EDA6D907 =
+      "Cannot read VARIANT from a column of type %s.";
 }

@@ -259,6 +259,16 @@ Optional<IoTDBDate> SessionDataSet::DataIterator::getDate(const std::string& col
   return impl_->iotdbRpcDataSet_->getDate(columnName);
 }
 
+Optional<Field> SessionDataSet::DataIterator::getVariantByIndex(int32_t columnIndex) {
+  const Field& field = impl_->iotdbRpcDataSet_->getVariantByIndex(columnIndex);
+  return Optional<Field>(field);
+}
+
+Optional<Field> SessionDataSet::DataIterator::getVariant(const std::string& columnName) {
+  const Field& field = impl_->iotdbRpcDataSet_->getVariant(columnName);
+  return Optional<Field>(field);
+}
+
 int32_t SessionDataSet::DataIterator::findColumn(const std::string& columnName) {
   return impl_->iotdbRpcDataSet_->findColumn(columnName);
 }

@@ -436,8 +436,8 @@ class IoTDBRpcDataSet(object):
                         [self._variant_to_python(value) for value in column_array],
                         dtype=object,
                     )
-                # BOOLEAN, INT32, INT64, FLOAT, DOUBLE, BLOB
-                elif data_type in (0, 1, 2, 3, 4, 10):
+                # BOOLEAN, INT32, INT64, FLOAT, DOUBLE, BLOB, OBJECT
+                elif data_type in (0, 1, 2, 3, 4, 10, 12):
                     data_array = column_array
                     if (
                         data_type != 10

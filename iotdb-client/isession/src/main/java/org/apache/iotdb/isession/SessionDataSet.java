@@ -397,7 +397,7 @@ public class SessionDataSet implements ISessionDataSet {
     }
 
     public Binary getBlob(int columnIndex) throws StatementExecutionException {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnIndex);
       if (dataType == null) {
         return null;
       }
@@ -409,7 +409,7 @@ public class SessionDataSet implements ISessionDataSet {
     }
 
     public Binary getBlob(String columnName) throws StatementExecutionException {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnName);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnName);
       if (dataType == null) {
         return null;
       }

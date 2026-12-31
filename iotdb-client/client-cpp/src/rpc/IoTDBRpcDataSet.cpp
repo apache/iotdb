@@ -444,11 +444,15 @@ IoTDBRpcDataSet::getStringByTsBlockColumnIndexAndDataType(int32_t index,
     return std::to_string(curTsBlock_->getColumn(index)->getDouble(tsBlockIndex_));
   case TSDataType::TEXT:
   case TSDataType::STRING:
-  case TSDataType::OBJECT:
   case TSDataType::BLOB: {
     auto binary = curTsBlock_->getColumn(index)->getBinary(tsBlockIndex_);
     return binary->getStringValue();
   }
+  case TSDataType::OBJECT:
+    return curTsBlock_->getColumn(index)->getBinary(tsBlockIndex_)->getStringValue();
+  case TSDataType::VARIANT:
+    return getStringByTsBlockColumnIndexAndDataType(
+        index, getVariantFieldByTsBlockColumnIndex(index).dataType);
   case TSDataType::DATE: {
     int32_t value = curTsBlock_->getColumn(index)->getInt(tsBlockIndex_);
     auto date = parseIntToDate(value);
@@ -497,11 +501,7 @@ const Field& IoTDBRpcDataSet::getVariantByIndex(int32_t columnIndex) {
   if (index < 0 || getDataTypeByTsBlockColumnIndex(index) != TSDataType::VARIANT) {
     throw IoTDBException("Column is not VARIANT");
   }
-  auto column = std::dynamic_pointer_cast<VariantColumn>(curTsBlock_->getColumn(index));
-  if (!column) {
-    throw IoTDBException("VARIANT column has an invalid implementation");
-  }
-  return column->getField(tsBlockIndex_);
+  return getVariantFieldByTsBlockColumnIndex(index);
 }
 
 const Field& IoTDBRpcDataSet::getVariant(const std::string& columnName) {
@@ -510,11 +510,21 @@ const Field& IoTDBRpcDataSet::getVariant(const std::string& columnName) {
   if (index < 0 || getDataTypeByTsBlockColumnIndex(index) != TSDataType::VARIANT) {
     throw IoTDBException("Column is not VARIANT");
   }
-  auto column = std::dynamic_pointer_cast<VariantColumn>(curTsBlock_->getColumn(index));
-  if (!column) {
+  return getVariantFieldByTsBlockColumnIndex(index);
+}
+
+const Field& IoTDBRpcDataSet::getVariantFieldByTsBlockColumnIndex(int32_t tsBlockColumnIndex) {
+  std::shared_ptr<Column> column = curTsBlock_->getColumn(tsBlockColumnIndex);
+  int32_t position = tsBlockIndex_;
+  while (auto rle = std::dynamic_pointer_cast<RunLengthEncodedColumn>(column)) {
+    column = rle->getValue();
+    position = 0;
+  }
+  auto variantColumn = std::dynamic_pointer_cast<VariantColumn>(column);
+  if (!variantColumn) {
     throw IoTDBException("VARIANT column has an invalid implementation");
   }
-  return column->getField(tsBlockIndex_);
+  return variantColumn->getField(position);
 }
 
 TSDataType::TSDataType IoTDBRpcDataSet::getDataTypeByIndex(int32_t columnIndex) {

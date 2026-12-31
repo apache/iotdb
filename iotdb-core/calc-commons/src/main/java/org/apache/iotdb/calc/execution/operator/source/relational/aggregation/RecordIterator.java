@@ -122,7 +122,10 @@ public class RecordIterator implements Iterator<Record> {
     @Override
     public Binary getBinary(int columnIndex) {
       org.apache.tsfile.read.common.type.Type type = dataTypes.get(columnIndex);
-      if (type == ObjectType.OBJECT) {
+      if (type == ObjectType.OBJECT
+          || (type == org.apache.tsfile.read.common.type.VariantType.VARIANT
+              && childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType()
+                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
       }
       return getBinarySafely(columnIndex);
@@ -136,7 +139,15 @@ public class RecordIterator implements Iterator<Record> {
     public String getString(int columnIndex) {
       Binary binary = childrenColumns.get(columnIndex).getBinary(index);
       org.apache.tsfile.read.common.type.Type type = dataTypes.get(columnIndex);
-      if (type == ObjectType.OBJECT) {
+      if (type == org.apache.tsfile.read.common.type.VariantType.VARIANT) {
+        type =
+            org.apache.tsfile.read.common.type.Type.fromTsDataType(
+                childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType());
+      }
+      if (type == ObjectType.OBJECT
+          || (type == org.apache.tsfile.read.common.type.VariantType.VARIANT
+              && childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType()
+                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
         return BytesUtils.parseObjectByteArrayToString(binary.getValues());
       } else if (type == BLOB) {
         return BytesUtils.parseBlobByteArrayToString(binary.getValues());
@@ -159,7 +170,10 @@ public class RecordIterator implements Iterator<Record> {
     @Override
     public Object getObject(int columnIndex) {
       org.apache.tsfile.read.common.type.Type type = dataTypes.get(columnIndex);
-      if (type == ObjectType.OBJECT) {
+      if (type == ObjectType.OBJECT
+          || (type == org.apache.tsfile.read.common.type.VariantType.VARIANT
+              && childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType()
+                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
       }
       return childrenColumns.get(columnIndex).getObject(index);

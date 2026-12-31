@@ -65,7 +65,7 @@ public abstract class AbstractCli {
   private static final TypeService<SqlValueGetter> SQL_VALUE_GETTER_SERVICE =
       type ->
           switch (type.getTypeEnum()) {
-            case BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TEXT, STRING, OBJECT ->
+            case BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TEXT, STRING, OBJECT, VARIANT ->
                 (resultSet, columnIndex, zoneId) -> resultSet.getString(columnIndex);
             case BLOB ->
                 (resultSet, columnIndex, zoneId) -> {
@@ -84,7 +84,7 @@ public abstract class AbstractCli {
                       ? null
                       : RpcUtils.formatDatetime(timeFormat, timestampPrecision, value, zoneId);
                 };
-            case VARIANT, ROW, UNKNOWN, VECTOR ->
+            case ROW, UNKNOWN, VECTOR ->
                 throw new UnSupportedDataTypeException(
                     String.format(
                         CliMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_B411C29E,

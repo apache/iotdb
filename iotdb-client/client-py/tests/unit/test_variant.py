@@ -131,8 +131,14 @@ def test_session_dataset_reads_variant_rows_and_dataframes():
     third = result.next()
     assert first.get_fields()[0].get_data_type() == TSDataType.INT32
     assert first.get_fields()[0].get_int_value() == 42
+    # The public VARIANT getters must keep the non-null value after next() unwraps the field.
+    assert first.get_fields()[0].get_variant() is not None
+    assert first.get_fields()[0].get_variant().get_int_value() == 42
+    assert first.get_fields()[0].get_variant_value() == 42
+    assert first.get_fields()[0].get_object_value(TSDataType.VARIANT) == 42
     assert second.get_fields()[0].get_data_type() == TSDataType.TEXT
     assert second.get_fields()[0].get_string_value() == "text"
+    assert second.get_fields()[0].get_variant_value() == "text"
     assert third.get_fields()[0].get_data_type() == TSDataType.VARIANT
     assert third.get_fields()[0].is_null()
 
@@ -180,7 +186,7 @@ def test_session_dataset_reads_variant_rows_and_dataframes():
 
 
 def test_read_variant_column_rejects_missing_group_and_end_marker():
-    payload = bytes([TSDataType.INT32]) + b"\xFE"
+    payload = bytes([TSDataType.INT32]) + b"\xfe"
     with pytest.raises(Exception, match="Missing VARIANT value group"):
         read_variant_column(memoryview(payload), TSDataType.VARIANT, 1)
 

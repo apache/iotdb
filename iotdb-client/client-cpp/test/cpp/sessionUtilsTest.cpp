@@ -20,6 +20,7 @@
 #include "catch.hpp"
 #include "Session.h"
 
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -156,4 +157,55 @@ TEST_CASE("BitMap isRangeAllMarked matches per-bit scan and rejects OOB", "[util
   full.unmark(7);
   REQUIRE_FALSE(full.isAllMarked());
   REQUIRE(full.isRangeAllMarked(0, 7));
+}
+
+TEST_CASE("Variant public accessors resolve at link time", "[utils]") {
+  // Taking the address of the public VARIANT accessors forces the linker to resolve them against
+  // the compiled iotdb_session library. If they are still defined only in an uncompiled file
+  // (src/main/SessionDataSet.cpp), this test fails to link.
+  auto dataIteratorByIndex = &SessionDataSet::DataIterator::getVariantByIndex;
+  auto dataIteratorByName = &SessionDataSet::DataIterator::getVariant;
+  REQUIRE(dataIteratorByIndex != nullptr);
+  REQUIRE(dataIteratorByName != nullptr);
+}
+
+TEST_CASE("VariantColumn reads through a run-length encoded wrapper", "[utils]") {
+  Field field(TSDataType::INT32);
+  field.intV = 42;
+
+  auto variant =
+      std::make_shared<VariantColumn>(1, std::vector<TSDataType::TSDataType>{TSDataType::INT32},
+                                      std::vector<bool>{false}, std::vector<Field>{field});
+  RunLengthEncodedColumn rle(variant, 1);
+
+  // The RLE wrapper repeats its inner column's single position.
+  REQUIRE(rle.getValue()->getDataType() == TSDataType::VARIANT);
+  auto inner = std::dynamic_pointer_cast<VariantColumn>(rle.getValue());
+  REQUIRE(inner != nullptr);
+  REQUIRE(inner->getField(0).dataType == TSDataType::INT32);
+  REQUIRE(inner->getField(0).intV.value() == 42);
+}
+
+TEST_CASE("VariantColumn getBoolean rejects non-boolean values", "[utils]") {
+  Field field(TSDataType::INT32);
+  field.intV = 42;
+  VariantColumn variant(1, std::vector<TSDataType::TSDataType>{TSDataType::INT32},
+                        std::vector<bool>{false}, std::vector<Field>{field});
+  REQUIRE_THROWS_AS(variant.getBoolean(0), IoTDBException);
+}
+
+TEST_CASE("VariantColumn numeric getters clamp NaN and out-of-range floats", "[utils]") {
+  Field nanField(TSDataType::DOUBLE);
+  nanField.doubleV = std::numeric_limits<double>::quiet_NaN();
+  VariantColumn nanColumn(1, std::vector<TSDataType::TSDataType>{TSDataType::DOUBLE},
+                          std::vector<bool>{false}, std::vector<Field>{nanField});
+  REQUIRE(nanColumn.getInt(0) == 0);
+  REQUIRE(nanColumn.getLong(0) == 0);
+
+  Field overflowField(TSDataType::DOUBLE);
+  overflowField.doubleV = 1e20;
+  VariantColumn overflowColumn(1, std::vector<TSDataType::TSDataType>{TSDataType::DOUBLE},
+                               std::vector<bool>{false}, std::vector<Field>{overflowField});
+  REQUIRE(overflowColumn.getInt(0) == std::numeric_limits<int32_t>::max());
+  REQUIRE(overflowColumn.getLong(0) == std::numeric_limits<int64_t>::max());
 }

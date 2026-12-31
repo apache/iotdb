@@ -24,6 +24,30 @@ import numpy as np
 import pandas as pd
 
 
+def _format_object_string(value):
+    """Formats an OBJECT wire payload ([8-byte big-endian size][internal path]) as a summary."""
+    size = int.from_bytes(value[:8], "big")
+    units = ("B", "KB", "MB", "GB", "TB", "PB", "EB")
+    unit_index = 0
+    while size >= 1024 and unit_index < len(units) - 1:
+        size //= 1024
+        unit_index += 1
+    return "(Object) {} {}".format(size, units[unit_index])
+
+
+def _cast_float_to_int(value, np_type):
+    """Casts a float/double to int with Java's (int)/(long) semantics: NaN -> 0, ±inf/out-of-range
+    clamps to the destination bounds."""
+    info = np.iinfo(np_type)
+    if np.isnan(value):
+        return np_type(0)
+    if value >= info.max:
+        return np_type(info.max)
+    if value <= info.min:
+        return np_type(info.min)
+    return np_type(value)
+
+
 class VariantValue(object):
     """A VARIANT cell carrying its row-level type and encoded value."""
 
@@ -50,7 +74,11 @@ class Field(object):
 
     @staticmethod
     def copy(field):
-        output = Field(field.get_data_type())
+        output = Field(
+            field.get_data_type(),
+            timezone=field.__timezone,
+            precision=field.__precision,
+        )
         output.__is_variant_value = field.__is_variant_value
         if output.get_data_type() is not None:
             if output.get_data_type() == TSDataType.BOOLEAN:
@@ -123,6 +151,8 @@ class Field(object):
             TSDataType.FLOAT,
             TSDataType.DOUBLE,
         ):
+            if self.__data_type in (TSDataType.FLOAT, TSDataType.DOUBLE):
+                return _cast_float_to_int(self.value, np.int32)
             return np.asarray(self.value).astype(np.int32).item()
         if self.__data_type != TSDataType.INT32 and self.__data_type != TSDataType.DATE:
             return None
@@ -144,8 +174,13 @@ class Field(object):
             TSDataType.FLOAT,
             TSDataType.DOUBLE,
         ):
+            if self.__data_type in (TSDataType.FLOAT, TSDataType.DOUBLE):
+                return _cast_float_to_int(self.value, np.int64)
             return np.asarray(self.value).astype(np.int64).item()
-        if self.__data_type != TSDataType.INT64 and self.__data_type != TSDataType.TIMESTAMP:
+        if (
+            self.__data_type != TSDataType.INT64
+            and self.__data_type != TSDataType.TIMESTAMP
+        ):
             return None
         return np.int64(self.value)
 
@@ -200,20 +235,18 @@ class Field(object):
         if self.value is None or self.value is pd.NA:
             return None
         if not self.__is_variant_value:
+            if self.__data_type == TSDataType.OBJECT:
+                return None
             if (
                 self.__data_type != TSDataType.TEXT
                 and self.__data_type != TSDataType.STRING
                 and self.__data_type != TSDataType.BLOB
-                and self.__data_type != TSDataType.OBJECT
             ):
                 return None
             return self.value
-        if self.__data_type in (
-            TSDataType.TEXT,
-            TSDataType.STRING,
-            TSDataType.BLOB,
-            TSDataType.OBJECT,
-        ):
+        if self.__data_type == TSDataType.OBJECT:
+            return None
+        if self.__data_type in (TSDataType.TEXT, TSDataType.STRING, TSDataType.BLOB):
             return self.value
         if self.__data_type == TSDataType.BOOLEAN:
             return str(bool(self.value)).lower().encode("utf-8")
@@ -235,6 +268,8 @@ class Field(object):
         if self.__data_type is None:
             raise Exception("Null Field Exception!")
         if self.__data_type != TSDataType.VARIANT:
+            if self.__is_variant_value:
+                return self
             return None
         if self.value is None or self.value is pd.NA:
             return None
@@ -253,6 +288,8 @@ class Field(object):
         if self.__data_type is None:
             raise Exception("Null Field Exception!")
         if self.__data_type != TSDataType.VARIANT:
+            if self.__is_variant_value:
+                return self.get_object_value(self.__data_type)
             return None
         if self.value is None or self.value is pd.NA:
             return None
@@ -289,8 +326,10 @@ class Field(object):
         if self.__data_type == 5 or self.__data_type == 11:
             return self.value.decode("utf-8")
         # BLOB/OBJECT
-        elif self.__data_type == 10 or self.__data_type == 12:
+        elif self.__data_type == 10:
             return "0x" + self.value.hex()
+        elif self.__data_type == 12:
+            return _format_object_string(self.value)
         # TIMESTAMP
         elif self.__data_type == 8:
             return isoformat(
@@ -326,8 +365,10 @@ class Field(object):
             return parse_int_to_date(self.value)
         elif data_type == 5 or data_type == 11:
             return self.value.decode("utf-8")
-        elif data_type == 10 or data_type == 12:
+        elif data_type == 10:
             return self.value
+        elif data_type == 12:
+            return _format_object_string(self.value)
         elif data_type == TSDataType.VARIANT:
             return self.get_variant_value()
         else:

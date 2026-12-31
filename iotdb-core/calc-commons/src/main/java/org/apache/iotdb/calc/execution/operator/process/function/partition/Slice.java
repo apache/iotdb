@@ -176,7 +176,10 @@ public class Slice {
     @Override
     public Binary getBinary(int columnIndex) {
       Type type = dataTypes.get(columnIndex);
-      if (type == OBJECT) {
+      if (type == OBJECT
+          || (type == Type.VARIANT
+              && originalColumns[columnIndex].getTsPrimitiveType(offset).getDataType()
+                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
       }
       return getBinarySafely(columnIndex);
@@ -190,9 +193,15 @@ public class Slice {
     public String getString(int columnIndex) {
       Binary binary = originalColumns[columnIndex].getBinary(offset);
       Type type = dataTypes.get(columnIndex);
-      if (type == OBJECT) {
+      if (type == OBJECT
+          || (type == Type.VARIANT
+              && originalColumns[columnIndex].getTsPrimitiveType(offset).getDataType()
+                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
         return BytesUtils.parseObjectByteArrayToString(binary.getValues());
-      } else if (type == Type.BLOB) {
+      } else if (type == Type.BLOB
+          || (type == Type.VARIANT
+              && originalColumns[columnIndex].getTsPrimitiveType(offset).getDataType()
+                  == org.apache.tsfile.enums.TSDataType.BLOB)) {
         return BytesUtils.parseBlobByteArrayToString(binary.getValues());
       } else {
         return binary.getStringValue(TSFileConfig.STRING_CHARSET);
@@ -213,7 +222,10 @@ public class Slice {
     @Override
     public Object getObject(int columnIndex) {
       Type type = dataTypes.get(columnIndex);
-      if (type == OBJECT) {
+      if (type == OBJECT
+          || (type == Type.VARIANT
+              && originalColumns[columnIndex].getTsPrimitiveType(offset).getDataType()
+                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
       }
       return originalColumns[columnIndex].getObject(offset);

@@ -178,7 +178,7 @@ public class IoTDBJDBCDataSetTest {
                 TsPrimitiveType.getByType(TSDataType.BLOB, new Binary(new byte[] {1, 2, 3})))
             .build();
     Assert.assertEquals(
-        new String(new byte[] {1, 2, 3}, TSFileConfig.STRING_CHARSET),
+        BytesUtils.parseBlobByteArrayToString(new byte[] {1, 2, 3}),
         readRpcString(variantType, blobVariantColumn));
 
     Assert.assertNull(

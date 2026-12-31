@@ -430,7 +430,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public Blob getBlob(int arg0) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(arg0);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(arg0);
       if (dataType == null) {
         return null;
       }
@@ -452,7 +452,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public Blob getBlob(String arg0) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(arg0);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(arg0);
       if (dataType == null) {
         return null;
       }
@@ -504,7 +504,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public byte[] getBytes(int columnIndex) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnIndex);
       if (dataType == null) {
         return null;
       }
@@ -527,7 +527,7 @@ public class IoTDBJDBCResultSet implements ResultSet {
   public byte[] getBytes(String columnName) throws SQLException {
     checkOpen();
     try {
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnName);
+      final TSDataType dataType = ioTDBRpcDataSet.getRowDataType(columnName);
       if (dataType == null) {
         return null;
       }

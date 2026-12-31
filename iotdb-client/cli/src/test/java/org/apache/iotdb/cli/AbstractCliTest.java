@@ -27,8 +27,11 @@ import org.apache.iotdb.exception.ArgsErrorException;
 import org.apache.iotdb.jdbc.IoTDBConnection;
 import org.apache.iotdb.jdbc.IoTDBConnectionParams;
 import org.apache.iotdb.jdbc.IoTDBDatabaseMetadata;
+import org.apache.iotdb.jdbc.IoTDBJDBCResultSet;
 import org.apache.iotdb.jdbc.IoTDBSQLException;
 import org.apache.iotdb.rpc.TSStatusCode;
+
+import org.apache.tsfile.enums.TSDataType;
 
 import org.apache.commons.cli.CommandLine;
 import org.apache.commons.cli.CommandLineParser;
@@ -49,6 +52,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.sql.Statement;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -355,6 +359,27 @@ public class AbstractCliTest {
 
   private static List<List<String>> column(String header, String value) {
     return Collections.singletonList(Arrays.asList(header, value));
+  }
+
+  @Test
+  public void testVariantColumnDisplayDelegatesToString() throws Exception {
+    IoTDBJDBCResultSet resultSet = mock(IoTDBJDBCResultSet.class);
+    when(resultSet.getColumnTypeByIndex(1)).thenReturn(TSDataType.VARIANT);
+    when(resultSet.getString(1)).thenReturn("42");
+    // A null VARIANT cell must render as null, not throw.
+    when(resultSet.getColumnTypeByIndex(2)).thenReturn(TSDataType.VARIANT);
+
+    assertEquals("42", getStringByColumnIndex(resultSet, 1, ZoneId.of("Asia/Shanghai")));
+    assertEquals(null, getStringByColumnIndex(resultSet, 2, ZoneId.of("Asia/Shanghai")));
+  }
+
+  private static String getStringByColumnIndex(
+      IoTDBJDBCResultSet resultSet, int columnIndex, ZoneId zoneId) throws Exception {
+    Method method =
+        AbstractCli.class.getDeclaredMethod(
+            "getStringByColumnIndex", IoTDBJDBCResultSet.class, int.class, ZoneId.class);
+    method.setAccessible(true);
+    return (String) method.invoke(null, resultSet, columnIndex, zoneId);
   }
 
   private static boolean isJsonExplainResult(List<List<String>> lists) throws Exception {

@@ -176,7 +176,11 @@ char MyStringBuffer::getChar() {
 }
 
 bool MyStringBuffer::getBool() {
-  return getChar() == 1;
+  char value = getChar();
+  if (value != 0 && value != 1) {
+    throw IoTDBException("MyStringBuffer::getBool: invalid boolean value");
+  }
+  return value == 1;
 }
 
 std::string MyStringBuffer::getString() {

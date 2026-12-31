@@ -290,9 +290,11 @@ def read_variant_column(buffer, data_type, position_count):
     expected_groups = {group for group, rows in group_rows.items() if rows}
     if expected_groups != seen_groups:
         raise Exception("Missing VARIANT value group")
-    return np.array(values, dtype=object), np.array(
-        [code == null_marker for code in type_codes], dtype=bool
-    ), buffer
+    return (
+        np.array(values, dtype=object),
+        np.array([code == null_marker for code in type_codes], dtype=bool),
+        buffer,
+    )
 
 
 # Serialized data layout:
