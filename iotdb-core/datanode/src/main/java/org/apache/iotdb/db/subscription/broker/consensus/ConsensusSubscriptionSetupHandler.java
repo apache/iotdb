@@ -49,6 +49,7 @@ import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -716,7 +717,7 @@ public class ConsensusSubscriptionSetupHandler {
       final boolean isTableModel,
       final IoTConsensus ioTConsensus,
       final ConsensusSubscriptionCommitManager commitManager)
-      throws java.io.IOException {
+      throws IOException {
     final int myNodeId = IOTDB_CONFIG.getDataNodeId();
 
     // Get topic config for building the converter

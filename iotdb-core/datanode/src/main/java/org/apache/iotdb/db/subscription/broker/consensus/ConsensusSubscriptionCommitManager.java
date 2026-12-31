@@ -65,6 +65,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
@@ -459,7 +460,7 @@ public class ConsensusSubscriptionCommitManager {
    */
   public List<PersistedTopicKey> getPersistedTopicStartIndexKeys() {
     recoverAllTopicSearchIndexesIfNeeded();
-    final List<PersistedTopicKey> result = new java.util.ArrayList<>();
+    final List<PersistedTopicKey> result = new ArrayList<>();
     for (final String topicFileKey : topicInitialSearchIndexes.keySet()) {
       final String[] decodedTopicKey = decodeTopicFileKey(topicFileKey);
       if (Objects.nonNull(decodedTopicKey)) {
