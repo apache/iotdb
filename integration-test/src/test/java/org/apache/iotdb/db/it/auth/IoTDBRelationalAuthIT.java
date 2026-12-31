@@ -27,6 +27,7 @@ import org.apache.iotdb.itbase.category.TableClusterIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.jdbc.IoTDBSQLException;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.AfterClass;
 import org.junit.Assert;
@@ -630,6 +631,46 @@ public class IoTDBRelationalAuthIT {
     } finally {
       cleanupAfterTest();
     }
+  }
+
+  @Test
+  public void testAccountUnlockPermission() throws SQLException {
+    try (Connection adminCon = EnvFactory.getEnv().getConnection(BaseEnv.TABLE_SQL_DIALECT);
+        Statement adminStmt = adminCon.createStatement()) {
+      adminStmt.execute("CREATE USER unlock_user 'IoTDB!Test2024'");
+      String[] unlockStatements = {
+        "ALTER USER unlock_user ACCOUNT UNLOCK",
+        "ALTER USER root ACCOUNT UNLOCK",
+        "ALTER USER unlock_user @ '127.0.0.1' ACCOUNT UNLOCK"
+      };
+      try (Connection userCon =
+              EnvFactory.getEnv()
+                  .getConnection("unlock_user", "IoTDB!Test2024", BaseEnv.TABLE_SQL_DIALECT);
+          Statement userStmt = userCon.createStatement()) {
+        for (String sql : unlockStatements) {
+          assertUnlockDenied(userStmt, sql);
+          adminStmt.execute(sql);
+        }
+
+        adminStmt.execute("GRANT SECURITY TO USER unlock_user");
+        for (String sql : unlockStatements) {
+          userStmt.execute(sql);
+        }
+
+        adminStmt.execute("REVOKE SECURITY FROM USER unlock_user");
+        for (String sql : unlockStatements) {
+          assertUnlockDenied(userStmt, sql);
+        }
+      } finally {
+        adminStmt.execute("DROP USER unlock_user");
+      }
+    }
+  }
+
+  private static void assertUnlockDenied(Statement statement, String sql) {
+    SQLException exception = Assert.assertThrows(SQLException.class, () -> statement.execute(sql));
+    Assert.assertEquals(sql, TSStatusCode.NO_PERMISSION.getStatusCode(), exception.getErrorCode());
+    Assert.assertTrue(exception.getMessage(), exception.getMessage().contains("SECURITY"));
   }
 
   @Test

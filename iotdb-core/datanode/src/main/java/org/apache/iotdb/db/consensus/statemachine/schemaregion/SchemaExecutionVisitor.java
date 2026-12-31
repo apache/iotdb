@@ -66,6 +66,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.plan.node.pipe.PipeEnrichedW
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.pipe.PipeOperateSchemaQueueNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -73,7 +74,9 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.schemaregion.ISchemaRegion;
+import org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn.VariantColumnUpdateSerde;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.ICreateAlignedTimeSeriesPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.ICreateTimeSeriesPlan;
 import org.apache.iotdb.db.schemaengine.schemaregion.write.req.SchemaRegionWritePlanFactory;
@@ -95,6 +98,7 @@ import org.slf4j.LoggerFactory;
 import javax.annotation.Nonnull;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -935,13 +939,21 @@ public class SchemaExecutionVisitor implements PlanVisitor<TSStatus, ISchemaRegi
   public TSStatus visitCreateOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode node, final ISchemaRegion schemaRegion) {
     try {
-      // todo implement storage for device of diverse data types
-      schemaRegion.createOrUpdateTableDevice(node);
-      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+      final ByteBuffer variantColumnUpdates =
+          VariantColumnUpdateSerde.serialize(schemaRegion.createOrUpdateTableDevice(node));
+      return variantColumnUpdates == null
+          ? RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS)
+          : RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS, null, variantColumnUpdates);
     } catch (final MetadataException e) {
       logMetaDataException(e);
       return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
     }
+  }
+
+  @Override
+  public TSStatus visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode node, final ISchemaRegion schemaRegion) {
+    return visitCreateOrUpdateTableDevice(node, schemaRegion);
   }
 
   @Override
@@ -997,6 +1009,18 @@ public class SchemaExecutionVisitor implements PlanVisitor<TSStatus, ISchemaRegi
       final TableAttributeColumnDropNode node, final ISchemaRegion schemaRegion) {
     try {
       schemaRegion.dropTableAttribute(node);
+      return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
+    } catch (final MetadataException e) {
+      logMetaDataException(e);
+      return RpcUtils.getStatus(e.getErrorCode(), e.getMessage());
+    }
+  }
+
+  @Override
+  public TSStatus visitTableVariantColumnDrop(
+      final TableVariantColumnDropNode node, final ISchemaRegion schemaRegion) {
+    try {
+      schemaRegion.dropTableVariantColumn(node);
       return RpcUtils.getStatus(TSStatusCode.SUCCESS_STATUS);
     } catch (final MetadataException e) {
       logMetaDataException(e);

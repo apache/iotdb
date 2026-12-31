@@ -25,6 +25,7 @@ import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.MetadataException;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.confignode.client.async.CnToDnAsyncRequestType;
 import org.apache.iotdb.confignode.client.async.CnToDnInternalServiceAsyncRequestManager;
 import org.apache.iotdb.confignode.client.async.handlers.DataNodeAsyncRequestContext;
@@ -55,6 +56,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 
@@ -65,7 +67,9 @@ public class DropTableColumnProcedure
   private static final Logger LOGGER = LoggerFactory.getLogger(DropTableColumnProcedure.class);
 
   private String columnName;
-  private boolean isAttributeColumn;
+  // Set by CHECK_AND_INVALIDATE_COLUMN; FIELD is only a placeholder for the initial state
+  private TsTableColumnCategory columnCategory = TsTableColumnCategory.FIELD;
+  private boolean isVariantColumn;
   private final ModFileDeletionProgress modProgress =
       new ModFileDeletionProgress(
           this::getProcId,
@@ -181,7 +185,11 @@ public class DropTableColumnProcedure
             env,
             LOGGER);
     if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
-      isAttributeColumn = status.isSetMessage();
+      // ClusterSchemaInfo#preDeleteColumn encodes the drop kind of the column to be removed in the
+      // message of the success status
+      final byte dropKind = Byte.parseByte(status.getMessage());
+      columnCategory = TsTableColumnCategory.decodeDropKindCategory(dropKind);
+      isVariantColumn = TsTableColumnCategory.decodeDropKindIsVariant(dropKind);
       setNextState(DropTableColumnState.INVALIDATE_CACHE);
     } else {
       setFailure(new ProcedureException(new IoTDBException(status)));
@@ -190,7 +198,9 @@ public class DropTableColumnProcedure
 
   private void invalidateCache(final ConfigNodeProcedureEnv env) {
     TInvalidateColumnCacheReq req =
-        new TInvalidateColumnCacheReq(database, tableName, columnName, isAttributeColumn);
+        new TInvalidateColumnCacheReq(
+            database, tableName, columnName, columnCategory == TsTableColumnCategory.ATTRIBUTE);
+    req.setColumnKind(TsTableColumnCategory.encodeDropKind(columnCategory, isVariantColumn));
     final boolean proceeded =
         new ClusterCachePropagator(SchemaUtils.filterFencedDataNode(env.getConfigManager()))
             .propagate(targets -> broadCastInvalidateCache(req, targets));
@@ -198,7 +208,7 @@ public class DropTableColumnProcedure
     if (!proceeded) {
       LOGGER.warn(
           ProcedureMessages.FAILED_TO_INVALIDATE_COLUMN_S_CACHE_OF_TABLE,
-          isAttributeColumn ? "attribute" : "measurement",
+          isVariantColumn ? "VARIANT" : columnCategory.name(),
           columnName,
           database,
           tableName);
@@ -234,38 +244,72 @@ public class DropTableColumnProcedure
   }
 
   private void executeOnRegions(final ConfigNodeProcedureEnv env) {
-    final Map<TConsensusGroupId, TRegionReplicaSet> relatedRegionGroup =
-        isAttributeColumn
+    // Attribute columns live in schema regions only. Field columns live in data regions only, and
+    // their data deletion writes mod files. Variant columns are field columns: the type bindings
+    // live in schema regions while the column data lives in data regions, so both are cleaned.
+    final boolean hasSchemaRegionPart =
+        columnCategory == TsTableColumnCategory.ATTRIBUTE || isVariantColumn;
+    final boolean hasDataRegionPart =
+        columnCategory == TsTableColumnCategory.FIELD || isVariantColumn;
+    final Map<TConsensusGroupId, TRegionReplicaSet> schemaRegionGroup =
+        hasSchemaRegionPart
             ? env.getConfigManager().getRelatedSchemaRegionGroup4TableModel(database)
-            : env.getConfigManager().getRelatedDataRegionGroup4TableModel(database);
+            : Collections.emptyMap();
+    final Map<TConsensusGroupId, TRegionReplicaSet> dataRegionGroup =
+        hasDataRegionPart
+            ? env.getConfigManager().getRelatedDataRegionGroup4TableModel(database)
+            : Collections.emptyMap();
 
-    if (!relatedRegionGroup.isEmpty()) {
-      if (!isAttributeColumn) {
-        modProgress.setRegionCount(relatedRegionGroup.size());
-        modProgress.trackRegionReplicas(relatedRegionGroup);
-      }
+    if (!schemaRegionGroup.isEmpty()) {
+      // Schema-region column deletion does not write mod files.
       new TableRegionTaskExecutor<>(
               ProcedureMessages.MESSAGE_DELETE_DATA_FOR_DROP_TABLE_A678391E,
               env,
-              relatedRegionGroup,
+              schemaRegionGroup,
+              CnToDnAsyncRequestType.DELETE_COLUMN_DATA,
+              ((dataNodeLocation, consensusGroupIdList) ->
+                  new TDeleteColumnDataReq(
+                          new ArrayList<>(consensusGroupIdList),
+                          tableName,
+                          columnName,
+                          columnCategory == TsTableColumnCategory.ATTRIBUTE)
+                      .setProcedureId(getProcId())
+                      .setColumnKind(
+                          TsTableColumnCategory.encodeDropKind(columnCategory, isVariantColumn))
+                      .setTrackModFileProgress(false)))
+          .execute();
+      // A failed schema-region task records the failure without throwing, so stop here instead of
+      // dispatching the irreversible data-region deletion of an already failed procedure.
+      if (isFailed()) {
+        return;
+      }
+    }
+
+    if (!dataRegionGroup.isEmpty()) {
+      modProgress.setRegionCount(dataRegionGroup.size());
+      modProgress.trackRegionReplicas(dataRegionGroup);
+      new TableRegionTaskExecutor<>(
+              ProcedureMessages.MESSAGE_DELETE_DATA_FOR_DROP_TABLE_A678391E,
+              env,
+              dataRegionGroup,
               CnToDnAsyncRequestType.DELETE_COLUMN_DATA,
               ((dataNodeLocation, consensusGroupIdList) -> {
-                if (!isAttributeColumn) {
-                  modProgress.trackRegions(dataNodeLocation, consensusGroupIdList);
-                }
+                modProgress.trackRegions(dataNodeLocation, consensusGroupIdList);
                 return new TDeleteColumnDataReq(
                         new ArrayList<>(consensusGroupIdList),
                         tableName,
                         columnName,
-                        isAttributeColumn)
+                        columnCategory == TsTableColumnCategory.ATTRIBUTE)
                     .setProcedureId(getProcId())
-                    .setTrackModFileProgress(!isAttributeColumn);
+                    .setColumnKind(
+                        TsTableColumnCategory.encodeDropKind(columnCategory, isVariantColumn))
+                    .setTrackModFileProgress(true);
               }))
           .execute();
     }
 
-    if (isAttributeColumn || relatedRegionGroup.isEmpty()) {
-      // Attribute deletion uses schema regions and does not write mod files.
+    if (dataRegionGroup.isEmpty()) {
+      // The deletion did not touch data regions, so no mod files were written.
       modProgress.finishWithoutModFiles();
       setNextState(DropTableColumnState.DROP_COLUMN);
     } else {
@@ -330,7 +374,7 @@ public class DropTableColumnProcedure
     super.serialize(stream);
 
     ReadWriteIOUtils.write(columnName, stream);
-    ReadWriteIOUtils.write(isAttributeColumn, stream);
+    stream.writeByte(TsTableColumnCategory.encodeDropKind(columnCategory, isVariantColumn));
   }
 
   @Override
@@ -338,7 +382,11 @@ public class DropTableColumnProcedure
     super.deserialize(byteBuffer);
 
     this.columnName = ReadWriteIOUtils.readString(byteBuffer);
-    this.isAttributeColumn = ReadWriteIOUtils.readBool(byteBuffer);
+    // The old format stores the attribute flag as a boolean byte (0/1), which decodes as
+    // FIELD/ATTRIBUTE
+    final byte dropKind = ReadWriteIOUtils.readByte(byteBuffer);
+    this.columnCategory = TsTableColumnCategory.decodeDropKindCategory(dropKind);
+    this.isVariantColumn = TsTableColumnCategory.decodeDropKindIsVariant(dropKind);
     if (!(this instanceof DropViewColumnProcedure)) {
       modProgress.deserialize(byteBuffer);
     }
@@ -348,11 +396,12 @@ public class DropTableColumnProcedure
   public boolean equals(final Object o) {
     return super.equals(o)
         && Objects.equals(columnName, ((DropTableColumnProcedure) o).columnName)
-        && Objects.equals(isAttributeColumn, ((DropTableColumnProcedure) o).isAttributeColumn);
+        && columnCategory == ((DropTableColumnProcedure) o).columnCategory
+        && isVariantColumn == ((DropTableColumnProcedure) o).isVariantColumn;
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(super.hashCode(), columnName, isAttributeColumn);
+    return Objects.hash(super.hashCode(), columnName, columnCategory, isVariantColumn);
   }
 }

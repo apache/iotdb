@@ -39,6 +39,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.metric.ISchemaRegionMetric;
 import org.apache.iotdb.db.schemaengine.rescon.ISchemaRegionStatistics;
 import org.apache.iotdb.db.schemaengine.schemaregion.read.req.IShowDevicesPlan;
@@ -96,6 +97,9 @@ public interface ISchemaRegion {
 
   /** clear all metadata components of this schemaRegion */
   void clear();
+
+  /** Clear metadata components and release in-memory resources without deleting persisted files. */
+  void clearAndReleaseResources();
 
   void forceMlog();
 
@@ -373,8 +377,8 @@ public interface ISchemaRegion {
 
   // region table device management
 
-  void createOrUpdateTableDevice(final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode)
-      throws MetadataException;
+  Map<IDeviceID, Map<String, TSDataType>> createOrUpdateTableDevice(
+      final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode) throws MetadataException;
 
   void updateTableDeviceAttribute(final TableDeviceAttributeUpdateNode updateNode)
       throws MetadataException;
@@ -383,6 +387,9 @@ public interface ISchemaRegion {
       throws MetadataException;
 
   void dropTableAttribute(final TableAttributeColumnDropNode dropTableAttributeNode)
+      throws MetadataException;
+
+  void dropTableVariantColumn(final TableVariantColumnDropNode dropTableVariantColumnNode)
       throws MetadataException;
 
   long constructTableDevicesBlackList(

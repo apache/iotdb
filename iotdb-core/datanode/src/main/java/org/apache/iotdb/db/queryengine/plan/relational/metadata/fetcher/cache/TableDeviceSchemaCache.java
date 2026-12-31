@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.path.PathPatternUtil;
 import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.schema.table.PreDeleteTsTable;
 import org.apache.iotdb.commons.schema.table.TsTable;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.commons.service.metric.MetricService;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.db.conf.DataNodeMemoryConfig;
@@ -60,6 +61,7 @@ import javax.annotation.concurrent.ThreadSafe;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -181,13 +183,41 @@ public class TableDeviceSchemaCache {
     return entry == null ? null : entry.getAttributeMap(tableHasAttributeColumns);
   }
 
+  // The input deviceId shall have its tailing nulls trimmed
+  /** Returns the attribute map and the variant column types of one device in one lookup. */
+  public Pair<Map<String, Binary>, List<TSDataType>> getAttributeAndVariantType(
+      final String database,
+      final IDeviceID deviceId,
+      final boolean tableHasAttributeColumns,
+      final List<Integer> variantColumnIndices) {
+    final TableDeviceCacheEntry entry =
+        dualKeyCache.get(new TableId(database, deviceId.getTableName()), deviceId);
+    return entry == null
+        ? null
+        : entry.getAttributeAndVariantType(tableHasAttributeColumns, variantColumnIndices);
+  }
+
+  /** Reads whether the table has ATTRIBUTE columns and the VARIANT column index map and version. */
+  public TsTable.AttributeAndVariantInfo getAttributeAndVariantColumnInfo(
+      final String database, final String tableName) {
+    readWriteLock.readLock().lock();
+    try {
+      final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
+      return Objects.isNull(table)
+          ? new TsTable.AttributeAndVariantInfo(true, Collections.emptyMap(), null)
+          : table.getAttributeAndVariantColumnInfo();
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
+  }
+
   public boolean hasAttributeColumns(final String database, final String tableName) {
     final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
     return Objects.isNull(table) || hasAttributeColumns(table);
   }
 
   private boolean hasAttributeColumns(final TsTable table) {
-    return table.hasAttributeColumns();
+    return table.getAttributeAndVariantColumnInfo().hasAttributeColumn;
   }
 
   // The input deviceId shall have its tailing nulls trimmed
@@ -260,6 +290,14 @@ public class TableDeviceSchemaCache {
         new TableId(database, tableName), deviceId -> true, entry -> -entry.invalidateAttribute());
   }
 
+  /** Drops the cached variant column type snapshot of every device in the table. */
+  public void invalidateVariantColumnCache(final String database, final String tableName) {
+    dualKeyCache.update(
+        new TableId(database, tableName),
+        deviceID -> true,
+        entry -> -entry.invalidateVariantColumnCache());
+  }
+
   /**
    * Invalidate the attribute cache of one device. The "deviceId" shall equal to {@code null} when
    * invalidate the cache of the whole table.
@@ -274,6 +312,76 @@ public class TableDeviceSchemaCache {
         null,
         entry -> -entry.invalidateAttribute(),
         false);
+  }
+
+  /////////////////////////////// Variant Column ///////////////////////////////
+
+  /**
+   * Get the bound data types of the given variant columns of one device.
+   *
+   * @param columns the variant column positions in TsTable
+   * @return the bound types in the same order as {@code columns}, or null if the device's variant
+   *     column cache is not loaded.
+   */
+  public List<TSDataType> getVarColumnType(
+      final String database, final IDeviceID deviceId, final List<Integer> columns) {
+    final TableDeviceCacheEntry entry =
+        dualKeyCache.get(new TableId(database, deviceId.getTableName()), deviceId);
+    return Objects.nonNull(entry) ? entry.getVariantColumnType(columns) : null;
+  }
+
+  /**
+   * Replaces the cached variant column types of one device with a full snapshot fetched from
+   * SchemaRegion. The types are aligned with the latest TsTable; the update is skipped when the
+   * table is gone or its version no longer equals {@code tableVersion}.
+   *
+   * <p>Called for the backfill after both device schema RPCs of a write: the first, read-only
+   * FetchDevice writes the full snapshot, the second CreateOrUpdateDevice writes the bound types
+   * and the conflict corrections. A skipped update only leaves the cache unchanged; the caller
+   * still validates with the values it received.
+   *
+   * @param tableVersion version of the TsTable snapshot the fetched types correspond to
+   * @param variantColumnTypes bound type of each fetched variant column by column name; columns no
+   *     longer present in the latest table are ignored and latest variant columns absent from the
+   *     map are cached as {@link TSDataType#UNKNOWN}
+   */
+  public void updateVarColumnType(
+      final String database,
+      final IDeviceID deviceId,
+      final Pair<Long, Long> tableVersion,
+      final Map<String, TSDataType> variantColumnTypes) {
+    readWriteLock.readLock().lock();
+    try {
+      final TsTable table =
+          DataNodeTableCache.getInstance().getTable(database, deviceId.getTableName(), false);
+      // Skip the backfill when the table is gone or changed since the snapshot was taken, including
+      // a dropped column being re-added with the same name
+      if (Objects.isNull(table) || !tableVersion.equals(table.getInstanceVersion())) {
+        return;
+      }
+      final Map<String, Integer> variantColumnIndexMap =
+          table.getAttributeAndVariantColumnInfo().variantColumnIndexMap;
+      if (variantColumnIndexMap.isEmpty()) {
+        return;
+      }
+      final List<TSDataType> types =
+          new ArrayList<>(Collections.nCopies(variantColumnIndexMap.size(), TSDataType.UNKNOWN));
+      variantColumnTypes.forEach(
+          (columnName, boundType) -> {
+            final Integer index = variantColumnIndexMap.get(columnName);
+            if (Objects.nonNull(index) && Objects.nonNull(boundType)) {
+              types.set(index, boundType);
+            }
+          });
+      dualKeyCache.update(
+          new TableId(database, deviceId.getTableName()),
+          deviceId,
+          new TableDeviceCacheEntry(),
+          entry -> entry.updateVarColumnType(types),
+          true);
+    } finally {
+      readWriteLock.readLock().unlock();
+    }
   }
 
   /////////////////////////////// Last Cache ///////////////////////////////
@@ -887,21 +995,31 @@ public class TableDeviceSchemaCache {
       final String database,
       final String tableName,
       final String columnName,
-      final boolean isAttributeColumn) {
+      final TsTableColumnCategory columnCategory,
+      final boolean isVariantColumn) {
     readWriteLock.writeLock().lock();
     try {
       // Table cache's invalidate must be guarded by this lock
       DataNodeTableCache.getInstance().invalid(database, tableName, columnName);
-      final TsTable table =
-          isAttributeColumn
-              ? DataNodeTableCache.getInstance().getTable(database, tableName, false)
-              : null;
-      final ToIntFunction<TableDeviceCacheEntry> updateFunction =
-          isAttributeColumn
-              ? Objects.nonNull(table) && !hasAttributeColumns(table)
-                  ? entry -> -entry.setNoAttributeSchemaIfAttributeSchemaExists()
-                  : entry -> -entry.invalidateAttributeColumn(columnName)
-              : entry -> -entry.invalidateLastCache(columnName);
+      final ToIntFunction<TableDeviceCacheEntry> updateFunction;
+      if (columnCategory == TsTableColumnCategory.ATTRIBUTE) {
+        final TsTable table = DataNodeTableCache.getInstance().getTable(database, tableName, false);
+        updateFunction =
+            Objects.nonNull(table) && !hasAttributeColumns(table)
+                ? entry -> -entry.setNoAttributeSchemaIfAttributeSchemaExists()
+                : entry -> -entry.invalidateAttributeColumn(columnName);
+      } else if (isVariantColumn) {
+        // Removing a variant column shifts the indices of the following variant columns, so the
+        // whole type snapshot of every device must be dropped
+        updateFunction =
+            entry -> {
+              int delta = entry.invalidateVariantColumnCache();
+              delta += entry.invalidateLastCache(columnName);
+              return -delta;
+            };
+      } else {
+        updateFunction = entry -> -entry.invalidateLastCache(columnName);
+      }
       dualKeyCache.update(new TableId(database, tableName), deviceID -> true, updateFunction);
     } finally {
       readWriteLock.writeLock().unlock();

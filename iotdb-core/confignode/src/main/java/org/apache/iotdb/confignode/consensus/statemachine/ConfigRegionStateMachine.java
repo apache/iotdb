@@ -113,7 +113,8 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
   private enum LeaderServicesReadiness {
     WARMING_UP,
     READY_FOR_PROCEDURES,
-    READY
+    READY,
+    FAILED
   }
 
   private ConfigManager configManager;
@@ -344,7 +345,7 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
     // Bump the epoch eagerly so that any in-flight services of an older epoch are invalidated
     // immediately, even before the (serialized) become-leader orchestration gets to run.
     final long epoch = nextLeaderServicesEpoch();
-    leaderServicesTransitionExecutor.submit(() -> becomeLeader(epoch));
+    leaderServicesTransitionExecutor.submit(() -> becomeLeaderSafely(epoch));
   }
 
   /**
@@ -353,8 +354,36 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
    * any in-flight transition on {@link #leaderServicesTransitionExecutor}.
    */
   private void resignLeaderAsync() {
-    invalidateLeaderServices();
-    leaderServicesTransitionExecutor.submit(this::stopLeaderServices);
+    final long epoch = invalidateLeaderServices();
+    leaderServicesTransitionExecutor.submit(() -> stopLeaderServicesSafely(epoch));
+  }
+
+  private void becomeLeaderSafely(final long epoch) {
+    try {
+      becomeLeader(epoch);
+    } catch (final Throwable e) {
+      markLeaderServicesFailedIfEpochCurrent(epoch);
+      LOGGER.error(
+          ConfigNodeMessages
+              .LOG_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_ON_NODE_ARG_AT_ARG_A5760D99,
+          ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
+          currentNodeTEndPoint,
+          e);
+    }
+  }
+
+  private void stopLeaderServicesSafely(final long epoch) {
+    try {
+      stopLeaderServices();
+    } catch (final Throwable e) {
+      markLeaderServicesFailedIfEpochCurrent(epoch);
+      LOGGER.error(
+          ConfigNodeMessages
+              .LOG_CONFIGNODE_LEADER_SERVICE_TRANSITION_FAILED_ON_NODE_ARG_AT_ARG_A5760D99,
+          ConfigNodeDescriptor.getInstance().getConf().getConfigNodeId(),
+          currentNodeTEndPoint,
+          e);
+    }
   }
 
   /**
@@ -407,6 +436,15 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
     if (procedureExecutorWasRunning) {
       startPipeOnLeaderChangedIfEpochCurrent(epoch);
     }
+    startInParallelIfEpochCurrent(
+            epoch,
+            new LeaderServiceStartup(
+                "ProcedureInfo.upgrade",
+                () -> configManager.getProcedureManager().getStore().getProcedureInfo().upgrade()))
+        .join();
+    if (!isCurrentLeaderServicesEpoch(epoch)) {
+      return;
+    }
     markLeaderServicesReadyIfEpochCurrent(epoch, LeaderServicesReadiness.READY);
 
     final boolean loadReady = waitForLoadReady(epoch);
@@ -423,9 +461,6 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
   /** The leader services that can be started independently, in parallel, within one epoch. */
   private List<LeaderServiceStartup> leaderServiceStartups() {
     return Arrays.asList(
-        new LeaderServiceStartup(
-            "ProcedureInfo.upgrade",
-            () -> configManager.getProcedureManager().getStore().getProcedureInfo().upgrade()),
         new LeaderServiceStartup(
             "RetryFailedTasksService",
             () -> configManager.getRetryFailedTasksThread().startRetryFailedTasksService()),
@@ -489,9 +524,9 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
 
   /**
    * Run {@code startup} on {@link #leaderServicesStartupPool}, skipping it if the epoch has gone
-   * stale by the time it is picked up. Any {@link RuntimeException} thrown by the startup is caught
-   * and logged here instead of being allowed to escape: this keeps one misbehaving service from
-   * failing the {@link CompletableFuture#allOf} join barrier in {@link #becomeLeader}, which would
+   * stale by the time it is picked up. Any {@link Throwable} thrown by the startup is caught and
+   * logged here instead of being allowed to escape: this keeps one misbehaving service from failing
+   * the {@link CompletableFuture#allOf} join barrier in {@link #becomeLeader}, which would
    * otherwise abort the whole transition before {@link #markLeaderServicesReadyIfEpochCurrent} runs
    * and leave the node stuck returning {@code CONFIG_NODE_LEADER_WARMING_UP} forever. The returned
    * future therefore always completes normally, so {@code allOf} acts as a clean join barrier.
@@ -505,7 +540,7 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
           }
           try {
             startup.run();
-          } catch (final Exception e) {
+          } catch (final Throwable e) {
             // Swallow and log so a single failed startup cannot stall leader warm-up. The service
             // stays unstarted, but the node still finishes warming up and begins serving; the
             // failure is observable through this error log.
@@ -588,6 +623,10 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
         || (forInternalProcedure && readiness == LeaderServicesReadiness.READY_FOR_PROCEDURES);
   }
 
+  public boolean hasLeaderServicesTransitionFailed() {
+    return leaderServicesReadiness == LeaderServicesReadiness.FAILED;
+  }
+
   /** Open a new leadership generation, invalidating the previous one. */
   private long nextLeaderServicesEpoch() {
     synchronized (leaderServicesLock) {
@@ -597,10 +636,18 @@ public class ConfigRegionStateMachine implements IStateMachine, IStateMachine.Ev
   }
 
   /** Invalidate the current leadership generation without opening a serving one. */
-  private void invalidateLeaderServices() {
+  private long invalidateLeaderServices() {
     synchronized (leaderServicesLock) {
       leaderServicesReadiness = LeaderServicesReadiness.WARMING_UP;
-      leaderServicesEpoch.incrementAndGet();
+      return leaderServicesEpoch.incrementAndGet();
+    }
+  }
+
+  private void markLeaderServicesFailedIfEpochCurrent(final long epoch) {
+    synchronized (leaderServicesLock) {
+      if (leaderServicesEpoch.get() == epoch) {
+        leaderServicesReadiness = LeaderServicesReadiness.FAILED;
+      }
     }
   }
 

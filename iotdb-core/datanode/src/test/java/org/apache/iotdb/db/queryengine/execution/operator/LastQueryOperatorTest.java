@@ -193,7 +193,7 @@ public class LastQueryOperatorTest {
           new LastQueryOperator(
               driverContext.getOperatorContexts().get(4),
               Arrays.asList(updateLastCacheOperator1, updateLastCacheOperator2),
-              LastQueryUtil.createTsBlockBuilder());
+              LastQueryUtil.createTsBlockBuilder().build());
 
       int count = 0;
       while (!lastQueryOperator.isFinished()) {
@@ -330,7 +330,7 @@ public class LastQueryOperatorTest {
           new LastQueryOperator(
               driverContext.getOperatorContexts().get(4),
               Arrays.asList(updateLastCacheOperator1, updateLastCacheOperator2),
-              builder);
+              builder.build());
 
       int count = 0;
       int[] suffix = new int[] {2, 3, 4, 0, 1};

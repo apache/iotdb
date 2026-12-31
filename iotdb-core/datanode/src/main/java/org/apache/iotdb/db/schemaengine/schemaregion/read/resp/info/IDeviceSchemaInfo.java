@@ -19,7 +19,10 @@
 
 package org.apache.iotdb.db.schemaengine.schemaregion.read.resp.info;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
+
+import java.util.Map;
 
 public interface IDeviceSchemaInfo extends ISchemaInfo {
 
@@ -28,6 +31,8 @@ public interface IDeviceSchemaInfo extends ISchemaInfo {
   int getTemplateId();
 
   Binary getAttributeValue(final String attributeKey);
+
+  Map<String, TSDataType> getVariantColumnTypes();
 
   String[] getRawNodes();
 }

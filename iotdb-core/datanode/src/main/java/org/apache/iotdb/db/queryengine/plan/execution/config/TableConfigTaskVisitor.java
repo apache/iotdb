@@ -336,6 +336,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
           PipeSinkConstant.CONNECTOR_KEY,
           "user",
           "username",
+          "user-id",
           "password");
 
   private final IClientSession clientSession;
@@ -680,6 +681,10 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       final TsTableColumnCategory category = columnDefinition.getColumnCategory();
       final String columnName = columnDefinition.getName().getValue();
       final TSDataType dataType = getDataType(columnDefinition.getType());
+      if (node instanceof CreateView && dataType == TSDataType.VARIANT) {
+        throw new SemanticException(
+            DataNodeQueryMessages.VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C);
+      }
       hasObject |= dataType == TSDataType.OBJECT;
       final String comment = columnDefinition.getComment();
 
@@ -804,6 +809,11 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
     if (definition.getColumnCategory() == TsTableColumnCategory.TIME) {
       throw new SemanticException(DataNodeQueryMessages.ADDING_TIME_COLUMN_IS_NOT_SUPPORTED);
     }
+    final TSDataType dataType = getDataType(definition.getType());
+    if (node.isView() && dataType == TSDataType.VARIANT) {
+      throw new SemanticException(
+          DataNodeQueryMessages.VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C);
+    }
     return new AlterTableAddColumnTask(
         database,
         tableName,
@@ -811,7 +821,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
             TableHeaderSchemaValidator.generateColumnSchema(
                 definition.getColumnCategory(),
                 definition.getName().getValue(),
-                getDataType(definition.getType()),
+                dataType,
                 definition.getComment(),
                 definition instanceof ViewFieldDefinition
                         && Objects.nonNull(((ViewFieldDefinition) definition).getFrom())
@@ -1389,7 +1399,9 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
         PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
         PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
         PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
-        PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY)) {
+        PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
+        PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID,
+        PipeSourceConstant.SOURCE_IOTDB_USER_ID)) {
       replacedSourceAttributes.put(
           PipeSourceConstant.SOURCE_IOTDB_USER_ID, String.valueOf(userEntity.getUserId()));
       replacedSourceAttributes.put(
@@ -1473,7 +1485,9 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
         PipeSinkConstant.CONNECTOR_IOTDB_USER_KEY,
         PipeSinkConstant.SINK_IOTDB_USER_KEY,
         PipeSinkConstant.CONNECTOR_IOTDB_USERNAME_KEY,
-        PipeSinkConstant.SINK_IOTDB_USERNAME_KEY)) {
+        PipeSinkConstant.SINK_IOTDB_USERNAME_KEY,
+        PipeSinkConstant.CONNECTOR_IOTDB_USER_ID,
+        PipeSinkConstant.SINK_IOTDB_USER_ID)) {
       connectorAttributes.put(
           PipeSinkConstant.SINK_IOTDB_USER_ID, String.valueOf(userEntity.getUserId()));
       connectorAttributes.put(PipeSinkConstant.SINK_IOTDB_USERNAME_KEY, userEntity.getUsername());
@@ -1584,7 +1598,9 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
         PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
         PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
         PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
-        PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY)) {
+        PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY,
+        PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID,
+        PipeSourceConstant.SOURCE_IOTDB_USER_ID)) {
       sourceAttributes.put(
           SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString());
       updatePipeUserIdFromUsername(
@@ -1608,7 +1624,9 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
         PipeSinkConstant.CONNECTOR_IOTDB_USERNAME_KEY,
         PipeSinkConstant.SINK_IOTDB_USERNAME_KEY,
         PipeSinkConstant.CONNECTOR_IOTDB_PASSWORD_KEY,
-        PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY)) {
+        PipeSinkConstant.SINK_IOTDB_PASSWORD_KEY,
+        PipeSinkConstant.CONNECTOR_IOTDB_USER_ID,
+        PipeSinkConstant.SINK_IOTDB_USER_ID)) {
       sinkAttributes.put(SystemConstant.SINK_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString());
       updatePipeUserIdFromUsername(
           sinkAttributes,
@@ -1628,8 +1646,9 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
       final String... usernameAttributeKeys) {
     final String username = parameters.getStringByKeys(usernameAttributeKeys);
     if (username != null) {
-      attributes.put(
-          userIdAttributeKey, String.valueOf(AuthorityChecker.getUserId(username).orElse(-1L)));
+      final String userId = String.valueOf(AuthorityChecker.getUserId(username).orElse(-1L));
+      new PipeParameters(attributes)
+          .addOrReplaceEquivalentAttributes(new PipeParameters(Map.of(userIdAttributeKey, userId)));
     }
   }
 
@@ -1976,7 +1995,7 @@ public class TableConfigTaskVisitor implements AstVisitor<IConfigTask, MPPQueryC
   public IConfigTask visitDropFunction(DropFunction node, MPPQueryContext context) {
     context.setQueryType(QueryType.OTHER);
     accessControl.checkUserGlobalSysPrivilege(context, AuditLogOperation.DDL, node::getUdfName);
-    return new DropFunctionTask(Model.TABLE, node.getUdfName());
+    return new DropFunctionTask(Model.TABLE, node.getUdfName(), node.hasIfExistsCondition());
   }
 
   @Override

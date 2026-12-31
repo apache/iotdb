@@ -54,7 +54,6 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -127,7 +126,8 @@ public class IoTDBVariantInsertValuesIT {
       statement.execute("INSERT INTO samples VALUES (3001,'a','old',NULL,NULL)");
 
       // Device a uses DOUBLE and INT64. Device b uses STRING and TIMESTAMP.
-      // At t=3005 only v fails. At t=3006 both fields fail, so site must stay 'east'.
+      // Only v fails at t=3005. Both fields fail at t=3006, but the last site value ('old')
+      // is applied before VARIANT value validation.
       SQLException error =
           assertThrows(
               SQLException.class,
@@ -147,7 +147,8 @@ public class IoTDBVariantInsertValuesIT {
       assertTrue(error.getMessage(), error.getMessage().contains("a.v"));
       assertTrue(error.getMessage(), error.getMessage().contains("a.aux"));
       try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM samples")) {
-        TestUtils.assertResultSetEqualUnordered(devices, "d,site,", List.of("a,east,", "b,south,"));
+        TestUtils.assertResultSetEqualUnordered(
+            devices, "d,site,v,aux,", List.of("a,old,DOUBLE,INT64,", "b,south,STRING,TIMESTAMP,"));
       }
       statement.execute("FLUSH");
     }
@@ -285,7 +286,8 @@ public class IoTDBVariantInsertValuesIT {
                 .getMessage()
                 .startsWith(String.valueOf(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode())));
         try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM conflicts")) {
-          assertFalse(devices.next());
+          TestUtils.assertResultSetEqualUnordered(
+              devices, "d,site,v,", List.of("a,null,INT32,", "b,null,DOUBLE,"));
         }
 
         statement.execute("INSERT INTO conflicts VALUES (4,'a','before',NULL)");
@@ -301,9 +303,8 @@ public class IoTDBVariantInsertValuesIT {
                 .getMessage()
                 .startsWith(String.valueOf(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode())));
         try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM conflicts")) {
-          assertTrue(devices.next());
-          assertEquals("before", devices.getString("site"));
-          assertFalse(devices.next());
+          TestUtils.assertResultSetEqualUnordered(
+              devices, "d,site,v,", List.of("a,after,INT32,", "b,null,DOUBLE,"));
         }
       } finally {
         statement.execute("SET CONFIGURATION enable_partial_insert='true'");

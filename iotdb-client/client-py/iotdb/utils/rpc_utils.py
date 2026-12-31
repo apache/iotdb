@@ -16,6 +16,8 @@
 # under the License.
 #
 import logging
+from datetime import tzinfo
+from typing import Union
 
 import numpy as np
 import pandas as pd
@@ -78,7 +80,7 @@ def verify_success_with_redirection_for_multi_devices(status: TSStatus, devices:
         raise RedirectException(device_to_endpoint)
 
 
-def convert_to_timestamp(time: int, precision: str, timezone: str):
+def convert_to_timestamp(time: int, precision: str, timezone: Union[str, tzinfo]):
     try:
         ts = pd.Timestamp(time, unit=precision, tz=timezone)
     except OutOfBoundsDatetime:

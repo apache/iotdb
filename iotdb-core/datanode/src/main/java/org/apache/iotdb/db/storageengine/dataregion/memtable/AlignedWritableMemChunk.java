@@ -27,12 +27,14 @@ import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
+import org.apache.iotdb.db.utils.MemUtils;
 import org.apache.iotdb.db.utils.TypeServices;
 import org.apache.iotdb.db.utils.datastructure.AlignedTVList;
 import org.apache.iotdb.db.utils.datastructure.BatchEncodeInfo;
 import org.apache.iotdb.db.utils.datastructure.MemPointIterator;
 import org.apache.iotdb.db.utils.datastructure.MemPointIteratorFactory;
 import org.apache.iotdb.db.utils.datastructure.TVList;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.encrypt.EncryptParameter;
 import org.apache.tsfile.encrypt.EncryptUtils;
@@ -42,7 +44,6 @@ import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
-import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.IChunkWriter;
@@ -225,6 +226,11 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     throw new UnSupportedDataTypeException(UNSUPPORTED_TYPE + TSDataType.VECTOR);
   }
 
+  // Admission must use the same threshold captured when this chunk was created.
+  int getTvListSortThreshold() {
+    return TVLIST_SORT_THRESHOLD;
+  }
+
   protected void handoverAlignedTvList() {
     if (!list.isSorted()) {
       list.sort();
@@ -274,36 +280,218 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     }
   }
 
-  @Override
-  public void writeAlignedTablet(
+  public void writeAlignedTabletWithMemSizeDelta(
       long[] times,
       Object[] valueList,
       BitMap[] bitMaps,
       List<IMeasurementSchema> schemaList,
       int start,
       int end,
-      TSStatus[] results) {
+      TSStatus[] results,
+      IWritableMemChunkGroup.MemSizeWriteResult writeResult) {
     int columnCount = ensureColumnsAndCount(schemaList);
-    int[] destColumns = new int[columnCount];
-    Object[] sparseValues = new Object[columnCount];
-    BitMap[] sparseBitMaps = bitMaps == null ? null : new BitMap[columnCount];
-    int position = 0;
-    for (int i = 0; i < schemaList.size(); i++) {
-      IMeasurementSchema measurementSchema = schemaList.get(i);
-      if (measurementSchema == null) {
-        continue;
+    int[] orderedColumns =
+        columnCount == schemaList.size() ? getOrderedTabletColumns(schemaList, valueList) : null;
+    final int[] destColumns;
+    final Object[] columnValues;
+    final BitMap[] columnBitMaps;
+    if (orderedColumns != null) {
+      destColumns = orderedColumns;
+      columnValues = valueList;
+      columnBitMaps = bitMaps;
+    } else {
+      // Compact failed or reordered inputs and keep the last writable occurrence of each
+      // measurement.
+      Map<Integer, Integer> lastInputByColumn = new LinkedHashMap<>();
+      for (int i = 0; i < schemaList.size(); i++) {
+        IMeasurementSchema schema = schemaList.get(i);
+        if (schema == null) {
+          continue;
+        }
+        Integer column = measurementIndexMap.get(schema.getMeasurementName());
+        if (valueList[i] != null) {
+          lastInputByColumn.put(column, i);
+        }
       }
-      destColumns[position] = measurementIndexMap.get(measurementSchema.getMeasurementName());
-      sparseValues[position] = valueList[i];
-      if (sparseBitMaps != null) {
-        sparseBitMaps[position] = bitMaps[i];
+      destColumns = new int[lastInputByColumn.size()];
+      columnValues = new Object[destColumns.length];
+      columnBitMaps = bitMaps == null ? null : new BitMap[destColumns.length];
+      int position = 0;
+      for (Map.Entry<Integer, Integer> entry : lastInputByColumn.entrySet()) {
+        destColumns[position] = entry.getKey();
+        int input = entry.getValue();
+        columnValues[position] = valueList[input];
+        if (columnBitMaps != null) {
+          columnBitMaps[position] = bitMaps[input];
+        }
+        position++;
       }
-      position++;
     }
-    list.putAlignedValues(times, sparseValues, sparseBitMaps, destColumns, start, end, results);
+    long reclaimedPhysicalTextPayloadBytes =
+        list.putAlignedValuesWithMemoryDelta(
+            times,
+            columnValues,
+            columnBitMaps,
+            destColumns,
+            start,
+            end,
+            results,
+            overwritten ->
+                calculateTabletMemSizeDeltas(
+                    columnValues,
+                    columnBitMaps,
+                    destColumns,
+                    start,
+                    end,
+                    overwritten ? list.rowCount() - (end - start) : 0,
+                    results,
+                    overwritten,
+                    writeResult));
+    writeResult.addReclaimedPhysicalTextPayloadBytes(reclaimedPhysicalTextPayloadBytes);
     if (TVLIST_SORT_THRESHOLD > 0 && list.rowCount() >= TVLIST_SORT_THRESHOLD) {
       handoverAlignedTvList();
     }
+  }
+
+  private void calculateTabletMemSizeDeltas(
+      Object[] columnValues,
+      BitMap[] bitMaps,
+      int[] destColumns,
+      int start,
+      int end,
+      int targetRowStart,
+      TSStatus[] results,
+      boolean overwritten,
+      IWritableMemChunkGroup.MemSizeWriteResult writeResult) {
+    long chunkGroupMemSizeDelta =
+        overwritten ? 0 : (long) (end - start) * (Long.BYTES + Integer.BYTES);
+    // MemTable accounting excludes Binary payloads, which are tracked through the text-data path.
+    long memTableMemSizeDelta = chunkGroupMemSizeDelta;
+    long reclaimedMemSizeTextPayloadBytes = 0;
+    int successfulDenseRows = -1;
+    for (int position = 0; !overwritten && position < destColumns.length; position++) {
+      TSDataType dataType = dataTypes.get(destColumns[position]);
+      BitMap bitMap = bitMaps == null ? null : bitMaps[position];
+      if (!dataType.isBinary() && bitMap == null) {
+        // Count successful rows once for all dense numeric columns instead of rescanning row
+        // statuses for every cell. Bitmap-backed and Binary columns still need per-cell checks.
+        successfulDenseRows =
+            results == null ? end - start : countSuccessfulRows(results, start, end);
+        break;
+      }
+    }
+    for (int position = 0; position < destColumns.length; position++) {
+      int columnIndex = destColumns[position];
+      TSDataType dataType = dataTypes.get(columnIndex);
+      BitMap bitMap = bitMaps == null ? null : bitMaps[position];
+      if (!overwritten && !dataType.isBinary() && bitMap == null) {
+        // Dense numeric appends retain each successful input cell, so use the shared row count.
+        long valueBytes = (long) successfulDenseRows * dataType.getDataTypeSize();
+        chunkGroupMemSizeDelta += valueBytes;
+        memTableMemSizeDelta += valueBytes;
+        continue;
+      }
+      for (int rowIndex = start; rowIndex < end; rowIndex++) {
+        if (isFailedRow(results, rowIndex) || (bitMap != null && bitMap.isMarked(rowIndex))) {
+          continue;
+        }
+        if (dataType.isBinary()) {
+          if (overwritten) {
+            int valueIndex = list.getValueIndex(targetRowStart + rowIndex - start);
+            if (!list.isNullValue(valueIndex, columnIndex)) {
+              Binary oldValue = list.getBinaryByValueIndex(valueIndex, columnIndex);
+              if (oldValue != null) {
+                long oldValueSize = MemUtils.getBinarySize(oldValue);
+                chunkGroupMemSizeDelta -= oldValueSize;
+                reclaimedMemSizeTextPayloadBytes += oldValueSize;
+              }
+            }
+          }
+          Binary newValue = ((Binary[]) columnValues[position])[rowIndex];
+          if (newValue != null) {
+            chunkGroupMemSizeDelta += MemUtils.getBinarySize(newValue);
+          }
+        } else {
+          if (overwritten) {
+            int valueIndex = list.getValueIndex(targetRowStart + rowIndex - start);
+            if (!list.isNullValue(valueIndex, columnIndex)) {
+              chunkGroupMemSizeDelta -= dataType.getDataTypeSize();
+              memTableMemSizeDelta -= dataType.getDataTypeSize();
+            }
+          }
+          chunkGroupMemSizeDelta += dataType.getDataTypeSize();
+          memTableMemSizeDelta += dataType.getDataTypeSize();
+        }
+      }
+    }
+    writeResult.addChunkGroupMemSizeDelta(chunkGroupMemSizeDelta);
+    writeResult.addMemTableMemSizeDelta(memTableMemSizeDelta);
+    writeResult.addReclaimedMemSizeTextPayloadBytes(reclaimedMemSizeTextPayloadBytes);
+  }
+
+  private static int countSuccessfulRows(TSStatus[] results, int start, int end) {
+    int successfulRows = 0;
+    for (int rowIndex = start; rowIndex < end; rowIndex++) {
+      if (!isFailedRow(results, rowIndex)) {
+        successfulRows++;
+      }
+    }
+    return successfulRows;
+  }
+
+  private static boolean isFailedRow(TSStatus[] results, int rowIndex) {
+    return results != null
+        && results[rowIndex] != null
+        && results[rowIndex].getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode();
+  }
+
+  @Override
+  public long calculateActualMemSizeFromTVLists() {
+    // Recovery has no insertion-accounting history, so count current row/index bytes and live
+    // cells.
+    long actualMemSize = calculateTVListMemSize(list);
+    for (AlignedTVList sortedTVList : sortedList) {
+      actualMemSize += calculateTVListMemSize(sortedTVList);
+    }
+
+    return actualMemSize;
+  }
+
+  private long calculateTVListMemSize(AlignedTVList tvList) {
+    long actualMemSize = 0;
+    // Time deletion marks rows but retains their timestamp and index storage until the TVList is
+    // released.
+    actualMemSize += (long) tvList.rowCount() * (Long.BYTES + Integer.BYTES);
+    for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
+      TSDataType dataType = dataTypes.get(columnIndex);
+      for (int rowIndex = 0; rowIndex < tvList.rowCount(); rowIndex++) {
+        int valueIndex = tvList.getValueIndex(rowIndex);
+        if (tvList.isTimeDeleted(rowIndex) || tvList.isNullValue(valueIndex, columnIndex)) {
+          continue;
+        }
+        if (dataType.isBinary()) {
+          Binary value = tvList.getBinaryByValueIndex(valueIndex, columnIndex);
+          if (value != null) {
+            actualMemSize += MemUtils.getBinarySize(value);
+          }
+        } else {
+          actualMemSize += dataType.getDataTypeSize();
+        }
+      }
+    }
+    return actualMemSize;
+  }
+
+  // Strictly increasing destinations are unique, so the Tablet arrays can be used directly.
+  private int[] getOrderedTabletColumns(List<IMeasurementSchema> schemas, Object[] values) {
+    int[] columns = new int[schemas.size()];
+    for (int i = 0; i < columns.length; i++) {
+      columns[i] = measurementIndexMap.get(schemas.get(i).getMeasurementName());
+      if (values[i] == null || (i > 0 && columns[i] <= columns[i - 1])) {
+        return null;
+      }
+    }
+    return columns;
   }
 
   /** Registers missing measurements and returns the plan column count. */
@@ -363,20 +551,35 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       List<BitMap> bitMaps,
       boolean ignoreAllNullRows,
       Filter globalTimeFilter) {
-    BitMap columnHasNonNullValue = new BitMap(schemaList.size());
+    List<Integer> physicalColumnIndices = new ArrayList<>(dataTypes.size());
+    for (int columnIndex = 0; columnIndex < dataTypes.size(); columnIndex++) {
+      physicalColumnIndices.add(columnIndex);
+    }
+    return getAnySatisfiedTimestamp(
+        deletionList, physicalColumnIndices, bitMaps, ignoreAllNullRows, globalTimeFilter);
+  }
+
+  public long[] getAnySatisfiedTimestamp(
+      List<List<TimeRange>> deletionList,
+      List<Integer> columnIndexList,
+      List<BitMap> bitMaps,
+      boolean ignoreAllNullRows,
+      Filter globalTimeFilter) {
+    BitMap columnHasNonNullValue = new BitMap(columnIndexList.size());
     AtomicInteger hasNonNullValueColumnCount = new AtomicInteger(0);
     Map<Long, BitMap> timestampWithBitmap = new TreeMap<>();
 
     getAnySatisfiedTimestamp(
         list,
         deletionList,
+        columnIndexList,
         ignoreAllNullRows,
         timestampWithBitmap,
         globalTimeFilter,
         columnHasNonNullValue,
         hasNonNullValueColumnCount);
     for (int i = 0;
-        i < sortedList.size() && hasNonNullValueColumnCount.get() < schemaList.size();
+        i < sortedList.size() && hasNonNullValueColumnCount.get() < columnIndexList.size();
         i++) {
       if (!ignoreAllNullRows && !timestampWithBitmap.isEmpty()) {
         // count devices in table model
@@ -385,6 +588,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       getAnySatisfiedTimestamp(
           sortedList.get(i),
           deletionList,
+          columnIndexList,
           ignoreAllNullRows,
           timestampWithBitmap,
           globalTimeFilter,
@@ -404,6 +608,7 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
   private void getAnySatisfiedTimestamp(
       AlignedTVList alignedTVList,
       List<List<TimeRange>> valueColumnsDeletionList,
+      List<Integer> columnIndexList,
       boolean ignoreAllNullRows,
       Map<Long, BitMap> timestampWithBitmap,
       Filter globalTimeFilter,
@@ -421,19 +626,8 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       valueColumnsDeletionList.forEach(x -> valueColumnDeleteCursor.add(new int[] {0}));
     }
 
-    // example:
-    // globalTimeFilter:null, ignoreAllNullRows: true
-    // tvList:
-    // time s1    s2    s3
-    // 1    1     null  null
-    // 2    null  1     null
-    // 2    1     1     null
-    // 3    1     null  null
-    // 4    1     null  1
-    // timestampWithBitmap:
-    // timestamp: 1 bitmap: 011
-    // timestamp: 2 bitmap: 101
-    // timestamp: 4 bitmap: 110
+    // The output bitmap and deletion list follow query column order. Values remain indexed by the
+    // physical TVList column, so map each query column before reading it.
     List<long[]> timestampsList = alignedTVList.getTimestamps();
     List<int[]> indicesList = alignedTVList.getIndices();
     int row = -1;
@@ -443,8 +637,10 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
       int limit = (i == timestampsList.size() - 1) ? rowCount - i * ARRAY_SIZE : ARRAY_SIZE;
       for (int j = 0; j < limit; j++) {
         row++;
-        // the row is deleted
-        if (allValueColDeletedMap != null && allValueColDeletedMap.isMarked(row)) {
+        // Sorting moves timestamps, but both the row bitmap and column values stay in physical
+        // order.
+        int valueIndex = indices == null ? row : indices[j];
+        if (allValueColDeletedMap != null && allValueColDeletedMap.isMarked(valueIndex)) {
           continue;
         }
         long timestamp = timestamps[j];
@@ -452,18 +648,18 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
           continue;
         }
 
-        // Note that this method will only perform bitmap unmarking on the first occurrence of a
-        // non-null value in multiple timestamps for the same column.
         BitMap currentRowNullValueBitmap = null;
-        for (int column = 0; column < schemaList.size(); column++) {
-          if (alignedTVList.isNullValue(indices == null ? row : indices[j], column)) {
+        for (int queryColumnIndex = 0;
+            queryColumnIndex < columnIndexList.size();
+            queryColumnIndex++) {
+          int tvListColumnIndex = columnIndexList.get(queryColumnIndex);
+          if (tvListColumnIndex < 0 || alignedTVList.isNullValue(valueIndex, tvListColumnIndex)) {
             continue;
           }
 
-          // skip deleted row
           if (valueColumnsDeletionList != null && !valueColumnsDeletionList.isEmpty()) {
-            List<TimeRange> columnDeletionList = valueColumnsDeletionList.get(column);
-            int[] deleteCursor = valueColumnDeleteCursor.get(column);
+            List<TimeRange> columnDeletionList = valueColumnsDeletionList.get(queryColumnIndex);
+            int[] deleteCursor = valueColumnDeleteCursor.get(queryColumnIndex);
             if (columnDeletionList != null && !columnDeletionList.isEmpty()) {
               if (!alignedTVList.isSorted()) {
                 deleteCursor[0] = 0;
@@ -473,15 +669,15 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
               }
             }
           }
-          if (!columnHasNonNullValue.isMarked(column)) {
+          if (!columnHasNonNullValue.isMarked(queryColumnIndex)) {
             hasNonNullValueColumnCount.incrementAndGet();
-            columnHasNonNullValue.mark(column);
+            columnHasNonNullValue.mark(queryColumnIndex);
             currentRowNullValueBitmap =
                 currentRowNullValueBitmap != null
                     ? currentRowNullValueBitmap
                     : timestampWithBitmap.computeIfAbsent(
-                        timestamp, k -> getAllMarkedBitmap(schemaList.size()));
-            currentRowNullValueBitmap.unmark(column);
+                        timestamp, k -> getAllMarkedBitmap(columnIndexList.size()));
+            currentRowNullValueBitmap.unmark(queryColumnIndex);
           }
         }
 
@@ -490,16 +686,15 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
               timestamp,
               currentRowNullValueBitmap != null
                   ? currentRowNullValueBitmap
-                  : getAllMarkedBitmap(schemaList.size()));
+                  : getAllMarkedBitmap(columnIndexList.size()));
           return;
         }
         if (currentRowNullValueBitmap == null) {
           continue;
         }
-        // found new column with non-null value
         timestampWithBitmap.put(timestamp, currentRowNullValueBitmap);
 
-        if (hasNonNullValueColumnCount.get() == schemaList.size()) {
+        if (hasNonNullValueColumnCount.get() == columnIndexList.size()) {
           return;
         }
       }
@@ -534,10 +729,6 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
   @Override
   public long rowCount() {
     return sortedRowCount + list.rowCount();
-  }
-
-  public int alignedListSize() {
-    return (int) rowCount();
   }
 
   @Override
@@ -575,6 +766,19 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     return deletedNumber;
   }
 
+  @Override
+  public DeletionResult deleteWithMemSizeDelta(long lowerBound, long upperBound) {
+    TVList.DeleteResult deleteResult = list.deleteWithMemSizeDelta(lowerBound, upperBound);
+    long deletedPoints = deleteResult.deletedPoints();
+    long reclaimedMemSize = deleteResult.reclaimedMemSize();
+    for (AlignedTVList alignedTvList : sortedList) {
+      deleteResult = alignedTvList.deleteWithMemSizeDelta(lowerBound, upperBound);
+      deletedPoints += deleteResult.deletedPoints();
+      reclaimedMemSize += deleteResult.reclaimedMemSize();
+    }
+    return new DeletionResult(deletedPoints, reclaimedMemSize);
+  }
+
   public int deleteTime(long lowerBound, long upperBound) {
     int deletedNumber = list.deleteTime(lowerBound, upperBound);
     for (AlignedTVList alignedTvList : sortedList) {
@@ -583,24 +787,55 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     return deletedNumber;
   }
 
-  public Pair<Integer, Boolean> deleteDataFromAColumn(
-      long lowerBound, long upperBound, String measurementId) {
-    Pair<Integer, Boolean> deletePair =
-        list.delete(lowerBound, upperBound, measurementIndexMap.get(measurementId));
+  public DeletionResult deleteTimeWithMemSizeDelta(long lowerBound, long upperBound) {
+    TVList.DeleteResult deleteResult = list.deleteTimeWithMemSizeDelta(lowerBound, upperBound);
+    long deletedPoints = deleteResult.deletedPoints();
+    long reclaimedMemSize = deleteResult.reclaimedMemSize();
     for (AlignedTVList alignedTvList : sortedList) {
-      Pair<Integer, Boolean> p =
-          alignedTvList.delete(lowerBound, upperBound, measurementIndexMap.get(measurementId));
-      deletePair.left += p.left;
-      deletePair.right = deletePair.right && p.right;
+      deleteResult = alignedTvList.deleteTimeWithMemSizeDelta(lowerBound, upperBound);
+      deletedPoints += deleteResult.deletedPoints();
+      reclaimedMemSize += deleteResult.reclaimedMemSize();
     }
-    return deletePair;
+    return new DeletionResult(deletedPoints, reclaimedMemSize);
   }
+
+  public ColumnDeletionResult deleteDataFromAColumnWithMemSizeDelta(
+      long lowerBound, long upperBound, String measurementId) {
+    Integer columnIndex = measurementIndexMap.get(measurementId);
+    if (columnIndex == null) {
+      return NO_COLUMN_DELETION;
+    }
+    AlignedTVList.ColumnDeleteResult deletionResult =
+        list.deleteWithMemSizeDelta(lowerBound, upperBound, columnIndex);
+    long deletedPoints = deletionResult.deletedPoints();
+    long reclaimedMemSize = deletionResult.reclaimedMemSize();
+    boolean fullyDeleted = deletionResult.fullyDeleted();
+    for (AlignedTVList alignedTvList : sortedList) {
+      // A list handed over before this column was added cannot contain surviving values.
+      if (columnIndex >= alignedTvList.getTsDataTypes().size()) {
+        continue;
+      }
+      deletionResult = alignedTvList.deleteWithMemSizeDelta(lowerBound, upperBound, columnIndex);
+      deletedPoints += deletionResult.deletedPoints();
+      reclaimedMemSize += deletionResult.reclaimedMemSize();
+      fullyDeleted &= deletionResult.fullyDeleted();
+    }
+    return new ColumnDeletionResult(deletedPoints, fullyDeleted, reclaimedMemSize);
+  }
+
+  public record ColumnDeletionResult(
+      long deletedPoints, boolean fullyDeleted, long reclaimedMemSize) {}
+
+  private static final ColumnDeletionResult NO_COLUMN_DELETION =
+      new ColumnDeletionResult(0, false, 0);
 
   public void removeColumn(String measurementId) {
     int columnIndex = measurementIndexMap.get(measurementId);
     list.deleteColumn(columnIndex);
     for (AlignedTVList alignedTvList : sortedList) {
-      alignedTvList.deleteColumn(columnIndex);
+      if (columnIndex < alignedTvList.getTsDataTypes().size()) {
+        alignedTvList.deleteColumn(columnIndex);
+      }
     }
     IMeasurementSchema schemaToBeRemoved = schemaList.get(columnIndex);
     measurementIndexMap.remove(schemaToBeRemoved.getMeasurementName());
@@ -1188,32 +1423,46 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
     return false;
   }
 
+  // Removed slots keep their original schema in memory. Project the schema and all TVLists
+  // together so recovery cannot register a deleted measurement again.
+  private int[] getWALColumnIndices(List<IMeasurementSchema> activeSchemas) {
+    if (activeSchemas == schemaList) {
+      return null;
+    }
+    int[] columns = new int[activeSchemas.size()];
+    for (int i = 0; i < columns.length; i++) {
+      columns[i] = measurementIndexMap.get(activeSchemas.get(i).getMeasurementName());
+    }
+    return columns;
+  }
+
   @Override
   public int serializedSize() {
-    int size = 0;
-    size += Integer.BYTES;
-    for (IMeasurementSchema schema : schemaList) {
+    List<IMeasurementSchema> activeSchemas = getActiveSchemaList();
+    int[] columns = getWALColumnIndices(activeSchemas);
+    int size = 2 * Integer.BYTES;
+    for (IMeasurementSchema schema : activeSchemas) {
       size += getSerializedSchemaSize(schema);
     }
-    size += Integer.BYTES;
     for (AlignedTVList alignedTvList : sortedList) {
-      size += alignedTvList.serializedSize();
+      size += alignedTvList.serializedSize(columns);
     }
-    size += list.serializedSize();
-    return size;
+    return size + list.serializedSize(columns);
   }
 
   @Override
   public void serializeToWAL(IWALByteBufferView buffer) {
-    WALWriteUtils.write(schemaList.size(), buffer);
-    for (IMeasurementSchema schema : schemaList) {
+    List<IMeasurementSchema> activeSchemas = getActiveSchemaList();
+    int[] columns = getWALColumnIndices(activeSchemas);
+    WALWriteUtils.write(activeSchemas.size(), buffer);
+    for (IMeasurementSchema schema : activeSchemas) {
       buffer.put(serializeSchemaToWALBytes(schema));
     }
     buffer.putInt(sortedList.size());
     for (AlignedTVList alignedTvList : sortedList) {
-      alignedTvList.serializeToWAL(buffer);
+      alignedTvList.serializeToWAL(buffer, columns);
     }
-    list.serializeToWAL(buffer);
+    list.serializeToWAL(buffer, columns);
   }
 
   public static AlignedWritableMemChunk deserialize(DataInputStream stream) throws IOException {

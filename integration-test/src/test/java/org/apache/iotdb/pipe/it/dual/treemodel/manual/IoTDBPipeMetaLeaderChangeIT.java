@@ -108,16 +108,15 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
   protected void cleanEnvironment() {
     // Restore the failed node before resetting pipe/data state: cleanup must reach every replica,
     // and the next scenario must start with the full topology even if this test's assertions fail.
-    if (stoppedConfigNodeIndex >= 0) {
-      if (!senderEnv.getConfigNodeWrapper(stoppedConfigNodeIndex).isAlive()) {
-        senderEnv.startConfigNode(stoppedConfigNodeIndex);
-      }
-      ((AbstractEnv) senderEnv).checkClusterStatusWithoutUnknown();
+    if (stoppedConfigNodeIndex >= 0
+        && !senderEnv.getConfigNodeWrapper(stoppedConfigNodeIndex).isAlive()) {
+      senderEnv.startConfigNode(stoppedConfigNodeIndex);
     }
-    if (stoppedDataNodeIndex >= 0) {
-      if (!senderEnv.getDataNodeWrapper(stoppedDataNodeIndex).isAlive()) {
-        senderEnv.startDataNode(stoppedDataNodeIndex);
-      }
+    if (stoppedDataNodeIndex >= 0
+        && !senderEnv.getDataNodeWrapper(stoppedDataNodeIndex).isAlive()) {
+      senderEnv.startDataNode(stoppedDataNodeIndex);
+    }
+    if (stoppedConfigNodeIndex >= 0 || stoppedDataNodeIndex >= 0) {
       ((AbstractEnv) senderEnv).checkClusterStatusWithoutUnknown();
     }
     super.cleanEnvironment();
@@ -162,12 +161,21 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
     }
 
     createDatabases(0, 10);
+    final String databaseWithSchemaRegion = CONFIG_DATABASE_PREFIX + "0";
+    try (final ISession session = senderEnv.getSessionConnection()) {
+      session.executeNonQueryStatement(
+          "create timeSeries "
+              + databaseWithSchemaRegion
+              + ".wf01.GPS.status0 with datatype=BOOLEAN,encoding=PLAIN");
+    }
+    TestUtils.awaitDatabaseRegionsRunningIfExists(senderEnv, databaseWithSchemaRegion, false);
+    awaitFirstSchemaRegionLeader("SchemaRegion leader election before ConfigNode failover", 60);
 
-    stoppedConfigNodeIndex = senderEnv.getLeaderConfigNodeIndex();
-    senderEnv.shutdownConfigNode(stoppedConfigNodeIndex);
-    Assert.assertFalse(senderEnv.getConfigNodeWrapper(stoppedConfigNodeIndex).isAlive());
-    Assert.assertNotEquals(stoppedConfigNodeIndex, senderEnv.getLeaderConfigNodeIndex());
+    failOverConfigNode();
 
+    final int pipeDataNodeIndex =
+        awaitFirstSchemaRegionLeader("SchemaRegion leader election after ConfigNode failover", 180);
+    awaitPipeRunning("testPipe", senderEnv.getDataNodeWrapper(pipeDataNodeIndex));
     createDatabases(10, 20);
 
     TestUtils.assertDataEventuallyOnEnv(
@@ -175,6 +183,28 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
         "count databases " + CONFIG_DATABASE_PREFIX + "*",
         "count,",
         Collections.singleton("20,"));
+  }
+
+  private int awaitFirstSchemaRegionLeader(final String alias, final long timeoutSeconds)
+      throws Exception {
+    final AtomicReference<Integer> leaderIndex = new AtomicReference<>();
+    Awaitility.await()
+        .alias(alias)
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(100, TimeUnit.MILLISECONDS)
+        .atMost(timeoutSeconds, TimeUnit.SECONDS)
+        .ignoreExceptions()
+        .until(
+            () -> {
+              final int dataNodeIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
+              if (dataNodeIndex >= 0) {
+                leaderIndex.set(dataNodeIndex);
+                return true;
+              }
+              return false;
+            });
+    return leaderIndex.get();
   }
 
   // Stop the SchemaRegion leader after ten timeseries, then alter the first and create ten more.
@@ -221,29 +251,37 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
         session.executeNonQueryStatement(createTimeseriesStatement(i));
       }
     }
+    TestUtils.awaitAllRegionsRunning(senderEnv);
 
     stoppedDataNodeIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
     Assert.assertTrue(stoppedDataNodeIndex >= 0);
     senderEnv.shutdownDataNode(stoppedDataNodeIndex);
     Assert.assertFalse(senderEnv.getDataNodeWrapper(stoppedDataNodeIndex).isAlive());
     // Observe a replacement leader before sending mutations, avoiding a fixed election sleep.
+    final AtomicReference<Integer> newLeaderIndex = new AtomicReference<>();
     Awaitility.await()
         .pollInSameThread()
         .pollDelay(0, TimeUnit.MILLISECONDS)
         .pollInterval(100, TimeUnit.MILLISECONDS)
         .atMost(180, TimeUnit.SECONDS)
+        .ignoreExceptions()
         .until(
             () -> {
               final int leaderIndex = senderEnv.getFirstLeaderSchemaRegionDataNodeIndex();
-              return leaderIndex >= 0 && leaderIndex != stoppedDataNodeIndex;
+              if (leaderIndex >= 0 && leaderIndex != stoppedDataNodeIndex) {
+                newLeaderIndex.set(leaderIndex);
+                return true;
+              }
+              return false;
             });
 
     // Include "alter" in historical transfer for new leader as possible
     // in order to test the "withMerge" creation in receiver side
     // Use one session on a surviving node after election. The session's RPC retries apply only to
     // the current statement, so an error cannot replay earlier successful CREATE statements.
-    final DataNodeWrapper survivingDataNode =
-        senderEnv.getDataNodeWrapper(stoppedDataNodeIndex == 0 ? 1 : 0);
+    final DataNodeWrapper survivingDataNode = senderEnv.getDataNodeWrapper(newLeaderIndex.get());
+    TestUtils.awaitDataNodeQueryable(senderEnv, survivingDataNode);
+    awaitPipeRunning("testPipe", survivingDataNode);
     try (final ISession session =
         senderEnv.getSessionConnection(
             Collections.singletonList(survivingDataNode.getIpAndPortString()))) {
@@ -350,13 +388,8 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
               });
 
       final ShutdownProgressSnapshot snapshot = snapshotReference.get();
-      final ProgressIndex coordinatorProgressBeforeShutdown =
-          getCoordinatorPipeMeta(SHUTDOWN_PROGRESS_PIPE_NAME)
-              .getRuntimeMeta()
-              .getConsensusGroupId2TaskMetaMap()
-              .get(snapshot.dataRegionId)
-              .getProgressIndex();
-      Assert.assertFalse(coordinatorProgressBeforeShutdown.isEqualOrAfter(snapshot.progressIndex));
+      Assert.assertFalse(
+          getCoordinatorProgress(snapshot.dataRegionId).isEqualOrAfter(snapshot.progressIndex));
 
       stoppedDataNodeIndex = senderEnv.getDataNodeWrapperList().indexOf(snapshot.dataNodeWrapper);
       Assert.assertTrue(stoppedDataNodeIndex >= 0);
@@ -374,16 +407,34 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
       senderEnv.shutdownDataNode(stoppedDataNodeIndex);
       Assert.assertFalse(senderEnv.getDataNodeWrapper(stoppedDataNodeIndex).isAlive());
 
-      final ProgressIndex coordinatorProgressAfterShutdown =
-          getCoordinatorPipeMeta(SHUTDOWN_PROGRESS_PIPE_NAME)
-              .getRuntimeMeta()
-              .getConsensusGroupId2TaskMetaMap()
-              .get(snapshot.dataRegionId)
-              .getProgressIndex();
-      Assert.assertTrue(coordinatorProgressAfterShutdown.isEqualOrAfter(snapshot.progressIndex));
+      Assert.assertTrue(
+          getCoordinatorProgress(snapshot.dataRegionId).isEqualOrAfter(snapshot.progressIndex));
+
+      // The heartbeat parser updates the leader's in-memory progress before the consensus write.
+      // Keep the reporting DataNode offline so the new leader cannot collect its progress again.
+      failOverConfigNode();
+      Assert.assertTrue(
+          "The new ConfigNode leader lost the shutdown progress for region "
+              + snapshot.dataRegionId,
+          getCoordinatorProgress(snapshot.dataRegionId).isEqualOrAfter(snapshot.progressIndex));
     } finally {
       dataNodeClientManager.close();
     }
+  }
+
+  private void failOverConfigNode() throws Exception {
+    stoppedConfigNodeIndex = senderEnv.getLeaderConfigNodeIndex();
+    senderEnv.shutdownConfigNode(stoppedConfigNodeIndex);
+    Assert.assertFalse(senderEnv.getConfigNodeWrapper(stoppedConfigNodeIndex).isAlive());
+    Assert.assertNotEquals(stoppedConfigNodeIndex, senderEnv.getLeaderConfigNodeIndex());
+  }
+
+  private ProgressIndex getCoordinatorProgress(final int dataRegionId) throws Exception {
+    return getCoordinatorPipeMeta(SHUTDOWN_PROGRESS_PIPE_NAME)
+        .getRuntimeMeta()
+        .getConsensusGroupId2TaskMetaMap()
+        .get(dataRegionId)
+        .getProgressIndex();
   }
 
   private ShutdownProgressSnapshot findUnpersistedProgress(
@@ -477,11 +528,19 @@ public class IoTDBPipeMetaLeaderChangeIT extends AbstractPipeTreeModelManualShar
       final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> dataNodeClientManager,
       final DataNodeWrapper dataNodeWrapper)
       throws Exception {
+    return getDataNodePipeHeartbeat(dataNodeClientManager, dataNodeWrapper, Long.MIN_VALUE);
+  }
+
+  private TPipeHeartbeatResp getDataNodePipeHeartbeat(
+      final IClientManager<TEndPoint, SyncDataNodeInternalServiceClient> dataNodeClientManager,
+      final DataNodeWrapper dataNodeWrapper,
+      final long heartbeatId)
+      throws Exception {
     final TEndPoint endpoint =
         new TEndPoint(dataNodeWrapper.getInternalAddress(), dataNodeWrapper.getInternalPort());
     try (final SyncDataNodeInternalServiceClient client =
         dataNodeClientManager.borrowClient(endpoint)) {
-      return client.pipeHeartbeat(new TPipeHeartbeatReq(Long.MIN_VALUE));
+      return client.pipeHeartbeat(new TPipeHeartbeatReq(heartbeatId));
     }
   }
 

@@ -71,6 +71,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.CopyToNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.ExplainAnalyzeNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.IntoNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceFetchNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryCountNode;
@@ -444,14 +445,27 @@ public class TableLogicalPlanner {
 
   private PlanNode planCreateOrUpdateDevice(
       final CreateOrUpdateDevice statement, final Analysis analysis) {
+    // Keep the serialization of CreateOrUpdateTableDeviceNode unchanged unless variant types are
+    // actually bound, so that older versions can still read this node
     final CreateOrUpdateTableDeviceNode node =
-        new CreateOrUpdateTableDeviceNode(
-            queryContext.getQueryId().genPlanNodeId(),
-            statement.getDatabase(),
-            statement.getTable(),
-            statement.getDeviceIdList(),
-            statement.getAttributeNameList(),
-            statement.getAttributeValueList());
+        statement.hasVariantBinding()
+            ? new CreateOrUpdateTableDeviceVariantNode(
+                queryContext.getQueryId().genPlanNodeId(),
+                statement.getDatabase(),
+                statement.getTable(),
+                statement.getDeviceIdList(),
+                statement.getAttributeNameList(),
+                statement.getAttributeValueList(),
+                statement.getVariantColumnNum(),
+                statement.getVariantColumnNames(),
+                statement.getVariantColumnTypeList())
+            : new CreateOrUpdateTableDeviceNode(
+                queryContext.getQueryId().genPlanNodeId(),
+                statement.getDatabase(),
+                statement.getTable(),
+                statement.getDeviceIdList(),
+                statement.getAttributeNameList(),
+                statement.getAttributeValueList());
 
     analysis.setStatement(statement);
     final SchemaPartition partition =
@@ -466,7 +480,18 @@ public class TableLogicalPlanner {
 
   private PlanNode planFetchDevice(final FetchDevice statement, final Analysis analysis) {
     final List<ColumnHeader> columnHeaderList =
-        getDeviceColumnHeaderList(statement.getDatabase(), statement.getTableName(), null);
+        new ArrayList<>(
+            getDeviceColumnHeaderList(statement.getDatabase(), statement.getTableName(), null));
+    final TsTable table =
+        DataNodeTableCache.getInstance()
+            .getTable(statement.getDatabase(), statement.getTableName());
+    if (Objects.nonNull(table)) {
+      // Variant columns are carried as their bound type codes, UNKNOWN if unbound
+      for (final String variantColumnName :
+          table.getAttributeAndVariantColumnInfo().variantColumnIndexMap.keySet()) {
+        columnHeaderList.add(new ColumnHeader(variantColumnName, TSDataType.INT32));
+      }
+    }
 
     analysis.setRespDatasetHeader(new DatasetHeader(columnHeaderList, true));
 

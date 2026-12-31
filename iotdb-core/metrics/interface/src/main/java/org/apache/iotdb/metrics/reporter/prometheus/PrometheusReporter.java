@@ -36,22 +36,11 @@ import org.apache.iotdb.metrics.utils.MetricInfo;
 import org.apache.iotdb.metrics.utils.MetricType;
 import org.apache.iotdb.metrics.utils.ReporterType;
 
-import io.netty.channel.ChannelOption;
-import io.netty.channel.group.DefaultChannelGroup;
-import io.netty.handler.codec.http.HttpHeaderNames;
-import io.netty.handler.codec.http.HttpResponseStatus;
-import io.netty.handler.ssl.ClientAuth;
-import io.netty.handler.ssl.SslContext;
-import io.netty.handler.ssl.SslContextBuilder;
-import io.netty.util.concurrent.GlobalEventExecutor;
+import org.apache.ratis.thirdparty.io.netty.handler.ssl.ClientAuth;
+import org.apache.ratis.thirdparty.io.netty.handler.ssl.SslContext;
+import org.apache.ratis.thirdparty.io.netty.handler.ssl.SslContextBuilder;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
-import reactor.netty.DisposableServer;
-import reactor.netty.http.server.HttpServer;
-import reactor.netty.http.server.HttpServerRequest;
-import reactor.netty.http.server.HttpServerResponse;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.TrustManagerFactory;
@@ -62,7 +51,6 @@ import java.io.StringWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.time.Duration;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
@@ -78,20 +66,18 @@ public class PrometheusReporter implements Reporter {
   private static final MetricConfig METRIC_CONFIG =
       MetricConfigDescriptor.getInstance().getMetricConfig();
   private static final long PROMETHEUS_DEFAULT_SCRAPE_INTERVAL_SECONDS = 15;
-  private static final int PROMETHEUS_RESPONSE_CHUNK_SIZE = 8 * 1024;
   private final AbstractMetricManager metricManager;
   // Use a separate lock so stopping the HTTP server cannot wait on its own request threads.
   private final Object scrapeLock = new Object();
   private final Supplier<ScheduledExecutorService> snapshotUpdateExecutorSupplier;
   private volatile ScheduledExecutorService snapshotUpdateExecutor;
-  private volatile DisposableServer httpServer;
+  private volatile PrometheusHttpServer httpServer;
 
   /** A null snapshot means that no complete scrape has been published yet. */
   private volatile String metricsSnapshot;
 
   private volatile ScheduledFuture<?> snapshotUpdateFuture;
 
-  private static final String REALM = "metrics";
   public static final String BASIC_AUTH_PREFIX = "Basic ";
   public static final char DIVIDER_BETWEEN_USERNAME_AND_DIVIDER = ':';
 
@@ -133,43 +119,22 @@ public class PrometheusReporter implements Reporter {
     // A reporter can be started again after its metric manager has been reset.
     metricsSnapshot = null;
     try {
-      HttpServer serverTransport =
-          HttpServer.create()
-              .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 2000)
-              .channelGroup(new DefaultChannelGroup(GlobalEventExecutor.INSTANCE))
-              .port(METRIC_CONFIG.getPrometheusReporterPort())
-              .route(
-                  routes ->
-                      routes.get(
-                          "/metrics",
-                          (req, res) -> {
-                            if (!authenticate(req, res)) {
-                              // authenticate not pass
-                              return Mono.empty();
-                            }
-                            String metrics =
-                                METRIC_CONFIG.isPrometheusReporterAsyncUpdate()
-                                    ? getMetricsSnapshot()
-                                    : scrape();
-                            return res.header(HttpHeaderNames.CONTENT_TYPE, "text/plain")
-                                .sendString(
-                                    splitMetricsIntoChunks(metrics), StandardCharsets.UTF_8);
-                          }));
-      if (METRIC_CONFIG.isEnableSSL()) {
-        SslContext sslContext;
-        try {
-          sslContext =
-              createSslContext(
+      SslContext sslContext =
+          METRIC_CONFIG.isEnableSSL()
+              ? createSslContext(
                   METRIC_CONFIG.getKeyStorePath(),
                   METRIC_CONFIG.getKeyStorePassword(),
                   METRIC_CONFIG.getTrustStorePath(),
-                  METRIC_CONFIG.getTrustStorePassword());
-        } catch (Exception e) {
-          throw new RuntimeException(e);
-        }
-        serverTransport = serverTransport.secure(spec -> spec.sslContext(sslContext));
-      }
-      httpServer = serverTransport.bindNow();
+                  METRIC_CONFIG.getTrustStorePassword())
+              : null;
+      httpServer =
+          new PrometheusHttpServer(
+              this::authenticate,
+              () ->
+                  METRIC_CONFIG.isPrometheusReporterAsyncUpdate()
+                      ? getMetricsSnapshot()
+                      : scrape());
+      httpServer.bind(METRIC_CONFIG.getPrometheusReporterPort(), sslContext);
       if (METRIC_CONFIG.isPrometheusReporterAsyncUpdate()) {
         startSnapshotUpdater();
       }
@@ -179,7 +144,7 @@ public class PrometheusReporter implements Reporter {
       stopSnapshotUpdater();
       if (httpServer != null) {
         try {
-          httpServer.disposeNow(Duration.ofSeconds(10));
+          httpServer.close();
         } catch (Exception ignored) {
           // do nothing
         }
@@ -194,30 +159,13 @@ public class PrometheusReporter implements Reporter {
     return true;
   }
 
-  static Flux<String> splitMetricsIntoChunks(final String metrics) {
-    // Encoding one snapshot into a single direct ByteBuf requires a contiguous allocation sized
-    // for every series. Generate bounded chunks on demand so slow scrapes do not pin that buffer.
-    return Flux.generate(
-        () -> 0,
-        (start, sink) -> {
-          if (start >= metrics.length()) {
-            sink.complete();
-            return start;
-          }
-          int end = start + Math.min(PROMETHEUS_RESPONSE_CHUNK_SIZE, metrics.length() - start);
-          if (end < metrics.length()
-              && Character.isHighSurrogate(metrics.charAt(end - 1))
-              && Character.isLowSurrogate(metrics.charAt(end))) {
-            end--;
-          }
-          sink.next(metrics.substring(start, end));
-          return end;
-        });
+  int boundPort() {
+    return httpServer.port();
   }
 
   @SuppressWarnings("unsafeThreadSchedule")
   private void startSnapshotUpdater() {
-    // Keep metric collection off Reactor HTTP threads and avoid overlapping scrapes.
+    // Keep metric collection off HTTP threads and avoid overlapping scrapes.
     if (snapshotUpdateExecutor == null || snapshotUpdateExecutor.isShutdown()) {
       // Create a fresh executor for every start so a stopped reporter can be started again with
       // the same managed thread-pool factory.
@@ -269,26 +217,27 @@ public class PrometheusReporter implements Reporter {
     }
   }
 
-  private boolean authenticate(HttpServerRequest req, HttpServerResponse res) {
+  private boolean authenticate(String header) {
     if (!METRIC_CONFIG.prometheusNeedAuth()) {
       return true;
     }
 
-    String header = req.requestHeaders().get(HttpHeaderNames.AUTHORIZATION);
     if (header == null || !header.startsWith(BASIC_AUTH_PREFIX)) {
-      return authenticateFailed(res);
+      return false;
     }
 
-    // base64 decoding
-    // base64String is expected as "Basic dXNlcjpwYXNzd29yZA=="
-    String base64String = header.substring(BASIC_AUTH_PREFIX.length());
-    // decodedString is expected as "username:password"
-    String decodedString =
-        new String(Base64.getDecoder().decode(base64String), StandardCharsets.UTF_8);
+    String decodedString;
+    try {
+      decodedString =
+          new String(
+              Base64.getDecoder().decode(header.substring(BASIC_AUTH_PREFIX.length())),
+              StandardCharsets.UTF_8);
+    } catch (IllegalArgumentException e) {
+      return false;
+    }
     int dividerIndex = decodedString.indexOf(DIVIDER_BETWEEN_USERNAME_AND_DIVIDER);
     if (dividerIndex < 0) {
-      LOGGER.warn(MetricsMessages.PROMETHEUS_UNEXPECTED_AUTH, decodedString);
-      return authenticateFailed(res);
+      return false;
     }
 
     // check username and password
@@ -296,17 +245,10 @@ public class PrometheusReporter implements Reporter {
     String password = decodedString.substring(dividerIndex + 1);
     if (!METRIC_CONFIG.getDecodedPrometheusReporterUsername().equals(username)
         || !METRIC_CONFIG.getDecodedPrometheusReporterPassword().equals(password)) {
-      return authenticateFailed(res);
+      return false;
     }
 
     return true;
-  }
-
-  private boolean authenticateFailed(HttpServerResponse response) {
-    response
-        .status(HttpResponseStatus.UNAUTHORIZED)
-        .addHeader(HttpHeaderNames.WWW_AUTHENTICATE, "Basic realm=\"" + REALM + "\"");
-    return false;
   }
 
   private String scrape() {
@@ -472,7 +414,7 @@ public class PrometheusReporter implements Reporter {
     stopSnapshotUpdater();
     if (httpServer != null) {
       try {
-        httpServer.disposeNow(Duration.ofSeconds(10));
+        httpServer.close();
         httpServer = null;
       } catch (Exception e) {
         LOGGER.error(MetricsMessages.PROMETHEUS_REPORTER_STOP_FAILED, e);

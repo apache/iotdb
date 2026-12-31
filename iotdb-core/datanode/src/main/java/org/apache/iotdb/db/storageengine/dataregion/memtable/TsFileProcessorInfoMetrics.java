@@ -52,14 +52,28 @@ public class TsFileProcessorInfoMetrics implements IMetricSet {
       Set<TsFileProcessorInfo> processorInfos =
           DATABASE_TO_PROCESSOR_INFOS.computeIfAbsent(
               databaseName, database -> ConcurrentHashMap.newKeySet());
-      processorInfos.add(tsFileProcessorInfo);
-      metricService.createAutoGauge(
-          Metric.MEM.toString(),
-          MetricLevel.IMPORTANT,
-          processorInfos,
-          infos -> infos.stream().mapToLong(TsFileProcessorInfo::getMemCost).sum(),
-          Tag.NAME.toString(),
-          "chunkMetaData_" + databaseName);
+      boolean processorInfoAdded = processorInfos.add(tsFileProcessorInfo);
+      try {
+        metricService.createAutoGauge(
+            Metric.MEM.toString(),
+            MetricLevel.IMPORTANT,
+            processorInfos,
+            infos -> infos.stream().mapToLong(TsFileProcessorInfo::getMemCost).sum(),
+            Tag.NAME.toString(),
+            "chunkMetaData_" + databaseName);
+      } catch (RuntimeException | Error e) {
+        // A failed gauge registration must not retain the processor's memory block.
+        if (processorInfoAdded) {
+          try {
+            unbindFrom(metricService);
+          } catch (RuntimeException | Error cleanupException) {
+            if (cleanupException != e) {
+              e.addSuppressed(cleanupException);
+            }
+          }
+        }
+        throw e;
+      }
     }
   }
 

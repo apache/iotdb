@@ -501,6 +501,7 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
     providers.acquireReadLock();
     try {
       unsubscribeWithRedirection(topicNames);
+      topicNames.forEach(this::clearCommittedPositions);
       topicNames.forEach(this::clearPendingRedirectAcks);
       topicNames.forEach(terminatedDataNodeIdsByTopic::remove);
     } finally {
@@ -1054,7 +1055,7 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
       do {
         final List<SubscriptionMessage> currentMessages = new ArrayList<>();
         try {
-          currentResponses.clear();
+          currentResponses = Collections.emptyList();
           currentResponses =
               pollInternal(topicNames, getProviderPollTimeoutMs(timer.remainingMs()));
           for (final SubscriptionPollResponse response : currentResponses) {
@@ -1114,9 +1115,10 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
         }
 
         // add all current messages to result messages
-        messages.addAll(currentMessages);
-        advanceCurrentPositions(currentMessages);
-        flushPendingRedirectAcks(currentMessages);
+        final List<SubscriptionMessage> newMessages = acknowledgeReplayedMessages(currentMessages);
+        messages.addAll(newMessages);
+        advanceCurrentPositions(newMessages);
+        flushPendingRedirectAcks(newMessages);
 
         // TODO: maybe we can poll a few more times
         if (!messages.isEmpty()) {
@@ -1495,7 +1497,12 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
           return Optional.empty();
         }
         return Optional.of(
-            new SubscriptionMessage(commitContext, tablets, timeSelected, timeSelectedByTable));
+            new SubscriptionMessage(
+                commitContext,
+                tablets,
+                timeSelected,
+                timeSelectedByTable,
+                initialResponse.getSeekEpoch()));
       }
 
       timer.update();
@@ -1611,6 +1618,69 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
         });
   }
 
+  private List<SubscriptionMessage> acknowledgeReplayedMessages(
+      final List<SubscriptionMessage> polledMessages) throws SubscriptionException {
+    if (polledMessages.isEmpty() || committedPositionsByTopic.isEmpty()) {
+      return polledMessages;
+    }
+    final Map<Integer, List<SubscriptionCommitContext>> duplicates = new HashMap<>();
+    for (final SubscriptionMessage message : polledMessages) {
+      final SubscriptionCommitContext context = message.getCommitContext();
+      if (!isConsensusCommitContext(context)
+          || message.getSeekEpoch() == RegionProgress.UNKNOWN_SEEK_EPOCH) {
+        continue;
+      }
+      final TopicProgress topic = committedPositionsByTopic.get(context.getTopicName());
+      final RegionProgress region =
+          topic == null ? null : topic.getRegionProgress().get(context.getRegionId());
+      if (region == null || region.getSeekEpoch() != message.getSeekEpoch()) {
+        continue;
+      }
+      final WriterProgress committed = region.getWriterPositions().get(context.getWriterId());
+      if (committed != null
+          && !isNewerWriterProgress(
+              context.getPhysicalTime(),
+              context.getLocalSeq(),
+              committed.getPhysicalTime(),
+              committed.getLocalSeq())) {
+        duplicates
+            .computeIfAbsent(context.getDataNodeId(), ignored -> new ArrayList<>())
+            .add(context);
+      }
+    }
+    if (duplicates.isEmpty()) {
+      return polledMessages;
+    }
+
+    // A poll must not block on the normal commit retry loop or treat a staged redirect as an ACK.
+    // Return every unconfirmed message to the caller, including a partially rejected batch.
+    final Set<SubscriptionCommitContext> accepted = new HashSet<>();
+    for (final Entry<Integer, List<SubscriptionCommitContext>> entry : duplicates.entrySet()) {
+      AbstractSubscriptionProvider.CommitResult result;
+      try {
+        result = commitInternal(entry.getKey(), entry.getValue(), false);
+      } catch (final SubscriptionException e) {
+        final SubscriptionException failure = getCommitFailure(e);
+        if (failure instanceof SubscriptionRuntimeCriticalException
+            && !(failure instanceof SubscriptionConnectionException)) {
+          throw failure;
+        }
+        result = getCompletedCommitResult(e);
+        LOGGER.debug(
+            SubscriptionMessages.LOG_ARG_FAILED_COMMIT_CONTEXTS_ARG_CF224D1E,
+            this,
+            entry.getValue(),
+            e);
+      }
+      overlayCommittedPositions(result.getCommittedProgressByTopic());
+      accepted.addAll(result.getAcceptedCommitContexts());
+    }
+    onAckedCommitContexts(accepted);
+    return polledMessages.stream()
+        .filter(message -> !accepted.contains(message.getCommitContext()))
+        .collect(Collectors.toList());
+  }
+
   private List<SubscriptionPollResponse> pollInternal(
       final Set<String> topicNames, final long timeoutMs) throws SubscriptionException {
     checkIfFenced();
@@ -1656,7 +1726,10 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
         // ignore SubscriptionConnectionException to improve poll auto retry
         try {
           return provider.poll(
-              effectiveTopicNames, timeoutMs, buildCurrentProgressByTopic(effectiveTopicNames));
+              effectiveTopicNames,
+              timeoutMs,
+              buildCurrentProgressByTopic(effectiveTopicNames),
+              buildCommittedProgressByTopic(effectiveTopicNames));
         } catch (final SubscriptionConnectionException ignored) {
           clearTerminatedProviderStates();
           syncIfUnavailable = true;
@@ -2396,6 +2469,31 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
     return result;
   }
 
+  private Map<String, TopicProgress> buildCommittedProgressByTopic(final Set<String> topicNames) {
+    final Map<String, TopicProgress> result = new HashMap<>();
+    for (final String topicName : topicNames) {
+      final TopicProgress topicProgress = committedPositionsByTopic.get(topicName);
+      if (Objects.isNull(topicProgress) || topicProgress.getRegionProgress().isEmpty()) {
+        continue;
+      }
+      // Seek targets and legacy ACKs carry no epoch. Neither is proof that this client consumed
+      // the target in the current replay.
+      final Map<String, RegionProgress> confirmed = new HashMap<>();
+      topicProgress
+          .getRegionProgress()
+          .forEach(
+              (regionId, region) -> {
+                if (region.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH) {
+                  confirmed.put(regionId, region);
+                }
+              });
+      if (!confirmed.isEmpty()) {
+        result.put(topicName, new TopicProgress(confirmed));
+      }
+    }
+    return result;
+  }
+
   private void advanceCurrentPositions(final List<SubscriptionMessage> messages) {
     for (final SubscriptionMessage message : messages) {
       final SubscriptionCommitContext commitContext = message.getCommitContext();
@@ -2528,17 +2626,59 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
       if (Objects.isNull(entry.getValue())) {
         continue;
       }
-      for (final RegionProgress regionProgress : entry.getValue().getRegionProgress().values()) {
-        if (Objects.nonNull(regionProgress)) {
-          regionProgress
-              .getWriterPositions()
-              .forEach(
-                  (writerId, writerProgress) ->
-                      mergeTopicProgress(
-                          committedPositionsByTopic, entry.getKey(), writerId, writerProgress));
-        }
-      }
+      committedPositionsByTopic.compute(
+          entry.getKey(),
+          (topicName, previous) -> {
+            final Map<String, RegionProgress> regions =
+                previous == null ? new HashMap<>() : new HashMap<>(previous.getRegionProgress());
+            entry
+                .getValue()
+                .getRegionProgress()
+                .forEach(
+                    (regionId, incoming) -> {
+                      if (incoming != null) {
+                        regions.merge(regionId, incoming, this::mergeCommittedRegion);
+                      }
+                    });
+            return new TopicProgress(regions);
+          });
     }
+  }
+
+  private RegionProgress mergeCommittedRegion(
+      final RegionProgress previous, final RegionProgress incoming) {
+    final long previousEpoch = RegionProgress.normalizeSeekEpoch(previous.getSeekEpoch());
+    final long incomingEpoch = RegionProgress.normalizeSeekEpoch(incoming.getSeekEpoch());
+    // A newer seek replaces the whole region, even when some writers are missing or rewind. A
+    // lower-epoch response may be a delayed ACK from before the seek and must not refill writers
+    // that have not yet advanced in the new replay.
+    if (incomingEpoch > previousEpoch) {
+      return incoming;
+    }
+    if (incomingEpoch < previousEpoch) {
+      return previous;
+    }
+    final Map<WriterId, WriterProgress> positions = new HashMap<>(previous.getWriterPositions());
+    incoming
+        .getWriterPositions()
+        .forEach(
+            (writerId, progress) ->
+                positions.merge(
+                    writerId,
+                    progress,
+                    (oldVal, newVal) ->
+                        isNewerWriterProgress(
+                                newVal.getPhysicalTime(),
+                                newVal.getLocalSeq(),
+                                oldVal.getPhysicalTime(),
+                                oldVal.getLocalSeq())
+                            ? newVal
+                            : oldVal));
+    final long mergedEpoch =
+        previous.getSeekEpoch() != RegionProgress.UNKNOWN_SEEK_EPOCH
+            ? previous.getSeekEpoch()
+            : incoming.getSeekEpoch();
+    return new RegionProgress(positions).withSeekEpoch(mergedEpoch);
   }
 
   private void overlayTopicProgress(
@@ -2570,7 +2710,8 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
                     }
                     mergedRegionProgress.put(
                         regionId,
-                        new RegionProgress(new HashMap<>(regionProgress.getWriterPositions())));
+                        new RegionProgress(new HashMap<>(regionProgress.getWriterPositions()))
+                            .withSeekEpoch(regionProgress.getSeekEpoch()));
                   });
           return mergedRegionProgress.isEmpty() ? null : new TopicProgress(mergedRegionProgress);
         });
@@ -2630,7 +2771,13 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
                           oldVal.getLocalSeq())
                       ? newVal
                       : oldVal);
-          regionProgressById.put(writerId.getRegionId(), new RegionProgress(writerPositions));
+          regionProgressById.put(
+              writerId.getRegionId(),
+              new RegionProgress(writerPositions)
+                  .withSeekEpoch(
+                      Objects.nonNull(oldRegionProgress)
+                          ? oldRegionProgress.getSeekEpoch()
+                          : RegionProgress.UNKNOWN_SEEK_EPOCH));
           return new TopicProgress(regionProgressById);
         });
   }

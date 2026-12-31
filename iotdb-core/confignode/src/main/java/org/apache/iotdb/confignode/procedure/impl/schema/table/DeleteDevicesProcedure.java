@@ -134,6 +134,13 @@ public class DeleteDevicesProcedure extends AbstractAlterOrDropTableProcedure<De
           deleteData(env);
           break;
         case DOUBLE_CLEAN_DATANODE_SCHEMA_CACHE:
+          // TODO: A backfill of an attribute or variant snapshot fetched before
+          //  DELETE_DEVICE_SCHEMA can land after this last invalidation and resurrect the deleted
+          //  device in TableDeviceSchemaCache; the TsTable version check cannot catch it because
+          //  DELETE DEVICES leaves the table unchanged. This state must not simply move after
+          //  DELETE_DEVICE_SCHEMA: after the schema deletion there is no fence, a device with the
+          //  same name may be created, and this patterned invalidation would wipe the new device's
+          //  cache. Closing the gap needs a guard tied to the device deletion itself.
           LOGGER.info(
               ProcedureMessages.INVALIDATE_CACHE_OF_DEVICES_IN_SECOND_TIME, database, tableName);
           if (invalidateCache(

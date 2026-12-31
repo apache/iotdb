@@ -35,6 +35,7 @@ import org.junit.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 import static org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeVisitor.getTimePartitionSlotList;
@@ -400,6 +401,24 @@ public class QueryTimePartitionTest {
     assertEquals(1, timeRangeList.size());
     assertEquals(11, timeRangeList.get(0).getMin());
     assertEquals(Long.MAX_VALUE, timeRangeList.get(0).getMax());
+  }
+
+  @Test
+  public void testTimeInWithDescendingCandidatesAcrossPartitions() {
+    long interval = TimePartitionUtils.getTimePartitionInterval();
+    // Keep the later partition first regardless of the iteration order of a HashSet.
+    Filter filter = TimeFilterApi.in(new LinkedHashSet<>(List.of(interval + 20, 12L)));
+    MPPQueryContext context = new MPPQueryContext(new QueryId("time_in_partitions"));
+    try {
+      Pair<List<TTimePartitionSlot>, Pair<Boolean, Boolean>> slots =
+          getTimePartitionSlotList(filter, context);
+      assertEquals(
+          List.of(new TTimePartitionSlot(0), new TTimePartitionSlot(interval)), slots.left);
+      assertFalse(slots.right.left);
+      assertFalse(slots.right.right);
+    } finally {
+      context.releaseAllMemoryReservedForFrontEnd();
+    }
   }
 
   @Test

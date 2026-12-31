@@ -20,6 +20,8 @@
 package org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache;
 
 import org.apache.iotdb.db.queryengine.common.schematree.DeviceSchemaInfo;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.variant.IVariantColumnCache;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.variant.TableVariantColumnCache;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.TimeValuePair;
@@ -59,7 +61,7 @@ public class TableDeviceCacheEntry {
 
   private static final long INSTANCE_SIZE =
       RamUsageEstimator.shallowSizeOfInstance(TableDeviceCacheEntry.class)
-          + 2 * RamUsageEstimator.shallowSizeOfInstance(AtomicReference.class);
+          + 3 * RamUsageEstimator.shallowSizeOfInstance(AtomicReference.class);
 
   // the cached attributeMap may not be the latest, but there won't be any correctness problems
   // because when missing getting the key-value from this attributeMap, caller will try to get or
@@ -68,6 +70,7 @@ public class TableDeviceCacheEntry {
   // corresponding value is null, doesn't mean that the key doesn't exist
   private final AtomicReference<IDeviceSchema> deviceSchema = new AtomicReference<>();
   private final AtomicReference<TableDeviceLastCache> lastCache = new AtomicReference<>();
+  private final AtomicReference<IVariantColumnCache> variantColumnCache = new AtomicReference<>();
 
   /////////////////////////////// Attribute ///////////////////////////////
 
@@ -141,6 +144,12 @@ public class TableDeviceCacheEntry {
         : 0;
   }
 
+  /**
+   * EmptyAttributeSchema.INSTANCE means that TsTable had no attribute column when this entry was
+   * cached And it means the device exists, so when tableHasAttributeColumns (from TsTable) is
+   * false, means no attribute need to validate if tableHasAttributeColumns is true, means that
+   * attribute info in cache is outdated
+   */
   Map<String, Binary> getAttributeMap(final boolean tableHasAttributeColumns) {
     final IDeviceSchema map = deviceSchema.get();
     // Cache miss
@@ -296,14 +305,67 @@ public class TableDeviceCacheEntry {
     return cacheEntry.estimateSize();
   }
 
+  /////////////////////////////// Variant Column ///////////////////////////////
+
+  List<TSDataType> getVariantColumnType(final List<Integer> columns) {
+    final IVariantColumnCache variantCache = variantColumnCache.get();
+    return Objects.nonNull(variantCache) ? variantCache.getVarColumnType(columns) : null;
+  }
+
+  /**
+   * Returns the attribute map and the variant column types of this device in one lookup.
+   *
+   * @return null if the device-level info is absent from the cache; otherwise the left value is the
+   *     attribute map (null when the cached attribute info is outdated and shall be fetched), and
+   *     the right value is the variant column types aligned with {@code variantColumnIndices} (null
+   *     when the variant cache is not loaded, and an element is null when the slot is beyond the
+   *     cached snapshot)
+   */
+  Pair<Map<String, Binary>, List<TSDataType>> getAttributeAndVariantType(
+      final boolean tableHasAttributeColumns, final List<Integer> variantColumnIndices) {
+    if (Objects.isNull(deviceSchema.get())) {
+      return null;
+    }
+    final Map<String, Binary> attributeMap = getAttributeMap(tableHasAttributeColumns);
+    if (variantColumnIndices.isEmpty()) {
+      return new Pair<>(attributeMap, Collections.emptyList());
+    }
+    return new Pair<>(attributeMap, getVariantColumnType(variantColumnIndices));
+  }
+
+  int updateVarColumnType(final List<TSDataType> dataType) {
+    IVariantColumnCache varColumnCache = variantColumnCache.get();
+    while (varColumnCache == null) {
+      final IVariantColumnCache created = new TableVariantColumnCache(dataType);
+      if (variantColumnCache.compareAndSet(null, created)) {
+        return created.estimateSize();
+      }
+      varColumnCache = variantColumnCache.get();
+    }
+    return varColumnCache.updateVarColumnType(dataType);
+  }
+
+  int invalidateVariantColumnCache() {
+    IVariantColumnCache variantCache;
+    do {
+      variantCache = variantColumnCache.get();
+      if (Objects.isNull(variantCache)) {
+        return 0;
+      }
+    } while (!variantColumnCache.compareAndSet(variantCache, null));
+    return variantCache.estimateSize();
+  }
+
   /////////////////////////////// Management ///////////////////////////////
 
   int estimateSize() {
     final IDeviceSchema schema = deviceSchema.get();
     final TableDeviceLastCache cache = lastCache.get();
+    final IVariantColumnCache variantCache = variantColumnCache.get();
     return (int)
         (INSTANCE_SIZE
             + (Objects.nonNull(schema) ? schema.estimateSize() : 0)
-            + (Objects.nonNull(cache) ? cache.estimateSize() : 0));
+            + (Objects.nonNull(cache) ? cache.estimateSize() : 0)
+            + (Objects.nonNull(variantCache) ? variantCache.estimateSize() : 0));
   }
 }

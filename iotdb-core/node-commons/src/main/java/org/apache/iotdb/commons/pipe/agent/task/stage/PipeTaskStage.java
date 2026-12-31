@@ -117,6 +117,10 @@ public abstract class PipeTaskStage {
     hasBeenExternallyStopped = true;
   }
 
+  public synchronized boolean isDropped() {
+    return status == PipeStatus.DROPPED;
+  }
+
   protected abstract void stopSubtask() throws PipeException;
 
   public void registerReceiverRuntimeSessions(final String pipeName, final long creationTime) {

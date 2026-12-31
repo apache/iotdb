@@ -236,6 +236,7 @@ public class SchemaRegionSnapshotParserTest {
                     + snapshotFileName),
             null,
             null,
+            null,
             databasePath);
 
     assert statements != null;
@@ -301,6 +302,7 @@ public class SchemaRegionSnapshotParserTest {
                     + "snapshot"
                     + File.separator
                     + SchemaConstant.DEVICE_ATTRIBUTE_SNAPSHOT),
+            null,
             databasePath);
 
     final Set<CreateOrUpdateDevice> expectedSet =
@@ -316,14 +318,20 @@ public class SchemaRegionSnapshotParserTest {
                         new Binary[] {new Binary("b", TSFileConfig.STRING_CHARSET)},
                         new Object[] {
                           Constants.NONE, new Binary("d", TSFileConfig.STRING_CHARSET)
-                        })),
+                        }),
+                    0,
+                    Collections.emptyList(),
+                    Collections.emptyList()),
                 new CreateOrUpdateDevice(
                     databasePath.getNodes()[1],
                     anotherTable,
                     Collections.singletonList(new String[] {"hebei", "p_1", "d_0"}),
                     Collections.singletonList("a"),
                     Collections.singletonList(
-                        new Binary[] {new Binary("b", TSFileConfig.STRING_CHARSET)}))));
+                        new Binary[] {new Binary("b", TSFileConfig.STRING_CHARSET)}),
+                    0,
+                    Collections.emptyList(),
+                    Collections.emptyList())));
     assert statements != null;
     for (final Object stmt : statements) {
       assert expectedSet.contains(stmt);
@@ -399,6 +407,7 @@ public class SchemaRegionSnapshotParserTest {
                     + "snapshot"
                     + File.separator
                     + SchemaConstant.TAG_LOG_SNAPSHOT),
+            null,
             null,
             database);
     assert statements != null;
@@ -549,6 +558,7 @@ public class SchemaRegionSnapshotParserTest {
                     + "snapshot"
                     + File.separator
                     + snapshotFileName),
+            null,
             null,
             null,
             databasePath);
@@ -776,6 +786,7 @@ public class SchemaRegionSnapshotParserTest {
                     + "snapshot"
                     + File.separator
                     + SchemaConstant.TAG_LOG_SNAPSHOT),
+            null,
             null,
             databasePath);
     assert statements != null;

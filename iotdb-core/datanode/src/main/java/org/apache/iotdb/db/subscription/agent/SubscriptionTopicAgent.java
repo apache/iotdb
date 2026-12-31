@@ -22,19 +22,20 @@ package org.apache.iotdb.db.subscription.agent;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.auth.entity.PrivilegeType;
 import org.apache.iotdb.commons.path.PartialPath;
-import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePattern;
-import org.apache.iotdb.commons.pipe.datastructure.pattern.PrefixTreePattern;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMetaKeeper;
+import org.apache.iotdb.commons.subscription.meta.topic.TopicTreePatternUtils;
 import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionSetupHandler;
 import org.apache.iotdb.mpp.rpc.thrift.TPushTopicMetaRespExceptionMessage;
 import org.apache.iotdb.mpp.rpc.thrift.TTopicOwnerLeaseEntry;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.ConsumerConfig;
@@ -45,6 +46,7 @@ import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -452,10 +454,10 @@ public class SubscriptionTopicAgent {
   }
 
   public TSStatus checkTopicOwner(final ConsumerConfig consumerConfig, final String topicName) {
+    final boolean tableModel = isTableModel(consumerConfig);
     acquireReadLock();
     try {
-      final TopicMeta topicMeta =
-          topicMetaKeeper.getTopicMeta(topicName, isTableModel(consumerConfig));
+      final TopicMeta topicMeta = topicMetaKeeper.getTopicMeta(topicName, tableModel);
       if (Objects.isNull(topicMeta) || !topicMeta.isOwnerFencingEnabled()) {
         return RpcUtils.SUCCESS_STATUS;
       }
@@ -526,8 +528,7 @@ public class SubscriptionTopicAgent {
 
   /**
    * Check that the authenticated session can read all data covered by the requested topics.
-   * ConsumerConfig is client-controlled and therefore must not be used as the authorization
-   * identity.
+   * ConsumerConfig is client-controlled, so its SQL dialect must not determine the topic model.
    */
   public TSStatus checkTopicReadPermissions(
       final String username,
@@ -537,11 +538,11 @@ public class SubscriptionTopicAgent {
       return RpcUtils.getStatus(TSStatusCode.NO_PERMISSION);
     }
 
+    final boolean tableModel = isTableModel(consumerConfig);
     acquireReadLock();
     try {
       for (final String topicName : topicNames) {
-        final TopicMeta topicMeta =
-            topicMetaKeeper.getTopicMeta(topicName, isTableModel(consumerConfig));
+        final TopicMeta topicMeta = topicMetaKeeper.getTopicMeta(topicName, tableModel);
         if (Objects.isNull(topicMeta)) {
           continue;
         }
@@ -561,14 +562,7 @@ public class SubscriptionTopicAgent {
   }
 
   private TSStatus checkTreeTopicReadPermission(final String username, final TopicMeta topicMeta) {
-    final TopicConfig topicConfig = topicMeta.getConfig();
-    final TreePattern treePattern =
-        topicConfig.getAttribute().containsKey(TopicConstant.PATTERN_KEY)
-            ? new PrefixTreePattern(topicConfig.getAttribute().get(TopicConstant.PATTERN_KEY))
-            : new IoTDBTreePattern(
-                topicConfig.getStringOrDefault(
-                    TopicConstant.PATH_KEY, TopicConstant.PATH_DEFAULT_VALUE));
-    for (final PartialPath path : treePattern.getBaseInclusionPaths()) {
+    for (final PartialPath path : getTopicReadPermissionPaths(topicMeta)) {
       if (!AuthorityChecker.checkFullPathOrPatternPermission(
           username, path, PrivilegeType.READ_DATA)) {
         return AuthorityChecker.getTSStatus(false, path, PrivilegeType.READ_DATA);
@@ -577,33 +571,59 @@ public class SubscriptionTopicAgent {
     return RpcUtils.SUCCESS_STATUS;
   }
 
+  static List<PartialPath> getTopicReadPermissionPaths(final TopicMeta topicMeta) {
+    final PipeParameters rawSourceParameters =
+        topicMeta.getConfig().isIncrementalMode()
+            ? new PipeParameters(
+                    new HashMap<>(topicMeta.getConfig().getAttributesWithSourcePathOrPattern()))
+                .addOrReplaceEquivalentAttributes(
+                    new PipeParameters(topicMeta.getConfig().getAttributesWithSourcePrefix()))
+            : new PipeParameters(topicMeta.generateExtractorAttributes(null));
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
+    final TreePattern treePattern =
+        TopicTreePatternUtils.parsePatternFromSourceParameters(sourceParameters);
+    return treePattern.getBaseInclusionPaths();
+  }
+
   private TSStatus checkTableTopicReadPermission(final String username, final TopicMeta topicMeta) {
     if (AuthorityChecker.SUPER_USER.equals(username)) {
       return RpcUtils.SUCCESS_STATUS;
     }
-    final TopicConfig topicConfig = topicMeta.getConfig();
-    final String database =
-        topicConfig.getStringOrDefault(
-            TopicConstant.DATABASE_KEY, TopicConstant.DATABASE_DEFAULT_VALUE);
-    final String table =
-        topicConfig.getStringOrDefault(TopicConstant.TABLE_KEY, TopicConstant.TABLE_DEFAULT_VALUE);
+    final TablePattern tablePattern = getTableTopicReadPermissionPattern(topicMeta);
+    final String database = tablePattern.getDatabasePattern();
+    final String table = tablePattern.getTablePattern();
 
     // A database-level SELECT grant covers all tables in one database. For a topic whose
     // database/table is a regular expression, only an any-scope SELECT grant is broad enough to
     // cover every object matched by the topic.
     final boolean databasePattern = isRegexPattern(database);
-    final boolean tablePattern = isRegexPattern(table);
+    final boolean tablePatternMatchesRegex = isRegexPattern(table);
     final boolean allowed =
         (databasePattern
             ? AuthorityChecker.checkDBPermission(
                 username, AuthorityChecker.ANY_SCOPE, PrivilegeType.SELECT)
             : AuthorityChecker.checkDBPermission(username, database, PrivilegeType.SELECT)
-                || (!tablePattern
+                || (!tablePatternMatchesRegex
                     && AuthorityChecker.checkTablePermission(
                         username, database, table, PrivilegeType.SELECT)));
     return allowed
         ? RpcUtils.SUCCESS_STATUS
         : AuthorityChecker.getTSStatus(false, PrivilegeType.SELECT, database, table);
+  }
+
+  static TablePattern getTableTopicReadPermissionPattern(final TopicMeta topicMeta) {
+    final PipeParameters rawSourceParameters =
+        topicMeta.getConfig().isIncrementalMode()
+            ? new PipeParameters(
+                    new HashMap<>(
+                        topicMeta.getConfig().getAttributesWithSourceDatabaseAndTableName()))
+                .addOrReplaceEquivalentAttributes(
+                    new PipeParameters(topicMeta.getConfig().getAttributesWithSourcePrefix()))
+            : new PipeParameters(topicMeta.generateExtractorAttributes(null));
+    final PipeParameters sourceParameters =
+        PipePluginAgent.normalizeSourceParameters(rawSourceParameters);
+    return TablePattern.parsePipePatternFromSourceParameters(sourceParameters);
   }
 
   private static boolean isRegexPattern(final String value) {
@@ -652,6 +672,8 @@ public class SubscriptionTopicAgent {
   }
 
   private static boolean isTableModel(final ConsumerConfig consumerConfig) {
-    return SystemConstant.SQL_DIALECT_TABLE_VALUE.equalsIgnoreCase(consumerConfig.getSqlDialect());
+    final String consumerGroupId = consumerConfig.getConsumerGroupId();
+    return Objects.nonNull(consumerGroupId)
+        && SubscriptionAgent.consumer().isTableModel(consumerGroupId);
   }
 }

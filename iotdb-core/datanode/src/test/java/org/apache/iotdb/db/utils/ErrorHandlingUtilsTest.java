@@ -21,7 +21,12 @@ package org.apache.iotdb.db.utils;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.cluster.NodeStatus;
+import org.apache.iotdb.commons.conf.CommonConfig;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.SemanticException;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.db.exception.DatabaseNotReadyException;
 import org.apache.iotdb.db.exception.metadata.PathNotExistException;
 import org.apache.iotdb.db.protocol.thrift.OperationType;
@@ -36,6 +41,7 @@ import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onNonQueryException;
 import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onNpeOrUnexpectedException;
 import static org.apache.iotdb.db.utils.ErrorHandlingUtils.onQueryException;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 
 public class ErrorHandlingUtilsTest {
 
@@ -75,6 +81,35 @@ public class ErrorHandlingUtilsTest {
         onQueryException(
             new SemanticException("test-SemanticException"), OperationType.EXECUTE_STATEMENT);
     assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), status.getCode());
+
+    CommonConfig config = CommonDescriptor.getInstance().getConfig();
+    boolean originalRetry = config.isRetryForUnknownErrors();
+    NodeStatus originalStatus = config.getNodeStatus();
+    try {
+      config.setNodeStatus(NodeStatus.Running);
+      config.setRetryForUnknownErrors(true);
+
+      status =
+          onQueryException(
+              new IllegalStateException(
+                  UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728),
+              OperationType.EXECUTE_STATEMENT);
+      assertEquals(TSStatusCode.SEMANTIC_ERROR.getStatusCode(), status.getCode());
+      assertFalse(status.isNeedRetry());
+
+      status =
+          onQueryException(
+              new IoTDBRuntimeException(
+                  UtilMessages.EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728,
+                  TSStatusCode.EXECUTE_UDF_ERROR.getStatusCode(),
+                  true),
+              OperationType.EXECUTE_STATEMENT);
+      assertEquals(TSStatusCode.EXECUTE_UDF_ERROR.getStatusCode(), status.getCode());
+      assertFalse(status.isNeedRetry());
+    } finally {
+      config.setRetryForUnknownErrors(originalRetry);
+      config.setNodeStatus(originalStatus);
+    }
   }
 
   @Test

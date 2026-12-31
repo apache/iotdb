@@ -199,6 +199,8 @@ public class SchemaRegionStateMachine extends BaseStateMachine {
     }
     final Path tLogPath = snapshotPaths.get(1);
     final Path attributeSnapshotPath = snapshotPaths.get(2);
+    // TODO: pass the variant column snapshot (snapshotPaths.get(3)) through the Pipe snapshot
+    //  event, queue, sinks, seal request and receiver to translate2Statements
     listener.tryListenToSnapshot(
         snapshotPaths.get(0).toString(),
         // Transfer tLogSnapshot iff it exists and is non-empty

@@ -106,14 +106,21 @@ public interface TsFileInsertionEventParserMemoryManager {
 
   final class PipeBlock implements TsFileInsertionEventParserMemoryBlock {
     private final PipeMemoryBlock delegate;
+    private long peakMemoryUsageInBytes;
 
     private PipeBlock(final PipeMemoryBlock delegate) {
       this.delegate = delegate;
+      this.peakMemoryUsageInBytes = delegate.getMemoryUsageInBytes();
     }
 
     @Override
     public long getMemoryUsageInBytes() {
       return delegate.getMemoryUsageInBytes();
+    }
+
+    @Override
+    public long getPeakMemoryUsageInBytes() {
+      return peakMemoryUsageInBytes;
     }
 
     @Override
@@ -124,6 +131,7 @@ public interface TsFileInsertionEventParserMemoryManager {
         throw new PipeRuntimeOutOfMemoryCriticalException(
             memoryManager.getResizeFailureMessage(0, newSizeInBytes - oldSize));
       }
+      peakMemoryUsageInBytes = Math.max(peakMemoryUsageInBytes, newSizeInBytes);
     }
 
     @Override

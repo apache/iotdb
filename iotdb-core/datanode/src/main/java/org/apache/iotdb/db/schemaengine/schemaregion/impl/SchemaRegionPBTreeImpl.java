@@ -53,6 +53,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeCommitUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.schemaengine.metric.ISchemaRegionMetric;
 import org.apache.iotdb.db.schemaengine.metric.SchemaRegionCachedMetric;
 import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaRegionStatistics;
@@ -209,6 +210,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       return;
     }
 
+    boolean reservedBufferMemoryInThisInvocation = false;
     if (!ratisLogAppenderBufferReserved
         && config
             .getSchemaRegionConsensusProtocolClass()
@@ -222,42 +224,63 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
                 + SystemInfo.getInstance().getTotalDirectBufferMemorySizeLimit());
       }
       ratisLogAppenderBufferReserved = true;
+      reservedBufferMemoryInThisInvocation = true;
     }
-
-    initDir();
 
     try {
-      // do not write log when recover
-      isRecovering = true;
+      initDir();
+      try {
+        // do not write log when recover
+        isRecovering = true;
 
-      tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
-      mtree =
-          new MTreeBelowDatabaseCachedImpl(
-              new PartialPath(databaseFullPath),
-              tagManager::readTags,
-              tagManager::readAttributes,
-              this::flushCallback,
-              measurementInitProcess(),
-              deviceInitProcess(),
-              schemaRegionId.getId(),
-              regionStatistics,
-              metric);
+        tagManager = new TagManager(schemaRegionDirPath, regionStatistics);
+        mtree =
+            new MTreeBelowDatabaseCachedImpl(
+                new PartialPath(databaseFullPath),
+                tagManager::readTags,
+                tagManager::readAttributes,
+                this::flushCallback,
+                measurementInitProcess(),
+                deviceInitProcess(),
+                schemaRegionId.getId(),
+                regionStatistics,
+                metric);
 
-      if (!config
-          .getSchemaRegionConsensusProtocolClass()
-          .equals(ConsensusFactory.RATIS_CONSENSUS)) {
-        usingMLog = true;
-        initMLog();
-      } else {
-        usingMLog = false;
+        if (!config
+            .getSchemaRegionConsensusProtocolClass()
+            .equals(ConsensusFactory.RATIS_CONSENSUS)) {
+          usingMLog = true;
+          initMLog();
+        } else {
+          usingMLog = false;
+        }
+
+        isRecovering = false;
+      } catch (IOException e) {
+        logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_MTREE, databaseFullPath, e);
+        DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
       }
-
-      isRecovering = false;
-    } catch (IOException e) {
-      logger.error(DataNodeSchemaMessages.CANNOT_RECOVER_ALL_MTREE, databaseFullPath, e);
-      DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
+      initialized = true;
+    } catch (MetadataException | RuntimeException | Error e) {
+      try {
+        clear();
+      } catch (RuntimeException | Error cleanupException) {
+        e.addSuppressed(cleanupException);
+      } finally {
+        if (reservedBufferMemoryInThisInvocation) {
+          releaseRatisLogAppenderBuffer();
+        }
+      }
+      throw e;
     }
-    initialized = true;
+  }
+
+  private void releaseRatisLogAppenderBuffer() {
+    if (ratisLogAppenderBufferReserved) {
+      SystemInfo.getInstance()
+          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
+      ratisLogAppenderBufferReserved = false;
+    }
   }
 
   private Consumer<IMeasurementMNode<ICachedMNode>> measurementInitProcess() {
@@ -478,7 +501,9 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
         logDescriptionWriter.close();
         logDescriptionWriter = null;
       }
-      tagManager.clear();
+      if (tagManager != null) {
+        tagManager.clear();
+      }
 
       isRecovering = true;
       initialized = false;
@@ -487,6 +512,12 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
       DataNodeExceptionMetrics.getInstance().recordSuspiciousDiskException(e);
     }
     isClearing = false;
+  }
+
+  @Override
+  public synchronized void clearAndReleaseResources() {
+    clear();
+    releaseRatisLogAppenderBuffer();
   }
 
   // endregion
@@ -512,11 +543,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
     SchemaRegionUtils.deleteSchemaRegionFolder(
         schemaRegionDirPath, logger, RegionMigrationFileRemoveRateLimiter.getInstance()::acquire);
 
-    if (ratisLogAppenderBufferReserved) {
-      SystemInfo.getInstance()
-          .decreaseDirectBufferMemoryCost(config.getSchemaRatisConsensusLogAppenderBufferSizeMax());
-      ratisLogAppenderBufferReserved = false;
-    }
+    releaseRatisLogAppenderBuffer();
   }
 
   @Override
@@ -1501,7 +1528,7 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
   }
 
   @Override
-  public void createOrUpdateTableDevice(
+  public Map<IDeviceID, Map<String, TSDataType>> createOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode createOrUpdateTableDeviceNode) {
     throw new UnsupportedOperationException(DataNodeSchemaMessages.TABLE_MODEL_NOT_SUPPORT_PBTREE);
   }
@@ -1518,6 +1545,11 @@ public class SchemaRegionPBTreeImpl implements ISchemaRegion {
 
   @Override
   public void dropTableAttribute(final TableAttributeColumnDropNode dropTableAttributeNode) {
+    throw new UnsupportedOperationException(DataNodeSchemaMessages.TABLE_MODEL_NOT_SUPPORT_PBTREE);
+  }
+
+  @Override
+  public void dropTableVariantColumn(final TableVariantColumnDropNode dropTableVariantColumnNode) {
     throw new UnsupportedOperationException(DataNodeSchemaMessages.TABLE_MODEL_NOT_SUPPORT_PBTREE);
   }
 

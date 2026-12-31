@@ -29,8 +29,21 @@ import org.junit.Test;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class CompletedProcedureRecyclerTest {
+
+  private static class QueryScopedProcedure extends NoopProcedure {
+    private final String queryId;
+
+    private QueryScopedProcedure(String queryId) {
+      this.queryId = queryId;
+    }
+
+    private String getQueryId() {
+      return queryId;
+    }
+  }
 
   private static class PendingCleanupProcedure extends NoopProcedure
       implements ProcedureWithPendingCleanup {
@@ -104,6 +117,34 @@ public class CompletedProcedureRecyclerTest {
 
     recycler.periodicExecute(null);
     Assert.assertEquals(2, procedure.cleanupAttempts);
+    Assert.assertFalse(completed.containsKey(1L));
+  }
+
+  @Test
+  public void retainedProcedureIsNotEvictedUntilPredicateReleasesIt() {
+    final QueryScopedProcedure procedure = new QueryScopedProcedure("query-pending");
+    procedure.setLastUpdate(System.currentTimeMillis() - TimeUnit.SECONDS.toMillis(300));
+    final Map<Long, CompletedProcedureContainer<TestProcEnv>> completed = new ConcurrentHashMap<>();
+    completed.put(1L, new CompletedProcedureContainer<>(procedure));
+    final AtomicBoolean retain = new AtomicBoolean(true);
+    final CompletedProcedureRecycler<TestProcEnv> recycler =
+        new CompletedProcedureRecycler<>(
+            runningStore(),
+            completed,
+            30,
+            100,
+            proc ->
+                retain.get()
+                    && proc instanceof QueryScopedProcedure queryScoped
+                    && "query-pending".equals(queryScoped.getQueryId()));
+
+    recycler.periodicExecute(null);
+    Assert.assertTrue(
+        "A completed procedure retained by the predicate must not be evicted",
+        completed.containsKey(1L));
+
+    retain.set(false);
+    recycler.periodicExecute(null);
     Assert.assertFalse(completed.containsKey(1L));
   }
 }

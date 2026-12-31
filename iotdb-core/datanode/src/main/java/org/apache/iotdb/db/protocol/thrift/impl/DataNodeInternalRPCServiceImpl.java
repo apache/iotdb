@@ -89,6 +89,7 @@ import org.apache.iotdb.commons.schema.filter.SchemaFilterFactory;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCType;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCUtil;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
 import org.apache.iotdb.commons.schema.template.Template;
 import org.apache.iotdb.commons.schema.view.ViewType;
 import org.apache.iotdb.commons.schema.view.viewExpression.ViewExpression;
@@ -193,6 +194,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Delet
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableAttributeColumnDropNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableSchemaQueryWriteVisitor;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 import org.apache.iotdb.db.queryengine.plan.relational.security.TreeAccessCheckContext;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.DeleteDevice;
 import org.apache.iotdb.db.queryengine.plan.statement.component.WhereCondition;
@@ -366,6 +368,7 @@ import org.apache.iotdb.mpp.rpc.thrift.TUpdateTriggerLocationReq;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
+import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.service.rpc.thrift.TSInsertRecordReq;
 import org.apache.iotdb.trigger.api.enums.FailureStrategy;
 import org.apache.iotdb.trigger.api.enums.TriggerEvent;
@@ -1865,7 +1868,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
               req.getRegionId(),
               req.getPhysicalTime(),
               req.getWriterNodeId(),
-              req.getLocalSeq());
+              req.getLocalSeq(),
+              req.isSetSeekEpoch() ? req.getSeekEpoch() : RegionProgress.UNKNOWN_SEEK_EPOCH);
       return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
     } catch (Exception e) {
       LOGGER.warn(
@@ -2323,12 +2327,14 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     DataNodeSchemaLockManager.getInstance()
         .takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
     try {
+      final byte dropKind = req.getColumnKind();
       TableDeviceSchemaCache.getInstance()
           .invalidate(
               req.getDatabase(),
               req.getTableName(),
               req.getColumnName(),
-              req.isIsAttributeColumn());
+              TsTableColumnCategory.decodeDropKindCategory(dropKind),
+              TsTableColumnCategory.decodeDropKindIsVariant(dropKind));
       return StatusUtils.OK;
     } finally {
       DataNodeSchemaLockManager.getInstance()
@@ -2338,35 +2344,57 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
 
   @Override
   public TSStatus deleteColumnData(final TDeleteColumnDataReq req) {
+    final byte dropKind = req.getColumnKind();
+    final TsTableColumnCategory category = TsTableColumnCategory.decodeDropKindCategory(dropKind);
+    final boolean isVariantColumn = TsTableColumnCategory.decodeDropKindIsVariant(dropKind);
     return executeInternalSchemaTask(
         req.getRegionIdList(),
-        consensusGroupId ->
-            req.isIsAttributeColumn()
+        consensusGroupId -> {
+          if (isVariantColumn) {
+            // Variant columns are field columns: the type bindings live in schema regions while
+            // the column data lives in data regions, so the ConfigNode cleans both kinds of
+            // regions and the requested region id tells which one this is
+            return consensusGroupId.getType() == TConsensusGroupType.SchemaRegion
                 ? new RegionWriteExecutor()
                     .execute(
                         new SchemaRegionId(consensusGroupId.getId()),
-                        new TableAttributeColumnDropNode(
+                        new TableVariantColumnDropNode(
                             new PlanNodeId(""), req.getTableName(), req.getColumnName()))
                     .getStatus()
-                : new RegionWriteExecutor()
-                    .execute(
-                        new DataRegionId(consensusGroupId.getId()),
-                        new RelationalDeleteDataNode(
-                            req.isSetProcedureId()
-                                    && req.isSetTrackModFileProgress()
-                                    && req.isTrackModFileProgress()
-                                ? SchemaDeletionModProgress.dropTablePlanNodeId(
-                                    req.getProcedureId())
-                                : new PlanNodeId(""),
-                            new TableDeletionEntry(
-                                new DeletionPredicate(
-                                    req.getTableName(),
-                                    new TagPredicate.NOP(),
-                                    Collections.singletonList(req.getColumnName())),
-                                new TimeRange(Long.MIN_VALUE, Long.MAX_VALUE)),
-                            // the request is only sent to associated region
-                            null))
-                    .getStatus());
+                : deleteDataRegionColumnData(req, consensusGroupId);
+          }
+          if (category == TsTableColumnCategory.ATTRIBUTE) {
+            return new RegionWriteExecutor()
+                .execute(
+                    new SchemaRegionId(consensusGroupId.getId()),
+                    new TableAttributeColumnDropNode(
+                        new PlanNodeId(""), req.getTableName(), req.getColumnName()))
+                .getStatus();
+          }
+          return deleteDataRegionColumnData(req, consensusGroupId);
+        });
+  }
+
+  private TSStatus deleteDataRegionColumnData(
+      final TDeleteColumnDataReq req, final TConsensusGroupId consensusGroupId) {
+    return new RegionWriteExecutor()
+        .execute(
+            new DataRegionId(consensusGroupId.getId()),
+            new RelationalDeleteDataNode(
+                req.isSetProcedureId()
+                        && req.isSetTrackModFileProgress()
+                        && req.isTrackModFileProgress()
+                    ? SchemaDeletionModProgress.dropTablePlanNodeId(req.getProcedureId())
+                    : new PlanNodeId(""),
+                new TableDeletionEntry(
+                    new DeletionPredicate(
+                        req.getTableName(),
+                        new TagPredicate.NOP(),
+                        Collections.singletonList(req.getColumnName())),
+                    new TimeRange(Long.MIN_VALUE, Long.MAX_VALUE)),
+                // the request is only sent to associated region
+                null))
+        .getStatus();
   }
 
   public TTestConnectionResp submitTestConnectionTask(final TNodeLocations nodeLocations) {
@@ -3292,11 +3320,8 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
                         location.getDataNodeId(),
                         getConsensusEndPoint(location, regionId)))
             .collect(Collectors.toList());
-    TSStatus status = createNewRegion(regionId, req.getStorageGroup());
-    if (!isSucceed(status)) {
-      return status;
-    }
-    return createNewRegionPeer(regionId, peers);
+    return regionManager.createNewRegionAndCreatePeer(
+        regionId, req.getStorageGroup(), () -> createNewRegionPeer(regionId, peers));
   }
 
   @Override
@@ -3392,10 +3417,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     }
     RegionMigrateService.getInstance().notifyRegionMigration(req);
     return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-  }
-
-  private TSStatus createNewRegion(ConsensusGroupId regionId, String database) {
-    return regionManager.createNewRegion(regionId, database);
   }
 
   @Override
@@ -3585,10 +3606,6 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
               .setMessage(e.getMessage()),
           Collections.emptyList());
     }
-  }
-
-  private boolean isSucceed(TSStatus status) {
-    return status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode();
   }
 
   private TSStatus createNewRegionPeer(ConsensusGroupId regionId, List<Peer> peers) {

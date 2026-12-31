@@ -262,6 +262,14 @@ public class AuthorInfoTest {
             .checkUserPrivileges("user0", new PrivilegeUnion(nodeNameList, PrivilegeType.READ_DATA))
             .getStatus()
             .getCode());
+    final List<PartialPath> mixedNodeNameList = new ArrayList<>(nodeNameList);
+    mixedNodeNameList.add(new PartialPath("root.sg.**"));
+    final TPermissionInfoResp mixedPathResponse =
+        authorInfo.checkUserPrivileges(
+            "user0", new PrivilegeUnion(mixedNodeNameList, PrivilegeType.READ_DATA));
+    assertEquals(
+        TSStatusCode.NO_PERMISSION.getStatusCode(), mixedPathResponse.getStatus().getCode());
+    assertEquals(Collections.singletonList(1), mixedPathResponse.getFailPos());
 
     // grant user system privilege
     authorPlan =

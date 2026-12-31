@@ -23,13 +23,17 @@ import org.apache.iotdb.calc.execution.StateMachine;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.execution.QueryExecution;
 import org.apache.iotdb.rpc.RpcUtils;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -56,6 +60,10 @@ public class QueryStateMachine {
   private final AtomicReference<Throwable> failureException = new AtomicReference<>();
   private final AtomicReference<FailureStatus> failureStatus = new AtomicReference<>();
 
+  // Statuses of the successful fragment instances that carry a response payload; attached to the
+  // final status as subStatus so each fragment instance keeps its own payload boundary
+  private final AtomicReference<List<TSStatus>> successStatusesWithData = new AtomicReference<>();
+
   public QueryStateMachine(QueryId queryId, ExecutorService executor) {
     this.queryState =
         new StateMachine<>(
@@ -79,6 +87,7 @@ public class QueryStateMachine {
     queryState.set(QUEUED);
     failureException.set(null);
     failureStatus.set(null);
+    successStatusesWithData.set(null);
   }
 
   public void transitionToPlanned() {
@@ -157,6 +166,28 @@ public class QueryStateMachine {
     return throwable == null || getRootCause(throwable) instanceof InterruptedException;
   }
 
+  public void recordSuccessStatuses(final List<TSStatus> successStatuses) {
+    if (successStatuses == null || successStatuses.isEmpty()) {
+      return;
+    }
+    final List<TSStatus> statusesWithData = new ArrayList<>();
+    for (final TSStatus status : successStatuses) {
+      if (status != null && status.isSetResponseData()) {
+        final byte[] data = status.getResponseData();
+        if (data != null && data.length > 0) {
+          statusesWithData.add(status);
+        }
+      }
+    }
+    if (!statusesWithData.isEmpty()) {
+      successStatusesWithData.set(statusesWithData);
+    }
+  }
+
+  public List<TSStatus> getSuccessStatusesWithData() {
+    return successStatusesWithData.get();
+  }
+
   private boolean transitionToDoneState(QueryState doneState) {
     requireNonNull(doneState, DataNodeQueryMessages.EXCEPTION_DONESTATE_IS_NULL_D88F77E5);
     checkArgument(
@@ -197,6 +228,8 @@ public class QueryStateMachine {
           return RpcUtils.getStatus(((IoTDBRuntimeException) t).getErrorCode(), t.getMessage());
         } else if (t instanceof IoTDBException) {
           return RpcUtils.getStatus(((IoTDBException) t).getErrorCode(), t.getMessage());
+        } else if (RegexUtils.isPatternAccessThresholdExceeded(t)) {
+          return RpcUtils.getStatus(TSStatusCode.SEMANTIC_ERROR, t.getMessage());
         }
       }
       status = failureStatus.get();

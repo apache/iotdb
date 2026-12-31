@@ -25,6 +25,7 @@ import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.AlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.AbstractDeviceEntryMaterializer;
 
+import java.util.List;
 import java.util.function.Predicate;
 
 /** Query-scoped state shared while fetching and materializing DeviceEntry objects. */
@@ -39,6 +40,11 @@ public final class DeviceEntryFetchContext {
   private boolean containsNonAlignedDevice;
   // present only for the data-set query path that requested VARIANT column summaries
   private VariantColumnSummaryCollector variantColumnSummaryCollector;
+  // VARIANT columns requested by the query, in request order; null means unspecified and the
+  // fetcher falls back to all VARIANT columns of the table
+  private List<String> variantColumns;
+  // Indices of variantColumns in TsTable variant column order, aligned with variantColumns
+  private List<Integer> variantColumnIndices;
 
   public DeviceEntryFetchContext(final MPPQueryContext queryContext, final PlanNodeId planNodeId) {
     this.queryContext = queryContext;
@@ -92,5 +98,19 @@ public final class DeviceEntryFetchContext {
   public void setVariantColumnSummaryCollector(
       final VariantColumnSummaryCollector variantColumnSummaryCollector) {
     this.variantColumnSummaryCollector = variantColumnSummaryCollector;
+  }
+
+  public List<String> getVariantColumns() {
+    return variantColumns;
+  }
+
+  public List<Integer> getVariantColumnIndices() {
+    return variantColumnIndices;
+  }
+
+  void setVariantColumns(
+      final List<String> variantColumns, final List<Integer> variantColumnIndices) {
+    this.variantColumns = variantColumns;
+    this.variantColumnIndices = variantColumnIndices;
   }
 }

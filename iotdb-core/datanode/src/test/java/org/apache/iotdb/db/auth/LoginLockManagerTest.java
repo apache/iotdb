@@ -282,6 +282,37 @@ public class LoginLockManagerTest {
   // ---------------- Cleaning Logic ----------------
 
   @Test
+  public void testCheckExpiresCurrentKeyWithoutSweepingUnrelatedKeys() throws Exception {
+    LoginLockManager manager = new LoginLockManager(1, 10, 1);
+    Field field = LoginLockManager.class.getDeclaredField("userIpLocks");
+    field.setAccessible(true);
+    @SuppressWarnings("unchecked")
+    ConcurrentMap<String, UserLockInfo> entries =
+        (ConcurrentMap<String, UserLockInfo>) field.get(manager);
+    UserLockInfo current = new UserLockInfo(1);
+    UserLockInfo unrelated = new UserLockInfo(1);
+    current.addFailureTime(0);
+    unrelated.addFailureTime(0);
+    entries.put(TEST_USER_ID + "@" + TEST_IP, current);
+    entries.put(OTHER_USER_ID + "@" + ANOTHER_IP, unrelated);
+
+    assertFalse(manager.checkLock(TEST_USER_ID, TEST_IP));
+    assertEquals(0, current.getFailureCount());
+    assertEquals(1, unrelated.getFailureCount());
+
+    manager.recordFailure(TEST_USER_ID, TEST_IP);
+    long nextSweep = System.nanoTime() + TimeUnit.MINUTES.toNanos(1);
+    manager.cleanExpiredLocksIfDue(nextSweep);
+    assertEquals(1, entries.size());
+    assertTrue(manager.checkLock(TEST_USER_ID, TEST_IP));
+    entries.put(OTHER_USER_ID + "@" + ANOTHER_IP, unrelated);
+    manager.cleanExpiredLocksIfDue(nextSweep + 1);
+    assertEquals(2, entries.size());
+    manager.cleanExpiredLocksIfDue(nextSweep + TimeUnit.MINUTES.toNanos(1));
+    assertEquals(1, entries.size());
+  }
+
+  @Test
   public void testCleanExpiredLocks() {
     for (int i = 0; i < failedLoginAttempts; i++) {
       lockManager.recordFailure(TEST_USER_ID, TEST_IP);

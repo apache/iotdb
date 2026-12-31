@@ -121,8 +121,20 @@ public class TriggerInfo implements SnapshotProcessor {
 
   /** Validate whether the trigger can be dropped. */
   public void validate(String triggerName) throws TriggerManagementException {
+    validateBeforeDropping(triggerName, false);
+  }
+
+  /**
+   * Validate whether the trigger can be dropped, and return whether the drop can be skipped because
+   * the trigger does not exist and the IF EXISTS condition is set.
+   */
+  public boolean validateBeforeDropping(String triggerName, boolean isSetIfExistsCondition)
+      throws TriggerManagementException {
     if (triggerTable.containsTrigger(triggerName)) {
-      return;
+      return false;
+    }
+    if (isSetIfExistsCondition) {
+      return true;
     }
     throw new TriggerManagementException(
         String.format(

@@ -46,7 +46,9 @@ public class PipeConfigNodeTask implements PipeTask {
 
   @Override
   public void stop() {
-    stage.stop();
+    if (!stage.isDropped()) {
+      stage.stop();
+    }
   }
 
   @Override

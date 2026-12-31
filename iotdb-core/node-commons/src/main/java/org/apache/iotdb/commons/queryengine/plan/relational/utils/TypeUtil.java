@@ -143,6 +143,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         return true;
       default:
         throw new UnsupportedOperationException();
@@ -167,12 +168,17 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         return 16;
       default:
         throw new UnsupportedOperationException();
     }
   }
 
+  // TODO: VARIANT is currently handled as text via Column#getBinary, which converts scalar values
+  // to text and loses the concrete type of each value (e.g. INT32 42 and STRING "42" collide in
+  // FlatHash). Encode VARIANT keys with the type tag and typed payload consistently in size
+  // calculation, flat read/write, equality and hash.
   public static int getFlatVariableWidthSize(Type type, Column column, int position) {
     switch (type.getTypeEnum()) {
       case BOOLEAN:
@@ -187,6 +193,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         return column.isNull(position) ? 0 : column.getBinary(position).getLength();
       default:
         throw new UnsupportedOperationException();
@@ -207,6 +214,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         int result = 0;
         for (int i = 0; i < position.length; i++) {
           if (!column.isNull(i)) {
@@ -247,6 +255,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         int length = bytesToInt(fixedChunk, fixedOffset);
         byte[] result = new byte[length];
         if (length <= 12) {
@@ -293,6 +302,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         byte[] value = column.getBinary(position).getValues();
         intToBytes(value.length, fixedChunk, fixedOffset);
         if (value.length <= 12) {
@@ -332,6 +342,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         int leftLength = bytesToInt(fixedChunk, fixedOffset);
         byte[] leftValue = new byte[leftLength];
         byte[] rightValue = column.getBinary(position).getValues();
@@ -427,6 +438,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         int length = bytesToInt(fixedChunk, fixedOffset);
         byte[] values = new byte[length];
 
@@ -504,6 +516,7 @@ public class TypeUtil {
       case STRING:
       case BLOB:
       case OBJECT:
+      case VARIANT:
         return XxHash64.hash(column.getBinary(position).getValues());
       default:
         throw new UnsupportedOperationException();

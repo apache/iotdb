@@ -391,7 +391,8 @@ struct TInvalidateColumnCacheReq {
   1: required string database,
   2: required string tableName,
   3: required string columnName,
-  4: required bool isAttributeColumn
+  4: required bool isAttributeColumn,
+  5: optional byte columnKind
 }
 
 struct TDeleteColumnDataReq {
@@ -401,6 +402,7 @@ struct TDeleteColumnDataReq {
   4: required bool isAttributeColumn
   5: optional i64 procedureId
   6: optional bool trackModFileProgress
+  7: optional byte columnKind
 }
 
 struct TDeleteDataOrDevicesForDropTableReq {
@@ -706,6 +708,7 @@ struct TSyncSubscriptionProgressReq {
   4: required i64 physicalTime
   5: required i32 writerNodeId
   6: required i64 localSeq
+  7: optional i64 seekEpoch
 }
 struct TSubscriptionRuntimeStateEntry {
   1: required common.TConsensusGroupId regionId

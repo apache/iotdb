@@ -41,14 +41,14 @@ public class LoggerPeriodicalLogReducer {
 
   private static volatile LongUnaryOperator memoryResizeFunction = DEFAULT_MEMORY_RESIZE_FUNCTION;
 
-  protected static final Cache<String, String> LOGGER_CACHE =
+  protected static final Cache<String, Boolean> LOGGER_CACHE =
       Caffeine.newBuilder()
           .expireAfterWrite(getLogMinIntervalSeconds(), TimeUnit.SECONDS)
           .weigher(LoggerPeriodicalLogReducer::estimateSize)
           .maximumWeight(getLoggerCacheMaxSizeInBytes())
           .build();
 
-  private static int estimateSize(final String key, final String value) {
+  private static int estimateSize(final String key, final Boolean value) {
     return Math.toIntExact(
         RamUsageEstimator.sizeOf(key) + RamUsageEstimator.HASHTABLE_RAM_BYTES_PER_ENTRY);
   }
@@ -63,8 +63,21 @@ public class LoggerPeriodicalLogReducer {
     return false;
   }
 
+  public static boolean logWithDeduplicationKey(
+      final Consumer<String> loggerFunction,
+      final String deduplicationKey,
+      final String rawMessage,
+      final Object... formatter) {
+    final String loggerMessage = formatMessage(rawMessage, formatter);
+    if (shouldLog(deduplicationKey)) {
+      loggerFunction.accept(loggerMessage);
+      return true;
+    }
+    return false;
+  }
+
   public static boolean shouldLog(final String loggerMessage) {
-    return LOGGER_CACHE.asMap().putIfAbsent(loggerMessage, loggerMessage) == null;
+    return LOGGER_CACHE.asMap().putIfAbsent(loggerMessage, Boolean.TRUE) == null;
   }
 
   public static boolean shouldLog(final String rawMessage, final Object... formatter) {
