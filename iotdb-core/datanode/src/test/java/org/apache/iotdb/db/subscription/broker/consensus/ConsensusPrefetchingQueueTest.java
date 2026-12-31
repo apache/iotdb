@@ -1229,6 +1229,7 @@ public class ConsensusPrefetchingQueueTest {
           queue.scanReplayStartForRequests(visibleRequests.iterator(), committedProgress, true);
 
       assertEquals(ConsensusPrefetchingQueue.ReplayLocateStatus.RETRY_LATER, decision.getStatus());
+      assertEquals(11L, decision.getStartSearchIndex());
       assertEquals(committedProgress, decision.getRecoveryRegionProgress());
 
       when(walNode.isAllWALEntriesConsumed()).thenReturn(true);

@@ -319,7 +319,7 @@ public class ConsensusSubscriptionSetupHandler {
               consumerGroupId,
               topicName,
               groupId,
-              queue.computeTailRegionProgress(IOTDB_CONFIG.getDataNodeId(), tailStartSearchIndex),
+              queue.computeTailRegionProgress(IOTDB_CONFIG.getDataNodeId(), initialSearchIndex),
               initialSearchIndex);
         }
         SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
@@ -906,7 +906,7 @@ public class ConsensusSubscriptionSetupHandler {
             consumerGroupId,
             topicName,
             groupId,
-            queue.computeTailRegionProgress(myNodeId, tailStartSearchIndex),
+            queue.computeTailRegionProgress(myNodeId, initialSearchIndex),
             initialSearchIndex);
       }
 

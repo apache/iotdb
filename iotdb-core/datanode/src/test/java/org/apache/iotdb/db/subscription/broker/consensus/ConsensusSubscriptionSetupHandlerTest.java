@@ -80,10 +80,16 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -515,6 +521,87 @@ public class ConsensusSubscriptionSetupHandlerTest {
       SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
       SubscriptionAgent.topic().handleDropTopic(topicName, false);
       DataRegionConsensusImpl.setInstance(originalConsensus);
+    }
+  }
+
+  @Test
+  public void testTailProposalUsesThePersistedSubscriptionBoundary() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final String consumerGroupId = "group-" + UUID.randomUUID();
+    final String topicName = "topic-" + UUID.randomUUID();
+    final DataRegionId regionId = new DataRegionId(58);
+    final File systemDir = temporaryFolder.newFolder("initial-tail-boundary");
+    final DataRegion region = mock(DataRegion.class);
+    when(region.getDatabaseName()).thenReturn("root.repair");
+    final Map<DataRegionId, DataRegion> regions = getDataRegions();
+    final DataRegion previousRegion = regions.put(regionId, region);
+    final ConsensusSubscriptionBroker broker =
+        spy(new ConsensusSubscriptionBroker(consumerGroupId));
+    final ConsensusPrefetchingQueue queue = mock(ConsensusPrefetchingQueue.class);
+    final IoTConsensus consensus = mock(IoTConsensus.class);
+    final IoTConsensusServerImpl server = mock(IoTConsensusServerImpl.class);
+    ConsensusSubscriptionCommitManager commitManager = null;
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(systemDir.getAbsolutePath());
+      commitManager =
+          new ConsensusSubscriptionCommitManager(
+              (group, topic, id) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      assertNull(
+          SubscriptionAgent.topic()
+              .handleSingleTopicMetaChanges(
+                  new TopicMeta(
+                      topicName,
+                      1L,
+                      Collections.singletonMap(
+                          TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE))));
+      getBrokers()
+          .put(consumerGroupId, new CopyOnWriteArrayList<>(Collections.singletonList(broker)));
+      when(consensus.getAllConsensusGroupIds()).thenReturn(Collections.singletonList(regionId));
+      when(consensus.isPeerCreationCallbackPending(regionId)).thenReturn(false);
+      when(consensus.getImpl(regionId)).thenReturn(server);
+      when(server.getSearchIndex()).thenReturn(9L, 13L, 14L);
+      when(server.getConfig()).thenReturn(IoTConsensusConfig.newBuilder().build());
+      when(queue.computeTailRegionProgress(anyInt(), anyLong()))
+          .thenReturn(new RegionProgress(Collections.emptyMap()));
+      doReturn(queue)
+          .when(broker)
+          .bindConsensusPrefetchingQueue(
+              anyString(),
+              anyString(),
+              any(),
+              any(),
+              any(),
+              any(),
+              any(),
+              any(),
+              anyLong(),
+              anyLong(),
+              anyBoolean(),
+              anyBoolean(),
+              anyBoolean());
+
+      ConsensusSubscriptionSetupHandler.setupConsensusQueueForTopic(
+          consumerGroupId, topicName, false, consensus, commitManager);
+
+      verify(queue)
+          .computeTailRegionProgress(
+              IoTDBDescriptor.getInstance().getConfig().getDataNodeId(), 10L);
+      verify(queue, never())
+          .computeTailRegionProgress(
+              IoTDBDescriptor.getInstance().getConfig().getDataNodeId(), 15L);
+    } finally {
+      if (previousRegion == null) {
+        regions.remove(regionId);
+      } else {
+        regions.put(regionId, previousRegion);
+      }
+      getBrokers().remove(consumerGroupId);
+      if (commitManager != null) {
+        commitManager.removeAllStatesForConsumerGroup(consumerGroupId);
+      }
+      SubscriptionAgent.topic().handleDropTopic(topicName, false);
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
 

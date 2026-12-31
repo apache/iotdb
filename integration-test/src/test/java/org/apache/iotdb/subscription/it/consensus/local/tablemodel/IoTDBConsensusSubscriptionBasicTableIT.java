@@ -253,6 +253,42 @@ public class IoTDBConsensusSubscriptionBasicTableIT extends AbstractSubscription
   }
 
   @Test
+  public void testSubscriptionBoundaryExcludesRowsWrittenBeforeSubscribe() throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers("subscription_initial_boundary");
+    final String database = ids.getDatabase();
+    final String tableName = "t1";
+    SubscriptionTablePullConsumer consumer = null;
+
+    try {
+      ConsensusSubscriptionTableITSupport.createDatabaseAndTable(
+          database, tableName, ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      ConsensusSubscriptionTableITSupport.createConsensusTopic(ids.getTopic(), database, tableName);
+      final Set<String> preSubscribeRowKeys =
+          ConsensusSubscriptionTableITSupport.insertRows(database, tableName, 100L, 8, true);
+
+      consumer =
+          ConsensusSubscriptionTableITSupport.createConsumer(
+              ids.getConsumerId(), ids.getConsumerGroupId());
+      consumer.subscribe(ids.getTopic());
+
+      final Set<String> postSubscribeRowKeys =
+          ConsensusSubscriptionTableITSupport.insertRows(database, tableName, 200L, 8, true);
+      final ConsensusSubscriptionTableITSupport.ConsumedRecords consumed =
+          ConsensusSubscriptionTableITSupport.pollAndCommitUntilAtLeast(
+              consumer, postSubscribeRowKeys.size(), 40);
+
+      ConsensusSubscriptionTableITSupport.assertExactRowKeys(postSubscribeRowKeys, consumed);
+      Assert.assertTrue(
+          "Rows written before subscribe must remain outside the initial boundary",
+          java.util.Collections.disjoint(preSubscribeRowKeys, consumed.getRowKeys()));
+      ConsensusSubscriptionTableITSupport.assertNoMoreMessages(consumer, 3, Duration.ofMillis(500));
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanup(consumer, ids.getTopic(), database);
+    }
+  }
+
+  @Test
   public void testFinalTabletBatchAfterIdlePollingWithSharedConsumers() throws Exception {
     final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
         ConsensusSubscriptionTableITSupport.newIdentifiers("final_batch_after_idle_polling");

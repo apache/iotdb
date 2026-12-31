@@ -546,6 +546,14 @@ public class ConsensusPrefetchingQueue {
           ReplayLocateStatus.RETRY_LATER, Long.MIN_VALUE, recoveryRegionProgress, detail);
     }
 
+    static ReplayLocateDecision retryLater(
+        final long startSearchIndex,
+        final RegionProgress recoveryRegionProgress,
+        final String detail) {
+      return new ReplayLocateDecision(
+          ReplayLocateStatus.RETRY_LATER, startSearchIndex, recoveryRegionProgress, detail);
+    }
+
     protected ReplayLocateStatus getStatus() {
       return status;
     }
@@ -1542,9 +1550,15 @@ public class ConsensusPrefetchingQueue {
         && currentSearchIndex >= FIRST_CONSENSUS_SEARCH_INDEX
         && maxVisibleLocalSearchIndex < currentSearchIndex) {
       // A WAL entry can advance the consensus search index before it becomes visible to this scan.
-      // Retry while the WAL buffer is still processing entries. If the buffer is drained, the
-      // retained WAL range may simply end before the current search index.
+      // Continue after the visible local range if the WAL buffer is still processing entries. If
+      // the buffer is drained, the retained WAL range may simply end before the current search
+      // index.
+      final long retryStartSearchIndex =
+          maxVisibleLocalSearchIndex >= FIRST_CONSENSUS_SEARCH_INDEX
+              ? Math.min(maxVisibleLocalSearchIndex, currentSearchIndex) + 1L
+              : FIRST_CONSENSUS_SEARCH_INDEX;
       return ReplayLocateDecision.retryLater(
+          retryStartSearchIndex,
           effectiveRecoveryRegionProgress,
           DataNodePipeMessages.MESSAGE_REPLAY_SCAN_DID_NOT_COMPLETE_8896B727);
     }
@@ -5231,6 +5245,16 @@ public class ConsensusPrefetchingQueue {
 
     final ReplayLocateDecision replayTarget =
         locateReplayStartForRegionProgress(regionProgress, false);
+    if (replayTarget.getStatus() == ReplayLocateStatus.RETRY_LATER
+        && replayTarget.getStartSearchIndex() >= FIRST_CONSENSUS_SEARCH_INDEX) {
+      seekToResolvedPosition(
+          replayTarget.getStartSearchIndex(),
+          replayTarget.getRecoveryRegionProgress(),
+          "regionProgress",
+          true,
+          -1L);
+      return;
+    }
     switch (replayTarget.getStatus()) {
       case FOUND:
       case AT_END:
@@ -5278,6 +5302,16 @@ public class ConsensusPrefetchingQueue {
       return;
     }
     final ReplayLocateDecision replayTarget = locateReplayStartAfterRegionProgress(regionProgress);
+    if (replayTarget.getStatus() == ReplayLocateStatus.RETRY_LATER
+        && replayTarget.getStartSearchIndex() >= FIRST_CONSENSUS_SEARCH_INDEX) {
+      seekToResolvedPosition(
+          replayTarget.getStartSearchIndex(),
+          replayTarget.getRecoveryRegionProgress(),
+          "regionProgressAfter",
+          explicitSeek,
+          expectedSeekGeneration);
+      return;
+    }
     switch (replayTarget.getStatus()) {
       case FOUND:
       case AT_END:
