@@ -196,10 +196,12 @@ public class VariantTypeRefiner implements PlanOptimizer {
         VariantValidator.validateKey(symbolType(groupingKey), "GROUP BY");
       }
       // a variant column group key is materialized with its declared (refined) type, so the
-      // response header follows the superType like the other computed outputs
+      // response header follows the superType like the other computed outputs, and the symbol is
+      // no longer a physical variant column above this node
       for (Symbol groupingKey : aggregationNode.getGroupingKeys()) {
         if (queryTypeProvider.isVariantColumnSymbol(groupingKey)) {
           refinedSymbols.add(groupingKey);
+          queryTypeProvider.removeVariantColumnSymbol(groupingKey);
         }
       }
       return null;

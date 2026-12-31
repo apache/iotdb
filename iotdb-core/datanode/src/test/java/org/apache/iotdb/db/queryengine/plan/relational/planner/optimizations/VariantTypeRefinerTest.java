@@ -93,6 +93,7 @@ import static org.apache.tsfile.read.common.type.LongType.INT64;
 import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -499,6 +500,38 @@ public class VariantTypeRefinerTest {
   }
 
   @Test
+  public void testGroupKeyMaterializedSymbolDropsVariantColumnMark() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol countAll = new Symbol("count_all");
+    symbolAllocator.newSymbol(
+        countAll.getName(), org.apache.tsfile.read.common.type.LongType.INT64);
+
+    Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+    aggregations.put(
+        countAll, aggregation("count", Collections.emptyList(), Collections.emptyList()));
+
+    DeviceTableScanNode scan = scanWithSummary(int64Summary());
+    AggregationNode aggregationNode =
+        new AggregationNode(
+            new PlanNodeId("aggregation"),
+            scan,
+            aggregations,
+            AggregationNode.singleGroupingSet(ImmutableList.of(V)),
+            Collections.emptyList(),
+            AggregationNode.Step.SINGLE,
+            Optional.empty(),
+            Optional.empty());
+    MPPQueryContext queryContext = newQueryContext();
+
+    optimize(aggregationNode, symbolAllocator, newAnalysis(), queryContext);
+
+    // the aggregation materializes the group key to its superType, so operators above it must not
+    // treat the symbol as a physical variant column
+    assertSame(INT64, symbolType(symbolAllocator, V));
+    assertFalse(queryContext.getTypeProvider().isVariantColumnSymbol(V));
+  }
+
+  @Test
   public void testWindowFunctionOutputsRefined() {
     SymbolAllocator symbolAllocator = initialSymbolAllocator();
     Symbol firstValue = new Symbol("first_value_v");
@@ -571,7 +604,7 @@ public class VariantTypeRefinerTest {
   }
 
   @Test
-  public void testTableFunctionReanalysisWithRefinedFieldTypes() throws Exception {
+  public void testTableFunctionKeepsVariantFieldTypes() throws Exception {
     SymbolAllocator symbolAllocator = initialSymbolAllocator();
     DeviceTableScanNode scan = scanWithSummary(int64Summary());
 
@@ -626,10 +659,10 @@ public class VariantTypeRefinerTest {
 
     optimize(node, symbolAllocator, analysis);
 
-    // the re-run analysis derives the proper output type and the handle's OUTPUT_TYPES from the
-    // refined field type
-    assertSame(INT64, symbolType(symbolAllocator, outV));
+    // table UDFs are the user-facing boundary for VARIANT: the analysis keeps seeing the VARIANT
+    // placeholder, so the proper output type and the handle's OUTPUT_TYPES stay VARIANT
+    assertSame(VARIANT, symbolType(symbolAllocator, outV));
     MapTableFunctionHandle handle = (MapTableFunctionHandle) node.getTableFunctionHandle();
-    assertEquals("TIMESTAMP,INT64", handle.getProperty("OUTPUT_TYPES"));
+    assertEquals("TIMESTAMP,VARIANT", handle.getProperty("OUTPUT_TYPES"));
   }
 }

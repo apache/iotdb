@@ -101,7 +101,8 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
           if (column.isNull(currTsBlockIndex + row)) {
             valueColumnBuilders[valueBuilderIndex].appendNull();
           } else {
-            ColumnWriteUtils.writeValue(valueColumnBuilders[valueBuilderIndex], column, currTsBlockIndex + row);
+            ColumnWriteUtils.writeValue(
+                valueColumnBuilders[valueBuilderIndex], column, currTsBlockIndex + row);
           }
         }
         valueBuilderIndex++;

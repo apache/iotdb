@@ -239,7 +239,8 @@ public class InferenceOperator implements ProcessOperator {
                 inputTsBlock.getValueColumnCount()));
       }
       for (int columnIndex = 0; columnIndex < inputTsBlock.getValueColumnCount(); columnIndex++) {
-        ColumnWriteUtils.writeValue(columnBuilders[columnIndexes[columnIndex]], inputTsBlock.getColumn(columnIndex), i);
+        ColumnWriteUtils.writeValue(
+            columnBuilders[columnIndexes[columnIndex]], inputTsBlock.getColumn(columnIndex), i);
       }
       inputTsBlockBuilder.declarePosition();
     }

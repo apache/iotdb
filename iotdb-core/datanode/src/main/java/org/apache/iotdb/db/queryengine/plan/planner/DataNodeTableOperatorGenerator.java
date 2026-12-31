@@ -2400,9 +2400,7 @@ public class DataNodeTableOperatorGenerator
           resolveAggregationArgumentTypes(aggregation, typeProvider);
       Type argumentType =
           refinedArgumentTypes.isEmpty()
-              ? node.getAssignments()
-                  .get(Symbol.from(aggregation.getArguments().get(0)))
-                  .getType()
+              ? node.getAssignments().get(Symbol.from(aggregation.getArguments().get(0))).getType()
               : Type.fromTsDataType(refinedArgumentTypes.get(0));
 
       switch (funcName) {

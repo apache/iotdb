@@ -153,6 +153,9 @@ public class TableModelTypeProviderExtractor {
                 if ((!beTypeProvider.isSymbolExist(k))) {
                   beTypeProvider.putTableModelType(k, feTypeProvider.getTableModelType(k));
                 }
+                // a variant grouping key is materialized to its refined superType by the
+                // aggregation, so the symbol is no longer a physical variant column above it
+                beTypeProvider.removeVariantColumnSymbol(k);
               });
       return null;
     }

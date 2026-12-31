@@ -173,6 +173,14 @@ public class TypeProvider implements ITableTypeProvider {
     variantColumnSymbols.add(symbol);
   }
 
+  /**
+   * Clears the variant column mark of a symbol whose column is no longer a physical variant column
+   * above the current operator (e.g. a GROUP BY key materialized to its refined superType).
+   */
+  public void removeVariantColumnSymbol(Symbol symbol) {
+    variantColumnSymbols.remove(symbol);
+  }
+
   @Override
   public boolean isVariantColumnSymbol(Symbol symbol) {
     return variantColumnSymbols.contains(symbol);
