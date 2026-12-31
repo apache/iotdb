@@ -1292,26 +1292,49 @@ public class PipeTaskInfo implements SnapshotProcessor {
           .getPipeMetaList()
           .forEach(
               pipeMeta ->
-                  recordDataNodePushPipeMetaException(pipeMeta, dataNodeId, message, timeStamp));
+                  recordDataNodePushPipeMetaException(
+                      pipeMeta,
+                      dataNodeId,
+                      message,
+                      timeStamp,
+                      !PipeType.CONSENSUS.equals(pipeMeta.getStaticMeta().getPipeType())));
     } else {
       final PipeMeta pipeMeta = pipeMetaKeeper.getPipeMeta(fallbackPipeStaticMeta);
       if (pipeMeta != null) {
-        recordDataNodePushPipeMetaException(pipeMeta, dataNodeId, message, timeStamp);
+        recordDataNodePushPipeMetaException(
+            pipeMeta,
+            dataNodeId,
+            message,
+            timeStamp,
+            !PipeType.CONSENSUS.equals(pipeMeta.getStaticMeta().getPipeType()));
       }
     }
   }
 
   private void recordDataNodePushPipeMetaException(
       final PipeMeta pipeMeta, final int dataNodeId, final String message, final long timeStamp) {
+    recordDataNodePushPipeMetaException(pipeMeta, dataNodeId, message, timeStamp, true);
+  }
+
+  private void recordDataNodePushPipeMetaException(
+      final PipeMeta pipeMeta,
+      final int dataNodeId,
+      final String message,
+      final long timeStamp,
+      final boolean stopPipe) {
     final PipeRuntimeMeta runtimeMeta = pipeMeta.getRuntimeMeta();
 
     if (PipeStatus.PRE_DELETE.equals(runtimeMeta.getStatus().get())) {
       return;
     }
 
-    // Keep user-stopped pipes out of the auto-restart flow, but retain the failure for SHOW PIPES.
-    if (!PipeStatus.STOPPED.equals(runtimeMeta.getStatus().get())
-        || runtimeMeta.getIsStoppedByRuntimeException()) {
+    // A DataNode-level push failure has no pipe identity, so it cannot prove that a consensus
+    // pipe is broken. Keep consensus pipes running: their per-peer senders retry independently,
+    // and stopping every consensus pipe globally would cause an auto-restart loop on every node.
+    // Still retain the node-level exception for SHOW PIPES.
+    if (stopPipe
+        && (!PipeStatus.STOPPED.equals(runtimeMeta.getStatus().get())
+            || runtimeMeta.getIsStoppedByRuntimeException())) {
       runtimeMeta.getStatus().set(PipeStatus.STOPPED);
       runtimeMeta.setIsStoppedByRuntimeException(true);
     }

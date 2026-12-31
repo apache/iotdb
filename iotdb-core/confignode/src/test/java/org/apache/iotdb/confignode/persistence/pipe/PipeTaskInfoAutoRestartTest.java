@@ -82,6 +82,27 @@ public class PipeTaskInfoAutoRestartTest {
   }
 
   @Test
+  public void testUnscopedPushFailureDoesNotStopConsensusPipe() {
+    final String pipeName = PipeStaticMeta.CONSENSUS_PIPE_PREFIX + "DataRegion[7]_1_2";
+    createPipe(pipeName, PipeStatus.RUNNING);
+
+    final TPushPipeMetaResp response =
+        new TPushPipeMetaResp()
+            .setStatus(new TSStatus(TSStatusCode.PIPE_PUSH_META_ERROR.getStatusCode()))
+            .setExceptionMessages(Collections.emptyList());
+
+    Assert.assertTrue(
+        pipeTaskInfo.recordDataNodePushPipeMetaExceptions(
+            Collections.singletonMap(DATA_NODE_ID, response)));
+
+    final PipeRuntimeMeta runtimeMeta =
+        pipeTaskInfo.getPipeMetaByPipeName(pipeName).getRuntimeMeta();
+    Assert.assertEquals(PipeStatus.RUNNING, runtimeMeta.getStatus().get());
+    Assert.assertFalse(runtimeMeta.getIsStoppedByRuntimeException());
+    Assert.assertTrue(runtimeMeta.getNodeId2PipeRuntimeExceptionMap().containsKey(DATA_NODE_ID));
+  }
+
+  @Test
   public void testRecordDataNodePushPipeMetaExceptionsUsesFallbackForEmptyDetails() {
     final String pipeName = "emptyDetailsPipe";
     final PipeStaticMeta staticMeta = createPipe(pipeName, PipeStatus.RUNNING);
