@@ -18,27 +18,80 @@
 
 package org.apache.iotdb.db.queryengine.plan.execution.config.executor;
 
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.client.IClientManager;
+import org.apache.iotdb.commons.consensus.ConfigRegionId;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
+import org.apache.iotdb.commons.schema.table.AlterOrDropTableOperationType;
+import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
+import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchemaUtil;
+import org.apache.iotdb.confignode.rpc.thrift.TAlterOrDropTableReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowVariablesResp;
+import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
+import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
+import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
 import org.apache.iotdb.db.queryengine.plan.statement.StatementType;
 import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeStatement;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.thrift.TException;
+import org.apache.tsfile.enums.TSDataType;
 import org.junit.Test;
+import org.mockito.Mockito;
+import org.powermock.reflect.Whitebox;
 
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class ClusterConfigTaskExecutorTest {
+
+  @Test
+  public void testShowVariablesPreservesRpcFailure() throws Exception {
+    final ConfigNodeClient client = Mockito.mock(ConfigNodeClient.class);
+    final TException failure = new TException("RPC failed");
+    Mockito.when(client.showVariables()).thenThrow(failure);
+
+    assertSame(failure, showVariablesFailure(client));
+  }
+
+  @Test
+  public void testShowVariablesPreservesConfigNodeStatus() throws Exception {
+    final ConfigNodeClient client = Mockito.mock(ConfigNodeClient.class);
+    final TSStatus status =
+        new TSStatus(TSStatusCode.CONSENSUS_NOT_INITIALIZED.getStatusCode())
+            .setMessage("Consensus is not initialized");
+    Mockito.when(client.showVariables()).thenReturn(new TShowVariablesResp(status));
+
+    assertSame(status, ((IoTDBException) showVariablesFailure(client)).getStatus());
+  }
+
+  private static Throwable showVariablesFailure(ConfigNodeClient client) throws Exception {
+    final IClientManager<ConfigRegionId, ConfigNodeClient> manager =
+        Mockito.mock(IClientManager.class);
+    Mockito.when(manager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)).thenReturn(client);
+    return assertThrows(
+            ExecutionException.class,
+            () -> ClusterConfigTaskExecutor.showClusterParameters(manager).get(5, TimeUnit.SECONDS))
+        .getCause();
+  }
 
   @Test
   public void testCreatePipeDuplicateNormalizedSourceKeysReturnPipeError() {
@@ -224,5 +277,180 @@ public class ClusterConfigTaskExecutorTest {
 
     assertEquals(
         "connector-timeout", historySourceParameters.getAttribute().get("connector.timeout"));
+  }
+
+  @Test
+  public void testAlterTableAddColumnSendsExistenceFlagsExplicitly() throws Exception {
+    final ConfigNodeClient client = Mockito.mock(ConfigNodeClient.class);
+    final List<TAlterOrDropTableReq> capturedRequests = new ArrayList<>();
+    Mockito.when(client.alterOrDropTable(Mockito.any(TAlterOrDropTableReq.class)))
+        .thenAnswer(
+            invocation -> {
+              capturedRequests.add(invocation.getArgument(0));
+              return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+            });
+
+    final ClusterConfigTaskExecutor executor = ClusterConfigTaskExecutor.getInstance();
+    final Method addColumnSend =
+        ClusterConfigTaskExecutor.class.getDeclaredMethod(
+            "sendAlterReq2ConfigNode",
+            String.class,
+            String.class,
+            String.class,
+            AlterOrDropTableOperationType.class,
+            byte[].class,
+            boolean.class,
+            boolean.class,
+            boolean.class,
+            ConfigNodeClient.class);
+    addColumnSend.setAccessible(true);
+    final Method legacySend =
+        ClusterConfigTaskExecutor.class.getDeclaredMethod(
+            "sendAlterReq2ConfigNode",
+            String.class,
+            String.class,
+            String.class,
+            AlterOrDropTableOperationType.class,
+            byte[].class,
+            boolean.class,
+            ConfigNodeClient.class);
+    legacySend.setAccessible(true);
+
+    TSStatus status =
+        (TSStatus)
+            addColumnSend.invoke(
+                executor,
+                "db",
+                "table",
+                "query-1",
+                AlterOrDropTableOperationType.ADD_COLUMN,
+                new byte[0],
+                false,
+                true,
+                false,
+                client);
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+    TAlterOrDropTableReq explicitFlags = capturedRequests.get(0);
+    assertTrue(explicitFlags.isSetTableIfExists());
+    assertTrue(explicitFlags.isTableIfExists());
+    assertTrue(explicitFlags.isSetColumnIfNotExists());
+    assertFalse(explicitFlags.isColumnIfNotExists());
+
+    status =
+        (TSStatus)
+            addColumnSend.invoke(
+                executor,
+                "db",
+                "table",
+                "query-2",
+                AlterOrDropTableOperationType.ADD_COLUMN,
+                new byte[0],
+                false,
+                false,
+                true,
+                client);
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+    TAlterOrDropTableReq columnFlagOnly = capturedRequests.get(1);
+    assertTrue(columnFlagOnly.isSetTableIfExists());
+    assertFalse(columnFlagOnly.isTableIfExists());
+    assertTrue(columnFlagOnly.isSetColumnIfNotExists());
+    assertTrue(columnFlagOnly.isColumnIfNotExists());
+
+    status =
+        (TSStatus)
+            addColumnSend.invoke(
+                executor,
+                "db",
+                "table",
+                "query-3",
+                AlterOrDropTableOperationType.ADD_COLUMN,
+                new byte[0],
+                false,
+                false,
+                false,
+                client);
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+    TAlterOrDropTableReq explicitFalseFlags = capturedRequests.get(2);
+    assertTrue(explicitFalseFlags.isSetTableIfExists());
+    assertFalse(explicitFalseFlags.isTableIfExists());
+    assertTrue(explicitFalseFlags.isSetColumnIfNotExists());
+    assertFalse(explicitFalseFlags.isColumnIfNotExists());
+
+    status =
+        (TSStatus)
+            legacySend.invoke(
+                executor,
+                "db",
+                "table",
+                "query-4",
+                AlterOrDropTableOperationType.DROP_COLUMN,
+                new byte[0],
+                false,
+                client);
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), status.getCode());
+    TAlterOrDropTableReq defaultRequest = capturedRequests.get(3);
+    assertFalse(defaultRequest.isSetTableIfExists());
+    assertFalse(defaultRequest.isSetColumnIfNotExists());
+  }
+
+  @Test
+  public void testAlterTableAddColumnPublicEntryForwardsExistenceFlags() throws Exception {
+    final IClientManager<ConfigRegionId, ConfigNodeClient> originalClientManager =
+        Whitebox.getInternalState(ClusterConfigTaskExecutor.class, "CONFIG_NODE_CLIENT_MANAGER");
+    final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager =
+        Mockito.mock(IClientManager.class);
+    final ConfigNodeClient client = Mockito.mock(ConfigNodeClient.class);
+    Mockito.when(clientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)).thenReturn(client);
+
+    final List<TAlterOrDropTableReq> capturedRequests = new ArrayList<>();
+    Mockito.when(client.alterOrDropTable(Mockito.any(TAlterOrDropTableReq.class)))
+        .thenAnswer(
+            invocation -> {
+              capturedRequests.add(invocation.getArgument(0));
+              return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+            });
+
+    Whitebox.setInternalState(
+        ClusterConfigTaskExecutor.class, "CONFIG_NODE_CLIENT_MANAGER", clientManager);
+    try {
+      final ClusterConfigTaskExecutor executor = ClusterConfigTaskExecutor.getInstance();
+      final List<TsTableColumnSchema> columnSchemas =
+          Collections.singletonList(new FieldColumnSchema("s1", TSDataType.INT32));
+      final boolean[][] existenceFlags = {
+        {false, false}, {true, false}, {false, true}, {true, true}
+      };
+
+      for (int i = 0; i < existenceFlags.length; i++) {
+        final boolean tableIfExists = existenceFlags[i][0];
+        final boolean columnIfNotExists = existenceFlags[i][1];
+        final String queryId = "query-" + tableIfExists + "-" + columnIfNotExists;
+
+        final ConfigTaskResult result =
+            executor
+                .alterTableAddColumn(
+                    "db", "table", columnSchemas, queryId, tableIfExists, columnIfNotExists, false)
+                .get();
+        assertEquals(TSStatusCode.SUCCESS_STATUS, result.getStatusCode());
+
+        final TAlterOrDropTableReq request = capturedRequests.get(i);
+        assertEquals("db", request.getDatabase());
+        assertEquals("table", request.getTableName());
+        assertEquals(queryId, request.getQueryId());
+        assertEquals(
+            AlterOrDropTableOperationType.ADD_COLUMN.getTypeValue(), request.getOperationType());
+        assertTrue(request.isSetIsView());
+        assertFalse(request.isIsView());
+        assertTrue(request.isSetTableIfExists());
+        assertEquals(tableIfExists, request.isTableIfExists());
+        assertTrue(request.isSetColumnIfNotExists());
+        assertEquals(columnIfNotExists, request.isColumnIfNotExists());
+        assertArrayEquals(
+            TsTableColumnSchemaUtil.serialize(columnSchemas), request.getUpdateInfo());
+      }
+      assertEquals(existenceFlags.length, capturedRequests.size());
+    } finally {
+      Whitebox.setInternalState(
+          ClusterConfigTaskExecutor.class, "CONFIG_NODE_CLIENT_MANAGER", originalClientManager);
+    }
   }
 }

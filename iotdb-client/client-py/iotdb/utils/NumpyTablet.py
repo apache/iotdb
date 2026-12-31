@@ -86,13 +86,16 @@ class NumpyTablet(object):
         for i, data_type in enumerate(data_types):
             column = values[i]
             dtype = data_type.np_dtype()
-            if (
-                data_type == TSDataType.BLOB
-                and column.dtype.kind in "OV"
-                and column.dtype.names is None
-            ):
-                values[i] = self._copy_blob_column(column)
-            elif column.dtype != dtype:
+            if data_type == TSDataType.BLOB and column.dtype.kind in "OV":
+                names = column.dtype.names
+                if names is None:
+                    values[i] = self._copy_blob_column(column)
+                    continue
+                if len(names) == 1 and not column.dtype[names[0]].hasobject:
+                    # NumPy 2.6 requires the byte width that older versions inferred
+                    # from the record size. An object field only stores a pointer.
+                    dtype = np.dtype((bytes, max(1, column.itemsize)))
+            if column.dtype != dtype:
                 values[i] = column.astype(dtype)
 
         self.__values = values

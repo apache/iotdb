@@ -90,6 +90,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
@@ -181,6 +182,13 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
 
   @SuppressWarnings("java:S3077")
   protected volatile Map<String, TopicConfig> subscribedTopics = new HashMap<>();
+
+  // Only explicit, confirmed subscriptions belong here. A snapshot can legitimately disappear
+  // after its last message, and a heartbeat may report topics subscribed by a previous instance.
+  private final Object subscriptionLock = new Object();
+  private final Map<String, TopicConfig> continuousTopics = new HashMap<>();
+  private volatile long subscriptionVersion;
+  private long lastRecoveryNanos;
 
   @Deprecated
   public boolean allSnapshotTopicMessagesHaveBeenConsumed() {
@@ -468,7 +476,9 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
 
     providers.acquireReadLock();
     try {
-      subscribeWithRedirection(topicNames);
+      synchronized (subscriptionLock) {
+        subscribeWithRedirection(topicNames);
+      }
     } finally {
       providers.releaseReadLock();
     }
@@ -500,7 +510,11 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
 
     providers.acquireReadLock();
     try {
-      unsubscribeWithRedirection(topicNames);
+      synchronized (subscriptionLock) {
+        unsubscribeWithRedirection(topicNames);
+        topicNames.forEach(continuousTopics::remove);
+        subscriptionVersion++;
+      }
       topicNames.forEach(this::clearCommittedPositions);
       topicNames.forEach(this::clearPendingRedirectAcks);
       topicNames.forEach(terminatedDataNodeIdsByTopic::remove);
@@ -2122,6 +2136,60 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
 
   /////////////////////////////// heartbeat ///////////////////////////////
 
+  long getSubscriptionVersion() {
+    return subscriptionVersion;
+  }
+
+  boolean applyHeartbeatTopics(
+      final AbstractSubscriptionProvider provider,
+      final Map<String, TopicConfig> topics,
+      final long version) {
+    synchronized (subscriptionLock) {
+      // Ignore a response that raced an explicit subscription change or another provider's repair.
+      if (version != subscriptionVersion || isClosed() || isFenced() || !provider.isAvailable()) {
+        return false;
+      }
+      if (topics.keySet().containsAll(continuousTopics.keySet())) {
+        subscribedTopics = topics;
+        return true;
+      }
+
+      // Timeout cleanup drops the consumer and its subscriptions. Keep polling while recovering
+      // so a temporary loss is never reported as completion to pull or push consumers.
+      final Map<String, TopicConfig> pending = new HashMap<>(continuousTopics);
+      pending.putAll(topics);
+      subscribedTopics = pending;
+      final long now = System.nanoTime();
+      if (lastRecoveryNanos != 0
+          && now - lastRecoveryNanos < TimeUnit.MILLISECONDS.toNanos(heartbeatIntervalMs)) {
+        return true;
+      }
+      lastRecoveryNanos = now;
+      final Set<String> missing = new HashSet<>(continuousTopics.keySet());
+      missing.removeAll(topics.keySet());
+      try {
+        // A surviving connection can still have a local session after another DataNode removed
+        // the cluster consumer. Register the same instance before restoring its subscriptions.
+        if (topics.isEmpty()) {
+          provider.sendHandshake();
+        }
+        if (!isClosed() && !isFenced() && provider.isAvailable()) {
+          final Map<String, TopicConfig> restored = provider.subscribe(missing);
+          if (restored.keySet().containsAll(continuousTopics.keySet())) {
+            subscribedTopics = restored;
+            subscriptionVersion++;
+          }
+        }
+      } catch (final SubscriptionConsumerFencedException e) {
+        throw e;
+      } catch (final SubscriptionException e) {
+        // Leave the confirmed subscriptions in place. The next heartbeat can retry.
+        LOGGER.warn(e.getMessage(), e);
+      }
+      return true;
+    }
+  }
+
   List<SubscriptionCommitContext> getProcessorBufferedCommitContexts(final int dataNodeId) {
     return Collections.emptyList();
   }
@@ -2224,7 +2292,15 @@ abstract class AbstractSubscriptionConsumer implements AutoCloseable {
     }
     for (final AbstractSubscriptionProvider provider : providers) {
       try {
-        subscribedTopics = provider.subscribe(topicNames);
+        final Map<String, TopicConfig> topics = provider.subscribe(topicNames);
+        for (final String topicName : topicNames) {
+          final TopicConfig config = topics.get(topicName);
+          if (config != null && !config.isSnapshotMode()) {
+            continuousTopics.put(topicName, config);
+          }
+        }
+        subscribedTopics = topics;
+        subscriptionVersion++;
         return;
       } catch (final Exception e) {
         if (e instanceof SubscriptionConsumerFencedException) {

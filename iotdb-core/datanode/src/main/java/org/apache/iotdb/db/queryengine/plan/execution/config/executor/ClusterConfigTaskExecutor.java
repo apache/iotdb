@@ -1888,24 +1888,25 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   @Override
   public SettableFuture<ConfigTaskResult> showClusterParameters() {
+    return showClusterParameters(CONFIG_NODE_CLIENT_MANAGER);
+  }
+
+  static SettableFuture<ConfigTaskResult> showClusterParameters(
+      final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
-    TShowVariablesResp showVariablesResp = new TShowVariablesResp();
-    try (final ConfigNodeClient client =
-        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-      showVariablesResp = client.showVariables();
+    final TShowVariablesResp response;
+    try (ConfigNodeClient client = clientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      response = client.showVariables();
     } catch (ClientManagerException | TException e) {
-      if (showVariablesResp.getStatus().getCode()
-          == TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
-        future.setException(new TException(MSG_RECONNECTION_FAIL));
-      } else {
-        future.setException(e);
-      }
+      future.setException(e);
       return future;
     }
 
-    // build TSBlock
-    ShowVariablesTask.buildTSBlock(showVariablesResp, future);
-
+    if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      future.setException(new IoTDBException(response.getStatus()));
+    } else {
+      ShowVariablesTask.buildTSBlock(response, future);
+    }
     return future;
   }
 
@@ -5429,6 +5430,8 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
               AlterOrDropTableOperationType.ADD_COLUMN,
               TsTableColumnSchemaUtil.serialize(columnSchemaList),
               isView,
+              tableIfExists,
+              columnIfExists,
               client);
 
       if (TSStatusCode.SUCCESS_STATUS.getStatusCode() == tsStatus.getCode()
@@ -5943,6 +5946,49 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
       final boolean isView,
       final ConfigNodeClient client)
       throws TException {
+    return sendAlterReq2ConfigNode(
+        database, tableName, queryId, type, updateInfo, isView, false, false, false, client);
+  }
+
+  private TSStatus sendAlterReq2ConfigNode(
+      final String database,
+      final String tableName,
+      final String queryId,
+      final AlterOrDropTableOperationType type,
+      final byte[] updateInfo,
+      final boolean isView,
+      final boolean tableIfExists,
+      final boolean columnIfNotExists,
+      final ConfigNodeClient client)
+      throws TException {
+    // A new DataNode always carries both flags for ADD COLUMN, including explicit false values.
+    // Their presence tells ConfigNode that the sender understands the current existence semantics;
+    // legacy DataNodes omit both fields and keep the previous behavior during a rolling upgrade.
+    return sendAlterReq2ConfigNode(
+        database,
+        tableName,
+        queryId,
+        type,
+        updateInfo,
+        isView,
+        true,
+        tableIfExists,
+        columnIfNotExists,
+        client);
+  }
+
+  private TSStatus sendAlterReq2ConfigNode(
+      final String database,
+      final String tableName,
+      final String queryId,
+      final AlterOrDropTableOperationType type,
+      final byte[] updateInfo,
+      final boolean isView,
+      final boolean sendExistenceFlags,
+      final boolean tableIfExists,
+      final boolean columnIfNotExists,
+      final ConfigNodeClient client)
+      throws TException {
     TSStatus tsStatus;
     final TAlterOrDropTableReq req = new TAlterOrDropTableReq();
     req.setDatabase(database);
@@ -5951,6 +5997,10 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
     req.setOperationType(type.getTypeValue());
     req.setUpdateInfo(updateInfo);
     req.setIsView(isView);
+    if (sendExistenceFlags) {
+      req.setTableIfExists(tableIfExists);
+      req.setColumnIfNotExists(columnIfNotExists);
+    }
 
     do {
       try {

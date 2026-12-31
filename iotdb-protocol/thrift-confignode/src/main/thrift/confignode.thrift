@@ -1312,6 +1312,8 @@ struct TAlterOrDropTableReq {
     4: required byte operationType
     5: required binary updateInfo
     6: optional bool isView
+    7: optional bool tableIfExists
+    8: optional bool columnIfNotExists
 }
 
 struct TDeleteTableDeviceReq {

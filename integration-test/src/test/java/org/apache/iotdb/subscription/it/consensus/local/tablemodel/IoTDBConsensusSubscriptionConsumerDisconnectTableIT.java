@@ -19,10 +19,16 @@
 
 package org.apache.iotdb.subscription.it.consensus.local.tablemodel;
 
+import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
+import org.apache.iotdb.confignode.rpc.thrift.TGetAllSubscriptionInfoResp;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
 import org.apache.iotdb.itbase.category.ManualIT;
+import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
+import org.apache.iotdb.rpc.TSStatusCode;
+import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.session.subscription.ISubscriptionTableSession;
 import org.apache.iotdb.session.subscription.SubscriptionSessionWrapper;
 import org.apache.iotdb.session.subscription.SubscriptionTableSessionBuilder;
@@ -39,12 +45,14 @@ import org.junit.experimental.categories.Category;
 import org.junit.runner.RunWith;
 
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -52,9 +60,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 @RunWith(IoTDBTestRunner.class)
-@Category({ManualIT.class})
 public class IoTDBConsensusSubscriptionConsumerDisconnectTableIT
     extends AbstractSubscriptionConsensusLocalIT {
 
@@ -63,6 +71,121 @@ public class IoTDBConsensusSubscriptionConsumerDisconnectTableIT
   private static final int ROW_COUNT_DURING_DISCONNECT = 200;
 
   @Test
+  @Category(TableLocalStandaloneIT.class)
+  public void testConsumerResubscribesAfterInactivityTimeout() throws Exception {
+    final ConsensusSubscriptionTableITSupport.TestIdentifiers ids =
+        ConsensusSubscriptionTableITSupport.newIdentifiers("timeout_recovery");
+    final String database = ids.getDatabase();
+    final String table = "t1";
+    final String user = "timeout_reader";
+    final String password = "Recovery!Test2026";
+    final String select = "SELECT ON TABLE " + database + "." + table;
+    try (final ITableSession admin = EnvFactory.getEnv().getTableSessionConnection();
+        final ISubscriptionTableSession subscriptions = createSubscriptionSession()) {
+      ConsensusSubscriptionTableITSupport.bootstrapDatabaseAndTable(
+          database, table, ConsensusSubscriptionTableITSupport.DEFAULT_TABLE_SCHEMA);
+      final Properties config = new Properties();
+      config.setProperty(TopicConstant.DATABASE_KEY, database);
+      config.setProperty(TopicConstant.TABLE_KEY, table);
+      config.setProperty(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
+      config.setProperty(TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, "true");
+      subscriptions.createTopic(ids.getTopic(), config);
+      admin.executeNonQueryStatement("CREATE USER " + user + " '" + password + "'");
+      try (final SubscriptionTablePullConsumer consumer =
+          (SubscriptionTablePullConsumer)
+              new SubscriptionTablePullConsumerBuilder()
+                  .host(EnvFactory.getEnv().getIP())
+                  .port(Integer.parseInt(EnvFactory.getEnv().getPort()))
+                  .username(user)
+                  .password(password)
+                  .consumerGroupId(ids.getConsumerGroupId())
+                  .consumerId(ids.getConsumerId())
+                  .heartbeatIntervalMs(HEARTBEAT_INTERVAL_MS)
+                  .autoCommit(false)
+                  .build()) {
+        admin.executeNonQueryStatement("GRANT SYSTEM TO USER " + user);
+        admin.executeNonQueryStatement("GRANT " + select + " TO USER " + user);
+        consumer.open();
+        consumer.subscribe(ids.getTopic());
+        awaitSubscriptionPresent(ids.getTopic(), ids.getConsumerGroupId(), ids.getConsumerId());
+        Assert.assertTrue(isConsumerRegistered(ids));
+        assertRowsConsumed(
+            consumer,
+            ConsensusSubscriptionTableITSupport.insertRows(database, table, 100L, 10, true));
+
+        // Pause traffic from this consumer only. Its workers and session stay alive while the
+        // server's inactivity checker removes both the subscription and the consumer.
+        final Set<String> expectedRows;
+        final ReentrantLock rpcLock = getSingleProviderRpcLock(consumer);
+        Assert.assertTrue("Could not pause consumer RPCs", rpcLock.tryLock(10, TimeUnit.SECONDS));
+        try {
+          admin.executeNonQueryStatement("REVOKE " + select + " FROM USER " + user);
+          awaitSubscriptionRemoved(ids.getTopic());
+          Awaitility.await()
+              .pollInSameThread()
+              .atMost(Duration.ofSeconds(30))
+              .until(() -> !isConsumerRegistered(ids));
+          expectedRows =
+              ConsensusSubscriptionTableITSupport.insertRows(database, table, 200L, 10, true);
+        } finally {
+          rpcLock.unlock();
+        }
+
+        // Reconnection can register the consumer again, but the server must still deny the
+        // subscription across multiple heartbeats. An empty server response is not end of data.
+        Awaitility.await()
+            .pollInSameThread()
+            .pollInterval(Duration.ofMillis(250))
+            .during(Duration.ofMillis(3 * HEARTBEAT_INTERVAL_MS))
+            .atMost(Duration.ofSeconds(30))
+            .until(
+                () -> {
+                  Assert.assertTrue(consumer.poll(Duration.ofMillis(500)).isEmpty());
+                  Assert.assertFalse(consumer.allTopicMessagesHaveBeenConsumed());
+                  Assert.assertTrue(subscriptions.getSubscriptions(ids.getTopic()).isEmpty());
+                  return isConsumerRegistered(ids);
+                });
+
+        admin.executeNonQueryStatement("GRANT " + select + " TO USER " + user);
+        awaitSubscriptionPresent(ids.getTopic(), ids.getConsumerGroupId(), ids.getConsumerId());
+        expectedRows.addAll(
+            ConsensusSubscriptionTableITSupport.insertRows(database, table, 300L, 10, true));
+        assertRowsConsumed(consumer, expectedRows);
+        Assert.assertFalse(consumer.allTopicMessagesHaveBeenConsumed());
+      } finally {
+        admin.executeNonQueryStatement("DROP USER " + user);
+      }
+    } finally {
+      ConsensusSubscriptionTableITSupport.cleanup(null, ids.getTopic(), database);
+    }
+  }
+
+  private static ReentrantLock getSingleProviderRpcLock(
+      final SubscriptionTablePullConsumer consumer) throws Exception {
+    final Map<?, ?> providers =
+        (Map<?, ?>) getField(getField(consumer, "providers"), "subscriptionProviders");
+    Assert.assertEquals(1, providers.size());
+    return (ReentrantLock) getField(providers.values().iterator().next(), "rpcLock");
+  }
+
+  private static boolean isConsumerRegistered(
+      final ConsensusSubscriptionTableITSupport.TestIdentifiers ids) throws Exception {
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
+      final TGetAllSubscriptionInfoResp resp = client.getAllSubscriptionInfo();
+      Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), resp.getStatus().getCode());
+      for (final ByteBuffer buffer : resp.getAllSubscriptionInfo()) {
+        final ConsumerGroupMeta group = ConsumerGroupMeta.deserialize(buffer);
+        if (ids.getConsumerGroupId().equals(group.getConsumerGroupId())) {
+          return group.containsConsumer(ids.getConsumerId());
+        }
+      }
+      return false;
+    }
+  }
+
+  @Test
+  @Category({ManualIT.class})
   public void testOtherConsumersContinueAfterConsumerHardDisconnect() throws Exception {
     final ConsensusSubscriptionTableITSupport.TestIdentifiers keepOneIds =
         ConsensusSubscriptionTableITSupport.newIdentifiers("hard_disconnect_keep_one");

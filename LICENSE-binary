@@ -294,7 +294,7 @@ EPL 2.0
 ------------
 ch.qos.logback:logback-classic:1.6.8
 ch.qos.logback:logback-core:1.6.8
-jakarta.annotation:jakarta.annotation-api:3.0.0
+jakarta.annotation:jakarta.annotation-api:2.1.1
 jakarta.servlet:jakarta.servlet-api:6.0.0
 jakarta.ws.rs:jakarta.ws.rs-api:3.1.0
 org.glassfish.hk2:hk2-api:3.0.6
@@ -313,7 +313,7 @@ org.glassfish.jersey.media:jersey-media-multipart:3.1.11
 EDL 1.0
 ------------
 jakarta.activation:jakarta.activation-api:2.1.0
-jakarta.xml.bind:jakarta.xml.bind-api:3.0.1
+jakarta.xml.bind:jakarta.xml.bind-api:4.0.0
 org.jvnet.mimepull:mimepull:1.9.15
 
 
