@@ -108,13 +108,13 @@ public class VariantColumnSummaryTest {
   }
 
   @Test
-  public void testVariantActualTypeIsRejected() {
-    // Device-level actual types are always scalars (or UNKNOWN); a device-internal mixed VARIANT
-    // must never be folded.
-    Assert.assertThrows(
-        IllegalArgumentException.class, () -> collect(new TSDataType[] {TSDataType.VARIANT}));
-    Assert.assertThrows(
-        IllegalArgumentException.class,
-        () -> collect(new TSDataType[] {TSDataType.INT32}, new TSDataType[] {TSDataType.VARIANT}));
+  public void testVariantActualTypeHasNoSuperType() {
+    // a device-internal mixed VARIANT has no uniform type: the column has no superType, but
+    // fetchSchema must still succeed so queries that do not need one keep working
+    VariantColumnSummary summary = collect(new TSDataType[] {TSDataType.VARIANT});
+    Assert.assertNull(summary.getSuperType());
+    VariantColumnSummary mixed =
+        collect(new TSDataType[] {TSDataType.INT32}, new TSDataType[] {TSDataType.VARIANT});
+    Assert.assertNull(mixed.getSuperType());
   }
 }

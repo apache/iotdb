@@ -57,8 +57,8 @@ import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
  *       type could not be resolved;
  *   <li>any other pair not in the Map has no comparable common type and yields {@code null} (e.g.
  *       the numeric and text families mixed);
- *   <li>a type that is neither a registered scalar nor UNKNOWN (e.g. a device-internal mixed
- *       VARIANT) is rejected with an {@link IllegalArgumentException}.
+ *   <li>a device-internal mixed VARIANT has no uniform type and yields {@code null} like any other
+ *       incomparable pair, so fetchSchema does not fail for queries that do not need a superType.
  * </ul>
  */
 public final class VariantSuperTypeAnalyzer {
@@ -104,18 +104,15 @@ public final class VariantSuperTypeAnalyzer {
    * Least-common-superType of the current superType and the next device type. {@code null} means
    * the pair has no comparable common type; {@code null} combined with anything stays {@code null}.
    *
-   * <p>Both arguments are scalar device-level actual types (or {@link #UNKNOWN}); anything else
-   * (e.g. a device-internal mixed VARIANT) is rejected: such a column has no uniform type and must
-   * not be folded.
+   * <p>Both arguments are scalar device-level actual types (or {@link #UNKNOWN}); a device-internal
+   * mixed {@code VARIANT} has no uniform type and folds to {@code null}.
    */
   public static Type superType(Type currentSuperType, Type nextType) {
-    // A null accumulator means the column is already incomparable; it absorbs anything, but an
-    // invalid nextType is still rejected.
-    if (nextType == null) {
+    // A null accumulator means the column is already incomparable; it absorbs anything.
+    if (nextType == null || VARIANT.equals(nextType)) {
+      // a device-internal mixed VARIANT has no uniform type, so the column has no superType
       return null;
     }
-    checkArgument(
-        nextType != VARIANT, QueryMessages.EXCEPTION_UNEXPECTED_VARIANT_TYPE_HERE_D3510288);
     if (currentSuperType == null) {
       return null;
     }

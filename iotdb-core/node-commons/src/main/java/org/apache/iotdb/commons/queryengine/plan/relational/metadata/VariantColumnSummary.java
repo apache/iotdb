@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.commons.queryengine.plan.relational.metadata;
 
+import org.apache.iotdb.commons.i18n.QueryMessages;
+
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 
@@ -39,9 +41,11 @@ public final class VariantColumnSummary {
   private final Set<TSDataType> actualTypes;
 
   public VariantColumnSummary(String columnName, Type superType, Set<TSDataType> actualTypes) {
-    this.columnName = Objects.requireNonNull(columnName, "columnName is null");
+    this.columnName =
+        Objects.requireNonNull(columnName, QueryMessages.EXCEPTION_VARIANT_COLUMN_NAME_IS_NULL);
     this.superType = superType;
-    this.actualTypes = Objects.requireNonNull(actualTypes, "actualTypes is null");
+    this.actualTypes =
+        Objects.requireNonNull(actualTypes, QueryMessages.EXCEPTION_VARIANT_ACTUAL_TYPES_IS_NULL);
   }
 
   public String getColumnName() {

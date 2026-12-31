@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.commons.queryengine.plan.relational.metadata;
 
+import org.apache.iotdb.commons.i18n.QueryMessages;
+
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeFactory;
@@ -64,7 +66,8 @@ public final class VariantColumnSummaryCollector {
   /** Fed once per device. {@code perColumnTypes} aligns with the variantColumns by position. */
   public void collect(TSDataType[] perColumnTypes) {
     if (perColumnTypes == null || perColumnTypes.length != variantColumns.size()) {
-      throw new IllegalArgumentException("variant type array length mismatch");
+      throw new IllegalArgumentException(
+          QueryMessages.EXCEPTION_VARIANT_TYPE_ARRAY_LENGTH_MISMATCH);
     }
     for (int i = 0; i < perColumnTypes.length; i++) {
       TSDataType type = perColumnTypes[i];

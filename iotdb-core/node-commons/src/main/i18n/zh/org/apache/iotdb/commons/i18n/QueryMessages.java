@@ -626,4 +626,8 @@ public final class QueryMessages {
 
   public static final String EXCEPTION_UNEXPECTED_VARIANT_TYPE_HERE_D3510288 =
       "此处出现未预期的 VARIANT 类型。";
+
+  public static final String EXCEPTION_VARIANT_COLUMN_NAME_IS_NULL = "columnName 为空";
+  public static final String EXCEPTION_VARIANT_ACTUAL_TYPES_IS_NULL = "actualTypes 为空";
+  public static final String EXCEPTION_VARIANT_TYPE_ARRAY_LENGTH_MISMATCH = "variant 类型数组长度不匹配";
 }

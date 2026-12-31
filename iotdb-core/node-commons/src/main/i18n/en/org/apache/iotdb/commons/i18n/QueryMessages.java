@@ -628,4 +628,9 @@ public final class QueryMessages {
 
   public static final String EXCEPTION_UNEXPECTED_VARIANT_TYPE_HERE_D3510288 =
       "Unexpected variant type here.";
+
+  public static final String EXCEPTION_VARIANT_COLUMN_NAME_IS_NULL = "columnName is null";
+  public static final String EXCEPTION_VARIANT_ACTUAL_TYPES_IS_NULL = "actualTypes is null";
+  public static final String EXCEPTION_VARIANT_TYPE_ARRAY_LENGTH_MISMATCH =
+      "variant type array length mismatch";
 }

@@ -35,9 +35,10 @@ import org.apache.ratis.thirdparty.com.google.common.primitives.Ints;
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
-import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
+import org.apache.tsfile.read.common.block.column.DictionaryColumn;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
+import org.apache.tsfile.read.common.block.column.VariantColumn;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
@@ -267,16 +268,33 @@ public class StreamingHashAggregationOperator extends AbstractOperator {
   /**
    * A variant column group key is output with its declared (refined) type, matching the keys the
    * hash table appends for the un-pre-grouped keys. The given column holds a single position.
+   *
+   * <p>The wrapper is resolved structurally instead of through {@code getDataType()}, which is
+   * unsupported by a {@code NullColumn} and would run a virtual call per group for non-variant
+   * keys.
    */
   private Column materializeVariantKey(Column column, Type keyType) {
-    if (column.getDataType() != TSDataType.VARIANT) {
+    Column source = column;
+    int sourceIndex = 0;
+    while (true) {
+      if (source instanceof RunLengthEncodedColumn rle) {
+        source = rle.getValue();
+        sourceIndex = 0;
+      } else if (source instanceof DictionaryColumn dictionary) {
+        sourceIndex = dictionary.getId(sourceIndex);
+        source = dictionary.getDictionary();
+      } else {
+        break;
+      }
+    }
+    if (!(source instanceof VariantColumn)) {
       return column;
     }
     ColumnBuilder keyBuilder = keyType.createColumnBuilder(1);
     if (column.isNull(0)) {
       keyBuilder.appendNull();
     } else {
-      keyType.write(keyBuilder, column, 0);
+      keyType.write(keyBuilder, source, sourceIndex);
     }
     return keyBuilder.build();
   }

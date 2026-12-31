@@ -19,17 +19,22 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata;
 
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.OperatorType;
 
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeEnum;
 import org.junit.Test;
 
+import java.util.Collections;
 import java.util.List;
 
+import static org.apache.tsfile.read.common.type.IntType.INT32;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
+import static org.apache.tsfile.read.common.type.TimestampType.TIMESTAMP;
 import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 /**
  * Analyze leaves VARIANT arguments without validation: operators and functions with a statically
@@ -42,13 +47,18 @@ public class VariantPlaceholderTypeTest {
     return TableMetadataImpl.getFunctionType(functionName, List.of(VARIANT));
   }
 
+  private static Type functionType(String functionName, int argumentCount) {
+    return TableMetadataImpl.getFunctionType(
+        functionName, Collections.nCopies(argumentCount, VARIANT));
+  }
+
   @Test
   public void testStaticallyTypedAggregatesKeepTheirType() {
     for (String countFunction :
         List.of("count", "count_all", "count_if", "approx_count_distinct")) {
       assertEquals(TypeEnum.INT64, functionType(countFunction).getTypeEnum());
     }
-    for (String doubleFunction :
+    for (String singleArgDoubleFunction :
         List.of(
             "sum",
             "avg",
@@ -58,32 +68,62 @@ public class VariantPlaceholderTypeTest {
             "variance",
             "var_pop",
             "var_samp",
-            "corr",
-            "covar_pop",
-            "covar_samp",
-            "regr_slope",
-            "regr_intercept",
             "skewness",
             "kurtosis",
-            "rate",
-            "increase",
-            "irate",
-            "delta",
             "integral")) {
-      assertEquals(doubleFunction, TypeEnum.DOUBLE, functionType(doubleFunction).getTypeEnum());
+      assertEquals(
+          singleArgDoubleFunction,
+          TypeEnum.DOUBLE,
+          functionType(singleArgDoubleFunction).getTypeEnum());
     }
-    assertEquals(TypeEnum.STRING, functionType("approx_most_frequent").getTypeEnum());
+    for (String twoArgDoubleFunction :
+        List.of("corr", "covar_pop", "covar_samp", "regr_slope", "regr_intercept")) {
+      assertEquals(
+          twoArgDoubleFunction,
+          TypeEnum.DOUBLE,
+          functionType(twoArgDoubleFunction, 2).getTypeEnum());
+    }
+    assertEquals(TypeEnum.DOUBLE, functionType("irate", 2).getTypeEnum());
+    for (String fourArgDoubleFunction : List.of("rate", "increase", "delta")) {
+      assertEquals(
+          fourArgDoubleFunction,
+          TypeEnum.DOUBLE,
+          functionType(fourArgDoubleFunction, 4).getTypeEnum());
+    }
+    assertEquals(TypeEnum.STRING, functionType("approx_most_frequent", 3).getTypeEnum());
   }
 
   @Test
   public void testOtherAggregatesAndFunctionsUseVariantPlaceholder() {
-    for (String functionName :
-        List.of("first", "last", "mode", "min", "max", "extreme", "percentile")) {
-      assertEquals(functionName, TypeEnum.VARIANT, functionType(functionName).getTypeEnum());
+    for (String singleArgFunction : List.of("mode", "min", "max", "extreme", "percentile")) {
+      assertEquals(
+          singleArgFunction,
+          TypeEnum.VARIANT,
+          functionType(singleArgFunction, singleArgFunction.equals("percentile") ? 2 : 1)
+              .getTypeEnum());
+    }
+    // first/last take the value and the time column
+    for (String twoArgFunction : List.of("first", "last")) {
+      assertEquals(twoArgFunction, TypeEnum.VARIANT, functionType(twoArgFunction, 2).getTypeEnum());
     }
     for (String functionName : List.of("abs", "upper", "substring", "date_bin")) {
       assertEquals(functionName, TypeEnum.VARIANT, functionType(functionName).getTypeEnum());
     }
+  }
+
+  @Test
+  public void testVariantCallsStillValidateArityAndNonVariantArguments() {
+    // MODE(v, time), FIRST(v, time, x) and MAX_BY(v, x, x) are rejected just like calls without a
+    // VARIANT argument
+    assertThrows(
+        SemanticException.class,
+        () -> TableMetadataImpl.getFunctionType("mode", List.of(VARIANT, TIMESTAMP)));
+    assertThrows(
+        SemanticException.class,
+        () -> TableMetadataImpl.getFunctionType("first", List.of(VARIANT, TIMESTAMP, INT32)));
+    assertThrows(
+        SemanticException.class,
+        () -> TableMetadataImpl.getFunctionType("max_by", List.of(VARIANT, INT32, INT32)));
   }
 
   @Test
