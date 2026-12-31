@@ -186,7 +186,8 @@ public class IoTDBConsensusSubscriptionRedeliveryIT extends AbstractSubscription
       consumer = createConsumer(ids);
       consumer.subscribe(ids.getTopic());
       final List<SubscriptionMessage> firstResumedBatch = pollNonEmpty(consumer, "final resume");
-      final Set<String> resumedRows = consumeRows(firstResumedBatch);
+      final ConsensusSubscriptionITSupport.ConsumedRecords resumedRows =
+          consumeRows(firstResumedBatch);
       consumer.commitSync(firstResumedBatch);
       drainAndCommitRows(consumer, finalBacklogRows, resumedRows);
 
@@ -270,12 +271,13 @@ public class IoTDBConsensusSubscriptionRedeliveryIT extends AbstractSubscription
     return rowKeys;
   }
 
-  private static Set<String> consumeAndCommitRows(
+  private static ConsensusSubscriptionITSupport.ConsumedRecords consumeAndCommitRows(
       final SubscriptionTreePullConsumer consumer, final Set<String> expectedRows)
       throws Exception {
-    final Set<String> consumedRows = new LinkedHashSet<>();
+    final ConsensusSubscriptionITSupport.ConsumedRecords consumedRows =
+        new ConsensusSubscriptionITSupport.ConsumedRecords();
     final List<SubscriptionMessage> firstBatch = pollNonEmpty(consumer, "recovered round");
-    consumedRows.addAll(consumeRows(firstBatch));
+    consumedRows.merge(consumeRows(firstBatch));
     consumer.commitSync(firstBatch);
     drainAndCommitRows(consumer, expectedRows, consumedRows);
     return consumedRows;
@@ -284,20 +286,24 @@ public class IoTDBConsensusSubscriptionRedeliveryIT extends AbstractSubscription
   private static void drainAndCommitRows(
       final SubscriptionTreePullConsumer consumer,
       final Set<String> expectedRows,
-      final Set<String> consumedRows)
+      final ConsensusSubscriptionITSupport.ConsumedRecords consumedRows)
       throws Exception {
     final long deadlineNanos = System.nanoTime() + DRAIN_TIMEOUT.toNanos();
-    while (!consumedRows.containsAll(expectedRows) && System.nanoTime() < deadlineNanos) {
+    while (!consumedRows.getRowKeys().containsAll(expectedRows)
+        && System.nanoTime() < deadlineNanos) {
       final List<SubscriptionMessage> messages = consumer.poll(POLL_TIMEOUT);
       if (messages.isEmpty()) {
         continue;
       }
-      consumedRows.addAll(consumeRows(messages));
+      consumedRows.merge(consumeRows(messages));
       consumer.commitSync(messages);
     }
     Assert.assertTrue(
-        "Timed out waiting for rows " + expectedRows.size() + ", received " + consumedRows.size(),
-        consumedRows.containsAll(expectedRows));
+        "Timed out waiting for rows "
+            + expectedRows.size()
+            + ", received "
+            + consumedRows.getUniqueRowCount(),
+        consumedRows.getRowKeys().containsAll(expectedRows));
   }
 
   private static List<SubscriptionMessage> pollNonEmpty(
@@ -307,9 +313,10 @@ public class IoTDBConsensusSubscriptionRedeliveryIT extends AbstractSubscription
     return messages;
   }
 
-  private static Set<String> consumeRows(final List<SubscriptionMessage> messages)
-      throws Exception {
-    final Set<String> rowKeys = new LinkedHashSet<>();
+  private static ConsensusSubscriptionITSupport.ConsumedRecords consumeRows(
+      final List<SubscriptionMessage> messages) throws Exception {
+    final ConsensusSubscriptionITSupport.ConsumedRecords consumedRows =
+        new ConsensusSubscriptionITSupport.ConsumedRecords();
     for (final SubscriptionMessage message : messages) {
       for (final ResultSet resultSet : message.getResultSets()) {
         final SubscriptionRecordHandler.SubscriptionResultSet subscriptionResultSet =
@@ -318,11 +325,11 @@ public class IoTDBConsensusSubscriptionRedeliveryIT extends AbstractSubscription
         final String devicePath = devicePath(columnNames);
         while (subscriptionResultSet.hasNext()) {
           final RowRecord record = subscriptionResultSet.nextRecord();
-          rowKeys.add(ConsensusSubscriptionITSupport.rowKey(devicePath, record.getTimestamp()));
+          consumedRows.addRow(devicePath, record.getTimestamp());
         }
       }
     }
-    return rowKeys;
+    return consumedRows;
   }
 
   private static String devicePath(final List<String> columnNames) {

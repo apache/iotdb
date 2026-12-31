@@ -89,12 +89,20 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
       if (files == null || files.length == 0 || minimumSearchIndex < 0) {
         return files;
       }
-      // A file's start index is the previous file's last local index, hence the strict lower
-      // bound used by binarySearchFileBySearchIndex for both endpoints.
+      // A file can contain entries equal to its start index, so the upper bound is inclusive.
       final int first =
           Math.max(0, WALFileUtils.binarySearchFileBySearchIndex(files, minimumSearchIndex));
-      final int last =
-          Math.max(first, WALFileUtils.binarySearchFileBySearchIndex(files, maximumSearchIndex));
+      int low = 0;
+      int high = files.length;
+      while (low < high) {
+        final int middle = (low + high) >>> 1;
+        if (WALFileUtils.parseStartSearchIndex(files[middle].getName()) <= maximumSearchIndex) {
+          low = middle + 1;
+        } else {
+          high = middle;
+        }
+      }
+      final int last = Math.max(first, low - 1);
       return Arrays.copyOfRange(files, first, last + 1);
     }
 
