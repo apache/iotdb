@@ -1789,10 +1789,10 @@ public class TypeServices {
     public static final TypeService<Integer> TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE =
         type ->
             switch (type.getTypeEnum()) {
-              case BOOLEAN -> Byte.BYTES;
+              case BOOLEAN, VARIANT -> Byte.BYTES;
               case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
               case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
-              case ROW, VARIANT, UNKNOWN, VECTOR ->
+              case ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(
                           String.format(
                               DataNodeQueryMessages
