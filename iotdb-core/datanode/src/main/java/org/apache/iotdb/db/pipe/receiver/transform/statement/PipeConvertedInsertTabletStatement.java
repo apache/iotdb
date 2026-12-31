@@ -156,6 +156,9 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
     if (!(columns[columnIndex] instanceof VariantArray)) {
       return false;
     }
+    if (!isSupportedVariantDataType(targetDataType)) {
+      return false;
+    }
 
     final VariantArray sourceValues = (VariantArray) columns[columnIndex];
     final Map<TSDataType, BitSet> rowsByType = new EnumMap<>(TSDataType.class);
@@ -205,6 +208,14 @@ public class PipeConvertedInsertTabletStatement extends InsertTabletStatement {
     columns[columnIndex] = targetValues;
     dataTypes[columnIndex] = targetDataType;
     return true;
+  }
+
+  private static boolean isSupportedVariantDataType(final TSDataType dataType) {
+    return dataType != null
+        && dataType != TSDataType.OBJECT
+        && dataType != TSDataType.UNKNOWN
+        && dataType != TSDataType.VECTOR
+        && dataType != TSDataType.VARIANT;
   }
 
   private static Type statementArrayType(final TSDataType dataType) {
