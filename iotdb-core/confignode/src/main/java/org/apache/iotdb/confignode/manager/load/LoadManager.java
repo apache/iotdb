@@ -56,6 +56,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
+import java.util.function.Predicate;
 
 /**
  * The {@link LoadManager} at ConfigNodeGroup-Leader is active. It proactively implements the
@@ -560,8 +561,10 @@ public class LoadManager {
    * @param regionGroupIds Specified RegionGroupIds
    */
   public void waitForRegionGroupReady(List<TConsensusGroupId> regionGroupIds) {
-    loadCache.waitForLeaderElection(regionGroupIds);
-    routeBalancer.waitForPriorityUpdate(regionGroupIds);
+    Predicate<TConsensusGroupId> isRegionGroupExists =
+        configManager.getPartitionManager()::isRegionGroupExists;
+    loadCache.waitForLeaderElection(regionGroupIds, isRegionGroupExists);
+    routeBalancer.waitForPriorityUpdate(regionGroupIds, isRegionGroupExists);
   }
 
   /**

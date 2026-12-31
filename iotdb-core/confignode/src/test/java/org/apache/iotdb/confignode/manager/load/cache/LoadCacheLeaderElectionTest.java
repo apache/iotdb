@@ -27,6 +27,10 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class LoadCacheLeaderElectionTest {
 
@@ -67,5 +71,25 @@ public class LoadCacheLeaderElectionTest {
         regionGroupIds,
         LoadCache.getRegionGroupsToWaitForLeaderElection(
             regionGroupIds, ConsensusFactory.RATIS_CONSENSUS));
+  }
+
+  @Test
+  public void testWaitForLeaderElectionReturnsWhenRegionGroupIsDeleted() throws Exception {
+    LoadCache loadCache = new LoadCache();
+    TConsensusGroupId regionGroupId = new TConsensusGroupId(TConsensusGroupType.SchemaRegion, 105);
+    AtomicInteger existenceChecks = new AtomicInteger();
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    try {
+      executor
+          .submit(
+              () ->
+                  loadCache.waitForLeaderElection(
+                      List.of(regionGroupId), ignored -> existenceChecks.getAndIncrement() == 0))
+          .get(5, TimeUnit.SECONDS);
+      Assert.assertTrue(existenceChecks.get() >= 2);
+    } finally {
+      executor.shutdownNow();
+    }
   }
 }

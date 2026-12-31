@@ -77,6 +77,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** The RouteBalancer guides the cluster RegionGroups' leader distribution and routing priority. */
@@ -749,29 +750,33 @@ public class RouteBalancer implements IClusterStatusSubscriber {
    * Wait for the specified RegionGroups to finish routing priority calculation.
    *
    * @param regionGroupIds Specified RegionGroupIds
+   * @param isRegionGroupExists Checks whether each RegionGroup still exists
    */
-  public void waitForPriorityUpdate(List<TConsensusGroupId> regionGroupIds) {
+  public void waitForPriorityUpdate(
+      List<TConsensusGroupId> regionGroupIds, Predicate<TConsensusGroupId> isRegionGroupExists) {
     long startTime = System.currentTimeMillis();
     LOGGER.info(
         ManagerMessages.REGIONPRIORITY_WAIT_FOR_REGION_PRIORITY_UPDATE_OF_REGIONGROUPS,
         regionGroupIds);
     while (System.currentTimeMillis() - startTime <= REGION_PRIORITY_WAITING_TIMEOUT) {
-      AtomicBoolean allRegionPriorityCalculated = new AtomicBoolean(true);
+      List<TConsensusGroupId> existingRegionGroupIds =
+          regionGroupIds.stream().filter(isRegionGroupExists).collect(Collectors.toList());
+      boolean allRegionPriorityCalculated = true;
       priorityMapLock.readLock().lock();
       try {
-        regionGroupIds.forEach(
-            regionGroupId -> {
-              if (!regionPriorityMap.containsKey(regionGroupId)) {
-                allRegionPriorityCalculated.set(false);
-              }
-            });
+        for (TConsensusGroupId regionGroupId : existingRegionGroupIds) {
+          if (!regionPriorityMap.containsKey(regionGroupId)) {
+            allRegionPriorityCalculated = false;
+            break;
+          }
+        }
       } finally {
         priorityMapLock.readLock().unlock();
       }
-      if (allRegionPriorityCalculated.get()) {
+      if (allRegionPriorityCalculated) {
         LOGGER.info(
             ManagerMessages.REGIONPRIORITY_THE_ROUTING_PRIORITY_OF_REGIONGROUPS_IS_CALCULATED,
-            regionGroupIds);
+            existingRegionGroupIds);
         return;
       }
       try {

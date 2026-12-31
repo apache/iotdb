@@ -79,6 +79,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.IntFunction;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 /** Maintain all kinds of heartbeat samples and statistics. */
@@ -845,8 +846,10 @@ public class LoadCache {
    * Wait for the specified RegionGroups to finish leader election.
    *
    * @param regionGroupIds Specified RegionGroupIds
+   * @param isRegionGroupExists Checks whether each RegionGroup still exists
    */
-  public void waitForLeaderElection(List<TConsensusGroupId> regionGroupIds) {
+  public void waitForLeaderElection(
+      List<TConsensusGroupId> regionGroupIds, Predicate<TConsensusGroupId> isRegionGroupExists) {
     List<TConsensusGroupId> regionGroupIdsToWaitForElection =
         getRegionGroupsToWaitForLeaderElection(
             regionGroupIds, CONF.getDataRegionConsensusProtocolClass());
@@ -855,18 +858,24 @@ public class LoadCache {
         ManagerMessages.REGIONELECTION_WAIT_FOR_LEADER_ELECTION_OF_REGIONGROUPS,
         regionGroupIdsToWaitForElection);
     while (System.currentTimeMillis() - startTime <= LEADER_ELECTION_WAITING_TIMEOUT) {
-      AtomicBoolean allRegionLeaderElected = new AtomicBoolean(true);
-      regionGroupIdsToWaitForElection.forEach(
-          regionGroupId -> {
-            if (!consensusGroupCacheMap.containsKey(regionGroupId)
-                || consensusGroupCacheMap.get(regionGroupId).isLeaderUnSelected()) {
-              allRegionLeaderElected.set(false);
-            }
-          });
-      if (allRegionLeaderElected.get()) {
-        LOGGER.info(
-            ManagerMessages.REGIONELECTION_THE_LEADER_OF_REGIONGROUPS_IS_ELECTED,
-            regionGroupIdsToWaitForElection);
+      boolean allRegionLeaderElected = true;
+      List<TConsensusGroupId> existingRegionGroupIds = new ArrayList<>();
+      for (TConsensusGroupId regionGroupId : regionGroupIdsToWaitForElection) {
+        if (isRegionGroupExists.test(regionGroupId)) {
+          existingRegionGroupIds.add(regionGroupId);
+          ConsensusGroupCache consensusGroupCache = consensusGroupCacheMap.get(regionGroupId);
+          if (consensusGroupCache == null || consensusGroupCache.isLeaderUnSelected()) {
+            allRegionLeaderElected = false;
+            break;
+          }
+        }
+      }
+      if (allRegionLeaderElected) {
+        if (!existingRegionGroupIds.isEmpty() || regionGroupIdsToWaitForElection.isEmpty()) {
+          LOGGER.info(
+              ManagerMessages.REGIONELECTION_THE_LEADER_OF_REGIONGROUPS_IS_ELECTED,
+              existingRegionGroupIds);
+        }
         return;
       }
       try {
