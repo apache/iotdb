@@ -93,23 +93,39 @@ def test_numpy_tablet_fixed_width_blob_padding():
     assert tablet.get_binary_values() == expected.get_binary_values()
 
 
-def test_numpy_tablet_blob_dtype_zero_initialization():
-    column = np.zeros(2, dtype=TSDataType.BLOB.np_dtype())
+@pytest.mark.parametrize("dtype", [TSDataType.BLOB.np_dtype(), [("payload", "S0")]])
+def test_numpy_tablet_blob_dtype_zero_initialization(dtype):
+    column = np.zeros(2, dtype=dtype)
     tablet = NumpyTablet(
         "root.sg.d", ["s"], [TSDataType.BLOB], [column], np.array([1, 2])
     )
     assert tablet.get_binary_values() == bytes(8)
 
 
-def test_numpy_tablet_single_field_blob_records():
+@pytest.mark.parametrize("id_type", ["i4", object])
+def test_numpy_tablet_single_field_blob_records(id_type):
     records = np.array(
-        [(1, b"ab"), (2, b"cd")], dtype=[("id", "i4"), ("payload", "S4")]
+        [(1, b"ab"), (2, b"c\x00de")], dtype=[("id", id_type), ("payload", "S4")]
     )
     column = records[["payload"]]
     types = [TSDataType.BLOB]
     tablet = NumpyTablet("root.sg.d", ["s"], types, [column], np.array([1, 2]))
-    expected = Tablet("root.sg.d", ["s"], types, [[b"ab"], [b"cd"]], [1, 2])
+    records["payload"] = b"new"
+    expected = Tablet("root.sg.d", ["s"], types, [[b"ab"], [b"c\x00de"]], [1, 2])
+    assert tablet.get_values()[0].dtype == np.dtype((bytes, records.itemsize))
     assert tablet.get_binary_values() == expected.get_binary_values()
+
+
+@pytest.mark.parametrize(
+    "column",
+    [
+        np.array([(b"longer than a pointer",)], dtype=[("payload", object)]),
+        np.array([(1, b"ab")], dtype=[("id", "i4"), ("payload", "S4")]),
+    ],
+)
+def test_numpy_tablet_rejects_unsupported_blob_records(column):
+    with pytest.raises(TypeError):
+        NumpyTablet("root.sg.d", ["s"], [TSDataType.BLOB], [column], np.array([1]))
 
 
 @pytest.mark.parametrize("cast_with_helper", [False, True])
