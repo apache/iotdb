@@ -941,6 +941,75 @@ public class SubscriptionReceiverV1Test {
   }
 
   @Test
+  public void testOldTableModelOwnerFencedAfterNetworkPartitionAndTopicOwnerTransfer() {
+    final String topicName = "topic-" + UUID.randomUUID();
+    final String consumerGroupId = "group-" + UUID.randomUUID();
+    final String oldConsumerId = "consumer-" + UUID.randomUUID();
+    final String newConsumerId = "consumer-" + UUID.randomUUID();
+    final ConsumerConfig oldOwnerConsumer =
+        createConsumerConfig(1_000L, "owner1", 5L, oldConsumerId, consumerGroupId);
+    final ConsumerConfig newOwnerConsumer =
+        createConsumerConfig(1_000L, "owner2", 6L, newConsumerId, consumerGroupId);
+    oldOwnerConsumer
+        .getAttribute()
+        .put(ConsumerConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TABLE_VALUE);
+    newOwnerConsumer
+        .getAttribute()
+        .put(ConsumerConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TABLE_VALUE);
+
+    final ConsumerGroupMeta consumerGroupMeta =
+        new ConsumerGroupMeta(
+            consumerGroupId,
+            System.currentTimeMillis(),
+            new ConsumerMeta(
+                oldConsumerId, System.currentTimeMillis(), oldOwnerConsumer.getAttribute()));
+    consumerGroupMeta.addConsumer(
+        new ConsumerMeta(
+            newConsumerId, System.currentTimeMillis(), newOwnerConsumer.getAttribute()));
+    Assert.assertNull(
+        SubscriptionAgent.consumer().handleSingleConsumerGroupMetaChanges(consumerGroupMeta));
+    final TopicMeta topicMeta = createTableTopicMeta(topicName, "owner1", 5L);
+    Assert.assertNull(SubscriptionAgent.topic().handleSingleTopicMetaChanges(topicMeta));
+
+    try {
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName).getCode());
+
+      final TopicMeta transferredTopicMeta = topicMeta.deepCopy();
+      transferredTopicMeta.transferOwner("owner2", 6L);
+      Assert.assertNull(
+          SubscriptionAgent.topic().handleSingleTopicMetaChanges(transferredTopicMeta));
+
+      Assert.assertEquals(
+          TSStatusCode.SUBSCRIPTION_OWNER_FENCED.getStatusCode(),
+          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName).getCode());
+      Assert.assertEquals(
+          TSStatusCode.SUBSCRIPTION_OWNER_FENCED.getStatusCode(),
+          SubscriptionAgent.topic()
+              .checkTopicOwners(oldOwnerConsumer, Collections.singleton(topicName))
+              .getCode());
+      Assert.assertNotNull(
+          SubscriptionAgent.topic()
+              .handleSingleTopicMetaChanges(createTableTopicMeta(topicName, "owner1", 5L)));
+      Assert.assertEquals(
+          TSStatusCode.SUBSCRIPTION_OWNER_FENCED.getStatusCode(),
+          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName).getCode());
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          SubscriptionAgent.topic().checkTopicOwner(newOwnerConsumer, topicName).getCode());
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          SubscriptionAgent.topic()
+              .checkTopicOwners(newOwnerConsumer, Collections.singleton(topicName))
+              .getCode());
+    } finally {
+      SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
+      SubscriptionAgent.topic().handleDropTopic(topicName, true);
+    }
+  }
+
+  @Test
   @SuppressWarnings("unchecked")
   public void testFencedOwnerHeartbeatDoesNotRefreshBufferedEventLeases() throws Exception {
     final String topicName = "topic-" + UUID.randomUUID();
@@ -1009,6 +1078,15 @@ public class SubscriptionReceiverV1Test {
   private TopicMeta createTopicMeta(
       final String topicName, final String ownerId, final long ownerEpoch) {
     final Map<String, String> topicAttributes = new HashMap<>();
+    topicAttributes.put(TopicConstant.OWNER_ID_KEY, ownerId);
+    topicAttributes.put(TopicConstant.OWNER_EPOCH_KEY, String.valueOf(ownerEpoch));
+    return new TopicMeta(topicName, 1, topicAttributes);
+  }
+
+  private TopicMeta createTableTopicMeta(
+      final String topicName, final String ownerId, final long ownerEpoch) {
+    final Map<String, String> topicAttributes = new HashMap<>();
+    topicAttributes.put(SystemConstant.SQL_DIALECT_KEY, SystemConstant.SQL_DIALECT_TABLE_VALUE);
     topicAttributes.put(TopicConstant.OWNER_ID_KEY, ownerId);
     topicAttributes.put(TopicConstant.OWNER_EPOCH_KEY, String.valueOf(ownerEpoch));
     return new TopicMeta(topicName, 1, topicAttributes);
