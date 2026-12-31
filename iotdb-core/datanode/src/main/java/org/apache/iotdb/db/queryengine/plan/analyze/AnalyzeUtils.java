@@ -551,18 +551,19 @@ public class AnalyzeUtils {
       final MPPQueryContext context,
       final Runnable restoreSchemaValidationState,
       final Supplier<List<DataPartitionQueryParam>> schemaRevalidation) {
-    List<DataPartitionQueryParam> validatedQueryParams;
-    do {
+    try {
       if (restoreSchemaValidationState != null) {
         restoreSchemaValidationState.run();
       }
       analysis.setFailStatus(null);
-      validatedQueryParams = schemaRevalidation.get();
-      if (analysis.isFinishQueryAfterAnalyze()) {
-        return validatedQueryParams;
+      return schemaRevalidation.get();
+    } finally {
+      // Auto-creation during this pass can set the signal again. The schema validator incorporates
+      // that result into the current statement, so do not restart analysis from its old state.
+      if (context != null) {
+        context.consumeSchemaValidationLockReleased();
       }
-    } while (context != null && context.consumeSchemaValidationLockReleased());
-    return validatedQueryParams;
+    }
   }
 
   private static boolean sameDataPartitionQueryParams(

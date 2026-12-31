@@ -471,6 +471,57 @@ public class AnalyzeUtilsTest {
     assertSame(revalidatedPartition, analysis.getDataPartitionInfo());
   }
 
+  @Test
+  public void testSchemaRevalidationDoesNotRepeatForLockReleaseDuringValidation() throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("auto_create_revalidation"));
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final List<DataPartitionQueryParam> queryParams =
+        Collections.singletonList(
+            new DataPartitionQueryParam(
+                IDeviceID.Factory.DEFAULT_FACTORY.create("root.sg.d1"),
+                Collections.singletonList(new TTimePartitionSlot(1))));
+    final DataPartition partition = Mockito.mock(DataPartition.class);
+    final AtomicInteger revalidationCount = new AtomicInteger();
+    final AnalyzeUtils.DataPartitionQueryFunc partitionQueryFunc =
+        new AnalyzeUtils.DataPartitionQueryFunc() {
+          @Override
+          public DataPartition queryDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            throw new AssertionError("The cached data partition should be used");
+          }
+
+          @Override
+          public DataPartition getCachedDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            return partition;
+          }
+        };
+    final Analysis analysis = new Analysis();
+
+    lockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    context.markSchemaValidationLockReleased();
+    try {
+      AnalyzeUtils.analyzeDataPartition(
+          analysis,
+          queryParams,
+          "user",
+          partitionQueryFunc,
+          context,
+          () -> {
+            if (revalidationCount.incrementAndGet() == 1) {
+              context.markSchemaValidationLockReleased();
+            }
+            return queryParams;
+          });
+    } finally {
+      lockManager.releaseReadLock(context);
+    }
+
+    assertEquals(1, revalidationCount.get());
+    assertFalse(context.consumeSchemaValidationLockReleased());
+    assertSame(partition, analysis.getDataPartitionInfo());
+  }
+
   private static DataPartition invalidateCacheAndReturnStalePartition(
       AtomicLong cacheGeneration, DataPartition stalePartition) {
     cacheGeneration.incrementAndGet();
