@@ -21,6 +21,7 @@ package org.apache.iotdb.commons.pipe.sink.payload.iotconsensusv2.request;
 
 import org.apache.iotdb.common.rpc.thrift.TConsensusGroupId;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.consensus.iotconsensusv2.thrift.TCommitId;
 import org.apache.iotdb.consensus.iotconsensusv2.thrift.TIoTConsensusV2TransferReq;
 
@@ -117,29 +118,30 @@ public abstract class IoTConsensusV2TransferFileSealWithModReq extends TIoTConse
 
   public IoTConsensusV2TransferFileSealWithModReq translateFromTIoTConsensusV2TransferReq(
       TIoTConsensusV2TransferReq req) {
-    int size = ReadWriteIOUtils.readInt(req.body);
-    fileNames = new ArrayList<>(size);
+    int size = PipeTransferBodyReader.readNonNegativeInt(req.body);
+    fileNames = new ArrayList<>(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      fileNames.add(ReadWriteIOUtils.readString(req.body));
+      fileNames.add(PipeTransferBodyReader.readString(req.body));
     }
 
-    size = ReadWriteIOUtils.readInt(req.body);
-    fileLengths = new ArrayList<>(size);
+    size = PipeTransferBodyReader.readNonNegativeInt(req.body);
+    fileLengths = new ArrayList<>(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      fileLengths.add(ReadWriteIOUtils.readLong(req.body));
+      fileLengths.add(PipeTransferBodyReader.readLong(req.body));
     }
 
-    size = ReadWriteIOUtils.readInt(req.body);
-    pointCounts = new ArrayList<>(size);
+    size = PipeTransferBodyReader.readNonNegativeInt(req.body);
+    pointCounts = new ArrayList<>(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      pointCounts.add(ReadWriteIOUtils.readLong(req.body));
+      pointCounts.add(PipeTransferBodyReader.readLong(req.body));
     }
 
-    size = ReadWriteIOUtils.readInt(req.body);
-    parameters = Maps.newHashMapWithExpectedSize(size);
+    size = PipeTransferBodyReader.readNonNegativeInt(req.body);
+    parameters =
+        Maps.newHashMapWithExpectedSize(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      final String key = ReadWriteIOUtils.readString(req.body);
-      final String value = ReadWriteIOUtils.readString(req.body);
+      final String key = PipeTransferBodyReader.readString(req.body);
+      final String value = PipeTransferBodyReader.readString(req.body);
       parameters.put(key, value);
     }
 

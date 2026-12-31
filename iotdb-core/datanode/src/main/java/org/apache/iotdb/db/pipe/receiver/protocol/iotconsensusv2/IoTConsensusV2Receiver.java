@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.consensus.index.ProgressIndexType;
 import org.apache.iotdb.commons.disk.FolderManager;
 import org.apache.iotdb.commons.disk.strategy.DirectoryStrategyType;
 import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
+import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.pipe.receiver.IoTDBReceiverAgent;
 import org.apache.iotdb.commons.pipe.receiver.PipeReceiverFilePathUtils;
 import org.apache.iotdb.commons.pipe.sink.payload.iotconsensusv2.request.IoTConsensusV2RequestType;
@@ -579,16 +580,32 @@ public class IoTConsensusV2Receiver {
 
       // Any of the transferred files cannot be empty, or else the receiver
       // will not sense this file because no pieces are sent
+      final String tsFileName =
+          req.getFileNames().isEmpty()
+              ? null
+              : req.getFileNames().get(req.getFileNames().size() - 1);
       for (int i = 0; i < req.getFileNames().size(); ++i) {
+        final String fileName = req.getFileNames().get(i);
+        if (i < req.getFileNames().size() - 1
+            && !PipeReceiverFilePathUtils.isExpectedModSidecarFileName(fileName, tsFileName)) {
+          final TSStatus status =
+              RpcUtils.getStatus(
+                  TSStatusCode.IOT_CONSENSUS_V2_TRANSFER_FILE_ERROR,
+                  String.format(
+                      PipeMessages
+                          .INVALID_MODIFICATION_FILE_NAME_ARG_FOR_TSFILE_ARG_EXPECTED_ARG_OR_ARG_B5CCC358,
+                      fileName,
+                      tsFileName,
+                      tsFileName + PipeReceiverFilePathUtils.LEGACY_MOD_FILE_SUFFIX,
+                      tsFileName + PipeReceiverFilePathUtils.MOD_FILE_SUFFIX));
+          LOGGER.warn(status.getMessage());
+          return new TIoTConsensusV2TransferResp(status);
+        }
         final TIoTConsensusV2TransferResp resp =
             i == req.getFileNames().size() - 1
-                ? checkFinalFileSeal(
-                    tsFileWriter, req.getFileNames().get(i), req.getFileLengths().get(i))
+                ? checkFinalFileSeal(tsFileWriter, fileName, req.getFileLengths().get(i))
                 : checkNonFinalFileSeal(
-                    tsFileWriter,
-                    files.get(i),
-                    req.getFileNames().get(i),
-                    req.getFileLengths().get(i));
+                    tsFileWriter, files.get(i), fileName, req.getFileLengths().get(i));
         if (Objects.nonNull(resp)) {
           return resp;
         }

@@ -724,6 +724,9 @@ public final class PipeMessages {
   public static final String RECEIVER_FAILED_SEAL_FILE_LENGTH_INCORRECT =
       "接收器 id = %s：封存文件 %s 失败，文件长度不正确。"
           + "原始文件长度为 %s，但接收文件长度为 %s。";
+  public static final String
+      INVALID_MODIFICATION_FILE_NAME_ARG_FOR_TSFILE_ARG_EXPECTED_ARG_OR_ARG_B5CCC358 =
+          "无效的修改文件名 %s（TsFile：%s），期望 %s 或 %s。";
   public static final String RECEIVER_SEAL_FILE_SUCCESS =
       "接收器 id = {}：封存文件 {} 成功。";
   public static final String RECEIVER_FAILED_SEAL_FILE =
@@ -1098,4 +1101,13 @@ public final class PipeMessages {
 
   public static final String EXCEPTION_UDP_SEND_INTERVAL_MUST_BE_NON_NEGATIVE_BUT_GOT_ARG_36D41687 =
       "UDP 发送间隔必须为非负数，实际为 %d。";
+  public static final String
+      EXCEPTION_PIPE_TRANSFER_BODY_INSUFFICIENT_BYTES_NEED_ARG_REMAINING_ARG_5D68E787 =
+          "管道传输请求体字节数不足：需要 %d，剩余 %d。";
+  public static final String
+      EXCEPTION_PIPE_TRANSFER_BODY_CONTAINS_A_NEGATIVE_SIZE_ARG_30D0111D =
+          "管道传输请求体包含负数大小：%d。";
+  public static final String
+      EXCEPTION_PIPE_TRANSFER_BODY_DECLARES_LENGTH_ARG_BUT_ONLY_ARG_BYTES_REMAIN_C54C2400 =
+          "管道传输请求体声明的长度 %d 超过剩余字节数 %d。";
 }

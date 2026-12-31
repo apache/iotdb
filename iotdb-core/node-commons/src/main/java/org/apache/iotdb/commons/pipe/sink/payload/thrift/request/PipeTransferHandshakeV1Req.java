@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.tsfile.utils.PublicBAOS;
@@ -58,7 +59,7 @@ public abstract class PipeTransferHandshakeV1Req extends TPipeTransferReq {
 
   protected final PipeTransferHandshakeV1Req translateFromTPipeTransferReq(
       TPipeTransferReq transferReq) {
-    timestampPrecision = ReadWriteIOUtils.readString(transferReq.body.duplicate());
+    timestampPrecision = PipeTransferBodyReader.readString(transferReq.body.duplicate());
 
     version = transferReq.version;
     type = transferReq.type;

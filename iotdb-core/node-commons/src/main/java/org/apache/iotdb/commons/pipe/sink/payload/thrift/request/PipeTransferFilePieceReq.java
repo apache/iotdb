@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.tsfile.utils.Binary;
@@ -76,9 +77,9 @@ public abstract class PipeTransferFilePieceReq extends TPipeTransferReq {
   protected final PipeTransferFilePieceReq translateFromTPipeTransferReq(
       TPipeTransferReq transferReq) {
 
-    fileName = ReadWriteIOUtils.readString(transferReq.body);
-    startWritingOffset = ReadWriteIOUtils.readLong(transferReq.body);
-    filePiece = ReadWriteIOUtils.readBinary(transferReq.body).getValues();
+    fileName = PipeTransferBodyReader.readString(transferReq.body);
+    startWritingOffset = PipeTransferBodyReader.readLong(transferReq.body);
+    filePiece = PipeTransferBodyReader.readBinary(transferReq.body);
 
     version = transferReq.version;
     type = transferReq.type;

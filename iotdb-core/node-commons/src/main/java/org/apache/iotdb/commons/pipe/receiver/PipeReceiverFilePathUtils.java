@@ -26,8 +26,19 @@ import java.nio.file.Path;
 
 public final class PipeReceiverFilePathUtils {
 
+  public static final String LEGACY_MOD_FILE_SUFFIX = ".mods";
+  public static final String MOD_FILE_SUFFIX = ".mods2";
+
   private PipeReceiverFilePathUtils() {
     // Utility class
+  }
+
+  public static boolean isExpectedModSidecarFileName(
+      final String fileName, final String tsFileName) {
+    return tsFileName != null
+        && fileName != null
+        && (fileName.equals(tsFileName + LEGACY_MOD_FILE_SUFFIX)
+            || fileName.equals(tsFileName + MOD_FILE_SUFFIX));
   }
 
   public static Path resolveFilePath(final Path baseDir, final String fileName) throws IOException {

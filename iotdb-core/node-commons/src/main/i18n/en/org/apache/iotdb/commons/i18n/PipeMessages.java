@@ -746,6 +746,9 @@ public final class PipeMessages {
   public static final String RECEIVER_FAILED_SEAL_FILE_LENGTH_INCORRECT =
       "Receiver id = %s: Failed to seal file %s, because the length of file is not correct. "
           + "The original file has length %s, but receiver file has length %s.";
+  public static final String
+      INVALID_MODIFICATION_FILE_NAME_ARG_FOR_TSFILE_ARG_EXPECTED_ARG_OR_ARG_B5CCC358 =
+          "Invalid modification file name %s for TsFile %s, expected %s or %s.";
   public static final String RECEIVER_SEAL_FILE_SUCCESS =
       "Receiver id = {}: Seal file {} successfully.";
   public static final String RECEIVER_FAILED_SEAL_FILE =
@@ -1143,4 +1146,13 @@ public final class PipeMessages {
 
   public static final String EXCEPTION_UDP_SEND_INTERVAL_MUST_BE_NON_NEGATIVE_BUT_GOT_ARG_36D41687 =
       "UDP send interval must be non-negative, but got %d.";
+  public static final String
+      EXCEPTION_PIPE_TRANSFER_BODY_INSUFFICIENT_BYTES_NEED_ARG_REMAINING_ARG_5D68E787 =
+          "Pipe transfer body has insufficient bytes: need %d, remaining %d.";
+  public static final String
+      EXCEPTION_PIPE_TRANSFER_BODY_CONTAINS_A_NEGATIVE_SIZE_ARG_30D0111D =
+          "Pipe transfer body contains a negative size: %d.";
+  public static final String
+      EXCEPTION_PIPE_TRANSFER_BODY_DECLARES_LENGTH_ARG_BUT_ONLY_ARG_BYTES_REMAIN_C54C2400 =
+          "Pipe transfer body declares length %d, but only %d bytes remain.";
 }

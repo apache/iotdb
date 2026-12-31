@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.Maps;
@@ -64,11 +65,12 @@ public abstract class PipeTransferHandshakeV2Req extends TPipeTransferReq {
   protected final PipeTransferHandshakeV2Req translateFromTPipeTransferReq(
       TPipeTransferReq transferReq) {
     final ByteBuffer bodyBuffer = transferReq.body.duplicate();
-    final int size = ReadWriteIOUtils.readInt(bodyBuffer);
-    Map<String, String> params = Maps.newHashMapWithExpectedSize(size);
+    final int size = PipeTransferBodyReader.readNonNegativeInt(bodyBuffer);
+    Map<String, String> params =
+        Maps.newHashMapWithExpectedSize(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      final String key = ReadWriteIOUtils.readString(bodyBuffer);
-      final String value = ReadWriteIOUtils.readString(bodyBuffer);
+      final String key = PipeTransferBodyReader.readString(bodyBuffer);
+      final String value = PipeTransferBodyReader.readString(bodyBuffer);
       params.put(key, value);
     }
     this.params = params;

@@ -36,9 +36,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 
 public abstract class ModEntry
     implements StreamSerializable, BufferSerializable, Comparable<ModEntry>, Accountable {
+
+  private static final int MAX_INITIAL_CAPACITY = 100;
+  private static final int STRING_BUFFER_SIZE = 100;
 
   protected ModType modType;
   protected TimeRange timeRange;
@@ -129,6 +135,146 @@ public abstract class ModEntry
   public abstract PartialPath keyOfPatternTree();
 
   public abstract ModEntry clone();
+
+  static String readString(InputStream stream) throws IOException {
+    final int length = readVarInt(stream);
+    if (length < 0) {
+      return null;
+    }
+    if (length == 0) {
+      return "";
+    }
+    byte[] bytes = new byte[Math.min(length, STRING_BUFFER_SIZE)];
+    int read = 0;
+    while (read < length) {
+      if (read == bytes.length) {
+        bytes = Arrays.copyOf(bytes, (int) Math.min((long) length, (long) bytes.length * 2));
+      }
+      final int count = stream.readNBytes(bytes, read, bytes.length - read);
+      if (count == 0) {
+        throw new EOFException(
+            String.format(
+                StorageEngineMessages
+                    .INVALID_MODIFICATION_ENTRY_STRING_LENGTH_ARG_EXCEEDS_THE_AVAILABLE_ARG_BYTES_06BBF2EA,
+                length,
+                read));
+      }
+      read += count;
+    }
+    return new String(bytes, 0, length, TSFileConfig.STRING_CHARSET);
+  }
+
+  static String readString(ByteBuffer buffer) {
+    if (!buffer.hasRemaining()) {
+      throw new IllegalArgumentException(
+          StorageEngineMessages.UNEXPECTED_END_OF_MODIFICATION_ENTRY_48401408);
+    }
+    final int length = ReadWriteForEncodingUtils.readVarInt(buffer);
+    if (length < 0) {
+      return null;
+    }
+    if (length == 0) {
+      return "";
+    }
+    if (length > buffer.remaining()) {
+      throw new IllegalArgumentException(
+          String.format(
+              StorageEngineMessages
+                  .INVALID_MODIFICATION_ENTRY_STRING_LENGTH_ARG_EXCEEDS_THE_AVAILABLE_ARG_BYTES_06BBF2EA,
+              length,
+              buffer.remaining()));
+    }
+    final byte[] bytes = new byte[length];
+    buffer.get(bytes, 0, length);
+    return new String(bytes, TSFileConfig.STRING_CHARSET);
+  }
+
+  static IDeviceID readDeviceID(InputStream stream) throws IOException {
+    return readDeviceID(stream, readUnsignedVarInt(stream));
+  }
+
+  private static IDeviceID readDeviceID(final InputStream stream, final int segmentCount)
+      throws IOException {
+    if (segmentCount < 0) {
+      throw new IOException(
+          String.format(
+              StorageEngineMessages.INVALID_MODIFICATION_ENTRY_COUNT_ARG_IS_NEGATIVE_817142F9,
+              segmentCount));
+    }
+    if (segmentCount == 0) {
+      return IDeviceID.Factory.DEFAULT_FACTORY.create(new String[] {""});
+    }
+    final List<String> segments = new ArrayList<>(Math.min(segmentCount, MAX_INITIAL_CAPACITY));
+    for (int i = 0; i < segmentCount; i++) {
+      segments.add(readString(stream));
+    }
+    return IDeviceID.Factory.DEFAULT_FACTORY.create(segments.toArray(new String[0]));
+  }
+
+  static IDeviceID readDeviceID(ByteBuffer buffer) {
+    if (!buffer.hasRemaining()) {
+      throw new IllegalArgumentException(
+          StorageEngineMessages.UNEXPECTED_END_OF_MODIFICATION_ENTRY_48401408);
+    }
+    final int segmentCount = ReadWriteForEncodingUtils.readUnsignedVarInt(buffer);
+    if (segmentCount < 0) {
+      throw new IllegalArgumentException(
+          String.format(
+              StorageEngineMessages.INVALID_MODIFICATION_ENTRY_COUNT_ARG_IS_NEGATIVE_817142F9,
+              segmentCount));
+    }
+    if (segmentCount == 0) {
+      return IDeviceID.Factory.DEFAULT_FACTORY.create(new String[] {""});
+    }
+    final List<String> segments = new ArrayList<>(Math.min(segmentCount, MAX_INITIAL_CAPACITY));
+    for (int i = 0; i < segmentCount; i++) {
+      segments.add(readString(buffer));
+    }
+    return IDeviceID.Factory.DEFAULT_FACTORY.create(segments.toArray(new String[0]));
+  }
+
+  private static int readVarInt(InputStream stream) throws IOException {
+    int value = 0;
+    int shift = 0;
+    while (true) {
+      final int b = stream.read();
+      if (b < 0) {
+        throw new EOFException(StorageEngineMessages.UNEXPECTED_END_OF_MODIFICATION_ENTRY_48401408);
+      }
+      value |= (b & 0x7F) << shift;
+      if ((b & 0x80) == 0) {
+        break;
+      }
+      shift += 7;
+      if (shift > 28) {
+        throw new IOException(StorageEngineMessages.INVALID_MODIFICATION_ENTRY_VARINT_1C0920AD);
+      }
+    }
+    int result = value >>> 1;
+    if ((value & 1) != 0) {
+      result = ~result;
+    }
+    return result;
+  }
+
+  private static int readUnsignedVarInt(InputStream stream) throws IOException {
+    int value = 0;
+    int shift = 0;
+    while (true) {
+      final int b = stream.read();
+      if (b < 0) {
+        throw new EOFException(StorageEngineMessages.UNEXPECTED_END_OF_MODIFICATION_ENTRY_48401408);
+      }
+      value |= (b & 0x7F) << shift;
+      if ((b & 0x80) == 0) {
+        return value;
+      }
+      shift += 7;
+      if (shift > 28) {
+        throw new IOException(StorageEngineMessages.INVALID_MODIFICATION_ENTRY_VARINT_1C0920AD);
+      }
+    }
+  }
 
   public static ModEntry createFrom(InputStream stream) throws IOException {
     ModType modType = ModType.deserialize(stream);

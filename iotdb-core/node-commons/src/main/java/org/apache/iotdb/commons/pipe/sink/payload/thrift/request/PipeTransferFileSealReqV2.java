@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.commons.pipe.sink.payload.thrift.request;
 
+import org.apache.iotdb.commons.pipe.sink.payload.thrift.common.PipeTransferBodyReader;
 import org.apache.iotdb.service.rpc.thrift.TPipeTransferReq;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.Maps;
@@ -100,23 +101,24 @@ public abstract class PipeTransferFileSealReqV2 extends TPipeTransferReq {
   }
 
   public PipeTransferFileSealReqV2 translateFromTPipeTransferReq(final TPipeTransferReq req) {
-    int size = ReadWriteIOUtils.readInt(req.body);
-    fileNames = new ArrayList<>(size);
+    int size = PipeTransferBodyReader.readNonNegativeInt(req.body);
+    fileNames = new ArrayList<>(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      fileNames.add(ReadWriteIOUtils.readString(req.body));
+      fileNames.add(PipeTransferBodyReader.readString(req.body));
     }
 
-    size = ReadWriteIOUtils.readInt(req.body);
-    fileLengths = new ArrayList<>(size);
+    size = PipeTransferBodyReader.readNonNegativeInt(req.body);
+    fileLengths = new ArrayList<>(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      fileLengths.add(ReadWriteIOUtils.readLong(req.body));
+      fileLengths.add(PipeTransferBodyReader.readLong(req.body));
     }
 
-    size = ReadWriteIOUtils.readInt(req.body);
-    parameters = Maps.newHashMapWithExpectedSize(size);
+    size = PipeTransferBodyReader.readNonNegativeInt(req.body);
+    parameters =
+        Maps.newHashMapWithExpectedSize(PipeTransferBodyReader.cappedInitialCapacity(size));
     for (int i = 0; i < size; ++i) {
-      final String key = ReadWriteIOUtils.readString(req.body);
-      final String value = ReadWriteIOUtils.readString(req.body);
+      final String key = PipeTransferBodyReader.readString(req.body);
+      final String value = PipeTransferBodyReader.readString(req.body);
       parameters.put(key, value);
     }
 
