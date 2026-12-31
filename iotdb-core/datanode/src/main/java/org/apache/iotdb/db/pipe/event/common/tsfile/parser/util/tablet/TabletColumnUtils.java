@@ -147,8 +147,12 @@ public final class TabletColumnUtils {
   static BitMap nullMarks(final Tablet tablet, final int columnIndex) {
     BitMap[] bitMaps = tablet.getBitMaps();
     if (bitMaps == null) {
-      bitMaps = new BitMap[tablet.getValues().length];
-      tablet.setBitMaps(bitMaps);
+      // Keep manual mode so growing the row count does not mark directly written values null.
+      tablet.initBitMaps();
+      bitMaps = tablet.getBitMaps();
+      // Preserve the sparse bitmap convention for columns without nulls.
+      Arrays.fill(bitMaps, 0, columnIndex, null);
+      Arrays.fill(bitMaps, columnIndex + 1, bitMaps.length, null);
     }
     if (bitMaps[columnIndex] == null) {
       bitMaps[columnIndex] = new BitMap(tablet.getMaxRowNumber());

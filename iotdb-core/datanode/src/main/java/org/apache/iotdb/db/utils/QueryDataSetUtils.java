@@ -645,7 +645,7 @@ public class QueryDataSetUtils {
     for (int columnIndex = 0; columnIndex < columns; columnIndex++) {
       TSDataType type = types[columnIndex];
       if (type == TSDataType.VARIANT) {
-        values[columnIndex] = readVariantValuesFromBuffer(buffer, size, decodedSizeBudget);
+        values[columnIndex] = VariantArray.deserialize(buffer, size);
       } else if (type.isBinary()) {
         values[columnIndex] = readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget);
       } else {
@@ -658,41 +658,6 @@ public class QueryDataSetUtils {
                 .apply(buffer, size);
       }
     }
-    return values;
-  }
-
-  static VariantArray readVariantValuesFromBuffer(
-      ByteBuffer buffer, int size, DecodedSizeBudget budget) {
-    // Each row has a type code on the wire and an additional offset in memory.
-    validateBufferSize((long) size + 1, buffer.remaining());
-    long indexBytes =
-        getArrayAllocationSize(size, Byte.BYTES) + getArrayAllocationSize(size, Integer.BYTES);
-    budget.addToBudget(budget.decodedAllocationSize, indexBytes);
-    ByteBuffer input = buffer.slice();
-    if (budget.maximumSize != Long.MAX_VALUE) {
-      // Account for offsets and binary objects that are absent from the wire before copying
-      // variable-length payloads. Charge the actual retained size once decoding succeeds.
-      long overhead = indexBytes - size;
-      for (int row = 0; row < size; row++) {
-        byte code = input.get(row);
-        if (code == TSDataType.TEXT.getType()
-            || code == TSDataType.STRING.getType()
-            || code == TSDataType.BLOB.getType()
-            || code == TSDataType.OBJECT.getType()) {
-          overhead +=
-              ARRAY_REFERENCE_SIZE
-                  + BINARY_INSTANCE_SIZE_ESTIMATE
-                  + ARRAY_HEADER_SIZE
-                  - Integer.BYTES;
-        }
-      }
-      long available =
-          budget.maximumSize - budget.addToBudget(budget.decodedAllocationSize, overhead);
-      input.limit((int) Math.min(input.remaining(), available));
-    }
-    VariantArray values = VariantArray.deserialize(input, size);
-    budget.consumeDecodedAllocation(values.ramBytesUsed());
-    buffer.position(buffer.position() + input.position());
     return values;
   }
 
