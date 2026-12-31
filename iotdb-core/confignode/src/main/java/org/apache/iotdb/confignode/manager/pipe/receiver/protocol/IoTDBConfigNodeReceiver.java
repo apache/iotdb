@@ -594,16 +594,44 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
         triggerName = ((DeleteTriggerInTablePlan) plan).getTriggerName();
         return checkGlobalStatus(userEntity, PrivilegeType.USE_TRIGGER, triggerName, true);
       case PipeCreateTableOrView:
-        return checkTableStatus(
-            userEntity,
-            PrivilegeType.CREATE,
-            ((PipeCreateTableOrViewPlan) plan).getDatabase(),
-            ((PipeCreateTableOrViewPlan) plan).getTable().getTableName());
+        final PipeCreateTableOrViewPlan createPlan = (PipeCreateTableOrViewPlan) plan;
+        status =
+            checkTableStatus(
+                userEntity,
+                PrivilegeType.CREATE,
+                createPlan.getDatabase(),
+                createPlan.getTable().getTableName());
+        if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          return status;
+        }
+        return TreeViewSchema.isTreeViewTable(createPlan.getTable())
+            ? checkTreeViewPathReadStatus(userEntity, createPlan.getTable())
+            : status;
+      case SetTableProperties:
+        status =
+            checkTableStatus(
+                userEntity,
+                PrivilegeType.ALTER,
+                ((SetTablePropertiesPlan) plan).getDatabase(),
+                ((SetTablePropertiesPlan) plan).getTableName());
+        if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          return status;
+        }
+        return checkTablePropertyKeys(((SetTablePropertiesPlan) plan).getProperties(), false);
+      case SetViewProperties:
+        status =
+            checkTableStatus(
+                userEntity,
+                PrivilegeType.ALTER,
+                ((SetViewPropertiesPlan) plan).getDatabase(),
+                ((SetViewPropertiesPlan) plan).getTableName());
+        if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+          return status;
+        }
+        return checkTablePropertyKeys(((SetViewPropertiesPlan) plan).getProperties(), true);
       case AddTableColumn:
       case AddViewColumn:
-      case SetTableProperties:
       case SetTableColumnProperties:
-      case SetViewProperties:
       case CommitDeleteColumn:
       case CommitDeleteViewColumn:
       case SetTableComment:
@@ -907,6 +935,36 @@ public class IoTDBConfigNodeReceiver extends IoTDBFileReceiver {
           () -> tableName);
     }
     return result;
+  }
+
+  private TSStatus checkTreeViewPathReadStatus(
+      final IAuditEntity userEntity, final TsTable treeView) {
+    // Creating a tree-to-table view in SQL requires READ_SCHEMA and READ_DATA on the source tree
+    // path. Pipe plans must enforce the same check because the view exposes the tree series.
+    final List<PartialPath> paths =
+        Collections.singletonList(TreeViewSchema.getPrefixPattern(treeView));
+    final TSStatus readSchemaStatus =
+        checkPathsStatus(userEntity, PrivilegeType.READ_SCHEMA, paths, false);
+    if (readSchemaStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      return readSchemaStatus;
+    }
+    return checkPathsStatus(userEntity, PrivilegeType.READ_DATA, paths, true);
+  }
+
+  private static TSStatus checkTablePropertyKeys(
+      final Map<String, String> properties, final boolean isView) {
+    if (Objects.isNull(properties)) {
+      return StatusUtils.OK;
+    }
+    for (final String key : properties.keySet()) {
+      if (Objects.isNull(key) || !TsTable.TABLE_ALLOWED_PROPERTIES.contains(key)) {
+        return RpcUtils.getStatus(TSStatusCode.NO_PERMISSION);
+      }
+      if (isView && TsTable.NEED_LAST_CACHE_PROPERTY.equals(key)) {
+        return RpcUtils.getStatus(TSStatusCode.NO_PERMISSION);
+      }
+    }
+    return StatusUtils.OK;
   }
 
   private TSStatus executePlan(final ConfigPhysicalPlan plan) throws ConsensusException {
