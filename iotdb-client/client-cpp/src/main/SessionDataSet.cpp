@@ -232,20 +232,6 @@ SessionDataSet::DataIterator::getDate(const std::string& columnName) {
   return iotdbRpcDataSet_->getDate(columnName);
 }
 
-Optional<Field> SessionDataSet::DataIterator::getVariantByIndex(int32_t columnIndex) {
-  if (iotdbRpcDataSet_->isNullByIndex(columnIndex)) {
-    return Optional<Field>::none();
-  }
-  return Optional<Field>(iotdbRpcDataSet_->getVariantByIndex(columnIndex));
-}
-
-Optional<Field> SessionDataSet::DataIterator::getVariant(const std::string& columnName) {
-  if (iotdbRpcDataSet_->isNullByColumnName(columnName)) {
-    return Optional<Field>::none();
-  }
-  return Optional<Field>(iotdbRpcDataSet_->getVariant(columnName));
-}
-
 int32_t SessionDataSet::DataIterator::findColumn(const std::string& columnName) {
   return iotdbRpcDataSet_->findColumn(columnName);
 }
@@ -293,9 +279,6 @@ shared_ptr<RowRecord> SessionDataSet::constructRowRecordFromValueArray() {
       case TSDataType::STRING:
       case TSDataType::OBJECT:
         field.stringV = iotdbRpcDataSet_->getBinaryByIndex(columnIndex)->getStringValue();
-        break;
-      case TSDataType::VARIANT:
-        field = iotdbRpcDataSet_->getVariantByIndex(columnIndex);
         break;
       default:
         throw UnSupportedDataTypeException("Data type %s is not supported." + dataType);

@@ -261,12 +261,12 @@ Optional<IoTDBDate> SessionDataSet::DataIterator::getDate(const std::string& col
 
 Optional<Field> SessionDataSet::DataIterator::getVariantByIndex(int32_t columnIndex) {
   const Field& field = impl_->iotdbRpcDataSet_->getVariantByIndex(columnIndex);
-  return Optional<Field>(field);
+  return field.isNull() ? Optional<Field>::none() : Optional<Field>::of(field);
 }
 
 Optional<Field> SessionDataSet::DataIterator::getVariant(const std::string& columnName) {
   const Field& field = impl_->iotdbRpcDataSet_->getVariant(columnName);
-  return Optional<Field>(field);
+  return field.isNull() ? Optional<Field>::none() : Optional<Field>::of(field);
 }
 
 int32_t SessionDataSet::DataIterator::findColumn(const std::string& columnName) {
@@ -295,6 +295,9 @@ shared_ptr<RowRecord> SessionDataSet::constructRowRecordFromValueArray() {
       TSDataType::TSDataType dataType = impl_->iotdbRpcDataSet_->getDataType(columnName);
       field.dataType = dataType;
       switch (dataType) {
+      case TSDataType::VARIANT:
+        field = impl_->iotdbRpcDataSet_->getVariant(columnName);
+        break;
       case TSDataType::BOOLEAN:
         field.boolV = impl_->iotdbRpcDataSet_->getBoolean(columnName);
         break;

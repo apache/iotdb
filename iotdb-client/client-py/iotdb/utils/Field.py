@@ -16,6 +16,8 @@
 # under the License.
 #
 
+from decimal import Decimal, ROUND_HALF_UP
+
 # for package
 from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.tsfile.utils.date_utils import parse_int_to_date
@@ -27,12 +29,15 @@ import pandas as pd
 def _format_object_string(value):
     """Formats an OBJECT wire payload ([8-byte big-endian size][internal path]) as a summary."""
     size = int.from_bytes(value[:8], "big")
-    units = ("B", "KB", "MB", "GB", "TB", "PB", "EB")
-    unit_index = 0
-    while size >= 1024 and unit_index < len(units) - 1:
-        size //= 1024
-        unit_index += 1
-    return "(Object) {} {}".format(size, units[unit_index])
+    if size < 1024:
+        return f"(Object) {size} B"
+    for unit, divisor in (("GB", 1024**3), ("MB", 1024**2), ("KB", 1024)):
+        if size >= divisor:
+            # Java Formatter rounds halfway values up, e.g. 1.125 KB to 1.13 KB.
+            amount = Decimal(str(size / divisor)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            return f"(Object) {amount} {unit}"
 
 
 def _cast_float_to_int(value, np_type):
@@ -102,12 +107,10 @@ class Field(object):
                 or output.get_data_type() == TSDataType.STRING
             ):
                 output.set_binary_value(field.get_binary_value())
-            elif (
-                output.get_data_type() == TSDataType.BLOB
-                or output.get_data_type() == TSDataType.OBJECT
-            ):
+            elif output.get_data_type() == TSDataType.BLOB:
                 output.set_binary_value(field.get_binary_value())
-            elif output.get_data_type() == TSDataType.VARIANT:
+            elif output.get_data_type() in (TSDataType.OBJECT, TSDataType.VARIANT):
+                # Keep the descriptor internally. Public binary reads reject OBJECT.
                 output.value = field.value
             else:
                 raise Exception(

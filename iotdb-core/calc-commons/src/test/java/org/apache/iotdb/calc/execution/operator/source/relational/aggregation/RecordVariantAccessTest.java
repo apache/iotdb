@@ -41,6 +41,32 @@ import java.util.List;
 /** Record.getVariant on VARIANT columns: TsPrimitiveType carries the runtime type per row. */
 public class RecordVariantAccessTest {
 
+  @Test
+  public void testVariantBinaryAndDateAccess() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 4);
+    builder.writeBinary(TSDataType.BLOB, new Binary(new byte[] {1, 2, 3}));
+    builder.writeBinary(TSDataType.OBJECT, new Binary(new byte[] {0, 0, 0, 0, 0, 0, 0, 42, 97}));
+    builder.writeInt(TSDataType.DATE, 20261225);
+    builder.appendNull();
+    Column column = builder.build();
+    assertBinaryAndDateAccess(new RecordIterator(List.of(column), List.of(VariantType.VARIANT), 4));
+    assertBinaryAndDateAccess(
+        new Slice(0, 4, new Column[] {column}, List.of(0), List.of(), List.of(Type.VARIANT))
+            .getRequiredRecordIterator(true));
+  }
+
+  private static void assertBinaryAndDateAccess(Iterator<Record> rows) {
+    Record blob = rows.next();
+    Assert.assertEquals("0x010203", blob.getString(0));
+    Assert.assertArrayEquals(new byte[] {1, 2, 3}, blob.getBinary(0).getValues());
+    Record object = rows.next();
+    Assert.assertEquals("(Object) 42 B", object.getString(0));
+    Assert.assertThrows(UnsupportedOperationException.class, () -> object.getBinary(0));
+    Assert.assertThrows(UnsupportedOperationException.class, () -> object.getObject(0));
+    Assert.assertEquals("2026-12-25", rows.next().getString(0));
+    Assert.assertNull(rows.next().getVariant(0));
+  }
+
   private static Column buildVariantColumn() {
     VariantColumnBuilder builder = new VariantColumnBuilder(null, 6);
     builder.writeInt(42);

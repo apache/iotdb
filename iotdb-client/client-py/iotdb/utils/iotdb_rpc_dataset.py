@@ -27,7 +27,7 @@ from iotdb.thrift.rpc.IClientRPCService import TSCloseOperationReq, TSFetchResul
 from iotdb.tsfile.utils.date_utils import parse_int_to_date
 from iotdb.tsfile.utils.tsblock_serde import deserialize
 from iotdb.utils.exception import IoTDBConnectionException
-from iotdb.utils.Field import VariantValue
+from iotdb.utils.Field import VariantValue, _format_object_string
 from iotdb.utils.IoTDBConstants import TSDataType
 from iotdb.utils.rpc_utils import convert_to_timestamp, verify_success
 from thrift.transport import TTransport
@@ -269,6 +269,11 @@ class IoTDBRpcDataSet(object):
                         [self._variant_to_python(value) for value in column_array],
                         dtype=object,
                     )
+                elif data_type == TSDataType.OBJECT:
+                    column_array = np.array(
+                        [_format_object_string(value) for value in column_array],
+                        dtype=object,
+                    )
                 if len(column_array) < array_length or (
                     data_type == 0 and null_indicator is not None
                 ):
@@ -436,8 +441,13 @@ class IoTDBRpcDataSet(object):
                         [self._variant_to_python(value) for value in column_array],
                         dtype=object,
                     )
-                # BOOLEAN, INT32, INT64, FLOAT, DOUBLE, BLOB, OBJECT
-                elif data_type in (0, 1, 2, 3, 4, 10, 12):
+                elif data_type == TSDataType.OBJECT:
+                    data_array = np.array(
+                        [_format_object_string(value) for value in column_array],
+                        dtype=object,
+                    )
+                # BOOLEAN, INT32, INT64, FLOAT, DOUBLE, BLOB
+                elif data_type in (0, 1, 2, 3, 4, 10):
                     data_array = column_array
                     if (
                         data_type != 10
@@ -525,7 +535,15 @@ class IoTDBRpcDataSet(object):
             elif v[0].dtype == bool:
                 result[k] = pd.Series(np.concatenate(v, axis=0)).astype("boolean")
             else:
-                result[k] = np.concatenate(v, axis=0)
+                values = np.concatenate(v, axis=0)
+                location = self.__column_index_2_tsblock_column_index_list[k]
+                if location >= 0 and self.__data_type_for_tsblock_column[location] in (
+                    TSDataType.OBJECT,
+                    TSDataType.VARIANT,
+                ):
+                    # Preserve SQL NULL as None even when pandas infers a string column.
+                    values = pd.Series(values, dtype=object)
+                result[k] = values
 
         df = pd.DataFrame(result)
         df.columns = self.__column_name_list

@@ -34,6 +34,8 @@ import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
+import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.junit.Test;
 
 import jakarta.ws.rs.core.Response;
@@ -42,6 +44,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Optional;
 import java.util.Queue;
 
@@ -95,6 +98,47 @@ public class QueryDataSetHandlerTest {
     assertEquals(TSStatusCode.QUERY_PROCESS_ERROR.getStatusCode(), status.getCode().intValue());
   }
 
+  @Test
+  public void testMixedVariantResults() throws Exception {
+    TsBlockBuilder builder = new TsBlockBuilder(List.of(TSDataType.VARIANT));
+    List<TsPrimitiveType> cells =
+        Arrays.asList(
+            TsPrimitiveType.getByType(TSDataType.INT32, 42),
+            TsPrimitiveType.getByType(
+                TSDataType.STRING, new Binary("hello", java.nio.charset.StandardCharsets.UTF_8)),
+            TsPrimitiveType.getByType(
+                TSDataType.OBJECT,
+                new Binary(ByteBuffer.allocate(9).putLong(42).put((byte) 97).array())),
+            null);
+    for (int i = 0; i < cells.size(); i++) {
+      builder.getTimeColumnBuilder().writeLong(i);
+      if (cells.get(i) == null) {
+        builder.getColumnBuilder(0).appendNull();
+      } else {
+        builder.getColumnBuilder(0).writeTsPrimitiveType(cells.get(i));
+      }
+      builder.declarePosition();
+    }
+    TsBlock block = builder.build();
+    List<Object> expected = Arrays.asList(42, "hello", "(Object) 42 B", null);
+    Response v1 =
+        QueryDataSetHandler.fillDataSetWithTimestamps(new TestQueryExecution(block), 4, 1);
+    assertEquals(List.of(expected), ((QueryDataSet) v1.getEntity()).getValues());
+    Response v2 =
+        org.apache.iotdb.rest.protocol.v2.handler.QueryDataSetHandler.fillDataSetWithTimestamps(
+            new TestQueryExecution(block), 4, 1);
+    assertEquals(
+        List.of(expected),
+        ((org.apache.iotdb.rest.protocol.v2.model.QueryDataSet) v2.getEntity()).getValues());
+    Response table =
+        org.apache.iotdb.rest.protocol.table.v1.handler.QueryDataSetHandler.fillQueryDataSet(
+            new TestQueryExecution(block), 4);
+    assertEquals(
+        expected.stream().map(Collections::singletonList).toList(),
+        ((org.apache.iotdb.rest.protocol.table.v1.model.QueryDataSet) table.getEntity())
+            .getValues());
+  }
+
   private static TsBlock newTsBlock(long... timeAndValues) {
     TsBlockBuilder builder = new TsBlockBuilder(Collections.singletonList(TSDataType.INT64));
     for (int i = 0; i < timeAndValues.length; i += 2) {
@@ -120,7 +164,9 @@ public class QueryDataSetHandlerTest {
 
       datasetHeader =
           new DatasetHeader(
-              Collections.singletonList(new ColumnHeader(COLUMN_NAME, TSDataType.INT64)), false);
+              Collections.singletonList(
+                  new ColumnHeader(COLUMN_NAME, tsBlocks[0].getColumn(0).getDataType())),
+              false);
       datasetHeader.setTreeColumnToTsBlockIndexMap(Collections.singletonList(COLUMN_NAME));
     }
 

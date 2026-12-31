@@ -69,6 +69,63 @@ def _variant_block():
     return header + times + values
 
 
+@pytest.mark.parametrize(
+    "size, expected",
+    [
+        (42, "42 B"),
+        (1024, "1.00 KB"),
+        (1152, "1.13 KB"),
+        (1536, "1.50 KB"),
+        (2**20, "1.00 MB"),
+        (2**30, "1.00 GB"),
+        (2**40, "1024.00 GB"),
+    ],
+)
+def test_object_summary_and_copy(size, expected):
+    descriptor = struct.pack(">q", size) + b"example/path"
+    wrapped = Field(TSDataType.VARIANT, VariantValue(TSDataType.OBJECT, descriptor))
+    expected = "(Object) " + expected
+    assert Field.copy(wrapped).get_variant_value() == expected
+    for field in (Field(TSDataType.OBJECT, descriptor), wrapped.get_variant()):
+        assert field.get_binary_value() is None
+        assert field.get_string_value() == expected
+        assert get_typed_point(field) == expected
+        assert Field.copy(field).get_object_value(TSDataType.OBJECT) == expected
+
+
+@pytest.mark.parametrize("declared", [TSDataType.OBJECT, TSDataType.VARIANT])
+@pytest.mark.parametrize("method", ["next_df", "todf"])
+def test_object_dataframe(declared, method):
+    descriptor = struct.pack(">q", 1536) + b"example/path"
+    value = struct.pack(">i", len(descriptor)) + descriptor
+    if declared == TSDataType.OBJECT:
+        encoding = 3
+        payload = bytes([1, 0x40]) + value
+    else:
+        encoding = 6
+        payload = bytes([TSDataType.OBJECT, 0xFF, 5]) + value + bytes([0xFE])
+    block = struct.pack(">iBiBB?qq", 1, declared, 2, 2, encoding, False, 1, 2) + payload
+    result = SessionDataSet(
+        sql="select v from t",
+        column_name_list=["v"],
+        column_type_list=[declared.name],
+        column_name_index={"v": 0},
+        query_id=1,
+        statement_id=1,
+        client=None,
+        session_id=1,
+        query_result=[block],
+        ignore_timestamp=False,
+        time_out=0,
+        more_data=False,
+        fetch_size=2,
+        zone_id="Asia/Shanghai",
+        time_precision="ms",
+        column_index_2_tsblock_column_index_list=[0],
+    )
+    assert getattr(result, method)()["v"].tolist() == ["(Object) 1.50 KB", None]
+
+
 def test_read_variant_column_decodes_all_groups_and_nulls():
     values, nulls, remaining = read_variant_column(
         memoryview(_variant_payload()), TSDataType.VARIANT, 11
@@ -104,6 +161,11 @@ def test_variant_value_converts_using_field_semantics():
     assert field.get_variant_value().year == 2023
     assert field.get_object_value(TSDataType.VARIANT).year == 2023
     assert get_typed_point(field).year == 2023
+    for original in (field, field.get_variant()):
+        assert (
+            Field.copy(original).get_variant_value().isoformat()
+            == original.get_variant_value().isoformat()
+        )
 
 
 def test_session_dataset_reads_variant_rows_and_dataframes():

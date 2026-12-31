@@ -437,6 +437,20 @@ bool VariantColumn::getBoolean(int32_t position) const {
   return field.boolV.value();
 }
 
+// Java narrows floating-point values toward zero and saturates at the integer limits.
+template <typename Integer>
+static Integer narrowVariantNumber(double value) {
+  if (std::isnan(value))
+    return 0;
+  // The positive limit is exclusive. Unlike INT64_MAX, 2^63 is exactly representable.
+  constexpr double lower = static_cast<double>(std::numeric_limits<Integer>::min());
+  if (value >= -lower)
+    return std::numeric_limits<Integer>::max();
+  if (value <= lower)
+    return std::numeric_limits<Integer>::min();
+  return static_cast<Integer>(value);
+}
+
 int32_t VariantColumn::getInt(int32_t position) const {
   const Field& field = values_.at(position);
   if (field.dataType == TSDataType::INT32 || field.dataType == TSDataType::DATE) {
@@ -446,24 +460,10 @@ int32_t VariantColumn::getInt(int32_t position) const {
     return static_cast<int32_t>(field.longV.value());
   }
   if (field.dataType == TSDataType::FLOAT) {
-    float value = field.floatV.value();
-    if (std::isnan(value))
-      return 0;
-    if (value > std::numeric_limits<int32_t>::max())
-      return std::numeric_limits<int32_t>::max();
-    if (value < std::numeric_limits<int32_t>::min())
-      return std::numeric_limits<int32_t>::min();
-    return static_cast<int32_t>(value);
+    return narrowVariantNumber<int32_t>(field.floatV.value());
   }
   if (field.dataType == TSDataType::DOUBLE) {
-    double value = field.doubleV.value();
-    if (std::isnan(value))
-      return 0;
-    if (value > std::numeric_limits<int32_t>::max())
-      return std::numeric_limits<int32_t>::max();
-    if (value < std::numeric_limits<int32_t>::min())
-      return std::numeric_limits<int32_t>::min();
-    return static_cast<int32_t>(value);
+    return narrowVariantNumber<int32_t>(field.doubleV.value());
   }
   throw IoTDBException("VariantColumn: value is not numeric");
 }
@@ -477,24 +477,10 @@ int64_t VariantColumn::getLong(int32_t position) const {
     return field.longV.value();
   }
   if (field.dataType == TSDataType::FLOAT) {
-    float value = field.floatV.value();
-    if (std::isnan(value))
-      return 0;
-    if (value > std::numeric_limits<int64_t>::max())
-      return std::numeric_limits<int64_t>::max();
-    if (value < std::numeric_limits<int64_t>::min())
-      return std::numeric_limits<int64_t>::min();
-    return static_cast<int64_t>(value);
+    return narrowVariantNumber<int64_t>(field.floatV.value());
   }
   if (field.dataType == TSDataType::DOUBLE) {
-    double value = field.doubleV.value();
-    if (std::isnan(value))
-      return 0;
-    if (value > std::numeric_limits<int64_t>::max())
-      return std::numeric_limits<int64_t>::max();
-    if (value < std::numeric_limits<int64_t>::min())
-      return std::numeric_limits<int64_t>::min();
-    return static_cast<int64_t>(value);
+    return narrowVariantNumber<int64_t>(field.doubleV.value());
   }
   throw IoTDBException("VariantColumn: value is not numeric");
 }

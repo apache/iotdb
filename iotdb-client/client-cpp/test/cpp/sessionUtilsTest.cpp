@@ -19,6 +19,8 @@
 
 #include "catch.hpp"
 #include "Session.h"
+#include "SessionDataSetFactory.h"
+#include <cmath>
 
 #include <limits>
 #include <memory>
@@ -159,31 +161,81 @@ TEST_CASE("BitMap isRangeAllMarked matches per-bit scan and rejects OOB", "[util
   REQUIRE(full.isRangeAllMarked(0, 7));
 }
 
-TEST_CASE("Variant public accessors resolve at link time", "[utils]") {
-  // Taking the address of the public VARIANT accessors forces the linker to resolve them against
-  // the compiled iotdb_session library. If they are still defined only in an uncompiled file
-  // (src/main/SessionDataSet.cpp), this test fails to link.
-  auto dataIteratorByIndex = &SessionDataSet::DataIterator::getVariantByIndex;
-  auto dataIteratorByName = &SessionDataSet::DataIterator::getVariant;
-  REQUIRE(dataIteratorByIndex != nullptr);
-  REQUIRE(dataIteratorByName != nullptr);
+namespace {
+class LocalQueryClient : public IClientRPCServiceClient {
+public:
+  LocalQueryClient() : IClientRPCServiceClient(nullptr) {}
+  void closeOperation(TSStatus& status, const TSCloseOperationReq&) override {
+    status.__set_code(200);
+  }
+};
+
+std::unique_ptr<SessionDataSet> variantResult(bool rle) {
+  MyStringBuffer block;
+  block.putInt(1);
+  block.putChar(TSDataType::VARIANT);
+  block.putInt(3);
+  block.putChar(static_cast<char>(ColumnEncoding::Int64Array));
+  block.putChar(static_cast<char>(rle ? ColumnEncoding::Rle : ColumnEncoding::Variant));
+  block.putBool(false);
+  for (int time = 1; time <= 3; ++time)
+    block.putInt64(time);
+  if (rle)
+    block.putChar(static_cast<char>(ColumnEncoding::Variant));
+  block.putChar(TSDataType::INT32);
+  if (!rle) {
+    block.putChar(TSDataType::STRING);
+    block.putChar(static_cast<char>(0xff)); // SQL NULL
+  }
+  block.putChar(1); // INT32 group
+  block.putInt(42);
+  if (!rle) {
+    block.putChar(5); // binary group
+    block.putString("hello");
+  }
+  block.putChar(static_cast<char>(0xfe));
+  std::vector<int32_t> mapping{0};
+  return createSessionDataSet("select v from t", {"v"}, {"VARIANT"}, {{"v", 0}}, 1, 1,
+                              std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
+                              3, "UTC", 1000, mapping);
+}
+} // namespace
+
+TEST_CASE("Variant values and SQL NULL through both SessionDataSet APIs", "[utils]") {
+  auto rows = variantResult(false);
+  auto first = rows->next();
+  REQUIRE(first->fields.at(0).dataType == TSDataType::INT32);
+  REQUIRE(first->fields.at(0).intV.value() == 42);
+  auto second = rows->next();
+  REQUIRE(second->fields.at(0).stringV.value() == "hello");
+  REQUIRE(rows->next()->fields.at(0).isNull());
+  REQUIRE_FALSE(rows->next());
+
+  auto data = variantResult(false);
+  auto it = data->getIterator();
+  REQUIRE(it.next());
+  REQUIRE(it.getVariantByIndex(1).value().intV.value() == 42);
+  REQUIRE(it.getString("v").value() == "42");
+  REQUIRE_THROWS_AS(it.getBooleanByIndex(1), IoTDBException);
+  REQUIRE(it.next());
+  REQUIRE(it.getVariant("v").value().stringV.value() == "hello");
+  REQUIRE(it.getStringByIndex(1).value() == "hello");
+  REQUIRE(it.next());
+  REQUIRE_FALSE(it.getVariantByIndex(1).has_value());
+  REQUIRE_FALSE(it.getVariant("v").has_value());
+  REQUIRE_FALSE(it.next());
 }
 
-TEST_CASE("VariantColumn reads through a run-length encoded wrapper", "[utils]") {
-  Field field(TSDataType::INT32);
-  field.intV = 42;
-
-  auto variant =
-      std::make_shared<VariantColumn>(1, std::vector<TSDataType::TSDataType>{TSDataType::INT32},
-                                      std::vector<bool>{false}, std::vector<Field>{field});
-  RunLengthEncodedColumn rle(variant, 1);
-
-  // The RLE wrapper repeats its inner column's single position.
-  REQUIRE(rle.getValue()->getDataType() == TSDataType::VARIANT);
-  auto inner = std::dynamic_pointer_cast<VariantColumn>(rle.getValue());
-  REQUIRE(inner != nullptr);
-  REQUIRE(inner->getField(0).dataType == TSDataType::INT32);
-  REQUIRE(inner->getField(0).intV.value() == 42);
+TEST_CASE("Variant accessors repeat the inner RLE value", "[utils]") {
+  auto data = variantResult(true);
+  auto it = data->getIterator();
+  for (int row = 0; row < 3; ++row) {
+    REQUIRE(it.next());
+    REQUIRE(it.getVariantByIndex(1).value().intV.value() == 42);
+    REQUIRE(it.getVariant("v").value().intV.value() == 42);
+    REQUIRE(it.getStringByIndex(1).value() == "42");
+  }
+  REQUIRE_FALSE(it.next());
 }
 
 TEST_CASE("VariantColumn getBoolean rejects non-boolean values", "[utils]") {
@@ -194,18 +246,46 @@ TEST_CASE("VariantColumn getBoolean rejects non-boolean values", "[utils]") {
   REQUIRE_THROWS_AS(variant.getBoolean(0), IoTDBException);
 }
 
-TEST_CASE("VariantColumn numeric getters clamp NaN and out-of-range floats", "[utils]") {
-  Field nanField(TSDataType::DOUBLE);
-  nanField.doubleV = std::numeric_limits<double>::quiet_NaN();
-  VariantColumn nanColumn(1, std::vector<TSDataType::TSDataType>{TSDataType::DOUBLE},
-                          std::vector<bool>{false}, std::vector<Field>{nanField});
-  REQUIRE(nanColumn.getInt(0) == 0);
-  REQUIRE(nanColumn.getLong(0) == 0);
+TEST_CASE("Variant floating point narrowing follows Java at signed limits", "[utils]") {
+  struct Case {
+    double value;
+    int32_t asInt;
+    int64_t asLong;
+  };
+  const double infinity = std::numeric_limits<double>::infinity();
+  const Case cases[] = {{std::numeric_limits<double>::quiet_NaN(), 0, 0},
+                        {infinity, INT32_MAX, INT64_MAX},
+                        {-infinity, INT32_MIN, INT64_MIN},
+                        {std::ldexp(1.0, 31), INT32_MAX, 2147483648LL},
+                        {-std::ldexp(1.0, 31), INT32_MIN, INT32_MIN},
+                        {std::ldexp(1.0, 63), INT32_MAX, INT64_MAX},
+                        {-std::ldexp(1.0, 63), INT32_MIN, INT64_MIN},
+                        {1e20, INT32_MAX, INT64_MAX},
+                        {-1e20, INT32_MIN, INT64_MIN},
+                        {1.75, 1, 1},
+                        {-1.75, -1, -1}};
+  for (auto type : {TSDataType::FLOAT, TSDataType::DOUBLE}) {
+    for (const auto& sample : cases) {
+      Field field(type);
+      if (type == TSDataType::FLOAT) {
+        field.floatV = static_cast<float>(sample.value);
+      } else {
+        field.doubleV = sample.value;
+      }
+      VariantColumn column(1, {type}, {false}, {field});
+      REQUIRE(column.getInt(0) == sample.asInt);
+      REQUIRE(column.getLong(0) == sample.asLong);
+    }
+  }
+}
 
-  Field overflowField(TSDataType::DOUBLE);
-  overflowField.doubleV = 1e20;
-  VariantColumn overflowColumn(1, std::vector<TSDataType::TSDataType>{TSDataType::DOUBLE},
-                               std::vector<bool>{false}, std::vector<Field>{overflowField});
-  REQUIRE(overflowColumn.getInt(0) == std::numeric_limits<int32_t>::max());
-  REQUIRE(overflowColumn.getLong(0) == std::numeric_limits<int64_t>::max());
+TEST_CASE("Variant decoder rejects invalid counts and boolean bytes", "[utils]") {
+  VariantColumnDecoder decoder;
+  MyStringBuffer buffer;
+  REQUIRE_THROWS_AS(decoder.readColumn(buffer, TSDataType::VARIANT, -1), IoTDBException);
+  buffer.putChar(TSDataType::BOOLEAN);
+  buffer.putChar(0);
+  buffer.putChar(2);
+  buffer.putChar(static_cast<char>(0xfe));
+  REQUIRE_THROWS_AS(decoder.readColumn(buffer, TSDataType::VARIANT, 1), IoTDBException);
 }

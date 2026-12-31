@@ -39,6 +39,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.TsBlockSerde;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
@@ -864,6 +865,38 @@ public class IoTDBJDBCResultSetTest {
     return executeTableModelQuery(columns, ALL_TYPES, timeFactor, row);
   }
 
+  @Test
+  public void testVariantBinaryReads() throws Exception {
+    byte[] bytes = {(byte) 0xff, 0, 1};
+    byte[] descriptor = ByteBuffer.allocate(12).putLong(1536).putInt(1234).array();
+    try (ResultSet rs =
+        executeTableModelQuery(
+            Arrays.asList("v", "obj", "n", "dt"),
+            Arrays.asList(
+                TSDataType.VARIANT, TSDataType.VARIANT, TSDataType.VARIANT, TSDataType.VARIANT),
+            1000,
+            new Object[] {
+              TsPrimitiveType.getByType(TSDataType.BLOB, new Binary(bytes)),
+              TsPrimitiveType.getByType(TSDataType.OBJECT, new Binary(descriptor)),
+              null,
+              TsPrimitiveType.getByType(TSDataType.DATE, 20261225)
+            })) {
+      Assert.assertTrue(rs.next());
+      Assert.assertArrayEquals(bytes, rs.getBytes(1));
+      Assert.assertArrayEquals(bytes, rs.getBytes("v"));
+      Assert.assertArrayEquals(bytes, rs.getObject(1, byte[].class));
+      Assert.assertArrayEquals(bytes, rs.getBlob("v").getBytes(1, 3));
+      Assert.assertEquals("(Object) 1.50 KB", rs.getString("obj"));
+      Assert.assertThrows(SQLException.class, () -> rs.getBytes("obj"));
+      Assert.assertThrows(SQLException.class, () -> rs.getBlob(2));
+      Assert.assertNull(rs.getBytes(3));
+      Assert.assertTrue(rs.wasNull());
+      Assert.assertNull(rs.getObject("n", byte[].class));
+      Assert.assertTrue(rs.wasNull());
+      Assert.assertEquals("2026-12-25", rs.getString("dt"));
+    }
+  }
+
   private ResultSet executeTableModelQuery(
       List<String> columns, List<TSDataType> types, int timeFactor, Object[] row) throws Exception {
     TsBlockBuilder tsBlockBuilder = new TsBlockBuilder(types);
@@ -876,6 +909,9 @@ public class IoTDBJDBCResultSetTest {
         continue;
       }
       switch (types.get(i)) {
+        case VARIANT:
+          columnBuilder.writeTsPrimitiveType((TsPrimitiveType) value);
+          break;
         case BOOLEAN:
           columnBuilder.writeBoolean((Boolean) value);
           break;
