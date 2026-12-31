@@ -141,6 +141,9 @@ public final class RestMessages {
   public static final String EXCEPTION_THRIFT_SERVICE_IS_UNAVAILABLE_6DF40C0F =
       "thrift service is unavailable";
 
+  public static final String LOG_REST_LOGIN_FOR_USER_ARG_ID_ARG_RETURNED_ARG_ARG_0016B875 =
+      "REST login for user %s (ID=%d) returned %d (%s)";
+
   public static final String EXCEPTION_ILLEGAL_FORMAT_OF_AUTHORIZATION_HEADER_D34F8A26 =
       "Illegal format of authorization header.";
 

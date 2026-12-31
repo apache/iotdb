@@ -134,6 +134,9 @@ public final class RestMessages {
 
   public static final String EXCEPTION_THRIFT_SERVICE_IS_UNAVAILABLE_6DF40C0F = "Thrift 服务不可用";
 
+  public static final String LOG_REST_LOGIN_FOR_USER_ARG_ID_ARG_RETURNED_ARG_ARG_0016B875 =
+      "用户 %s（ID=%d）的 REST 登录返回 %d（%s）";
+
   public static final String EXCEPTION_ILLEGAL_FORMAT_OF_AUTHORIZATION_HEADER_D34F8A26 =
       "授权请求头格式无效。";
 
