@@ -266,6 +266,31 @@ public class PipeConvertedInsertTabletStatementTest {
   }
 
   @Test
+  public void testVariantObjectTargetsAreRejectedBeforeConversion() throws Exception {
+    final VariantArray values = new VariantArray(1);
+    values.setValue(0, new TsPrimitiveType.TsInt(7));
+    for (final boolean load : new boolean[] {false, true}) {
+      final InsertTabletStatement source = new InsertTabletStatement();
+      source.setDevicePath(new PartialPath("root.sg.d1"));
+      source.setMeasurements(new String[] {"s1"});
+      source.setDataTypes(new TSDataType[] {TSDataType.VARIANT});
+      source.setMeasurementSchemas(
+          new MeasurementSchema[] {new MeasurementSchema("s1", TSDataType.OBJECT)});
+      source.setTimes(new long[] {1L});
+      source.setColumns(new Object[] {values});
+      source.setRowCount(1);
+      final PipeConvertedInsertTabletStatement converted =
+          load
+              ? new LoadConvertedInsertTabletStatement(source, true)
+              : new PipeConvertedInsertTabletStatement(source);
+
+      Assert.assertFalse(converted.checkAndCastDataType(0, TSDataType.OBJECT));
+      Assert.assertEquals(TSDataType.VARIANT, converted.getDataTypes()[0]);
+      Assert.assertSame(values, converted.getColumns()[0]);
+    }
+  }
+
+  @Test
   public void testPipeValuesAreWrappedWithTheirTypeWhenTargetIsVariant() throws Exception {
     final PipeConvertedInsertTabletStatement converted =
         new PipeConvertedInsertTabletStatement(createTypedStatementWithVariantTarget());
