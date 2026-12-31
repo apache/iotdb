@@ -732,17 +732,20 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
 
   private void maySkipProgressIndexForRealtimeEvent(final PipeRealtimeEvent event) {
     final TsFileEpoch epoch = event.getTsFileEpoch();
-    // For consensus pipes, decide at commit time instead of permanently skipping at supply time.
-    // The resolver can merge progress from earlier deferred commits into the later commit, so the
-    // commit-id sequence stays continuous and an older pending TsFile is never skipped.
-    if (pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX)
-        && (event.getEvent() instanceof PipeTsFileInsertionEvent
-            || event.getEvent() instanceof PipeDeleteDataNodeEvent)) {
-      final EnrichedEvent enrichedEvent = (EnrichedEvent) event.getEvent();
+    final Event innerEvent = event.getEvent();
+    final boolean isTsFileEvent = innerEvent instanceof PipeTsFileInsertionEvent;
+    final boolean isConsensusPipe = pipeName.startsWith(PipeStaticMeta.CONSENSUS_PIPE_PREFIX);
+
+    // All guarded event types must keep their progress reportable after the older pending
+    // TsFiles retire. Decide at commit time instead of permanently skipping at supply time so
+    // the resolver can merge progress into a later commit while preserving commit-id order.
+    if (isTsFileEvent
+        || innerEvent instanceof PipeInsertionEvent
+        || innerEvent instanceof PipeDeleteDataNodeEvent
+        || innerEvent instanceof ProgressReportEvent) {
+      final EnrichedEvent enrichedEvent = (EnrichedEvent) innerEvent;
       final String filePath =
-          event.getEvent() instanceof PipeTsFileInsertionEvent
-              ? ((PipeTsFileInsertionEvent) event.getEvent()).getTsFileResourcePath()
-              : null;
+          isTsFileEvent ? ((PipeTsFileInsertionEvent) innerEvent).getTsFileResourcePath() : null;
       enrichedEvent.setProgressIndexResolver(
           e ->
               !e.isShouldReportOnCommit()
@@ -750,10 +753,16 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
                   : PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
                       .resolveProgressIndexForCommit(
                           dataRegionId, tsFileDedupScopeID, filePath, e.getProgressIndex()));
-      if (event.getEvent() instanceof PipeTsFileInsertionEvent) {
-        final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) event.getEvent();
+      if (isTsFileEvent) {
+        final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) innerEvent;
         file.addOnTransferredHook(file::eliminateProgressIndex);
       }
+    }
+
+    // A split TsFile still lets its generated tablets inherit the guard policy. Keep the
+    // supply-time guard for non-consensus TsFile events so generated tablets cannot bypass an
+    // older pending TsFile. Consensus TsFiles are not split before transmission.
+    if (!isTsFileEvent || isConsensusPipe) {
       return;
     }
 
@@ -766,16 +775,18 @@ public abstract class PipeRealtimeDataRegionSource implements PipeExtractor {
             tsFileDedupScopeID,
             epoch == null ? null : epoch.getFilePath(),
             progressIndex)) {
-      if (event.getEvent() instanceof PipeInsertionEvent) {
-        ((PipeInsertionEvent) event.getEvent()).skipReportOnCommitAndGeneratedEvents();
-        if (event.getEvent() instanceof PipeTsFileInsertionEvent) {
-          // Suppressed events cannot retire their own entry through a progress report.
-          final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) event.getEvent();
-          file.addOnTransferredHook(file::eliminateProgressIndex);
-        }
-      } else {
-        event.skipReportOnCommit();
-      }
+      // Keep the parent itself reportable so its commit-time resolver can still record or merge
+      // progress. Only generated tablets must inherit the blocked state.
+      ((PipeInsertionEvent) innerEvent).skipReportGeneratedEventsOnCommit();
+      // The parent event may be split into generated tablets and never enter the commit queue.
+      // Remember its progress once the whole TsFile (including generated tablets) is transferred,
+      // so a later commit can merge it instead of losing it permanently.
+      final PipeTsFileInsertionEvent file = (PipeTsFileInsertionEvent) innerEvent;
+      file.addOnTransferredHook(
+          () ->
+              PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+                  .registerDeferredProgress(
+                      dataRegionId, tsFileDedupScopeID, file.getProgressIndex()));
       if (LOGGER.isDebugEnabled()) {
         LOGGER.debug(
             DataNodePipeMessages.PIPE_ON_DATA_REGION_SKIP_COMMIT_OF,

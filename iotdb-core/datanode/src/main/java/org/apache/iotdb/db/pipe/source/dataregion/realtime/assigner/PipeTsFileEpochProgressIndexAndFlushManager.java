@@ -72,6 +72,27 @@ public class PipeTsFileEpochProgressIndexAndFlushManager {
   }
 
   /**
+   * Records a progress index that has been committed (or fully transferred) but cannot be reported
+   * yet because an older TsFile is still pending. It will be merged into a later commit once the
+   * blocking files retire.
+   */
+  public synchronized void registerDeferredProgress(
+      final int dataRegionId,
+      final @Nonnull String taskScopeID,
+      final ProgressIndex progressIndex) {
+    if (Objects.isNull(progressIndex)) {
+      return;
+    }
+    final List<ProgressIndex> deferredProgress =
+        deferredProgressKeeper
+            .computeIfAbsent(dataRegionId, k -> new ConcurrentHashMap<>())
+            .computeIfAbsent(taskScopeID, k -> new ArrayList<>());
+    if (!deferredProgress.contains(progressIndex)) {
+      deferredProgress.add(progressIndex);
+    }
+  }
+
+  /**
    * Resolves the progress index to apply for a commit. If the committing event is after an older
    * pending TsFile, its progress is deferred and {@link MinimumProgressIndex} is returned, keeping
    * the reported progress safe. Once the older files retire, a later commit merges the deferred
