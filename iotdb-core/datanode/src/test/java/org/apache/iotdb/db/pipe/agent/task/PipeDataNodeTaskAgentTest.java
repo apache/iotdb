@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.agent.task;
 
+import org.apache.iotdb.common.rpc.thrift.TPipeHeartbeatResp;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.index.ProgressIndex;
@@ -44,10 +45,12 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.source.dataregion.DataRegionListeningFilter;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
+import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPushPipeMetaRespExceptionMessage;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 
+import org.apache.thrift.TException;
 import org.awaitility.Awaitility;
 import org.junit.Assert;
 import org.junit.Test;
@@ -64,11 +67,13 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -406,6 +411,243 @@ public class PipeDataNodeTaskAgentTest {
   }
 
   @Test
+  public void testRunPipeTasksCancelsTasksAndReturnsWhenInterrupted() throws Exception {
+    final PipeDataNodeTaskAgent taskAgent = new PipeDataNodeTaskAgent();
+    final CountDownLatch taskStarted = new CountDownLatch(1);
+    final CountDownLatch taskInterrupted = new CountDownLatch(1);
+    final CountDownLatch allowTaskToFinish = new CountDownLatch(1);
+    final CountDownLatch runTasksFinished = new CountDownLatch(1);
+    final AtomicReference<Throwable> failure = new AtomicReference<>();
+    final AtomicReference<Boolean> interruptRestored = new AtomicReference<>(false);
+
+    final Thread runTasksThread =
+        new Thread(
+            () -> {
+              try {
+                taskAgent.runPipeTasks(
+                    List.of(Mockito.mock(PipeTask.class)),
+                    pipeTask -> {
+                      taskStarted.countDown();
+                      while (allowTaskToFinish.getCount() > 0) {
+                        try {
+                          allowTaskToFinish.await();
+                        } catch (final InterruptedException e) {
+                          taskInterrupted.countDown();
+                        }
+                      }
+                    });
+              } catch (final Throwable e) {
+                failure.set(e);
+              } finally {
+                interruptRestored.set(Thread.currentThread().isInterrupted());
+                runTasksFinished.countDown();
+              }
+            });
+    runTasksThread.start();
+
+    try {
+      Assert.assertTrue(taskStarted.await(5, TimeUnit.SECONDS));
+      runTasksThread.interrupt();
+
+      Assert.assertTrue(runTasksFinished.await(5, TimeUnit.SECONDS));
+      Assert.assertTrue(taskInterrupted.await(5, TimeUnit.SECONDS));
+    } finally {
+      allowTaskToFinish.countDown();
+      runTasksThread.join(TimeUnit.SECONDS.toMillis(5));
+    }
+
+    Assert.assertFalse(runTasksThread.isAlive());
+    Assert.assertTrue(failure.get() instanceof PipeException);
+    Assert.assertTrue(interruptRestored.get());
+  }
+
+  @Test
+  public void testInterruptedTaskRollbackDoesNotHoldWriteLockWhileWaitingForTaskMonitor()
+      throws Exception {
+    final CountDownLatch taskStarted = new CountDownLatch(1);
+    final CountDownLatch allowTaskToFinish = new CountDownLatch(1);
+    final CompletableFuture<Thread> taskDropped = new CompletableFuture<>();
+    final PipeTask task =
+        new PipeTask() {
+          @Override
+          public void create() {}
+
+          @Override
+          public synchronized void start() {
+            taskStarted.countDown();
+            boolean completed = false;
+            while (!completed) {
+              try {
+                completed = allowTaskToFinish.await(10, TimeUnit.SECONDS);
+              } catch (final InterruptedException ignored) {
+                // Keep the task monitor until the test releases start(), as a stuck start may do.
+              }
+            }
+          }
+
+          @Override
+          public synchronized void drop() {
+            taskDropped.complete(Thread.currentThread());
+          }
+
+          @Override
+          public void stop() {}
+        };
+    class TestablePipeDataNodeTaskAgent extends PipeDataNodeTaskAgent {
+      @Override
+      protected boolean isShutdown() {
+        return false;
+      }
+
+      private void rollbackWithWriteLock(
+          final int regionId, final PipeStaticMeta staticMeta, final Throwable failure) {
+        acquireWriteLock();
+        try {
+          rollbackPipeTask(regionId, staticMeta, failure);
+        } finally {
+          releaseWriteLock();
+        }
+      }
+
+      private boolean canAcquireReadLock() {
+        if (!tryReadLockWithTimeOutInMs(100)) {
+          return false;
+        }
+        releaseReadLock();
+        return true;
+      }
+    }
+    final TestablePipeDataNodeTaskAgent agent = new TestablePipeDataNodeTaskAgent();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    final PipeTaskManager manager = getField(agent, "pipeTaskManager");
+    final PipeStaticMeta staticMeta =
+        new PipeStaticMeta(
+            "interruptedStart", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
+    final PipeTaskMeta taskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, LOCAL_NODE_ID);
+    final ConcurrentMap<Integer, PipeTaskMeta> taskMetaMap = new ConcurrentHashMap<>();
+    taskMetaMap.put(REGION_ID, taskMeta);
+    final PipeMeta pipeMeta = new PipeMeta(staticMeta, new PipeRuntimeMeta(taskMetaMap));
+    keeper.addPipeMeta(pipeMeta);
+    manager.addPipeTask(staticMeta, REGION_ID, task);
+
+    final Thread startThread = new Thread(task::start);
+    final AtomicReference<Throwable> rollbackFailure = new AtomicReference<>();
+    final Thread rollbackThread =
+        new Thread(
+            () -> {
+              Thread.currentThread().interrupt();
+              try {
+                agent.rollbackWithWriteLock(
+                    REGION_ID, staticMeta, new PipeException("interrupted"));
+              } catch (final Throwable e) {
+                rollbackFailure.set(e);
+              }
+            });
+    startThread.start();
+
+    try {
+      Assert.assertTrue(taskStarted.await(5, TimeUnit.SECONDS));
+      rollbackThread.start();
+      rollbackThread.join(TimeUnit.SECONDS.toMillis(5));
+
+      Assert.assertFalse(rollbackThread.isAlive());
+      Assert.assertNull(rollbackFailure.get());
+      Assert.assertTrue(agent.canAcquireReadLock());
+      Assert.assertEquals(task, manager.getPipeTask(staticMeta, REGION_ID));
+      Assert.assertFalse(taskDropped.isDone());
+    } finally {
+      allowTaskToFinish.countDown();
+      startThread.join(TimeUnit.SECONDS.toMillis(5));
+      if (rollbackThread.isAlive()) {
+        rollbackThread.interrupt();
+        rollbackThread.join(TimeUnit.SECONDS.toMillis(5));
+      }
+    }
+
+    Assert.assertFalse(startThread.isAlive());
+    final Thread dropThread = taskDropped.get(5, TimeUnit.SECONDS);
+    Assert.assertFalse(dropThread instanceof ForkJoinWorkerThread);
+    Assert.assertTrue(dropThread.isDaemon());
+    Assert.assertNull(manager.getPipeTask(staticMeta, REGION_ID));
+    Assert.assertFalse(
+        pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().containsKey(REGION_ID));
+  }
+
+  @Test
+  public void testInterruptedTaskRollbackPreservesTaskRestartedBeforeRollback() throws Exception {
+    final Thread testThread = Thread.currentThread();
+    final CountDownLatch rollbackWaitingForWriteLock = new CountDownLatch(1);
+    final CountDownLatch rollbackFinished = new CountDownLatch(1);
+    class TestablePipeDataNodeTaskAgent extends PipeDataNodeTaskAgent {
+      @Override
+      protected boolean isShutdown() {
+        return false;
+      }
+
+      @Override
+      protected void acquireWriteLock() {
+        if (Thread.currentThread() != testThread) {
+          rollbackWaitingForWriteLock.countDown();
+        }
+        super.acquireWriteLock();
+      }
+
+      @Override
+      protected void releaseWriteLock() {
+        super.releaseWriteLock();
+        if (Thread.currentThread() != testThread) {
+          rollbackFinished.countDown();
+        }
+      }
+
+      private void scheduleRollbackAfterInterruptedStart(
+          final PipeStaticMeta staticMeta, final Throwable failure) {
+        Thread.currentThread().interrupt();
+        try {
+          rollbackPipeTask(REGION_ID, staticMeta, failure);
+        } finally {
+          Thread.interrupted();
+        }
+      }
+    }
+
+    final TestablePipeDataNodeTaskAgent agent = new TestablePipeDataNodeTaskAgent();
+    final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
+    final PipeTaskManager manager = getField(agent, "pipeTaskManager");
+    final PipeStaticMeta staticMeta =
+        new PipeStaticMeta(
+            "restartedBeforeRollback", 1L, new HashMap<>(), new HashMap<>(), new HashMap<>());
+    final PipeTaskMeta taskMeta = new PipeTaskMeta(MinimumProgressIndex.INSTANCE, LOCAL_NODE_ID);
+    final ConcurrentMap<Integer, PipeTaskMeta> taskMetaMap = new ConcurrentHashMap<>();
+    taskMetaMap.put(REGION_ID, taskMeta);
+    final PipeMeta pipeMeta = new PipeMeta(staticMeta, new PipeRuntimeMeta(taskMetaMap));
+    pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.STOPPED);
+    keeper.addPipeMeta(pipeMeta);
+
+    final PipeTask task = Mockito.mock(PipeTask.class);
+    manager.addPipeTask(staticMeta, REGION_ID, task);
+
+    agent.acquireWriteLock();
+    try {
+      agent.scheduleRollbackAfterInterruptedStart(staticMeta, new PipeException("interrupted"));
+      Assert.assertTrue(rollbackWaitingForWriteLock.await(5, TimeUnit.SECONDS));
+
+      // A successful retry can start the same task while the deferred rollback waits here.
+      task.start();
+      pipeMeta.getRuntimeMeta().getStatus().set(PipeStatus.RUNNING);
+    } finally {
+      agent.releaseWriteLock();
+    }
+
+    Assert.assertTrue(rollbackFinished.await(5, TimeUnit.SECONDS));
+    Assert.assertSame(task, manager.getPipeTask(staticMeta, REGION_ID));
+    Assert.assertSame(
+        taskMeta, pipeMeta.getRuntimeMeta().getConsensusGroupId2TaskMetaMap().get(REGION_ID));
+    Mockito.verify(task).start();
+    Mockito.verify(task, Mockito.never()).drop();
+  }
+
+  @Test
   public void testPartialAlterKeepsReplacementAndUnrelatedPipe() throws Exception {
     final PipeDataNodeTaskAgent agent = newActiveTaskAgent();
     final PipeMetaKeeper keeper = getField(agent, "pipeMetaKeeper");
@@ -476,6 +718,36 @@ public class PipeDataNodeTaskAgentTest {
             PipeException.class, () -> taskAgent.getPipeTaskProgressIndex(pipeName, REGION_ID));
     Assert.assertTrue(exception.getMessage().contains(pipeName));
     Assert.assertTrue(exception.getMessage().contains(String.valueOf(REGION_ID)));
+  }
+
+  @Test
+  public void testShutdownProgressPersistTimeoutCoversPipeMetaCollection() throws Exception {
+    final CountDownLatch collectionStarted = new CountDownLatch(1);
+    final CountDownLatch allowCollectionToFinish = new CountDownLatch(1);
+    final PipeDataNodeTaskAgent taskAgent =
+        new PipeDataNodeTaskAgent() {
+          @Override
+          protected void collectPipeMetaListInternal(
+              final TPipeHeartbeatReq req, final TPipeHeartbeatResp resp) throws TException {
+            collectionStarted.countDown();
+            try {
+              allowCollectionToFinish.await();
+            } catch (final InterruptedException e) {
+              Thread.currentThread().interrupt();
+              throw new TException(e);
+            }
+          }
+        };
+    final ExecutorService executor = Executors.newSingleThreadExecutor();
+    try {
+      final Future<Boolean> persistFuture =
+          executor.submit(() -> taskAgent.persistAllProgressIndex(100));
+      Assert.assertTrue(collectionStarted.await(5, TimeUnit.SECONDS));
+      Assert.assertFalse(persistFuture.get(1, TimeUnit.SECONDS));
+    } finally {
+      allowCollectionToFinish.countDown();
+      executor.shutdownNow();
+    }
   }
 
   @Test

@@ -94,6 +94,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils.getTsFileRelativePath;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -205,7 +206,8 @@ public class WALRecoverManagerTest {
                 () -> {
                   scanned.await();
                   UnsealedTsFileRecoverPerformer performer =
-                      recoverManager.removeRecoverPerformer(file);
+                      recoverManager.removeRecoverPerformer(
+                          getTsFileRelativePath(file.getCanonicalPath()));
                   assertNotNull("No recovery submitted for " + file, performer);
                   try (performer) {
                     performer.startRecovery();
@@ -259,7 +261,11 @@ public class WALRecoverManagerTest {
   }
 
   private void prepareCheckpointAndWALFileForNormal()
-      throws MetadataException, ExecutionException, InterruptedException, QueryProcessException {
+      throws MetadataException,
+          ExecutionException,
+          InterruptedException,
+          QueryProcessException,
+          IOException {
     // write useless .wal files, start write threads to write concurrently
     int threadsNum = 5;
     ExecutorService executorService = Executors.newFixedThreadPool(threadsNum);
@@ -327,7 +333,11 @@ public class WALRecoverManagerTest {
   }
 
   private void prepareCheckpointAndWALFileForSnapshot()
-      throws MetadataException, ExecutionException, InterruptedException, QueryProcessException {
+      throws MetadataException,
+          ExecutionException,
+          InterruptedException,
+          QueryProcessException,
+          IOException {
     // write useless .wal files, start write threads to write concurrently
     int threadsNum = 5;
     ExecutorService executorService = Executors.newFixedThreadPool(threadsNum);

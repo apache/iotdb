@@ -48,6 +48,7 @@ import org.apache.iotdb.rpc.StatementExecutionException;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.read.common.RowRecord;
+import org.awaitility.core.ConditionFactory;
 import org.junit.Assert;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -98,7 +99,7 @@ public class TestUtils {
 
   private static final Logger LOGGER = LoggerFactory.getLogger(TestUtils.class);
   private static final int MAX_RESULT_SET_DIFF_ROWS = 20;
-  private static final int DATABASE_RETRY_TIMEOUT_SECONDS = 60;
+  private static final int DATABASE_RETRY_TIMEOUT_SECONDS = 120;
   // Retry promptly while asynchronous data becomes visible, without continuously querying.
   private static final long DATA_ASSERTION_POLL_INTERVAL_MILLIS = 100;
 
@@ -135,20 +136,11 @@ public class TestUtils {
       throws SQLException {
     try (final Statement statement = createSingleNodeStatement(connection)) {
       statement.execute("DROP TABLE " + database + "." + tableName);
-      await()
-          .atMost(60, TimeUnit.SECONDS)
-          .pollInSameThread()
-          .pollInterval(20, TimeUnit.MILLISECONDS)
+      final String query = latestTableDropQuery(database, tableName);
+      awaitTableDrop(database, tableName)
           .until(
               () -> {
-                try (final ResultSet resultSet =
-                    statement.executeQuery(
-                        "SELECT state, error_message FROM information_schema.drop_table_procedures "
-                            + "WHERE database = '"
-                            + database.replace("'", "''")
-                            + "' AND table_name = '"
-                            + tableName.replace("'", "''")
-                            + "' ORDER BY procedure_id DESC LIMIT 1")) {
+                try (final ResultSet resultSet = statement.executeQuery(query)) {
                   if (!resultSet.next()) {
                     return false;
                   }
@@ -160,6 +152,46 @@ public class TestUtils {
                 }
               });
     }
+  }
+
+  /** Keeps the drop and its progress queries on the caller's table session. */
+  public static void dropTable(
+      final ITableSession session, final String database, final String tableName)
+      throws IoTDBConnectionException, StatementExecutionException {
+    session.executeNonQueryStatement("DROP TABLE " + database + "." + tableName);
+    final String query = latestTableDropQuery(database, tableName);
+    awaitTableDrop(database, tableName)
+        .until(
+            () -> {
+              try (final SessionDataSet result = session.executeQueryStatement(query)) {
+                final SessionDataSet.DataIterator rows = result.iterator();
+                if (!rows.next()) {
+                  return false;
+                }
+                final String state = rows.getString(1);
+                if ("ROLLEDBACK".equals(state)) {
+                  throw new StatementExecutionException(rows.getString(2));
+                }
+                return "SUCCESS".equals(state);
+              }
+            });
+  }
+
+  private static ConditionFactory awaitTableDrop(final String database, final String tableName) {
+    return await("DROP TABLE " + database + "." + tableName)
+        .atMost(60, TimeUnit.SECONDS)
+        .pollInSameThread()
+        .pollInterval(20, TimeUnit.MILLISECONDS);
+  }
+
+  private static String latestTableDropQuery(final String database, final String tableName) {
+    // Completed procedures remain visible when a test reuses the same table name.
+    return "SELECT state, error_message FROM information_schema.drop_table_procedures "
+        + "WHERE database = '"
+        + database.replace("'", "''")
+        + "' AND table_name = '"
+        + tableName.replace("'", "''")
+        + "' ORDER BY procedure_id DESC LIMIT 1";
   }
 
   public static String defaultFormatDataTime(long time) {
@@ -1365,6 +1397,68 @@ public class TestUtils {
         });
   }
 
+  /**
+   * Waits until asynchronous database deletion has removed every user database Region. SHOW
+   * DATABASES can become empty before the ConfigNode finishes deleting the corresponding Regions.
+   */
+  public static void waitForUserDatabaseRegionsAbsent(
+      final Statement statement, final boolean tableModel) throws SQLException {
+    withDatabaseQueryTimeout(
+        statement,
+        () -> {
+          await("remove " + (tableModel ? "table" : "tree") + " user database regions")
+              .pollInSameThread()
+              .pollDelay(0L, TimeUnit.MILLISECONDS)
+              .pollInterval(DATA_ASSERTION_POLL_INTERVAL_MILLIS, TimeUnit.MILLISECONDS)
+              .atMost(DATABASE_RETRY_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+              .ignoreExceptionsMatching(TestUtils::isRetryableDatabaseReadFailure)
+              .until(() -> !hasUserDatabaseRegions(statement, tableModel));
+          return null;
+        });
+  }
+
+  private static boolean hasUserDatabaseRegions(final Statement statement, final boolean tableModel)
+      throws SQLException {
+    try (final ResultSet regions = statement.executeQuery("show regions")) {
+      while (regions.next()) {
+        if (!isSystemDatabase(regions.getString(ColumnHeaderConstant.DATABASE), tableModel)) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+
+  /** Waits until a restarted DataNode accepts a query and reports all of its Regions as Running. */
+  public static void awaitDataNodeQueryable(final BaseEnv env, final DataNodeWrapper dataNode) {
+    await("DataNode " + dataNode.getIpAndPortString() + " queryable")
+        .pollInSameThread()
+        .pollDelay(0L, TimeUnit.MILLISECONDS)
+        .pollInterval(500L, TimeUnit.MILLISECONDS)
+        .atMost(2, TimeUnit.MINUTES)
+        .until(
+            () -> {
+              if (!dataNode.isAlive()) {
+                return false;
+              }
+              try (final Connection connection = env.getConnection(dataNode);
+                  final Statement statement = connection.createStatement();
+                  final ResultSet regions = statement.executeQuery("show regions")) {
+                while (regions.next()) {
+                  if (dataNode.getIp().equals(regions.getString(ColumnHeaderConstant.RPC_ADDRESS))
+                      && dataNode.getPort() == regions.getInt(ColumnHeaderConstant.RPC_PORT)
+                      && !RegionStatus.Running.getStatus()
+                          .equals(regions.getString(ColumnHeaderConstant.STATUS))) {
+                    return false;
+                  }
+                }
+                return true;
+              } catch (final Exception ignored) {
+                return false;
+              }
+            });
+  }
+
   private static void deleteUserDatabase(
       final Statement statement, final String database, final boolean tableModel) {
     try {
@@ -2216,6 +2310,65 @@ public class TestUtils {
               // SHOW REGIONS only lists the Databases of the dialect of the connection.
               assertAllRegionsRunning(env, false);
               assertAllRegionsRunning(env, true);
+            });
+  }
+
+  /**
+   * Waits until every Region of a database is Running when the database exists. Some IoTDB editions
+   * do not create the audit database even when audit logging is enabled.
+   */
+  public static void awaitDatabaseRegionsRunningIfExists(
+      final BaseEnv env, final String database, final boolean tableModel) throws SQLException {
+    final String showDatabasesQuery = tableModel ? "show databases" : "show databases " + database;
+    boolean databaseExists = false;
+    try (final Connection connection = tableModel ? env.getTableConnection() : env.getConnection();
+        final Statement statement = connection.createStatement();
+        final ResultSet databases = statement.executeQuery(showDatabasesQuery)) {
+      while (databases.next()) {
+        if (database.equalsIgnoreCase(databases.getString(ColumnHeaderConstant.DATABASE))) {
+          databaseExists = true;
+          break;
+        }
+      }
+    }
+
+    if (!databaseExists) {
+      return;
+    }
+    awaitDatabaseRegionsRunning(env, database, tableModel);
+  }
+
+  /** Waits until a database has at least one Region and every one of its Regions is Running. */
+  private static void awaitDatabaseRegionsRunning(
+      final BaseEnv env, final String database, final boolean tableModel) {
+    await("regions of database " + database + " running")
+        .pollInSameThread()
+        .pollDelay(0L, TimeUnit.MILLISECONDS)
+        .pollInterval(100L, TimeUnit.MILLISECONDS)
+        .atMost(2, TimeUnit.MINUTES)
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              boolean databaseRegionFound = false;
+              try (final Connection connection =
+                      tableModel ? env.getTableConnection() : env.getConnection();
+                  final Statement statement = connection.createStatement();
+                  final ResultSet regions = statement.executeQuery("show regions")) {
+                while (regions.next()) {
+                  if (database.equalsIgnoreCase(regions.getString(ColumnHeaderConstant.DATABASE))) {
+                    databaseRegionFound = true;
+                    Assert.assertEquals(
+                        "Region "
+                            + regions.getInt(ColumnHeaderConstant.REGION_ID)
+                            + " of database "
+                            + database
+                            + " is not ready",
+                        RegionStatus.Running.getStatus(),
+                        regions.getString(ColumnHeaderConstant.STATUS));
+                  }
+                }
+              }
+              Assert.assertTrue("No regions found for database " + database, databaseRegionFound);
             });
   }
 

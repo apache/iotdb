@@ -27,6 +27,8 @@ import org.apache.tsfile.read.common.type.service.TypeService;
 
 import java.io.IOException;
 
+import static org.apache.iotdb.commons.utils.CommonDateTimeUtils.timeDifferenceAsDouble;
+
 public class UDTFNonNegativeDerivative extends UDTFDerivative {
 
   @Override
@@ -38,7 +40,7 @@ public class UDTFNonNegativeDerivative extends UDTFDerivative {
   protected void doTransform(Row row, PointCollector collector)
       throws UDFInputSeriesDataTypeNotValidException, IOException {
     long currentTime = row.getTime();
-    double timeDelta = (double) currentTime - previousTime;
+    double timeDelta = timeDifferenceAsDouble(currentTime, previousTime);
     derivativeOperator.apply(this, currentTime, row, collector, timeDelta);
     previousTime = currentTime;
   }

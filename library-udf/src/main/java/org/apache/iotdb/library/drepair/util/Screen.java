@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.library.drepair.util;
 
+import org.apache.iotdb.library.util.RoundingTolerance;
 import org.apache.iotdb.library.util.Util;
 import org.apache.iotdb.udf.api.access.RowIterator;
 
@@ -32,7 +33,10 @@ public class Screen extends ValueRepair {
 
   private double smin;
   private double smax;
+  private double medianSpeed;
   private double w;
+  private boolean ambiguousSpeed;
+  private boolean steady;
 
   public Screen(RowIterator dataIterator) throws Exception {
     super(dataIterator);
@@ -43,17 +47,35 @@ public class Screen extends ValueRepair {
     // set the default speed threshold
     double[] speed = Util.speed(original, time);
     Median median = new Median();
-    double mid = median.evaluate(speed);
+    medianSpeed = median.evaluate(speed);
     double sigma = Util.mad(speed);
-    smax = mid + 3 * sigma;
-    smin = mid - 3 * sigma;
-    // set the default window size
     double[] interval = Util.variation(time);
+    RoundingTolerance tolerance = speedTolerance(interval);
+    if (3 * sigma <= tolerance.median()) {
+      steady = tolerance.allWithin(speed, medianSpeed);
+      ambiguousSpeed = !steady;
+    }
+    smax = medianSpeed + 3 * sigma;
+    smin = medianSpeed - 3 * sigma;
+    // set the default window size
     w = 5 * median.evaluate(interval);
+  }
+
+  /**
+   * A speed range within rounding error would force every step to the median, including valid
+   * transitions.
+   */
+  public boolean needsSpeedBounds() {
+    return ambiguousSpeed;
   }
 
   @Override
   public void repair() {
+    // Clamping individual rounded steps to an inferred bound can accumulate drift.
+    if (steady && smin <= medianSpeed && medianSpeed <= smax) {
+      repaired = original.clone();
+      return;
+    }
     // fixed window
     ArrayList<Pair<Long, Double>> ans = new ArrayList<>();
     ans.add(Pair.of(time[0], original[0]));
@@ -121,12 +143,16 @@ public class Screen extends ValueRepair {
     }
   }
 
+  // Callers validate explicit bounds together. A single supplied bound takes
+  // precedence if it crosses the inferred bound on the other side.
   public void setSmin(double smin) {
     this.smin = smin;
+    smax = Math.max(smax, smin);
   }
 
   public void setSmax(double smax) {
     this.smax = smax;
+    smin = Math.min(smin, smax);
   }
 
   public void setW(int w) {

@@ -381,7 +381,7 @@ uri
 
 // ---- Drop Function
 dropFunction
-    : DROP FUNCTION udfName=identifier
+    : DROP FUNCTION (IF EXISTS)? udfName=identifier
     ;
 
 // ---- Show Functions
@@ -443,7 +443,7 @@ triggerAttribute
 
 // ---- Drop Trigger
 dropTrigger
-    : DROP TRIGGER triggerName=identifier
+    : DROP TRIGGER (IF EXISTS)? triggerName=identifier
     ;
 
 // ---- Show Triggers

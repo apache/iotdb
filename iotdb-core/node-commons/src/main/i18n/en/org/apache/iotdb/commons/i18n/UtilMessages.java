@@ -276,4 +276,6 @@ public final class UtilMessages {
   public static final String
       EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336 =
           "Duplicate pipe attribute key after trimming and case normalization: %s";
+  public static final String EXCEPTION_PATTERN_ACCESS_THRESHOLD_EXCEEDED_8C31F728 =
+      "Pattern access threshold exceeded";
 }

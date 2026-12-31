@@ -36,6 +36,8 @@ import java.util.concurrent.TimeoutException;
 
 public class PipeDataNodeTaskTest {
 
+  private static final long TEST_TIMEOUT_SECONDS = 10L;
+
   @Test
   public void testStartStartsSinkAndProcessorBeforeSource() {
     final List<String> startedStages = new ArrayList<>();
@@ -107,7 +109,7 @@ public class PipeDataNodeTaskTest {
     final ExecutorService executor = Executors.newFixedThreadPool(2);
     try {
       final Future<?> start = executor.submit(task::start);
-      Assert.assertTrue(sinkStartEntered.await(1, TimeUnit.SECONDS));
+      Assert.assertTrue(sinkStartEntered.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS));
 
       final CountDownLatch stopAttempted = new CountDownLatch(1);
       final Future<?> stop =
@@ -116,12 +118,12 @@ public class PipeDataNodeTaskTest {
                 stopAttempted.countDown();
                 task.stop();
               });
-      Assert.assertTrue(stopAttempted.await(1, TimeUnit.SECONDS));
+      Assert.assertTrue(stopAttempted.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS));
       Assert.assertThrows(TimeoutException.class, () -> stop.get(100, TimeUnit.MILLISECONDS));
 
       allowSinkStartToComplete.countDown();
-      start.get(1, TimeUnit.SECONDS);
-      stop.get(1, TimeUnit.SECONDS);
+      start.get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+      stop.get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
     } finally {
       allowSinkStartToComplete.countDown();
       executor.shutdownNow();

@@ -133,13 +133,6 @@
             <groupId>org.jline</groupId>
             <artifactId>jline</artifactId>
         </dependency>
-        <!-- Not for importing class, used for windows CLI,
-        refer to https://github.com/apache/iotdb/pull/4458 -->
-        <dependency>
-            <groupId>net.java.dev.jna</groupId>
-            <artifactId>jna</artifactId>
-            <scope>runtime</scope>
-        </dependency>
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-csv</artifactId>
@@ -216,16 +209,6 @@
                         </configuration>
                     </execution>
                 </executions>
-            </plugin>
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-dependency-plugin</artifactId>
-                <configuration>
-                    <usedDependencies>
-                        <!-- This dependency is required at runtime, used for windows CLI -->
-                        <usedDependency>net.java.dev.jna:jna</usedDependency>
-                    </usedDependencies>
-                </configuration>
             </plugin>
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>

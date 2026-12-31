@@ -94,6 +94,8 @@ public class WALBuffer extends AbstractWALBuffer {
   // condition to guarantee correctness of switching buffers
   private final Condition idleBufferReadyCondition = buffersLock.newCondition();
   private final Condition rollLogWriterCondition = buffersLock.newCondition();
+  // Guarded by buffersLock. The writer version advances before the file list is published.
+  private long publishedWALFileVersion;
   // last writer position when fsync is called, help record each entry's position
   private long lastFsyncPosition;
 
@@ -178,6 +180,7 @@ public class WALBuffer extends AbstractWALBuffer {
     super(identifier, logDirectory, startFileVersion, startSearchIndex);
     this.checkpointManager = checkpointManager;
     this.walFileRolledListener = walFileRolledListener;
+    publishedWALFileVersion = startFileVersion;
     currentFileStatus = WALFileStatus.CONTAINS_NONE_SEARCH_INDEX;
     allocateBuffers();
     currentWALFileWriter.setCompressedByteBuffer(compressedByteBuffer);
@@ -216,7 +219,7 @@ public class WALBuffer extends AbstractWALBuffer {
     walFileRolledListener.accept(sealedWalFile, currentWALFileWriter.getLogFile());
     buffersLock.lock();
     try {
-      // notify WALReader that new file is generated, and it can read new file
+      publishedWALFileVersion = currentWALFileVersion;
       rollLogWriterCondition.signalAll();
     } finally {
       buffersLock.unlock();
@@ -668,8 +671,6 @@ public class WALBuffer extends AbstractWALBuffer {
         return;
       }
 
-      makeMemTableCheckpoints();
-
       long walFileVersionId = currentWALFileVersion;
       currentWALFileWriter.updateFileStatus(fileStatus);
 
@@ -686,6 +687,8 @@ public class WALBuffer extends AbstractWALBuffer {
       // flush buffer to os
       double compressionRatio = 1.0;
       try {
+        makeMemTableCheckpoints();
+        checkpointManager.checkCheckpointPublication();
         compressionRatio = currentWALFileWriter.write(syncingBuffer, info.metaData);
       } catch (Throwable e) {
         logger.error(
@@ -777,7 +780,7 @@ public class WALBuffer extends AbstractWALBuffer {
       }
     }
 
-    private void makeMemTableCheckpoints() {
+    private void makeMemTableCheckpoints() throws IOException {
       if (info.checkpoints.isEmpty()) {
         return;
       }
@@ -844,6 +847,24 @@ public class WALBuffer extends AbstractWALBuffer {
     buffersLock.lock();
     try {
       return rollLogWriterCondition.await(time, unit);
+    } finally {
+      buffersLock.unlock();
+    }
+  }
+
+  /** Wait for the file list to advance past the version the reader has already scanned. */
+  public boolean waitForRollAfter(long version, long timeoutNanos) throws InterruptedException {
+    buffersLock.lockInterruptibly();
+    try {
+      // A roll between the reader's last check and await must not be lost. A same-index
+      // fragment can finish the request without advancing the search index.
+      while (publishedWALFileVersion <= version) {
+        if (timeoutNanos <= 0) {
+          return false;
+        }
+        timeoutNanos = rollLogWriterCondition.awaitNanos(timeoutNanos);
+      }
+      return true;
     } finally {
       buffersLock.unlock();
     }

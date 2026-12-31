@@ -336,6 +336,10 @@ public class ProgressWALIterator implements Closeable, Iterator<IndexedConsensus
     return nextReady != null && !shouldSkip(nextReady);
   }
 
+  boolean hasPendingRequestFragments() {
+    return !pendingRequests.isEmpty();
+  }
+
   boolean hasYieldedScan() {
     return scanYielded;
   }

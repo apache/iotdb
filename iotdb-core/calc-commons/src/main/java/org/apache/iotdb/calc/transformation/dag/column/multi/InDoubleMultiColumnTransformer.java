@@ -38,21 +38,13 @@ public class InDoubleMultiColumnTransformer extends InMultiColumnTransformer {
   }
 
   @Override
-  protected boolean satisfy(List<Column> childrenColumns, int index) {
-    double value = childrenColumns.get(0).getDouble(index);
-    if (constantSet.contains(value)) {
-      return true;
-    } else {
-      for (int i = 1, size = childrenColumns.size(); i < size; i++) {
-        Column valueColumn = childrenColumns.get(i);
-        if (!valueColumn.isNull(i)) {
-          Type valueType = columnTransformerList.get(i).getType();
-          if (valueType.getDouble(valueColumn, index) == value) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getDouble(index));
+  }
+
+  @Override
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getDouble(index) == candidateType.getDouble(candidate, index);
   }
 }

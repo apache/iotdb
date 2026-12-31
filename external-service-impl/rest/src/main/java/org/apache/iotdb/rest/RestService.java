@@ -56,7 +56,6 @@ public class RestService implements IExternalService {
       String keyStorePwd,
       String trustStorePwd,
       String sslProtocol,
-      int idleTime,
       boolean clientAuth) {
     server = new Server();
 
@@ -80,7 +79,6 @@ public class RestService implements IExternalService {
             new SslConnectionFactory(sslContextFactory, HttpVersion.HTTP_1_1.asString()),
             new HttpConnectionFactory(httpsConfig));
     httpsConnector.setPort(port);
-    httpsConnector.setIdleTimeout(idleTime);
     httpsConnector.addBean(
         new TrustedChannelAuditHandshakeListener(
             DNAuditLogger.getInstance()::recordTrustedChannelFailureAuditLogIfNecessary));
@@ -134,7 +132,6 @@ public class RestService implements IExternalService {
           config.getKeyStorePwd(),
           config.getTrustStorePwd(),
           config.getSslProtocol(),
-          config.getIdleTimeoutInSeconds(),
           config.isClientAuth());
     } else {
       startNonSSL(config.getRestServicePort());

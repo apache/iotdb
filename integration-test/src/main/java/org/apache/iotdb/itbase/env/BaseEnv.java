@@ -34,7 +34,7 @@ import org.apache.iotdb.jdbc.Config;
 import org.apache.iotdb.jdbc.Constant;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
 
-import reactor.util.annotation.Nullable;
+import javax.annotation.Nullable;
 
 import java.io.BufferedReader;
 import java.io.IOException;

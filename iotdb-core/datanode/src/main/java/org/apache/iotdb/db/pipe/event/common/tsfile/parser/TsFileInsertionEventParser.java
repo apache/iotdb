@@ -29,8 +29,11 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.TreePattern;
 import org.apache.iotdb.db.exception.load.LoadRuntimeOutOfMemoryException;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.PipeInsertionEvent;
+import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.parser.table.TsFileInsertionEventTableParser;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.CountingTsFileInput;
+import org.apache.iotdb.db.pipe.event.common.tsfile.parser.util.ModsOperationUtil;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryBlock;
 import org.apache.iotdb.db.pipe.resource.memory.PipeMemoryWeightUtil;
@@ -39,8 +42,7 @@ import org.apache.iotdb.db.utils.datastructure.PatternTreeMapFactory;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 
 import org.apache.tsfile.read.TsFileSequenceReader;
-import org.apache.tsfile.read.expression.impl.GlobalTimeExpression;
-import org.apache.tsfile.read.filter.factory.TimeFilterApi;
+import org.apache.tsfile.read.reader.BufferedTsFileInput;
 import org.apache.tsfile.write.record.Tablet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -59,7 +61,6 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
   protected final TreePattern treePattern; // used to filter data
   protected final TablePattern tablePattern; // used to filter data
-  protected final GlobalTimeExpression timeFilterExpression; // used to filter data
   protected final long startTime; // used to filter data
   protected final long endTime; // used to filter data
 
@@ -73,11 +74,17 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected long parseStartTimeNano = -1;
   protected boolean parseStartTimeRecorded = false;
   protected boolean parseEndTimeRecorded = false;
+  protected final long parserStartTimeNano = System.nanoTime();
+  protected boolean parseFailureRecorded = false;
+  protected long parseChunkCount = 0L;
+  protected long parsePageCount = 0L;
+  protected long parseSubsetCount = 0L;
+  protected int parseMaxSubsetColumns = 0;
+  protected long parseMaxSubsetChunkMemory = 0L;
+  protected long parseMaxSubsetPageMemory = 0L;
+  protected int parseMaxSubsetTablets = 0;
 
   protected final TsFileInsertionEventParserMemoryBlock allocatedMemoryBlockForTablet;
-
-  /** The bytes of the TsFile, recorded as the IO throughput of the parse when it ends. */
-  protected final long tsFileBytes;
 
   /**
    * The memory that the parser reserves up front for the chunks of a chunk group, configured per
@@ -90,9 +97,15 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
   protected final TsFileInsertionEventParserMemoryManager memoryManager;
 
   protected TsFileSequenceReader tsFileSequenceReader;
+  protected CountingTsFileInput tsFileInput;
 
   protected Iterable<TabletInsertionEvent> tabletInsertionIterable;
 
+  private TsFileInsertionEventParserMemoryBlock dataInputBlock;
+  private TsFileInsertionEventParserMemoryBlock metadataInputBlock;
+  private CountingTsFileInput metadataInput;
+  private TsFileSequenceReader metadataReader;
+  private final File parserFile;
   private long lastKnownOffset = -1;
 
   protected TsFileInsertionEventParser(
@@ -138,6 +151,7 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final PipeInsertionEvent sourceEvent,
       final boolean isWithMod,
       final TsFileInsertionEventParserMemoryManager memoryManager) {
+    this.parserFile = tsFile;
     this.pipeName = pipeName;
     this.creationTime = creationTime;
     this.entity = entity;
@@ -145,10 +159,6 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.treePattern = treePattern;
     this.tablePattern = tablePattern;
-    timeFilterExpression =
-        (startTime == Long.MIN_VALUE && endTime == Long.MAX_VALUE)
-            ? null
-            : new GlobalTimeExpression(TimeFilterApi.between(startTime, endTime));
     this.startTime = startTime;
     this.endTime = endTime;
 
@@ -160,7 +170,6 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
 
     this.allocatedMemoryBlockForTablet =
         allocateTabletMemory(TsFileInsertionEventParser.class.getSimpleName() + "#tablet", 0);
-    this.tsFileBytes = tsFile.length();
 
     LOGGER.debug(
         DataNodePipeMessages.TSFILE_HAS_INITIALIZED_PIPENAME_CREATION_TIME_PATTERN,
@@ -234,6 +243,71 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     return memoryManager.forceAllocate(name, sizeInBytes, getParentMemoryBlock(), sourceEvent);
   }
 
+  protected final void initializeModifications(final boolean isWithMod) throws IOException {
+    currentModifications =
+        isWithMod
+            ? ModsOperationUtil.loadModificationsFromTsFile(parserFile)
+            : PatternTreeMapFactory.getModsPatternTreeMap();
+    allocatedMemoryBlockForModifications =
+        allocateTabletMemory(
+            getClass().getSimpleName() + "#modifications", currentModifications.ramBytesUsed());
+  }
+
+  protected final void openDataReader(final boolean loadMetadata) throws IOException {
+    final int size =
+        resolveFileInputBufferSize(PipeConfig.getInstance().getPipeParserInputBufferSize());
+    dataInputBlock = allocateTabletMemory(getClass().getSimpleName() + "#fileInput", size);
+    tsFileInput = new CountingTsFileInput(new BufferedTsFileInput(parserFile.toPath(), size));
+    tsFileSequenceReader = new TsFileSequenceReader(tsFileInput, loadMetadata, loadMetadata, null);
+  }
+
+  /** Drops device metadata cached by the metadata reader after a device has been consumed. */
+  protected final void clearCachedDeviceMetadata() {
+    if (metadataReader != null) {
+      metadataReader.clearCachedDeviceMetadata();
+    }
+  }
+
+  // Keep random metadata seeks out of the forward data buffer. Charge only on first use.
+  protected final TsFileSequenceReader getMetadataReader() throws IOException {
+    if (metadataReader == null) {
+      final int size = 32 * 1024;
+      metadataInputBlock =
+          allocateTabletMemory(getClass().getSimpleName() + "#metadataInput", size);
+      try {
+        metadataInput = new CountingTsFileInput(new BufferedTsFileInput(parserFile.toPath(), size));
+        metadataReader = new TsFileSequenceReader(metadataInput, true, true, null);
+      } catch (final Exception e) {
+        closeReader(null, metadataInput);
+        metadataInput = null;
+        metadataInputBlock.close();
+        metadataInputBlock = null;
+        throw e;
+      }
+    }
+    return metadataReader;
+  }
+
+  protected final PipeRawTabletInsertionEvent buildTabletInsertionEvent(
+      final Tablet tablet, final boolean aligned, final boolean last) {
+    final Boolean model =
+        getParserType() == TsFileParserType.TABLE
+            ? Boolean.TRUE
+            : sourceEvent == null ? null : sourceEvent.getRawIsTableModelEvent();
+    return new PipeRawTabletInsertionEvent(
+        model,
+        sourceEvent == null ? null : sourceEvent.getSourceDatabaseNameFromDataRegion(),
+        sourceEvent == null ? null : sourceEvent.getRawTableModelDataBase(),
+        sourceEvent == null ? null : sourceEvent.getRawTreeModelDataBase(),
+        tablet,
+        aligned,
+        sourceEvent == null ? null : sourceEvent.getPipeName(),
+        sourceEvent == null ? 0 : sourceEvent.getCreationTime(),
+        pipeTaskMeta,
+        sourceEvent,
+        last);
+  }
+
   public long getCurrentOffset() {
     if (tsFileSequenceReader != null) {
       try {
@@ -249,6 +323,26 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
    * @return {@link TabletInsertionEvent} in a streaming way
    */
   public abstract Iterable<TabletInsertionEvent> toTabletInsertionEvents();
+
+  /** The bytes that the parser has consumed from the TsFile, including metadata reads. */
+  public long getTsFileBytesRead() {
+    return (tsFileInput == null ? 0L : tsFileInput.getBytesRead())
+        + (metadataInput == null ? 0L : metadataInput.getBytesRead());
+  }
+
+  private static final int MIN_FILE_INPUT_BUFFER_SIZE = 8 * 1024;
+  private static final int MAX_FILE_INPUT_BUFFER_SIZE = 16 * 1024 * 1024;
+  private static final int DEFAULT_FILE_INPUT_BUFFER_SIZE = 256 * 1024;
+
+  protected static int resolveFileInputBufferSize(final int configured) {
+    if (configured <= 0) {
+      return DEFAULT_FILE_INPUT_BUFFER_SIZE;
+    }
+    return Math.max(MIN_FILE_INPUT_BUFFER_SIZE, Math.min(MAX_FILE_INPUT_BUFFER_SIZE, configured));
+  }
+
+  /** The parser kind that is put in the {@code type} tag of the parser metrics. */
+  protected abstract TsFileParserType getParserType();
 
   /**
    * Record parse start time when hasNext() is called for the first time and returns true. Should be
@@ -274,12 +368,97 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final long parseEndTimeNano = System.nanoTime();
       final long totalTimeNanos = parseEndTimeNano - parseStartTimeNano;
       final String taskID = pipeName + "_" + creationTime;
-      PipeTsFileToTabletsMetrics.getInstance().recordTsFileToTabletTime(taskID, totalTimeNanos);
-      PipeTsFileToTabletsMetrics.getInstance().recordTsFileParseBytes(taskID, tsFileBytes);
+      final String parserType = getParserType().getMetricTag();
+      final long bytesRead = Math.max(0L, getTsFileBytesRead());
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTsFileToTabletTime(taskID, totalTimeNanos, parserType);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordTsFileParseBytes(taskID, bytesRead, parserType);
+      recordParseMemory(taskID);
+      recordParseStructure(taskID);
       parseEndTimeRecorded = true;
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_PARSE_END_TIME_FOR, pipeName, e);
     }
+  }
+
+  /** The chunk/page/tablet blocks of the parser; subclasses override the blocks they own. */
+  protected TsFileInsertionEventParserMemoryBlock getChunkMemoryBlock() {
+    return null;
+  }
+
+  protected TsFileInsertionEventParserMemoryBlock getPageMemoryBlock() {
+    return null;
+  }
+
+  protected TsFileInsertionEventParserMemoryBlock getTabletMemoryBlock() {
+    return allocatedMemoryBlockForTablet;
+  }
+
+  /** Records the chunk/page/subset decomposition of the parse; the table parser overrides it. */
+  protected void recordParseStructure(final String taskID) {
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseStructure(
+            taskID,
+            parseChunkCount,
+            parsePageCount,
+            parseSubsetCount,
+            parseMaxSubsetColumns,
+            parseMaxSubsetChunkMemory,
+            parseMaxSubsetPageMemory,
+            parseMaxSubsetTablets);
+  }
+
+  private void recordParseMemory(final String taskID) {
+    PipeTsFileToTabletsMetrics.getInstance()
+        .recordParseMemory(
+            taskID,
+            peakMemory(getChunkMemoryBlock()),
+            peakMemory(getPageMemoryBlock()),
+            peakMemory(getTabletMemoryBlock()),
+            tsFileParserPreAllocatedMemorySizeInBytes);
+  }
+
+  private static long peakMemory(final TsFileInsertionEventParserMemoryBlock block) {
+    return block == null ? 0L : block.getPeakMemoryUsageInBytes();
+  }
+
+  /**
+   * Records a parser failure: its exception type, the bytes that the parser had read and the time
+   * that it had spent, so that failed parses have their own exception counts and IO throughput.
+   */
+  protected void recordParseFailure(final Throwable failure) {
+    if (pipeName == null || parseFailureRecorded) {
+      return;
+    }
+    parseFailureRecorded = true;
+    try {
+      final String taskID = pipeName + "_" + creationTime;
+      final Throwable rootCause = rootCause(failure);
+      final long bytesRead = Math.max(0L, getTsFileBytesRead());
+      final long startNanos = parseStartTimeRecorded ? parseStartTimeNano : parserStartTimeNano;
+      final long elapsedNanos = Math.max(0L, System.nanoTime() - startNanos);
+      recordParseMemory(taskID);
+      recordParseStructure(taskID);
+      PipeTsFileToTabletsMetrics.getInstance()
+          .recordParseException(taskID, rootCause.getClass().getSimpleName());
+      PipeTsFileToTabletsMetrics.getInstance().recordParseFailure(taskID, bytesRead, elapsedNanos);
+    } catch (final Exception e) {
+      LOGGER.warn(
+          DataNodePipeMessages.FAILED_TO_RECORD_PARSE_FAILURE_METRICS_FOR_PIPE_ACA61A0B,
+          pipeName,
+          e);
+    }
+  }
+
+  private static Throwable rootCause(final Throwable failure) {
+    Throwable cause = failure;
+    for (int depth = 0;
+        depth < 16 && cause.getCause() != null && cause.getCause() != cause;
+        ++depth) {
+      cause = cause.getCause();
+    }
+    return cause;
   }
 
   /**
@@ -307,7 +486,12 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
       final String taskID = pipeName + "_" + creationTime;
       final long tabletMemorySize = PipeMemoryWeightUtil.calculateTabletSizeInBytes(tablet);
       PipeTsFileToTabletsMetrics.getInstance()
-          .recordTabletGenerated(taskID, tabletMemorySize, tablet.getRowSize(), costTimeInNanos);
+          .recordTabletGenerated(
+              taskID,
+              tabletMemorySize,
+              tablet.getRowSize(),
+              costTimeInNanos,
+              getParserType().getMetricTag());
     } catch (final Exception e) {
       LOGGER.warn(DataNodePipeMessages.FAILED_TO_RECORD_TABLET_METRICS_FOR_PIPE, pipeName, e);
     }
@@ -332,23 +516,38 @@ public abstract class TsFileInsertionEventParser implements AutoCloseable {
     }
   }
 
+  private static void closeReader(
+      final TsFileSequenceReader reader, final CountingTsFileInput input) {
+    try {
+      if (reader != null) {
+        reader.close();
+      } else if (input != null) {
+        // Reader construction may fail after the file has been opened.
+        input.close();
+      }
+    } catch (final IOException e) {
+      LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILESEQUENCEREADER, e);
+    }
+  }
+
   @Override
   public void close() {
     tabletInsertionIterable = null;
 
-    // Time recording is now handled in Iterator.hasNext(), no need to record here
-
-    try {
-      if (tsFileSequenceReader != null) {
-        try {
-          lastKnownOffset = tsFileSequenceReader.position();
-        } catch (final IOException ignored) {
-          lastKnownOffset = -1;
-        }
-        tsFileSequenceReader.close();
-      }
-    } catch (final IOException e) {
-      LOGGER.warn(DataNodePipeMessages.FAILED_TO_CLOSE_TSFILESEQUENCEREADER, e);
+    if (tsFileSequenceReader != null) {
+      lastKnownOffset = getCurrentOffset();
+    }
+    closeReader(tsFileSequenceReader, dataInputBlock == null ? null : tsFileInput);
+    tsFileSequenceReader = null;
+    closeReader(metadataReader, metadataInputBlock == null ? null : metadataInput);
+    metadataReader = null;
+    if (dataInputBlock != null) {
+      dataInputBlock.close();
+      dataInputBlock = null;
+    }
+    if (metadataInputBlock != null) {
+      metadataInputBlock.close();
+      metadataInputBlock = null;
     }
 
     if (allocatedMemoryBlockForTablet != null) {

@@ -34,6 +34,7 @@ import org.apache.iotdb.db.storageengine.dataregion.DataRegionInfo;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.constant.CompactionTaskType;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionFileCountExceededException;
 import org.apache.iotdb.db.storageengine.dataregion.compaction.execute.exception.CompactionMemoryNotEnoughException;
+import org.apache.iotdb.db.storageengine.dataregion.memtable.IMemTable;
 import org.apache.iotdb.db.storageengine.dataregion.memtable.TsFileProcessor;
 
 import org.slf4j.Logger;
@@ -212,8 +213,10 @@ public class SystemInfo {
     }
   }
 
-  public synchronized void addFlushingMemTableCost(long flushingMemTableCost) {
-    this.flushingMemTablesCost += flushingMemTableCost;
+  public synchronized void addFlushingMemTableCost(
+      TsFileProcessor tsFileProcessor, IMemTable memTable) {
+    this.flushingMemTablesCost += memTable.getTVListsRamCost();
+    tsFileProcessor.clearWorkMemTableIfMatches(memTable);
   }
 
   public synchronized void resetFlushingMemTableCost(long flushingMemTableCost) {
@@ -445,20 +448,27 @@ public class SystemInfo {
     long memCost = 0;
     long activeMemSize = totalDatabaseMemCost - flushingMemTablesCost;
     while (activeMemSize - memCost > FLUSH_THRESHOLD) {
-      if (allTsFileProcessors.isEmpty()
-          || allTsFileProcessors.peek().getWorkMemTableRamCost() == 0) {
+      if (allTsFileProcessors.isEmpty()) {
         return false;
       }
       TsFileProcessor selectedTsFileProcessor = allTsFileProcessors.peek();
-      memCost += selectedTsFileProcessor.getWorkMemTableRamCost();
-      // A marked memtable already has a flush pending. Count its memory towards the target,
-      // but do not enqueue another task on every report while the region write lock is held.
-      if (!selectedTsFileProcessor.getWorkMemTable().shouldFlush()) {
-        selectedTsFileProcessor.setWorkMemTableShouldFlush();
-        flushTaskSubmitThreadPool.submit(selectedTsFileProcessor::submitAFlushTask);
-      }
-      if (selectedTsFileProcessor == currentTsFileProcessor) {
-        isCurrentTsFileProcessorSelected = true;
+      IMemTable workMemTable = selectedTsFileProcessor.getWorkMemTable();
+      // An asynchronous flush may clear a candidate after queue construction. Consume that stale
+      // entry and continue so it cannot prevent other processors from being selected.
+      if (workMemTable != null) {
+        TsFileProcessor.MemTableFlushSelection selection =
+            selectedTsFileProcessor.trySelectWorkMemTableForFlush(workMemTable);
+        if (selection != null) {
+          memCost += selection.memoryCost();
+          // A marked memtable already has a flush pending. Count its memory towards the target,
+          // but do not enqueue another task on every report while the region write lock is held.
+          if (selection.shouldSubmitFlushTask()) {
+            flushTaskSubmitThreadPool.submit(selectedTsFileProcessor::submitAFlushTask);
+          }
+          if (selectedTsFileProcessor == currentTsFileProcessor) {
+            isCurrentTsFileProcessorSelected = true;
+          }
+        }
       }
       allTsFileProcessors.poll();
     }
