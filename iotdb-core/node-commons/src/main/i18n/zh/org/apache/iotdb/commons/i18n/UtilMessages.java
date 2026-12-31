@@ -23,6 +23,19 @@ public final class UtilMessages {
   private UtilMessages() {}
 
   public static final String
+      MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889 =
+          "不支持嵌套压缩的 Pipe 传输请求。";
+  public static final String MESSAGE_NESTED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_BD9FE947 =
+      "不支持嵌套的 Pipe 传输请求。";
+
+  public static final String
+      LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_IS_SET_TO_ARG_3B1763E7 =
+          "PipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes 已设置为 {}。";
+  public static final String
+      LOG_PIPEAIRGAPRECEIVERPREAUTHCOMPRESSEDMAXDECOMPRESSEDLENGTHINBYTES_ARG_E72527FF =
+          "PipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes: {}";
+
+  public static final String
       EXCEPTION_DUPLICATE_PIPE_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_2D62A336 =
           "去除首尾空格并统一大小写后，Pipe 属性键重复：%s";
 

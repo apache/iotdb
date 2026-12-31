@@ -20,6 +20,8 @@
 package org.apache.iotdb.db.pipe.receiver.protocol.thrift;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
+import org.apache.iotdb.commons.i18n.UtilMessages;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.sink.compressor.PipeCompressor;
@@ -30,6 +32,8 @@ import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferCom
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSliceReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
+import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferDataNodeHandshakeV1Req;
 import org.apache.iotdb.db.pipe.sink.payload.evolvable.request.PipeTransferPlanNodeReq;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanNodeId;
@@ -213,6 +217,174 @@ public class IoTDBDataNodeReceiverTest {
         TSStatusCode.PIPE_TRANSFER_FILE_ERROR.getStatusCode(), response.getStatus().getCode());
     Assert.assertTrue(PipeTransferIntegrityUtils.isCrcMismatch(response.getStatus().getMessage()));
     Assert.assertEquals(0, receiver.executionAttempts);
+  }
+
+  @Test
+  public void testReceiverRejectsNestedCompressedRequest() throws Exception {
+    TPipeTransferReq nestedRequest =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    for (int i = 0; i < 8; i++) {
+      nestedRequest =
+          PipeTransferCompressedReq.toTPipeTransferReq(nestedRequest, Collections.emptyList());
+    }
+    final TPipeTransferReq airGapRequest =
+        new AirGapPseudoTPipeTransferRequest()
+            .setStrictUnidirectional(true)
+            .setVersion(nestedRequest.getVersion())
+            .setType(nestedRequest.getType())
+            .setBody(nestedRequest.body.duplicate());
+
+    final TPipeTransferResp response = new TestingDataNodeReceiver().receive(airGapRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.PIPE_TYPE_ERROR.getStatusCode(), response.getStatus().getCode());
+    Assert.assertEquals(
+        UtilMessages.MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889,
+        response.getStatus().getMessage());
+  }
+
+  @Test
+  public void testReceiverRejectsCompressedRequestNestedThroughSlice() throws Exception {
+    final TPipeTransferReq handshake =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    final TPipeTransferReq nestedCompressedRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(handshake, Collections.emptyList());
+    final ByteBuffer nestedCompressedBody = nestedCompressedRequest.body.duplicate();
+    final int midpoint = nestedCompressedBody.limit() / 2;
+    final PipeTransferSliceReq sliceRequest =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            1, nestedCompressedRequest.getType(), 0, 2, nestedCompressedBody, 0, midpoint);
+    final TPipeTransferReq compressedSliceRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(sliceRequest, Collections.emptyList());
+    final TPipeTransferReq airGapRequest =
+        new AirGapPseudoTPipeTransferRequest()
+            .setStrictUnidirectional(true)
+            .setVersion(compressedSliceRequest.getVersion())
+            .setType(compressedSliceRequest.getType())
+            .setBody(compressedSliceRequest.body.duplicate());
+
+    final TPipeTransferResp response = new TestingDataNodeReceiver().receive(airGapRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.PIPE_TYPE_ERROR.getStatusCode(), response.getStatus().getCode());
+    Assert.assertEquals(
+        UtilMessages.MESSAGE_NESTED_COMPRESSED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_2DCE1889,
+        response.getStatus().getMessage());
+  }
+
+  @Test
+  public void testReceiverRejectsExcessivelyNestedSliceRequest() throws Exception {
+    TPipeTransferReq nestedRequest =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    for (int i = 0; i <= IoTDBDataNodeReceiver.MAX_NESTED_REQUEST_DEPTH; ++i) {
+      final ByteBuffer nestedBody = nestedRequest.body.duplicate();
+      nestedRequest =
+          PipeTransferSliceReq.toTPipeTransferReq(
+              1, nestedRequest.getType(), 0, 1, nestedBody, 0, nestedBody.remaining());
+    }
+
+    final TPipeTransferResp response = new TestingDataNodeReceiver().receive(nestedRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.PIPE_TYPE_ERROR.getStatusCode(), response.getStatus().getCode());
+    Assert.assertEquals(
+        UtilMessages.MESSAGE_NESTED_PIPE_TRANSFER_REQUESTS_ARE_NOT_SUPPORTED_BD9FE947,
+        response.getStatus().getMessage());
+  }
+
+  @Test
+  public void testCompressedRequestNestedThroughTopLevelSliceReachesHandshakeHandler()
+      throws Exception {
+    final TPipeTransferReq handshake =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    final TPipeTransferReq compressedRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(handshake, Collections.emptyList());
+    final ByteBuffer compressedBody = compressedRequest.body.duplicate();
+    final PipeTransferSliceReq sliceRequest =
+        PipeTransferSliceReq.toTPipeTransferReq(
+            1, compressedRequest.getType(), 0, 1, compressedBody, 0, compressedBody.remaining());
+    final TPipeTransferReq airGapRequest =
+        new AirGapPseudoTPipeTransferRequest()
+            .setStrictUnidirectional(true)
+            .setVersion(sliceRequest.getVersion())
+            .setType(sliceRequest.getType())
+            .setBody(sliceRequest.body.duplicate());
+
+    final TPipeTransferResp response = new TestingDataNodeReceiver().receive(airGapRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.PIPE_HANDSHAKE_ERROR.getStatusCode(), response.getStatus().getCode());
+  }
+
+  @Test
+  public void testAirGapCompressedHandshakeWithinConfiguredLimitReachesHandshakeHandler()
+      throws Exception {
+    final TPipeTransferReq handshake =
+        PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+            CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+    final TPipeTransferReq compressedRequest =
+        PipeTransferCompressedReq.toTPipeTransferReq(handshake, Collections.emptyList());
+    final TPipeTransferReq airGapRequest =
+        new AirGapPseudoTPipeTransferRequest()
+            .setVersion(compressedRequest.getVersion())
+            .setType(compressedRequest.getType())
+            .setBody(compressedRequest.body.duplicate());
+
+    final TPipeTransferResp response = new TestingDataNodeReceiver().receive(airGapRequest);
+
+    Assert.assertEquals(
+        TSStatusCode.PIPE_HANDSHAKE_ERROR.getStatusCode(), response.getStatus().getCode());
+  }
+
+  @Test
+  public void testUnauthenticatedAirGapCompressedRequestUsesConfiguredLengthLimit()
+      throws Exception {
+    final var commonConfig = CommonDescriptor.getInstance().getConfig();
+    final int originalLimit =
+        commonConfig.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
+    final int configuredLimit = 1024;
+    try {
+      commonConfig.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+          configuredLimit);
+      final TPipeTransferReq oversizedHandshake =
+          PipeTransferDataNodeHandshakeV1Req.toTPipeTransferReq(
+              CommonDescriptor.getInstance().getConfig().getTimestampPrecision());
+      oversizedHandshake.setBody(new byte[configuredLimit + 1]);
+      final TPipeTransferReq compressedRequest =
+          PipeTransferCompressedReq.toTPipeTransferReq(oversizedHandshake, Collections.emptyList());
+      final TPipeTransferReq airGapRequest =
+          new AirGapPseudoTPipeTransferRequest()
+              .setStrictUnidirectional(true)
+              .setVersion(compressedRequest.getVersion())
+              .setType(compressedRequest.getType())
+              .setBody(compressedRequest.body.duplicate());
+
+      final TPipeTransferResp response = new TestingDataNodeReceiver().receive(airGapRequest);
+
+      Assert.assertEquals(
+          TSStatusCode.PIPE_TYPE_ERROR.getStatusCode(), response.getStatus().getCode());
+      Assert.assertEquals(
+          String.format(
+              DataNodePipeMessages
+                  .MESSAGE_UNAUTHENTICATED_COMPRESSED_PIPE_TRANSFER_REQUEST_EXCEEDS_THE_CONFIGURED_LIMIT_OF_ARG_BYTES_B79A943F,
+              configuredLimit),
+          response.getStatus().getMessage());
+    } finally {
+      commonConfig.setPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes(
+          originalLimit);
+    }
+  }
+
+  private static class TestingDataNodeReceiver extends IoTDBDataNodeReceiver {
+
+    @Override
+    protected void closeSession() {
+      // Avoid touching SessionManager in this unit test.
+    }
   }
 
   private List<PlanNode> insertionPlans() throws Exception {

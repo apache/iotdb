@@ -134,6 +134,7 @@ public class IoTDBAirGapReceiver extends WrappedRunnable {
       final AirGapPseudoTPipeTransferRequest req =
           (AirGapPseudoTPipeTransferRequest)
               new AirGapPseudoTPipeTransferRequest()
+                  .setStrictUnidirectional(true)
                   .setVersion(ReadWriteIOUtils.readByte(byteBuffer))
                   .setType(ReadWriteIOUtils.readShort(byteBuffer))
                   .setBody(byteBuffer.slice());
@@ -208,6 +209,7 @@ public class IoTDBAirGapReceiver extends WrappedRunnable {
       final AirGapPseudoTPipeTransferRequest req) {
     return (AirGapPseudoTPipeTransferRequest)
         new AirGapPseudoTPipeTransferRequest()
+            .setStrictUnidirectional(req.isStrictUnidirectional())
             .setVersion(req.getVersion())
             .setType(req.getType())
             .setBody(req.body.duplicate());
