@@ -23,6 +23,7 @@ import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.client.async.AsyncPipeDataTransferServiceClient;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
 import org.apache.iotdb.db.pipe.sink.protocol.thrift.async.IoTDBDataRegionAsyncSink;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
@@ -59,9 +60,21 @@ public abstract class PipeTransferTabletInsertionEventHandler extends PipeTransf
           ((EnrichedEvent) event).getCreationTime(),
           client.getEndPoint(),
           req.getBody().length);
+      if (!PipeEndPointRateLimiter.isPipeAlive(
+          ((EnrichedEvent) event).getPipeName(), ((EnrichedEvent) event).getCreationTime())) {
+        discardBeforeTransfer(client);
+        return;
+      }
     }
 
     tryTransfer(client, req);
+  }
+
+  @Override
+  protected boolean arePipeGenerationsAlive() {
+    return !(event instanceof EnrichedEvent)
+        || PipeEndPointRateLimiter.isPipeAlive(
+            ((EnrichedEvent) event).getPipeName(), ((EnrichedEvent) event).getCreationTime());
   }
 
   @Override

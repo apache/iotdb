@@ -169,7 +169,7 @@ public abstract class IoTDBSslSyncSink extends IoTDBSink {
     }
   }
 
-  protected void transferFilePieces(
+  protected boolean transferFilePieces(
       final Map<Pair<String, Long>, Double> pipe2WeightMap,
       final File file,
       final Pair<IoTDBSyncClient, Boolean> clientAndStatus,
@@ -197,13 +197,15 @@ public abstract class IoTDBSslSyncSink extends IoTDBSink {
                   isMultiFile
                       ? getTransferMultiFilePieceReq(file.getName(), position, payLoad)
                       : getTransferSingleFilePieceReq(file.getName(), position, payLoad));
-          pipe2WeightMap.forEach(
-              (namePair, weight) ->
-                  rateLimitIfNeeded(
-                      namePair.getLeft(),
-                      namePair.getRight(),
-                      clientAndStatus.getLeft().getEndPoint(),
-                      (long) (req.getBody().length * weight)));
+          for (final Map.Entry<Pair<String, Long>, Double> entry : pipe2WeightMap.entrySet()) {
+            if (!rateLimitIfNeededAndCheckPipeAlive(
+                entry.getKey().getLeft(),
+                entry.getKey().getRight(),
+                clientAndStatus.getLeft().getEndPoint(),
+                (long) (req.getBody().length * entry.getValue()))) {
+              return false;
+            }
+          }
           resp =
               PipeTransferFilePieceResp.fromTPipeTransferResp(
                   clientAndStatus.getLeft().pipeTransfer(req));
@@ -242,6 +244,7 @@ public abstract class IoTDBSslSyncSink extends IoTDBSink {
         }
       }
     }
+    return true;
   }
 
   protected abstract PipeTransferFilePieceReq getTransferSingleFilePieceReq(
@@ -251,6 +254,14 @@ public abstract class IoTDBSslSyncSink extends IoTDBSink {
       final String fileName, final long position, final byte[] payLoad) throws IOException;
 
   protected abstract void mayLimitRateAndRecordIO(final long requiredBytes);
+
+  @Override
+  public void abortTransfers() {
+    final IoTDBSyncClientManager manager = clientManager;
+    if (manager != null) {
+      manager.abortTransfers();
+    }
+  }
 
   @Override
   public void close() {

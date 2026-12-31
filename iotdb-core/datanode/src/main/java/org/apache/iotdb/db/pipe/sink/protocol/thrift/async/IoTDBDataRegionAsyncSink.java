@@ -1320,6 +1320,17 @@ public class IoTDBDataRegionAsyncSink extends IoTDBSink {
   }
 
   @Override
+  public void abortTransfers() {
+    syncConnector.abortTransfers();
+    if (clientManager != null) {
+      clientManager.abortTransfers();
+    }
+    if (transferTsFileClientManager != null) {
+      transferTsFileClientManager.abortTransfers();
+    }
+  }
+
+  @Override
   public void close() {
     final Set<PipeTransferTrackableHandler> handlersToClose;
     synchronized (this) {
