@@ -34,16 +34,28 @@ import java.util.stream.Collectors;
 public class InternalCreateMultiTimeSeriesStatement extends Statement {
 
   private final Map<PartialPath, Pair<Boolean, MeasurementGroup>> deviceMap;
+  private final boolean deviceAlignmentCheckRequired;
 
   public InternalCreateMultiTimeSeriesStatement(
       Map<PartialPath, Pair<Boolean, MeasurementGroup>> deviceMap) {
+    this(deviceMap, false);
+  }
+
+  public InternalCreateMultiTimeSeriesStatement(
+      Map<PartialPath, Pair<Boolean, MeasurementGroup>> deviceMap,
+      boolean deviceAlignmentCheckRequired) {
     super();
     statementType = StatementType.INTERNAL_CREATE_MULTI_TIMESERIES;
     this.deviceMap = deviceMap;
+    this.deviceAlignmentCheckRequired = deviceAlignmentCheckRequired;
   }
 
   public Map<PartialPath, Pair<Boolean, MeasurementGroup>> getDeviceMap() {
     return deviceMap;
+  }
+
+  public boolean isDeviceAlignmentCheckRequired() {
+    return deviceAlignmentCheckRequired;
   }
 
   @Override
