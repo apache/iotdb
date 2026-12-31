@@ -315,6 +315,16 @@ public abstract class AbstractSubscriptionProvider {
     session.open(); // throw IoTDBConnectionException
     updateRequestBodySizeLimit();
 
+    final PipeSubscribeHandshakeResp resp = sendHandshake();
+    dataNodeId = resp.getDataNodeId();
+    consumerId = resp.getConsumerId();
+    consumerGroupId = resp.getConsumerGroupId();
+
+    isClosed.set(false);
+    setAvailable();
+  }
+
+  PipeSubscribeHandshakeResp sendHandshake() {
     // TODO: pass the complete consumer parameter configuration to the server
     final Map<String, String> consumerAttributes = new HashMap<>();
     consumerAttributes.put(ConsumerConstant.CONSUMER_GROUP_ID_KEY, consumerGroupId);
@@ -339,14 +349,7 @@ public abstract class AbstractSubscriptionProvider {
     consumerAttributes.put(
         ConsumerConstant.CONNECTION_TIMEOUT_MS_KEY, String.valueOf(connectionTimeoutInMs));
 
-    final PipeSubscribeHandshakeResp resp =
-        handshake(new ConsumerConfig(consumerAttributes)); // throw SubscriptionException
-    dataNodeId = resp.getDataNodeId();
-    consumerId = resp.getConsumerId();
-    consumerGroupId = resp.getConsumerGroupId();
-
-    isClosed.set(false);
-    setAvailable();
+    return handshake(new ConsumerConfig(consumerAttributes));
   }
 
   PipeSubscribeHandshakeResp handshake(final ConsumerConfig consumerConfig)
@@ -542,8 +545,17 @@ public abstract class AbstractSubscriptionProvider {
       setUnavailable();
       throw new SubscriptionConnectionException(e.getMessage(), e);
     }
+    if (resp.status.code == TSStatusCode.NO_PERMISSION.getStatusCode()) {
+      throw new HeartbeatPermissionException(resp.status.message);
+    }
     verifyPipeSubscribeSuccess(resp.status);
     return PipeSubscribeHeartbeatResp.fromTPipeSubscribeResp(resp);
+  }
+
+  static final class HeartbeatPermissionException extends SubscriptionException {
+    HeartbeatPermissionException(final String message) {
+      super(message);
+    }
   }
 
   Map<String, TopicConfig> subscribe(final Set<String> topicNames) throws SubscriptionException {
@@ -790,6 +802,11 @@ public abstract class AbstractSubscriptionProvider {
           e);
       setUnavailable();
       throw new SubscriptionConnectionException(e.getMessage(), e);
+    }
+    // A timed-out receiver rejects polls on the old session until a new handshake.
+    if (resp.status.code == TSStatusCode.SUBSCRIPTION_MISSING_CONSUMER.getStatusCode()) {
+      setUnavailable();
+      throw new SubscriptionConnectionException(resp.status.message);
     }
     try {
       verifyPipeSubscribeSuccess(resp.status);
