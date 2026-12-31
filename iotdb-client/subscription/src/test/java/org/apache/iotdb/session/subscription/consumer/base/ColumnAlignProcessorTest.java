@@ -25,6 +25,8 @@ import org.apache.iotdb.session.subscription.payload.SubscriptionMessage;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -171,6 +173,37 @@ public class ColumnAlignProcessorTest {
     Assert.assertFalse(sameDeviceTablet.getBitMaps()[1].isMarked(0));
   }
 
+  @Test
+  public void testVariantColumnForwardFillHandlesVacantRowsWithAndWithoutBitmaps() {
+    final ColumnAlignProcessor processor =
+        new ColumnAlignProcessor(ColumnAlignProcessor.Dialect.TABLE);
+    final VariantArray sourceValues = new VariantArray(1);
+    sourceValues.setValue(0, new TsPrimitiveType.TsInt(11));
+    processor.process(
+        Collections.singletonList(messageForTablet(variantTablet(sourceValues, 1L, null))));
+
+    final VariantArray noBitmapValues = new VariantArray(1);
+    noBitmapValues.clear(0);
+    final Tablet noBitmapTablet = variantTablet(noBitmapValues, 2L, null);
+    processor.process(Collections.singletonList(messageForTablet(noBitmapTablet)));
+
+    Assert.assertFalse(noBitmapValues.isVacant(0));
+    Assert.assertEquals(TSDataType.INT32, noBitmapValues.getValueType(0));
+    Assert.assertEquals(11, noBitmapValues.getInt(0));
+
+    final VariantArray bitmapValues = new VariantArray(1);
+    bitmapValues.clear(0);
+    final BitMap bitmap = new BitMap(1);
+    bitmap.mark(0);
+    final Tablet bitmapTablet = variantTablet(bitmapValues, 3L, new BitMap[] {bitmap});
+    processor.process(Collections.singletonList(messageForTablet(bitmapTablet)));
+
+    Assert.assertFalse(bitmapValues.isVacant(0));
+    Assert.assertEquals(TSDataType.INT32, bitmapValues.getValueType(0));
+    Assert.assertEquals(11, bitmapValues.getInt(0));
+    Assert.assertFalse(bitmap.isMarked(0));
+  }
+
   private static SubscriptionMessage messageForTablet(final Tablet tablet) {
     final SubscriptionCommitContext commitContext =
         new SubscriptionCommitContext(1, 0, TOPIC, GROUP, 0L, 0L, REGION, 0L);
@@ -251,5 +284,17 @@ public class ColumnAlignProcessorTest {
     tablet.addTimestamp(0, timestamp);
     tablet.addValue("s1", 0, isNull ? null : value);
     return tablet;
+  }
+
+  private static Tablet variantTablet(
+      final VariantArray values, final long timestamp, final BitMap[] bitMaps) {
+    return new Tablet(
+        TABLE,
+        Collections.singletonList(new MeasurementSchema("s1", TSDataType.VARIANT)),
+        Collections.singletonList(ColumnCategory.FIELD),
+        new long[] {timestamp},
+        new Object[] {values},
+        bitMaps,
+        1);
   }
 }

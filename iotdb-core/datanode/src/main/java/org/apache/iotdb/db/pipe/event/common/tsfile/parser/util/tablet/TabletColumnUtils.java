@@ -26,6 +26,7 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.util.Arrays;
@@ -147,8 +148,15 @@ public final class TabletColumnUtils {
   static BitMap nullMarks(final Tablet tablet, final int columnIndex) {
     BitMap[] bitMaps = tablet.getBitMaps();
     if (bitMaps == null) {
-      bitMaps = new BitMap[tablet.getValues().length];
-      tablet.setBitMaps(bitMaps);
+      // Keep the Tablet in manual bitmap mode. setBitMaps marks it as imported, so setRowSize
+      // would later mark every row null, including values that this reader has already written.
+      tablet.initBitMaps();
+      bitMaps = tablet.getBitMaps();
+      for (int i = 0; i < bitMaps.length; ++i) {
+        if (i != columnIndex) {
+          bitMaps[i] = null;
+        }
+      }
     }
     if (bitMaps[columnIndex] == null) {
       bitMaps[columnIndex] = new BitMap(tablet.getMaxRowNumber());
@@ -164,6 +172,11 @@ public final class TabletColumnUtils {
       final int count) {
     if (columnValues instanceof Binary[]) {
       Arrays.fill((Binary[]) columnValues, rowIndex, rowIndex + count, Binary.EMPTY_VALUE);
+    } else if (columnValues instanceof VariantArray) {
+      final VariantArray values = (VariantArray) columnValues;
+      for (int i = rowIndex; i < rowIndex + count; ++i) {
+        values.clear(i);
+      }
     }
     nullMarks(tablet, columnIndex).markRange(rowIndex, count);
   }

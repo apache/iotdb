@@ -23,9 +23,13 @@ import org.apache.iotdb.rpc.subscription.i18n.SubscriptionMessages;
 import org.apache.iotdb.session.subscription.payload.SubscriptionMessage;
 import org.apache.iotdb.session.subscription.payload.SubscriptionMessageType;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.util.Collections;
@@ -119,13 +123,14 @@ public class ColumnAlignProcessor implements SubscriptionMessageProcessor {
           topicCache.computeIfAbsent(deviceKey, ignored -> new HashMap<>());
       for (int col = 0; col < columnCount; col++) {
         final String columnKey = getColumnKey(tablet, col);
-        final boolean isNull =
-            bitMaps != null && bitMaps[col] != null && bitMaps[col].isMarked(row);
+        final boolean isNull = isNullAt(values[col], bitMaps, col, row);
         if (isNull) {
           final Pair<Long, Object> cached = cache.get(columnKey);
           if (cached != null && cached.left < timestamp) {
             setValueAt(values[col], row, cached.right);
-            bitMaps[col].unmark(row);
+            if (bitMaps != null && col < bitMaps.length && bitMaps[col] != null) {
+              bitMaps[col].unmark(row);
+            }
           }
         } else {
           final Pair<Long, Object> cached = cache.get(columnKey);
@@ -152,8 +157,21 @@ public class ColumnAlignProcessor implements SubscriptionMessageProcessor {
     return tablet.getSchemas().get(columnIndex).getMeasurementName();
   }
 
+  private static boolean isNullAt(
+      final Object columnArray, final BitMap[] bitMaps, final int columnIndex, final int row) {
+    if (columnArray instanceof VariantArray && ((VariantArray) columnArray).isVacant(row)) {
+      return true;
+    }
+    return bitMaps != null
+        && columnIndex < bitMaps.length
+        && bitMaps[columnIndex] != null
+        && bitMaps[columnIndex].isMarked(row);
+  }
+
   private static Object getValueAt(final Object columnArray, final int row) {
-    if (columnArray instanceof long[]) {
+    if (columnArray instanceof VariantArray) {
+      return Type.fromTsDataType(TSDataType.VARIANT).getValueAsTsPrimitiveType(columnArray, row);
+    } else if (columnArray instanceof long[]) {
       return ((long[]) columnArray)[row];
     } else if (columnArray instanceof int[]) {
       return ((int[]) columnArray)[row];
@@ -170,7 +188,9 @@ public class ColumnAlignProcessor implements SubscriptionMessageProcessor {
   }
 
   private static void setValueAt(final Object columnArray, final int row, final Object value) {
-    if (columnArray instanceof long[]) {
+    if (columnArray instanceof VariantArray) {
+      ((VariantArray) columnArray).setValue(row, (TsPrimitiveType) value);
+    } else if (columnArray instanceof long[]) {
       ((long[]) columnArray)[row] = (Long) value;
     } else if (columnArray instanceof int[]) {
       ((int[]) columnArray)[row] = (Integer) value;

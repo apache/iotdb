@@ -19,10 +19,14 @@
 
 package org.apache.iotdb.session.subscription.payload;
 
+import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.RowRecord;
 import org.apache.tsfile.read.query.dataset.ResultSet;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.record.TSRecord;
 import org.apache.tsfile.write.record.Tablet;
 import org.junit.Test;
@@ -35,6 +39,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -143,6 +148,92 @@ public class SubscriptionRecordHandlerTest {
     assertEquals(1, record.dataPointList.size());
   }
 
+  @Test
+  public void testVariantFieldRetainsEachRowType() throws IOException {
+    final Tablet tablet = variantTablet();
+    final SubscriptionMessage message =
+        new SubscriptionMessage(null, tabletsWithDatabase(tablet), false);
+    final List<ResultSet> resultSets = message.getResultSets();
+    assertEquals(1, resultSets.size());
+    final SubscriptionRecordHandler.SubscriptionResultSet resultSet =
+        (SubscriptionRecordHandler.SubscriptionResultSet) resultSets.get(0);
+
+    assertEquals(Arrays.asList("VARIANT"), resultSet.getColumnTypes());
+    assertTrue(resultSet.next());
+    assertEquals(TSDataType.INT32, resultSet.getField(1).getDataType());
+    assertEquals(7, resultSet.getInt(1));
+    assertTrue(resultSet.next());
+    assertNull(resultSet.getField(1).getDataType());
+    assertTrue(resultSet.next());
+    assertEquals(TSDataType.STRING, resultSet.getField(1).getDataType());
+    assertEquals("value", resultSet.getString(1));
+    assertTrue(resultSet.next());
+    assertEquals(TSDataType.TIMESTAMP, resultSet.getField(1).getDataType());
+    assertEquals(4_000L, resultSet.getLong(1));
+    assertTrue(resultSet.next());
+    assertEquals(TSDataType.BLOB, resultSet.getField(1).getDataType());
+    assertArrayEquals(new byte[] {1, 2}, resultSet.getBinary(1));
+
+    final Iterator<TSRecord> records = resultSet.iterator();
+    assertTrue(records.hasNext());
+    final TSRecord first = records.next();
+    assertEquals(TSDataType.INT32, first.dataPointList.get(0).getType());
+    assertTrue(records.hasNext());
+    final TSRecord second = records.next();
+    assertTrue(second.dataPointList.isEmpty());
+    assertTrue(records.hasNext());
+    final TSRecord third = records.next();
+    assertEquals(TSDataType.STRING, third.dataPointList.get(0).getType());
+    assertTrue(records.hasNext());
+    final TSRecord fourth = records.next();
+    assertEquals(TSDataType.TIMESTAMP, fourth.dataPointList.get(0).getType());
+    assertEquals(4_000L, fourth.dataPointList.get(0).getValue());
+    assertTrue(records.hasNext());
+    final TSRecord fifth = records.next();
+    assertEquals(TSDataType.BLOB, fifth.dataPointList.get(0).getType());
+    assertEquals(new Binary(new byte[] {1, 2}), fifth.dataPointList.get(0).getValue());
+    assertFalse(records.hasNext());
+
+    final Iterator<Tablet> tabletIterator = message.getRecordTabletIterator();
+    assertTrue(tabletIterator.hasNext());
+    assertEquals(TSDataType.VARIANT, tabletIterator.next().getSchemas().get(0).getType());
+    assertFalse(tabletIterator.hasNext());
+  }
+
+  @Test
+  public void testVariantObjectValueIsReportedAsUnsupported() throws IOException {
+    final Tablet tablet =
+        new Tablet(
+            "table1",
+            Collections.singletonList("s1"),
+            Collections.singletonList(TSDataType.VARIANT),
+            Collections.singletonList(ColumnCategory.FIELD),
+            1);
+    tablet.addTimestamp(0, 100L);
+    tablet.addValue(
+        "s1", 0, new TsPrimitiveType.TsBinary(new Binary(new byte[] {1}), TSDataType.OBJECT));
+
+    final SubscriptionRecordHandler.SubscriptionResultSet resultSet =
+        singleResultSet(new SubscriptionRecordHandler(tabletsWithDatabase(tablet), false));
+
+    try {
+      resultSet.nextRecord();
+      throw new AssertionError("VARIANT OBJECT values must be rejected by the origin client");
+    } catch (UnSupportedDataTypeException e) {
+      assertTrue(e.getMessage().contains("OBJECT"));
+    }
+
+    final SubscriptionRecordHandler.SubscriptionResultSet recordResultSet =
+        singleResultSet(new SubscriptionRecordHandler(tabletsWithDatabase(tablet), false));
+    final Iterator<TSRecord> records = recordResultSet.iterator();
+    try {
+      records.next();
+      throw new AssertionError("VARIANT OBJECT values must be rejected by the origin client");
+    } catch (UnSupportedDataTypeException e) {
+      assertTrue(e.getMessage().contains("OBJECT"));
+    }
+  }
+
   private static SubscriptionRecordHandler.SubscriptionResultSet singleResultSet(
       final SubscriptionRecordHandler handler) {
     final List<ResultSet> resultSets = handler.getResultSets();
@@ -164,13 +255,33 @@ public class SubscriptionRecordHandlerTest {
             tableName,
             Arrays.asList("s1", "id"),
             Arrays.asList(TSDataType.INT64, TSDataType.STRING),
-            Arrays.asList(
-                org.apache.tsfile.enums.ColumnCategory.FIELD,
-                org.apache.tsfile.enums.ColumnCategory.TAG),
+            Arrays.asList(ColumnCategory.FIELD, ColumnCategory.TAG),
             1);
     tablet.addTimestamp(0, 1234L);
     tablet.addValue("s1", 0, 100L);
     tablet.addValue("id", 0, "deviceA");
+    return tablet;
+  }
+
+  private static Tablet variantTablet() {
+    final Tablet tablet =
+        new Tablet(
+            "table1",
+            Collections.singletonList("s1"),
+            Collections.singletonList(TSDataType.VARIANT),
+            Collections.singletonList(ColumnCategory.FIELD),
+            5);
+    tablet.addTimestamp(0, 100L);
+    tablet.addValue("s1", 0, 7);
+    tablet.addTimestamp(1, 200L);
+    tablet.addValue("s1", 1, null);
+    tablet.addTimestamp(2, 300L);
+    tablet.addValue("s1", 2, "value");
+    tablet.addTimestamp(3, 400L);
+    tablet.addValue(3, "s1", TSDataType.TIMESTAMP, 4_000L);
+    tablet.addTimestamp(4, 500L);
+    tablet.addValue(4, "s1", TSDataType.BLOB, new byte[] {1, 2});
+    tablet.setBitMaps(null);
     return tablet;
   }
 }
