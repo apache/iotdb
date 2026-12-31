@@ -29,6 +29,7 @@ import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
 import java.util.HashMap;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
@@ -66,5 +67,36 @@ public class TypeProviderTest {
     // the declared symbol types are serialized alongside
     assertSame(LongType.INT64, restored.getTableModelType(new Symbol("v")));
     assertSame(LongType.INT64, restored.getTableModelType(new Symbol("s1")));
+  }
+
+  @Test
+  public void testProviderWithoutVariantMarksKeepsOriginalLayout() throws Exception {
+    // a provider without marked symbols writes the original layout: no extra bytes follow, so an
+    // older reader parses the same stream and a new reader reads no variant count
+    TypeProvider typeProvider = new TypeProvider(new HashMap<>(), null, new HashMap<>());
+    typeProvider.putTableModelType(new Symbol("v"), LongType.INT64);
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    typeProvider.serialize(new DataOutputStream(bytes));
+
+    ByteBuffer buffer = ByteBuffer.wrap(bytes.toByteArray());
+    TypeProvider restored = TypeProvider.deserialize(buffer);
+
+    assertEquals(0, buffer.remaining());
+    assertFalse(restored.isVariantColumnSymbol(new Symbol("v")));
+    assertSame(LongType.INT64, restored.getTableModelType(new Symbol("v")));
+  }
+
+  @Test
+  public void testVariantMarksSerializedAsTrailingExtension() throws Exception {
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    newTypeProvider().serialize(new DataOutputStream(bytes));
+
+    ByteBuffer buffer = ByteBuffer.wrap(bytes.toByteArray());
+    TypeProvider restored = TypeProvider.deserialize(buffer);
+
+    assertEquals(0, buffer.remaining());
+    assertTrue(restored.isVariantColumnSymbol(new Symbol("v")));
+    assertTrue(restored.isVariantColumnSymbol(new Symbol("v_alias")));
+    assertFalse(restored.isVariantColumnSymbol(new Symbol("s1")));
   }
 }

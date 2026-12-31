@@ -106,7 +106,13 @@ public class TypeProvider implements ITableTypeProvider {
   // e.g. v refined to INT64 (INT32 / INT64 values mixed), "SELECT v, v + 1 FROM t": the output
   // column of v is VARIANT (the scanned VariantColumn passes through untouched, keeping each
   // row's type tag), while v + 1 is an INT64 column computed through getLong.
-  private Set<Symbol> variantColumnSymbols = new HashSet<>();
+  // Lazily created: most providers (every tree-model query, every SymbolAllocator view) have none.
+  private Set<Symbol> variantColumnSymbols = Collections.emptySet();
+
+  // Leading int of the optional variant column mark extension in the wire format. A provider
+  // without marks writes no extension, so the reader peeks for this marker (a value that cannot be
+  // the start of the following plan node) before reading a count.
+  private static final int VARIANT_COLUMN_SYMBOLS_MARKER = 0x5641524E;
 
   public static TypeProvider viewOf(Map<Symbol, Type> types) {
     return new TypeProvider(types);
@@ -170,6 +176,9 @@ public class TypeProvider implements ITableTypeProvider {
   }
 
   public void putVariantColumnSymbol(Symbol symbol) {
+    if (variantColumnSymbols.isEmpty()) {
+      variantColumnSymbols = new HashSet<>();
+    }
     variantColumnSymbols.add(symbol);
   }
 
@@ -178,7 +187,9 @@ public class TypeProvider implements ITableTypeProvider {
    * above the current operator (e.g. a GROUP BY key materialized to its refined superType).
    */
   public void removeVariantColumnSymbol(Symbol symbol) {
-    variantColumnSymbols.remove(symbol);
+    if (!variantColumnSymbols.isEmpty()) {
+      variantColumnSymbols.remove(symbol);
+    }
   }
 
   @Override
@@ -210,10 +221,7 @@ public class TypeProvider implements ITableTypeProvider {
       }
     }
 
-    ReadWriteIOUtils.write(variantColumnSymbols.size(), byteBuffer);
-    for (Symbol symbol : variantColumnSymbols) {
-      ReadWriteIOUtils.write(symbol.getName(), byteBuffer);
-    }
+    writeVariantColumnSymbols(byteBuffer);
   }
 
   public void serialize(DataOutputStream stream) throws IOException {
@@ -243,9 +251,28 @@ public class TypeProvider implements ITableTypeProvider {
       }
     }
 
-    ReadWriteIOUtils.write(variantColumnSymbols.size(), stream);
+    if (!variantColumnSymbols.isEmpty()) {
+      ReadWriteIOUtils.write(VARIANT_COLUMN_SYMBOLS_MARKER, stream);
+      ReadWriteIOUtils.write(variantColumnSymbols.size(), stream);
+      for (Symbol symbol : variantColumnSymbols) {
+        ReadWriteIOUtils.write(symbol.getName(), stream);
+      }
+    }
+  }
+
+  /**
+   * Writes the variant column mark extension only when it is non-empty: a provider without marks
+   * keeps the original layout so older readers stay compatible. The marker lets a reader tell
+   * whether a count follows, because the plan node serialization starts right after the provider.
+   */
+  private void writeVariantColumnSymbols(ByteBuffer byteBuffer) {
+    if (variantColumnSymbols.isEmpty()) {
+      return;
+    }
+    ReadWriteIOUtils.write(VARIANT_COLUMN_SYMBOLS_MARKER, byteBuffer);
+    ReadWriteIOUtils.write(variantColumnSymbols.size(), byteBuffer);
     for (Symbol symbol : variantColumnSymbols) {
-      ReadWriteIOUtils.write(symbol.getName(), stream);
+      ReadWriteIOUtils.write(symbol.getName(), byteBuffer);
     }
   }
 
@@ -278,10 +305,17 @@ public class TypeProvider implements ITableTypeProvider {
     }
 
     TypeProvider typeProvider = new TypeProvider(typeMap, templatedInfo, tableModelTypes);
-    int variantCount = ReadWriteIOUtils.readInt(byteBuffer);
-    while (variantCount > 0) {
-      typeProvider.putVariantColumnSymbol(new Symbol(ReadWriteIOUtils.readString(byteBuffer)));
-      variantCount--;
+    // the extension is present only when the marker follows; fragments serialized before the
+    // extension existed (or without any marked symbol) continue with the plan node bytes
+    int position = byteBuffer.position();
+    if (byteBuffer.remaining() >= Integer.BYTES
+        && byteBuffer.getInt(position) == VARIANT_COLUMN_SYMBOLS_MARKER) {
+      byteBuffer.position(position + Integer.BYTES);
+      int variantCount = ReadWriteIOUtils.readInt(byteBuffer);
+      while (variantCount > 0) {
+        typeProvider.putVariantColumnSymbol(new Symbol(ReadWriteIOUtils.readString(byteBuffer)));
+        variantCount--;
+      }
     }
     return typeProvider;
   }
