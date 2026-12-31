@@ -283,7 +283,9 @@ public class UnsealedTsFileRecoverPerformer extends AbstractTsFileRecoverPerform
       }
       // flush memTable
       try {
-        if (!recoveryMemTable.isEmpty() && recoveryMemTable.getSeriesNumber() != 0) {
+        // A table can have timestamps but no physical column when all VARIANT fields are null.
+        if (!recoveryMemTable.isEmpty()
+            && (isTableModel || recoveryMemTable.getSeriesNumber() != 0)) {
           MemTableFlushTask tableFlushTask =
               new MemTableFlushTask(
                   recoveryMemTable,

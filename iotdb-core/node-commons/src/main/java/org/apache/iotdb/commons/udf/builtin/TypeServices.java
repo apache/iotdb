@@ -43,7 +43,8 @@ final class TypeServices {
             case INT64 -> (target, row) -> target.previousLong = row.getLong(0);
             case FLOAT -> (target, row) -> target.previousFloat = row.getFloat(0);
             case DOUBLE -> (target, row) -> target.previousDouble = row.getDouble(0);
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -52,8 +53,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (target, row) -> {
                   throw target.invalidDataType();
                 };
@@ -86,7 +86,8 @@ final class TypeServices {
                   collector.putDouble(time, current - target.previousDouble);
                   target.previousDouble = current;
                 };
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -95,8 +96,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (target, time, row, collector) -> {
                   throw target.invalidDataType();
                 };
@@ -129,7 +129,8 @@ final class TypeServices {
                   collector.putDouble(time, Math.abs(current - target.previousDouble));
                   target.previousDouble = current;
                 };
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -138,8 +139,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (target, time, row, collector) -> {
                   throw target.invalidDataType();
                 };
@@ -172,7 +172,8 @@ final class TypeServices {
                   collector.putDouble(time, (current - target.previousDouble) / timeDelta);
                   target.previousDouble = current;
                 };
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -181,8 +182,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (target, time, row, collector, timeDelta) -> {
                   throw target.invalidDataType();
                 };
@@ -215,7 +215,8 @@ final class TypeServices {
                   collector.putDouble(time, Math.abs(current - target.previousDouble) / timeDelta);
                   target.previousDouble = current;
                 };
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -224,8 +225,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (target, time, row, collector, timeDelta) -> {
                   throw target.invalidDataType();
                 };
@@ -239,7 +239,8 @@ final class TypeServices {
             case INT64 -> row -> row.getLong(0);
             case FLOAT -> row -> row.getFloat(0);
             case DOUBLE -> row -> row.getDouble(0);
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -248,8 +249,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 row -> {
                   throw invalidNumericDataType(type);
                 };
@@ -260,7 +260,8 @@ final class TypeServices {
       type ->
           switch (type.getTypeEnum()) {
             case INT32, INT64, FLOAT, DOUBLE -> type::getDouble;
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -269,8 +270,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (column, position) -> {
                   throw invalidNumericDataType(type);
                 };
@@ -283,7 +283,8 @@ final class TypeServices {
             case INT64 -> (row, collector) -> collector.putLong(row.getTime(), row.getLong(0));
             case FLOAT -> (row, collector) -> collector.putFloat(row.getTime(), row.getFloat(0));
             case DOUBLE -> (row, collector) -> collector.putDouble(row.getTime(), row.getDouble(0));
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -292,8 +293,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (row, collector) -> {
                   throw invalidNumericDataType(type);
                 };
@@ -310,7 +310,8 @@ final class TypeServices {
                 (row, collector) -> collector.putFloat(row.getTime(), Math.abs(row.getFloat(0)));
             case DOUBLE ->
                 (row, collector) -> collector.putDouble(row.getTime(), Math.abs(row.getDouble(0)));
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -319,8 +320,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (row, collector) -> {
                   throw invalidNumericDataType(type);
                 };
@@ -333,7 +333,8 @@ final class TypeServices {
             case INT64 -> row -> Math.abs(row.getLong(0));
             case FLOAT -> row -> Math.abs(row.getFloat(0));
             case DOUBLE -> row -> Math.abs(row.getDouble(0));
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -342,8 +343,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 row -> {
                   throw invalidNumericDataType(type);
                 };
@@ -356,7 +356,8 @@ final class TypeServices {
             case INT64 -> UDTFAbs::transformLong;
             case FLOAT -> UDTFAbs::transformFloat;
             case DOUBLE -> UDTFAbs::transformDouble;
-            case BOOLEAN,
+            case VARIANT,
+                BOOLEAN,
                 DATE,
                 TIMESTAMP,
                 TEXT,
@@ -365,8 +366,7 @@ final class TypeServices {
                 OBJECT,
                 ROW,
                 UNKNOWN,
-                VECTOR,
-                VARIANT ->
+                VECTOR ->
                 (target, columns, builder) -> {
                   throw invalidNumericDataType(type);
                 };
@@ -412,7 +412,7 @@ final class TypeServices {
             case FLOAT -> UDTFChangePoints::transformFloat;
             case DOUBLE -> UDTFChangePoints::transformDouble;
             case TEXT -> UDTFChangePoints::transformString;
-            case DATE, TIMESTAMP, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, DATE, TIMESTAMP, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (target, row, collector) -> {};
           };
 
@@ -426,7 +426,7 @@ final class TypeServices {
             case DOUBLE -> (target, row) -> target.transformDouble(row.getTime(), row.getDouble(0));
             case TEXT, STRING ->
                 (target, row) -> target.transformString(row.getTime(), row.getString(0));
-            case BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (target, row) -> {
                   throw invalidSelectKDataType(type);
                 };
@@ -440,7 +440,7 @@ final class TypeServices {
             case FLOAT -> UDTFSelectK::terminateFloat;
             case DOUBLE -> UDTFSelectK::terminateDouble;
             case TEXT, STRING -> UDTFSelectK::terminateString;
-            case BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (target, collector) -> {
                   throw invalidSelectKDataType(type);
                 };
@@ -454,7 +454,7 @@ final class TypeServices {
             case FLOAT -> UDTFTopK::initializeFloatQueue;
             case DOUBLE -> UDTFTopK::initializeDoubleQueue;
             case TEXT, STRING -> UDTFTopK::initializeStringQueue;
-            case BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
                 target -> {
                   throw invalidSelectKDataType(type);
                 };
@@ -468,7 +468,7 @@ final class TypeServices {
             case FLOAT -> UDTFBottomK::initializeFloatQueue;
             case DOUBLE -> UDTFBottomK::initializeDoubleQueue;
             case TEXT, STRING -> UDTFBottomK::initializeStringQueue;
-            case BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, BOOLEAN, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
                 target -> {
                   throw invalidSelectKDataType(type);
                 };
@@ -485,7 +485,7 @@ final class TypeServices {
             case BOOLEAN -> UDTFConst::parseBoolean;
             case TEXT, STRING -> UDTFConst::parseText;
             case BLOB, OBJECT -> UDTFConst::parseBlob;
-            case ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (target, parameters) -> {
                   throw new UnsupportedOperationException();
                 };
@@ -509,7 +509,7 @@ final class TypeServices {
             case TEXT, STRING, BLOB, OBJECT ->
                 (target, row, collector) ->
                     collector.putBinary(row.getTime(), target.binaryValue());
-            case ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (target, row, collector) -> {
                   throw new UnsupportedOperationException();
                 };
@@ -524,7 +524,7 @@ final class TypeServices {
             case DOUBLE -> UDTFConst::doubleValue;
             case BOOLEAN -> UDTFConst::booleanValue;
             case TEXT, STRING, BLOB, OBJECT -> UDTFConst::binaryValue;
-            case ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 target -> {
                   throw new UnsupportedOperationException();
                 };
@@ -540,7 +540,7 @@ final class TypeServices {
             case BOOLEAN -> (target, builder) -> builder.writeBoolean(target.booleanValue());
             case TEXT, STRING, BLOB, OBJECT ->
                 (target, builder) -> builder.writeBinary(target.tsFileBinaryValue());
-            case ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, ROW, UNKNOWN, VECTOR ->
                 (target, builder) -> {
                   throw new UnsupportedOperationException();
                 };
@@ -558,7 +558,7 @@ final class TypeServices {
                     (target, row) -> target.transformDouble(row.getTime(), row.getDouble(0));
                 case BOOLEAN ->
                     (target, row) -> target.transformBoolean(row.getTime(), row.getBoolean(0));
-                case DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+                case VARIANT, DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
                     (target, row) -> {
                       throw invalidContinuouslySatisfyDataType(type);
                     };
@@ -569,7 +569,7 @@ final class TypeServices {
           switch (type.getTypeEnum()) {
             case INT32, INT64, FLOAT, DOUBLE, BOOLEAN ->
                 UDTFContinuouslySatisfy::terminateSupportedType;
-            case DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+            case VARIANT, DATE, TIMESTAMP, TEXT, STRING, BLOB, OBJECT, ROW, UNKNOWN, VECTOR ->
                 (target, collector) -> {
                   throw invalidContinuouslySatisfyDataType(type);
                 };
@@ -655,7 +655,8 @@ final class TypeServices {
           case INT64 -> longTransformer;
           case FLOAT -> floatTransformer;
           case DOUBLE -> doubleTransformer;
-          case BOOLEAN,
+          case VARIANT,
+              BOOLEAN,
               DATE,
               TIMESTAMP,
               TEXT,
@@ -664,8 +665,7 @@ final class TypeServices {
               OBJECT,
               ROW,
               UNKNOWN,
-              VECTOR,
-              VARIANT ->
+              VECTOR ->
               (target, rowWindow, collector) -> {
                 throw invalidNumericDataType(type);
               };

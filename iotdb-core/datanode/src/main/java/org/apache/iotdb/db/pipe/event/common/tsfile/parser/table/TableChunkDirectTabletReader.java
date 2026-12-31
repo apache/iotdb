@@ -747,8 +747,15 @@ final class TableChunkDirectTabletReader implements AutoCloseable {
   private static BitMap nullMarks(final Tablet tablet, final int columnIndex) {
     BitMap[] bitMaps = tablet.getBitMaps();
     if (bitMaps == null) {
-      bitMaps = new BitMap[tablet.getValues().length];
-      tablet.setBitMaps(bitMaps);
+      tablet.initBitMaps();
+      bitMaps = tablet.getBitMaps();
+      // initBitMaps creates a bitmap for every column. Keep the sparse representation used by
+      // tablets and discard the empty maps until a column actually needs a null mark.
+      for (int i = 0; i < bitMaps.length; ++i) {
+        if (i != columnIndex) {
+          bitMaps[i] = null;
+        }
+      }
     }
     if (bitMaps[columnIndex] == null) {
       bitMaps[columnIndex] = new BitMap(tablet.getMaxRowNumber());

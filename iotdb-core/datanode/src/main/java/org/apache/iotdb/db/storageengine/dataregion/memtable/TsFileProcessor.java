@@ -137,6 +137,9 @@ import static org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet.WORK
 @SuppressWarnings("java:S1135") // ignore todos
 public class TsFileProcessor {
 
+  private static final long ALIGNED_FIELD_METADATA_BYTES =
+      ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
+
   private static final int TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS = 3;
 
   /** Logger fot this class. */
@@ -931,9 +934,7 @@ public class TsFileProcessor {
       TSDataType[] writableFieldDataTypes =
           getWritableFieldDataTypes(measurements, dataTypes, values, columnCategories);
       // A new aligned device creates one value ChunkMetadata entry for each writable field.
-      chunkMetadataIncrement +=
-          ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR)
-              * writableFieldDataTypes.length;
+      chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES * writableFieldDataTypes.length;
       // The first row creates the first aligned TVList block. All writable fields have a non-null
       // value, so this includes the timestamp array, value primitive arrays, array headers, and
       // ArrayList references for that block.
@@ -950,6 +951,9 @@ public class TsFileProcessor {
         }
 
         if (!isValueArrayMaterialized(alignedMemChunk, measurements[i], targetArrayIndex)) {
+          if (!alignedMemChunk.containsMeasurement(measurements[i])) {
+            chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES;
+          }
           // The non-null value materializes this column's primitive array in the target block.
           // Null historical placeholders are not charged.
           memTableIncrement += AlignedTVList.valueListArrayMemCost(dataTypes[i]);
@@ -1001,9 +1005,7 @@ public class TsFileProcessor {
             increasingMemTableInfo.computeIfAbsent(deviceId, k -> new Pair<>(new HashMap<>(), 0));
         // The first row of a new aligned device creates one value ChunkMetadata entry for each
         // writable field.
-        chunkMetadataIncrement +=
-            ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR)
-                * writableFieldDataTypes.length;
+        chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES * writableFieldDataTypes.length;
         // The first row creates the first complete aligned TVList block: timestamp array, value
         // primitive arrays for the writable fields, headers, and references.
         memTableIncrement += AlignedTVList.alignedTvListArrayMemCost(writableFieldDataTypes, null);
@@ -1042,6 +1044,7 @@ public class TsFileProcessor {
               alignedMemChunk != null && alignedMemChunk.containsMeasurement(measurements[i]);
           if (!currentMemChunkContainsMeasurement
               && !addingPointNumInfo.left.containsKey(measurements[i])) {
+            chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES;
             addingPointNumInfo.left.put(measurements[i], dataTypes[i]);
           }
           Set<Integer> materializedArrayIndexes =
