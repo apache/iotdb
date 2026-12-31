@@ -59,6 +59,7 @@ public class InternalTypeManager implements TypeManager {
     types.put(new TypeSignature(TypeEnum.DATE.name().toLowerCase(Locale.ENGLISH)), DATE);
     types.put(new TypeSignature(TypeEnum.TIMESTAMP.name().toLowerCase(Locale.ENGLISH)), TIMESTAMP);
     types.put(new TypeSignature(TypeEnum.UNKNOWN.name().toLowerCase(Locale.ENGLISH)), UNKNOWN);
+    types.put(new TypeSignature(TypeEnum.VARIANT.name().toLowerCase(Locale.ENGLISH)), VARIANT);
   }
 
   @Override

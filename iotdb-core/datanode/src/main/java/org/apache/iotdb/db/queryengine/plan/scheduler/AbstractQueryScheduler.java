@@ -275,6 +275,7 @@ public abstract class AbstractQueryScheduler implements IScheduler {
       return false;
     }
     if (result.isSuccessful()) {
+      stateMachine.recordSuccessStatuses(result.getSuccessStatuses());
       return true;
     }
     if (needRetry(result.getFailureStatus())) {

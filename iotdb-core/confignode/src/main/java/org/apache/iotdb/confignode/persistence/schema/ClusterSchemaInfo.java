@@ -1636,13 +1636,14 @@ public class ClusterSchemaInfo implements SnapshotProcessor {
     databaseReadWriteLock.writeLock().lock();
     try {
       final TSStatus status = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-      if (tableModelMTree.preDeleteColumn(
-          getQualifiedDatabasePartialPath(plan.getDatabase()),
-          plan.getTableName(),
-          plan.getColumnName(),
-          plan instanceof PreDeleteViewColumnPlan)) {
-        status.setMessage(ConfigNodeMessages.EMPTY_MESSAGE);
-      }
+      final byte columnKind =
+          tableModelMTree.preDeleteColumn(
+              getQualifiedDatabasePartialPath(plan.getDatabase()),
+              plan.getTableName(),
+              plan.getColumnName(),
+              plan instanceof PreDeleteViewColumnPlan);
+      // The kind of the column to be removed is carried in the message of the success status
+      status.setMessage(String.valueOf(columnKind));
       return status;
     } catch (final MetadataException e) {
       LOGGER.warn(e.getMessage(), e);

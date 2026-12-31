@@ -85,6 +85,9 @@ public class PipeSchemaRegionSnapshotEvent extends PipeSnapshotEvent
     PLAN_NODE_2_STATEMENT_TYPE_MAP.put(
         PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE.getNodeType(),
         StatementType.AUTO_CREATE_DEVICE_MNODE);
+    PLAN_NODE_2_STATEMENT_TYPE_MAP.put(
+        PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE_VARIANT.getNodeType(),
+        StatementType.AUTO_CREATE_DEVICE_MNODE);
   }
 
   public PipeSchemaRegionSnapshotEvent(final int version) {

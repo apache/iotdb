@@ -36,13 +36,34 @@ public class PipeStatementTablePatternParseVisitorTest {
   public void testCreateOrUpdateDevice() {
     final CreateOrUpdateDevice trueInput =
         new CreateOrUpdateDevice(
-            "db1", "ab", Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
+            "db1",
+            "ab",
+            Collections.emptyList(),
+            Collections.emptyList(),
+            Collections.emptyList(),
+            0,
+            Collections.emptyList(),
+            Collections.emptyList());
     final CreateOrUpdateDevice falseInput1 =
         new CreateOrUpdateDevice(
-            "db1", "ac", Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
+            "db1",
+            "ac",
+            Collections.emptyList(),
+            Collections.emptyList(),
+            Collections.emptyList(),
+            0,
+            Collections.emptyList(),
+            Collections.emptyList());
     final CreateOrUpdateDevice falseInput2 =
         new CreateOrUpdateDevice(
-            "da", "a2b", Collections.emptyList(), Collections.emptyList(), Collections.emptyList());
+            "da",
+            "a2b",
+            Collections.emptyList(),
+            Collections.emptyList(),
+            Collections.emptyList(),
+            0,
+            Collections.emptyList(),
+            Collections.emptyList());
 
     Assert.assertEquals(
         trueInput,

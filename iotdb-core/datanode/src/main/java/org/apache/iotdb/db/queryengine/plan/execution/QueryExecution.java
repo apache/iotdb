@@ -945,6 +945,13 @@ public class QueryExecution implements IQueryExecution {
       }
     }
 
+    if (tsstatus.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      final List<TSStatus> successStatuses = stateMachine.getSuccessStatusesWithData();
+      if (successStatuses != null && !successStatuses.isEmpty()) {
+        tsstatus.setSubStatus(successStatuses);
+      }
+    }
+
     // collect redirect info to client for writing
     // if 0.13_data_insert_adapt is true and ClientVersion is NOT V_1_0, stop returning redirect
     // info to client

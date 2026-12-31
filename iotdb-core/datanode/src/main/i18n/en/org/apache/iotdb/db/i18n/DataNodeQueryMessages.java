@@ -5141,6 +5141,12 @@ public final class DataNodeQueryMessages {
   public static final String EXCEPTION_EXECUTE_IMMEDIATE_ONLY_SUPPORTS_QUERY_STATEMENTS_8AB6F313 =
       "EXECUTE IMMEDIATE only supports query statements";
 
+  public static final String VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C =
+      "Variant columns are not supported in a view.";
+
+  public static final String EXCEPTION_COLUMN_ARG_IS_NOT_A_VARIANT_COLUMN_OF_TABLE_ARG_929B64B3 =
+      "Column %s is not a VARIANT column of table %s";
+
   public static final String EXCEPTION_QUERY_DISPATCH_EXTENSION_IS_ALREADY_REGISTERED_B35169AD =
       "Query dispatch extension is already registered.";
 
@@ -5156,4 +5162,8 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927 =
       "Variant column index out of range: %s";
+
+  public static final String
+      EXCEPTION_THE_TABLE_SCHEMA_HAS_CHANGED_PLEASE_RETRY_LATER_265CE324 =
+          "The table schema has changed, please retry later.";
 }

@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.metadata;
 
+import org.apache.iotdb.commons.exception.SemanticException;
+
 import org.apache.tsfile.enums.TSDataType;
 
 import java.util.Collections;
@@ -67,31 +69,50 @@ public interface ITableDeviceSchemaValidation {
    */
   List<Object[]> getAttributeValueList();
 
-  /** Names of the VARIANT fields carried by this statement, in request order. */
+  /**
+   * @return names of the variant columns carried by this statement, in request order, empty if the
+   *     statement carries no variant column.
+   */
   default List<String> getVariantColumnNameList() {
     return Collections.emptyList();
   }
 
   /**
-   * Candidate types in {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()} order.
-   * Each entry starts with the first non-null input type, or null for all-null inputs. Treat the
-   * arrays as read-only and use {@link #setVariantColumnType} to apply existing bindings.
+   * @return for each device, the concrete types written to the VARIANT columns, aligned with {@link
+   *     #getVariantColumnNameList()}; a null array or a null element means the column is not
+   *     written for that device. The alignment with the device list and {@link
+   *     #getVariantColumnNameList()} is guaranteed by the implementation. Empty if the statement
+   *     carries no variant column.
    */
   default List<TSDataType[]> getVariantColumnTypeList() {
     return Collections.emptyList();
   }
 
   /**
-   * Apply a SchemaRegion binding before {@link #validateVariantValues()}. The indices refer to
-   * {@link #getDeviceIdList()} and {@link #getVariantColumnNameList()}, respectively.
+   * Replaces the concrete type written to the variant column of the device with the type bound by
+   * the SchemaRegion. It is only called when the bound type differs from the written type; the
+   * bound type may be incompatible with the written type, and the implementation decides whether to
+   * convert the value or report a failure.
+   *
+   * @param deviceIndex index of the device in {@link #getDeviceIdList()}
+   * @param variantColumnIndex index of the variant column in {@link #getVariantColumnNameList()}
+   * @param boundType the type bound by the SchemaRegion
    */
   default void setVariantColumnType(int deviceIndex, int variantColumnIndex, TSDataType boundType) {
-    throw new UnsupportedOperationException();
+    // do nothing
   }
 
   /**
-   * Validate values after applying existing bindings and before creating devices, updating
-   * attributes or registering new types. Only all-null inputs may remain unbound.
+   * Validate each non-null VARIANT value against the registered type for its device and field, or
+   * the first non-null input type if unbound. All-null inputs require no new binding. Check type
+   * compatibility without modifying the input values.
+   *
+   * <p>Call after {@link #setVariantColumnType} and before reading attributes or updating device
+   * metadata. With partial inserts enabled, exclude rows with no valid FIELD from attribute
+   * updates.
+   *
+   * @throws SemanticException if a type mismatch occurs with partial inserts disabled, or if no row
+   *     has a valid FIELD
    */
   default void validateVariantValues() {}
 }

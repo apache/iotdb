@@ -320,6 +320,7 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
   /** Entrypoint for dispatching write fragment instances. */
   private Future<FragInstanceDispatchResult> dispatchWrite(List<FragmentInstance> instances) {
     final List<TSStatus> dispatchFailures = new ArrayList<>();
+    final List<TSStatus> successStatuses = new ArrayList<>();
     int replicaNum = 0;
 
     // 1. do not dispatch if the RegionReplicaSet is empty
@@ -344,7 +345,7 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
 
       // 2. try the dispatch
       final List<FailedFragmentInstanceWithStatus> failedInstances =
-          dispatchWriteOnce(shouldDispatch);
+          dispatchWriteOnce(shouldDispatch, successStatuses);
 
       // 3. decide if we need retry (we may decide the retry condition instance-wise, if needed)
       Iterator<FailedFragmentInstanceWithStatus> iterator = failedInstances.iterator();
@@ -369,7 +370,7 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
                 .collect(Collectors.toList());
         // here we only retry over each replica once
         final List<FailedFragmentInstanceWithStatus> failedAfterRetry =
-            dispatchRetryWrite(retryInstances, replicaNum);
+            dispatchRetryWrite(retryInstances, replicaNum, successStatuses);
         failedAfterRetry.forEach(fi -> dispatchFailures.add(fi.getFailureStatus()));
       }
     } catch (InterruptedException e) {
@@ -386,7 +387,7 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
     }
 
     if (dispatchFailures.isEmpty()) {
-      return immediateFuture(new FragInstanceDispatchResult(true));
+      return immediateFuture(new FragInstanceDispatchResult(true, successStatuses));
     }
     if (instances.size() == 1 || dispatchFailures.size() == 1) {
       return immediateFuture(new FragInstanceDispatchResult(dispatchFailures.get(0)));
@@ -407,7 +408,8 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
    * Dispatch the given write instances once. It will dispatch the given instances locally or
    * remotely, give the host datanode.
    */
-  private List<FailedFragmentInstanceWithStatus> dispatchWriteOnce(List<FragmentInstance> instances)
+  private List<FailedFragmentInstanceWithStatus> dispatchWriteOnce(
+      List<FragmentInstance> instances, List<TSStatus> successStatuses)
       throws InterruptedException {
     if (instances.isEmpty()) {
       return Collections.emptyList();
@@ -436,7 +438,10 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
       long localScheduleStartTime = System.nanoTime();
       for (FragmentInstance localInstance : localInstances) {
         try (SetThreadName ignored = new SetThreadName(localInstance.getId().getFullId())) {
-          dispatchLocally(localInstance);
+          final TSStatus status = dispatchLocally(localInstance);
+          if (status != null) {
+            successStatuses.add(status);
+          }
         } catch (FragmentInstanceDispatchException e) {
           failedFragmentInstanceWithStatuses.add(
               new FailedFragmentInstanceWithStatus(localInstance, e.getFailureStatus()));
@@ -458,12 +463,14 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
 
     // 4. collect remote dispatch results
     failedFragmentInstanceWithStatuses.addAll(asyncPlanNodeSender.getFailedInstancesWithStatuses());
+    successStatuses.addAll(asyncPlanNodeSender.getSuccessStatuses());
 
     return failedFragmentInstanceWithStatuses;
   }
 
   private List<FailedFragmentInstanceWithStatus> dispatchRetryWrite(
-      List<FragmentInstance> retriedInstances, int maxRetryAttempts) throws InterruptedException {
+      List<FragmentInstance> retriedInstances, int maxRetryAttempts, List<TSStatus> successStatuses)
+      throws InterruptedException {
     Preconditions.checkArgument(maxRetryAttempts > 0);
 
     final long retryStartTime = System.nanoTime();
@@ -477,7 +484,7 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
       nextDispatch.forEach(FragmentInstance::getNextRetriedHostDataNode);
 
       // 2. dispatch the instances
-      failedFragmentInstanceWithStatuses = dispatchWriteOnce(nextDispatch);
+      failedFragmentInstanceWithStatuses = dispatchWriteOnce(nextDispatch, successStatuses);
 
       // 3. decide if to continue the retry
       final long waitMillis = getRetrySleepTime(retryAttempt);
@@ -751,7 +758,12 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
     }
   }
 
-  private void dispatchLocally(final FragmentInstance instance)
+  /**
+   * @return the success status if available, or null otherwise
+   * @throws FragmentInstanceDispatchException if dispatch fails or a write returns a non-success
+   *     status
+   */
+  private TSStatus dispatchLocally(final FragmentInstance instance)
       throws FragmentInstanceDispatchException {
     // deserialize ConsensusGroupId
     ConsensusGroupId groupId = null;
@@ -805,7 +817,7 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
           // Assume the consensus group casting will not generate any exceptions
           new TableSchemaQuerySuccessfulCallbackVisitor().processFragment(instance, groupId);
         }
-        break;
+        return null;
       case WRITE:
       case OTHER:
         final PlanNode planNode = instance.getFragment().getPlanNodeTree();
@@ -832,8 +844,8 @@ public class FragmentInstanceDispatcherImpl implements IFragInstanceDispatcher {
           if (status != null && status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
             throw new FragmentInstanceDispatchException(status);
           }
+          return status;
         }
-        break;
       default:
         throw new FragmentInstanceDispatchException(
             RpcUtils.getStatus(

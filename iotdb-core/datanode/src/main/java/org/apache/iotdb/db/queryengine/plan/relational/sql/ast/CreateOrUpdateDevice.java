@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IAstVisitor;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Node;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Statement;
 
+import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.RamUsageEstimator;
 
 import javax.annotation.Nonnull;
@@ -51,6 +52,17 @@ public class CreateOrUpdateDevice extends Statement {
 
   private final List<Object[]> attributeValueList;
 
+  // Total number of VARIANT columns of the table, needed to initialize the variant types array of
+  // a newly created device
+  private final int variantColumnNum;
+
+  // VARIANT column names in TsTable variant column order, aligned with variantColumnNum
+  private final List<String> variantColumnNames;
+
+  // Variant binding payload: for each device, the concrete types to bind aligned with the table's
+  // VARIANT columns in TsTable order; a null element means no binding for that column
+  private final List<TSDataType[]> variantColumnTypeList;
+
   // The attributeValueList can be shorter than the "attributeNameList"
   // Which means that the missing attribute values at tail are all "null"s
   public CreateOrUpdateDevice(
@@ -58,14 +70,23 @@ public class CreateOrUpdateDevice extends Statement {
       final String table,
       final @Nonnull List<Object[]> deviceIdList,
       final List<String> attributeNameList,
-      final @Nonnull List<Object[]> attributeValueList) {
+      final @Nonnull List<Object[]> attributeValueList,
+      final int variantColumnNum,
+      final List<String> variantColumnNames,
+      final List<TSDataType[]> variantColumnTypeList) {
     super(null);
     this.database = database;
     this.table = table;
     // Truncate the tailing null
     this.deviceIdList = truncateTailingNull(deviceIdList);
-    this.attributeNameList = attributeNameList;
+    this.attributeNameList =
+        Objects.nonNull(attributeNameList) ? attributeNameList : Collections.emptyList();
     this.attributeValueList = attributeValueList;
+    this.variantColumnNum = variantColumnNum;
+    this.variantColumnNames =
+        Objects.nonNull(variantColumnNames) ? variantColumnNames : Collections.emptyList();
+    this.variantColumnTypeList =
+        Objects.nonNull(variantColumnTypeList) ? variantColumnTypeList : Collections.emptyList();
   }
 
   public String getDatabase() {
@@ -86,6 +107,35 @@ public class CreateOrUpdateDevice extends Statement {
 
   public List<Object[]> getAttributeValueList() {
     return attributeValueList;
+  }
+
+  public int getVariantColumnNum() {
+    return variantColumnNum;
+  }
+
+  public List<String> getVariantColumnNames() {
+    return variantColumnNames;
+  }
+
+  public List<TSDataType[]> getVariantColumnTypeList() {
+    return variantColumnTypeList;
+  }
+
+  /** Whether any device binds at least one variant column type in this request. */
+  public boolean hasVariantBinding() {
+    if (Objects.isNull(variantColumnTypeList)) {
+      return false;
+    }
+    for (final TSDataType[] types : variantColumnTypeList) {
+      if (Objects.nonNull(types)) {
+        for (final TSDataType type : types) {
+          if (Objects.nonNull(type)) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   @Override
@@ -115,8 +165,14 @@ public class CreateOrUpdateDevice extends Statement {
         && Objects.equals(attributeNameList, that.attributeNameList)
         && attributeValueList.size() == that.attributeValueList.size()
         && IntStream.range(0, attributeValueList.size())
+            .allMatch(i -> Arrays.equals(attributeValueList.get(i), that.attributeValueList.get(i)))
+        && variantColumnNum == that.variantColumnNum
+        && Objects.equals(variantColumnNames, that.variantColumnNames)
+        && variantColumnTypeList.size() == that.variantColumnTypeList.size()
+        && IntStream.range(0, variantColumnTypeList.size())
             .allMatch(
-                i -> Arrays.equals(attributeValueList.get(i), that.attributeValueList.get(i)));
+                i ->
+                    Arrays.equals(variantColumnTypeList.get(i), that.variantColumnTypeList.get(i)));
   }
 
   @Override
@@ -126,7 +182,10 @@ public class CreateOrUpdateDevice extends Statement {
         table,
         deviceIdList.stream().map(Arrays::hashCode).collect(Collectors.toList()),
         attributeNameList,
-        attributeValueList.stream().map(Arrays::hashCode).collect(Collectors.toList()));
+        attributeValueList.stream().map(Arrays::hashCode).collect(Collectors.toList()),
+        variantColumnNum,
+        variantColumnNames,
+        variantColumnTypeList.stream().map(Arrays::hashCode).collect(Collectors.toList()));
   }
 
   @Override
@@ -144,6 +203,12 @@ public class CreateOrUpdateDevice extends Statement {
         + attributeNameList
         + ", attributeValueList="
         + attributeValueList
+        + ", variantColumnNum="
+        + variantColumnNum
+        + ", variantColumnNames="
+        + variantColumnNames
+        + ", variantColumnTypeList="
+        + variantColumnTypeList
         + '}';
   }
 
@@ -156,6 +221,15 @@ public class CreateOrUpdateDevice extends Statement {
     size += AstMemoryEstimationHelper.getEstimatedSizeOfObjectArrayList(deviceIdList);
     size += AstMemoryEstimationHelper.getEstimatedSizeOfStringList(attributeNameList);
     size += AstMemoryEstimationHelper.getEstimatedSizeOfObjectArrayList(attributeValueList);
+    size += AstMemoryEstimationHelper.getEstimatedSizeOfStringList(variantColumnNames);
+    size += RamUsageEstimator.shallowSizeOf(variantColumnTypeList);
+    for (final TSDataType[] variantColumnTypes : variantColumnTypeList) {
+      if (Objects.nonNull(variantColumnTypes)) {
+        size +=
+            RamUsageEstimator.shallowSizeOf(variantColumnTypes)
+                + (long) variantColumnTypes.length * RamUsageEstimator.NUM_BYTES_OBJECT_REF;
+      }
+    }
     return size;
   }
 }

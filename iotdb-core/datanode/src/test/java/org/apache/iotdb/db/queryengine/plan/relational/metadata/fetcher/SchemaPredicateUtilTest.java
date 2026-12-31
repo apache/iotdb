@@ -317,6 +317,7 @@ public class SchemaPredicateUtilTest {
                 table.getTableName(),
                 predicates,
                 attributes,
+                Collections.emptyList(),
                 context,
                 context.getQueryId().genPlanNodeId())
             .getDataSet()) {

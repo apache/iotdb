@@ -67,6 +67,9 @@ public class SchemaConstant {
   public static final String DEVICE_ATTRIBUTE_REMOTE_UPDATER_SNAPSHOT_TMP =
       "device_attribute_remote_updater.snapshot.tmp";
 
+  public static final String VARIANT_COLUMN_SNAPSHOT = "variant_column.snapshot";
+  public static final String VARIANT_COLUMN_SNAPSHOT_TMP = "variant_column.snapshot.tmp";
+
   public static final String SYSTEM_DATABASE = "root.__system";
   public static final String AUDIT_DATABASE = "root.__audit";
   public static final String[] ALL_RESULT_NODES = new String[] {"root", "**"};
@@ -101,6 +104,8 @@ public class SchemaConstant {
 
   public static final byte TABLE_MNODE_TYPE = 6;
 
+  public static final byte TABLE_VARIANT_MNODE_TYPE = 7;
+
   public static final String INTERNAL_MNODE_TYPE_NAME = "InternalMNode";
   public static final String STORAGE_GROUP_MNODE_TYPE_NAME = "StorageGroupMNode";
   public static final String MEASUREMENT_MNODE_TYPE_NAME = "MeasurementMNode";
@@ -110,6 +115,8 @@ public class SchemaConstant {
   public static final String LOGICAL_VIEW_MNODE_TYPE_NAME = "LogicalViewMNode";
 
   public static final String TABLE_MNODE_TYPE_NAME = "TableMNode";
+
+  public static final String TABLE_VARIANT_MNODE_TYPE_NAME = "TableVariantMNode";
 
   public static final String SCHEMA_REGION_METRIC_NAME = "schema_region";
   public static final String SCHEMA_ENGINE_METRIC_NAME = "pbtree";
@@ -133,6 +140,8 @@ public class SchemaConstant {
         return LOGICAL_VIEW_MNODE_TYPE_NAME;
       case TABLE_MNODE_TYPE:
         return TABLE_MNODE_TYPE_NAME;
+      case TABLE_VARIANT_MNODE_TYPE:
+        return TABLE_VARIANT_MNODE_TYPE_NAME;
       default:
         throw new RuntimeException(SchemaMessages.UNDEFINED_MNODE_TYPE + type);
     }

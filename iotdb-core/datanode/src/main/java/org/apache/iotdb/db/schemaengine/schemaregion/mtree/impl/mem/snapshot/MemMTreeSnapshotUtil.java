@@ -65,6 +65,7 @@ import static org.apache.iotdb.commons.schema.SchemaConstant.LOGICAL_VIEW_MNODE_
 import static org.apache.iotdb.commons.schema.SchemaConstant.MEASUREMENT_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.STORAGE_GROUP_ENTITY_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.TABLE_MNODE_TYPE;
+import static org.apache.iotdb.commons.schema.SchemaConstant.TABLE_VARIANT_MNODE_TYPE;
 import static org.apache.iotdb.commons.schema.SchemaConstant.isDatabaseType;
 
 public class MemMTreeSnapshotUtil {
@@ -277,6 +278,11 @@ public class MemMTreeSnapshotUtil {
         node = deserializer.deserializeTableDeviceMNode(inputStream);
         deviceProcess.accept(node.getAsDeviceMNode());
         break;
+      case TABLE_VARIANT_MNODE_TYPE:
+        childrenNum = ReadWriteIOUtils.readInt(inputStream);
+        node = deserializer.deserializeTableVariantDeviceMNode(inputStream);
+        deviceProcess.accept(node.getAsDeviceMNode());
+        break;
       default:
         throw new IOException(DataNodeSchemaMessages.UNRECOGNIZED_MNODE_TYPE + type);
     }
@@ -285,7 +291,7 @@ public class MemMTreeSnapshotUtil {
     if (ancestors.size() == 1) {
       currentTableName.set(node.getName());
     }
-    if (type == TABLE_MNODE_TYPE) {
+    if (type == TABLE_MNODE_TYPE || type == TABLE_VARIANT_MNODE_TYPE) {
       tableDeviceProcess.accept(node.getAsDeviceMNode(), currentTableName.get());
     }
 
@@ -316,11 +322,20 @@ public class MemMTreeSnapshotUtil {
       try {
         if (node.isDevice()) {
           if (node.getAsDeviceMNode().getDeviceInfo() instanceof TableDeviceInfo) {
-            ReadWriteIOUtils.write(TABLE_MNODE_TYPE, outputStream);
             final TableDeviceInfo<IMemMNode> tableDeviceInfo =
                 (TableDeviceInfo<IMemMNode>) (node.getAsDeviceMNode().getDeviceInfo());
-            serializeBasicMNode(node, outputStream);
-            ReadWriteIOUtils.write(tableDeviceInfo.getAttributePointer(), outputStream);
+            // Only devices with a bound variant column pointer use the extended layout, so
+            // snapshots without variant bindings stay byte-compatible with older readers.
+            if (tableDeviceInfo.getVariantColumnPointer() >= 0) {
+              ReadWriteIOUtils.write(TABLE_VARIANT_MNODE_TYPE, outputStream);
+              serializeBasicMNode(node, outputStream);
+              ReadWriteIOUtils.write(tableDeviceInfo.getAttributePointer(), outputStream);
+              ReadWriteIOUtils.write(tableDeviceInfo.getVariantColumnPointer(), outputStream);
+            } else {
+              ReadWriteIOUtils.write(TABLE_MNODE_TYPE, outputStream);
+              serializeBasicMNode(node, outputStream);
+              ReadWriteIOUtils.write(tableDeviceInfo.getAttributePointer(), outputStream);
+            }
           } else {
             ReadWriteIOUtils.write(ENTITY_MNODE_TYPE, outputStream);
             serializeBasicMNode(node, outputStream);
@@ -439,10 +454,23 @@ public class MemMTreeSnapshotUtil {
     }
 
     public IMemMNode deserializeTableDeviceMNode(final InputStream inputStream) throws IOException {
+      return deserializeTableDeviceMNode(inputStream, false);
+    }
+
+    public IMemMNode deserializeTableVariantDeviceMNode(final InputStream inputStream)
+        throws IOException {
+      return deserializeTableDeviceMNode(inputStream, true);
+    }
+
+    private IMemMNode deserializeTableDeviceMNode(
+        final InputStream inputStream, final boolean hasVariantColumnPointer) throws IOException {
       final String name = ReadWriteIOUtils.readString(inputStream);
       final IDeviceMNode<IMemMNode> node = nodeFactory.createDeviceMNode(null, name);
       final TableDeviceInfo<IMemMNode> tableDeviceInfo = new TableDeviceInfo<>();
       tableDeviceInfo.setAttributePointer(ReadWriteIOUtils.readInt(inputStream));
+      if (hasVariantColumnPointer) {
+        tableDeviceInfo.setVariantColumnPointer(ReadWriteIOUtils.readInt(inputStream));
+      }
       node.getAsInternalMNode().setDeviceInfo(tableDeviceInfo);
       return node.getAsMNode();
     }

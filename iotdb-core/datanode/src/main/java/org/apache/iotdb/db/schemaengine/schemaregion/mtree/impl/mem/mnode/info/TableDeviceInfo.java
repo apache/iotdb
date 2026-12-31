@@ -27,10 +27,15 @@ import org.apache.iotdb.commons.schema.node.role.IMeasurementMNode;
 import java.util.Map;
 
 import static org.apache.iotdb.commons.schema.SchemaConstant.NON_TEMPLATE;
+import static org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn.VariantColumnStore.NULL_POINTER;
 
 public class TableDeviceInfo<N extends IMNode<N>> implements IDeviceInfo<N> {
 
   private int attributePointer = -1;
+
+  // The blacklist (pre-deactivated) state is encoded in attributePointer < -1 only; this pointer
+  // is not part of that state and must not be used to judge it.
+  private int variantColumnPointer = NULL_POINTER;
 
   public int getAttributePointer() {
     return attributePointer >= -1 ? attributePointer : -attributePointer - 2;
@@ -38,6 +43,14 @@ public class TableDeviceInfo<N extends IMNode<N>> implements IDeviceInfo<N> {
 
   public void setAttributePointer(final int attributePointer) {
     this.attributePointer = attributePointer;
+  }
+
+  public int getVariantColumnPointer() {
+    return variantColumnPointer;
+  }
+
+  public void setVariantColumnPointer(final int variantColumnPointer) {
+    this.variantColumnPointer = variantColumnPointer;
   }
 
   @Override
@@ -92,6 +105,7 @@ public class TableDeviceInfo<N extends IMNode<N>> implements IDeviceInfo<N> {
 
   @Override
   public boolean isPreDeactivateSelfOrTemplate() {
+    // Only attributePointer encodes the blacklist state, not variantColumnPointer.
     return attributePointer < -1;
   }
 

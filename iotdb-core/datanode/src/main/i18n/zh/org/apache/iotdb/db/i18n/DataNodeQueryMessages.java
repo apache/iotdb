@@ -5853,4 +5853,14 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927 =
       "Variant 列索引越界：%s";
+
+  public static final String VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C =
+      "视图不支持创建 variant 列。";
+
+  public static final String EXCEPTION_COLUMN_ARG_IS_NOT_A_VARIANT_COLUMN_OF_TABLE_ARG_929B64B3 =
+      "列 %s 不是表 %s 的 variant 列";
+
+  public static final String
+      EXCEPTION_THE_TABLE_SCHEMA_HAS_CHANGED_PLEASE_RETRY_LATER_265CE324 =
+          "表结构已发生变化，请稍后重试。";
 }

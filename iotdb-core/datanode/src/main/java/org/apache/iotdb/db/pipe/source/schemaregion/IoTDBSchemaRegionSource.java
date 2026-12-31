@@ -250,6 +250,7 @@ public class IoTDBSchemaRegionSource extends IoTDBNonDataRegionSource {
             Objects.nonNull(snapshotEvent.getAttributeSnapshotFile())
                 ? Paths.get(snapshotEvent.getAttributeSnapshotFile().getPath())
                 : null,
+            null,
             PartialPath.getQualifiedDatabasePartialPath(database));
   }
 

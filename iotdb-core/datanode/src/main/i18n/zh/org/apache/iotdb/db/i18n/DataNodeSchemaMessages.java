@@ -807,4 +807,44 @@ public final class DataNodeSchemaMessages {
   public static final String EXCEPTION_USING_TEMPLATE_07534BF6 = "使用模板。]";
 
   public static final String EXCEPTION_NOT_USING_TEMPLATE_9E135BEE = "未使用模板。]";
+
+  public static final String VARIANT_COLUMN_INIT_INVALID_ARG_C302E653 =
+      "初始化表 %s 的 variant 列失败：columnNames 为空或 variantColumnNum %d 为负数。";
+
+  public static final String VARIANT_COLUMN_HEADER_NOT_FOUND_0BDD7A49 =
+      "未找到表 %s 的 variant 列头信息。";
+
+  public static final String VARIANT_COLUMN_POINTER_RELEASED_B3A88786 =
+      "variant 列指针 %d 已经被释放。";
+
+  public static final String FAILED_TO_DELETE_OLD_SNAPSHOT_VARIANT_COLUMN_CC2751F3 =
+      "创建 variant 列快照时删除旧快照 {} 失败。";
+
+  public static final String FAILED_TO_RENAME_SNAPSHOT_VARIANT_COLUMN_263EDB0C =
+      "创建 variant 列快照时将 {} 重命名为 {} 失败。";
+
+  public static final String FAILED_TO_CREATE_VARIANT_COLUMN_SNAPSHOT_7FB4985D =
+      "创建 variant 列快照失败：{}";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_CREATION_COST_25B555C5 =
+      "schemaRegion {} 的 variant 列快照创建耗时 {}ms，状态：{}";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_LOADING_COST_66B09C0D =
+      "schemaRegion {} 的 variant 列快照加载耗时 {}ms。";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_NOT_FOUND_7F96488F =
+      "未找到 variant 列快照 {}，视为从旧版本升级，使用空 variant 列";
+
+  public static final String LOAD_VARIANT_COLUMN_SNAPSHOT_FAILED_106AD4DF =
+      "从 {} 加载 variant 列快照失败";
+
+  public static final String VARIANT_COLUMN_SNAPSHOT_VERSION_UNSUPPORTED_9BECA34F =
+      "不支持的 variant 列快照版本 %d";
+
+  public static final String VARIANT_COLUMN_POINTER_SLOT_MISSING_B4E80F04 =
+      "variant 列指针 %d（设备 %s）指向表 %s 的 variant 列快照中不存在或已释放的槽位。";
+
+  public static final String
+      EXCEPTION_INVALID_SLOT_ARG_OF_VARIANT_COLUMN_ARG_IN_SNAPSHOT_95D080AF =
+          "快照中槽位 %d 的 variant 列 %s 无效";
 }

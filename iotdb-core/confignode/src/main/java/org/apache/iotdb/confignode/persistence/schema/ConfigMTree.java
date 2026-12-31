@@ -1016,9 +1016,9 @@ public class ConfigMTree {
         });
   }
 
-  // Return true if removed column is an attribute column
-  // false if measurement column
-  public boolean preDeleteColumn(
+  // Return the encoded drop kind of the column to be removed
+  // (see TsTableColumnCategory#encodeDropKind)
+  public byte preDeleteColumn(
       final PartialPath database,
       final String tableName,
       final String columnName,
@@ -1044,7 +1044,8 @@ public class ConfigMTree {
     // Dropping the column makes a pending data type change moot.
     node.removePreAlteredColumn(columnName);
     node.addPreDeletedColumn(columnName);
-    return columnSchema.getColumnCategory() == TsTableColumnCategory.ATTRIBUTE;
+    return TsTableColumnCategory.encodeDropKind(
+        columnSchema.getColumnCategory(), TSDataType.VARIANT.equals(columnSchema.getDataType()));
   }
 
   public void commitDeleteColumn(
