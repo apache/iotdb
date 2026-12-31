@@ -683,6 +683,9 @@ public final class ManagerMessages {
       MESSAGE_CONFIGNODE_LEADER_IS_WAITING_FOR_CLUSTER_HEARTBEAT_SAMPLING_EDB0331F =
           "ConfigNode leader is waiting for cluster heartbeat sampling.";
   public static final String
+      MESSAGE_THE_CURRENT_CONFIGNODE_LEADER_CANNOT_PROVIDE_THE_REGION_ROUTE_MAP_YET_RETRY_LATER_FA500387 =
+          "The current ConfigNode leader cannot provide the Region route map yet; retry later.";
+  public static final String
       MESSAGE_CONFIGNODE_LEADER_IS_WAITING_FOR_FIRST_HEARTBEAT_FROM_REGISTERED_CONFIGNODES_DATANODES_ARG_2FD3F6FA =
           "ConfigNode leader is waiting for first heartbeat from registered ConfigNodes/DataNodes:"
               + " %s";
@@ -917,6 +920,10 @@ public final class ManagerMessages {
 
   public static final String MESSAGE_CONFIGNODE_LEADER_IS_WAITING_FOR_NODE_STATUS_PERSISTENCE_8CA96809 =
       "ConfigNode leader is waiting for node status persistence.";
+
+  public static final String
+      LOG_FAILED_TO_PERSIST_THE_REGION_ROUTE_MAP_EPOCH_USING_AN_IN_MEMORY_EPOCH_CF94621D =
+          "Failed to persist the Region route-map epoch. Using an in-memory epoch.";
 
   public static final String LOG_FAILED_TO_RESOLVE_THE_USER_ID_OF_THE_PIPE_SENDER_ARG_THE_AUDIT_RECORDS_OF_THIS_TRANSFER_WILL_NOT_CONTAIN_A_USER_ID_0F8C4256 =
       "Failed to resolve the user id of the pipe sender {}, the audit records of this transfer will not contain a user id.";
