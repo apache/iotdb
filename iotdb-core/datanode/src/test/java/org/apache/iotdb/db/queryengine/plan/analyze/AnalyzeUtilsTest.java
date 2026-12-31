@@ -403,8 +403,9 @@ public class AnalyzeUtilsTest {
   }
 
   @Test
-  public void testSchemaRevalidationRunsAfterAutoCreateLockReleaseOnCacheHit() throws Exception {
-    final MPPQueryContext context = new MPPQueryContext(new QueryId("auto_create_cache_hit"));
+  public void testSchemaRevalidationRunsAfterTableAutoCreateLockReleaseOnCacheHit()
+      throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("auto_create_table_cache_hit"));
     final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
     final List<DataPartitionQueryParam> initialQueryParams =
         Collections.singletonList(
@@ -444,7 +445,7 @@ public class AnalyzeUtilsTest {
         };
     final Analysis analysis = new Analysis();
 
-    lockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    lockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
     context.markSchemaValidationLockReleased();
     try {
       AnalyzeUtils.analyzeDataPartition(
