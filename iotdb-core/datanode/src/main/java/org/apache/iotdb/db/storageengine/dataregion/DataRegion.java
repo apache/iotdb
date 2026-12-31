@@ -393,6 +393,11 @@ public class DataRegion implements IDataRegionForQuery {
 
   private final ILastFlushTimeMap lastFlushTimeMap;
 
+  // Known design trade-off: retain a version for every partition that has had a flush-time
+  // change for the lifetime of this DataRegion. TimePartitionManager may remove or degrade the
+  // watermark entry while an in-flight write still compares its version snapshot. Retaining the
+  // counter prevents the observed version from resetting and hiding a later change. The
+  // per-partition metadata cost is accepted and released with the DataRegion.
   private final Map<Long, Long> lastFlushTimeVersionByPartition = new ConcurrentHashMap<>();
   private final AtomicLong lastFlushTimeVersionEpoch = new AtomicLong();
   private final Set<Long> pendingFlushTimeMapDegradations = ConcurrentHashMap.newKeySet();
