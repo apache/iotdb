@@ -72,6 +72,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 import static org.apache.iotdb.commons.schema.table.Audit.TREE_MODEL_AUDIT_DATABASE;
@@ -447,6 +448,41 @@ public class ClusterPartitionFetcher implements IPartitionFetcher {
           e);
     }
     return dataPartition;
+  }
+
+  @Override
+  public DataPartition getOrCreateDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams,
+      final String userName,
+      final MPPQueryContext context) {
+    while (true) {
+      final long cacheGeneration = partitionCache.getDataPartitionCacheGeneration();
+      final DataPartition dataPartition =
+          withValidationReadLocksReleased(
+              context, () -> getOrCreateDataPartition(dataPartitionQueryParams, userName));
+      if (cacheGeneration == partitionCache.getDataPartitionCacheGeneration()) {
+        return dataPartition;
+      }
+    }
+  }
+
+  static <T> T withValidationReadLocksReleased(
+      final MPPQueryContext context, final Supplier<T> action) {
+    final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+    final boolean treeLockReleased =
+        schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    final boolean tableLockReleased =
+        schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+    try {
+      return action.get();
+    } finally {
+      if (treeLockReleased) {
+        schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      }
+      if (tableLockReleased) {
+        schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      }
+    }
   }
 
   @Override

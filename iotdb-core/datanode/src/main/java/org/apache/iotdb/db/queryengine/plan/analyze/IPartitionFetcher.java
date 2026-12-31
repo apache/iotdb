@@ -107,6 +107,14 @@ public interface IPartitionFetcher {
   DataPartition getOrCreateDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName);
 
+  /** Get or create a data partition with the query context for validation-lock coordination. */
+  default DataPartition getOrCreateDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams,
+      final String userName,
+      final MPPQueryContext context) {
+    return getOrCreateDataPartition(dataPartitionQueryParams, userName);
+  }
+
   default DataPartition getCachedDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
     return null;
