@@ -1191,6 +1191,57 @@ public class ProgressWALIteratorTest {
   }
 
   @Test
+  public void testDeliveryRangeOpensOnlyWalFileContainingRecordedSearchIndex() throws Exception {
+    final Path dir = Files.createTempDirectory("progress-wal-delivery-range");
+    final File firstWal =
+        dir.resolve(WALFileUtils.getLogFileName(0, 0, WALFileStatus.CONTAINS_SEARCH_INDEX))
+            .toFile();
+    final File targetWal =
+        dir.resolve(WALFileUtils.getLogFileName(1, 2, WALFileStatus.CONTAINS_SEARCH_INDEX))
+            .toFile();
+    final File liveWal =
+        dir.resolve(WALFileUtils.getLogFileName(2, 4, WALFileStatus.CONTAINS_SEARCH_INDEX))
+            .toFile();
+    final WALNode walNode = mock(WALNode.class);
+    when(walNode.getLogDirectory()).thenReturn(dir.toFile());
+    when(walNode.getCurrentWALFileVersion()).thenReturn(2L);
+    when(walNode.getSortedWalFilesSnapshot()).thenReturn(new File[] {firstWal, targetWal, liveWal});
+
+    try {
+      try (WALWriter writer = new WALWriter(firstWal, WALFileVersion.V3)) {
+        writer.write(searchableEntry(1L), singleEntryMeta(19, 1L, 1L, 100L, 7, 1L));
+        writer.write(searchableEntry(2L), singleEntryMeta(19, 2L, 1L, 200L, 7, 2L));
+      }
+      try (WALWriter writer = new WALWriter(targetWal, WALFileVersion.V3)) {
+        writer.write(searchableEntry(3L), singleEntryMeta(19, 3L, 1L, 300L, 7, 3L));
+        writer.write(searchableEntry(4L), singleEntryMeta(19, 4L, 1L, 400L, 7, 4L));
+      }
+      try (WALWriter ignored = new WALWriter(liveWal, WALFileVersion.V3)) {
+        // Keep a current-file boundary after the target search index.
+      }
+
+      final ProgressWALIterator.DeliveryRange range =
+          new ProgressWALIterator.DeliveryRange(
+              4L, 4L, (physicalTime, nodeId, localSeq) -> nodeId == 7 && localSeq == 4L);
+      try (ProgressWALIterator iterator = new ProgressWALIterator(walNode, range)) {
+        assertTrue(iterator.hasNext());
+        final IndexedConsensusRequest request = iterator.next();
+        assertEquals(4L, request.getSearchIndex());
+        assertEquals(400L, request.getPhysicalTime());
+        assertEquals(4L, request.getLocalSeq());
+        assertFalse(iterator.hasNext());
+        assertFalse(iterator.hasIncompleteScan());
+        assertTrue(iterator.toString().contains("readerOpenAttempts=1"));
+      }
+    } finally {
+      Files.deleteIfExists(firstWal.toPath());
+      Files.deleteIfExists(targetWal.toPath());
+      Files.deleteIfExists(liveWal.toPath());
+      Files.deleteIfExists(dir);
+    }
+  }
+
+  @Test
   public void testAdvanceToSkipsOnlyFullyCoveredWalFiles() throws Exception {
     final Path dir = Files.createTempDirectory("progress-wal-iterator-covered-file-advance");
     final File localWal =

@@ -48,6 +48,7 @@ import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionPollResponse;
 import org.apache.iotdb.rpc.subscription.payload.poll.TabletsPayload;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
+import org.apache.iotdb.session.subscription.util.PollTimer;
 
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
@@ -231,6 +232,50 @@ public class ConsensusPrefetchingQueueDeliveryTest {
     // Restoration reads WAL once; delivering the restored response needs no validation scan.
     assertEquals(initialReads + 1, walIteratorCreations.get());
     assertTrue(queue.ack(CONSUMER, event.getCommitContext()));
+  }
+
+  @Test
+  public void testFullQueueRetriesDetachedHeadOncePerPollAndResumesPrefetch() throws Exception {
+    final int capacity = config.getSubscriptionConsensusPrefetchingQueueCapacity();
+    final long watermarkInterval = config.getSubscriptionConsensusWatermarkIntervalMs();
+    config.setSubscriptionConsensusWatermarkIntervalMs(0L);
+    try {
+      config.setSubscriptionConsensusBatchMaxWalEntries(capacity + 1);
+      memoryManager = new SubscriptionMemoryManager(tabletBytes * (capacity + 1) * 4);
+      currentSearchIndex.set(capacity + 1);
+      final ConsensusPrefetchingQueue queue = newQueue();
+      assertNull(queue.poll(CONSUMER));
+      final BlockingQueue<IndexedConsensusRequest> pending = pendingEntries(queue);
+      for (int index = 1; index <= capacity + 1; index++) {
+        assertTrue(pending.offer(request(index, index, WRITER)));
+      }
+      queue.drivePrefetchOnce();
+      assertEquals(capacity, queue.getPrefetchedEventCount());
+      assertEquals(1, queue.getPendingEventCount());
+
+      final SubscriptionEvent head = queue.poll(CONSUMER);
+      final SubscriptionPollResponse first = deliver(head);
+      assertEquals(1, queue.requeueInFlightEvents(CONSUMER));
+      assertTrue(head.isPayloadDetached());
+      final long retainedBytes = queue.getRetainedTabletBytes();
+      final long reads = walIteratorCreations.get();
+      assertNull(queue.poll(CONSUMER));
+      assertEquals(reads + 1, walIteratorCreations.get());
+      assertEquals(capacity, queue.getPrefetchedEventCount());
+      assertEquals(retainedBytes, queue.getRetainedTabletBytes());
+      assertTrue(committedProgress().getWriterPositions().isEmpty());
+
+      writeWal(capacity + 1, true);
+      assertSame(head, queue.poll(CONSUMER, null, new PollTimer(System.currentTimeMillis(), 250L)));
+      assertEquals(first.getPayload(), deliver(head).getPayload());
+      assertTrue(queue.ack(CONSUMER, head.getCommitContext()));
+      queue.drivePrefetchOnce();
+      assertEquals(0, queue.getPendingEventCount());
+      assertEquals(capacity + 2L, queue.getCurrentReadSearchIndex());
+      assertEquals(2L, queue.poll(CONSUMER).getCommitContext().getWriterProgress().getLocalSeq());
+    } finally {
+      config.setSubscriptionConsensusWatermarkIntervalMs(watermarkInterval);
+    }
   }
 
   @Test
@@ -978,6 +1023,13 @@ public class ConsensusPrefetchingQueueDeliveryTest {
               };
             }
             return super.createSubscriptionWALIterator(startSearchIndex);
+          }
+
+          @Override
+          ProgressWALIterator createDeliveryWALIterator(
+              final ProgressWALIterator.DeliveryRange range) {
+            walIteratorCreations.incrementAndGet();
+            return super.createDeliveryWALIterator(range);
           }
         };
     queue.setSubscriptionMemoryManager(memoryManager);
