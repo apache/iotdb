@@ -138,9 +138,6 @@ import static org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet.WORK
 @SuppressWarnings("java:S1135") // ignore todos
 public class TsFileProcessor {
 
-  private static final long ALIGNED_FIELD_METADATA_BYTES =
-      ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
-
   private static final int TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS = 3;
 
   /**

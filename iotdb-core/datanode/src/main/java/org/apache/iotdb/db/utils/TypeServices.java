@@ -1792,7 +1792,7 @@ public class TypeServices {
               case BOOLEAN -> Byte.BYTES;
               case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
               case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
-              case ROW, UNKNOWN, VECTOR ->
+              case ROW, VARIANT, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(
                           String.format(
                               DataNodeQueryMessages
@@ -2881,7 +2881,7 @@ public class TypeServices {
               case FLOAT -> Column::getFloats;
               case DOUBLE -> Column::getDoubles;
               case TEXT, STRING, BLOB, OBJECT -> Column::getBinaries;
-              case ROW, UNKNOWN, VECTOR ->
+              case ROW, VARIANT, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(
                           DataNodeMiscMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
                       .setChecked(true);

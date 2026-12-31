@@ -161,7 +161,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       binaryFields = new int[binaryCount];
       int write = 0;
       for (int i = 0; i < fieldCount; ++i) {
-        if (fieldDataTypes[i] == TSDataType.VARIANT || columnKinds[i] == ColumnKind.BINARY) {
+        if (this.fieldDataTypes[i] == TSDataType.VARIANT || columnKinds[i] == ColumnKind.BINARY) {
           binaryFields[write++] = i;
         }
       }

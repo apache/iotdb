@@ -809,9 +809,9 @@ enum ColumnKind {
             case BOOLEAN -> BOOLEAN;
             case DATE -> DATE;
             case TEXT, STRING, BLOB, OBJECT -> BINARY;
-            // A tablet has no cell for these types, and decoding them as binary would give
+            // This parser has no decoder for these types. Treating them as binary would give
             // the receiver bytes it cannot insert.
-            case VECTOR, ROW, UNKNOWN, VARIANT ->
+            case VECTOR, ROW, VARIANT, UNKNOWN ->
                 throw new UnsupportedOperationException(
                     String.format(
                         DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_751BF348,
