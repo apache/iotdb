@@ -383,6 +383,7 @@ final class AbstractSubscriptionProviders {
       }
       final List<SubscriptionCommitContext> processorBufferedCommitContexts =
           consumer.getProcessorBufferedCommitContexts(provider.getDataNodeId());
+      final long version = consumer.getSubscriptionVersion();
       final PipeSubscribeHeartbeatResp resp = provider.heartbeat(processorBufferedCommitContexts);
       final Set<Integer> advertisedDataNodeIds = resp.getEndPoints().keySet();
       acquireReadLock();
@@ -409,7 +410,9 @@ final class AbstractSubscriptionProviders {
             return;
           }
           provider.setAvailable();
-          consumer.subscribedTopics = resp.getTopics();
+          if (!consumer.applyHeartbeatTopics(provider, resp.getTopics(), version)) {
+            return;
+          }
           consumer.invalidateProviderTopicCompletions(
               provider.getDataNodeId(), resp.getTopicNamesToUnsubscribe());
           for (final String topicName : resp.getTopicNamesToUnsubscribe()) {
@@ -419,6 +422,9 @@ final class AbstractSubscriptionProviders {
       } finally {
         releaseReadLock();
       }
+    } catch (final AbstractSubscriptionProvider.HeartbeatPermissionException e) {
+      // The server received the heartbeat. Keep the channel alive while reads are denied.
+      LOGGER.warn(e.getMessage());
     } catch (final SubscriptionConsumerFencedException e) {
       if (containsProvider(provider)) {
         consumer.fence(e);
@@ -551,12 +557,16 @@ final class AbstractSubscriptionProviders {
       if (Objects.nonNull(provider) && provider.isAvailable()) {
         // Existing provider
         try {
+          final long version = consumer.getSubscriptionVersion();
           final PipeSubscribeHeartbeatResp resp = provider.heartbeat();
           addAdvertisedDataNodes(consumer, resp.getEndPoints().keySet());
-          consumer.subscribedTopics = resp.getTopics();
-          consumer.invalidateProviderTopicCompletions(
-              provider.getDataNodeId(), resp.getTopicNamesToUnsubscribe());
+          if (consumer.applyHeartbeatTopics(provider, resp.getTopics(), version)) {
+            consumer.invalidateProviderTopicCompletions(
+                provider.getDataNodeId(), resp.getTopicNamesToUnsubscribe());
+          }
           provider.setAvailable();
+        } catch (final AbstractSubscriptionProvider.HeartbeatPermissionException e) {
+          LOGGER.warn(e.getMessage());
         } catch (final SubscriptionConsumerFencedException e) {
           consumer.fence(e);
           provider.setUnavailable();
