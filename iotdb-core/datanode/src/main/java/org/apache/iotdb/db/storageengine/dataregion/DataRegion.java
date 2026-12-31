@@ -243,7 +243,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
-import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -296,7 +295,7 @@ public class DataRegion implements IDataRegionForQuery {
    * closing(Un)SequenceTsFileProcessor, latestTimeForEachDevice, and
    * partitionLatestFlushedTimeForEachDevice)
    */
-  private final ReadWriteLock insertLock = new ReentrantReadWriteLock();
+  private final ReentrantReadWriteLock insertLock = new ReentrantReadWriteLock();
 
   // Accessed only under insertLock's write lock; stopping permanently closes write admission.
   private boolean ioTConsensusWritesStopped;
@@ -395,6 +394,8 @@ public class DataRegion implements IDataRegionForQuery {
   private final ILastFlushTimeMap lastFlushTimeMap;
 
   private final Map<Long, Long> lastFlushTimeVersionByPartition = new ConcurrentHashMap<>();
+  private final AtomicLong lastFlushTimeVersionEpoch = new AtomicLong();
+  private final Set<Long> pendingFlushTimeMapDegradations = ConcurrentHashMap.newKeySet();
 
   /**
    * Record the insertWriteLock in SG is being hold by which method, it will be empty string if no
@@ -1484,6 +1485,11 @@ public class DataRegion implements IDataRegionForQuery {
     return lastFlushTimeVersionByPartition.getOrDefault(timePartitionId, 0L);
   }
 
+  private void incrementLastFlushTimeVersion(final long timePartitionId) {
+    lastFlushTimeVersionByPartition.merge(timePartitionId, 1L, Long::sum);
+    lastFlushTimeVersionEpoch.incrementAndGet();
+  }
+
   private Map<Long, Long> snapshotLastFlushTimeVersions(final Collection<Long> timePartitionIds) {
     final Map<Long, Long> versions = new HashMap<>(timePartitionIds.size());
     for (final long timePartitionId : timePartitionIds) {
@@ -2246,6 +2252,7 @@ public class DataRegion implements IDataRegionForQuery {
 
     final BitSet processedRows = new BitSet(insertRowNodes.size());
     final List<InsertRowNode> executedInsertRowNodeList = new ArrayList<>();
+    long observedFlushTimeVersionEpoch = lastFlushTimeVersionEpoch.get();
     final Map<Long, Long> groupedFlushTimeVersions =
         snapshotLastFlushTimeVersions(timePartitionIdSet);
     Map<TsFileProcessor, InsertRowsNode> groupedRows =
@@ -2261,23 +2268,27 @@ public class DataRegion implements IDataRegionForQuery {
     boolean rowIndexesBuilt = false;
 
     while (!groupedRows.isEmpty()) {
-      Set<Long> changedPartitions = updateChangedFlushTimeVersions(groupedFlushTimeVersions);
-      if (!changedPartitions.isEmpty()) {
-        if (!rowIndexesBuilt) {
-          indexInsertRowsByTimePartition(insertableRows, timePartitionIds, rowIndexesByPartition);
-          rowIndexesBuilt = true;
+      final long currentFlushTimeVersionEpoch = lastFlushTimeVersionEpoch.get();
+      if (observedFlushTimeVersionEpoch != currentFlushTimeVersionEpoch) {
+        observedFlushTimeVersionEpoch = currentFlushTimeVersionEpoch;
+        Set<Long> changedPartitions = updateChangedFlushTimeVersions(groupedFlushTimeVersions);
+        if (!changedPartitions.isEmpty()) {
+          if (!rowIndexesBuilt) {
+            indexInsertRowsByTimePartition(insertableRows, timePartitionIds, rowIndexesByPartition);
+            rowIndexesBuilt = true;
+          }
+          reclassifyInsertRowsGroups(
+              groupedRows,
+              insertRowNodes,
+              insertableRows,
+              processedRows,
+              results,
+              timePartitionIds,
+              groupFactory,
+              changedPartitions,
+              rowIndexesByPartition);
+          continue;
         }
-        reclassifyInsertRowsGroups(
-            groupedRows,
-            insertRowNodes,
-            insertableRows,
-            processedRows,
-            results,
-            timePartitionIds,
-            groupFactory,
-            changedPartitions,
-            rowIndexesByPartition);
-        continue;
       }
 
       final Entry<TsFileProcessor, InsertRowsNode> entry = groupedRows.entrySet().iterator().next();
@@ -2989,6 +3000,8 @@ public class DataRegion implements IDataRegionForQuery {
       this.tsFileManager.clear();
       lastFlushTimeMap.clearFlushedTime();
       lastFlushTimeVersionByPartition.clear();
+      lastFlushTimeVersionEpoch.set(0);
+      pendingFlushTimeMapDegradations.clear();
       TimePartitionManager.getInstance()
           .removeTimePartitionInfo(new DataRegionId(Integer.parseInt(dataRegionIdString)));
     } catch (InterruptedException e) {
@@ -3801,7 +3814,7 @@ public class DataRegion implements IDataRegionForQuery {
         waitMillis -= (System.nanoTime() - startTime) / 1_000_000;
         // no remaining time slice
         if (waitMillis <= 0) {
-          insertLock.readLock().unlock();
+          unlockInsertReadLock();
           return false;
         }
         return tryGetTsFileManagerReadLock(waitMillis);
@@ -3821,12 +3834,12 @@ public class DataRegion implements IDataRegionForQuery {
         return true;
       } else {
         // failed to acquire tsFileManager read lock, we also need to unlock the insertLock
-        insertLock.readLock().unlock();
+        unlockInsertReadLock();
         return false;
       }
     } catch (InterruptedException e) {
       // failed to acquire tsFileManager read lock, we also need to unlock the insertLock
-      insertLock.readLock().unlock();
+      unlockInsertReadLock();
       Thread.currentThread().interrupt();
       return false;
     }
@@ -3836,7 +3849,14 @@ public class DataRegion implements IDataRegionForQuery {
   @Override
   public void readUnlock() {
     tsFileManager.readUnlock();
+    unlockInsertReadLock();
+  }
+
+  private void unlockInsertReadLock() {
     insertLock.readLock().unlock();
+    if (insertLock.getReadLockCount() == 0 && !insertLock.isWriteLocked()) {
+      retryPendingFlushTimeMapDegradations();
+    }
   }
 
   /** lock the write lock of the insert lock */
@@ -3847,8 +3867,27 @@ public class DataRegion implements IDataRegionForQuery {
 
   /** unlock the write lock of the insert lock */
   public void writeUnlock() {
+    final boolean isOutermostWriteLock = insertLock.getWriteHoldCount() == 1;
     insertWriteLockHolder = "";
     insertLock.writeLock().unlock();
+    if (isOutermostWriteLock) {
+      retryPendingFlushTimeMapDegradations();
+    }
+  }
+
+  private void retryPendingFlushTimeMapDegradations() {
+    if (pendingFlushTimeMapDegradations.isEmpty()) {
+      return;
+    }
+    final Set<Long> pendingPartitions = new HashSet<>();
+    for (final long timePartitionId : pendingFlushTimeMapDegradations) {
+      if (pendingFlushTimeMapDegradations.remove(timePartitionId)) {
+        pendingPartitions.add(timePartitionId);
+      }
+    }
+    for (final long timePartitionId : pendingPartitions) {
+      TimePartitionManager.getInstance().retryDegradeLastFlushTime(this, timePartitionId);
+    }
   }
 
   /**
@@ -4802,7 +4841,7 @@ public class DataRegion implements IDataRegionForQuery {
     }
 
     if (config.isEnableSeparateData() && !updateMap.isEmpty()) {
-      lastFlushTimeVersionByPartition.merge(processor.getTimeRangeId(), 1L, Long::sum);
+      incrementLastFlushTimeVersion(processor.getTimeRangeId());
     }
 
     if (config.isEnableSeparateData()) {
@@ -6237,12 +6276,19 @@ public class DataRegion implements IDataRegionForQuery {
    */
   public boolean degradeFlushTimeMap(long timePartitionId) {
     if (!insertLock.writeLock().tryLock()) {
+      pendingFlushTimeMapDegradations.add(timePartitionId);
+      // The lock may have been released between tryLock() and recording the pending partition.
+      // Retry here in that case, or the unlock callback could have already drained the set.
+      if (!insertLock.isWriteLocked() && insertLock.getReadLockCount() == 0) {
+        retryPendingFlushTimeMapDegradations();
+      }
       return false;
     }
     try {
       final boolean degraded = lastFlushTimeMap.degradeLastFlushTime(timePartitionId);
+      pendingFlushTimeMapDegradations.remove(timePartitionId);
       if (degraded && config.isEnableSeparateData()) {
-        lastFlushTimeVersionByPartition.merge(timePartitionId, 1L, Long::sum);
+        incrementLastFlushTimeVersion(timePartitionId);
       }
       return degraded;
     } finally {

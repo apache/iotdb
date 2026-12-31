@@ -101,6 +101,8 @@ import org.apache.iotdb.db.storageengine.load.LoadTsFileManager;
 import org.apache.iotdb.db.storageengine.load.metrics.LoadTsFileCostMetricsSet;
 import org.apache.iotdb.db.storageengine.rescon.memory.MemTableManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.SystemInfo;
+import org.apache.iotdb.db.storageengine.rescon.memory.TimePartitionInfo;
+import org.apache.iotdb.db.storageengine.rescon.memory.TimePartitionManager;
 import org.apache.iotdb.db.storageengine.rescon.memory.WriteMemoryBlock;
 import org.apache.iotdb.db.utils.EnvironmentUtils;
 import org.apache.iotdb.db.utils.constant.TestConstant;
@@ -1763,6 +1765,143 @@ public class DataRegionTest {
                   TimePartitionUtils.getTimePartitionId(15), lateRowNode.getDeviceID()));
     } finally {
       dataRegion1.syncDeleteDataFiles();
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  // If eviction skips a partition while its DataRegion is writing, the final unlock retries it and
+  // releases the manager's retained memory accounting without waiting for another flush.
+  @Test
+  public void testDeferredFlushTimeMapDegradationRetriesAfterWriteUnlock() throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    final TimePartitionManager timePartitionManager = TimePartitionManager.getInstance();
+    final long previousMemoryThreshold =
+        IoTDBDescriptor.getInstance()
+            .getMemoryConfig()
+            .getTimePartitionInfoMemoryManager()
+            .getTotalMemorySizeInBytes();
+    final long partitionId =
+        TimePartitionUtils.getTimePartitionId(
+            System.currentTimeMillis() + 10 * TimePartitionUtils.getTimePartitionInterval());
+    final IDeviceID flushDevice =
+        IDeviceID.Factory.DEFAULT_FACTORY.create("root.deferred_degrade.device");
+    final DataRegionId dataRegionId = new DataRegionId(dataRegion.getDataRegionId());
+    final CountDownLatch writeLockAcquired = new CountDownLatch(1);
+    final CountDownLatch releaseWriteLock = new CountDownLatch(1);
+    final Thread lockHolder =
+        new Thread(
+            () -> {
+              dataRegion.writeLock("test-deferred-flush-time-map-degradation");
+              writeLockAcquired.countDown();
+              try {
+                releaseWriteLock.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              } finally {
+                dataRegion.writeUnlock();
+              }
+            });
+    try {
+      config.setEnableSeparateData(true);
+      dataRegion.getLastFlushTimeMap().checkAndCreateFlushedTimePartition(partitionId, true);
+      dataRegion
+          .getLastFlushTimeMap()
+          .updateMultiDeviceFlushedTime(partitionId, Collections.singletonMap(flushDevice, 10L));
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(0);
+      timePartitionManager.registerTimePartitionInfo(
+          new TimePartitionInfo(dataRegionId, partitionId, false, Long.MAX_VALUE, 0, dataRegion));
+
+      lockHolder.start();
+      Assert.assertTrue(writeLockAcquired.await(5, TimeUnit.SECONDS));
+      timePartitionManager.updateAfterFlushing(dataRegionId, partitionId, 100L, 64L, false);
+      Assert.assertFalse(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertNotNull(timePartitionManager.getTimePartitionInfo(dataRegionId, partitionId));
+
+      releaseWriteLock.countDown();
+      lockHolder.join(5000);
+      Assert.assertFalse(lockHolder.isAlive());
+      Assert.assertTrue(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, partitionId));
+    } finally {
+      releaseWriteLock.countDown();
+      if (lockHolder.isAlive()) {
+        lockHolder.join(5000);
+      }
+      timePartitionManager.removeTimePartitionInfo(dataRegionId);
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(previousMemoryThreshold);
+      config.setEnableSeparateData(originalEnableSeparateData);
+    }
+  }
+
+  @Test
+  public void testDeferredFlushTimeMapDegradationRetriesAfterFailedReadLock() throws Exception {
+    final boolean originalEnableSeparateData = config.isEnableSeparateData();
+    final TimePartitionManager timePartitionManager = TimePartitionManager.getInstance();
+    final long previousMemoryThreshold =
+        IoTDBDescriptor.getInstance()
+            .getMemoryConfig()
+            .getTimePartitionInfoMemoryManager()
+            .getTotalMemorySizeInBytes();
+    final long partitionId =
+        TimePartitionUtils.getTimePartitionId(
+            System.currentTimeMillis() + 11 * TimePartitionUtils.getTimePartitionInterval());
+    final IDeviceID flushDevice =
+        IDeviceID.Factory.DEFAULT_FACTORY.create("root.failed_read_lock_degrade.device");
+    final DataRegionId dataRegionId = new DataRegionId(dataRegion.getDataRegionId());
+    final AtomicBoolean readLockAcquired = new AtomicBoolean(true);
+    final CountDownLatch readLockAttemptFinished = new CountDownLatch(1);
+    boolean tsFileManagerWriteLockAcquired = false;
+    final Thread reader =
+        new Thread(
+            () -> {
+              try {
+                readLockAcquired.set(dataRegion.tryReadLock(1_000));
+                if (readLockAcquired.get()) {
+                  dataRegion.readUnlock();
+                }
+              } finally {
+                readLockAttemptFinished.countDown();
+              }
+            });
+    try {
+      config.setEnableSeparateData(true);
+      dataRegion.getLastFlushTimeMap().checkAndCreateFlushedTimePartition(partitionId, true);
+      dataRegion
+          .getLastFlushTimeMap()
+          .updateMultiDeviceFlushedTime(partitionId, Collections.singletonMap(flushDevice, 10L));
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(0);
+      timePartitionManager.registerTimePartitionInfo(
+          new TimePartitionInfo(dataRegionId, partitionId, false, Long.MAX_VALUE, 64L, dataRegion));
+
+      dataRegion.getTsFileManager().writeLock("test-failed-read-lock-degradation");
+      tsFileManagerWriteLockAcquired = true;
+      reader.start();
+      await()
+          .atMost(5, TimeUnit.SECONDS)
+          .until(
+              () ->
+                  Arrays.stream(reader.getStackTrace())
+                      .anyMatch(
+                          stackTraceElement ->
+                              stackTraceElement
+                                  .getMethodName()
+                                  .equals("tryGetTsFileManagerReadLock")));
+
+      Assert.assertFalse(dataRegion.degradeFlushTimeMap(partitionId));
+      Assert.assertFalse(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertTrue(readLockAttemptFinished.await(5, TimeUnit.SECONDS));
+      Assert.assertFalse(readLockAcquired.get());
+      Assert.assertTrue(dataRegion.isFlushTimeMapDegraded(partitionId));
+      Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, partitionId));
+    } finally {
+      if (tsFileManagerWriteLockAcquired) {
+        dataRegion.getTsFileManager().writeUnlock();
+      }
+      if (reader.isAlive()) {
+        reader.join(5_000);
+      }
+      timePartitionManager.removeTimePartitionInfo(dataRegionId);
+      timePartitionManager.setTimePartitionInfoMemoryThreshold(previousMemoryThreshold);
       config.setEnableSeparateData(originalEnableSeparateData);
     }
   }
