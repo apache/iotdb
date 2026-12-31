@@ -35,6 +35,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.file.Files;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
@@ -74,6 +75,37 @@ public class ConfigurationFileUtilsTest {
     Assert.assertEquals("1", properties.getProperty("a"));
     Assert.assertEquals("2", properties.getProperty("b"));
     Assert.assertEquals("3", properties.getProperty("c"));
+  }
+
+  @Test
+  public void testFilterInvalidConfigItemsLeavesZstdLevelValidationToLoader() {
+    Map<String, String> changes = new HashMap<>();
+    changes.put("zstd_compression_level", "abc");
+    changes.put("cn_internal_port", "10711");
+    changes.put("unknown_setting", "1");
+
+    Assert.assertEquals(
+        Set.of("cn_internal_port", "unknown_setting"),
+        Set.copyOf(ConfigurationFileUtils.filterInvalidConfigItems(changes)));
+    Assert.assertEquals(Map.of("zstd_compression_level", "abc"), changes);
+  }
+
+  @Test
+  public void testUpdateConfigurationPreservesFileWhenLoaderDropsAllChanges() throws Exception {
+    dir.mkdirs();
+    File file = new File(dir, CommonConfig.SYSTEM_CONFIG_NAME);
+    generateFile(file, "zstd_compression_level=3\npattern_matching_threshold=1000\n");
+    byte[] original = Files.readAllBytes(file.toPath());
+    Properties changes = new Properties();
+    changes.setProperty("zstd_compression_level", "23");
+
+    ConfigurationFileUtils.updateConfiguration(
+        file,
+        changes,
+        merged -> Assert.assertEquals("23", merged.remove("zstd_compression_level")));
+
+    Assert.assertArrayEquals(original, Files.readAllBytes(file.toPath()));
+    Assert.assertFalse(new File(file.getPath() + ".lock").exists());
   }
 
   @Test
