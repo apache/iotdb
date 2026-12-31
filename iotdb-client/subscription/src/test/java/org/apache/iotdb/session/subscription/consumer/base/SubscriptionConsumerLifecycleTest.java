@@ -56,6 +56,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
@@ -201,7 +202,7 @@ public class SubscriptionConsumerLifecycleTest {
       }
 
       Assert.assertTrue(consumer.isFenced());
-      Assert.assertEquals(0, consumer.commitRequestCount);
+      Assert.assertEquals(0, consumer.commitRequestCount.get());
     } finally {
       consumer.close();
     }
@@ -326,7 +327,7 @@ public class SubscriptionConsumerLifecycleTest {
       }
 
       Assert.assertFalse(messagesIterated.get());
-      Assert.assertEquals(0, consumer.commitRequestCount);
+      Assert.assertEquals(0, consumer.commitRequestCount.get());
     } finally {
       consumer.close();
     }
@@ -367,7 +368,7 @@ public class SubscriptionConsumerLifecycleTest {
         Assert.assertTrue(expected.getCause() instanceof SubscriptionException);
       }
 
-      Assert.assertEquals(0, consumer.commitRequestCount);
+      Assert.assertEquals(0, consumer.commitRequestCount.get());
     } finally {
       consumer.close();
     }
@@ -385,7 +386,7 @@ public class SubscriptionConsumerLifecycleTest {
       consumer.commitSync(new SubscriptionMessage(commitContext, 1L));
 
       Assert.assertTrue(getUncommittedCommitContexts(consumer).isEmpty());
-      Assert.assertEquals(1, consumer.commitRequestCount);
+      Assert.assertEquals(1, consumer.commitRequestCount.get());
     } finally {
       consumer.close();
     }
@@ -403,7 +404,7 @@ public class SubscriptionConsumerLifecycleTest {
       consumer.commitAsync(new SubscriptionMessage(commitContext, 1L)).get(5, TimeUnit.SECONDS);
 
       Assert.assertTrue(getUncommittedCommitContexts(consumer).isEmpty());
-      Assert.assertEquals(1, consumer.commitRequestCount);
+      Assert.assertEquals(1, consumer.commitRequestCount.get());
     } finally {
       consumer.close();
     }
@@ -436,7 +437,9 @@ public class SubscriptionConsumerLifecycleTest {
       Assert.assertEquals(1, uncommittedCommitContexts.size());
       Assert.assertEquals(
           Collections.singleton(rejectedCommitContext), uncommittedCommitContexts.get(0L));
-      Assert.assertEquals(4, consumer.commitRequestCount);
+      Assert.assertTrue(
+          "The scheduled auto-commit worker may add a request while synchronous retries run",
+          consumer.commitRequestCount.get() >= 4);
     } finally {
       consumer.close();
     }
@@ -571,7 +574,7 @@ public class SubscriptionConsumerLifecycleTest {
     private boolean returnPartialTablets;
     private int closeRequestCount;
     private int sessionCloseCount;
-    private int commitRequestCount;
+    private final AtomicInteger commitRequestCount = new AtomicInteger();
     private final Set<SubscriptionCommitContext> rejectedCommitContexts = new HashSet<>();
     private final CountDownLatch providerCloseStarted;
     private final CountDownLatch allowProviderClose;
@@ -641,7 +644,7 @@ public class SubscriptionConsumerLifecycleTest {
               () -> fenceOnPollTablets,
               () -> returnPartialTablets,
               () -> closeRequestCount++,
-              () -> commitRequestCount++,
+              () -> commitRequestCount.incrementAndGet(),
               () -> sessionCloseCount++,
               rejectedCommitContexts,
               providerCloseStarted,
