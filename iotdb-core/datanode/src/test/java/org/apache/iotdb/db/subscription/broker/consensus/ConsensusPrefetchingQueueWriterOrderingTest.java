@@ -74,6 +74,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -103,6 +107,7 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
   private int originalTablets;
   private int originalDelay;
   private final WriterSafeFrontierTracker tracker = spy(new WriterSafeFrontierTracker());
+  private final ConsensusLogToTabletConverter converter = mock(ConsensusLogToTabletConverter.class);
   private final AtomicInteger conversions = new AtomicInteger();
   private final AtomicInteger walReads = new AtomicInteger();
   private ConsensusPrefetchingQueue queue;
@@ -475,6 +480,53 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     assertEquals(1, conversions.get());
     assertTrue(queue.getRetainedTabletBytes() > 0);
 
+    assertTrue(pending().offer(request(-1, 5, 1000, 1)));
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
+    assertNull(queue.poll("consumer"));
+    assertEquals(2, conversions.get());
+    assertEquals(0L, queue.getRetainedTabletBytes());
+  }
+
+  @Test
+  public void testFastPathEventPreparationAllowsWriterProgressAndRechecksOrder() throws Exception {
+    retirePreviousLeader();
+    assertTrue(pending().offer(request(1, 1, 2000)));
+    final CountDownLatch preparingBatch = new CountDownLatch(1);
+    final CountDownLatch resume = new CountDownLatch(1);
+    doAnswer(
+            invocation -> {
+              preparingBatch.countDown();
+              assertTrue(resume.await(30, TimeUnit.SECONDS));
+              return "db";
+            })
+        .when(converter)
+        .getDatabaseName();
+
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      final Future<PrefetchRoundResult> round = executor.submit(queue::drivePrefetchOnce);
+      assertTrue(preparingBatch.await(10, TimeUnit.SECONDS));
+      // Both writers must be able to advance while the batch is still being built.
+      executor
+          .submit(
+              () -> {
+                tracker.recordAppliedProgress(3000, 1, 2);
+                tracker.recordRemoteAppliedProgress(1000, 5, 1);
+              })
+          .get(10, TimeUnit.SECONDS);
+      resume.countDown();
+      assertEquals(
+          PrefetchRoundResult.Type.RESCHEDULE_NOW, round.get(10, TimeUnit.SECONDS).getType());
+    } finally {
+      resume.countDown();
+      executor.shutdownNow();
+      executor.awaitTermination(10, TimeUnit.SECONDS);
+    }
+
+    assertNull(queue.poll("consumer"));
+    assertEquals(1, conversions.get());
+    assertTrue(queue.getRetainedTabletBytes() > 0);
     assertTrue(pending().offer(request(-1, 5, 1000, 1)));
     assertEventEventually(5, 1000);
     assertEventEventually(1, 2000);
@@ -1453,7 +1505,6 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     final IoTConsensusServerImpl server = mock(IoTConsensusServerImpl.class);
     when(server.getConsensusReqReader()).thenReturn(reader);
     when(server.getWriterSafeFrontierTracker()).thenReturn(tracker);
-    final ConsensusLogToTabletConverter converter = mock(ConsensusLogToTabletConverter.class);
     when(converter.getDatabaseName()).thenReturn("db");
     when(converter.convert(any()))
         .thenAnswer(

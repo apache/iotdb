@@ -53,6 +53,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALFileUtils;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALMode;
 import org.apache.iotdb.db.subscription.agent.SubscriptionAgent;
 import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionCommitManager.CommittedProgressSnapshot;
+import org.apache.iotdb.db.subscription.broker.consensus.ConsensusSubscriptionCommitManager.ConsensusSubscriptionCommitState;
 import org.apache.iotdb.db.subscription.columnfilter.ColumnFilterMatcher;
 import org.apache.iotdb.db.subscription.event.SubscriptionEvent;
 import org.apache.iotdb.db.subscription.metric.ConsensusSubscriptionPrefetchingQueueMetrics;
@@ -3944,25 +3945,28 @@ public class ConsensusPrefetchingQueue {
       final long retainedBytes,
       final long expectedSeekGeneration) {
     return createAndEnqueueEvent(
-        tablets,
-        startSearchIndex,
-        endSearchIndex,
-        commitLocalSeq,
-        retainedBytes,
-        expectedSeekGeneration,
-        null);
+            tablets,
+            startSearchIndex,
+            endSearchIndex,
+            commitLocalSeq,
+            retainedBytes,
+            expectedSeekGeneration,
+            null,
+            false)
+        == MaterializationResult.SUCCESS;
   }
 
-  private boolean createAndEnqueueEvent(
+  private MaterializationResult createAndEnqueueEvent(
       final List<Tablet> tablets,
       final long startSearchIndex,
       final long endSearchIndex,
       final long commitLocalSeq,
       final long retainedBytes,
       final long expectedSeekGeneration,
-      final DeliveryBatchRecord batchRecord) {
+      final DeliveryBatchRecord batchRecord,
+      final boolean fastPath) {
     if (closeRequested || isClosed) {
-      return false;
+      return MaterializationResult.STALE;
     }
     if (seekGeneration.get() != expectedSeekGeneration) {
       LOGGER.debug(
@@ -3973,46 +3977,49 @@ public class ConsensusPrefetchingQueue {
           endSearchIndex,
           expectedSeekGeneration,
           seekGeneration.get());
-      return false;
+      return MaterializationResult.STALE;
     }
 
     final SubscriptionCommitContext commitContext = buildWriterCommitContext(commitLocalSeq);
     final WriterId writerId = commitContext.getWriterId();
     final WriterProgress writerProgress = commitContext.getWriterProgress();
-    if (!commitManager.recordMapping(
-        consumerGroupId,
-        topicName,
-        consensusGroupId,
-        writerId,
-        writerProgress,
-        transientCommitOwnerToken)) {
+    final SubscriptionEvent event =
+        tablets.isEmpty() ? null : createTabletEvent(tablets, commitContext);
+    final boolean mapped;
+    if (fastPath && TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)) {
+      // Build the event and wait for the commit state before deciding the batch's place in the
+      // writer order. Progress during either step must still be visible to the final check.
+      final ConsensusSubscriptionCommitState state =
+          commitManager.getOrCreateState(consumerGroupId, topicName, consensusGroupId);
+      synchronized (state) {
+        synchronized (serverImpl.getWriterSafeFrontierTracker()) {
+          if (activeWriterNodeIds.size() > 1 || hasUnconsumedOrderedWriterReplay()) {
+            return MaterializationResult.ORDERED_REPLAY_REQUIRED;
+          }
+        }
+        mapped = state.recordMapping(writerId, writerProgress, transientCommitOwnerToken);
+      }
+    } else {
+      mapped =
+          commitManager.recordMapping(
+              consumerGroupId,
+              topicName,
+              consensusGroupId,
+              writerId,
+              writerProgress,
+              transientCommitOwnerToken);
+    }
+    if (!mapped) {
       // buildWriterCommitContext always supplies both writer fields, so only a different
       // transient owner can reject this mapping.
       prefetchSuperseded = true;
-      return false;
+      return MaterializationResult.STALE;
     }
-    if (tablets.isEmpty()) {
-      return commitAndRefreshWalRetention(writerId, writerProgress);
+    if (Objects.isNull(event)) {
+      return commitAndRefreshWalRetention(writerId, writerProgress)
+          ? MaterializationResult.SUCCESS
+          : MaterializationResult.STALE;
     }
-
-    // nextOffset <= 0 means all tablets delivered in single batch
-    // -tablets.size() indicates total count
-    // Use Map<String, List<Tablet>> constructor with actual database name for table model;
-    final TabletsPayload payload =
-        new TabletsPayload(
-            Collections.singletonMap(converter.getDatabaseName(), tablets), -tablets.size());
-
-    final SubscriptionEvent event =
-        new SubscriptionEvent(
-            new SubscriptionPollResponse(
-                SubscriptionPollResponseType.TABLETS.getType(),
-                payload,
-                commitContext,
-                SubscriptionAgent.broker()
-                    .getColumnFilterMatcher(topicName, tableModel)
-                    .isTimeSelected(),
-                getTimeSelectedByTable(converter.getDatabaseName(), tablets),
-                seekEpoch));
 
     // Install the ownership record before exposing the event to concurrent poll/ack threads.
     retainEventMemory(event, retainedBytes);
@@ -4033,7 +4040,25 @@ public class ConsensusPrefetchingQueue {
         prefetchingQueue.size());
 
     // After enqueuing the data event, control metadata is handled separately from user data.
-    return true;
+    return MaterializationResult.SUCCESS;
+  }
+
+  private SubscriptionEvent createTabletEvent(
+      final List<Tablet> tablets, final SubscriptionCommitContext commitContext) {
+    // A negative offset gives the tablet count for a single-batch delivery.
+    final String databaseName = converter.getDatabaseName();
+    final TabletsPayload payload =
+        new TabletsPayload(Collections.singletonMap(databaseName, tablets), -tablets.size());
+    return new SubscriptionEvent(
+        new SubscriptionPollResponse(
+            SubscriptionPollResponseType.TABLETS.getType(),
+            payload,
+            commitContext,
+            SubscriptionAgent.broker()
+                .getColumnFilterMatcher(topicName, tableModel)
+                .isTimeSelected(),
+            getTimeSelectedByTable(databaseName, tablets),
+            seekEpoch));
   }
 
   private Map<String, Map<String, Boolean>> getTimeSelectedByTable(
@@ -4660,39 +4685,35 @@ public class ConsensusPrefetchingQueue {
     if (batchState.isEmpty()) {
       return MaterializationResult.SUCCESS;
     }
-    final boolean published;
-    if (TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE.equals(orderMode)) {
-      // Progress can arrive during conversion or while the batch lingers between rounds. Serialize
-      // the final check and publication with the tracker update, leaving deferred entries for
-      // driveOrderedWriterReplay to merge without converting or reserving them again.
-      synchronized (serverImpl.getWriterSafeFrontierTracker()) {
-        if (activeWriterNodeIds.size() > 1 || hasUnconsumedOrderedWriterReplay()) {
-          return MaterializationResult.ORDERED_REPLAY_REQUIRED;
-        }
-        published = flushBatch(batchState, expectedSeekGeneration);
-      }
-    } else {
-      published = flushBatch(batchState, expectedSeekGeneration);
-    }
-    return published ? MaterializationResult.SUCCESS : MaterializationResult.STALE;
+    return flushBatch(batchState, expectedSeekGeneration, true);
   }
 
   private boolean flushBatch(
       final DeliveryBatchState batchState, final long expectedSeekGeneration) {
+    return flushBatch(batchState, expectedSeekGeneration, false) == MaterializationResult.SUCCESS;
+  }
+
+  private MaterializationResult flushBatch(
+      final DeliveryBatchState batchState,
+      final long expectedSeekGeneration,
+      final boolean fastPath) {
     updateBatchWriterProgress(batchState.physicalTime, batchState.writerNodeId);
-    if (!createAndEnqueueEvent(
-        new ArrayList<>(batchState.tablets),
-        batchState.startSearchIndex,
-        batchState.endSearchIndex,
-        batchState.lastLocalSeq,
-        batchState.estimatedBytes,
-        expectedSeekGeneration,
-        batchState.createDeliveryRecord(converter))) {
-      return false;
-    }
+    final MaterializationResult result =
+        createAndEnqueueEvent(
+            new ArrayList<>(batchState.tablets),
+            batchState.startSearchIndex,
+            batchState.endSearchIndex,
+            batchState.lastLocalSeq,
+            batchState.estimatedBytes,
+            expectedSeekGeneration,
+            batchState.createDeliveryRecord(converter),
+            fastPath);
     resetBatchWriterProgress();
-    batchState.reset();
-    return true;
+    // Ordered replay needs the original entries and their existing memory reservations.
+    if (result == MaterializationResult.SUCCESS) {
+      batchState.reset();
+    }
+    return result;
   }
 
   // ======================== Commit (Ack/Nack) ========================
