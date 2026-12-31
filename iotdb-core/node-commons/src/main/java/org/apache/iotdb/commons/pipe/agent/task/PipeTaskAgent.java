@@ -40,6 +40,7 @@ import org.apache.iotdb.commons.pipe.config.PipeConfig;
 import org.apache.iotdb.commons.pipe.resource.PipeResourceFailureType;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.sink.limiter.PipeEndPointRateLimiter;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeProcessorOutputRateLimiter;
 import org.apache.iotdb.commons.pipe.sink.protocol.IoTDBSink;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.mpp.rpc.thrift.TPipeHeartbeatReq;
@@ -751,6 +752,7 @@ public abstract class PipeTaskAgent {
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
       IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_OR_NOT_CREATED_SKIP, pipeName, creationTime);
       return false;
     }
@@ -772,6 +774,7 @@ public abstract class PipeTaskAgent {
       throw e;
     } finally {
       IoTDBSink.clearPipeRateLimiter(pipeName, creationTime);
+      PipeProcessorOutputRateLimiter.clear(pipeName, creationTime);
     }
     LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 
@@ -803,6 +806,8 @@ public abstract class PipeTaskAgent {
         pipeTaskManager.removePipeTasks(existedPipeMeta.getStaticMeta());
     if (pipeTasks == null) {
       IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+      PipeProcessorOutputRateLimiter.clear(
+          pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
       LOGGER.info(PipeMessages.PIPE_ALREADY_DROPPED_SKIP_NO_CREATION_TIME, pipeName);
       return false;
     }
@@ -826,6 +831,8 @@ public abstract class PipeTaskAgent {
       throw e;
     } finally {
       IoTDBSink.clearPipeRateLimiter(pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
+      PipeProcessorOutputRateLimiter.clear(
+          pipeName, existedPipeMeta.getStaticMeta().getCreationTime());
     }
     LOGGER.info(PipeMessages.DROP_ALL_PIPE_TASKS, pipeName, System.currentTimeMillis() - startTime);
 

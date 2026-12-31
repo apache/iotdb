@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.pipe.agent.plugin.builtin.sink.donothing.DoNothi
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.sink.iotdb.thrift.IoTDBLegacyPipeSink;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.sink.iotdb.thrift.IoTDBThriftSink;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.source.iotdb.IoTDBSource;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.pipe.api.PipeConnector;
 import org.apache.iotdb.pipe.api.PipeExtractor;
 import org.apache.iotdb.pipe.api.PipeProcessor;
@@ -36,13 +37,41 @@ import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
+import org.apache.iotdb.pipe.api.exception.PipeParameterNotValidException;
 
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.List;
+import java.util.Map;
+
 import static org.mockito.Mockito.mock;
 
 public class BuiltinPipePluginTest {
+  @Test
+  public void testDoNothingProcessorOutputRateLimitValidation() {
+    final DoNothingProcessor processor = new DoNothingProcessor();
+    final String key = PipeProcessorConstant.PROCESSOR_PARSED_EVENT_RATE_LIMIT_BYTES_PER_SECOND_KEY;
+    for (final String value : List.of("abc", "", "NaN", "Infinity", "-Infinity", "1e309")) {
+      Assert.assertThrows(
+          PipeParameterNotValidException.class,
+          () ->
+              processor.validate(
+                  new PipeParameterValidator(new PipeParameters(Map.of(key, value)))));
+    }
+    for (final String value : List.of("-2", "0", "0.5")) {
+      processor.validate(new PipeParameterValidator(new PipeParameters(Map.of(key, value))));
+    }
+    processor.validate(
+        new PipeParameterValidator(
+            new PipeParameters(
+                Map.of(
+                    PipeProcessorConstant.PROCESSOR_KEY,
+                    "custom-processor",
+                    key,
+                    "plugin-specific"))));
+  }
+
   @Test
   public void testBuildInPipePlugin() {
     PipeExtractor extractor = new IoTDBSource();
@@ -75,7 +104,7 @@ public class BuiltinPipePluginTest {
 
     PipeProcessor processor = new DoNothingProcessor();
     try {
-      processor.validate(mock(PipeParameterValidator.class));
+      processor.validate(new PipeParameterValidator(new PipeParameters(Map.of())));
     } catch (Exception ignored) {
       Assert.fail();
     }

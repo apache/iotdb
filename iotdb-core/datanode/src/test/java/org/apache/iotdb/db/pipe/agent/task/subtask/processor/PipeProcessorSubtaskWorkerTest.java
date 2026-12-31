@@ -62,6 +62,58 @@ import static org.mockito.Mockito.when;
 
 public class PipeProcessorSubtaskWorkerTest {
 
+  @Test
+  public void testOutputRateLimitYieldAllowsOtherSubtasksToRun() throws Exception {
+    final PipeProcessorSubtask rateLimitedSubtask = createRunnableSubtask("rateLimitedSubtask");
+    final PipeProcessorSubtask otherSubtask = createRunnableSubtask("otherSubtask");
+    final Set<PipeProcessorSubtask> subtasks = new LinkedHashSet<>();
+    subtasks.add(rateLimitedSubtask);
+    subtasks.add(otherSubtask);
+    final PipeProcessorSubtaskWorker worker = newWorker(subtasks);
+    final AtomicBoolean rateLimitedSubtaskIsWaiting = new AtomicBoolean();
+
+    when(rateLimitedSubtask.isWaitingForProcessorOutputRateLimit())
+        .thenAnswer(ignored -> rateLimitedSubtaskIsWaiting.get());
+    doAnswer(
+            ignored -> {
+              rateLimitedSubtaskIsWaiting.set(true);
+              return null;
+            })
+        .when(rateLimitedSubtask)
+        .onProcessorOutputRateLimitYield();
+    when(rateLimitedSubtask.call())
+        .thenThrow(PipeProcessorSubtaskYieldException.outputRateLimitReached());
+    when(otherSubtask.call()).thenReturn(true);
+
+    Assert.assertFalse(worker.runSubtasks());
+    Assert.assertTrue(rateLimitedSubtaskIsWaiting.get());
+    verify(otherSubtask).call();
+
+    Assert.assertFalse(worker.runSubtasks());
+    verify(rateLimitedSubtask).call();
+    verify(otherSubtask, times(2)).call();
+
+    rateLimitedSubtaskIsWaiting.set(false);
+    Assert.assertFalse(worker.runSubtasks());
+    verify(rateLimitedSubtask, times(2)).call();
+    verify(otherSubtask, times(3)).call();
+  }
+
+  @Test
+  public void testOutputRateLimitRetryShortensWorkerSleep() {
+    final PipeProcessorSubtask rateLimitedSubtask = createRunnableSubtask("rateLimitedSubtask");
+    final Set<PipeProcessorSubtask> subtasks = new LinkedHashSet<>();
+    subtasks.add(rateLimitedSubtask);
+    final PipeProcessorSubtaskWorker worker = newWorker(subtasks);
+
+    worker.setSleepingTimeInMilliSecond(1000);
+    when(rateLimitedSubtask.isWaitingForProcessorOutputRateLimit()).thenReturn(true);
+    when(rateLimitedSubtask.getOutputRateLimitRetryDelayInNanos())
+        .thenReturn(TimeUnit.MILLISECONDS.toNanos(5));
+
+    Assert.assertEquals(5, worker.getNextSleepTimeInMilliSecond());
+  }
+
   @BeforeClass
   public static void initializeSubtaskMock() {
     // Mockito/Byte Buddy initialization can be slow in a fresh CI fork. Keep that class loading

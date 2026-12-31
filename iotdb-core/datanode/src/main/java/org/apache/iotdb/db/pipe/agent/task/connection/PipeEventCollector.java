@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.pipe.agent.task.progress.PipeEventCommitManager;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBTreePatternOperations;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.event.ProgressReportEvent;
+import org.apache.iotdb.commons.pipe.sink.limiter.PipeProcessorOutputRateLimiter;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.agent.task.subtask.processor.PipeProcessorSubtaskExecutionGuard;
@@ -37,6 +38,7 @@ import org.apache.iotdb.db.pipe.event.common.tablet.PipeRawTabletInsertionEvent;
 import org.apache.iotdb.db.pipe.event.common.terminate.PipeTerminateEvent;
 import org.apache.iotdb.db.pipe.event.common.tsfile.PipeTsFileInsertionEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
+import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
 import org.apache.iotdb.db.pipe.source.schemaregion.IoTDBSchemaRegionSource;
 import org.apache.iotdb.db.pipe.source.schemaregion.PipePlanTablePrivilegeParseVisitor;
 import org.apache.iotdb.db.pipe.source.schemaregion.PipePlanTreePrivilegeParseVisitor;
@@ -59,6 +61,8 @@ public class PipeEventCollector implements EventCollector {
 
   private final long creationTime;
 
+  private final String pipeName;
+
   private final int regionId;
 
   private final long sourceId;
@@ -66,6 +70,8 @@ public class PipeEventCollector implements EventCollector {
   private final boolean forceTabletFormat;
 
   private final boolean skipParsing;
+
+  private final double processorOutputRateLimitBytesPerSecond;
 
   private final boolean isUsedForConsensusPipe;
   private PipeProcessorSubtaskExecutionGuard processorExecutionGuard =
@@ -83,12 +89,36 @@ public class PipeEventCollector implements EventCollector {
       final boolean forceTabletFormat,
       final boolean skipParsing,
       final boolean isUsedInConsensusPipe) {
+    this(
+        pendingQueue,
+        creationTime,
+        regionId,
+        sourceId,
+        null,
+        forceTabletFormat,
+        skipParsing,
+        -1,
+        isUsedInConsensusPipe);
+  }
+
+  public PipeEventCollector(
+      final UnboundedBlockingPendingQueue<Event> pendingQueue,
+      final long creationTime,
+      final int regionId,
+      final long sourceId,
+      final String pipeName,
+      final boolean forceTabletFormat,
+      final boolean skipParsing,
+      final double processorOutputRateLimitBytesPerSecond,
+      final boolean isUsedInConsensusPipe) {
     this.pendingQueue = pendingQueue;
     this.creationTime = creationTime;
+    this.pipeName = pipeName;
     this.regionId = regionId;
     this.sourceId = sourceId;
     this.forceTabletFormat = forceTabletFormat;
     this.skipParsing = skipParsing;
+    this.processorOutputRateLimitBytesPerSecond = processorOutputRateLimitBytesPerSecond;
     this.isUsedForConsensusPipe = isUsedInConsensusPipe;
   }
 
@@ -247,6 +277,30 @@ public class PipeEventCollector implements EventCollector {
   }
 
   private void collectEvent(final Event event) {
+    final PipeRawTabletInsertionEvent tsFileTabletInsertionEvent =
+        event instanceof PipeRawTabletInsertionEvent
+                && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null
+            ? (PipeRawTabletInsertionEvent) event
+            : null;
+    final long tabletInsertionEventSizeInBytes =
+        tsFileTabletInsertionEvent == null
+            ? 0
+            : getTabletInsertionEventSizeInBytes(tsFileTabletInsertionEvent);
+
+    if (processorOutputRateLimitBytesPerSecond > 0 && tsFileTabletInsertionEvent != null) {
+      processorExecutionGuard.check();
+      if (!PipeProcessorOutputRateLimiter.tryAcquire(
+          pipeName,
+          creationTime,
+          processorOutputRateLimitBytesPerSecond,
+          tabletInsertionEventSizeInBytes,
+          this,
+          processorExecutionGuard::isCurrentInvocationValid)) {
+        throw PipeProcessorSubtaskYieldException.outputRateLimitReached();
+      }
+      processorExecutionGuard.check();
+    }
+
     if (event instanceof EnrichedEvent) {
       final EnrichedEvent enrichedEvent = (EnrichedEvent) event;
       enrichedEvent.bindSource(sourceId);
@@ -284,20 +338,28 @@ public class PipeEventCollector implements EventCollector {
       ((PipeHeartbeatEvent) event).recordConnectorQueueSize(pendingQueue);
     }
 
-    if (event instanceof PipeRawTabletInsertionEvent
-        && ((PipeRawTabletInsertionEvent) event).getSourceTsFileInsertionEvent() != null) {
+    if (tsFileTabletInsertionEvent != null) {
       // Register before publishing to the queue so a concurrent queue cleanup can report a
       // generated tablet as discarded instead of racing with registration.
-      ((PipeRawTabletInsertionEvent) event)
+      tsFileTabletInsertionEvent
           .getSourceTsFileInsertionEvent()
-          .registerGeneratedTabletInsertionEvent((PipeRawTabletInsertionEvent) event);
+          .registerGeneratedTabletInsertionEvent(tsFileTabletInsertionEvent);
     }
 
     if (pendingQueue.offer(event)) {
       collectInvocationCount.incrementAndGet();
+      if (pipeName != null && tsFileTabletInsertionEvent != null) {
+        PipeTsFileToTabletsMetrics.getInstance()
+            .recordTabletOutput(pipeName + "_" + creationTime, tabletInsertionEventSizeInBytes);
+      }
     } else if (event instanceof EnrichedEvent) {
       markDataRegionCompletionInvalid((EnrichedEvent) event);
     }
+  }
+
+  private long getTabletInsertionEventSizeInBytes(
+      final PipeRawTabletInsertionEvent tabletInsertionEvent) {
+    return tabletInsertionEvent.getTabletMemoryUsageInBytes();
   }
 
   private void markDataRegionCompletionInvalid(final EnrichedEvent event) {
@@ -309,9 +371,21 @@ public class PipeEventCollector implements EventCollector {
   }
 
   public void resetFlags() {
+    cancelProcessorOutputRateLimitRequest();
     collectInvocationCount.set(0);
     hasNoGeneratedEvent = true;
     isFailedToIncreaseReferenceCount = false;
+  }
+
+  public void cancelProcessorOutputRateLimitRequest() {
+    if (processorOutputRateLimitBytesPerSecond > 0) {
+      PipeProcessorOutputRateLimiter.cancelPendingRequest(pipeName, creationTime, this);
+    }
+  }
+
+  public long getProcessorOutputRateLimitWaitTimeInNanos() {
+    return PipeProcessorOutputRateLimiter.getPendingRequestWaitTimeInNanos(
+        pipeName, creationTime, this);
   }
 
   public long getCollectInvocationCount() {
