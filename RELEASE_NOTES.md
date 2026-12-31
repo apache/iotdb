@@ -19,6 +19,113 @@
 
 -->
 
+# Apache IoTDB 2.0.13
+
+## Features and Improvements
+- Tree-to-Table View: Added automatic detection of new measurements in the tree model.
+- import-wal: Added the import-wal script.
+- RegionGroup: Added a proactive scale-out mode.
+- DataNode: Introduced Cluster Node State Machine V2.
+- DataNode: Improved observability for cluster nodes in ReadOnly state.
+- Pipe: Added the SHOW PIPE MEMORY command to view pipe memory usage.
+- Pipe: Prevented a receiver node failure from interrupting TSFile synchronization. Load now uses consensus.
+- ConfigNode: Uses RegionMaintainer for persistent management of cleanup tasks after failed region creation and database deletion tasks, preventing residual data on DataNodes.
+- export-data.sh: Added support for batch export using a specified measurement file, with progress tracking.
+- Table Management: Changed table deletion to an asynchronous operation.
+- COPY TO: Added a whitelist configuration option for destination locations.
+- Pipe: Added a mechanism to keep the receiver’s processing order consistent with the sender’s transmission order.
+- FileReaderManager Locking: Refined the locking mechanism to reduce interference between queries and writes.
+- Performance Tuning: Optimized the maximum-memory calculation for query shard data transfer.
+- Performance Tuning: Optimized data fetching during query execution to prevent RPC buffers from growing excessively.
+
+## Bug Fixes
+- Import Script: Fixed an issue where Load imports became progressively slower after the import thread count was set to 16.
+- Ratis: Fixed an issue where a Ratis SchemaRegionGroup could not recover if the system shut down before its initial configuration was persisted (RATIS-2661).
+- Load: Fixed an issue where leftover resources in the active load pending directory made it impossible to determine whether the load had succeeded.
+- DataNode: Fixed an issue where authorization had actually succeeded, but a timeout was reported when a DataNode failed.
+- Fixed an issue where a temporary flush of chunk metadata during ReadChunkCompactionPerformer execution could silently lose the table schema at the end of a TSFile.
+
+# Apache IoTDB 2.0.12
+
+## Features & Improvements
+
+- **SQL Injection Prevention:** Refactored the table model's PreparedStatement to prevent SQL injection
+- **Cluster Management:** Support IPv6 cluster deployment
+- **REST:** REST API supports setting the client timezone
+- **Data Sync:** Optimized filtering performance for non-first TAG columns in the table model
+- **Data Import/Export Tools:** Degradation strategy for Load files
+- **Database Management:** `SHOW CREATE DATABASE/TOPIC/PIPE`
+- **Computation - Query Execution - SQL Clauses:** Optimize the error message when a `select *` query has too many columns
+- **Functions:** Added time-frequency analysis function (FFT)
+- **Functions:** Added filtering functions (HighPass, LowPass)
+- **Latest Point Cache:** The latest point cache supports being enabled/disabled at table/database granularity
+- **Functions:** Built-in rate/increase/irate/delta aggregate functions for the table model
+- **Functions:** Added sequence correlation function (XCorr)
+- **Functions:** Built-in M4 table-valued function
+- **Functions:** Time-series trend matching table-valued function
+- **Functions:** Added the built-in table-valued function `read_tsfile`, supporting direct querying from a specified tsfile using SQL
+- **Tree Model Metadata:** When creating a new time series under an existing device, ignore the aligned/unaligned attributes specified in the create statement and use the current device's aligned/unaligned attributes instead of reporting an error
+- **Measurement:** Optimized the validation result of Measurement during cache writes
+- **Device-Granularity Deletion:** Fixed an issue where, after deleting a table with a large amount of data and then re-creating the table and writing data, querying that table had high latency
+- **Memory Optimization:** Memory optimization when copying the memtable TVList during queries
+- **Pipe Data Sync:** Optimized the matching algorithm for `**`
+- **Tree Model Metadata:** Added a boolean flag to device nodes indicating whether there are other devices below, and tuned the query `select measurement from xxx.**`
+- **SQL Clauses:** Performance optimization for full-table `order by time + limit` in the table model
+ **SQL Clauses:** Memory optimization for full-table queries in the table model
+- **Pipe Data Sync:** Optimized the Pipe memory block expansion/contraction algorithm
+
+## Bugs
+
+**Online File Merge:** Fixed an issue where `show disk_usage` caused the merge to hang
+**Tree Model Metadata:** Fixed the "no matched database" issue
+**Data Sync:** Support storing TsFile parsing checkpoint progress, so that on retry after failure there is no need to re-parse the entire file
+**Basic Write:** Fixed an issue where, for the same aligned device, first writing a request with fewer columns and more rows and then writing a request with more columns and one row generated a WAL that, upon restarting the DataNode, caused severe memtable null-value expansion and ultimately caused the DataNode restart to hang
+**TsFile Sync:** When loading a tsfile, modify the replica set comparison logic: when comparing replica sets, no longer care about list order, only compare whether the elements within the sets are exactly identical; change the list comparison to a set comparison
+**Pipe Data Sync:** Fixed an issue where Pipe threw an NPE for null measurement points when converting a partial insert write into a tablet
+**Pipe Data Sync:** Fixed an issue where Pipe stopped after a tsfile parsing timeout
+**Online File Merge:** Fixed an issue where the merge did not fall back to copying when creating hard links failed
+**Pipe Data Sync:** Added per-Pipe independent memory quota limits or fair scheduling
+**Pipe Data Sync:** Implemented exponential backoff and circuit breaker protection for scenarios where the disk is full or the receiver is unavailable
+**Pipe Data Sync:** Added global and per-Pipe limits on in-flight TsFiles
+**Pipe Data Sync:** Fixed an issue where `drop pipe` did not wait for the sink's return
+**Data Import/Export Tools:** Fixed an error when executing `tsfile load` while a database named with a `root.` prefix already exists
+**Table Model Metadata:** Optimized the handling of special characters escaped with backticks in table views
+**Pipe Data Sync:** When deleting a Pipe there are asynchronous processes (e.g., recover); the asynchronous execution result needs to be communicated to the user
+**Pipe Data Sync:** `Drop pipe` no longer waits for the sink's return, ensuring complete removal of the Pipe
+**Pipe Data Sync:** Fixed the lag in the assigner portion when executing Pipe create/start/stop/delete commands
+**Pipe Data Sync:** Fixed the excessive logging issue by reducing the amount of logs on the Pipe receiver side
+**Pipe Data Sync:** Fixed an issue where splitting a tsfile in 1.3.x to sync partial data to 2.x failed
+
+# Apache IoTDB 2.0.11
+
+## Break change
+- This version raises the minimum required JDK version to 17.
+
+## Features & Improvements
+
+- Metadata: SHOW TIMESERIES supports sorting by measurement name.
+- Query: Support SQL statements that contain only a SELECT clause.
+- Region: Support manually repairing partitioned tables using SQL.
+- Views: Support logical views.
+- Metadata: Add the COUNT DATABASE statement for the table model.
+- IoTConsensus: Support multiple directories when IoTConsensus receives snapshots.
+- Region: The EXTEND REGION and REMOVE REGION syntaxes support a regionId list, allowing multiple regions to be processed at once.
+- Query: EXPLAIN ANALYZE supports JSON output format.
+- Mods: Strengthen memory control for queries involving mods. Memory usage must also be controllable for a single large, GB-level mods2 file.
+- Data Ingestion: When deleting data, send requests only to the region group to which the current table belongs.
+- Protocol Layer: Add memory control at the protocol layer.
+- UDF: Add an InternalSession interface to the UDF API.
+- Pipe: Modify the real-time data definition logic.
+- Functions: Support subsequent-value filling.
+- SQL Clauses: GROUP BY and ORDER BY support aliases defined with AS in the SELECT clause.
+- Parameter Configuration: Support hot reloading of cluster runtime configurations.
+- Communication Encryption: Support mutual authentication for encrypted client communications.
+- Query: Support writing query results to a TsFile at a specified path using SQL.
+- High Availability: Support high availability for table management, device management, writable-view management, TTL management, database management, and user privileges.
+- Client: Support a Node.js client. Only version 2.x is supported.
+- Edge Edition: To facilitate use on edge devices with limited memory, introduce an Edge Edition that limits the combined memory usage of the ConfigNode and DataNode to 512 MB. The target workload is approximately 10,000 measurements operating at 1 Hz for read and write workloads. The first version will primarily adjust certain JVM and default configuration parameters; future versions may continue evolving toward a more integrated DataNodeâ€“ConfigNode architecture.
+
+
 # Apache IoTDB 2.0.10
 
 ## Features & Improvements
