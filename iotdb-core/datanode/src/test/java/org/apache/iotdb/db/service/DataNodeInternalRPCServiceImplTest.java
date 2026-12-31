@@ -34,6 +34,7 @@ import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.schema.table.TsTable;
+import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.common.Peer;
@@ -51,11 +52,13 @@ import org.apache.iotdb.db.protocol.thrift.impl.DataNodeInternalRPCServiceImpl;
 import org.apache.iotdb.db.protocol.thrift.impl.DataNodeRegionManager;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.QueryId;
+import org.apache.iotdb.db.queryengine.common.schematree.DeviceSchemaInfo;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.CreateAlignedTimeSeriesNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.CreateMultiTimeSeriesNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.CreateTimeSeriesNode;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
 import org.apache.iotdb.db.schemaengine.lease.MetadataLeaseManager;
@@ -77,9 +80,12 @@ import org.apache.iotdb.mpp.rpc.thrift.TSendSinglePlanNodeReq;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.util.FileUtils;
+import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.enums.CompressionType;
 import org.apache.tsfile.file.metadata.enums.TSEncoding;
+import org.apache.tsfile.utils.Binary;
 import org.awaitility.Awaitility;
 import org.junit.After;
 import org.junit.AfterClass;
@@ -196,7 +202,9 @@ public class DataNodeInternalRPCServiceImplTest {
   @Test
   public void testTableDatabaseInvalidationWaitsOnlyForTableValidation() throws Exception {
     final String database = "table_drop";
+    MetadataLeaseManager.getInstance().recoveryLeaseForTest(true);
     final ITableCache tables = DataNodeTableCache.getInstance();
+    final TableDeviceSchemaCache deviceCache = TableDeviceSchemaCache.getInstance();
     final TreeDeviceSchemaCacheManager treeCache = TreeDeviceSchemaCacheManager.getInstance();
     final DataNodeSchemaLockManager locks = DataNodeSchemaLockManager.getInstance();
     final MPPQueryContext treeWrite = new MPPQueryContext(new QueryId("tree_write"));
@@ -211,8 +219,23 @@ public class DataNodeInternalRPCServiceImplTest {
     locks.takeReadLock(treeWrite, SchemaLockType.VALIDATE_VS_DELETION_TREE);
     treeCache.takeReadLock();
     try {
-      tables.preUpdateTable(database, new TsTable("t"), null);
+      final TsTable table = new TsTable("t");
+      table.addColumnSchema(new AttributeColumnSchema("attr", TSDataType.STRING));
+      tables.preUpdateTable(database, table, null);
       tables.commitUpdateTable(database, "t", null, null);
+      final IDeviceID tableDevice =
+          IDeviceID.Factory.DEFAULT_FACTORY.create(new String[] {"t", "d1"});
+      final Map<String, Binary> attributeMap =
+          Collections.singletonMap("attr", new Binary("value", TSFileConfig.STRING_CHARSET));
+      deviceCache.putAttributes(database, tableDevice, attributeMap);
+      Assert.assertEquals(
+          attributeMap, deviceCache.getDeviceAttribute(database, tableDevice, true));
+      final PartialPath treeDevicePath = new PartialPath("root." + database + ".d1");
+      final IDeviceID treeDevice = treeDevicePath.getIDeviceID();
+      deviceCache.putDeviceSchema(
+          "root." + database,
+          new DeviceSchemaInfo(treeDevicePath, false, -1, Collections.emptyList()));
+      Assert.assertNotNull(deviceCache.getDeviceSchema(treeDevice));
       locks.takeReadLock(tableWrite, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
       try {
         worker.start();
@@ -230,11 +253,15 @@ public class DataNodeInternalRPCServiceImplTest {
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           invalidation.get(10, TimeUnit.SECONDS).getCode());
       Assert.assertNull(tables.getTableInCache(database, "t"));
+      Assert.assertNull(deviceCache.getDeviceAttribute(database, tableDevice, true));
+      Assert.assertNotNull(deviceCache.getDeviceSchema(treeDevice));
     } finally {
       treeCache.releaseReadLock();
       locks.releaseReadLock(treeWrite);
       worker.join(TimeUnit.SECONDS.toMillis(10));
       tables.invalid(database);
+      deviceCache.invalidate(database);
+      deviceCache.invalidate("root." + database);
       Assert.assertFalse(worker.isAlive());
     }
   }

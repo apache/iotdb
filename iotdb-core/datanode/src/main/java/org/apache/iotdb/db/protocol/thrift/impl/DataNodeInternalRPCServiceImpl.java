@@ -909,8 +909,7 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
       if (tableModel) {
         // Tree schema fetches can hold their cache read lock across a remote SchemaRegion read.
         // A table database drop only needs to exclude table validation and clear its own entries.
-        DataNodeTableCache.getInstance().invalid(database);
-        tableDeviceSchemaCache.invalidate(database);
+        tableDeviceSchemaCache.invalidateTableDatabase(database);
       } else {
         final TreeDeviceSchemaCacheManager treeCache = TreeDeviceSchemaCacheManager.getInstance();
         treeCache.takeWriteLock();

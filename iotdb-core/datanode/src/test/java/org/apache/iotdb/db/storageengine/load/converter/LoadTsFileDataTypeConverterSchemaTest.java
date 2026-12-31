@@ -34,6 +34,7 @@ import org.apache.iotdb.db.queryengine.common.QueryId;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
@@ -68,12 +69,17 @@ import org.powermock.core.classloader.annotations.PrepareForTest;
 import org.powermock.modules.junit4.PowerMockRunner;
 
 import java.io.File;
+import java.lang.reflect.Method;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -205,6 +211,81 @@ public class LoadTsFileDataTypeConverterSchemaTest {
     assertConversionFlagWithoutClientSession(converter);
 
     Assert.assertNull(SessionManager.getInstance().getCurrSession());
+  }
+
+  @Test
+  public void testTableConversionReleasesValidationLockWhileWaitingForPermit() throws Exception {
+    final Method semaphoreGetter =
+        LoadTsFileDataTypeConverter.class.getDeclaredMethod("getTabletConversionSemaphore");
+    semaphoreGetter.setAccessible(true);
+    final Semaphore semaphore = (Semaphore) semaphoreGetter.invoke(null);
+    final int availablePermits = semaphore.availablePermits();
+    Assert.assertTrue(availablePermits > 0);
+    semaphore.acquire(availablePermits);
+
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("table_load_schema_lock"));
+    final LoadTsFileDataTypeConverter converter = new LoadTsFileDataTypeConverter(context, false);
+    final CountDownLatch validationLockAcquired = new CountDownLatch(1);
+    final FutureTask<Optional<TSStatus>> conversion =
+        new FutureTask<>(
+            () -> {
+              lockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+              try {
+                validationLockAcquired.countDown();
+                final LoadTsFile statement =
+                    LoadTsFile.createUnchecked(
+                            null, tsFile.getAbsolutePath(), Collections.emptyMap())
+                        .setDatabase("db");
+                final Optional<TSStatus> status = converter.convertForTableModel(statement);
+                Assert.assertTrue(
+                    context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TABLE));
+                return status;
+              } finally {
+                lockManager.releaseReadLock(context);
+              }
+            });
+    final Thread conversionThread = new Thread(conversion);
+    Thread invalidationThread = null;
+    try {
+      conversionThread.start();
+      Assert.assertTrue(validationLockAcquired.await(5, TimeUnit.SECONDS));
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (conversionThread.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+        Thread.yield();
+      }
+      Assert.assertEquals(Thread.State.WAITING, conversionThread.getState());
+
+      final FutureTask<Void> invalidation =
+          new FutureTask<>(
+              () -> {
+                lockManager.takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+                try {
+                  return null;
+                } finally {
+                  lockManager.releaseWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+                }
+              });
+      invalidationThread = new Thread(invalidation);
+      invalidationThread.start();
+      invalidation.get(5, TimeUnit.SECONDS);
+    } finally {
+      conversionThread.interrupt();
+      semaphore.release(availablePermits);
+      conversionThread.join(TimeUnit.SECONDS.toMillis(10));
+      if (invalidationThread != null) {
+        invalidationThread.join(TimeUnit.SECONDS.toMillis(10));
+      }
+    }
+
+    Assert.assertFalse(conversionThread.isAlive());
+    if (invalidationThread != null) {
+      Assert.assertFalse(invalidationThread.isAlive());
+    }
+    final Optional<TSStatus> status = conversion.get(5, TimeUnit.SECONDS);
+    Assert.assertTrue(status.isPresent());
+    Assert.assertEquals(
+        TSStatusCode.LOAD_TEMPORARY_UNAVAILABLE_EXCEPTION.getStatusCode(), status.get().getCode());
   }
 
   @Test

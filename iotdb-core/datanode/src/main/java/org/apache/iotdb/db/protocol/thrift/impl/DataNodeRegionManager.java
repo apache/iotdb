@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.consensus.SchemaRegionId;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
+import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.consensus.common.Peer;
 import org.apache.iotdb.consensus.exception.ConsensusException;
 import org.apache.iotdb.consensus.exception.ConsensusGroupAlreadyExistException;
@@ -40,9 +41,11 @@ import org.apache.iotdb.db.exception.DataRegionException;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
 import org.apache.iotdb.db.pipe.source.schemaregion.SchemaRegionListeningQueue;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TableDeviceSchemaCache;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
 import org.apache.iotdb.db.storageengine.StorageEngine;
+import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
@@ -391,6 +394,7 @@ public class DataNodeRegionManager {
   }
 
   private TSStatus deleteDataRegionWithLock(final DataRegionId dataRegionId) {
+    final DataRegion dataRegion = storageEngine.getDataRegion(dataRegionId);
     try {
       TSStatus status = storageEngine.deleteDataRegion(dataRegionId);
       if (status.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
@@ -398,12 +402,20 @@ public class DataNodeRegionManager {
       }
       return status;
     } finally {
-      final TreeDeviceSchemaCacheManager cacheManager = TreeDeviceSchemaCacheManager.getInstance();
-      cacheManager.takeWriteLock();
-      try {
-        cacheManager.cleanUp();
-      } finally {
-        cacheManager.releaseWriteLock();
+      if (dataRegion != null) {
+        final String database = dataRegion.getDatabaseName();
+        if (PathUtils.isTableModelDatabase(database)) {
+          TableDeviceSchemaCache.getInstance().invalidate(database);
+        } else {
+          final TreeDeviceSchemaCacheManager cacheManager =
+              TreeDeviceSchemaCacheManager.getInstance();
+          cacheManager.takeWriteLock();
+          try {
+            cacheManager.cleanUp();
+          } finally {
+            cacheManager.releaseWriteLock();
+          }
+        }
       }
     }
   }

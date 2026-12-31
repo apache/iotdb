@@ -58,6 +58,12 @@ public class DataNodeSchemaLockManager {
     }
   }
 
+  public void releaseReadLock(final MPPQueryContext queryContext, final SchemaLockType lockType) {
+    if (queryContext != null && queryContext.getAcquiredLocks().remove(lockType)) {
+      locks[lockType.ordinal()].readLock().unlock();
+    }
+  }
+
   public void takeWriteLock(final SchemaLockType lockType) {
     locks[lockType.ordinal()].writeLock().lock();
   }

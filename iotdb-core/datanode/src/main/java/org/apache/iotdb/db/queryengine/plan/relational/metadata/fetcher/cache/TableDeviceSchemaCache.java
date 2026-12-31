@@ -799,6 +799,17 @@ public class TableDeviceSchemaCache {
     }
   }
 
+  /** Invalidate a table database and its device entries while excluding device-cache readers. */
+  public void invalidateTableDatabase(final String database) {
+    readWriteLock.writeLock().lock();
+    try {
+      DataNodeTableCache.getInstance().invalid(database);
+      dualKeyCache.invalidate(tableId -> tableId.belongTo(database), deviceID -> true);
+    } finally {
+      readWriteLock.writeLock().unlock();
+    }
+  }
+
   // Only used by table model
   public void invalidateAndPreDelete(final String database, final String tableName) {
     readWriteLock.writeLock().lock();
