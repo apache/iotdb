@@ -60,12 +60,17 @@ public class CommonOperatorUtils {
   public static ILinearFill[] getLinearFill(int inputColumns, List<TSDataType> inputDataTypes) {
     ILinearFill[] linearFill = new ILinearFill[inputColumns];
     for (int i = 0; i < inputColumns; i++) {
+      TSDataType dataType = inputDataTypes.get(i);
+      ILinearFill typedFill =
+          TypeServices.LINEAR_FILL_SERVICE.call(Type.fromTsDataType(dataType)).get();
+      // only a VARIANT column (a variant column symbol, see
+      // TableOperatorGenerator.getOutputDataType)
+      // can carry a VariantColumn; every other column only pays for the bare typed fill
       linearFill[i] =
-          new VariantAwareLinearFill(
-              TypeServices.LINEAR_FILL_SERVICE
-                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
-                  .get(),
-              TypeServices.LINEAR_FILL_SERVICE.call(VARIANT).get());
+          dataType == TSDataType.VARIANT
+              ? new VariantAwareLinearFill(
+                  typedFill, TypeServices.LINEAR_FILL_SERVICE.call(VARIANT).get())
+              : typedFill;
     }
     return linearFill;
   }
@@ -79,12 +84,14 @@ public class CommonOperatorUtils {
 
     IFill[] previousFill = new IFill[inputColumns];
     for (int i = 0; i < inputColumns; i++) {
+      TSDataType dataType = inputDataTypes.get(i);
+      IFill typedFill =
+          TypeServices.PREVIOUS_FILL_SERVICE.call(Type.fromTsDataType(dataType)).apply(filter);
       previousFill[i] =
-          new VariantAwareFill(
-              TypeServices.PREVIOUS_FILL_SERVICE
-                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
-                  .apply(filter),
-              TypeServices.PREVIOUS_FILL_SERVICE.call(VARIANT).apply(filter));
+          dataType == TSDataType.VARIANT
+              ? new VariantAwareFill(
+                  typedFill, TypeServices.PREVIOUS_FILL_SERVICE.call(VARIANT).apply(filter))
+              : typedFill;
     }
     return previousFill;
   }
@@ -98,12 +105,14 @@ public class CommonOperatorUtils {
 
     ILinearFill[] nextFill = new ILinearFill[inputColumns];
     for (int i = 0; i < inputColumns; i++) {
+      TSDataType dataType = inputDataTypes.get(i);
+      ILinearFill typedFill =
+          TypeServices.NEXT_FILL_SERVICE.call(Type.fromTsDataType(dataType)).apply(filter);
       nextFill[i] =
-          new VariantAwareLinearFill(
-              TypeServices.NEXT_FILL_SERVICE
-                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
-                  .apply(filter),
-              TypeServices.NEXT_FILL_SERVICE.call(VARIANT).apply(filter));
+          dataType == TSDataType.VARIANT
+              ? new VariantAwareLinearFill(
+                  typedFill, TypeServices.NEXT_FILL_SERVICE.call(VARIANT).apply(filter))
+              : typedFill;
     }
     return nextFill;
   }

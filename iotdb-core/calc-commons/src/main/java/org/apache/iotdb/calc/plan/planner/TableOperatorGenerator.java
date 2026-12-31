@@ -737,14 +737,19 @@ public abstract class TableOperatorGenerator<
       int inputColumnCount, List<TSDataType> inputDataTypes, Literal filledValue, C context) {
     IFill[] constantFill = new IFill[inputColumnCount];
     for (int i = 0; i < inputColumnCount; i++) {
+      TSDataType dataType = inputDataTypes.get(i);
+      IFill typedFill =
+          TypeServices.VALUE_FILL_SERVICE
+              .call(Type.fromTsDataType(dataType))
+              .create(filledValue, context.getZoneId());
       constantFill[i] =
-          new VariantAwareFill(
-              TypeServices.VALUE_FILL_SERVICE
-                  .call(Type.fromTsDataType(inputDataTypes.get(i)))
-                  .create(filledValue, context.getZoneId()),
-              TypeServices.VALUE_FILL_SERVICE
-                  .call(VARIANT)
-                  .create(filledValue, context.getZoneId()));
+          dataType == TSDataType.VARIANT
+              ? new VariantAwareFill(
+                  typedFill,
+                  TypeServices.VALUE_FILL_SERVICE
+                      .call(VARIANT)
+                      .create(filledValue, context.getZoneId()))
+              : typedFill;
     }
     return constantFill;
   }

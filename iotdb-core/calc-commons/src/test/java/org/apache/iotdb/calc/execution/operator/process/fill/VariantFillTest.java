@@ -46,6 +46,7 @@ import java.util.Optional;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class VariantFillTest {
@@ -280,8 +281,8 @@ public class VariantFillTest {
 
   @Test
   public void testRefinedVariantColumnKeepsVariantColumnThroughFill() {
-    // The FE refiner refines the symbol type to the superType (INT64), while the physical column
-    // is still a VariantColumn carrying per-row logical types.
+    // getOutputColumnTypes maps a refined variant column symbol to VARIANT (the physical column
+    // is a VariantColumn carrying per-row logical types)
     VariantColumnBuilder builder = new VariantColumnBuilder(null, 3);
     builder.writeInt(10).appendNull().writeLong(20L);
     Column values = builder.build();
@@ -289,7 +290,7 @@ public class VariantFillTest {
 
     IFill[] fills =
         CommonOperatorUtils.getPreviousFill(
-            1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+            1, List.of(TSDataType.VARIANT), null, ZoneId.systemDefault());
     assertTrue(fills[0] instanceof VariantAwareFill);
     Column result = fills[0].fill(times, values);
 
@@ -301,7 +302,7 @@ public class VariantFillTest {
   }
 
   @Test
-  public void testTypedColumnStillUsesTypedFillUnderVariantAwareWrapper() {
+  public void testTypedColumnUsesBareTypedFill() {
     Column values =
         new LongColumn(
             3, Optional.of(new boolean[] {false, true, false}), new long[] {10L, 0L, 20L});
@@ -310,6 +311,8 @@ public class VariantFillTest {
     IFill[] fills =
         CommonOperatorUtils.getPreviousFill(
             1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+    // a non-VARIANT input only pays for the typed fill, without the variant dispatch wrapper
+    assertFalse(fills[0] instanceof VariantAwareFill);
     Column result = fills[0].fill(times, values);
     assertEquals(TSDataType.INT64, result.getDataType());
     assertEquals(10L, result.getLong(1));
@@ -321,7 +324,7 @@ public class VariantFillTest {
     builder.writeInt(10).appendNull().writeInt(20);
     Column times = new LongColumn(3, Optional.empty(), new long[] {0, 10, 20});
 
-    ILinearFill[] fills = CommonOperatorUtils.getLinearFill(1, List.of(TSDataType.INT64));
+    ILinearFill[] fills = CommonOperatorUtils.getLinearFill(1, List.of(TSDataType.VARIANT));
     assertTrue(fills[0] instanceof VariantAwareLinearFill);
     Column result = fills[0].fill(times, builder.build(), 0);
 
@@ -336,7 +339,7 @@ public class VariantFillTest {
     // type is VARIANT even though it is not a VariantColumn instance.
     IFill[] fills =
         CommonOperatorUtils.getPreviousFill(
-            1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+            1, List.of(TSDataType.VARIANT), null, ZoneId.systemDefault());
 
     VariantColumnBuilder first = new VariantColumnBuilder(null, 2);
     first.writeInt(10).appendNull();
@@ -365,7 +368,8 @@ public class VariantFillTest {
     // The next block is an RLE-wrapped non-null VARIANT value: prepareForNext must reach the
     // VARIANT fill so the block is filled with the row-level INT32 type.
     ILinearFill[] fills =
-        CommonOperatorUtils.getNextFill(1, List.of(TSDataType.INT64), null, ZoneId.systemDefault());
+        CommonOperatorUtils.getNextFill(
+            1, List.of(TSDataType.VARIANT), null, ZoneId.systemDefault());
 
     VariantColumnBuilder nextBuilder = new VariantColumnBuilder(null, 1);
     nextBuilder.writeInt(5);
