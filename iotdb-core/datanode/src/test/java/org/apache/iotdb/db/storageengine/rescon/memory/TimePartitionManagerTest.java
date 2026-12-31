@@ -89,6 +89,23 @@ public class TimePartitionManagerTest {
   }
 
   @Test
+  public void testUpdateAfterFlushingRemovesAlreadyDegradedPartitionInfo() {
+    final DataRegionId dataRegionId = new DataRegionId(999);
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    Mockito.when(dataRegion.isFlushTimeMapDegraded(10L)).thenReturn(true);
+    timePartitionManager.registerTimePartitionInfo(
+        new TimePartitionInfo(dataRegionId, 10L, false, Long.MAX_VALUE, 60L, dataRegion));
+    Assert.assertEquals(
+        60L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+
+    timePartitionManager.updateAfterFlushing(dataRegionId, 10L, 100L, Long.BYTES, false);
+
+    Assert.assertNull(timePartitionManager.getTimePartitionInfo(dataRegionId, 10L));
+    Assert.assertEquals(
+        0L, timePartitionManager.timePartitionInfoMemoryBlock.getUsedMemoryInBytes());
+  }
+
+  @Test
   public void testMemoryControl() {
     for (int i = 0; i < 5; i++) {
       TimePartitionInfo timePartitionInfo =

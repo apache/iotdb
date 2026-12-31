@@ -179,11 +179,16 @@ public class TimePartitionManager {
               .computeIfAbsent(dataRegionId, k -> new TreeMap<>())
               .get(timePartitionId);
       if (timePartitionInfo != null) {
-        timePartitionInfo.lastSystemFlushTime = systemFlushTime;
-        timePartitionInfoMemoryBlock.forceAllocateWithoutLimitation(
-            memSize - timePartitionInfo.memSize);
-        timePartitionInfo.memSize = memSize;
-        timePartitionInfo.isActive = isActive;
+        final DataRegion dataRegion = getDataRegionForTimePartitionInfo(timePartitionInfo);
+        if (dataRegion != null && dataRegion.isFlushTimeMapDegraded(timePartitionId)) {
+          removeTimePartitionInfoAndRelease(timePartitionInfo);
+        } else {
+          timePartitionInfo.lastSystemFlushTime = systemFlushTime;
+          timePartitionInfoMemoryBlock.forceAllocateWithoutLimitation(
+              memSize - timePartitionInfo.memSize);
+          timePartitionInfo.memSize = memSize;
+          timePartitionInfo.isActive = isActive;
+        }
         releaseCollectedReplacedTimePartitionInfos();
         if (isMemoryExceeded()) {
           degradeLastFlushTime();
@@ -339,10 +344,7 @@ public class TimePartitionManager {
     // StorageEngine if the reference has been cleared: that owner was garbage collected together
     // with its map, and StorageEngine may now hold a different replacement region with the same
     // DataRegionId.
-    DataRegion dataRegion =
-        timePartitionInfo.hasDataRegionRef()
-            ? timePartitionInfo.getDataRegion()
-            : StorageEngine.getInstance().getDataRegion(timePartitionInfo.dataRegionId);
+    DataRegion dataRegion = getDataRegionForTimePartitionInfo(timePartitionInfo);
     boolean degraded = false;
     if (dataRegion != null) {
       try {
@@ -364,6 +366,12 @@ public class TimePartitionManager {
       }
     }
     return degraded ? DegradationResult.DEGRADED : DegradationResult.ALREADY_DEGRADED;
+  }
+
+  private DataRegion getDataRegionForTimePartitionInfo(TimePartitionInfo timePartitionInfo) {
+    return timePartitionInfo.hasDataRegionRef()
+        ? timePartitionInfo.getDataRegion()
+        : StorageEngine.getInstance().getDataRegion(timePartitionInfo.dataRegionId);
   }
 
   private boolean removeTimePartitionInfoAndRelease(TimePartitionInfo timePartitionInfo) {
