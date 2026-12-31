@@ -177,7 +177,8 @@ public class PipeProcessorSubtaskWorker extends WrappedRunnable {
       if (subtask.isClosed()
           || !subtask.isSubmittingSelf()
           || subtask.isStoppedByException()
-          || subtask.isWaitingForTsFileParserMemory()) {
+          || subtask.isWaitingForTsFileParserMemory()
+          || subtask.isWaitingForProcessorOutputRateLimit()) {
         continue;
       }
 
@@ -189,7 +190,10 @@ public class PipeProcessorSubtaskWorker extends WrappedRunnable {
           canSleepBeforeNextRound = false;
         }
         subtask.onSuccess(hasAtLeastOneEventProcessed);
-      } catch (final PipeProcessorSubtaskYieldException ignored) {
+      } catch (final PipeProcessorSubtaskYieldException e) {
+        if (e.getReason() == PipeProcessorSubtaskYieldException.Reason.OUTPUT_RATE_LIMIT) {
+          subtask.onProcessorOutputRateLimitYield();
+        }
         // The subtask voluntarily yields this worker without succeeding, failing, or retrying.
       } catch (final Exception e) {
         if (subtask.isClosed()) {
@@ -213,7 +217,7 @@ public class PipeProcessorSubtaskWorker extends WrappedRunnable {
           // A parser can become eligible before this worker starts waiting. Keep that notification
           // until the idle round consumes it, instead of sleeping with the fair queue head ready.
           if (!isWakeUpRequested) {
-            wakeUpMonitor.wait(sleepingTimeInMilliSecond);
+            wakeUpMonitor.wait(getNextSleepTimeInMilliSecond());
           }
           isWakeUpRequested = false;
         }
@@ -224,6 +228,20 @@ public class PipeProcessorSubtaskWorker extends WrappedRunnable {
     } else {
       ++workingRoundInAdjustmentInterval;
     }
+  }
+
+  @VisibleForTesting
+  long getNextSleepTimeInMilliSecond() {
+    long nextSleepTimeInMilliSecond = sleepingTimeInMilliSecond;
+    for (final PipeProcessorSubtask subtask : subtasks) {
+      if (subtask.isWaitingForProcessorOutputRateLimit()) {
+        final long retryDelayInNanos = subtask.getOutputRateLimitRetryDelayInNanos();
+        final long retryDelayInMilliSecond =
+            Math.max(1, TimeUnit.NANOSECONDS.toMillis(Math.max(1, retryDelayInNanos) - 1) + 1);
+        nextSleepTimeInMilliSecond = Math.min(nextSleepTimeInMilliSecond, retryDelayInMilliSecond);
+      }
+    }
+    return nextSleepTimeInMilliSecond;
   }
 
   @VisibleForTesting

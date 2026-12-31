@@ -75,6 +75,7 @@ public class PipeTsFileToTabletsMetricsTest {
     {MetricType.RATE, Metric.PIPE_TSFILE_TO_TABLETS_RATE},
     {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_COUNT},
     {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_TOTAL_MEMORY},
+    {MetricType.COUNTER, Metric.PIPE_TSFILE_TO_TABLETS_OUTPUT_MEMORY},
     {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_FILE_COUNT},
     {MetricType.COUNTER, Metric.PIPE_TSFILE_PARSE_BYTES},
     {MetricType.RATE, Metric.PIPE_TSFILE_PARSE_BYTES_RATE},
@@ -171,6 +172,7 @@ public class PipeTsFileToTabletsMetricsTest {
     final Rate bytesRate = Mockito.mock(Rate.class);
     final Counter tabletCount = Mockito.mock(Counter.class);
     final Counter tabletMemory = Mockito.mock(Counter.class);
+    final Counter tabletOutputMemory = Mockito.mock(Counter.class);
     final Counter rowCount = Mockito.mock(Counter.class);
     final Rate rowRate = Mockito.mock(Rate.class);
     final Rate tabletRate = Mockito.mock(Rate.class);
@@ -216,6 +218,12 @@ public class PipeTsFileToTabletsMetricsTest {
         MetricType.COUNTER,
         taskId,
         tabletMemory);
+    mockMetric(
+        metricService,
+        Metric.PIPE_TSFILE_TO_TABLETS_OUTPUT_MEMORY,
+        MetricType.COUNTER,
+        taskId,
+        tabletOutputMemory);
     mockMetric(
         metricService,
         Metric.PIPE_TSFILE_TO_TABLETS_ROW_COUNT,
@@ -382,6 +390,8 @@ public class PipeTsFileToTabletsMetricsTest {
       metrics.recordTabletGenerated(taskId, 2_048L, 128, 4_000L);
       verify(tabletCount).inc();
       verify(tabletMemory).inc(2_048L);
+      metrics.recordTabletOutput(taskId, 4_096L);
+      verify(tabletOutputMemory).inc(4_096L);
       verify(rowCount).inc(128L);
       verify(rowRate).mark(128L);
       verify(tabletRate).mark();

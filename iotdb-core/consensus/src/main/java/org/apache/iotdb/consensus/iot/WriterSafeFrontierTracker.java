@@ -27,6 +27,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Tracks per-writer safe frontier on the receiving side.
@@ -39,6 +40,7 @@ public class WriterSafeFrontierTracker {
   private static final Logger LOGGER = LoggerFactory.getLogger(WriterSafeFrontierTracker.class);
 
   private final Map<Integer, WriterFrontierState> states = new HashMap<>();
+  private final Map<Integer, Long> safeFrontierVersionByWriter = new HashMap<>();
   private volatile long effectiveSafePtVersion;
   private volatile long safeFrontierVersion;
 
@@ -68,18 +70,18 @@ public class WriterSafeFrontierTracker {
     state.remoteAppliedProgress |= !locallyReplayable;
     if (state.locallyReplayable != previousLocallyReplayable
         || state.remoteAppliedProgress != previousRemoteAppliedProgress) {
-      safeFrontierVersion++;
+      markSafeFrontierChanged(writerNodeId);
     }
     if (appliedLocalSeq > state.appliedLocalSeq) {
       state.appliedLocalSeq = appliedLocalSeq;
-      safeFrontierVersion++;
+      markSafeFrontierChanged(writerNodeId);
     }
     long effectiveSafePt = Math.max(state.effectiveSafePt, physicalTime);
     if (state.hasPendingSafeTime() && state.appliedLocalSeq >= state.pendingSafeLocalSeq) {
       effectiveSafePt = Math.max(effectiveSafePt, state.pendingSafePhysicalTime);
-      clearPendingSafeTime(state);
+      clearPendingSafeTime(writerNodeId, state);
     }
-    advanceEffectiveSafePt(state, effectiveSafePt);
+    advanceEffectiveSafePt(writerNodeId, state, effectiveSafePt);
   }
 
   public synchronized void observePendingWriterSafeTimeBarrier(
@@ -89,12 +91,12 @@ public class WriterSafeFrontierTracker {
     }
     final WriterFrontierState state = getOrCreateWriterState(writerNodeId);
     if (state.appliedLocalSeq >= barrierLocalSeq) {
-      advanceEffectiveSafePt(state, safePhysicalTime);
-      clearPendingSafeTime(state);
+      advanceEffectiveSafePt(writerNodeId, state, safePhysicalTime);
+      clearPendingSafeTime(writerNodeId, state);
       return;
     }
     if (!state.hasPendingSafeTime()) {
-      recordPendingSafeTime(state, safePhysicalTime, barrierLocalSeq);
+      recordPendingSafeTime(writerNodeId, state, safePhysicalTime, barrierLocalSeq);
       return;
     }
     if (dominates(
@@ -102,7 +104,7 @@ public class WriterSafeFrontierTracker {
         barrierLocalSeq,
         state.pendingSafePhysicalTime,
         state.pendingSafeLocalSeq)) {
-      recordPendingSafeTime(state, safePhysicalTime, barrierLocalSeq);
+      recordPendingSafeTime(writerNodeId, state, safePhysicalTime, barrierLocalSeq);
       return;
     }
     if (dominates(
@@ -153,39 +155,66 @@ public class WriterSafeFrontierTracker {
     return safeFrontierVersion;
   }
 
+  /**
+   * Returns whether an unfiltered writer's frontier changed after the supplied snapshot version.
+   * This lets a single-leader consumer ignore safe-time updates from its current leader while still
+   * noticing progress from every inactive writer.
+   */
+  public synchronized boolean hasSafeFrontierChangedForAnyWriterOutside(
+      final Set<Integer> includedWriterNodeIds, final long snapshotVersion) {
+    if (includedWriterNodeIds.isEmpty()) {
+      return false;
+    }
+    for (final Map.Entry<Integer, Long> writerVersion : safeFrontierVersionByWriter.entrySet()) {
+      if (!includedWriterNodeIds.contains(writerVersion.getKey())
+          && writerVersion.getValue() > snapshotVersion) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private WriterFrontierState getOrCreateWriterState(final int writerNodeId) {
     WriterFrontierState state = states.get(writerNodeId);
     if (state == null) {
       state = new WriterFrontierState();
       states.put(writerNodeId, state);
-      safeFrontierVersion++;
+      markSafeFrontierChanged(writerNodeId);
     }
     return state;
   }
 
   private void recordPendingSafeTime(
-      final WriterFrontierState state, final long safePhysicalTime, final long safeLocalSeq) {
+      final int writerNodeId,
+      final WriterFrontierState state,
+      final long safePhysicalTime,
+      final long safeLocalSeq) {
     final boolean hadPendingSafeTime = state.hasPendingSafeTime();
     state.recordPendingSafeTime(safePhysicalTime, safeLocalSeq);
     if (!hadPendingSafeTime) {
-      safeFrontierVersion++;
+      markSafeFrontierChanged(writerNodeId);
     }
   }
 
-  private void clearPendingSafeTime(final WriterFrontierState state) {
+  private void clearPendingSafeTime(final int writerNodeId, final WriterFrontierState state) {
     if (state.hasPendingSafeTime()) {
       state.clearPendingSafeTime();
-      safeFrontierVersion++;
+      markSafeFrontierChanged(writerNodeId);
     }
   }
 
   private void advanceEffectiveSafePt(
-      final WriterFrontierState state, final long safePhysicalTime) {
+      final int writerNodeId, final WriterFrontierState state, final long safePhysicalTime) {
     if (safePhysicalTime > state.effectiveSafePt) {
       state.effectiveSafePt = safePhysicalTime;
       effectiveSafePtVersion++;
-      safeFrontierVersion++;
+      markSafeFrontierChanged(writerNodeId);
     }
+  }
+
+  private void markSafeFrontierChanged(final int writerNodeId) {
+    safeFrontierVersion++;
+    safeFrontierVersionByWriter.put(writerNodeId, safeFrontierVersion);
   }
 
   public static final class Snapshot {

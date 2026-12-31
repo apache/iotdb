@@ -27,6 +27,10 @@ public class PipeProcessorConstant {
 
   public static final String PROCESSOR_KEY = "processor";
 
+  public static final String PROCESSOR_PARSED_EVENT_RATE_LIMIT_BYTES_PER_SECOND_KEY =
+      "processor.output.parsed-event-rate-limit-bytes-per-second";
+  public static final double PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE = -1;
+
   public static final String PROCESSOR_DOWN_SAMPLING_SPLIT_FILE_KEY =
       "processor.down-sampling.split-file";
   public static final boolean PROCESSOR_DOWN_SAMPLING_SPLIT_FILE_DEFAULT_VALUE = false;

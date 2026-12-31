@@ -23,6 +23,7 @@ import org.apache.iotdb.commons.audit.UserEntity;
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
 import org.apache.iotdb.commons.pipe.agent.plugin.builtin.BuiltinPipePlugin;
+import org.apache.iotdb.commons.pipe.agent.plugin.builtin.processor.donothing.DoNothingProcessor;
 import org.apache.iotdb.commons.pipe.agent.task.connection.EventSupplier;
 import org.apache.iotdb.commons.pipe.agent.task.connection.UnboundedBlockingPendingQueue;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
@@ -86,16 +87,18 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             || PipeRuntimeMeta.isSourceExternal(regionId);
     final PipeParameters normalizedProcessorParameters =
         PipePluginAgent.normalizeProcessorParameters(pipeProcessorParameters);
+    final String processorName =
+        normalizedProcessorParameters.getStringOrDefault(
+            PipeProcessorConstant.PROCESSOR_KEY,
+            BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName());
+    final double processorOutputRateLimitBytesPerSecond =
+        getOutputRateLimitBytesPerSecond(processorName, normalizedProcessorParameters);
     final PipeProcessor pipeProcessor =
         (isDataRegionSource
                 ? PipeDataNodeAgent.plugin().dataRegion()
                 : PipeDataNodeAgent.plugin().schemaRegion())
             .getConfiguredProcessor(
-                normalizedProcessorParameters.getStringOrDefault(
-                    PipeProcessorConstant.PROCESSOR_KEY,
-                    BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName()),
-                normalizedProcessorParameters,
-                runtimeConfiguration);
+                processorName, normalizedProcessorParameters, runtimeConfiguration);
 
     // Should add creation time in taskID, because subtasks are stored in the hashmap
     // PipeProcessorSubtaskWorker.subtasks, and deleted subtasks will be removed by
@@ -110,8 +113,10 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             creationTime,
             regionId,
             sourceId,
+            pipeName,
             forceTabletFormat,
             skipParsing,
+            processorOutputRateLimitBytesPerSecond,
             isUsedForConsensusPipe);
     this.pipeProcessorSubtask =
         new PipeProcessorSubtask(
@@ -124,6 +129,17 @@ public class PipeTaskProcessorStage extends PipeTaskStage {
             pipeSinkOutputEventCollector);
 
     this.executor = executor;
+  }
+
+  static double getOutputRateLimitBytesPerSecond(
+      final String processorName, final PipeParameters parameters) {
+    // Only the built-in pass-through processor can retry a pending TsFile tablet without
+    // replaying a partial output batch or advancing processor state a second time.
+    if (!BuiltinPipePlugin.DO_NOTHING_PROCESSOR.getPipePluginName().equals(processorName)) {
+      return PipeProcessorConstant.PROCESSOR_OUTPUT_RATE_LIMIT_BYTES_PER_SECOND_DEFAULT_VALUE;
+    }
+
+    return DoNothingProcessor.parseOutputRateLimitBytesPerSecond(parameters);
   }
 
   @Override
