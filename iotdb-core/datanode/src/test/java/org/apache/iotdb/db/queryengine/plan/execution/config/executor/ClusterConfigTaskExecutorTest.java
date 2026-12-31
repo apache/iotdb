@@ -30,6 +30,7 @@ import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnSchemaUtil;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterOrDropTableReq;
+import org.apache.iotdb.confignode.rpc.thrift.TShowVariablesResp;
 import org.apache.iotdb.db.protocol.client.ConfigNodeClient;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.queryengine.plan.execution.config.ConfigTaskResult;
@@ -38,6 +39,7 @@ import org.apache.iotdb.db.queryengine.plan.statement.metadata.pipe.CreatePipeSt
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.apache.thrift.TException;
 import org.apache.tsfile.enums.TSDataType;
 import org.junit.Test;
 import org.mockito.Mockito;
@@ -50,14 +52,46 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 public class ClusterConfigTaskExecutorTest {
+
+  @Test
+  public void testShowVariablesPreservesRpcFailure() throws Exception {
+    final ConfigNodeClient client = Mockito.mock(ConfigNodeClient.class);
+    final TException failure = new TException("RPC failed");
+    Mockito.when(client.showVariables()).thenThrow(failure);
+
+    assertSame(failure, showVariablesFailure(client));
+  }
+
+  @Test
+  public void testShowVariablesPreservesConfigNodeStatus() throws Exception {
+    final ConfigNodeClient client = Mockito.mock(ConfigNodeClient.class);
+    final TSStatus status =
+        new TSStatus(TSStatusCode.CONSENSUS_NOT_INITIALIZED.getStatusCode())
+            .setMessage("Consensus is not initialized");
+    Mockito.when(client.showVariables()).thenReturn(new TShowVariablesResp(status));
+
+    assertSame(status, ((IoTDBException) showVariablesFailure(client)).getStatus());
+  }
+
+  private static Throwable showVariablesFailure(ConfigNodeClient client) throws Exception {
+    final IClientManager<ConfigRegionId, ConfigNodeClient> manager =
+        Mockito.mock(IClientManager.class);
+    Mockito.when(manager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)).thenReturn(client);
+    return assertThrows(
+            ExecutionException.class,
+            () -> ClusterConfigTaskExecutor.showClusterParameters(manager).get(5, TimeUnit.SECONDS))
+        .getCause();
+  }
 
   @Test
   public void testCreatePipeDuplicateNormalizedSourceKeysReturnPipeError() {

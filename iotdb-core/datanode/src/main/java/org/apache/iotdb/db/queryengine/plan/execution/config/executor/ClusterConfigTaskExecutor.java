@@ -1888,24 +1888,25 @@ public class ClusterConfigTaskExecutor implements IConfigTaskExecutor {
 
   @Override
   public SettableFuture<ConfigTaskResult> showClusterParameters() {
+    return showClusterParameters(CONFIG_NODE_CLIENT_MANAGER);
+  }
+
+  static SettableFuture<ConfigTaskResult> showClusterParameters(
+      final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager) {
     final SettableFuture<ConfigTaskResult> future = SettableFuture.create();
-    TShowVariablesResp showVariablesResp = new TShowVariablesResp();
-    try (final ConfigNodeClient client =
-        CONFIG_NODE_CLIENT_MANAGER.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
-      showVariablesResp = client.showVariables();
+    final TShowVariablesResp response;
+    try (ConfigNodeClient client = clientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID)) {
+      response = client.showVariables();
     } catch (ClientManagerException | TException e) {
-      if (showVariablesResp.getStatus().getCode()
-          == TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
-        future.setException(new TException(MSG_RECONNECTION_FAIL));
-      } else {
-        future.setException(e);
-      }
+      future.setException(e);
       return future;
     }
 
-    // build TSBlock
-    ShowVariablesTask.buildTSBlock(showVariablesResp, future);
-
+    if (response.getStatus().getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      future.setException(new IoTDBException(response.getStatus()));
+    } else {
+      ShowVariablesTask.buildTSBlock(response, future);
+    }
     return future;
   }
 
