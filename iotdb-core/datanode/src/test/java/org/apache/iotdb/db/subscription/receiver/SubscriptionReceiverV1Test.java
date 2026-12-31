@@ -870,6 +870,38 @@ public class SubscriptionReceiverV1Test {
   }
 
   @Test
+  public void testSubscribeUsesConsumerDialectBeforeConsumerGroupMetaReplication()
+      throws Exception {
+    final String consumerGroupId = "table-group-" + UUID.randomUUID();
+    final ConsumerConfig consumerConfig =
+        new ConsumerConfig(
+            Map.of(
+                ConsumerConstant.CONSUMER_ID_KEY,
+                "consumer-" + UUID.randomUUID(),
+                ConsumerConstant.CONSUMER_GROUP_ID_KEY,
+                consumerGroupId,
+                ConsumerConstant.SQL_DIALECT_KEY,
+                SystemConstant.SQL_DIALECT_TABLE_VALUE));
+    Assert.assertFalse(SubscriptionAgent.consumer().containsConsumerGroup(consumerGroupId));
+
+    final IClientManager<ConfigRegionId, ConfigNodeClient> clientManager =
+        Mockito.mock(IClientManager.class);
+    final ConfigNodeClient configNodeClient = Mockito.mock(ConfigNodeClient.class);
+    Mockito.when(clientManager.borrowClient(ConfigNodeInfo.CONFIG_REGION_ID))
+        .thenReturn(configNodeClient);
+    Mockito.when(configNodeClient.createSubscription(Mockito.any(TSubscribeReq.class)))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+
+    final SubscriptionReceiverV1 receiver = new SubscriptionReceiverV1(clientManager);
+    receiver.subscribe(consumerConfig, Collections.singleton("topic"));
+
+    final ArgumentCaptor<TSubscribeReq> subscribeRequestCaptor =
+        ArgumentCaptor.forClass(TSubscribeReq.class);
+    Mockito.verify(configNodeClient).createSubscription(subscribeRequestCaptor.capture());
+    Assert.assertTrue(subscribeRequestCaptor.getValue().isIsTableModel());
+  }
+
+  @Test
   public void testTopicOwnerFencingStatus() {
     final String topicName = "topic-" + UUID.randomUUID();
 

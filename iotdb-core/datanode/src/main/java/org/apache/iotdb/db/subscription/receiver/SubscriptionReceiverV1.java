@@ -27,6 +27,7 @@ import org.apache.iotdb.commons.cluster.NodeStatus;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.config.SubscriptionConfig;
 import org.apache.iotdb.confignode.rpc.thrift.TCloseConsumerReq;
 import org.apache.iotdb.confignode.rpc.thrift.TCreateConsumerReq;
@@ -1697,7 +1698,15 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
 
   private static boolean isTableModel(final ConsumerConfig consumerConfig) {
     final String consumerGroupId = consumerConfig.getConsumerGroupId();
-    return Objects.nonNull(consumerGroupId)
-        && SubscriptionAgent.consumer().isTableModel(consumerGroupId);
+    if (Objects.isNull(consumerGroupId)) {
+      return false;
+    }
+    if (SubscriptionAgent.consumer().containsConsumerGroup(consumerGroupId)) {
+      return SubscriptionAgent.consumer().isTableModel(consumerGroupId);
+    }
+    // The handshake can create the consumer group in ConfigNode before its local metadata reaches
+    // this DataNode. Use the dialect supplied by the handshake until the local group metadata is
+    // available, then keep the persisted group model authoritative.
+    return SystemConstant.SQL_DIALECT_TABLE_VALUE.equalsIgnoreCase(consumerConfig.getSqlDialect());
   }
 }
