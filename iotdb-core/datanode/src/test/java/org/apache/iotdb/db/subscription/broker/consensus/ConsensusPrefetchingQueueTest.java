@@ -85,6 +85,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
@@ -1153,6 +1154,67 @@ public class ConsensusPrefetchingQueueTest {
       assertEquals(
           committedProgress,
           tailDecision.getRecoveryRegionProgress().getWriterPositions().get(formerLeader));
+    } finally {
+      if (queue != null) {
+        queue.close();
+      }
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testReplayStartRetriesOnlyWhileVisibleWalMayBePending() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("replay-start-before-visible-wal-tail");
+    ConsensusPrefetchingQueue queue = null;
+    try {
+      final DataRegionId regionId = new DataRegionId(1);
+      final WALNode walNode = mock(WALNode.class);
+      when(walNode.getCurrentSearchIndex()).thenReturn(20L);
+      when(walNode.isAllWALEntriesConsumed()).thenReturn(false);
+      final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
+      when(serverImpl.getConsensusReqReader()).thenReturn(walNode);
+      when(serverImpl.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+      queue =
+          new ConsensusPrefetchingQueue(
+              "consumerGroup",
+              "topic",
+              TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+              regionId,
+              serverImpl,
+              new SubscriptionWalRetentionPolicy(
+                  "topic",
+                  SubscriptionWalRetentionPolicy.UNBOUNDED,
+                  SubscriptionWalRetentionPolicy.UNBOUNDED),
+              mock(ConsensusLogToTabletConverter.class),
+              newCommitManager(systemDir),
+              new RegionProgress(Collections.emptyMap()),
+              1L,
+              1L,
+              true);
+
+      final WriterId writerId = new WriterId(regionId.toString(), 1);
+      final RegionProgress committedProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(110L, 10L)));
+      final List<IndexedConsensusRequest> visibleRequests = new ArrayList<>();
+      for (long localSeq = 1L; localSeq <= 10L; localSeq++) {
+        visibleRequests.add(createRequest(localSeq, localSeq, 100L + localSeq, 1));
+      }
+
+      final ConsensusPrefetchingQueue.ReplayLocateDecision decision =
+          queue.scanReplayStartForRequests(visibleRequests.iterator(), committedProgress, true);
+
+      assertEquals(ConsensusPrefetchingQueue.ReplayLocateStatus.RETRY_LATER, decision.getStatus());
+      assertEquals(committedProgress, decision.getRecoveryRegionProgress());
+
+      when(walNode.isAllWALEntriesConsumed()).thenReturn(true);
+      final ConsensusPrefetchingQueue.ReplayLocateDecision drainedDecision =
+          queue.scanReplayStartForRequests(visibleRequests.iterator(), committedProgress, true);
+
+      assertEquals(
+          ConsensusPrefetchingQueue.ReplayLocateStatus.AT_END, drainedDecision.getStatus());
+      assertEquals(21L, drainedDecision.getStartSearchIndex());
+      assertEquals(committedProgress, drainedDecision.getRecoveryRegionProgress());
     } finally {
       if (queue != null) {
         queue.close();

@@ -56,6 +56,7 @@ import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -637,6 +638,67 @@ public class ConsensusSubscriptionSetupHandlerTest {
       SubscriptionAgent.topic().handleDropTopic(topicName, false);
       SubscriptionAgent.topic().handleDropTopic(detachedTopic, false);
       DataRegionConsensusImpl.setInstance(originalConsensus);
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testMissingRegionKeepsPersistedTopicStartIndexes() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final String consumerGroupId = "group-" + UUID.randomUUID();
+    final String topicName = "topic-" + UUID.randomUUID();
+    final DataRegionId unavailableRegion = new DataRegionId(61);
+    final DataRegionId anotherUnavailableRegion = new DataRegionId(62);
+    final File systemDir = temporaryFolder.newFolder("missingDetachedRetentionRegion");
+    final IoTConsensus consensus = mock(IoTConsensus.class);
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(systemDir.getAbsolutePath());
+      final Map<String, String> topicAttributes = new HashMap<>();
+      topicAttributes.put(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
+      topicAttributes.put(TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, "true");
+      assertNull(
+          SubscriptionAgent.topic()
+              .handleSingleTopicMetaChanges(new TopicMeta(topicName, 1L, topicAttributes)));
+
+      final ConsumerGroupMeta consumerGroupMeta =
+          new ConsumerGroupMeta(
+              consumerGroupId,
+              1L,
+              new ConsumerMeta("consumer-" + UUID.randomUUID(), 1L, Collections.emptyMap()));
+      consumerGroupMeta.retainTopic(topicName);
+      assertNull(
+          SubscriptionAgent.consumer().handleSingleConsumerGroupMetaChanges(consumerGroupMeta));
+
+      final ConsensusSubscriptionCommitManager initial =
+          new ConsensusSubscriptionCommitManager(
+              (group, topic, region) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      final Map<String, Long> initialSearchIndexes = new LinkedHashMap<>();
+      initialSearchIndexes.put(unavailableRegion.toString(), 10L);
+      initialSearchIndexes.put(anotherUnavailableRegion.toString(), 20L);
+      assertTrue(
+          initial.initializeTopicSubscription(consumerGroupId, topicName, initialSearchIndexes));
+      initial.initializeStateWithoutTailProposal(consumerGroupId, topicName, unavailableRegion);
+      initial.initializeStateWithoutTailProposal(
+          consumerGroupId, topicName, anotherUnavailableRegion);
+
+      final ConsensusSubscriptionCommitManager recovered =
+          new ConsensusSubscriptionCommitManager(
+              (group, topic, region) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      ConsensusSubscriptionSetupHandler.restoreDetachedRetentions(consensus, recovered);
+
+      assertEquals(
+          11L,
+          recovered.getOrCreateInitialSearchIndex(
+              consumerGroupId, topicName, unavailableRegion, 100L, false));
+      assertEquals(
+          21L,
+          recovered.getOrCreateInitialSearchIndex(
+              consumerGroupId, topicName, anotherUnavailableRegion, 100L, false));
+    } finally {
+      SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
+      SubscriptionAgent.topic().handleDropTopic(topicName, false);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }

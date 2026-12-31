@@ -1233,9 +1233,10 @@ public class ConsensusPrefetchingQueue {
       final CommittedProgressSnapshot snapshot =
           commitManager.getCommittedProgressSnapshot(consumerGroupId, topicName, consensusGroupId);
       final boolean effectiveStartFromBeginningWhenEmpty =
-          snapshot.hasEmptyReplayStartMode()
-              ? snapshot.isEmptyReplayStartsFromBeginning()
-              : startFromBeginningWhenEmpty;
+          commitManager.isExplicitSeekReset(consumerGroupId, topicName, consensusGroupId)
+              || (snapshot.hasEmptyReplayStartMode()
+                  ? snapshot.isEmptyReplayStartsFromBeginning()
+                  : startFromBeginningWhenEmpty);
       final boolean usePersistedTailSearchIndex =
           !effectiveStartFromBeginningWhenEmpty
               && snapshot.hasEmptyReplayStartAnchor()
@@ -1449,9 +1450,13 @@ public class ConsensusPrefetchingQueue {
         new LinkedHashMap<>(requestedWriterProgress);
     final Set<WriterId> exactVisibleWriterIds = new LinkedHashSet<>();
     Long firstUncoveredLocalSearchIndex = null;
+    long maxVisibleLocalSearchIndex = Long.MIN_VALUE;
 
     while (requests.hasNext()) {
       final IndexedConsensusRequest request = requests.next();
+      if (request.getSearchIndex() >= 0) {
+        maxVisibleLocalSearchIndex = Math.max(maxVisibleLocalSearchIndex, request.getSearchIndex());
+      }
       if (!hasComparableWriterProgress(request)) {
         continue;
       }
@@ -1465,7 +1470,9 @@ public class ConsensusPrefetchingQueue {
         exactVisibleWriterIds.add(writerId);
       }
 
-      if (isRequestCoveredByRegionProgress(request, requestedWriterProgress, seekAfter)) {
+      final boolean covered =
+          isRequestCoveredByRegionProgress(request, requestedWriterProgress, seekAfter);
+      if (covered) {
         continue;
       }
 
@@ -1495,8 +1502,20 @@ public class ConsensusPrefetchingQueue {
           effectiveRecoveryRegionProgress,
           DataNodePipeMessages.MESSAGE_RESOLVED_FIRST_UNCOVERED_REPLAYABLE_WAL_RECORD_CC3A4597);
     }
+    final long currentSearchIndex = consensusReqReader.getCurrentSearchIndex();
+    if (consensusReqReader instanceof WALNode
+        && !((WALNode) consensusReqReader).isAllWALEntriesConsumed()
+        && currentSearchIndex >= FIRST_CONSENSUS_SEARCH_INDEX
+        && maxVisibleLocalSearchIndex < currentSearchIndex) {
+      // A WAL entry can advance the consensus search index before it becomes visible to this scan.
+      // Retry while the WAL buffer is still processing entries. If the buffer is drained, the
+      // retained WAL range may simply end before the current search index.
+      return ReplayLocateDecision.retryLater(
+          effectiveRecoveryRegionProgress,
+          DataNodePipeMessages.MESSAGE_REPLAY_SCAN_DID_NOT_COMPLETE_8896B727);
+    }
     return ReplayLocateDecision.atEnd(
-        nextSearchIndexAfterCurrent(),
+        currentSearchIndex + 1L,
         effectiveRecoveryRegionProgress,
         DataNodePipeMessages
             .MESSAGE_ALL_LOCALLY_REPLAYABLE_WAL_RECORDS_ARE_ALREADY_COVERED_49CD4AF6);

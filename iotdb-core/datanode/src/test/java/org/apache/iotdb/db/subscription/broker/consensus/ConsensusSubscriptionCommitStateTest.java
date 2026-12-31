@@ -35,6 +35,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.nio.ByteBuffer;
@@ -53,6 +54,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 public class ConsensusSubscriptionCommitStateTest {
 
@@ -213,6 +215,176 @@ public class ConsensusSubscriptionCommitStateTest {
       assertTrue(current.hasEmptyReplayStartAnchor());
       assertEquals(55L, current.getEmptyReplayStartSearchIndex());
       assertEquals(0L, current.getSeekEpoch());
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testInitialTopicSearchIndexesRecoverAsOneBatch() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("initialTopicSearchIndexes");
+    try {
+      final ConsensusSubscriptionCommitManager manager = newCommitManager(systemDir);
+      final Map<String, Long> initialIndexes = new LinkedHashMap<>();
+      initialIndexes.put("DataRegion[51]", 10L);
+      initialIndexes.put("DataRegion[52]", 20L);
+
+      assertTrue(manager.initializeTopicSubscription("cg", "topic", initialIndexes));
+      assertFalse(
+          manager.initializeTopicSubscription(
+              "cg", "topic", Collections.singletonMap("DataRegion[51]", 100L)));
+      assertEquals(
+          11L,
+          manager.getOrCreateInitialSearchIndex("cg", "topic", new DataRegionId(51), 100L, false));
+      assertEquals(
+          21L,
+          manager.getOrCreateInitialSearchIndex("cg", "topic", new DataRegionId(52), 100L, false));
+
+      final File progressDir = new File(systemDir, "subscription/consensus_progress");
+      final File[] startIndexFiles =
+          progressDir.listFiles(
+              (dir, name) ->
+                  name.startsWith("consensus_subscription_start_index_") && name.endsWith(".meta"));
+      assertNotNull(startIndexFiles);
+      assertEquals(1, startIndexFiles.length);
+
+      final ConsensusSubscriptionCommitManager recovered = newCommitManager(systemDir);
+      assertFalse(
+          recovered.initializeTopicSubscription(
+              "cg", "topic", Collections.singletonMap("DataRegion[51]", 100L)));
+      assertEquals(
+          11L,
+          recovered.getOrCreateInitialSearchIndex(
+              "cg", "topic", new DataRegionId(51), 100L, false));
+      assertEquals(
+          21L,
+          recovered.getOrCreateInitialSearchIndex(
+              "cg", "topic", new DataRegionId(52), 100L, false));
+      assertEquals(
+          1L,
+          recovered.getOrCreateInitialSearchIndex(
+              "cg", "topic", new DataRegionId(53), 100L, false));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testFailedInitialTopicSearchIndexPersistenceCanRetry() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemPath = temporaryFolder.newFile("initialTopicSearchIndexesNotDirectory");
+    try {
+      final ConsensusSubscriptionCommitManager manager = newCommitManager(systemPath);
+      try {
+        manager.initializeTopicSubscription(
+            "cg", "topic", Collections.singletonMap("DataRegion[51]", 10L));
+        fail("Expected initial topic search index persistence to fail");
+      } catch (final IOException expected) {
+        // A failed batch must not leave an unpersisted boundary in the in-memory cache.
+      }
+
+      assertTrue(systemPath.delete());
+      assertTrue(systemPath.mkdir());
+      assertTrue(
+          manager.initializeTopicSubscription(
+              "cg", "topic", Collections.singletonMap("DataRegion[51]", 20L)));
+      assertEquals(
+          21L,
+          manager.getOrCreateInitialSearchIndex("cg", "topic", new DataRegionId(51), 100L, false));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testPendingInitialRegionBoundarySurvivesRestartUntilPeerCallback() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("pendingInitialRegionBoundary");
+    try {
+      final DataRegionId regionId = new DataRegionId(53);
+      final ConsensusSubscriptionCommitManager manager = newCommitManager(systemDir);
+      assertTrue(
+          manager.initializeTopicSubscription(
+              "cg", "topic", Collections.emptyMap(), Collections.singleton(regionId.toString())));
+
+      final ConsensusSubscriptionCommitManager recovered = newCommitManager(systemDir);
+      assertTrue(
+          recovered.initializeTopicSubscription(
+              "cg", "topic", Collections.emptyMap(), Collections.singleton(regionId.toString())));
+      assertEquals(
+          21L, recovered.getOrCreateInitialSearchIndex("cg", "topic", regionId, 20L, false));
+
+      final ConsensusSubscriptionCommitManager afterCallback = newCommitManager(systemDir);
+      assertFalse(
+          afterCallback.initializeTopicSubscription(
+              "cg", "topic", Collections.emptyMap(), Collections.emptySet()));
+      assertEquals(
+          21L, afterCallback.getOrCreateInitialSearchIndex("cg", "topic", regionId, 40L, false));
+      assertFalse(
+          afterCallback.shouldStartFromBeginningWhenProgressIsAbsent("cg", "topic", regionId));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testSetupRollbackRestoresPendingInitialRegionBoundary() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("rollbackPendingInitialRegionBoundary");
+    try {
+      final DataRegionId regionId = new DataRegionId(54);
+      final ConsensusSubscriptionCommitManager manager = newCommitManager(systemDir);
+      assertTrue(
+          manager.initializeTopicSubscription(
+              "cg", "topic", Collections.emptyMap(), Collections.singleton(regionId.toString())));
+      final ConsensusSubscriptionCommitManager.SetupSnapshot snapshot =
+          manager.captureSetupSnapshot("cg", Collections.singleton("topic"));
+
+      assertTrue(
+          manager.initializeTopicSubscription(
+              "cg", "topic", Collections.singletonMap(regionId.toString(), 100L)));
+      manager.restoreSetupSnapshot(snapshot, Collections.singleton("topic"));
+
+      final ConsensusSubscriptionCommitManager recovered = newCommitManager(systemDir);
+      assertTrue(
+          recovered.initializeTopicSubscription(
+              "cg", "topic", Collections.emptyMap(), Collections.singleton(regionId.toString())));
+      assertEquals(
+          21L, recovered.getOrCreateInitialSearchIndex("cg", "topic", regionId, 20L, false));
+    } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testRegionCleanupRemovesInitialSearchIndex() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("regionInitialSearchIndexCleanup");
+    try {
+      final ConsensusSubscriptionCommitManager manager = newCommitManager(systemDir);
+      final DataRegionId removedRegion = new DataRegionId(35);
+      final DataRegionId retainedRegion = new DataRegionId(36);
+      final Map<String, Long> initialIndexes = new LinkedHashMap<>();
+      initialIndexes.put(removedRegion.toString(), 100L);
+      initialIndexes.put(retainedRegion.toString(), 100L);
+      assertTrue(manager.initializeTopicSubscription("cg", "topic", initialIndexes));
+      assertEquals(
+          101L, manager.getOrCreateInitialSearchIndex("cg", "topic", removedRegion, 900L, false));
+      assertEquals(
+          101L, manager.getOrCreateInitialSearchIndex("cg", "topic", retainedRegion, 900L, false));
+
+      manager.removeAllStatesForRegion(removedRegion);
+
+      final ConsensusSubscriptionCommitManager recoveredManager = newCommitManager(systemDir);
+      assertEquals(
+          1L,
+          recoveredManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", removedRegion, 900L, false));
+      assertEquals(
+          101L,
+          recoveredManager.getOrCreateInitialSearchIndex(
+              "cg", "topic", retainedRegion, 900L, false));
     } finally {
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
