@@ -215,13 +215,26 @@ public class CreateSubscriptionProcedure extends AbstractOperateSubscriptionAndP
             alterConsumerGroupProcedure.getExistingConsumerGroupMeta(),
             alterConsumerGroupProcedure.getUpdatedConsumerGroupMeta(),
             consensusTopicNames);
+    final Set<String> initialConsensusTopicNames =
+        new HashSet<>(newlySubscribedConsensusTopicNames);
+    initialConsensusTopicNames.removeAll(
+        alterConsumerGroupProcedure.getExistingConsumerGroupMeta().getRetainedTopicNames());
+    initialConsensusTopicNames.removeIf(
+        topicName ->
+            subscriptionInfo
+                .get()
+                .getCommitProgressKeeper()
+                .hasTopicProgress(subscribeReq.getConsumerGroupId(), topicName));
     if (!newlySubscribedConsensusTopicNames.isEmpty()) {
       LOGGER.info(
           ProcedureMessages
               .LOG_CREATESUBSCRIPTIONPROCEDURE_SYNCHRONIZING_COMMIT_PROGRESS_AFTER_CONSUMER_GROUP_NEWLY_SUBSCRIBED_CONSENSUS_TOPICS_ARG_F5687D36,
           newlySubscribedConsensusTopicNames);
       CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(
-          env, subscriptionInfo.get());
+          env,
+          subscriptionInfo.get(),
+          subscribeReq.getConsumerGroupId(),
+          initialConsensusTopicNames);
     }
 
     if (!consensusTopicNames.isEmpty()) {

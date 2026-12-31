@@ -845,8 +845,9 @@ public class ConsensusPrefetchingQueueWriterOrderingTest {
     Thread.sleep(1200L);
     queue.drivePrefetchOnce();
 
-    assertEvent(5, 1000);
-    assertEvent(1, 2000);
+    // The WAL scan may yield after the remote entry and reschedule the local one.
+    assertEventEventually(5, 1000);
+    assertEventEventually(1, 2000);
     assertNull(queue.poll("consumer"));
     assertEquals(2, walRollAttempts.get());
   }

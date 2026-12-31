@@ -354,7 +354,9 @@ public class ConsensusPrefetchingQueueWalBackpressureTest {
               new RegionProgress(Collections.emptyMap()),
               2L,
               2L,
-              true);
+              true,
+              false,
+              false); // Start at the bind-time tail (index 2), after the fragmented prefix.
       final SubscriptionMemoryManager memoryManager =
           new SubscriptionMemoryManager(createTablet().ramBytesUsed() * 8L);
       queue.setSubscriptionMemoryManager(memoryManager);

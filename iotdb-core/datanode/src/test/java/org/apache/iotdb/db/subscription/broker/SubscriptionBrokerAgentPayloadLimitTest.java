@@ -62,10 +62,15 @@ public class SubscriptionBrokerAgentPayloadLimitTest {
     final long maxBytes = firstEventSize + secondEventSize - 1L;
     final Set<String> topicNames = Collections.singleton(TOPIC_NAME);
 
-    when(firstBroker.poll(CONSUMER_ID, topicNames, maxBytes, Collections.emptyMap()))
+    when(firstBroker.poll(
+            CONSUMER_ID, topicNames, maxBytes, Collections.emptyMap(), Collections.emptyMap()))
         .thenReturn(Collections.singletonList(firstEvent));
     when(secondBroker.poll(
-            CONSUMER_ID, topicNames, maxBytes - firstEventSize, Collections.emptyMap()))
+            CONSUMER_ID,
+            topicNames,
+            maxBytes - firstEventSize,
+            Collections.emptyMap(),
+            Collections.emptyMap()))
         .thenReturn(Collections.singletonList(secondEvent));
     when(secondBroker.requeue(CONSUMER_ID, secondEvent.getCommitContext())).thenReturn(true);
     bindBrokers(agent, firstBroker, secondBroker);

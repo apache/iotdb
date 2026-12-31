@@ -49,7 +49,9 @@ import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -75,8 +77,6 @@ public class ConsensusSubscriptionSetupHandler {
       LoggerFactory.getLogger(ConsensusSubscriptionSetupHandler.class);
 
   private static final IoTDBConfig IOTDB_CONFIG = IoTDBDescriptor.getInstance().getConfig();
-
-  private static final long FIRST_CONSENSUS_SEARCH_INDEX = 1L;
 
   /** A point-in-time result that all matching local Region queues are bound for a subscription. */
   public record QueueReadiness(String topicName, String consumerGroupId, boolean tableModel) {}
@@ -170,11 +170,7 @@ public class ConsensusSubscriptionSetupHandler {
     }
   }
 
-  /**
-   * Callback invoked when a new DataRegion (IoTConsensusServerImpl) is created locally. Queries
-   * existing subscription metadata to find all active consensus subscriptions and binds prefetching
-   * queues to the new region.
-   */
+  /** Binds active consensus subscriptions when a local DataRegion is created or recovered. */
   static void onNewRegionCreated(
       final ConsensusGroupId groupId, final IoTConsensusServerImpl serverImpl) {
     if (!(groupId instanceof DataRegionId)) {
@@ -210,7 +206,7 @@ public class ConsensusSubscriptionSetupHandler {
     }
   }
 
-  private static void bindNewRegionForConsumerGroup(
+  static void bindNewRegionForConsumerGroup(
       final String consumerGroupId,
       final ConsensusGroupId groupId,
       final IoTConsensusServerImpl serverImpl,
@@ -253,20 +249,21 @@ public class ConsensusSubscriptionSetupHandler {
         final SubscriptionWalRetentionPolicy retentionPolicy =
             buildSubscriptionWalRetentionPolicy(topicName, topicConfig, serverImpl);
 
-        // Recover from persisted per-writer region progress when available. The queue will
-        // resolve a replay start from that progress on first poll via the region-level locator.
-        // A newly-created region starts from its first consensus index and never proposes its
-        // current local tail as an initial committed frontier.
-        commitManager.initializeStateWithoutTailProposal(consumerGroupId, topicName, groupId);
+        // A region created after this topic was initialized starts from its first WAL entry.
+        // Persist the topic-relative start before exposing the queue.
+        final long initialSearchIndex =
+            commitManager.getOrCreateInitialSearchIndex(
+                consumerGroupId, topicName, groupId, serverImpl.getSearchIndex(), false);
+        final boolean startFromBeginningWhenProgressIsAbsent =
+            commitManager.shouldStartFromBeginningWhenProgressIsAbsent(
+                consumerGroupId, topicName, groupId);
         final RegionProgress committedRegionProgress =
             resolveFallbackCommittedRegionProgress(
                 commitManager, consumerGroupId, topicName, groupId);
         final boolean hasLocalPersistedState =
             commitManager.hasPersistedState(consumerGroupId, topicName, groupId);
-        // This region is created after the subscription already exists. Its first WAL entry may
-        // already be visible by the time this callback runs, so start from the beginning of this
-        // new region instead of tail+1 to avoid skipping the first write.
-        final long tailStartSearchIndex = FIRST_CONSENSUS_SEARCH_INDEX;
+        // Keep the live queue tail separate from the persisted subscription boundary.
+        final long tailStartSearchIndex = serverImpl.getSearchIndex() + 1L;
         final long initialRuntimeVersion =
             regionRuntimeVersion.getOrDefault(groupId.convertToTConsensusGroupId(), 0L);
         final boolean initialActive =
@@ -298,22 +295,33 @@ public class ConsensusSubscriptionSetupHandler {
             initialRuntimeVersion,
             initialActive);
 
-        SubscriptionAgent.broker()
-            .bindConsensusPrefetchingQueue(
-                consumerGroupId,
-                topicName,
-                topicConfig.getOrderMode(),
-                groupId,
-                serverImpl,
-                retentionPolicy,
-                converter,
-                commitManager,
-                committedRegionProgress,
-                tailStartSearchIndex,
-                initialRuntimeVersion,
-                initialActive,
-                hasLocalPersistedState,
-                true);
+        final ConsensusPrefetchingQueue queue =
+            SubscriptionAgent.broker()
+                .bindConsensusPrefetchingQueue(
+                    consumerGroupId,
+                    topicName,
+                    topicConfig.getOrderMode(),
+                    groupId,
+                    serverImpl,
+                    retentionPolicy,
+                    converter,
+                    commitManager,
+                    committedRegionProgress,
+                    tailStartSearchIndex,
+                    initialRuntimeVersion,
+                    false,
+                    hasLocalPersistedState,
+                    startFromBeginningWhenProgressIsAbsent);
+        if (startFromBeginningWhenProgressIsAbsent) {
+          commitManager.initializeStateWithoutTailProposal(consumerGroupId, topicName, groupId);
+        } else {
+          commitManager.initializeStateFromTailProposal(
+              consumerGroupId,
+              topicName,
+              groupId,
+              queue.computeTailRegionProgress(IOTDB_CONFIG.getDataNodeId(), initialSearchIndex),
+              initialSearchIndex);
+        }
         SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
       } catch (final Exception e) {
         LOGGER.error(
@@ -708,7 +716,8 @@ public class ConsensusSubscriptionSetupHandler {
       final String topicName,
       final boolean isTableModel,
       final IoTConsensus ioTConsensus,
-      final ConsensusSubscriptionCommitManager commitManager) {
+      final ConsensusSubscriptionCommitManager commitManager)
+      throws IOException {
     final int myNodeId = IOTDB_CONFIG.getDataNodeId();
 
     // Get topic config for building the converter
@@ -741,6 +750,30 @@ public class ConsensusSubscriptionSetupHandler {
         topicName,
         consumerGroupId,
         allGroupIds);
+    final Map<String, Long> initialRegionSearchIndexes = new LinkedHashMap<>();
+    final Set<String> pendingInitialRegionIds = new LinkedHashSet<>();
+    for (final ConsensusGroupId groupId : allGroupIds) {
+      if (!(groupId instanceof DataRegionId)) {
+        continue;
+      }
+      final DataRegion dataRegion =
+          StorageEngine.getInstance().getDataRegion((DataRegionId) groupId);
+      if (Objects.isNull(dataRegion)
+          || !matchesTopicDataRegion(dataRegion.getDatabaseName(), topicConfig, isTableModel)) {
+        continue;
+      }
+      if (ioTConsensus.isPeerCreationCallbackPending(groupId)) {
+        pendingInitialRegionIds.add(groupId.toString());
+        continue;
+      }
+      final IoTConsensusServerImpl serverImpl = ioTConsensus.getImpl(groupId);
+      if (Objects.nonNull(serverImpl)) {
+        initialRegionSearchIndexes.put(groupId.toString(), serverImpl.getSearchIndex());
+      }
+    }
+    final boolean firstTopicSubscription =
+        commitManager.initializeTopicSubscription(
+            consumerGroupId, topicName, initialRegionSearchIndexes, pendingInitialRegionIds);
     boolean bound = false;
 
     for (final ConsensusGroupId groupId : allGroupIds) {
@@ -807,6 +840,16 @@ public class ConsensusSubscriptionSetupHandler {
               commitManager, consumerGroupId, topicName, groupId);
       final boolean hasLocalPersistedState =
           commitManager.hasPersistedState(consumerGroupId, topicName, groupId);
+      final long initialSearchIndex =
+          commitManager.getOrCreateInitialSearchIndex(
+              consumerGroupId,
+              topicName,
+              groupId,
+              serverImpl.getSearchIndex(),
+              firstTopicSubscription);
+      final boolean startFromBeginningWhenProgressIsAbsent =
+          commitManager.shouldStartFromBeginningWhenProgressIsAbsent(
+              consumerGroupId, topicName, groupId);
       final long tailStartSearchIndex = serverImpl.getSearchIndex() + 1;
       final long initialRuntimeVersion =
           regionRuntimeVersion.getOrDefault(groupId.convertToTConsensusGroupId(), 0L);
@@ -853,15 +896,19 @@ public class ConsensusSubscriptionSetupHandler {
                   committedRegionProgress,
                   tailStartSearchIndex,
                   initialRuntimeVersion,
-                  initialActive,
+                  false,
                   hasLocalPersistedState,
-                  false);
-      commitManager.initializeStateFromTailProposal(
-          consumerGroupId,
-          topicName,
-          groupId,
-          queue.computeTailRegionProgress(),
-          tailStartSearchIndex);
+                  startFromBeginningWhenProgressIsAbsent);
+      if (startFromBeginningWhenProgressIsAbsent) {
+        commitManager.initializeStateWithoutTailProposal(consumerGroupId, topicName, groupId);
+      } else {
+        commitManager.initializeStateFromTailProposal(
+            consumerGroupId,
+            topicName,
+            groupId,
+            queue.computeTailRegionProgress(myNodeId, initialSearchIndex),
+            initialSearchIndex);
+      }
 
       SubscriptionAgent.broker().applyRuntimeStateForRegion(groupId, initialRuntimeState);
 
@@ -993,8 +1040,10 @@ public class ConsensusSubscriptionSetupHandler {
                 consumerGroupId, topicName, retainProgressAfterUnsubscribe);
 
         if (!retainProgressAfterUnsubscribe) {
-          ConsensusSubscriptionCommitManager.getInstance()
-              .removeAllStatesForTopic(consumerGroupId, topicName);
+          final ConsensusSubscriptionCommitManager commitManager =
+              ConsensusSubscriptionCommitManager.getInstance();
+          commitManager.removeAllStatesForTopic(consumerGroupId, topicName);
+          commitManager.removeTopicStartIndexes(consumerGroupId, topicName);
         }
 
         LOGGER.info(
@@ -1020,9 +1069,12 @@ public class ConsensusSubscriptionSetupHandler {
     }
 
     ensureNewRegionListenerRegistered();
-    final IoTConsensus ioTConsensus = (IoTConsensus) dataRegionConsensus;
-    final ConsensusSubscriptionCommitManager commitManager =
-        ConsensusSubscriptionCommitManager.getInstance();
+    restoreDetachedRetentions(
+        (IoTConsensus) dataRegionConsensus, ConsensusSubscriptionCommitManager.getInstance());
+  }
+
+  static void restoreDetachedRetentions(
+      final IoTConsensus ioTConsensus, final ConsensusSubscriptionCommitManager commitManager) {
     for (final ConsensusSubscriptionCommitManager.PersistedStateKey stateKey :
         commitManager.getPersistedStateKeys()) {
       try {
@@ -1038,6 +1090,7 @@ public class ConsensusSubscriptionSetupHandler {
                 consumerGroupId, topicName, groupId, serverImpl);
           }
           commitManager.removeState(consumerGroupId, topicName, groupId);
+          commitManager.removeTopicStartIndexes(consumerGroupId, topicName);
           continue;
         }
 
@@ -1046,25 +1099,31 @@ public class ConsensusSubscriptionSetupHandler {
             SubscriptionAgent.topic()
                 .getTopicConfigs(Collections.singleton(topicName), isTableModel)
                 .get(topicName);
-        if (Objects.isNull(topicConfig)
-            || !topicConfig.isIncrementalMode()
-            || !topicConfig.isProgressRetainedAfterUnsubscribe()) {
+        // Active queues may still be waiting for their peers to recover. Their checkpoints are
+        // independent of the topic's retention policy after unsubscribe.
+        final boolean incremental = Objects.nonNull(topicConfig) && topicConfig.isIncrementalMode();
+        if (incremental
+            && SubscriptionAgent.consumer()
+                .isTopicSubscribedByConsumerGroup(consumerGroupId, topicName)) {
+          continue;
+        }
+        if (!incremental || !topicConfig.isProgressRetainedAfterUnsubscribe()) {
           if (Objects.nonNull(serverImpl)) {
             ConsensusSubscriptionWalRetention.unregisterDetached(
                 consumerGroupId, topicName, groupId, serverImpl);
           }
           commitManager.removeState(consumerGroupId, topicName, groupId);
-          continue;
-        }
-        if (SubscriptionAgent.consumer()
-            .isTopicSubscribedByConsumerGroup(consumerGroupId, topicName)) {
+          commitManager.removeTopicStartIndexes(consumerGroupId, topicName);
           continue;
         }
 
         if (Objects.isNull(serverImpl)) {
+          // The region may be temporarily unavailable during startup. Keep its initial replay
+          // position with the topic snapshot so it can be restored when the peer becomes ready.
           commitManager.removeState(consumerGroupId, topicName, groupId);
           continue;
         }
+
         ConsensusSubscriptionWalRetention.registerDetached(
             consumerGroupId,
             topicName,
@@ -1113,6 +1172,19 @@ public class ConsensusSubscriptionSetupHandler {
       }
       commitManager.removeState(consumerGroupId, topicName, groupId);
     }
+    for (final ConsensusSubscriptionCommitManager.PersistedTopicKey topicKey :
+        commitManager.getPersistedTopicStartIndexKeys()) {
+      if (!topicName.equals(topicKey.getTopicName())) {
+        continue;
+      }
+      final String consumerGroupId = topicKey.getConsumerGroupId();
+      if (Objects.nonNull(isTableModel)
+          && SubscriptionAgent.consumer().containsConsumerGroup(consumerGroupId)
+          && SubscriptionAgent.consumer().isTableModel(consumerGroupId) != isTableModel) {
+        continue;
+      }
+      commitManager.removeTopicStartIndexes(consumerGroupId, topicName);
+    }
   }
 
   public static void cleanupRetainedProgressForConsumerGroup(final String consumerGroupId) {
@@ -1126,6 +1198,12 @@ public class ConsensusSubscriptionSetupHandler {
         ConsensusSubscriptionCommitManager.getInstance().getPersistedStateKeys()) {
       if (consumerGroupId.equals(stateKey.getConsumerGroupId())) {
         topicNames.add(stateKey.getTopicName());
+      }
+    }
+    for (final ConsensusSubscriptionCommitManager.PersistedTopicKey topicKey :
+        ConsensusSubscriptionCommitManager.getInstance().getPersistedTopicStartIndexKeys()) {
+      if (consumerGroupId.equals(topicKey.getConsumerGroupId())) {
+        topicNames.add(topicKey.getTopicName());
       }
     }
     final Set<String> retainedTopicNames = new LinkedHashSet<>();
@@ -1166,6 +1244,8 @@ public class ConsensusSubscriptionSetupHandler {
       }
       commitManager.removeState(consumerGroupId, stateKey.getTopicName(), groupId);
     }
+    commitManager.removeTopicStartIndexesForConsumerGroupExceptTopics(
+        consumerGroupId, retainedTopicNames);
     if (retainedTopicNames.isEmpty()) {
       commitManager.removeAllStatesForConsumerGroup(consumerGroupId);
     }
@@ -1214,6 +1294,20 @@ public class ConsensusSubscriptionSetupHandler {
               consumerGroupId, topicName, groupId, serverImpl);
         }
         commitManager.removeState(consumerGroupId, topicName, groupId);
+      }
+    }
+    for (final ConsensusSubscriptionCommitManager.PersistedTopicKey topicKey :
+        commitManager.getPersistedTopicStartIndexKeys()) {
+      if (!topicName.equals(topicKey.getTopicName())
+          || !SubscriptionAgent.consumer().containsConsumerGroup(topicKey.getConsumerGroupId())
+          || SubscriptionAgent.consumer().isTableModel(topicKey.getConsumerGroupId())
+              != isTableModel
+          || SubscriptionAgent.consumer()
+              .isTopicSubscribedByConsumerGroup(topicKey.getConsumerGroupId(), topicName)) {
+        continue;
+      }
+      if (!topicConfig.isIncrementalMode() || !topicConfig.isProgressRetainedAfterUnsubscribe()) {
+        commitManager.removeTopicStartIndexes(topicKey.getConsumerGroupId(), topicName);
       }
     }
   }

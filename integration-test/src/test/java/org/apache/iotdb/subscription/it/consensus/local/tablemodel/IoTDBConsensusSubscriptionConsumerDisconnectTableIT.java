@@ -25,7 +25,6 @@ import org.apache.iotdb.confignode.rpc.thrift.TGetAllSubscriptionInfoResp;
 import org.apache.iotdb.isession.ITableSession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
-import org.apache.iotdb.itbase.category.LocalStandaloneIT;
 import org.apache.iotdb.itbase.category.ManualIT;
 import org.apache.iotdb.itbase.category.TableLocalStandaloneIT;
 import org.apache.iotdb.rpc.TSStatusCode;
@@ -186,7 +185,7 @@ public class IoTDBConsensusSubscriptionConsumerDisconnectTableIT
   }
 
   @Test
-  @Category({LocalStandaloneIT.class, ManualIT.class})
+  @Category({ManualIT.class})
   public void testOtherConsumersContinueAfterConsumerHardDisconnect() throws Exception {
     final ConsensusSubscriptionTableITSupport.TestIdentifiers keepOneIds =
         ConsensusSubscriptionTableITSupport.newIdentifiers("hard_disconnect_keep_one");

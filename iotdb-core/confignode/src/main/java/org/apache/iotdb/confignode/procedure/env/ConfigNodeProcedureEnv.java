@@ -926,9 +926,13 @@ public class ConfigNodeProcedureEnv {
   }
 
   public Map<Integer, TPullCommitProgressResp> pullCommitProgressFromDataNodes() {
+    return pullCommitProgressFromDataNodes(new TPullCommitProgressReq());
+  }
+
+  public Map<Integer, TPullCommitProgressResp> pullCommitProgressFromDataNodes(
+      final TPullCommitProgressReq request) {
     final Map<Integer, TDataNodeLocation> dataNodeLocationMap =
         configManager.getNodeManager().getRegisteredDataNodeLocations();
-    final TPullCommitProgressReq request = new TPullCommitProgressReq();
 
     final DataNodeAsyncRequestContext<TPullCommitProgressReq, TPullCommitProgressResp>
         clientHandler =

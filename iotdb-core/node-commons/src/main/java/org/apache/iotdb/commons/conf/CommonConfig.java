@@ -63,7 +63,8 @@ public class CommonConfig {
   private static final Logger logger = LoggerFactory.getLogger(CommonConfig.class);
   public static final long DEFAULT_TIME_PARTITION_INTERVAL = 604_800_000L;
   private static final double DEFAULT_PIPE_SEND_TSFILE_RATE_LIMIT_BYTES_PER_SECOND = 32 * MB;
-  public static final boolean SUBSCRIPTION_ENABLED = false;
+  // This compile-time value is enabled only by the subscription IT Maven profile.
+  public static final boolean SUBSCRIPTION_ENABLED = SubscriptionBuildConfig.SUBSCRIPTION_ENABLED;
 
   // The authorizer provider class which extends BasicAuthorizer
   private String authorizerProvider =

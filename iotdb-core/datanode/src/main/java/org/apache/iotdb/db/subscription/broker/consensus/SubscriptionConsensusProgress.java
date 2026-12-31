@@ -57,6 +57,9 @@ public class SubscriptionConsensusProgress {
   /** Replay policy to use when the committed per-writer frontier is empty. */
   private volatile boolean emptyReplayStartsFromBeginning;
 
+  /** Whether a new region is still waiting for its first ConfigNode progress entry. */
+  private volatile boolean awaitingInitialConfigNodeProgress;
+
   /** Bind-time replay anchor used when an existing region starts from an empty tail frontier. */
   private volatile boolean emptyReplayStartAnchorSet;
 
@@ -136,6 +139,7 @@ public class SubscriptionConsensusProgress {
             emptyReplayStartRegionProgress,
             emptyReplayStartSearchIndex);
     copy.seekEpoch = seekEpoch;
+    copy.awaitingInitialConfigNodeProgress = awaitingInitialConfigNodeProgress;
     return copy;
   }
 
@@ -189,6 +193,14 @@ public class SubscriptionConsensusProgress {
     }
   }
 
+  public boolean isAwaitingInitialConfigNodeProgress() {
+    return awaitingInitialConfigNodeProgress;
+  }
+
+  public void setAwaitingInitialConfigNodeProgress(final boolean awaiting) {
+    awaitingInitialConfigNodeProgress = awaiting;
+  }
+
   public boolean hasEmptyReplayStartAnchor() {
     return emptyReplayStartAnchorSet;
   }
@@ -238,6 +250,7 @@ public class SubscriptionConsensusProgress {
       ReadWriteIOUtils.write(emptyReplayStartSearchIndex, stream);
     }
     ReadWriteIOUtils.write(seekEpoch, stream);
+    ReadWriteIOUtils.write(awaitingInitialConfigNodeProgress, stream);
   }
 
   /** The topic file length-prefixes each region. Only this region's bytes may be in the buffer. */
@@ -293,6 +306,9 @@ public class SubscriptionConsensusProgress {
       result.committedRegionProgress =
           result.committedRegionProgress.withSeekEpoch(result.seekEpoch);
     }
+    // Older files cannot prove that ConfigNode has never published this region.
+    result.awaitingInitialConfigNodeProgress =
+        hasPersistedSeekEpoch && buffer.hasRemaining() && ReadWriteIOUtils.readBool(buffer);
     return result;
   }
 
@@ -310,6 +326,7 @@ public class SubscriptionConsensusProgress {
         && seekEpoch == that.seekEpoch
         && emptyReplayStartModeSet == that.emptyReplayStartModeSet
         && emptyReplayStartsFromBeginning == that.emptyReplayStartsFromBeginning
+        && awaitingInitialConfigNodeProgress == that.awaitingInitialConfigNodeProgress
         && emptyReplayStartAnchorSet == that.emptyReplayStartAnchorSet
         && emptyReplayStartSearchIndex == that.emptyReplayStartSearchIndex
         && Objects.equals(committedRegionProgress, that.committedRegionProgress)
@@ -325,6 +342,7 @@ public class SubscriptionConsensusProgress {
         seekEpoch,
         emptyReplayStartModeSet,
         emptyReplayStartsFromBeginning,
+        awaitingInitialConfigNodeProgress,
         emptyReplayStartAnchorSet,
         emptyReplayStartRegionProgress,
         emptyReplayStartSearchIndex);
@@ -345,6 +363,8 @@ public class SubscriptionConsensusProgress {
         + emptyReplayStartModeSet
         + ", emptyReplayStartsFromBeginning="
         + emptyReplayStartsFromBeginning
+        + ", awaitingInitialConfigNodeProgress="
+        + awaitingInitialConfigNodeProgress
         + ", emptyReplayStartAnchorSet="
         + emptyReplayStartAnchorSet
         + ", emptyReplayStartRegionProgress="

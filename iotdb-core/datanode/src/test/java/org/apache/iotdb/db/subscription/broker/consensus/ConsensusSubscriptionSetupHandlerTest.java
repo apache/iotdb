@@ -24,11 +24,14 @@ import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMeta;
 import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
+import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.config.IoTConsensusConfig;
 import org.apache.iotdb.consensus.iot.IoTConsensus;
 import org.apache.iotdb.consensus.iot.IoTConsensusServerImpl;
 import org.apache.iotdb.consensus.iot.SubscriptionWalRetentionPolicy;
+import org.apache.iotdb.consensus.iot.WriterSafeFrontierTracker;
+import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.consensus.DataRegionConsensusImpl;
 import org.apache.iotdb.db.storageengine.StorageEngine;
@@ -53,6 +56,7 @@ import java.lang.reflect.Field;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -76,10 +80,16 @@ import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -89,8 +99,19 @@ public class ConsensusSubscriptionSetupHandlerTest {
 
   @Test
   public void testRuntimeUpdatesAreIgnoredWhenSubscriptionIsDisabled() {
-    ConsensusSubscriptionSetupHandler.applyRuntimeState(null, null);
-    ConsensusSubscriptionSetupHandler.onRegionRouteChanged(null, 0);
+    final String originalConsensus =
+        IoTDBDescriptor.getInstance().getConfig().getDataRegionConsensusProtocolClass();
+    try {
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setDataRegionConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS);
+      ConsensusSubscriptionSetupHandler.applyRuntimeState(null, null);
+      ConsensusSubscriptionSetupHandler.onRegionRouteChanged(null, 0);
+    } finally {
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setDataRegionConsensusProtocolClass(originalConsensus);
+    }
   }
 
   @Test
@@ -287,6 +308,13 @@ public class ConsensusSubscriptionSetupHandlerTest {
     return (Map<String, List<ConsensusPrefetchingQueue>>) field.get(broker);
   }
 
+  @SuppressWarnings("unchecked")
+  private static Map<DataRegionId, DataRegion> getDataRegions() throws Exception {
+    final Field field = StorageEngine.class.getDeclaredField("dataRegionMap");
+    field.setAccessible(true);
+    return (Map<DataRegionId, DataRegion>) field.get(StorageEngine.getInstance());
+  }
+
   @Test
   public void testRepairPreservesInitializationOfExistingNewRegionQueue() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
@@ -295,11 +323,7 @@ public class ConsensusSubscriptionSetupHandlerTest {
     final DataRegionId regionId = new DataRegionId(53);
     final DataRegion region = mock(DataRegion.class);
     when(region.getDatabaseName()).thenReturn("root.repair");
-    final Field regionField = StorageEngine.class.getDeclaredField("dataRegionMap");
-    regionField.setAccessible(true);
-    @SuppressWarnings("unchecked")
-    final Map<DataRegionId, DataRegion> regions =
-        (Map<DataRegionId, DataRegion>) regionField.get(StorageEngine.getInstance());
+    final Map<DataRegionId, DataRegion> regions = getDataRegions();
     final DataRegion previousRegion = regions.put(regionId, region);
     try {
       IoTDBDescriptor.getInstance()
@@ -500,6 +524,87 @@ public class ConsensusSubscriptionSetupHandlerTest {
     }
   }
 
+  @Test
+  public void testTailProposalUsesThePersistedSubscriptionBoundary() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final String consumerGroupId = "group-" + UUID.randomUUID();
+    final String topicName = "topic-" + UUID.randomUUID();
+    final DataRegionId regionId = new DataRegionId(58);
+    final File systemDir = temporaryFolder.newFolder("initial-tail-boundary");
+    final DataRegion region = mock(DataRegion.class);
+    when(region.getDatabaseName()).thenReturn("root.repair");
+    final Map<DataRegionId, DataRegion> regions = getDataRegions();
+    final DataRegion previousRegion = regions.put(regionId, region);
+    final ConsensusSubscriptionBroker broker =
+        spy(new ConsensusSubscriptionBroker(consumerGroupId));
+    final ConsensusPrefetchingQueue queue = mock(ConsensusPrefetchingQueue.class);
+    final IoTConsensus consensus = mock(IoTConsensus.class);
+    final IoTConsensusServerImpl server = mock(IoTConsensusServerImpl.class);
+    ConsensusSubscriptionCommitManager commitManager = null;
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(systemDir.getAbsolutePath());
+      commitManager =
+          new ConsensusSubscriptionCommitManager(
+              (group, topic, id) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      assertNull(
+          SubscriptionAgent.topic()
+              .handleSingleTopicMetaChanges(
+                  new TopicMeta(
+                      topicName,
+                      1L,
+                      Collections.singletonMap(
+                          TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE))));
+      getBrokers()
+          .put(consumerGroupId, new CopyOnWriteArrayList<>(Collections.singletonList(broker)));
+      when(consensus.getAllConsensusGroupIds()).thenReturn(Collections.singletonList(regionId));
+      when(consensus.isPeerCreationCallbackPending(regionId)).thenReturn(false);
+      when(consensus.getImpl(regionId)).thenReturn(server);
+      when(server.getSearchIndex()).thenReturn(9L, 13L, 14L);
+      when(server.getConfig()).thenReturn(IoTConsensusConfig.newBuilder().build());
+      when(queue.computeTailRegionProgress(anyInt(), anyLong()))
+          .thenReturn(new RegionProgress(Collections.emptyMap()));
+      doReturn(queue)
+          .when(broker)
+          .bindConsensusPrefetchingQueue(
+              anyString(),
+              anyString(),
+              any(),
+              any(),
+              any(),
+              any(),
+              any(),
+              any(),
+              anyLong(),
+              anyLong(),
+              anyBoolean(),
+              anyBoolean(),
+              anyBoolean());
+
+      ConsensusSubscriptionSetupHandler.setupConsensusQueueForTopic(
+          consumerGroupId, topicName, false, consensus, commitManager);
+
+      verify(queue)
+          .computeTailRegionProgress(
+              IoTDBDescriptor.getInstance().getConfig().getDataNodeId(), 10L);
+      verify(queue, never())
+          .computeTailRegionProgress(
+              IoTDBDescriptor.getInstance().getConfig().getDataNodeId(), 15L);
+    } finally {
+      if (previousRegion == null) {
+        regions.remove(regionId);
+      } else {
+        regions.put(regionId, previousRegion);
+      }
+      getBrokers().remove(consumerGroupId);
+      if (commitManager != null) {
+        commitManager.removeAllStatesForConsumerGroup(consumerGroupId);
+      }
+      SubscriptionAgent.topic().handleDropTopic(topicName, false);
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
   private static ConsumerGroupMeta createSubscribedConsumerGroup(
       final String consumerGroupId, final String topicName) {
     final String consumerId = "consumer-" + UUID.randomUUID();
@@ -537,6 +642,150 @@ public class ConsensusSubscriptionSetupHandlerTest {
               commitManager, "consumerGroup", "topic", new DataRegionId(1)));
       assertEquals(0, queryCount.get());
     } finally {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testPeerRecoveryPreservesActiveSubscriptionStartBeforeFirstAck() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final IConsensus originalConsensus = DataRegionConsensusImpl.getInstance();
+    final IoTConsensus consensus = mock(IoTConsensus.class);
+    when(consensus.getAllConsensusGroupIds()).thenReturn(Collections.emptyList());
+    final String consumerGroupId = "group-" + UUID.randomUUID();
+    final String topicName = "topic-" + UUID.randomUUID();
+    final String detachedTopic = "detached-" + UUID.randomUUID();
+    final DataRegionId regionId = new DataRegionId(57);
+    final Map<DataRegionId, DataRegion> regions = getDataRegions();
+    final DataRegion region = mock(DataRegion.class);
+    when(region.getDatabaseName()).thenReturn("root.recovery");
+    final DataRegion previousRegion = regions.put(regionId, region);
+    DataRegionConsensusImpl.setInstance(consensus);
+    try {
+      for (final String topic : Arrays.asList(topicName, detachedTopic)) {
+        assertNull(
+            SubscriptionAgent.topic()
+                .handleSingleTopicMetaChanges(
+                    new TopicMeta(
+                        topic,
+                        1L,
+                        Collections.singletonMap(
+                            TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE))));
+      }
+      createSubscribedConsumerGroup(consumerGroupId, topicName);
+      IoTDBDescriptor.getInstance()
+          .getConfig()
+          .setSystemDir(temporaryFolder.newFolder("peerRecovery").getAbsolutePath());
+      final RegionProgress empty = new RegionProgress(Collections.emptyMap());
+      final ConsensusSubscriptionCommitManager.ConfigNodeProgressFetcher fetcher =
+          (group, topic, id) ->
+              ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(empty);
+      final ConsensusSubscriptionCommitManager original =
+          new ConsensusSubscriptionCommitManager(fetcher);
+      original.initializeStateFromTailProposal(consumerGroupId, topicName, regionId, empty, 2L);
+      original.initializeStateFromTailProposal(consumerGroupId, detachedTopic, regionId, empty, 2L);
+      final ConsensusSubscriptionCommitManager recovered =
+          new ConsensusSubscriptionCommitManager(fetcher);
+
+      // Subscription metadata is loaded before the local consensus peer is available.
+      ConsensusSubscriptionSetupHandler.restoreDetachedRetentions(consensus, recovered);
+      assertTrue(recovered.hasPersistedState(consumerGroupId, topicName, regionId));
+      assertFalse(recovered.hasPersistedState(consumerGroupId, detachedTopic, regionId));
+
+      // Index 1 predates subscribe. Indexes 2 and 3 arrived before the restart without an ACK.
+      final IoTConsensusServerImpl server = mock(IoTConsensusServerImpl.class);
+      final ConsensusReqReader reader = mock(ConsensusReqReader.class);
+      when(reader.getCurrentSearchIndex()).thenReturn(3L);
+      when(server.getConsensusReqReader()).thenReturn(reader);
+      when(server.getSearchIndex()).thenReturn(3L);
+      when(server.getConfig()).thenReturn(IoTConsensusConfig.newBuilder().build());
+      when(server.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+      final ConsensusSubscriptionBroker broker = new ConsensusSubscriptionBroker(consumerGroupId);
+      getBrokers().get(consumerGroupId).add(broker);
+      ConsensusSubscriptionSetupHandler.bindNewRegionForConsumerGroup(
+          consumerGroupId, regionId, server, recovered);
+      assertTrue(broker.hasQueueForRegion(topicName, regionId.toString()));
+      final ConsensusPrefetchingQueue queue = getConsensusQueues(broker).get(topicName).get(0);
+      try {
+        queue.applyRuntimeState(
+            new ConsensusRegionRuntimeState(1L, 7, true, Collections.singleton(7)));
+        assertTrue(queue.isActive());
+        assertNull(queue.poll("consumer"));
+        assertEquals(2L, queue.getCurrentReadSearchIndex());
+      } finally {
+        queue.close();
+      }
+    } finally {
+      if (previousRegion == null) {
+        regions.remove(regionId);
+      } else {
+        regions.put(regionId, previousRegion);
+      }
+      SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
+      SubscriptionAgent.topic().handleDropTopic(topicName, false);
+      SubscriptionAgent.topic().handleDropTopic(detachedTopic, false);
+      DataRegionConsensusImpl.setInstance(originalConsensus);
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testMissingRegionKeepsPersistedTopicStartIndexes() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final String consumerGroupId = "group-" + UUID.randomUUID();
+    final String topicName = "topic-" + UUID.randomUUID();
+    final DataRegionId unavailableRegion = new DataRegionId(61);
+    final DataRegionId anotherUnavailableRegion = new DataRegionId(62);
+    final File systemDir = temporaryFolder.newFolder("missingDetachedRetentionRegion");
+    final IoTConsensus consensus = mock(IoTConsensus.class);
+    try {
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(systemDir.getAbsolutePath());
+      final Map<String, String> topicAttributes = new HashMap<>();
+      topicAttributes.put(TopicConstant.MODE_KEY, TopicConstant.MODE_INCREMENTAL_VALUE);
+      topicAttributes.put(TopicConstant.RETAIN_PROGRESS_AFTER_UNSUBSCRIBE_KEY, "true");
+      assertNull(
+          SubscriptionAgent.topic()
+              .handleSingleTopicMetaChanges(new TopicMeta(topicName, 1L, topicAttributes)));
+
+      final ConsumerGroupMeta consumerGroupMeta =
+          new ConsumerGroupMeta(
+              consumerGroupId,
+              1L,
+              new ConsumerMeta("consumer-" + UUID.randomUUID(), 1L, Collections.emptyMap()));
+      consumerGroupMeta.retainTopic(topicName);
+      assertNull(
+          SubscriptionAgent.consumer().handleSingleConsumerGroupMetaChanges(consumerGroupMeta));
+
+      final ConsensusSubscriptionCommitManager initial =
+          new ConsensusSubscriptionCommitManager(
+              (group, topic, region) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      final Map<String, Long> initialSearchIndexes = new LinkedHashMap<>();
+      initialSearchIndexes.put(unavailableRegion.toString(), 10L);
+      initialSearchIndexes.put(anotherUnavailableRegion.toString(), 20L);
+      assertTrue(
+          initial.initializeTopicSubscription(consumerGroupId, topicName, initialSearchIndexes));
+      initial.initializeStateWithoutTailProposal(consumerGroupId, topicName, unavailableRegion);
+      initial.initializeStateWithoutTailProposal(
+          consumerGroupId, topicName, anotherUnavailableRegion);
+
+      final ConsensusSubscriptionCommitManager recovered =
+          new ConsensusSubscriptionCommitManager(
+              (group, topic, region) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+      ConsensusSubscriptionSetupHandler.restoreDetachedRetentions(consensus, recovered);
+
+      assertEquals(
+          11L,
+          recovered.getOrCreateInitialSearchIndex(
+              consumerGroupId, topicName, unavailableRegion, 100L, false));
+      assertEquals(
+          21L,
+          recovered.getOrCreateInitialSearchIndex(
+              consumerGroupId, topicName, anotherUnavailableRegion, 100L, false));
+    } finally {
+      SubscriptionAgent.consumer().handleDropConsumerGroup(consumerGroupId);
+      SubscriptionAgent.topic().handleDropTopic(topicName, false);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }

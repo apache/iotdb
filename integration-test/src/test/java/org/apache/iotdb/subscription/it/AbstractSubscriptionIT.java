@@ -24,15 +24,10 @@ import org.apache.iotdb.session.subscription.consumer.base.SubscriptionExecutorS
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
-import org.junit.rules.TestRule;
 
 public abstract class AbstractSubscriptionIT {
 
   @Rule public DisplayName testName = new DisplayName();
-
-  @Rule
-  public final TestRule skipOnSetUpAndTearDownFailure =
-      new SkipOnSetUpAndTearDownFailure("setUp", "tearDown");
 
   @Before
   public void setUp() throws Exception {

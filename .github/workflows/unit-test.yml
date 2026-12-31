@@ -86,3 +86,29 @@ jobs:
         run: |
           mvn clean install -DskipTests
           mvn -P get-jar-with-dependencies,with-integration-tests clean test -Dtest.port.closed=true -Diotdb.test.skip=true
+      - name: Verify subscription replay unit tests ran
+        shell: python
+        env:
+          UT_TASK: ${{ matrix.it_task }}
+        run: |
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          suites = {
+              "datanode": ("ConsensusSubscriptionCommitStateTest",
+                           "ConsensusSubscriptionSetupHandlerTest",
+                           "ConsensusPrefetchingQueueDeliveryTest"),
+              "confignode": ("CommitProgressSyncProcedureTest",),
+          }
+          module = "datanode" if os.environ["UT_TASK"] == "datanode" else "confignode"
+          reports = Path("iotdb-core", module, "target", "surefire-reports")
+          for name in suites[module]:
+              matches = list(reports.glob(f"TEST-*.{name}.xml"))
+              if len(matches) != 1:
+                  raise SystemExit(f"Expected one Surefire report for {name}, got {matches}")
+              suite = ET.parse(matches[0]).getroot()
+              executed = int(suite.attrib["tests"]) - int(suite.attrib.get("skipped", 0))
+              print(f"{name}: {executed} tests executed")
+              if not executed or int(suite.attrib["failures"]) or int(suite.attrib["errors"]):
+                  raise SystemExit(f"{name} did not run successfully")

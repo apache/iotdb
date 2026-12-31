@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.subscription.it.cluster;
 
+import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.isession.ISession;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.framework.IoTDBTestRunner;
@@ -68,6 +69,7 @@ public class IoTDBSubscriptionTopicOwnerPartitionIT extends AbstractSubscription
     EnvFactory.getEnv()
         .getConfig()
         .getCommonConfig()
+        .setConfigNodeConsensusProtocolClass(ConsensusFactory.RATIS_CONSENSUS)
         .setPipeMemoryManagementEnabled(false)
         .setIsPipeEnableMemoryCheck(false)
         // Lower the owner-lease floor so the test can use a short lease and stay fast.

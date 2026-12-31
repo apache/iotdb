@@ -1825,7 +1825,13 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
     try {
       final int dataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
       final Map<String, ByteBuffer> regionProgress =
-          SubscriptionAgent.broker().collectAllRegionCommitProgress(dataNodeId);
+          SubscriptionAgent.broker()
+              .collectAllRegionCommitProgress(
+                  dataNodeId,
+                  req.isSetInitialConsumerGroupId() ? req.getInitialConsumerGroupId() : null,
+                  req.isSetInitialTopicNames()
+                      ? new HashSet<>(req.getInitialTopicNames())
+                      : Collections.emptySet());
       final Map<String, ByteBuffer> subscriptionProgress =
           SubscriptionAgent.broker().collectAllProgressSnapshots();
       final TPullCommitProgressResp response =

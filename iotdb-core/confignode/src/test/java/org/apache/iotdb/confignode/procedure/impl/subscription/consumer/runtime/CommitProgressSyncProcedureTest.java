@@ -32,6 +32,7 @@ import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
 import org.apache.iotdb.confignode.procedure.exception.ProcedureException;
 import org.apache.iotdb.confignode.procedure.scheduler.LockQueue;
 import org.apache.iotdb.confignode.procedure.state.ProcedureState;
+import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPullCommitProgressResp;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
@@ -112,6 +113,61 @@ public class CommitProgressSyncProcedureTest {
   }
 
   @Test
+  public void initialSyncShouldWaitForOfflineWriterBeforePublishingBoundary() throws Exception {
+    final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
+    final ConfigManager configManager = Mockito.mock(ConfigManager.class);
+    final LoadManager loadManager = Mockito.mock(LoadManager.class);
+    final ConsensusManager consensusManager = Mockito.mock(ConsensusManager.class);
+    Mockito.when(env.getConfigManager()).thenReturn(configManager);
+    Mockito.when(configManager.getLoadManager()).thenReturn(loadManager);
+    Mockito.when(loadManager.getNodeStatus(3)).thenReturn(NodeStatus.Unknown);
+    Mockito.when(configManager.getConsensusManager()).thenReturn(consensusManager);
+    Mockito.when(consensusManager.write(Mockito.any()))
+        .thenReturn(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+    final SubscriptionInfo info = new SubscriptionInfo();
+    final Map<Integer, TPullCommitProgressResp> responses = new LinkedHashMap<>();
+    responses.put(
+        1,
+        new TPullCommitProgressResp(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+            .setCommitRegionProgress(
+                Collections.singletonMap(
+                    "region", serialize(new RegionProgress(Collections.emptyMap())))));
+    responses.put(
+        3,
+        new TPullCommitProgressResp(
+            DataNodeTransportFailureUtils.markTransportFailure(
+                new TSStatus(TSStatusCode.EXECUTE_STATEMENT_ERROR.getStatusCode())
+                    .setMessage("Connection refused"))));
+    Mockito.when(env.pullCommitProgressFromDataNodes(Mockito.any(TPullCommitProgressReq.class)))
+        .thenReturn(responses);
+
+    try {
+      CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(
+          env, info, "group", Collections.singleton("topic"));
+      fail("A partial initial checkpoint must not be published");
+    } catch (final SubscriptionException e) {
+      assertTrue(e.getMessage().contains("DataNode 3"));
+    }
+    Mockito.verify(consensusManager, Mockito.never()).write(Mockito.any());
+
+    final RegionProgress boundary =
+        new RegionProgress(
+            Collections.singletonMap(
+                new WriterId("DataRegion[1]", 3), new WriterProgress(1001L, 1L)));
+    responses.put(
+        3,
+        new TPullCommitProgressResp(new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode()))
+            .setCommitRegionProgress(Collections.singletonMap("region", serialize(boundary))));
+    CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(
+        env, info, "group", Collections.singleton("topic"));
+    final ArgumentCaptor<CommitProgressHandleMetaChangePlan> plan =
+        ArgumentCaptor.forClass(CommitProgressHandleMetaChangePlan.class);
+    Mockito.verify(consensusManager).write(plan.capture());
+    assertEquals(
+        boundary, RegionProgress.deserialize(plan.getValue().getRegionProgressMap().get("region")));
+  }
+
+  @Test
   public void bestEffortSyncShouldSkipUnsuccessfulResponses() throws Exception {
     final String progressKey = "successful_progress";
     final RegionProgress progress =
@@ -182,7 +238,7 @@ public class CommitProgressSyncProcedureTest {
     dataNodeProgress.put(mergedProgressKey, serialize(new RegionProgress(incomingWriterProgress)));
 
     final ConfigNodeProcedureEnv env = Mockito.mock(ConfigNodeProcedureEnv.class);
-    Mockito.when(env.pullCommitProgressFromDataNodes())
+    Mockito.when(env.pullCommitProgressFromDataNodes(Mockito.any(TPullCommitProgressReq.class)))
         .thenReturn(
             Collections.singletonMap(
                 1,
@@ -201,7 +257,15 @@ public class CommitProgressSyncProcedureTest {
               return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
             });
 
-    CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(env, subscriptionInfo);
+    CommitProgressSyncProcedure.syncCommitProgressFromDataNodesRequired(
+        env, subscriptionInfo, "initial_group", Collections.singleton("initial_topic"));
+
+    final ArgumentCaptor<TPullCommitProgressReq> requestCaptor =
+        ArgumentCaptor.forClass(TPullCommitProgressReq.class);
+    Mockito.verify(env).pullCommitProgressFromDataNodes(requestCaptor.capture());
+    assertEquals("initial_group", requestCaptor.getValue().getInitialConsumerGroupId());
+    assertEquals(
+        Collections.singleton("initial_topic"), requestCaptor.getValue().getInitialTopicNames());
 
     final Map<String, ByteBuffer> persistedProgress = writtenPlan.get().getRegionProgressMap();
     assertTrue(persistedProgress.containsKey(emptyProgressKey));

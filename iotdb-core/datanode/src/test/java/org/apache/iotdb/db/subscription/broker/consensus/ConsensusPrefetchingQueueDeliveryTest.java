@@ -22,6 +22,7 @@ package org.apache.iotdb.db.subscription.broker.consensus;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.consensus.DataRegionId;
+import org.apache.iotdb.commons.subscription.meta.consumer.CommitProgressKeeper;
 import org.apache.iotdb.consensus.common.request.IndexedConsensusRequest;
 import org.apache.iotdb.consensus.iot.IoTConsensusServerImpl;
 import org.apache.iotdb.consensus.iot.SubscriptionWalRetentionPolicy;
@@ -77,6 +78,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -688,6 +690,59 @@ public class ConsensusPrefetchingQueueDeliveryTest {
     assertEquals(new WriterProgress(1002, 2), committed.getWriterPositions().get(writerId()));
     assertEquals(
         new WriterProgress(1010, 10), committedProgress().getWriterPositions().get(writerId()));
+  }
+
+  @Test
+  public void testRecoveredWriterSkipsOnlyRowsBeforeBind() throws Exception {
+    final RegionProgress boundary =
+        new RegionProgress(Collections.singletonMap(writerId(), new WriterProgress(1001L, 1L)));
+    commitManager.initializeStateFromTailProposal("group", "topic", REGION, boundary, 2L);
+
+    // The writer goes offline before the initial pull. The other replica has no rows yet.
+    final AtomicReference<ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult>
+        progress =
+            new AtomicReference<>(
+                ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.absent());
+    final String writerDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    IoTDBDescriptor.getInstance()
+        .getConfig()
+        .setSystemDir(temporaryFolder.newFolder("replica").getAbsolutePath());
+    commitManager =
+        new ConsensusSubscriptionCommitManager((group, topic, region) -> progress.get());
+    commitManager.initializeStateFromTailProposal(
+        "group", "topic", REGION, new RegionProgress(Collections.emptyMap()), 1L);
+    final ConsensusPrefetchingQueue queue = newQueue();
+    assertNull(queue.poll(CONSUMER));
+    assertTrue(commitManager.isInitialProgressPending("group", "topic", REGION));
+
+    // The retry must use the persisted bind-time position, even if the writer now has row 2.
+    IoTDBDescriptor.getInstance().getConfig().setSystemDir(writerDir);
+    final ConsensusSubscriptionCommitManager recoveredWriter =
+        new ConsensusSubscriptionCommitManager((group, topic, region) -> progress.get());
+    recoveredWriter.initializeStateFromTailProposal(
+        "group",
+        "topic",
+        REGION,
+        new RegionProgress(Collections.singletonMap(writerId(), new WriterProgress(1002L, 2L))),
+        3L);
+    final RegionProgress reported =
+        RegionProgress.deserialize(
+            recoveredWriter
+                .collectAllRegionProgress(WRITER, "group", Collections.singleton("topic"))
+                .get(CommitProgressKeeper.generateKey("group", "topic", REGION.toString(), WRITER))
+                .slice());
+    assertEquals(boundary, reported);
+    progress.set(
+        ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(reported));
+    writeWal(2, true, false);
+    assertNull(queue.poll(CONSUMER));
+    queue.drivePrefetchOnce();
+    final SubscriptionEvent event = queue.poll(CONSUMER);
+    assertNotNull(event);
+    assertEquals(Collections.singletonList(1002L), timestamps(deliver(event)));
+    assertTrue(queue.ack(CONSUMER, event.getCommitContext()));
+    assertEquals(
+        new WriterProgress(1002L, 2L), committedProgress().getWriterPositions().get(writerId()));
   }
 
   @Test

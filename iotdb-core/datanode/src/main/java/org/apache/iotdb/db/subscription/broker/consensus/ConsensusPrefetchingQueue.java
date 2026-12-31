@@ -546,6 +546,14 @@ public class ConsensusPrefetchingQueue {
           ReplayLocateStatus.RETRY_LATER, Long.MIN_VALUE, recoveryRegionProgress, detail);
     }
 
+    static ReplayLocateDecision retryLater(
+        final long startSearchIndex,
+        final RegionProgress recoveryRegionProgress,
+        final String detail) {
+      return new ReplayLocateDecision(
+          ReplayLocateStatus.RETRY_LATER, startSearchIndex, recoveryRegionProgress, detail);
+    }
+
     protected ReplayLocateStatus getStatus() {
       return status;
     }
@@ -1034,13 +1042,16 @@ public class ConsensusPrefetchingQueue {
     }
   }
 
+  ConsensusSubscriptionPrefetchExecutor currentPrefetchExecutor() {
+    return ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+  }
+
   private ConsensusPrefetchSubtask ensurePrefetchSubtaskBound() {
     if (closeRequested || isClosed) {
       return null;
     }
 
-    final ConsensusSubscriptionPrefetchExecutor currentExecutor =
-        ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+    final ConsensusSubscriptionPrefetchExecutor currentExecutor = currentPrefetchExecutor();
     if (Objects.isNull(currentExecutor)) {
       return null;
     }
@@ -1098,8 +1109,7 @@ public class ConsensusPrefetchingQueue {
       return false;
     }
 
-    final ConsensusSubscriptionPrefetchExecutor currentExecutor =
-        ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+    final ConsensusSubscriptionPrefetchExecutor currentExecutor = currentPrefetchExecutor();
     if (Objects.isNull(currentExecutor)) {
       return false;
     }
@@ -1482,9 +1492,13 @@ public class ConsensusPrefetchingQueue {
         new LinkedHashMap<>(requestedWriterProgress);
     final Set<WriterId> exactVisibleWriterIds = new LinkedHashSet<>();
     Long firstUncoveredLocalSearchIndex = null;
+    long maxVisibleLocalSearchIndex = Long.MIN_VALUE;
 
     while (requests.hasNext()) {
       final IndexedConsensusRequest request = requests.next();
+      if (request.getSearchIndex() >= 0) {
+        maxVisibleLocalSearchIndex = Math.max(maxVisibleLocalSearchIndex, request.getSearchIndex());
+      }
       if (!hasComparableWriterProgress(request)) {
         continue;
       }
@@ -1498,7 +1512,9 @@ public class ConsensusPrefetchingQueue {
         exactVisibleWriterIds.add(writerId);
       }
 
-      if (isRequestCoveredByRegionProgress(request, requestedWriterProgress, seekAfter)) {
+      final boolean covered =
+          isRequestCoveredByRegionProgress(request, requestedWriterProgress, seekAfter);
+      if (covered) {
         continue;
       }
 
@@ -1528,8 +1544,26 @@ public class ConsensusPrefetchingQueue {
           effectiveRecoveryRegionProgress,
           DataNodePipeMessages.MESSAGE_RESOLVED_FIRST_UNCOVERED_REPLAYABLE_WAL_RECORD_CC3A4597);
     }
+    final long currentSearchIndex = consensusReqReader.getCurrentSearchIndex();
+    if (consensusReqReader instanceof WALNode
+        && !((WALNode) consensusReqReader).isAllWALEntriesConsumed()
+        && currentSearchIndex >= FIRST_CONSENSUS_SEARCH_INDEX
+        && maxVisibleLocalSearchIndex < currentSearchIndex) {
+      // A WAL entry can advance the consensus search index before it becomes visible to this scan.
+      // Continue after the visible local range if the WAL buffer is still processing entries. If
+      // the buffer is drained, the retained WAL range may simply end before the current search
+      // index.
+      final long retryStartSearchIndex =
+          maxVisibleLocalSearchIndex >= FIRST_CONSENSUS_SEARCH_INDEX
+              ? Math.min(maxVisibleLocalSearchIndex, currentSearchIndex) + 1L
+              : FIRST_CONSENSUS_SEARCH_INDEX;
+      return ReplayLocateDecision.retryLater(
+          retryStartSearchIndex,
+          effectiveRecoveryRegionProgress,
+          DataNodePipeMessages.MESSAGE_REPLAY_SCAN_DID_NOT_COMPLETE_8896B727);
+    }
     return ReplayLocateDecision.atEnd(
-        nextSearchIndexAfterCurrent(),
+        currentSearchIndex + 1L,
         effectiveRecoveryRegionProgress,
         DataNodePipeMessages
             .MESSAGE_ALL_LOCALLY_REPLAYABLE_WAL_RECORDS_ARE_ALREADY_COVERED_49CD4AF6);
@@ -5211,6 +5245,16 @@ public class ConsensusPrefetchingQueue {
 
     final ReplayLocateDecision replayTarget =
         locateReplayStartForRegionProgress(regionProgress, false);
+    if (replayTarget.getStatus() == ReplayLocateStatus.RETRY_LATER
+        && replayTarget.getStartSearchIndex() >= FIRST_CONSENSUS_SEARCH_INDEX) {
+      seekToResolvedPosition(
+          replayTarget.getStartSearchIndex(),
+          replayTarget.getRecoveryRegionProgress(),
+          "regionProgress",
+          true,
+          -1L);
+      return;
+    }
     switch (replayTarget.getStatus()) {
       case FOUND:
       case AT_END:
@@ -5258,6 +5302,16 @@ public class ConsensusPrefetchingQueue {
       return;
     }
     final ReplayLocateDecision replayTarget = locateReplayStartAfterRegionProgress(regionProgress);
+    if (replayTarget.getStatus() == ReplayLocateStatus.RETRY_LATER
+        && replayTarget.getStartSearchIndex() >= FIRST_CONSENSUS_SEARCH_INDEX) {
+      seekToResolvedPosition(
+          replayTarget.getStartSearchIndex(),
+          replayTarget.getRecoveryRegionProgress(),
+          "regionProgressAfter",
+          explicitSeek,
+          expectedSeekGeneration);
+      return;
+    }
     switch (replayTarget.getStatus()) {
       case FOUND:
       case AT_END:
@@ -5805,6 +5859,12 @@ public class ConsensusPrefetchingQueue {
   }
 
   public RegionProgress computeTailRegionProgress() {
+    return computeTailRegionProgress(-1, -1L);
+  }
+
+  /** Captures this writer's tail positions that were visible before the subscription bind index. */
+  public RegionProgress computeTailRegionProgress(
+      final int localWriterNodeId, final long localWriterSeqExclusive) {
     if (!(consensusReqReader instanceof WALNode)) {
       return new RegionProgress(Collections.emptyMap());
     }
@@ -5818,7 +5878,8 @@ public class ConsensusPrefetchingQueue {
     final Map<WriterId, WriterProgress> tailProgressByWriter = new LinkedHashMap<>();
     final File[] walFiles = WALFileUtils.listAllWALFiles(walNode.getLogDirectory());
     if (Objects.isNull(walFiles) || walFiles.length == 0) {
-      mergeTailProgress(tailProgressByWriter, liveSnapshot.metadata);
+      mergeTailProgress(
+          tailProgressByWriter, liveSnapshot.metadata, localWriterNodeId, localWriterSeqExclusive);
       return new RegionProgress(tailProgressByWriter);
     }
 
@@ -5829,7 +5890,8 @@ public class ConsensusPrefetchingQueue {
         continue;
       }
       try (final ProgressWALReader reader = openProgressWALReader(walFile)) {
-        mergeTailProgress(tailProgressByWriter, reader.getMetaData());
+        mergeTailProgress(
+            tailProgressByWriter, reader.getMetaData(), localWriterNodeId, localWriterSeqExclusive);
       } catch (final IOException e) {
         LOGGER.warn(
             DataNodePipeMessages
@@ -5839,7 +5901,8 @@ public class ConsensusPrefetchingQueue {
             e);
       }
     }
-    mergeTailProgress(tailProgressByWriter, liveSnapshot.metadata);
+    mergeTailProgress(
+        tailProgressByWriter, liveSnapshot.metadata, localWriterNodeId, localWriterSeqExclusive);
     return new RegionProgress(tailProgressByWriter);
   }
 
@@ -5940,7 +6003,10 @@ public class ConsensusPrefetchingQueue {
   }
 
   private void mergeTailProgress(
-      final Map<WriterId, WriterProgress> tailProgressByWriter, final WALMetaData metadata) {
+      final Map<WriterId, WriterProgress> tailProgressByWriter,
+      final WALMetaData metadata,
+      final int localWriterNodeId,
+      final long localWriterSeqExclusive) {
     if (Objects.isNull(metadata)) {
       return;
     }
@@ -5952,7 +6018,11 @@ public class ConsensusPrefetchingQueue {
       final int writerNodeId = nodeIds.get(i);
       final long physicalTime = physicalTimes.get(i);
       final long localSeq = localSeqs.get(i);
-      if (writerNodeId < 0 || physicalTime < 0L || localSeq < 0L) {
+      if (writerNodeId < 0
+          || physicalTime < 0L
+          || localSeq < 0L
+          || (localWriterNodeId >= 0
+              && (writerNodeId != localWriterNodeId || localSeq >= localWriterSeqExclusive))) {
         continue;
       }
 
@@ -6911,8 +6981,7 @@ public class ConsensusPrefetchingQueue {
     if (Objects.nonNull(inFlightExecutor) && !inFlightExecutor.isShutdown()) {
       return;
     }
-    final ConsensusSubscriptionPrefetchExecutor executor =
-        ConsensusSubscriptionPrefetchExecutorManager.getInstance().getExecutor();
+    final ConsensusSubscriptionPrefetchExecutor executor = currentPrefetchExecutor();
     if (Objects.isNull(executor)
         || !activeRuntimeRefreshExecutor.compareAndSet(inFlightExecutor, executor)) {
       return;

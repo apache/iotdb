@@ -94,8 +94,14 @@ public class SubscriptionConsumerHeartbeatIsolationTest {
         providers.releaseReadLock();
       }
 
-      providers.heartbeat(consumer);
-      Thread.sleep(100L);
+      // The provider signals the latch before its in-flight marker is cleared. A heartbeat
+      // scheduled in that window is coalesced, so keep ticking while provider one is blocked.
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (consumer.getHeartbeatCount(2) < healthyProviderInitialHeartbeatCount + 2
+          && System.nanoTime() < deadline) {
+        providers.heartbeat(consumer);
+        Thread.sleep(10L);
+      }
       Assert.assertEquals(blockedProviderInitialHeartbeatCount + 1, consumer.getHeartbeatCount(1));
       Assert.assertTrue(consumer.getHeartbeatCount(2) >= healthyProviderInitialHeartbeatCount + 2);
     } finally {
