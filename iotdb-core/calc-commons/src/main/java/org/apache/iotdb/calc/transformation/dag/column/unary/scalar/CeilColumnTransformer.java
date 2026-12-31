@@ -54,6 +54,13 @@ public class CeilColumnTransformer extends UnaryColumnTransformer {
   }
 
   private void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    columnBuilder.writeDouble(Math.ceil(getChildType().getDouble(column, i)));
+    // an integer column is its own ceil: keep the widening fast path without Math.ceil
+    Type childType = getChildType();
+    switch (childType.getTypeEnum()) {
+      case INT32 -> columnBuilder.writeDouble(childType.getInt(column, i));
+      case INT64, TIMESTAMP -> columnBuilder.writeDouble(childType.getLong(column, i));
+      case FLOAT -> columnBuilder.writeDouble(Math.ceil(childType.getFloat(column, i)));
+      default -> columnBuilder.writeDouble(Math.ceil(childType.getDouble(column, i)));
+    }
   }
 }

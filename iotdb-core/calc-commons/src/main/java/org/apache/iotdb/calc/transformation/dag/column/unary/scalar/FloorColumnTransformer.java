@@ -54,6 +54,13 @@ public class FloorColumnTransformer extends UnaryColumnTransformer {
   }
 
   private void transform(Column column, ColumnBuilder columnBuilder, int i) {
-    columnBuilder.writeDouble(Math.floor(getChildType().getDouble(column, i)));
+    // an integer column is its own floor: keep the widening fast path without Math.floor
+    Type childType = getChildType();
+    switch (childType.getTypeEnum()) {
+      case INT32 -> columnBuilder.writeDouble(childType.getInt(column, i));
+      case INT64, TIMESTAMP -> columnBuilder.writeDouble(childType.getLong(column, i));
+      case FLOAT -> columnBuilder.writeDouble(Math.floor(childType.getFloat(column, i)));
+      default -> columnBuilder.writeDouble(Math.floor(childType.getDouble(column, i)));
+    }
   }
 }

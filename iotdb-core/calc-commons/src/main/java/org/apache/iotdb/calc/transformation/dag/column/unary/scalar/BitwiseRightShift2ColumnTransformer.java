@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
+import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
@@ -26,6 +27,7 @@ import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.TypeEnum;
+import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 public class BitwiseRightShift2ColumnTransformer extends AbstractBitwise2ColumnTransformer {
 
@@ -39,21 +41,29 @@ public class BitwiseRightShift2ColumnTransformer extends AbstractBitwise2ColumnT
       Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, int i) {
     Type leftType = getLeftTransformer().getType();
     Type rightType = getRightTransformer().getType();
-    if (leftType.getTypeEnum() == TypeEnum.INT32) {
+    TypeEnum leftEnum = leftType.getTypeEnum();
+    TypeEnum rightEnum = rightType.getTypeEnum();
+    if ((leftEnum != TypeEnum.INT32 && leftEnum != TypeEnum.INT64)
+        || (rightEnum != TypeEnum.INT32 && rightEnum != TypeEnum.INT64)) {
+      throw new UnSupportedDataTypeException(
+              CalcMessages.UNSUPPORTED_DATA_TYPE + leftEnum + " / " + rightEnum)
+          .setChecked(true);
+    }
+    if (leftEnum == TypeEnum.INT32) {
       int leftValue = leftType.getInt(leftColumn, i);
-      if (rightType.getTypeEnum() == TypeEnum.INT32) {
+      if (rightEnum == TypeEnum.INT32) {
         int rightValue = rightType.getInt(rightColumn, i);
         columnBuilder.writeInt(BitwiseUtils.bitwiseRightShiftTransform(leftValue, rightValue));
-      } else if (rightType.getTypeEnum() == TypeEnum.INT64) {
+      } else if (rightEnum == TypeEnum.INT64) {
         long rightValue = rightType.getLong(rightColumn, i);
         columnBuilder.writeInt(BitwiseUtils.bitwiseRightShiftTransform(leftValue, rightValue));
       }
-    } else if (leftType.getTypeEnum() == TypeEnum.INT64) {
+    } else if (leftEnum == TypeEnum.INT64) {
       long leftValue = leftType.getLong(leftColumn, i);
-      if (rightType.getTypeEnum() == TypeEnum.INT32) {
+      if (rightEnum == TypeEnum.INT32) {
         int rightValue = rightType.getInt(rightColumn, i);
         columnBuilder.writeLong(BitwiseUtils.bitwiseRightShiftTransform(leftValue, rightValue));
-      } else if (rightType.getTypeEnum() == TypeEnum.INT64) {
+      } else if (rightEnum == TypeEnum.INT64) {
         long rightValue = rightType.getLong(rightColumn, i);
         columnBuilder.writeLong(BitwiseUtils.bitwiseRightShiftTransform(leftValue, rightValue));
       }

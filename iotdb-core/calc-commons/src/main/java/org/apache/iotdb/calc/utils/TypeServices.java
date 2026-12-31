@@ -1079,8 +1079,11 @@ public class TypeServices {
                 (column, builder, position) ->
                     builder.writeLong(Math.abs(type.getLong(column, position)));
             case BOOLEAN, DATE, TEXT, STRING, BLOB, OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
-                // unsupported input type: leave the row unwritten, same as before
-                (column, builder, position) -> {};
+                (column, builder, position) -> {
+                  throw new UnSupportedDataTypeException(
+                          CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
+                      .setChecked(true);
+                };
           };
 
   /**
@@ -1114,8 +1117,11 @@ public class TypeServices {
                 ROW,
                 UNKNOWN,
                 VECTOR ->
-                // unsupported input type: leave the row unwritten, same as before
-                (column, builder, position) -> {};
+                (column, builder, position) -> {
+                  throw new UnSupportedDataTypeException(
+                          CalcMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
+                      .setChecked(true);
+                };
           };
 
   /** Writes a statistics value into a reusable primitive result. */

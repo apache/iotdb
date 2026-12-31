@@ -19,12 +19,14 @@
 
 package org.apache.iotdb.calc.transformation.dag.column.unary.scalar;
 
+import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.util.BitwiseUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 public class BitwiseLeftShiftColumnTransformer extends AbstractBitwiseColumnTransformer {
 
@@ -43,9 +45,10 @@ public class BitwiseLeftShiftColumnTransformer extends AbstractBitwiseColumnTran
       case INT64 ->
           columnBuilder.writeLong(
               BitwiseUtils.bitwiseLeftShiftTransform(childType.getLong(column, i), rightValue));
-      default -> {
-        // unsupported input type: leave the row unwritten
-      }
+      default ->
+          throw new UnSupportedDataTypeException(
+                  CalcMessages.UNSUPPORTED_DATA_TYPE + childType.getTypeEnum())
+              .setChecked(true);
     }
   }
 }
