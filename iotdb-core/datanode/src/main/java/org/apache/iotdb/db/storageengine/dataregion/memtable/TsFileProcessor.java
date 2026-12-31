@@ -138,9 +138,6 @@ import static org.apache.iotdb.db.queryengine.metric.QueryResourceMetricSet.WORK
 @SuppressWarnings("java:S1135") // ignore todos
 public class TsFileProcessor {
 
-  private static final long ALIGNED_FIELD_METADATA_BYTES =
-      ChunkMetadata.calculateRamSize(AlignedPath.VECTOR_PLACEHOLDER, TSDataType.VECTOR);
-
   private static final int TABLE_SCHEMA_REGISTRATION_MAX_ATTEMPTS = 3;
 
   /**
@@ -955,170 +952,6 @@ public class TsFileProcessor {
     return new WriteMemoryDelta(memTableIncrement, textDataIncrement, chunkMetadataIncrement);
   }
 
-<<<<<<< HEAD
-  @SuppressWarnings("squid:S3776") // high Cognitive Complexity
-  private WriteMemoryDelta checkAlignedMemCostAndAddToTspInfoForRow(
-      IDeviceID deviceId,
-      String[] measurements,
-      TSDataType[] dataTypes,
-      Object[] values,
-      TsTableColumnCategory[] columnCategories)
-      throws WriteProcessException {
-    // Fixed-size TVList structures and materialized value primitive arrays.
-    long memTableIncrement = 0L;
-    // Variable-length payload retained by Binary values.
-    long textDataIncrement = 0L;
-    // ChunkMetadata entries created for newly introduced writable fields.
-    long chunkMetadataIncrement = 0L;
-
-    IWritableMemChunk memChunk =
-        workMemTable.getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
-    if (memChunk == null) {
-      TSDataType[] writableFieldDataTypes =
-          getWritableFieldDataTypes(measurements, dataTypes, values, columnCategories);
-      // A new aligned device creates one value ChunkMetadata entry for each writable field.
-      chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES * writableFieldDataTypes.length;
-      // The first row creates the first aligned TVList block. All writable fields have a non-null
-      // value, so this includes the timestamp array, value primitive arrays, array headers, and
-      // ArrayList references for that block.
-      memTableIncrement += AlignedTVList.alignedTvListArrayMemCost(writableFieldDataTypes, null);
-    } else {
-      // For existed device of this mem table
-      AlignedWritableMemChunk alignedMemChunk = (AlignedWritableMemChunk) memChunk;
-      int currentPointNum = alignedMemChunk.alignedListSize();
-      int targetArrayIndex = currentPointNum / PrimitiveArrayManager.ARRAY_SIZE;
-      for (int i = 0; dataTypes != null && i < dataTypes.length; i++) {
-        // Skip failed Measurements
-        if (!isWritableFieldMeasurement(measurements, dataTypes, values, columnCategories, i)) {
-          continue;
-        }
-
-        if (!isValueArrayMaterialized(alignedMemChunk, measurements[i], targetArrayIndex)) {
-          if (!alignedMemChunk.containsMeasurement(measurements[i])) {
-            chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES;
-          }
-          // The non-null value materializes this column's primitive array in the target block.
-          // Null historical placeholders are not charged.
-          memTableIncrement += AlignedTVList.valueListArrayMemCost(dataTypes[i]);
-        }
-      }
-      if ((currentPointNum % PrimitiveArrayManager.ARRAY_SIZE) == 0) {
-        // Starting a block allocates its timestamp array and optional sort-index array. Value
-        // arrays and their references are charged above only for written columns.
-        memTableIncrement +=
-            alignedMemChunk.getWorkingTVList().alignedTvListArrayMemCostWithoutPrimitiveArrays();
-      }
-    }
-    for (int i = 0; dataTypes != null && i < dataTypes.length; i++) {
-      if (isWritableFieldMeasurement(measurements, dataTypes, values, columnCategories, i)
-          && dataTypes[i].isBinary()) {
-        // Binary values keep their variable-length content outside the fixed Binary[] array.
-        textDataIncrement += MemUtils.getBinarySize((Binary) values[i]);
-      }
-    }
-    updateMemoryInfo(memTableIncrement, chunkMetadataIncrement, textDataIncrement);
-    return new WriteMemoryDelta(memTableIncrement, textDataIncrement, chunkMetadataIncrement);
-  }
-
-  @SuppressWarnings("squid:S3776") // high Cognitive Complexity
-  private WriteMemoryDelta checkAlignedMemCostAndAddToTspInfoForRows(
-      List<InsertRowNode> insertRowNodeList) throws WriteProcessException {
-    // Fixed-size TVList structures and materialized value primitive arrays.
-    long memTableIncrement = 0L;
-    // Variable-length payload retained by Binary values.
-    long textDataIncrement = 0L;
-    // ChunkMetadata entries created for newly introduced writable fields.
-    long chunkMetadataIncrement = 0L;
-    // device -> (measurements -> datatype, adding aligned TVList size)
-    Map<IDeviceID, Pair<Map<String, TSDataType>, Integer>> increasingMemTableInfo = new HashMap<>();
-    Map<IDeviceID, Map<String, Set<Integer>>> materializedArraysInCurrentBatch = new HashMap<>();
-    for (InsertRowNode insertRowNode : insertRowNodeList) {
-      IDeviceID deviceId = insertRowNode.getDeviceID();
-      TSDataType[] dataTypes = insertRowNode.getDataTypes();
-      Object[] values = insertRowNode.getValues();
-      String[] measurements = insertRowNode.getMeasurements();
-
-      IWritableMemChunk memChunk =
-          workMemTable.getWritableMemChunk(deviceId, AlignedPath.VECTOR_PLACEHOLDER);
-      if (memChunk == null && !increasingMemTableInfo.containsKey(deviceId)) {
-        TSDataType[] writableFieldDataTypes =
-            getWritableFieldDataTypes(
-                measurements, dataTypes, values, insertRowNode.getColumnCategories());
-        Pair<Map<String, TSDataType>, Integer> addingPointNumInfo =
-            increasingMemTableInfo.computeIfAbsent(deviceId, k -> new Pair<>(new HashMap<>(), 0));
-        // The first row of a new aligned device creates one value ChunkMetadata entry for each
-        // writable field.
-        chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES * writableFieldDataTypes.length;
-        // The first row creates the first complete aligned TVList block: timestamp array, value
-        // primitive arrays for the writable fields, headers, and references.
-        memTableIncrement += AlignedTVList.alignedTvListArrayMemCost(writableFieldDataTypes, null);
-        for (int i = 0; dataTypes != null && i < dataTypes.length; i++) {
-          // Skip failed Measurements
-          if (!isWritableFieldMeasurement(
-              measurements, dataTypes, values, insertRowNode.getColumnCategories(), i)) {
-            continue;
-          }
-          addingPointNumInfo.left.put(measurements[i], dataTypes[i]);
-          materializedArraysInCurrentBatch
-              .computeIfAbsent(deviceId, key -> new HashMap<>())
-              .computeIfAbsent(measurements[i], key -> new HashSet<>())
-              .add(0);
-        }
-        addingPointNumInfo.setRight(1);
-
-      } else {
-        // For existed device of this mem table
-        AlignedWritableMemChunk alignedMemChunk = (AlignedWritableMemChunk) memChunk;
-        int currentChunkPointNum = alignedMemChunk == null ? 0 : alignedMemChunk.alignedListSize();
-        Pair<Map<String, TSDataType>, Integer> addingPointNumInfo =
-            increasingMemTableInfo.computeIfAbsent(deviceId, k -> new Pair<>(new HashMap<>(), 0));
-        int addingPointNum = addingPointNumInfo.getRight();
-        int pointNumBeforeCurrentRow = currentChunkPointNum + addingPointNum;
-        int targetArrayIndex = pointNumBeforeCurrentRow / PrimitiveArrayManager.ARRAY_SIZE;
-        for (int i = 0; dataTypes != null && i < dataTypes.length; i++) {
-          // Skip failed Measurements
-          if (!isWritableFieldMeasurement(
-              measurements, dataTypes, values, insertRowNode.getColumnCategories(), i)) {
-            continue;
-          }
-
-          // Extending the column of aligned mem chunk
-          boolean currentMemChunkContainsMeasurement =
-              alignedMemChunk != null && alignedMemChunk.containsMeasurement(measurements[i]);
-          if (!currentMemChunkContainsMeasurement
-              && !addingPointNumInfo.left.containsKey(measurements[i])) {
-            chunkMetadataIncrement += ALIGNED_FIELD_METADATA_BYTES;
-            addingPointNumInfo.left.put(measurements[i], dataTypes[i]);
-          }
-          Set<Integer> materializedArrayIndexes =
-              materializedArraysInCurrentBatch
-                  .computeIfAbsent(deviceId, key -> new HashMap<>())
-                  .computeIfAbsent(measurements[i], key -> new HashSet<>());
-          if (!isValueArrayMaterialized(alignedMemChunk, measurements[i], targetArrayIndex)
-              && materializedArrayIndexes.add(targetArrayIndex)) {
-            // Charge a value array and its reference exactly once when this batch first writes a
-            // non-null value to the column in the target block.
-            memTableIncrement += AlignedTVList.valueListArrayMemCost(dataTypes[i]);
-          }
-        }
-        if ((pointNumBeforeCurrentRow % PrimitiveArrayManager.ARRAY_SIZE) == 0) {
-          if (alignedMemChunk == null) {
-            // A device created earlier in this batch starts another timestamp block. Value arrays
-            // and their references are charged only when materialized.
-            memTableIncrement +=
-                AlignedTVList.alignedTvListArrayMemCostWithoutPrimitiveArrays(
-                    addingPointNumInfo.left.values().toArray(new TSDataType[0]), null);
-          } else {
-            // An existing aligned TVList starts another timestamp block. Value arrays and their
-            // references are charged only when materialized.
-            memTableIncrement +=
-                alignedMemChunk
-                    .getWorkingTVList()
-                    .alignedTvListArrayMemCostWithoutPrimitiveArrays();
-          }
-        }
-        addingPointNumInfo.setRight(addingPointNum + 1);
-=======
   private WriteMemoryDelta checkAlignedMemCostAndAddToTspInfoForRows(
       List<InsertRowNode> insertRowNodeList) throws WriteProcessException {
     WriteMemoryDelta delta = new WriteMemoryDelta();
@@ -1134,7 +967,6 @@ public class TsFileProcessor {
       int offset = state.workingRowCount % PrimitiveArrayManager.ARRAY_SIZE;
       if (offset == 0) {
         delta.arrayBytes += state.startBlock(state.workingRowCount);
->>>>>>> origin/master
       }
       TSDataType[] types = row.getDataTypes();
       String[] measurements = row.getMeasurements();
