@@ -509,19 +509,15 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
       consumerConfig.setConsumerGroupId(consumerGroupId);
     }
 
-    if (Objects.isNull(existedConsumerConfig)) {
-      consumerConfigThreadLocal.set(consumerConfig);
-    } else {
-      if (!existedConsumerConfig.equals(consumerConfig)) {
-        LOGGER.warn(
-            DataNodePipeMessages
-                .PIPE_LOG_SUBSCRIPTION_DETECT_STALE_CONSUMER_CONFIG_WHEN_HANDSHAKING_B0196DB8,
-            existedConsumerConfig,
-            consumerConfig);
-        // drop stale consumer
-        dropConsumer(existedConsumerConfig);
-        consumerConfigThreadLocal.set(consumerConfig);
-      }
+    if (Objects.nonNull(existedConsumerConfig) && !existedConsumerConfig.equals(consumerConfig)) {
+      LOGGER.warn(
+          DataNodePipeMessages
+              .PIPE_LOG_SUBSCRIPTION_DETECT_STALE_CONSUMER_CONFIG_WHEN_HANDSHAKING_B0196DB8,
+          existedConsumerConfig,
+          consumerConfig);
+      // Drop the previous consumer before replacing its validated config.
+      dropConsumer(existedConsumerConfig);
+      consumerConfigThreadLocal.remove();
     }
 
     // create consumer if not existed
@@ -541,6 +537,7 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
     SubscriptionAgent.consumer().ensureConsumerGroupBroker(consumerGroupId);
 
     activateConsumer(consumerConfig);
+    consumerConfigThreadLocal.set(consumerConfig);
 
     final int dataNodeId = IoTDBDescriptor.getInstance().getConfig().getDataNodeId();
     LOGGER.info(
@@ -588,14 +585,19 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
                 consumerConfig.getConsumerGroupId(), consumerConfig.getConsumerId());
 
     final TSStatus ownerStatus =
-        SubscriptionAgent.topic().checkTopicOwners(consumerConfig, subscribedTopicNames);
+        SubscriptionAgent.topic()
+            .checkTopicOwners(consumerConfig, subscribedTopicNames, isTableModel(consumerConfig));
     if (ownerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return PipeSubscribeHeartbeatResp.toTPipeSubscribeResp(ownerStatus);
     }
 
     final TSStatus readPermissionStatus =
         SubscriptionAgent.topic()
-            .checkTopicReadPermissions(authenticatedUsername, consumerConfig, subscribedTopicNames);
+            .checkTopicReadPermissions(
+                authenticatedUsername,
+                consumerConfig,
+                subscribedTopicNames,
+                isTableModel(consumerConfig));
     if (readPermissionStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return PipeSubscribeHeartbeatResp.toTPipeSubscribeResp(readPermissionStatus);
     }
@@ -725,13 +727,15 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
     // subscribe topics
     final Set<String> topicNames = req.getTopicNames();
     final TSStatus ownerStatus =
-        SubscriptionAgent.topic().checkTopicOwners(consumerConfig, topicNames);
+        SubscriptionAgent.topic()
+            .checkTopicOwners(consumerConfig, topicNames, isTableModel(consumerConfig));
     if (ownerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return PipeSubscribeSubscribeResp.toTPipeSubscribeResp(ownerStatus);
     }
     final TSStatus readPermissionStatus =
         SubscriptionAgent.topic()
-            .checkTopicReadPermissions(authenticatedUsername, consumerConfig, topicNames);
+            .checkTopicReadPermissions(
+                authenticatedUsername, consumerConfig, topicNames, isTableModel(consumerConfig));
     if (readPermissionStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return PipeSubscribeSubscribeResp.toTPipeSubscribeResp(readPermissionStatus);
     }
@@ -846,14 +850,19 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
           final Set<String> topicNamesToCheck = new HashSet<>(pollTopicNames);
           topicNamesToCheck.removeIf(topicName -> !subscribedTopicNames.contains(topicName));
           final TSStatus ownerStatus =
-              SubscriptionAgent.topic().checkTopicOwners(consumerConfig, topicNamesToCheck);
+              SubscriptionAgent.topic()
+                  .checkTopicOwners(
+                      consumerConfig, topicNamesToCheck, isTableModel(consumerConfig));
           if (ownerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
             return PipeSubscribePollResp.toTPipeSubscribeResp(ownerStatus, Collections.emptyList());
           }
           final TSStatus readPermissionStatus =
               SubscriptionAgent.topic()
                   .checkTopicReadPermissions(
-                      authenticatedUsername, consumerConfig, topicNamesToCheck);
+                      authenticatedUsername,
+                      consumerConfig,
+                      topicNamesToCheck,
+                      isTableModel(consumerConfig));
           if (readPermissionStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
             return PipeSubscribePollResp.toTPipeSubscribeResp(
                 readPermissionStatus, Collections.emptyList());
@@ -871,7 +880,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
               SubscriptionAgent.topic()
                   .checkTopicOwner(
                       consumerConfig,
-                      ((PollFilePayload) request.getPayload()).getCommitContext().getTopicName());
+                      ((PollFilePayload) request.getPayload()).getCommitContext().getTopicName(),
+                      isTableModel(consumerConfig));
           if (tsFileOwnerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
             return PipeSubscribePollResp.toTPipeSubscribeResp(
                 tsFileOwnerStatus, Collections.emptyList());
@@ -883,7 +893,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
                   .checkTopicReadPermissions(
                       authenticatedUsername,
                       consumerConfig,
-                      Collections.singleton(tsFileTopicName));
+                      Collections.singleton(tsFileTopicName),
+                      isTableModel(consumerConfig));
           if (tsFileReadPermissionStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
             return PipeSubscribePollResp.toTPipeSubscribeResp(
                 tsFileReadPermissionStatus, Collections.emptyList());
@@ -897,9 +908,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
               SubscriptionAgent.topic()
                   .checkTopicOwner(
                       consumerConfig,
-                      ((PollTabletsPayload) request.getPayload())
-                          .getCommitContext()
-                          .getTopicName());
+                      ((PollTabletsPayload) request.getPayload()).getCommitContext().getTopicName(),
+                      isTableModel(consumerConfig));
           if (tabletsOwnerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
             return PipeSubscribePollResp.toTPipeSubscribeResp(
                 tabletsOwnerStatus, Collections.emptyList());
@@ -911,7 +921,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
                   .checkTopicReadPermissions(
                       authenticatedUsername,
                       consumerConfig,
-                      Collections.singleton(tabletsTopicName));
+                      Collections.singleton(tabletsTopicName),
+                      isTableModel(consumerConfig));
           if (tabletsReadPermissionStatus.getCode()
               != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
             return PipeSubscribePollResp.toTPipeSubscribeResp(
@@ -1125,7 +1136,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
                 consumerConfig,
                 commitContexts.stream()
                     .map(SubscriptionCommitContext::getTopicName)
-                    .collect(Collectors.toSet()));
+                    .collect(Collectors.toSet()),
+                isTableModel(consumerConfig));
     if (ownerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return PipeSubscribeCommitResp.toTPipeSubscribeResp(ownerStatus);
     }
@@ -1343,7 +1355,8 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
     // move the position after an ownership transfer (otherwise it could corrupt the new owner's
     // recovery point). This must be guarded just like commit.
     final TSStatus ownerStatus =
-        SubscriptionAgent.topic().checkTopicOwner(consumerConfig, topicName);
+        SubscriptionAgent.topic()
+            .checkTopicOwner(consumerConfig, topicName, isTableModel(consumerConfig));
     if (ownerStatus.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
       return PipeSubscribeSeekResp.toTPipeSubscribeResp(ownerStatus);
     }
@@ -1704,9 +1717,9 @@ public class SubscriptionReceiverV1 implements SubscriptionReceiver {
     if (SubscriptionAgent.consumer().containsConsumerGroup(consumerGroupId)) {
       return SubscriptionAgent.consumer().isTableModel(consumerGroupId);
     }
-    // The handshake can create the consumer group in ConfigNode before its local metadata reaches
-    // this DataNode. Use the dialect supplied by the handshake until the local group metadata is
-    // available, then keep the persisted group model authoritative.
+    // A successful handshake reaches this point only after ConfigNode has accepted createConsumer.
+    // ConfigNode validates dialect consistency for an existing group, so the handshake dialect is
+    // the accepted model while its metadata push is still in flight.
     return SystemConstant.SQL_DIALECT_TABLE_VALUE.equalsIgnoreCase(consumerConfig.getSqlDialect());
   }
 }

@@ -453,8 +453,8 @@ public class SubscriptionTopicAgent {
     }
   }
 
-  public TSStatus checkTopicOwner(final ConsumerConfig consumerConfig, final String topicName) {
-    final boolean tableModel = isTableModel(consumerConfig);
+  public TSStatus checkTopicOwner(
+      final ConsumerConfig consumerConfig, final String topicName, final boolean tableModel) {
     acquireReadLock();
     try {
       final TopicMeta topicMeta = topicMetaKeeper.getTopicMeta(topicName, tableModel);
@@ -516,9 +516,11 @@ public class SubscriptionTopicAgent {
   }
 
   public TSStatus checkTopicOwners(
-      final ConsumerConfig consumerConfig, final Iterable<String> topicNames) {
+      final ConsumerConfig consumerConfig,
+      final Iterable<String> topicNames,
+      final boolean tableModel) {
     for (final String topicName : topicNames) {
-      final TSStatus status = checkTopicOwner(consumerConfig, topicName);
+      final TSStatus status = checkTopicOwner(consumerConfig, topicName, tableModel);
       if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
         return status;
       }
@@ -528,17 +530,19 @@ public class SubscriptionTopicAgent {
 
   /**
    * Check that the authenticated session can read all data covered by the requested topics.
-   * ConsumerConfig is client-controlled, so its SQL dialect must not determine the topic model.
+   *
+   * <p>The caller supplies the resolved model so missing local consumer-group metadata cannot make
+   * a table topic appear absent during the permission check.
    */
   public TSStatus checkTopicReadPermissions(
       final String username,
       final ConsumerConfig consumerConfig,
-      final Iterable<String> topicNames) {
+      final Iterable<String> topicNames,
+      final boolean tableModel) {
     if (Objects.isNull(username)) {
       return RpcUtils.getStatus(TSStatusCode.NO_PERMISSION);
     }
 
-    final boolean tableModel = isTableModel(consumerConfig);
     acquireReadLock();
     try {
       for (final String topicName : topicNames) {
@@ -669,11 +673,5 @@ public class SubscriptionTopicAgent {
     } finally {
       releaseWriteLock();
     }
-  }
-
-  private static boolean isTableModel(final ConsumerConfig consumerConfig) {
-    final String consumerGroupId = consumerConfig.getConsumerGroupId();
-    return Objects.nonNull(consumerGroupId)
-        && SubscriptionAgent.consumer().isTableModel(consumerGroupId);
   }
 }

@@ -911,17 +911,17 @@ public class SubscriptionReceiverV1Test {
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           SubscriptionAgent.topic()
-              .checkTopicOwner(createConsumerConfig(1_000L, "owner1", 7L), topicName)
+              .checkTopicOwner(createConsumerConfig(1_000L, "owner1", 7L), topicName, false)
               .getCode());
       Assert.assertEquals(
           TSStatusCode.SUBSCRIPTION_OWNER_FENCED.getStatusCode(),
           SubscriptionAgent.topic()
-              .checkTopicOwner(createConsumerConfig(1_000L, "owner2", 7L), topicName)
+              .checkTopicOwner(createConsumerConfig(1_000L, "owner2", 7L), topicName, false)
               .getCode());
       Assert.assertEquals(
           TSStatusCode.SUBSCRIPTION_OWNER_REQUIRED.getStatusCode(),
           SubscriptionAgent.topic()
-              .checkTopicOwner(createConsumerConfig(1_000L), topicName)
+              .checkTopicOwner(createConsumerConfig(1_000L), topicName, false)
               .getCode());
     } finally {
       SubscriptionAgent.topic().handleDropTopic(topicName);
@@ -939,7 +939,7 @@ public class SubscriptionReceiverV1Test {
     try {
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName).getCode());
+          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName, false).getCode());
 
       final TopicMeta transferredTopicMeta = topicMeta.deepCopy();
       transferredTopicMeta.transferOwner("owner2", 6L);
@@ -947,25 +947,25 @@ public class SubscriptionReceiverV1Test {
 
       Assert.assertEquals(
           TSStatusCode.SUBSCRIPTION_OWNER_FENCED.getStatusCode(),
-          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName).getCode());
+          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName, false).getCode());
       Assert.assertEquals(
           TSStatusCode.SUBSCRIPTION_OWNER_FENCED.getStatusCode(),
           SubscriptionAgent.topic()
-              .checkTopicOwners(oldOwnerConsumer, Collections.singleton(topicName))
+              .checkTopicOwners(oldOwnerConsumer, Collections.singleton(topicName), false)
               .getCode());
       Assert.assertNotNull(
           SubscriptionAgent.topic()
               .handleSingleTopicMetaChanges(createTopicMeta(topicName, "owner1", 5L)));
       Assert.assertEquals(
           TSStatusCode.SUBSCRIPTION_OWNER_FENCED.getStatusCode(),
-          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName).getCode());
+          SubscriptionAgent.topic().checkTopicOwner(oldOwnerConsumer, topicName, false).getCode());
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
-          SubscriptionAgent.topic().checkTopicOwner(newOwnerConsumer, topicName).getCode());
+          SubscriptionAgent.topic().checkTopicOwner(newOwnerConsumer, topicName, false).getCode());
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           SubscriptionAgent.topic()
-              .checkTopicOwners(newOwnerConsumer, Collections.singleton(topicName))
+              .checkTopicOwners(newOwnerConsumer, Collections.singleton(topicName), false)
               .getCode());
     } finally {
       SubscriptionAgent.topic().handleDropTopic(topicName);
