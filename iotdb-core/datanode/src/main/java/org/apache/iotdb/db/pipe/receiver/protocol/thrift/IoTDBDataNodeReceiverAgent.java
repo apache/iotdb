@@ -41,6 +41,13 @@ public class IoTDBDataNodeReceiverAgent extends IoTDBReceiverAgent {
   }
 
   @Override
+  protected byte getReceiverVersion(final byte requestVersion) {
+    return requestVersion == IoTDBSinkRequestVersion.VERSION_3.getVersion()
+        ? IoTDBSinkRequestVersion.VERSION_1.getVersion()
+        : requestVersion;
+  }
+
+  @Override
   protected IoTDBReceiver getReceiverWithSpecifiedClient(final String key) {
     return key == null ? receiverThreadLocal.get() : receiverMap.get(key);
   }

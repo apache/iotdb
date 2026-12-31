@@ -636,18 +636,22 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
     final long uncompressedSize = bytes.length;
     bytes = compressIfNeeded(bytes);
 
-    final double compressionRatio =
-        uncompressedSize == 0 ? 1 : (double) bytes.length / uncompressedSize;
-    for (final Map.Entry<Pair<String, Long>, Long> entry : pipe2BytesAccumulated.entrySet()) {
-      if (!rateLimitIfNeededAndCheckPipeAlive(
-          entry.getKey().getLeft(),
-          entry.getKey().getRight(),
-          socket.getEndPoint(),
-          (long) (entry.getValue() * compressionRatio))) {
-        return true;
-      }
-    }
-    return sendBytes(socket, bytes);
+    return sendBytesWithRateLimitCheck(
+        socket,
+        bytes,
+        size -> {
+          final double wireRatio = uncompressedSize == 0 ? 1 : (double) size / uncompressedSize;
+          for (final Map.Entry<Pair<String, Long>, Long> entry : pipe2BytesAccumulated.entrySet()) {
+            if (!rateLimitIfNeededAndCheckPipeAlive(
+                entry.getKey().getLeft(),
+                entry.getKey().getRight(),
+                socket.getEndPoint(),
+                (long) (entry.getValue() * wireRatio))) {
+              return false;
+            }
+          }
+          return true;
+        });
   }
 
   private boolean sendWeighted(
@@ -655,16 +659,21 @@ public class IoTDBDataRegionAirGapSink extends IoTDBDataNodeAirGapSink {
       throws IOException {
     bytes = compressIfNeeded(bytes);
 
-    for (final Map.Entry<Pair<String, Long>, Double> entry : pipe2WeightMap.entrySet()) {
-      if (!rateLimitIfNeededAndCheckPipeAlive(
-          entry.getKey().getLeft(),
-          entry.getKey().getRight(),
-          socket.getEndPoint(),
-          (long) (bytes.length * entry.getValue()))) {
-        return true;
-      }
-    }
-    return sendBytes(socket, bytes);
+    return sendBytesWithRateLimitCheck(
+        socket,
+        bytes,
+        size -> {
+          for (final Map.Entry<Pair<String, Long>, Double> entry : pipe2WeightMap.entrySet()) {
+            if (!rateLimitIfNeededAndCheckPipeAlive(
+                entry.getKey().getLeft(),
+                entry.getKey().getRight(),
+                socket.getEndPoint(),
+                (long) (size * entry.getValue()))) {
+              return false;
+            }
+          }
+          return true;
+        });
   }
 
   private boolean arePipeGenerationsAlive(final Map<Pair<String, Long>, ?> pipeName2InfoMap) {

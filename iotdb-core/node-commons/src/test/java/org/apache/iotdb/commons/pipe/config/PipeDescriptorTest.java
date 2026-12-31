@@ -35,6 +35,7 @@ public class PipeDescriptorTest {
   private int originalRequestSliceThresholdBytes;
   private int originalPreAuthCompressedMaxDecompressedLengthInBytes;
   private int originalAirGapUdpSocketBufferSizeInBytes;
+  private int originalAirGapUdpMaxPendingRequestCount;
 
   @Before
   public void setUp() {
@@ -43,6 +44,8 @@ public class PipeDescriptorTest {
         config.getPipeAirGapReceiverPreAuthCompressedMaxDecompressedLengthInBytes();
     originalAirGapUdpSocketBufferSizeInBytes =
         config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes();
+    originalAirGapUdpMaxPendingRequestCount =
+        config.getPipeAirGapReceiverUdpMaxPendingRequestCount();
   }
 
   @After
@@ -52,6 +55,7 @@ public class PipeDescriptorTest {
         originalPreAuthCompressedMaxDecompressedLengthInBytes);
     config.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         originalAirGapUdpSocketBufferSizeInBytes);
+    config.setPipeAirGapReceiverUdpMaxPendingRequestCount(originalAirGapUdpMaxPendingRequestCount);
   }
 
   @Test
@@ -82,6 +86,16 @@ public class PipeDescriptorTest {
     PipeDescriptor.loadPipeInternalConfig(config, properties);
 
     Assert.assertEquals(1048576, config.getPipeAirGapReceiverUdpSocketBufferSizeInBytes());
+  }
+
+  @Test
+  public void testAirGapReceiverUdpPendingRequestLimitIsLoadedFromGlobalProperties() {
+    final TrimProperties properties = new TrimProperties();
+    properties.setProperty("pipe_air_gap_receiver_udp_max_pending_request_count", "128");
+
+    PipeDescriptor.loadPipeInternalConfig(config, properties);
+
+    Assert.assertEquals(128, config.getPipeAirGapReceiverUdpMaxPendingRequestCount());
   }
 
   @Test
@@ -137,6 +151,8 @@ public class PipeDescriptorTest {
         defaultConfig.getPipeAsyncSinkRetryProbeIntervalMs() + 1);
     isolatedConfig.setPipeAirGapReceiverUdpSocketBufferSizeInBytes(
         defaultConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes() + 1);
+    isolatedConfig.setPipeAirGapReceiverUdpMaxPendingRequestCount(
+        defaultConfig.getPipeAirGapReceiverUdpMaxPendingRequestCount() + 1);
     isolatedConfig.setPipeAllSinksRateLimitBytesPerSecond(1234);
     isolatedConfig.setLoggerPeriodicalLogMinIntervalSeconds(123);
     isolatedConfig.setLoggerCacheMaxSizeInBytes(456);
@@ -169,6 +185,9 @@ public class PipeDescriptorTest {
     Assert.assertEquals(
         defaultConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes(),
         isolatedConfig.getPipeAirGapReceiverUdpSocketBufferSizeInBytes());
+    Assert.assertEquals(
+        defaultConfig.getPipeAirGapReceiverUdpMaxPendingRequestCount(),
+        isolatedConfig.getPipeAirGapReceiverUdpMaxPendingRequestCount());
     Assert.assertEquals(-1, isolatedConfig.getPipeAllSinksRateLimitBytesPerSecond(), 0.0);
     Assert.assertEquals(123, isolatedConfig.getLoggerPeriodicalLogMinIntervalSeconds());
     Assert.assertEquals(456, isolatedConfig.getLoggerCacheMaxSizeInBytes());

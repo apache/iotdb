@@ -40,6 +40,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongPredicate;
 
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
@@ -186,6 +187,24 @@ public class IoTDBSinkRateLimiterTest {
   }
 
   @Test
+  public void testAirGapTransferDiscardsDroppedPipeBeforeCheckingSocket() throws Exception {
+    final String pipeName = "air_gap_dropped_pipe_before_socket_check_test";
+    final long creationTime = System.nanoTime();
+    final PipeTaskAgent taskAgent = mock(PipeTaskAgent.class);
+    when(taskAgent.isPipeAlive(pipeName, creationTime)).thenReturn(false);
+
+    final Field taskAgentField = PipeEndPointRateLimiter.class.getDeclaredField("taskAgent");
+    taskAgentField.setAccessible(true);
+    final PipeTaskAgent originalTaskAgent = (PipeTaskAgent) taskAgentField.get(null);
+    PipeEndPointRateLimiter.setTaskAgent(taskAgent);
+    try {
+      assertTrue(new IoTDBAirGapSinkTestSink(true).sendPipeRequest(pipeName, creationTime));
+    } finally {
+      PipeEndPointRateLimiter.setTaskAgent(originalTaskAgent);
+    }
+  }
+
+  @Test
   public void testAirGapAbortClosesActiveSocketAndUnblocksTransfer() throws Exception {
     final IoTDBAirGapSinkTestSink sink = new IoTDBAirGapSinkTestSink();
     final ExecutorService executor =
@@ -250,8 +269,17 @@ public class IoTDBSinkRateLimiterTest {
 
   private static class IoTDBAirGapSinkTestSink extends IoTDBAirGapSink {
 
+    private final boolean useRealSend;
     private boolean sentRequest;
     private final CountDownLatch readStarted = new CountDownLatch(1);
+
+    private IoTDBAirGapSinkTestSink() {
+      this(false);
+    }
+
+    private IoTDBAirGapSinkTestSink(final boolean useRealSend) {
+      this.useRealSend = useRealSend;
+    }
 
     private void addSocket(final AirGapSocket socket) {
       sockets.add(socket);
@@ -273,7 +301,15 @@ public class IoTDBSinkRateLimiterTest {
     }
 
     @Override
-    protected boolean sendBytes(final AirGapSocket socket, final byte[] bytes) {
+    protected boolean sendBytesWithRateLimitCheck(
+        final AirGapSocket socket, byte[] bytes, final LongPredicate rateLimit) throws IOException {
+      if (useRealSend) {
+        return super.sendBytesWithRateLimitCheck(socket, bytes, rateLimit);
+      }
+      if (!rateLimit.test(bytes.length)) {
+        // A dropped Pipe is intentionally discarded, not a receiver error.
+        return true;
+      }
       sentRequest = true;
       return true;
     }
