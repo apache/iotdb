@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TConsensusGroupType;
 import org.apache.iotdb.common.rpc.thrift.TDataNodeLocation;
 import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TRegionReplicaSet;
+import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.consensus.ConsensusGroupId;
 import org.apache.iotdb.commons.consensus.DataRegionId;
 import org.apache.iotdb.commons.consensus.SchemaRegionId;
@@ -32,6 +33,7 @@ import org.apache.iotdb.commons.exception.MetadataLeaseFencedException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
+import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.IConsensus;
 import org.apache.iotdb.consensus.common.Peer;
@@ -47,12 +49,19 @@ import org.apache.iotdb.db.exception.StorageEngineException;
 import org.apache.iotdb.db.exception.load.LoadFileException;
 import org.apache.iotdb.db.protocol.thrift.impl.DataNodeInternalRPCServiceImpl;
 import org.apache.iotdb.db.protocol.thrift.impl.DataNodeRegionManager;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.common.QueryId;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.CreateAlignedTimeSeriesNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.CreateMultiTimeSeriesNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.CreateTimeSeriesNode;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
 import org.apache.iotdb.db.schemaengine.lease.MetadataLeaseManager;
 import org.apache.iotdb.db.schemaengine.rescon.DataNodeSchemaQuotaManager;
+import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
+import org.apache.iotdb.db.schemaengine.table.ITableCache;
 import org.apache.iotdb.db.service.DataNode.DataNodeContext;
 import org.apache.iotdb.db.storageengine.dataregion.DataRegion;
 import org.apache.iotdb.db.storageengine.dataregion.tsfile.TsFileResource;
@@ -60,6 +69,7 @@ import org.apache.iotdb.db.utils.EnvironmentUtils;
 import org.apache.iotdb.mpp.rpc.thrift.TCreateSchemaRegionReq;
 import org.apache.iotdb.mpp.rpc.thrift.TDataNodeHeartbeatReq;
 import org.apache.iotdb.mpp.rpc.thrift.TDataNodeHeartbeatResp;
+import org.apache.iotdb.mpp.rpc.thrift.TInvalidateCacheReq;
 import org.apache.iotdb.mpp.rpc.thrift.TPlanNode;
 import org.apache.iotdb.mpp.rpc.thrift.TSendBatchPlanNodeReq;
 import org.apache.iotdb.mpp.rpc.thrift.TSendBatchPlanNodeResp;
@@ -91,6 +101,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -180,6 +191,52 @@ public class DataNodeInternalRPCServiceImplTest {
     SchemaEngine.getInstance().clear();
     EnvironmentUtils.cleanEnv();
     org.apache.iotdb.commons.utils.FileUtils.deleteFileOrDirectory(storageDir);
+  }
+
+  @Test
+  public void testTableDatabaseInvalidationWaitsOnlyForTableValidation() throws Exception {
+    final String database = "table_drop";
+    final ITableCache tables = DataNodeTableCache.getInstance();
+    final TreeDeviceSchemaCacheManager treeCache = TreeDeviceSchemaCacheManager.getInstance();
+    final DataNodeSchemaLockManager locks = DataNodeSchemaLockManager.getInstance();
+    final MPPQueryContext treeWrite = new MPPQueryContext(new QueryId("tree_write"));
+    final MPPQueryContext tableWrite = new MPPQueryContext(new QueryId("table_write"));
+    final FutureTask<TSStatus> invalidation =
+        new FutureTask<>(
+            () ->
+                dataNodeInternalRPCServiceImpl.invalidateSchemaCache(
+                    new TInvalidateCacheReq(true, database)));
+    final Thread worker = new Thread(invalidation);
+
+    locks.takeReadLock(treeWrite, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    treeCache.takeReadLock();
+    try {
+      tables.preUpdateTable(database, new TsTable("t"), null);
+      tables.commitUpdateTable(database, "t", null, null);
+      locks.takeReadLock(tableWrite, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      try {
+        worker.start();
+        Awaitility.await()
+            .atMost(10, TimeUnit.SECONDS)
+            .until(() -> invalidation.isDone() || worker.getState() == Thread.State.WAITING);
+        Assert.assertFalse("Invalidation bypassed table validation", invalidation.isDone());
+        Assert.assertNotNull(tables.getTableInCache(database, "t"));
+      } finally {
+        locks.releaseReadLock(tableWrite);
+      }
+
+      // Both tree locks are still held, just as they can be during a slow tree schema fetch.
+      Assert.assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          invalidation.get(10, TimeUnit.SECONDS).getCode());
+      Assert.assertNull(tables.getTableInCache(database, "t"));
+    } finally {
+      treeCache.releaseReadLock();
+      locks.releaseReadLock(treeWrite);
+      worker.join(TimeUnit.SECONDS.toMillis(10));
+      tables.invalid(database);
+      Assert.assertFalse(worker.isAlive());
+    }
   }
 
   @Test

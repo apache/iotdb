@@ -897,27 +897,35 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
 
   @Override
   public TSStatus invalidateSchemaCache(final TInvalidateCacheReq req) {
-    DataNodeSchemaLockManager.getInstance().takeWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    final String database = req.getFullPath();
+    final boolean tableModel = PathUtils.isTableModelDatabase(database);
+    final SchemaLockType lockType =
+        tableModel
+            ? SchemaLockType.VALIDATE_VS_DELETION_TABLE
+            : SchemaLockType.VALIDATE_VS_DELETION_TREE;
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    lockManager.takeWriteLock(lockType);
     try {
-      TreeDeviceSchemaCacheManager.getInstance().takeWriteLock();
-      try {
-        final String database = req.getFullPath();
-        if (PathUtils.isTableModelDatabase(database)) {
-          // clear table related cache
-          DataNodeTableCache.getInstance().invalid(database);
-        } else {
-          ClusterTemplateManager.getInstance().invalid(database);
-        }
+      if (tableModel) {
+        // Tree schema fetches can hold their cache read lock across a remote SchemaRegion read.
+        // A table database drop only needs to exclude table validation and clear its own entries.
+        DataNodeTableCache.getInstance().invalid(database);
         tableDeviceSchemaCache.invalidate(database);
-        LOGGER.info(DataNodeMiscMessages.SCHEMA_CACHE_INVALIDATED, req.getFullPath());
-        return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
-      } finally {
-        TreeDeviceSchemaCacheManager.getInstance().releaseWriteLock();
+      } else {
+        final TreeDeviceSchemaCacheManager treeCache = TreeDeviceSchemaCacheManager.getInstance();
+        treeCache.takeWriteLock();
+        try {
+          ClusterTemplateManager.getInstance().invalid(database);
+          tableDeviceSchemaCache.invalidate(database);
+        } finally {
+          treeCache.releaseWriteLock();
+        }
       }
     } finally {
-      DataNodeSchemaLockManager.getInstance()
-          .releaseWriteLock(SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      lockManager.releaseWriteLock(lockType);
     }
+    LOGGER.info(DataNodeMiscMessages.SCHEMA_CACHE_INVALIDATED, database);
+    return new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
   }
 
   @Override
