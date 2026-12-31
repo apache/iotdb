@@ -1214,7 +1214,6 @@ public class ProgressWALIteratorTest {
       }
       try (WALWriter writer = new WALWriter(targetWal, WALFileVersion.V3)) {
         writer.write(searchableEntry(3L), singleEntryMeta(19, 3L, 1L, 300L, 7, 3L));
-        writer.write(searchableEntry(4L), singleEntryMeta(19, 4L, 1L, 400L, 7, 4L));
       }
       try (WALWriter ignored = new WALWriter(liveWal, WALFileVersion.V3)) {
         // Keep a current-file boundary after the target search index.
@@ -1269,6 +1268,9 @@ public class ProgressWALIteratorTest {
       }
       try (WALWriter writer = new WALWriter(targetWal, WALFileVersion.V3)) {
         writer.write(searchableEntry(4L), singleEntryMeta(19, 4L, 1L, 400L, 7, 40L));
+      }
+      try (ProgressWALReader reader = new ProgressWALReader(targetWal)) {
+        when(walNode.getWALMetaDataSnapshot(2L)).thenReturn(reader.getMetaData());
       }
 
       final ProgressWALIterator.DeliveryRange range =
