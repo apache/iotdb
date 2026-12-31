@@ -31,15 +31,19 @@ import org.apache.iotdb.it.env.MultiEnvFactory;
 import org.apache.iotdb.itbase.env.BaseEnv;
 import org.apache.iotdb.rpc.TSStatusCode;
 
+import org.awaitility.Awaitility;
 import org.junit.Before;
 import org.junit.ClassRule;
 import org.junit.rules.ExternalResource;
 
 import java.sql.Connection;
 import java.sql.Statement;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /**
  * Shares clusters for tree pipe/data scenarios with fixed configuration. Tests that change cluster
@@ -108,6 +112,8 @@ public abstract class AbstractPipeTreeModelSharedClusterIT extends AbstractPipeD
       // Stop replication on both sides before deleting data, so a live pipe cannot recreate it.
       dropTreePipes(senderEnv);
       dropTreePipes(receiverEnv);
+      waitForUserPipesAbsent(senderEnv, false);
+      waitForUserPipesAbsent(receiverEnv, false);
       deleteTreeDatabases(senderEnv);
       deleteTreeDatabases(receiverEnv);
     } catch (Exception e) {
@@ -137,10 +143,40 @@ public abstract class AbstractPipeTreeModelSharedClusterIT extends AbstractPipeD
     }
   }
 
+  protected static void waitForUserPipesAbsent(final BaseEnv env, final boolean tableModel)
+      throws Exception {
+    Awaitility.await()
+        .alias("user " + (tableModel ? "table" : "tree") + " pipes stopped")
+        .pollInSameThread()
+        .pollDelay(0, TimeUnit.MILLISECONDS)
+        .pollInterval(500, TimeUnit.MILLISECONDS)
+        .atMost(120, TimeUnit.SECONDS)
+        .untilAsserted(
+            () -> {
+              try (final SyncConfigNodeIServiceClient client =
+                  (SyncConfigNodeIServiceClient) env.getLeaderConfigNodeConnection()) {
+                final TShowPipeResp response =
+                    client.showPipe(
+                        new TShowPipeReq()
+                            .setIsTableModel(tableModel)
+                            .setUserName(SessionConfig.DEFAULT_USER));
+                assertEquals(
+                    TSStatusCode.SUCCESS_STATUS.getStatusCode(), response.getStatus().getCode());
+                final List<String> userPipeIds =
+                    response.getPipeInfoList().stream()
+                        .map(TShowPipeInfo::getId)
+                        .filter(id -> !id.startsWith(PipeStaticMeta.SYSTEM_PIPE_PREFIX))
+                        .toList();
+                assertTrue("User pipes are still present: " + userPipeIds, userPipeIds.isEmpty());
+              }
+            });
+  }
+
   private static void deleteTreeDatabases(final BaseEnv env) throws Exception {
     try (final Connection connection = env.getConnection();
         final Statement statement = connection.createStatement()) {
       TestUtils.cleanUserDatabases(statement, false);
+      TestUtils.waitForUserDatabaseRegionsAbsent(statement, false);
     }
   }
 }

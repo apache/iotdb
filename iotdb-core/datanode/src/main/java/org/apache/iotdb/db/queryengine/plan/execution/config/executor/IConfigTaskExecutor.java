@@ -136,7 +136,8 @@ public interface IConfigTaskExecutor {
       Optional<String> stringURI,
       Class<?> baseClazz);
 
-  SettableFuture<ConfigTaskResult> dropFunction(Model model, String udfName);
+  SettableFuture<ConfigTaskResult> dropFunction(
+      Model model, String udfName, boolean ifExistsCondition);
 
   SettableFuture<ConfigTaskResult> showFunctions(Model model);
 
@@ -144,7 +145,7 @@ public interface IConfigTaskExecutor {
 
   SettableFuture<ConfigTaskResult> createTrigger(CreateTriggerStatement createTriggerStatement);
 
-  SettableFuture<ConfigTaskResult> dropTrigger(String triggerName);
+  SettableFuture<ConfigTaskResult> dropTrigger(String triggerName, boolean ifExistsCondition);
 
   SettableFuture<ConfigTaskResult> showTriggers();
 

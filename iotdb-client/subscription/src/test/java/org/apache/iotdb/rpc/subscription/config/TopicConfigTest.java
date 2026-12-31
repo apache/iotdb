@@ -149,6 +149,33 @@ public class TopicConfigTest {
   }
 
   @Test
+  public void testSourcePrefixAttributesTrimKeysAndIgnoreNullKeys() {
+    final Map<String, String> attributes = new HashMap<>();
+    attributes.put(" source.path ", "root.backdoor.**");
+    attributes.put(" SOURCE.REALTIME.MODE ", "batch");
+    attributes.put(null, "ignored");
+
+    final TopicConfig topicConfig = new TopicConfig(attributes);
+
+    Assert.assertEquals(
+        Collections.singletonMap(" source.path ", "root.backdoor.**"),
+        topicConfig.getAttributesWithSourcePrefix());
+  }
+
+  @Test
+  public void testExtractorAndConnectorAliasesAreForwarded() {
+    final TopicConfig topicConfig =
+        new TopicConfig(
+            Map.of(" extractor.path ", "root.backdoor.**", " CONNECTOR.FORMAT ", "tsfile"));
+
+    Assert.assertEquals(
+        Map.of(" extractor.path ", "root.backdoor.**"),
+        topicConfig.getAttributesWithSourcePrefix());
+    Assert.assertEquals(
+        Map.of(" CONNECTOR.FORMAT ", "tsfile"), topicConfig.getAttributesWithSinkPrefix());
+  }
+
+  @Test
   public void testRealtimeModeSurvivesSerialization() throws Exception {
     final TopicConfig original =
         new TopicConfig(
@@ -331,6 +358,22 @@ public class TopicConfigTest {
 
     Assert.assertEquals(
         Map.of(" SINK.Topic ", " MixedTopic "), topicConfig.getAttributesWithSinkPrefix());
+  }
+
+  @Test
+  public void testDuplicateCaptureTreeAliasesAreRejected() {
+    Assert.assertEquals(
+        "source.capture.tree",
+        TopicProperty.getDuplicatePipeAttributeKey(
+            Map.of("source.capture.tree", "true", "extractor.capture.tree", "false")));
+  }
+
+  @Test
+  public void testDatabaseNameAndDatabaseAliasesAreRejectedAsDuplicates() {
+    Assert.assertEquals(
+        "source.database",
+        TopicProperty.getDuplicatePipeAttributeKey(
+            Map.of("source.database", "db1", "extractor.database-name", "db2")));
   }
 
   private static TopicConfig topicConfigWithMode(final String mode) {

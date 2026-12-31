@@ -287,6 +287,14 @@ public class AccessControlImpl implements AccessControl {
         }
         authChecker.checkGlobalPrivilege(userName, TableModelPrivilege.MANAGE_USER, auditEntity);
         return;
+      case ACCOUNT_UNLOCK:
+        authChecker.checkGlobalPrivilege(
+            userName,
+            TableModelPrivilege.SECURITY,
+            AuditLogOperation.DDL,
+            auditEntity,
+            statement::getUserName);
+        return;
       case RENAME_USER:
       case UPDATE_USER:
         if (type == AuthorRType.UPDATE_USER) {
@@ -514,7 +522,6 @@ public class AccessControlImpl implements AccessControl {
       case GRANT_ROLE_SYS:
       case REVOKE_USER_SYS:
       case REVOKE_ROLE_SYS:
-      case ACCOUNT_UNLOCK:
         auditEntity
             .setAuditLogOperation(AuditLogOperation.DDL)
             .setPrivilegeType(PrivilegeType.SECURITY);

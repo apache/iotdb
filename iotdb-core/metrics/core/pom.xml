@@ -35,15 +35,8 @@
             <version>2.0.13-SNAPSHOT</version>
         </dependency>
         <dependency>
-            <groupId>io.micrometer</groupId>
-            <artifactId>micrometer-core</artifactId>
-            <exclusions>
-                <!-- ratis-thirdparty-misc already provides org.jspecify.annotations. -->
-                <exclusion>
-                    <groupId>org.jspecify</groupId>
-                    <artifactId>jspecify</artifactId>
-                </exclusion>
-            </exclusions>
+            <groupId>org.hdrhistogram</groupId>
+            <artifactId>HdrHistogram</artifactId>
         </dependency>
         <dependency>
             <groupId>org.apache.ratis</groupId>

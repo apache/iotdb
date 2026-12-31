@@ -96,6 +96,7 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
 
   private final AtomicReference<PipeTabletMemoryBlock> allocatedMemoryBlock;
   private final PipeMemoryBlock eventMemoryBlock;
+  private volatile long eventMemoryUsageInBytes = Long.MIN_VALUE;
   private volatile List<Tablet> tablets;
   // Calculated together with tablets so downstream batching does not rescan Tablet internals.
   private volatile long tabletsMemoryUsageInBytes;
@@ -105,7 +106,6 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
   private InsertNode insertNode;
 
   private ProgressIndex progressIndex;
-  private long bytes = Long.MIN_VALUE;
 
   private long extractTime = 0;
 
@@ -687,15 +687,25 @@ public class PipeInsertNodeTabletInsertionEvent extends PipeInsertionEvent
   // invoked, the event will soon be released.
   @Override
   public long ramBytesUsed() {
-    if (bytes > 0) {
+    long bytes = eventMemoryUsageInBytes;
+    if (bytes != Long.MIN_VALUE) {
       return bytes;
     }
-    final InsertNode node = insertNode;
-    bytes =
-        INSTANCE_SIZE
-            + (Objects.nonNull(node) ? InsertNodeMemoryEstimator.sizeOf(node) : 0)
-            + (Objects.nonNull(progressIndex) ? progressIndex.ramBytesUsed() : 0);
-    return bytes;
+
+    synchronized (this) {
+      bytes = eventMemoryUsageInBytes;
+      if (bytes == Long.MIN_VALUE) {
+        final InsertNode node = insertNode;
+        bytes =
+            INSTANCE_SIZE
+                + (Objects.nonNull(node) ? InsertNodeMemoryEstimator.sizeOf(node) : 0)
+                + (Objects.nonNull(progressIndex) ? progressIndex.ramBytesUsed() : 0);
+        // This estimate is also tracked as floating memory while the event is referenced by a Pipe.
+        eventMemoryBlock.setUnaccountedMemoryUsageInBytes(bytes);
+        eventMemoryUsageInBytes = bytes;
+      }
+      return bytes;
+    }
   }
 
   private static class PipeInsertNodeTabletInsertionEventResource extends PipeEventResource {

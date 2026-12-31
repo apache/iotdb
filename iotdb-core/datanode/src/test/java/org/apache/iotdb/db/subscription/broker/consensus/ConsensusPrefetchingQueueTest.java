@@ -62,6 +62,7 @@ import org.apache.iotdb.rpc.subscription.payload.poll.RegionProgress;
 import org.apache.iotdb.rpc.subscription.payload.poll.SubscriptionPollResponseType;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterId;
 import org.apache.iotdb.rpc.subscription.payload.poll.WriterProgress;
+import org.apache.iotdb.session.subscription.util.PollTimer;
 
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
@@ -1582,9 +1583,12 @@ public class ConsensusPrefetchingQueueTest {
   @Test
   public void testFilteredEmptyEntryDoesNotAdvanceAcrossUncommittedData() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("system-with-data-before-empty");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(60_000);
       final DataRegionId regionId = new DataRegionId(1);
       final FakeConsensusReqReader reader = new FakeConsensusReqReader();
       final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
@@ -1634,6 +1638,16 @@ public class ConsensusPrefetchingQueueTest {
       queue.drivePrefetchOnce();
 
       final WriterId writerId = new WriterId(regionId.toString(), 7);
+      assertEquals(0, queue.getPrefetchedEventCount());
+      assertFalse(
+          commitManager
+              .getCommittedRegionProgress("consumerGroup", "topic", regionId)
+              .getWriterPositions()
+              .containsKey(writerId));
+
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
+      queue.drivePrefetchOnce();
+
       assertEquals(1, queue.getPrefetchedEventCount());
       assertEquals(3L, queue.getCurrentReadSearchIndex());
       assertFalse(
@@ -1655,6 +1669,9 @@ public class ConsensusPrefetchingQueueTest {
       if (queue != null) {
         queue.close();
       }
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
@@ -1694,7 +1711,9 @@ public class ConsensusPrefetchingQueueTest {
               null,
               50L,
               1L,
-              true);
+              true,
+              false,
+              false);
       commitManager.initializeStateFromTailProposal(
           "consumerGroup", "topic", regionId, new RegionProgress(Collections.emptyMap()));
 
@@ -1705,7 +1724,276 @@ public class ConsensusPrefetchingQueueTest {
           ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
               new RegionProgress(Collections.emptyMap())));
       assertNull(queue.poll("consumer"));
+      assertEquals(50L, queue.getCurrentReadSearchIndex());
+    } finally {
+      if (queue != null) {
+        queue.close();
+      }
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testPersistedEmptyProgressStartsFromBeginningAfterQueueReinitialization()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("persistedEmptyQueueProgress");
+    ConsensusPrefetchingQueue queue = null;
+    try {
+      final DataRegionId regionId = new DataRegionId(2);
+      final FakeConsensusReqReader reader = new FakeConsensusReqReader();
+      reader.currentSearchIndex = 49L;
+      final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
+      when(serverImpl.getConsensusReqReader()).thenReturn(reader);
+      when(serverImpl.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+      final ConsensusSubscriptionCommitManager commitManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      new RegionProgress(Collections.emptyMap())));
+      commitManager.initializeStateWithoutTailProposal("consumerGroup", "topic", regionId);
+
+      queue =
+          new ConsensusPrefetchingQueue(
+              "consumerGroup",
+              "topic",
+              TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+              regionId,
+              serverImpl,
+              new SubscriptionWalRetentionPolicy(
+                  "topic",
+                  SubscriptionWalRetentionPolicy.UNBOUNDED,
+                  SubscriptionWalRetentionPolicy.UNBOUNDED),
+              mock(ConsensusLogToTabletConverter.class),
+              commitManager,
+              new RegionProgress(Collections.emptyMap()),
+              50L,
+              1L,
+              true,
+              false,
+              true);
+
+      assertNull(queue.poll("consumer"));
       assertEquals(1L, queue.getCurrentReadSearchIndex());
+    } finally {
+      if (queue != null) {
+        queue.close();
+      }
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testPersistedEmptyTailProgressOverridesQueueBeginningFallback() throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("persistedEmptyTailQueueProgress");
+    ConsensusPrefetchingQueue queue = null;
+    try {
+      final DataRegionId regionId = new DataRegionId(41);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
+      final FakeConsensusReqReader reader = new FakeConsensusReqReader();
+      reader.currentSearchIndex = 49L;
+      final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
+      when(serverImpl.getConsensusReqReader()).thenReturn(reader);
+      when(serverImpl.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+      final ConsensusSubscriptionCommitManager commitManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      new RegionProgress(Collections.emptyMap())));
+      commitManager.initializeStateFromTailProposal(
+          "consumerGroup",
+          "topic",
+          regionId,
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L))),
+          50L);
+      final ConsensusSubscriptionCommitManager recoveredCommitManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      new RegionProgress(Collections.emptyMap())));
+      recoveredCommitManager.initializeStateFromTailProposal(
+          "consumerGroup",
+          "topic",
+          regionId,
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L))),
+          70L);
+
+      queue =
+          new ConsensusPrefetchingQueue(
+              "consumerGroup",
+              "topic",
+              TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+              regionId,
+              serverImpl,
+              new SubscriptionWalRetentionPolicy(
+                  "topic",
+                  SubscriptionWalRetentionPolicy.UNBOUNDED,
+                  SubscriptionWalRetentionPolicy.UNBOUNDED),
+              mock(ConsensusLogToTabletConverter.class),
+              recoveredCommitManager,
+              new RegionProgress(Collections.emptyMap()),
+              70L,
+              1L,
+              true,
+              false,
+              true);
+
+      assertNull(queue.poll("consumer"));
+      assertEquals(50L, queue.getCurrentReadSearchIndex());
+    } finally {
+      if (queue != null) {
+        queue.close();
+      }
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testQueueReinitializationAfterBeginningSeekUsesPersistedBeginningMode()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("seekBeginningQueueProgress");
+    ConsensusPrefetchingQueue queue = null;
+    try {
+      final DataRegionId regionId = new DataRegionId(42);
+      final FakeConsensusReqReader reader = new FakeConsensusReqReader();
+      reader.currentSearchIndex = 49L;
+      final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
+      when(serverImpl.getConsensusReqReader()).thenReturn(reader);
+      when(serverImpl.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+      final ConsensusSubscriptionCommitManager commitManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      new RegionProgress(Collections.emptyMap())));
+      final RegionProgress tail =
+          new RegionProgress(
+              Collections.singletonMap(
+                  new WriterId(regionId.toString(), 7), new WriterProgress(200L, 2L)));
+      commitManager.initializeStateFromTailProposal("consumerGroup", "topic", regionId, tail, 40L);
+      commitManager.resetState(
+          "consumerGroup", "topic", regionId, new RegionProgress(Collections.emptyMap()));
+      final SubscriptionConsensusProgress afterSeek =
+          commitManager.getOrCreateState("consumerGroup", "topic", regionId).getProgress();
+      assertFalse(afterSeek.hasEmptyReplayStartAnchor());
+      assertTrue(afterSeek.getEmptyReplayStartRegionProgress().getWriterPositions().isEmpty());
+      assertEquals(-1L, afterSeek.getEmptyReplayStartSearchIndex());
+
+      // Simulate a file written before beginning seeks cleared the old bind-time tail.
+      afterSeek.setEmptyReplayStartAnchor(tail, 40L);
+      commitManager.persistAll();
+      final ConsensusSubscriptionCommitManager recovered =
+          newCommitManager(
+              systemDir,
+              (group, topic, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      new RegionProgress(Collections.emptyMap())));
+      recovered.initializeStateFromTailProposal("consumerGroup", "topic", regionId, tail, 50L);
+
+      queue =
+          new ConsensusPrefetchingQueue(
+              "consumerGroup",
+              "topic",
+              TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+              regionId,
+              serverImpl,
+              new SubscriptionWalRetentionPolicy(
+                  "topic",
+                  SubscriptionWalRetentionPolicy.UNBOUNDED,
+                  SubscriptionWalRetentionPolicy.UNBOUNDED),
+              mock(ConsensusLogToTabletConverter.class),
+              recovered,
+              new RegionProgress(Collections.emptyMap()),
+              50L,
+              1L,
+              true,
+              false,
+              false);
+
+      assertNull(queue.poll("consumer"));
+      assertEquals(1L, queue.getCurrentReadSearchIndex());
+    } finally {
+      if (queue != null) {
+        queue.close();
+      }
+      IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
+    }
+  }
+
+  @Test
+  public void testClientConfirmedPollProgressOverridesConfigNodeRecoveryFrontier()
+      throws Exception {
+    final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final File systemDir = temporaryFolder.newFolder("clientConfirmedQueueProgress");
+    ConsensusPrefetchingQueue queue = null;
+    try {
+      final DataRegionId regionId = new DataRegionId(24);
+      final WriterId writerId = new WriterId(regionId.toString(), 7);
+      final RegionProgress configNodeProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(100L, 1L)));
+      final RegionProgress clientCommittedProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(200L, 2L)));
+      final RegionProgress deliveredProgress =
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(400L, 4L)));
+      final ConsensusSubscriptionCommitManager commitManager =
+          newCommitManager(
+              systemDir,
+              (consumerGroupId, topicName, ignored) ->
+                  ConsensusSubscriptionCommitManager.ConfigNodeProgressQueryResult.available(
+                      configNodeProgress));
+      commitManager.initializeStateFromTailProposal(
+          "consumerGroup",
+          "topic",
+          regionId,
+          new RegionProgress(Collections.singletonMap(writerId, new WriterProgress(300L, 3L))));
+
+      final WALNode walNode = mock(WALNode.class);
+      when(walNode.getCurrentSearchIndex()).thenReturn(5L);
+      when(walNode.getLogDirectory()).thenReturn(systemDir);
+      final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
+      when(serverImpl.getConsensusReqReader()).thenReturn(walNode);
+      when(serverImpl.getWriterSafeFrontierTracker()).thenReturn(new WriterSafeFrontierTracker());
+      final AtomicReference<RegionProgress> replayProgress = new AtomicReference<>();
+      queue =
+          new ConsensusPrefetchingQueue(
+              "consumerGroup",
+              "topic",
+              TopicConstant.ORDER_MODE_LEADER_ONLY_VALUE,
+              regionId,
+              serverImpl,
+              new SubscriptionWalRetentionPolicy(
+                  "topic",
+                  SubscriptionWalRetentionPolicy.UNBOUNDED,
+                  SubscriptionWalRetentionPolicy.UNBOUNDED),
+              mock(ConsensusLogToTabletConverter.class),
+              commitManager,
+              new RegionProgress(Collections.emptyMap()),
+              6L,
+              1L,
+              true) {
+            @Override
+            protected ReplayLocateDecision locateReplayStartForRegionProgress(
+                final RegionProgress regionProgress, final boolean seekAfter) {
+              replayProgress.set(regionProgress);
+              return ReplayLocateDecision.atEnd(6L, regionProgress, "test replay frontier");
+            }
+          };
+
+      queue.poll(
+          "consumer",
+          deliveredProgress,
+          clientCommittedProgress,
+          new PollTimer(System.currentTimeMillis(), 1_000L));
+
+      assertEquals(clientCommittedProgress, replayProgress.get());
+      assertEquals(
+          clientCommittedProgress,
+          commitManager.getCommittedRegionProgress("consumerGroup", "topic", regionId));
     } finally {
       if (queue != null) {
         queue.close();
@@ -2596,9 +2884,12 @@ public class ConsensusPrefetchingQueueTest {
   @Test
   public void testTabletMemoryReleasedAfterAck() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("system-memory-release");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
       final DataRegionId regionId = new DataRegionId(1);
       final FakeConsensusReqReader reader = new FakeConsensusReqReader();
       final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
@@ -2658,6 +2949,9 @@ public class ConsensusPrefetchingQueueTest {
       if (queue != null) {
         queue.close();
       }
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
@@ -2666,6 +2960,8 @@ public class ConsensusPrefetchingQueueTest {
   public void testAckRetentionRefreshDoesNotBlockEventRecycling() throws Exception {
     for (final boolean silent : new boolean[] {false, true}) {
       final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+      final int originalBatchMaxDelay =
+          CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
       final File systemDir = temporaryFolder.newFolder("ack-retention-system-" + silent);
       final File walDirectory = temporaryFolder.newFolder("ack-retention-wal-" + silent);
       final int originalRecycleInterval =
@@ -2678,6 +2974,7 @@ public class ConsensusPrefetchingQueueTest {
       final ExecutorService executor = Executors.newFixedThreadPool(2);
       ConsensusPrefetchingQueue queue = null;
       try {
+        CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
         IoTDBDescriptor.getInstance().getConfig().setSystemDir(systemDir.getAbsolutePath());
         final File firstWal =
             new File(
@@ -2793,6 +3090,9 @@ public class ConsensusPrefetchingQueueTest {
         CommonDescriptor.getInstance()
             .getConfig()
             .setSubscriptionRecycleUncommittedEventIntervalMs(originalRecycleInterval);
+        CommonDescriptor.getInstance()
+            .getConfig()
+            .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
         IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
       }
     }
@@ -2801,9 +3101,12 @@ public class ConsensusPrefetchingQueueTest {
   @Test
   public void testLateAckDoesNotWaitForPrefetchReadLock() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("late-ack-read-lock");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
       final DataRegionId regionId = new DataRegionId(1);
       final FakeConsensusReqReader reader = new FakeConsensusReqReader();
       final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
@@ -2895,6 +3198,9 @@ public class ConsensusPrefetchingQueueTest {
       if (queue != null) {
         queue.close();
       }
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
@@ -3530,9 +3836,12 @@ public class ConsensusPrefetchingQueueTest {
             .getSubscriptionRecycleUncommittedEventIntervalMs();
     final long originalWatermarkInterval =
         CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusWatermarkIntervalMs();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("system-topic-recycle-interval");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
       CommonDescriptor.getInstance()
           .getConfig()
           .setSubscriptionRecycleUncommittedEventIntervalMs(600000);
@@ -3673,6 +3982,9 @@ public class ConsensusPrefetchingQueueTest {
       CommonDescriptor.getInstance()
           .getConfig()
           .setSubscriptionConsensusWatermarkIntervalMs(originalWatermarkInterval);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
@@ -3684,9 +3996,12 @@ public class ConsensusPrefetchingQueueTest {
         CommonDescriptor.getInstance()
             .getConfig()
             .getSubscriptionRecycleUncommittedEventIntervalMs();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("system-late-ack-memory-release");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
       CommonDescriptor.getInstance()
           .getConfig()
           .setSubscriptionRecycleUncommittedEventIntervalMs(1);
@@ -3751,6 +4066,9 @@ public class ConsensusPrefetchingQueueTest {
       CommonDescriptor.getInstance()
           .getConfig()
           .setSubscriptionRecycleUncommittedEventIntervalMs(originalRecycleInterval);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
@@ -3762,9 +4080,12 @@ public class ConsensusPrefetchingQueueTest {
         CommonDescriptor.getInstance()
             .getConfig()
             .getSubscriptionRecycleUncommittedEventIntervalMs();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("system-late-ack-new-owner");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
       CommonDescriptor.getInstance()
           .getConfig()
           .setSubscriptionRecycleUncommittedEventIntervalMs(1);
@@ -3837,6 +4158,9 @@ public class ConsensusPrefetchingQueueTest {
       CommonDescriptor.getInstance()
           .getConfig()
           .setSubscriptionRecycleUncommittedEventIntervalMs(originalRecycleInterval);
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
@@ -3844,9 +4168,12 @@ public class ConsensusPrefetchingQueueTest {
   @Test
   public void testRequeueDoesNotIncrementNackCount() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("system-requeue-without-nack");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
       final DataRegionId regionId = new DataRegionId(1);
       final FakeConsensusReqReader reader = new FakeConsensusReqReader();
       final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
@@ -3900,6 +4227,9 @@ public class ConsensusPrefetchingQueueTest {
       if (queue != null) {
         queue.close();
       }
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }
@@ -4009,7 +4339,8 @@ public class ConsensusPrefetchingQueueTest {
                 eq("topic"),
                 eq(regionId),
                 eq(event.getCommitContext().getWriterId()),
-                eq(event.getCommitContext().getWriterProgress()));
+                eq(event.getCommitContext().getWriterProgress()),
+                any(Object.class));
       }
 
       for (int retry = 1; retry <= 10; retry++) {
@@ -4081,9 +4412,12 @@ public class ConsensusPrefetchingQueueTest {
   @Test
   public void testDeactivationReleasesMaterializedTabletMemory() throws Exception {
     final String originalSystemDir = IoTDBDescriptor.getInstance().getConfig().getSystemDir();
+    final int originalBatchMaxDelay =
+        CommonDescriptor.getInstance().getConfig().getSubscriptionConsensusBatchMaxDelayInMs();
     final File systemDir = temporaryFolder.newFolder("system-deactivation-memory-release");
     ConsensusPrefetchingQueue queue = null;
     try {
+      CommonDescriptor.getInstance().getConfig().setSubscriptionConsensusBatchMaxDelayInMs(0);
       final DataRegionId regionId = new DataRegionId(1);
       final FakeConsensusReqReader reader = new FakeConsensusReqReader();
       final IoTConsensusServerImpl serverImpl = mock(IoTConsensusServerImpl.class);
@@ -4142,6 +4476,9 @@ public class ConsensusPrefetchingQueueTest {
       if (queue != null) {
         queue.close();
       }
+      CommonDescriptor.getInstance()
+          .getConfig()
+          .setSubscriptionConsensusBatchMaxDelayInMs(originalBatchMaxDelay);
       IoTDBDescriptor.getInstance().getConfig().setSystemDir(originalSystemDir);
     }
   }

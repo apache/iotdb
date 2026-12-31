@@ -348,8 +348,6 @@ public final class DataNodeQueryMessages {
       "部分指定的标签列在查询数据集中不存在。";
   public static final String NUMBER_OF_FIELD_COLUMNS_SHOULD_BE_LARGER_THAN =
       "字段列的数量应大于 0。";
-  public static final String ALL_CHILD_SHOULD_HAVE_SAME_TIME_COLUMN_RESULT =
-      "所有子节点应具有相同的时间列结果！";
   public static final String LAST_READ_RESULT_SHOULD_ONLY_HAVE_ONE_RECORD =
       "Last 读取结果应只有一条记录";
 
@@ -3227,6 +3225,8 @@ public final class DataNodeQueryMessages {
       "分布式计划完成。FragmentInstance 数量为 {}，详情：\n {}";
   public static final String FAILED_TO_CHECK_TABLE_SCHEMA_WILL_SKIP_BECAUSE_SKIPFAILEDTABLESCHEMACHECK_IS_SET_TO_TRUE =
       "检查表元数据失败，但由于 skipFailedTableSchemaCheck 设置为 true，将跳过该检查，消息：{}";
+  public static final String EXCEPTION_INVALID_TABLE_NAME_ARG_IN_TSFILE_ARG_TABLE_NAME_MUST_NOT_BE_EMPTY_B3A84AA2 =
+      "表名 '%s' 在 TsFile '%s' 中无效：表名不能为空。";
   public static final String FAILED_TO_CHECK_IF_DEVICE_ARG_IS_DELETED_BY_MODS_WILL_SEE_IT_AS_NOT_DELETED =
 
       "检查设备 {} 是否被 mods 删除失败，将视为未删除。";
@@ -3668,9 +3668,6 @@ public final class DataNodeQueryMessages {
   public static final String QUERY_EXCEPTION_DATA_TYPE_S_IS_NOT_SUPPORTED_WHEN_CONVERT_DATA_AT_CLIENT_405429CC =
 
       "客户端转换数据时不支持数据类型 %s";
-  public static final String QUERY_EXCEPTION_CHILD_SIZE_OF_INNERTIMEJOINOPERATOR_SHOULD_BE_LARGER_THAN_4E7CF105 =
-
-      "InnerTimeJoinOperator 的子节点数量应大于 1。";
   public static final String QUERY_EXCEPTION_THE_OPERATOR_CANNOT_CONTINUE_UNTIL_THE_FORECAST_EXECUTION_AF8A3145 =
 
       "forecast 执行完成前，operator 不能继续。";

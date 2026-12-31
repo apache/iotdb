@@ -18,6 +18,7 @@
 
 import importlib
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from thrift.transport import TTransport
@@ -85,6 +86,29 @@ def test_session_does_not_retry_iotdb_status_error(
 
     assert str(exc_info.value) == f"{status_code}: {status_message}"
     assert RejectingClient.open_session_calls == 1
+
+
+def test_set_time_zone_keeps_last_accepted_zone_on_error(monkeypatch):
+    session_module = importlib.import_module("iotdb.Session")
+    client = Mock(spec=session_module.Client)
+    client.setTimeZone.side_effect = [
+        TSStatus(code=200),
+        TSStatus(code=703, message="Unknown time-zone ID: Invalid/Zone"),
+    ]
+    session = session_module.Session("127.0.0.1", 6667, zone_id="UTC")
+    connection = session_module.SessionConnection(client, Mock(), 1, 2)
+    monkeypatch.setattr(session, "init_connection", Mock(return_value=connection))
+    session.open()
+
+    assert session.set_time_zone("Asia/Shanghai") is None
+    assert session.get_time_zone() == "Asia/Shanghai"
+
+    with pytest.raises(StatementExecutionException) as exc_info:
+        session.set_time_zone("Invalid/Zone")
+
+    assert str(exc_info.value) == "703: Unknown time-zone ID: Invalid/Zone"
+    assert session.get_time_zone() == "Asia/Shanghai"
+    session.close()
 
 
 def test_session_retries_transport_error(monkeypatch):

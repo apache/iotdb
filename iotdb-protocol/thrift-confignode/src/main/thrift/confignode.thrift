@@ -565,6 +565,7 @@ struct TCreateFunctionReq {
 struct TDropFunctionReq {
   1: required string udfName
   2: optional common.Model model
+  3: optional bool ifExistsCondition
 }
 
 struct TGetUdfTableReq {
@@ -607,6 +608,7 @@ struct TCreateTriggerReq {
 struct TDropTriggerReq {
   1: required string triggerName
   2: optional bool isGeneratedByPipe
+  3: optional bool ifExistsCondition
 }
 
 struct TGetLocationForTriggerResp {
@@ -1310,6 +1312,8 @@ struct TAlterOrDropTableReq {
     4: required byte operationType
     5: required binary updateInfo
     6: optional bool isView
+    7: optional bool tableIfExists
+    8: optional bool columnIfNotExists
 }
 
 struct TDeleteTableDeviceReq {

@@ -1097,7 +1097,10 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   // Drop Function
   @Override
   public Statement visitDropFunction(DropFunctionContext ctx) {
-    return new DropFunctionStatement(parseIdentifier(ctx.udfName.getText()));
+    DropFunctionStatement statement =
+        new DropFunctionStatement(parseIdentifier(ctx.udfName.getText()));
+    statement.setIfExists(ctx.EXISTS() != null);
+    return statement;
   }
 
   // Show Functions
@@ -1162,7 +1165,10 @@ public class ASTVisitor extends IoTDBSqlParserBaseVisitor<Statement> {
   // Drop Trigger =====================================================================
   @Override
   public Statement visitDropTrigger(IoTDBSqlParser.DropTriggerContext ctx) {
-    return new DropTriggerStatement(parseIdentifier(ctx.triggerName.getText()));
+    DropTriggerStatement statement =
+        new DropTriggerStatement(parseIdentifier(ctx.triggerName.getText()));
+    statement.setIfExists(ctx.EXISTS() != null);
+    return statement;
   }
 
   // Show Trigger =====================================================================

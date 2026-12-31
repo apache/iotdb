@@ -21,6 +21,8 @@ package org.apache.iotdb.confignode.persistence.subscription;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.commons.path.PartialPath;
+import org.apache.iotdb.commons.pipe.agent.plugin.PipePluginAgent;
+import org.apache.iotdb.commons.pipe.config.constant.PipeProcessorConstant;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.TablePattern;
@@ -33,6 +35,7 @@ import org.apache.iotdb.commons.subscription.meta.consumer.ConsumerGroupMetaKeep
 import org.apache.iotdb.commons.subscription.meta.subscription.SubscriptionMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMeta;
 import org.apache.iotdb.commons.subscription.meta.topic.TopicMetaKeeper;
+import org.apache.iotdb.commons.subscription.meta.topic.TopicTreePatternUtils;
 import org.apache.iotdb.confignode.conf.ConfigNodeConfig;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
 import org.apache.iotdb.confignode.consensus.request.write.subscription.consumer.AlterConsumerGroupPlan;
@@ -56,12 +59,15 @@ import org.apache.iotdb.consensus.ConsensusFactory;
 import org.apache.iotdb.consensus.common.DataSet;
 import org.apache.iotdb.db.subscription.tagfilter.TagFilterParser;
 import org.apache.iotdb.mpp.rpc.thrift.TTopicOwnerLeaseEntry;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.pipe.api.exception.PipeException;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.rpc.subscription.config.TopicConfig;
 import org.apache.iotdb.rpc.subscription.config.TopicConstant;
 import org.apache.iotdb.rpc.subscription.config.TopicProperty;
+import org.apache.iotdb.rpc.subscription.exception.ConsumerNotExistsException;
 import org.apache.iotdb.rpc.subscription.exception.SubscriptionException;
+import org.apache.iotdb.rpc.subscription.exception.SubscriptionNotExistsException;
 
 import org.apache.thrift.annotation.Nullable;
 import org.apache.tsfile.utils.Pair;
@@ -364,7 +370,11 @@ public class SubscriptionInfo implements SnapshotProcessor {
         .getAllTopicMeta()
         .forEach(
             meta -> {
-              if (pipePluginName.equals(meta.getConfig().getAttribute().get("processor"))) {
+              final String topicProcessorName =
+                  PipePluginAgent.normalizeProcessorParameters(
+                          new PipeParameters(meta.generateProcessorAttributes()))
+                      .getString(PipeProcessorConstant.PROCESSOR_KEY);
+              if (pipePluginName.equals(topicProcessorName)) {
                 final String exceptionMessage =
                     String.format(
                         ManagerMessages
@@ -566,7 +576,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean onlySelectsAuditTableDatabase(final TopicConfig topicConfig) {
     final Map<String, String> sourceAttributes =
         new HashMap<>(topicConfig.getAttributesWithSourceDatabaseAndTableName());
-    sourceAttributes.putAll(topicConfig.getAttributesWithSourcePrefix());
+    mergeSourcePrefixAttributes(sourceAttributes, topicConfig.getAttributesWithSourcePrefix());
 
     try {
       return TABLE_MODEL_AUDIT_DATABASE.equalsIgnoreCase(
@@ -585,20 +595,12 @@ public class SubscriptionInfo implements SnapshotProcessor {
   private static boolean onlySelectsAuditTreePaths(final TopicConfig topicConfig) {
     final Map<String, String> sourceAttributes =
         new HashMap<>(topicConfig.getAttributesWithSourcePathOrPattern());
-    sourceAttributes.putAll(topicConfig.getAttributesWithSourcePrefix());
+    mergeSourcePrefixAttributes(sourceAttributes, topicConfig.getAttributesWithSourcePrefix());
 
     try {
       final TreePattern treePattern =
-          TreePattern.parsePipePatternFromSourceParameters(new TopicConfig(sourceAttributes));
-      try {
-        return onlySelectsAuditTreePaths(treePattern);
-      } catch (final UnsupportedOperationException ignored) {
-        // Exclusions can only narrow the selected paths. Inspect the inclusion paths when the
-        // effective pattern cannot expose a finite base path list.
-        sourceAttributes.keySet().removeIf(SubscriptionInfo::isTreeExclusionAttribute);
-        return onlySelectsAuditTreePaths(
-            TreePattern.parsePipePatternFromSourceParameters(new TopicConfig(sourceAttributes)));
-      }
+          TopicTreePatternUtils.parsePatternFromSourceParameters(new TopicConfig(sourceAttributes));
+      return onlySelectsAuditTreePaths(treePattern);
     } catch (final PipeException ignored) {
       // Invalid patterns are reported by the existing Pipe source validation path.
       return false;
@@ -611,9 +613,15 @@ public class SubscriptionInfo implements SnapshotProcessor {
         && inclusionPaths.stream().allMatch(SubscriptionInfo::isAuditTreePath);
   }
 
-  private static boolean isTreeExclusionAttribute(final String key) {
-    return PipeSourceConstant.SOURCE_PATTERN_EXCLUSION_KEY.equalsIgnoreCase(key)
-        || PipeSourceConstant.SOURCE_PATH_EXCLUSION_KEY.equalsIgnoreCase(key);
+  private static void mergeSourcePrefixAttributes(
+      final Map<String, String> sourceAttributes, final Map<String, String> overrides) {
+    overrides.forEach(
+        (key, value) -> {
+          // Generated pattern keys are bare. Keep the normalized source prefix for exclusions.
+          final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+          sourceAttributes.remove(PipeParameters.KeyReducer.reduce(normalizedKey));
+          sourceAttributes.put(normalizedKey, value);
+        });
   }
 
   private void validateIncrementalTopicAttributes(final TopicConfig topicConfig)
@@ -689,6 +697,16 @@ public class SubscriptionInfo implements SnapshotProcessor {
         LOGGER.warn(exceptionMessage);
         throw new SubscriptionException(exceptionMessage);
       }
+    }
+    final String duplicatePipeAttributeKey = TopicProperty.getDuplicatePipeAttributeKey(attributes);
+    if (duplicatePipeAttributeKey != null) {
+      final String exceptionMessage =
+          String.format(
+              ConfigNodeMessages
+                  .EXCEPTION_FAILED_TO_CREATE_OR_ALTER_TOPIC_DUPLICATE_ARG_ATTRIBUTES_ARE_NOT_ALLOWED_27315578,
+              duplicatePipeAttributeKey);
+      LOGGER.warn(exceptionMessage);
+      throw new SubscriptionException(exceptionMessage);
     }
   }
 
@@ -1268,7 +1286,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   public void validateBeforeDroppingConsumer(TCloseConsumerReq dropConsumerReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     acquireReadLock();
     try {
       checkBeforeDropConsumerInternal(dropConsumerReq);
@@ -1278,7 +1296,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   private void checkBeforeDropConsumerInternal(TCloseConsumerReq dropConsumerReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     if (isConsumerExisted(dropConsumerReq.getConsumerGroupId(), dropConsumerReq.getConsumerId())) {
       return;
     }
@@ -1292,7 +1310,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
             dropConsumerReq.getConsumerId(),
             dropConsumerReq.getConsumerGroupId());
     LOGGER.warn(exceptionMessage);
-    throw new SubscriptionException(exceptionMessage);
+    throw new SubscriptionNotExistsException(exceptionMessage);
   }
 
   public void validateBeforeAlterConsumerGroup(ConsumerGroupMeta consumerGroupMeta)
@@ -1551,7 +1569,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   public void validateBeforeUnsubscribe(TUnsubscribeReq unsubscribeReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     acquireReadLock();
     try {
       checkBeforeUnsubscribeInternal(unsubscribeReq);
@@ -1561,7 +1579,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
   }
 
   private void checkBeforeUnsubscribeInternal(TUnsubscribeReq unsubscribeReq)
-      throws SubscriptionException {
+      throws SubscriptionNotExistsException {
     // 1. Check if the consumer exists
     // NOTE: consumer id may be null if drop subscription by session
     if (Objects.nonNull(unsubscribeReq.getConsumerId())) {
@@ -1575,7 +1593,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
                 unsubscribeReq.getConsumerId(),
                 unsubscribeReq.getConsumerGroupId());
         LOGGER.warn(exceptionMessage);
-        throw new SubscriptionException(exceptionMessage);
+        throw new ConsumerNotExistsException(exceptionMessage);
       }
     }
 
@@ -1588,7 +1606,7 @@ public class SubscriptionInfo implements SnapshotProcessor {
                     .EXCEPTION_FAILED_TO_UNSUBSCRIBE_BECAUSE_THE_TOPIC_ARG_DOES_NOT_EXIST_DA0E75DD,
                 topic);
         LOGGER.warn(exceptionMessage);
-        throw new SubscriptionException(exceptionMessage);
+        throw new SubscriptionNotExistsException(exceptionMessage);
       }
     }
   }

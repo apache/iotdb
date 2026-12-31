@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.QuerySchemaFetchFailedException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.utils.ErrorHandlingCommonUtils;
+import org.apache.iotdb.commons.utils.RegexUtils;
 import org.apache.iotdb.db.exception.BatchProcessException;
 import org.apache.iotdb.db.exception.DatabaseNotReadyException;
 import org.apache.iotdb.db.exception.QueryInBatchStatementException;
@@ -223,6 +224,10 @@ public class ErrorHandlingUtils {
     if (t instanceof RuntimeException && rootCause instanceof IoTDBException) {
       return RpcUtils.getStatus(
           ((IoTDBException) rootCause).getErrorCode(), rootCause.getMessage());
+    }
+
+    if (RegexUtils.isPatternAccessThresholdExceeded(rootCause)) {
+      return RpcUtils.getStatus(TSStatusCode.SEMANTIC_ERROR, rootCause.getMessage());
     }
 
     return null;

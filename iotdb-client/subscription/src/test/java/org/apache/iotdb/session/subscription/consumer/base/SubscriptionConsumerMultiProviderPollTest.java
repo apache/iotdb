@@ -185,6 +185,194 @@ public class SubscriptionConsumerMultiProviderPollTest {
   }
 
   @Test
+  public void testPollAcknowledgesOnlyCommittedWriterPositionsAcrossProviders() throws Exception {
+    final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 2);
+    try {
+      consumer.open();
+      consumer.subscribeTopic();
+      final TestSubscriptionProvider first = consumer.createdProviders.get(0);
+      final TestSubscriptionProvider second = consumer.createdProviders.get(1);
+      first.committedProgressByTopic = checkpoint(3L, 5L);
+      consumer.commitSync(new SubscriptionMessage(batchCommitContext(5L, true), 1L));
+      first.pollHandler = (topics, count) -> Collections.emptyList();
+      final SubscriptionPollResponse older = tabletResponse(2, 1, 4L, 3L);
+      final SubscriptionPollResponse equal = tabletResponse(2, 1, 5L, 3L);
+      final SubscriptionPollResponse newer = tabletResponse(2, 1, 6L, 3L);
+      final SubscriptionPollResponse otherWriter = tabletResponse(2, 2, 4L, 3L);
+      final SubscriptionPollResponse legacy =
+          tabletResponse(2, 1, 3L, RegionProgress.UNKNOWN_SEEK_EPOCH);
+      second.pollHandler =
+          (topics, count) -> Arrays.asList(older, equal, newer, otherWriter, legacy);
+
+      final List<SubscriptionMessage> messages = consumer.pollForTest(0L);
+      Assert.assertEquals(
+          Arrays.asList(older.getCommitContext(), equal.getCommitContext()), second.committed);
+      Assert.assertFalse(second.lastNack);
+      Assert.assertEquals(1, second.commitCount.get());
+      Assert.assertEquals(3, messages.size());
+      Assert.assertEquals(newer.getCommitContext(), messages.get(0).getCommitContext());
+      Assert.assertEquals(otherWriter.getCommitContext(), messages.get(1).getCommitContext());
+      Assert.assertEquals(legacy.getCommitContext(), messages.get(2).getCommitContext());
+    } finally {
+      consumer.close();
+    }
+  }
+
+  @Test
+  public void testLowerEpochProviderProgressDoesNotMergeDelayedAcknowledgement() throws Exception {
+    final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 2);
+    try {
+      consumer.open();
+      final TestSubscriptionProvider first = consumer.createdProviders.get(0);
+      final TestSubscriptionProvider second = consumer.createdProviders.get(1);
+      first.committedProgressByTopic = checkpoint(3L, 5L);
+      consumer.commitSync(new SubscriptionMessage(batchCommitContext(5L, true), 1L));
+
+      final WriterId secondWriter = new WriterId("region1", 2);
+      final RegionProgress lowerEpochProgress =
+          new RegionProgress(Collections.singletonMap(secondWriter, new WriterProgress(2L, 8L)))
+              .withSeekEpoch(2L);
+      second.committedProgressByTopic =
+          Collections.singletonMap(
+              TOPIC, new TopicProgress(Collections.singletonMap("region1", lowerEpochProgress)));
+      final SubscriptionCommitContext secondContext =
+          new SubscriptionCommitContext(
+              2, 0, TOPIC, CONSUMER_GROUP_ID, 8L, secondWriter, new WriterProgress(2L, 8L));
+      consumer.commitSync(new SubscriptionMessage(secondContext, 1L));
+
+      final RegionProgress merged =
+          consumer.committedPositions(TOPIC).getRegionProgress().get("region1");
+      Assert.assertEquals(3L, merged.getSeekEpoch());
+      Assert.assertEquals(
+          new WriterProgress(1L, 5L), merged.getWriterPositions().get(new WriterId("region1", 1)));
+      Assert.assertFalse(merged.getWriterPositions().containsKey(secondWriter));
+    } finally {
+      consumer.close();
+    }
+  }
+
+  @Test
+  public void testPollReturnsMessagesWhenNoReplayNeedsAcknowledgement() throws Exception {
+    final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 1);
+    try {
+      consumer.open();
+      consumer.subscribeTopic();
+      final TestSubscriptionProvider provider = consumer.createdProviders.get(0);
+      provider.committedProgressByTopic = checkpoint(0L, 5L);
+      consumer.commitSync(new SubscriptionMessage(batchCommitContext(5L, true), 1L));
+      final SubscriptionPollResponse newer = tabletResponse(1, 1, 6L, 1L);
+      provider.pollHandler = (topics, count) -> Collections.singletonList(newer);
+
+      final List<SubscriptionMessage> messages = consumer.pollForTest(0L);
+
+      Assert.assertEquals(1, messages.size());
+      Assert.assertEquals(newer.getCommitContext(), messages.get(0).getCommitContext());
+      Assert.assertEquals(1, provider.commitCount.get());
+    } finally {
+      consumer.close();
+    }
+  }
+
+  @Test
+  public void testReplayAckRetainsRejectedAndFailedMessages() throws Exception {
+    final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 1);
+    try {
+      consumer.open();
+      consumer.subscribeTopic();
+      final TestSubscriptionProvider provider = consumer.createdProviders.get(0);
+      provider.committedProgressByTopic = checkpoint(0L, 5L);
+      consumer.commitSync(new SubscriptionMessage(batchCommitContext(5L, true), 1L));
+      final SubscriptionPollResponse first = tabletResponse(1, 1, 4L, 0L);
+      final SubscriptionPollResponse second = tabletResponse(1, 1, 5L, 0L);
+      provider.pollHandler = (topics, count) -> Arrays.asList(first, second);
+      provider.commitResponse =
+          contexts ->
+              new AbstractSubscriptionProvider.CommitResult(
+                  Collections.singletonList(contexts.get(0)), Collections.emptyMap());
+      final List<SubscriptionMessage> partial = consumer.pollForTest(0L);
+      Assert.assertEquals(1, partial.size());
+      Assert.assertEquals(second.getCommitContext(), partial.get(0).getCommitContext());
+      provider.commitAction =
+          () -> {
+            throw new SubscriptionConnectionException("ACK unavailable");
+          };
+      Assert.assertEquals(2, consumer.pollForTest(0L).size());
+      Assert.assertEquals(3, provider.commitCount.get());
+      Assert.assertTrue(getPendingRedirectAcks(consumer).isEmpty());
+    } finally {
+      consumer.close();
+    }
+  }
+
+  @Test
+  public void testSeekEpochAllowsReplaysAndFencesDelayedAck() throws Exception {
+    final TestPullConsumer consumer = new TestPullConsumer(1, 0, false, false, 1);
+    try {
+      consumer.open();
+      consumer.subscribeTopic();
+      final TestSubscriptionProvider provider = consumer.createdProviders.get(0);
+      final SubscriptionMessage original =
+          new SubscriptionMessage(batchCommitContext(12L, true), 1L);
+      provider.committedProgressByTopic = checkpoint(0L, 12L);
+      consumer.commitSync(original);
+      // Another consumer in the group rewound the region.
+      provider.pollHandler =
+          (topics, count) -> Collections.singletonList(tabletResponse(1, 1, 9L, 1L));
+      final List<SubscriptionMessage> replayed = consumer.pollForTest(0L);
+      Assert.assertEquals(1, replayed.size());
+      provider.committedProgressByTopic = checkpoint(1L, 9L);
+      consumer.commitSync(replayed);
+      provider.committedProgressByTopic = checkpoint(0L, 12L);
+      consumer.commitSync(original);
+      final RegionProgress current =
+          consumer.committedPositions(TOPIC).getRegionProgress().get("region1");
+      Assert.assertEquals(1L, current.getSeekEpoch());
+      Assert.assertEquals(
+          9L, current.getWriterPositions().get(new WriterId("region1", 1)).getLocalSeq());
+      Assert.assertTrue(consumer.pollForTest(0L).isEmpty());
+      Assert.assertEquals(4, provider.commitCount.get());
+      consumer.seekToBeginning(TOPIC);
+      Assert.assertEquals(1, consumer.pollForTest(0L).size());
+      Assert.assertEquals(4, provider.commitCount.get());
+    } finally {
+      consumer.close();
+    }
+  }
+
+  private static Map<String, TopicProgress> checkpoint(final long epoch, final long seq) {
+    final RegionProgress region =
+        new RegionProgress(
+                Collections.singletonMap(new WriterId("region1", 1), new WriterProgress(1L, seq)))
+            .withSeekEpoch(epoch);
+    return Collections.singletonMap(
+        TOPIC, new TopicProgress(Collections.singletonMap("region1", region)));
+  }
+
+  private static SubscriptionPollResponse tabletResponse(
+      final int provider, final int writer, final long seq, final long epoch) {
+    final Tablet tablet =
+        new Tablet(
+            "root.sg.d1",
+            Collections.singletonList(new MeasurementSchema("s1", TSDataType.INT64)),
+            1);
+    tablet.setRowSize(1);
+    return new SubscriptionPollResponse(
+        SubscriptionPollResponseType.TABLETS.getType(),
+        new TabletsPayload(Collections.singletonList(tablet), -1),
+        new SubscriptionCommitContext(
+            provider,
+            0,
+            TOPIC,
+            CONSUMER_GROUP_ID,
+            0L,
+            new WriterId("region1", writer),
+            new WriterProgress(1L, seq)),
+        true,
+        Collections.emptyMap(),
+        epoch);
+  }
+
+  @Test
   public void testFullyFilteredTabletBatchIsAcknowledgedAndPollReturnsNoMessages()
       throws SubscriptionException {
     final TestPullConsumer consumer = new TestPullConsumer(1, 0, true);
@@ -1926,6 +2114,7 @@ public class SubscriptionConsumerMultiProviderPollTest {
     private List<SubscriptionCommitContext> committed = Collections.emptyList();
     private Map<String, TopicProgress> committedProgressByTopic = Collections.emptyMap();
     private boolean batchCommits;
+    private boolean lastNack;
     private boolean failAllRemainingBatches;
     private boolean rejectFirstBatch;
     private final List<List<SubscriptionCommitContext>> commitBatches = new ArrayList<>();
@@ -2129,7 +2318,13 @@ public class SubscriptionConsumerMultiProviderPollTest {
     }
 
     @Override
+    void seek(final String topicName, final short seekType, final long timestamp) {
+      // No server state in this provider fixture.
+    }
+
+    @Override
     CommitResult commit(final List<SubscriptionCommitContext> contexts, final boolean nack) {
+      lastNack = nack;
       commitCount.incrementAndGet();
       if (batchCommits) {
         return super.commit(contexts, nack);

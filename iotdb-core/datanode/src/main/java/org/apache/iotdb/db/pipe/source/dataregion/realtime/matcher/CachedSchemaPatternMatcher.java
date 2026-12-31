@@ -304,7 +304,7 @@ public class CachedSchemaPatternMatcher implements PipeDataRegionMatcher {
         continue;
       }
 
-      final TablePattern tablePattern = source.getTablePattern();
+      final TablePattern tablePattern = source.getDataTablePattern();
       if (matchesTablePattern(tablePattern, databaseNameAndTableName)
           && (!source.isSkipIfNoPrivileges()
               || notFilteredByAccess(

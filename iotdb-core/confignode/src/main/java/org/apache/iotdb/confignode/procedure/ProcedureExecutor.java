@@ -60,6 +60,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
 
 import static org.apache.iotdb.confignode.procedure.Procedure.NO_PROC_ID;
 
@@ -352,8 +353,20 @@ public class ProcedureExecutor<Env> {
   }
 
   public synchronized void startCompletedCleaner(long cleanTimeInterval, long cleanEvictTTL) {
+    startCompletedCleaner(cleanTimeInterval, cleanEvictTTL, procedure -> false);
+  }
+
+  /**
+   * Starts the completed-procedure cleaner with an optional retention predicate. When the predicate
+   * returns {@code true} for an expired procedure, the cleaner keeps that procedure instead of
+   * evicting it; the predicate is invoked on the cleaner thread and must be thread-safe and must
+   * not throw.
+   */
+  public synchronized void startCompletedCleaner(
+      long cleanTimeInterval, long cleanEvictTTL, Predicate<Procedure<?>> retainPredicate) {
     completedProcedureRecycler =
-        new CompletedProcedureRecycler<>(store, completed, cleanTimeInterval, cleanEvictTTL);
+        new CompletedProcedureRecycler<>(
+            store, completed, cleanTimeInterval, cleanEvictTTL, retainPredicate);
     addInternalProcedure(completedProcedureRecycler);
   }
 
@@ -364,10 +377,20 @@ public class ProcedureExecutor<Env> {
    * a fresh one.
    */
   public synchronized void restartCompletedCleaner(long cleanTimeInterval, long cleanEvictTTL) {
+    restartCompletedCleaner(cleanTimeInterval, cleanEvictTTL, procedure -> false);
+  }
+
+  /**
+   * Reloads the completed-procedure cleaner with a new clean interval, evict TTL and retention
+   * predicate. The predicate follows the same contract as {@link #startCompletedCleaner(long, long,
+   * Predicate)}.
+   */
+  public synchronized void restartCompletedCleaner(
+      long cleanTimeInterval, long cleanEvictTTL, Predicate<Procedure<?>> retainPredicate) {
     if (completedProcedureRecycler != null) {
       removeInternalProcedure(completedProcedureRecycler);
     }
-    startCompletedCleaner(cleanTimeInterval, cleanEvictTTL);
+    startCompletedCleaner(cleanTimeInterval, cleanEvictTTL, retainPredicate);
   }
 
   @TestOnly

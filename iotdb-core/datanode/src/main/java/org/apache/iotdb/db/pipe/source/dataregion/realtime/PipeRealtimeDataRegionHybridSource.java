@@ -33,7 +33,7 @@ import org.apache.iotdb.db.pipe.event.realtime.PipeRealtimeEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeRemainingEventAndTimeOperator;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
-import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexKeeper;
+import org.apache.iotdb.db.pipe.source.dataregion.realtime.assigner.PipeTsFileEpochProgressIndexAndFlushManager;
 import org.apache.iotdb.db.pipe.source.dataregion.realtime.epoch.TsFileEpoch;
 import org.apache.iotdb.pipe.api.customizer.configuration.PipeExtractorRuntimeConfiguration;
 import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameterValidator;
@@ -161,8 +161,8 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
         && isRegionLevelDegraded
         && degradedTsFileEpochs.contains(event.getTsFileEpoch())) {
       event.getTsFileEpoch().migrateState(this, currentState -> TsFileEpoch.State.USING_TSFILE);
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
-          .registerProgressIndex(
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+          .registerResource(
               dataRegionId, getTsFileDedupScopeID(), event.getTsFileEpoch().getResource());
       event.decreaseReferenceCount(PipeRealtimeDataRegionHybridSource.class.getName(), false);
       return;
@@ -181,8 +181,8 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
           rebalanceRegionLevelBufferedEventsUnderLock();
         }
         event.getTsFileEpoch().migrateState(this, currentState -> TsFileEpoch.State.USING_TSFILE);
-        PipeTsFileEpochProgressIndexKeeper.getInstance()
-            .registerProgressIndex(
+        PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+            .registerResource(
                 dataRegionId, getTsFileDedupScopeID(), event.getTsFileEpoch().getResource());
         markTsFileEpochDegradedFromExtraction(event.getTsFileEpoch());
         event.decreaseReferenceCount(PipeRealtimeDataRegionHybridSource.class.getName(), false);
@@ -198,8 +198,8 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
                       : currentState);
     } else if (canNotUseTabletAnymore(event)) {
       event.getTsFileEpoch().migrateState(this, curState -> TsFileEpoch.State.USING_TSFILE);
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
-          .registerProgressIndex(
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+          .registerResource(
               dataRegionId, getTsFileDedupScopeID(), event.getTsFileEpoch().getResource());
     } else {
       event
@@ -293,7 +293,7 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
           return;
         }
         // If the state is USING_TABLET, discard the event
-        PipeTsFileEpochProgressIndexKeeper.getInstance()
+        PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
             .eliminateProgressIndex(
                 dataRegionId, getTsFileDedupScopeID(), event.getTsFileEpoch().getFilePath());
         event.decreaseReferenceCount(PipeRealtimeDataRegionHybridSource.class.getName(), false);
@@ -425,8 +425,8 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
       regionLevelTailTsFileEpoch = null;
     }
     tsFileEpoch.migrateState(this, state -> TsFileEpoch.State.USING_TSFILE);
-    PipeTsFileEpochProgressIndexKeeper.getInstance()
-        .registerProgressIndex(dataRegionId, getTsFileDedupScopeID(), tsFileEpoch.getResource());
+    PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
+        .registerResource(dataRegionId, getTsFileDedupScopeID(), tsFileEpoch.getResource());
     markTsFileEpochDegradedUnderLock(tsFileEpoch);
   }
 
@@ -875,7 +875,7 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
   private Event supplyTsFileInsertion(final PipeRealtimeEvent event) {
     if (isRegionLevelDowngradingEnabled
         && event.getTsFileEpoch().getState(this) == TsFileEpoch.State.USING_TABLET) {
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
           .eliminateProgressIndex(
               dataRegionId, getTsFileDedupScopeID(), event.getTsFileEpoch().getFilePath());
       clearTsFileEpoch(event.getTsFileEpoch());
@@ -907,7 +907,7 @@ public class PipeRealtimeDataRegionHybridSource extends PipeRealtimeDataRegionSo
       markDataRegionCompletionInvalid();
       PipeDataNodeAgent.runtime()
           .report(pipeTaskMeta, new PipeRuntimeNonCriticalException(errorMessage));
-      PipeTsFileEpochProgressIndexKeeper.getInstance()
+      PipeTsFileEpochProgressIndexAndFlushManager.getInstance()
           .eliminateProgressIndex(
               dataRegionId, getTsFileDedupScopeID(), event.getTsFileEpoch().getFilePath());
       clearTsFileEpoch(event.getTsFileEpoch());

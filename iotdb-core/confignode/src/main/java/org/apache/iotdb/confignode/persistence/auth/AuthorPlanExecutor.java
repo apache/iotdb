@@ -629,12 +629,7 @@ public class AuthorPlanExecutor implements IAuthorPlanExecutor {
           }
           pos++;
         }
-        if (union.isGrantOption()) {
-          // all path should have grant option.
-          status = failedList.isEmpty();
-        } else {
-          status = failedList.size() != list.size();
-        }
+        status = failedList.isEmpty();
       } else {
         status = authorizer.checkUserPrivileges(username, union);
       }

@@ -38,21 +38,13 @@ public class InFloatMultiColumnTransformer extends InMultiColumnTransformer {
   }
 
   @Override
-  protected boolean satisfy(List<Column> childrenColumns, int index) {
-    float value = childrenColumns.get(0).getFloat(index);
-    if (constantSet.contains(value)) {
-      return true;
-    } else {
-      for (int i = 1, size = childrenColumns.size(); i < size; i++) {
-        Column valueColumn = childrenColumns.get(i);
-        if (!valueColumn.isNull(i)) {
-          Type valueType = columnTransformerList.get(i).getType();
-          if (valueType.getFloat(valueColumn, index) == value) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
+  protected boolean matchesConstant(Column input, int index) {
+    return !constantSet.isEmpty() && constantSet.contains(input.getFloat(index));
+  }
+
+  @Override
+  protected boolean matchesCandidate(
+      Column input, Type candidateType, Column candidate, int index) {
+    return input.getFloat(index) == candidateType.getFloat(candidate, index);
   }
 }

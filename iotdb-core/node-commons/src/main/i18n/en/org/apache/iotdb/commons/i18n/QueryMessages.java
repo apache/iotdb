@@ -36,6 +36,10 @@ public final class QueryMessages {
   public static final String TWO_CHILD_NODE_EXCEEDS_LIMIT =
       "This node doesn't support more than two children";
 
+  public static final String
+      EXCEPTION_LOGICAL_PLAN_NODE_ARG_MUST_BE_REWRITTEN_AS_ARG_BEFORE_SERIALIZATION_F8C080FA =
+          "Logical plan node %s must be rewritten as %s before serialization.";
+
   // ======================== CommonPlanNodeDeserializer ========================
 
   public static final String NOT_SUPPORTED_FOR_COMMON_DESERIALIZER =
