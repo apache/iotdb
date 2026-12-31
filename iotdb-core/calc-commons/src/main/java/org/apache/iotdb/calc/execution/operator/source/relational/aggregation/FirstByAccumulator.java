@@ -202,9 +202,7 @@ public class FirstByAccumulator implements TableAccumulator {
           xIsNull = false;
 
           if (xDataType == TSDataType.VARIANT) {
-            xResult =
-                TsPrimitiveType.getByType(
-                    xStatistics.getType(), xStatistics.getFirstValue());
+            xResult = TsPrimitiveType.getByType(xStatistics.getType(), xStatistics.getFirstValue());
           } else {
             xStatisticsValueSetter.set(
                 xResult,
@@ -212,7 +210,8 @@ public class FirstByAccumulator implements TableAccumulator {
                 () ->
                     new UnSupportedDataTypeException(
                         String.format(
-                            CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_BY_AGGREGATION, yDataType)));
+                            CalcMessages.UNSUPPORTED_DATA_TYPE_IN_FIRST_BY_AGGREGATION,
+                            yDataType)));
           }
         }
       }

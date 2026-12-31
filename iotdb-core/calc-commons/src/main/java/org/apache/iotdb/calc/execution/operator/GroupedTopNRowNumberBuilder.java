@@ -20,6 +20,7 @@
 package org.apache.iotdb.calc.execution.operator;
 
 import org.apache.iotdb.calc.execution.operator.source.relational.aggregation.grouped.array.LongBigArray;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.hash.GroupByHash;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.AbstractIterator;
@@ -169,7 +170,7 @@ public class GroupedTopNRowNumberBuilder implements GroupedTopNBuilder {
         for (int i = 0; i < sourceTypes.size(); i++) {
           ColumnBuilder builder = tsBlockBuilder.getColumnBuilder(i);
           Column column = tsBlock.getColumn(i);
-          builder.write(column, position);
+          ColumnWriteUtils.writeValue(builder, column, position);
         }
         if (produceRowNumber) {
           ColumnBuilder builder = tsBlockBuilder.getColumnBuilder(sourceTypes.size());

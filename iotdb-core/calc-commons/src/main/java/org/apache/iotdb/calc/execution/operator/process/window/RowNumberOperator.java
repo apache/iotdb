@@ -21,6 +21,7 @@ package org.apache.iotdb.calc.execution.operator.process.window;
 import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.process.ProcessOperator;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.UpdateMemory;
 import org.apache.iotdb.commons.queryengine.execution.operator.source.relational.aggregation.grouped.hash.GroupByHash;
@@ -135,7 +136,7 @@ public class RowNumberOperator implements ProcessOperator {
       if (column.isNull(position)) {
         columnBuilder.appendNull();
       } else {
-        columnBuilder.write(column, position);
+        ColumnWriteUtils.writeValue(columnBuilder, column, position);
       }
     }
     // Write row number

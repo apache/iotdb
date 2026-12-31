@@ -2755,6 +2755,153 @@ public class TypeServices {
                     };
               };
 
+  /**
+   * Widening numeric accessors bound to a value's own logical type. A caller that resolved the
+   * widened result type (e.g. VARIANT LINEAR fill) reads its bounds through this reader instead of
+   * switching on {@code TSDataType} itself.
+   */
+  public interface NumericPrimitiveReader {
+    int toInt(TsPrimitiveType value);
+
+    long toLong(TsPrimitiveType value);
+
+    float toFloat(TsPrimitiveType value);
+
+    double toDouble(TsPrimitiveType value);
+  }
+
+  private static final NumericPrimitiveReader INT32_NUMERIC_READER =
+      new NumericPrimitiveReader() {
+        @Override
+        public int toInt(TsPrimitiveType value) {
+          return value.getInt();
+        }
+
+        @Override
+        public long toLong(TsPrimitiveType value) {
+          return value.getLong();
+        }
+
+        @Override
+        public float toFloat(TsPrimitiveType value) {
+          return value.getFloat();
+        }
+
+        @Override
+        public double toDouble(TsPrimitiveType value) {
+          return value.getDouble();
+        }
+      };
+
+  private static final NumericPrimitiveReader INT64_NUMERIC_READER =
+      new NumericPrimitiveReader() {
+        @Override
+        public int toInt(TsPrimitiveType value) {
+          return (int) value.getLong();
+        }
+
+        @Override
+        public long toLong(TsPrimitiveType value) {
+          return value.getLong();
+        }
+
+        @Override
+        public float toFloat(TsPrimitiveType value) {
+          return (float) value.getLong();
+        }
+
+        @Override
+        public double toDouble(TsPrimitiveType value) {
+          return value.getDouble();
+        }
+      };
+
+  private static final NumericPrimitiveReader FLOAT_NUMERIC_READER =
+      new NumericPrimitiveReader() {
+        @Override
+        public int toInt(TsPrimitiveType value) {
+          return (int) value.getDouble();
+        }
+
+        @Override
+        public long toLong(TsPrimitiveType value) {
+          return (long) value.getDouble();
+        }
+
+        @Override
+        public float toFloat(TsPrimitiveType value) {
+          return value.getFloat();
+        }
+
+        @Override
+        public double toDouble(TsPrimitiveType value) {
+          return value.getDouble();
+        }
+      };
+
+  private static final NumericPrimitiveReader DOUBLE_NUMERIC_READER =
+      new NumericPrimitiveReader() {
+        @Override
+        public int toInt(TsPrimitiveType value) {
+          return (int) value.getDouble();
+        }
+
+        @Override
+        public long toLong(TsPrimitiveType value) {
+          return (long) value.getDouble();
+        }
+
+        @Override
+        public float toFloat(TsPrimitiveType value) {
+          return (float) value.getDouble();
+        }
+
+        @Override
+        public double toDouble(TsPrimitiveType value) {
+          return value.getDouble();
+        }
+      };
+
+  private static final NumericPrimitiveReader UNSUPPORTED_NUMERIC_READER =
+      new NumericPrimitiveReader() {
+        @Override
+        public int toInt(TsPrimitiveType value) {
+          throw unsupportedNumeric(value);
+        }
+
+        @Override
+        public long toLong(TsPrimitiveType value) {
+          throw unsupportedNumeric(value);
+        }
+
+        @Override
+        public float toFloat(TsPrimitiveType value) {
+          throw unsupportedNumeric(value);
+        }
+
+        @Override
+        public double toDouble(TsPrimitiveType value) {
+          throw unsupportedNumeric(value);
+        }
+      };
+
+  private static UnsupportedOperationException unsupportedNumeric(TsPrimitiveType value) {
+    return new UnsupportedOperationException(
+        CalcMessages.UNSUPPORTED_DATA_TYPE + value.getDataType());
+  }
+
+  public static final TypeService<NumericPrimitiveReader> NUMERIC_PRIMITIVE_READER_SERVICE =
+      cached(
+          type ->
+              switch (type.getTypeEnum()) {
+                case INT32, DATE -> INT32_NUMERIC_READER;
+                case INT64, TIMESTAMP -> INT64_NUMERIC_READER;
+                case FLOAT -> FLOAT_NUMERIC_READER;
+                case DOUBLE -> DOUBLE_NUMERIC_READER;
+                case BOOLEAN, TEXT, STRING, BLOB, OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
+                    UNSUPPORTED_NUMERIC_READER;
+              });
+
   /** Reads, serializes, deserializes, and writes Mode values without TsPrimitiveType conversion. */
   public static final TypeService<ModeValueService> MODE_VALUE_SERVICE =
       type ->
@@ -4839,6 +4986,7 @@ public class TypeServices {
     MEMORY_USAGE_OF_ONE_MERGE_SORT_KEY_SERVICE.check();
     MEMORY_USAGE_OF_ONE_SERIALIZABLE_ROW_FIELD_SERVICE.check();
     PRIMITIVE_TYPE_VALUE_EXTRACTOR_SERVICE.check();
+    NUMERIC_PRIMITIVE_READER_SERVICE.check();
     MODE_VALUE_SERVICE.check();
     NUMERIC_COLUMN_TO_DOUBLE_CONVERTER_SERVICE.check();
     NUMERIC_BATCH_READER_SERVICE.check();

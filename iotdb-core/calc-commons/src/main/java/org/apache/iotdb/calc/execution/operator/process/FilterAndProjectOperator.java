@@ -32,6 +32,7 @@ import org.apache.iotdb.calc.transformation.dag.column.multi.MappableUDFColumnTr
 import org.apache.iotdb.calc.transformation.dag.column.multi.MultiColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.ternary.TernaryColumnTransformer;
 import org.apache.iotdb.calc.transformation.dag.column.unary.UnaryColumnTransformer;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 
 import org.apache.ratis.thirdparty.com.google.common.util.concurrent.ListenableFuture;
@@ -225,7 +226,7 @@ public class FilterAndProjectOperator implements ProcessOperator {
           if (curColumn.isNull(j)) {
             columnBuilders[i].appendNull();
           } else {
-            columnBuilders[i].write(curColumn, j);
+            ColumnWriteUtils.writeValue(columnBuilders[i], curColumn, j);
           }
         }
       }
@@ -250,7 +251,7 @@ public class FilterAndProjectOperator implements ProcessOperator {
           if (curColumn.isNull(j)) {
             columnBuilders[i].appendNull();
           } else {
-            columnBuilders[i].write(curColumn, j);
+            ColumnWriteUtils.writeValue(columnBuilders[i], curColumn, j);
           }
         }
       }

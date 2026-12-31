@@ -24,6 +24,7 @@ import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.process.ProcessOperator;
 import org.apache.iotdb.calc.i18n.CalcMessages;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.calc.utils.datastructure.SortKey;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 
@@ -163,7 +164,7 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
       if (column.isNull(rowIndex)) {
         columnBuilder.appendNull();
       } else {
-        columnBuilder.write(column, rowIndex);
+        ColumnWriteUtils.writeValue(columnBuilder, column, rowIndex);
       }
     }
     advanceTimeIterator();
@@ -193,7 +194,7 @@ abstract class AbstractGapFillOperator implements ProcessOperator {
         if (column.isNull(rowIndex)) {
           columnBuilder.appendNull();
         } else {
-          columnBuilder.write(column, rowIndex);
+          ColumnWriteUtils.writeValue(columnBuilder, column, rowIndex);
         }
       } else { // other columns just append null
         columnBuilder.appendNull();

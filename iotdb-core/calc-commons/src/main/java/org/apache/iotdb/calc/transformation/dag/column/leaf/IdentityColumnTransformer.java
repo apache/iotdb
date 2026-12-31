@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.calc.transformation.dag.column.leaf;
 
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
+
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
@@ -50,7 +52,7 @@ public class IdentityColumnTransformer extends LeafColumnTransformer {
       if (!selection[i] || inputColumn.isNull(i)) {
         builder.appendNull();
       } else {
-        builder.write(inputColumn, i);
+        ColumnWriteUtils.writeValue(builder, inputColumn, i);
       }
     }
     initializeColumnCache(builder.build());

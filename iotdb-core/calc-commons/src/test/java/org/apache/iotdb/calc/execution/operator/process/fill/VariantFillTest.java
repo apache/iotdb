@@ -30,6 +30,8 @@ import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.LongLiteral;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.block.column.IntColumn;
+import org.apache.tsfile.read.common.block.column.IntColumnBuilder;
 import org.apache.tsfile.read.common.block.column.LongColumn;
 import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
@@ -380,6 +382,55 @@ public class VariantFillTest {
     assertEquals(5, filled.getInt(0));
     assertEquals(TSDataType.INT32, filled.getTsPrimitiveType(1).getDataType());
     assertEquals(5, filled.getInt(1));
+  }
+
+  @Test
+  public void testLinearFillAllNullBlockPreservesNullTimeRows() {
+    ILinearFill fill = freshLinearFill();
+    // previous bound: t=0 INT32 0
+    VariantColumnBuilder first = new VariantColumnBuilder(null, 1);
+    first.writeInt(0);
+    fill.fill(new LongColumn(1, Optional.empty(), new long[] {0}), first.build(), 0);
+
+    // next bound: t=3 INT32 30
+    VariantColumnBuilder next = new VariantColumnBuilder(null, 1);
+    next.writeInt(30);
+    assertTrue(
+        fill.prepareForNext(
+            3, 2, new LongColumn(1, Optional.empty(), new long[] {3}), next.build()));
+
+    // an all-null RLE block: row 0 has a null time so it cannot be interpolated, row 1 is t=2
+    VariantColumnBuilder allNull = new VariantColumnBuilder(null, 2);
+    allNull.appendNull().appendNull();
+    Column times = new LongColumn(2, Optional.of(new boolean[] {true, false}), new long[] {0, 2});
+    Column result = fill.fill(times, allNull.build(), 1);
+
+    assertTrue(result.isNull(0));
+    assertEquals(TSDataType.INT32, result.getTsPrimitiveType(1).getDataType());
+    assertEquals(20, result.getInt(1));
+  }
+
+  @Test
+  public void testTypedLinearFillAllNullBlockPreservesNullTimeRows() {
+    ILinearFill fill =
+        TypeServices.LINEAR_FILL_SERVICE.call(Type.fromTsDataType(TSDataType.INT32)).get();
+    fill.fill(
+        new LongColumn(1, Optional.empty(), new long[] {0}),
+        new IntColumn(1, Optional.empty(), new int[] {0}),
+        0);
+    assertTrue(
+        fill.prepareForNext(
+            3,
+            2,
+            new LongColumn(1, Optional.empty(), new long[] {3}),
+            new IntColumn(1, Optional.empty(), new int[] {30})));
+
+    Column allNull = new RunLengthEncodedColumn(IntColumnBuilder.NULL_VALUE_BLOCK, 2);
+    Column times = new LongColumn(2, Optional.of(new boolean[] {true, false}), new long[] {0, 2});
+    Column result = fill.fill(times, allNull, 1);
+
+    assertTrue(result.isNull(0));
+    assertEquals(20, result.getInt(1));
   }
 
   private static ILinearFill freshLinearFill() {

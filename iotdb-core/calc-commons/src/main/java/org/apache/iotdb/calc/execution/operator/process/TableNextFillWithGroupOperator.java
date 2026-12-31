@@ -23,6 +23,7 @@ import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.process.fill.ILinearFill;
 import org.apache.iotdb.calc.plan.planner.CommonOperatorUtils;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.calc.utils.datastructure.SortKey;
 
 import org.apache.tsfile.block.column.Column;
@@ -70,7 +71,7 @@ public class TableNextFillWithGroupOperator extends TableNextFillOperator {
         if (column.isNull(rowIndex)) {
           builder.appendNull();
         } else {
-          builder.write(column, rowIndex);
+          ColumnWriteUtils.writeValue(builder, column, rowIndex);
         }
       }
     }

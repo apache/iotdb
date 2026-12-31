@@ -23,6 +23,7 @@ import org.apache.iotdb.calc.execution.operator.CommonOperatorContext;
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.process.fill.IFill;
 import org.apache.iotdb.calc.i18n.CalcMessages;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.calc.utils.datastructure.SortKey;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 
@@ -159,7 +160,7 @@ public class PreviousFillWithGroupOperator implements ProcessOperator {
         if (column.isNull(rowIndex)) {
           builder.appendNull();
         } else {
-          builder.write(column, rowIndex);
+          ColumnWriteUtils.writeValue(builder, column, rowIndex);
         }
       }
     }

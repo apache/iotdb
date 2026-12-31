@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.calc.execution.operator.process.fill.linear;
 
+import org.apache.iotdb.calc.utils.TypeServices;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.arithmetic.AdditionResolver;
 
 import org.apache.tsfile.block.column.Column;
@@ -40,6 +41,13 @@ public class VariantLinearFill extends LinearFill {
   private TsPrimitiveType previousValue;
   private TsPrimitiveType nextValue;
   private TsPrimitiveType nextValueInCurrentColumn;
+
+  // The widened result type and the widening readers are resolved once when a bounding value
+  // changes, instead of re-resolving the pair on every interpolated row.
+  private boolean wideningDirty = true;
+  private TypeEnum widenedType;
+  private TypeServices.NumericPrimitiveReader previousReader;
+  private TypeServices.NumericPrimitiveReader nextReader;
 
   @Override
   void fillValue(Column column, int index, Object array) {
@@ -94,6 +102,7 @@ public class VariantLinearFill extends LinearFill {
   @Override
   void updatePreviousValue(Column column, int index) {
     previousValue = column.getTsPrimitiveType(index);
+    wideningDirty = true;
   }
 
   @Override
@@ -104,11 +113,13 @@ public class VariantLinearFill extends LinearFill {
   @Override
   void updateNextValueInCurrentColumn(Column nextValueColumn, int index) {
     nextValueInCurrentColumn = nextValueColumn.getTsPrimitiveType(index);
+    wideningDirty = true;
   }
 
   @Override
   void updateNextValueInCurrentColumn() {
     nextValueInCurrentColumn = nextValue;
+    wideningDirty = true;
   }
 
   @Override
@@ -117,6 +128,10 @@ public class VariantLinearFill extends LinearFill {
     previousValue = null;
     nextValue = null;
     nextValueInCurrentColumn = null;
+    wideningDirty = true;
+    widenedType = null;
+    previousReader = null;
+    nextReader = null;
   }
 
   private void writeInterpolated(VariantColumnBuilder builder, double factor) {
@@ -135,63 +150,64 @@ public class VariantLinearFill extends LinearFill {
    * *LinearFill} with the operands read as that type. Returns null when the pair is not numeric.
    */
   private TsPrimitiveType interpolate(double factor) {
-    TypeEnum resultType =
-        AdditionResolver.checkConditions(
-                List.of(
-                    Type.fromTsDataType(previousValue.getDataType()),
-                    Type.fromTsDataType(nextValueInCurrentColumn.getDataType())))
-            .map(Type::getTypeEnum)
-            .orElse(null);
-    if (resultType == null) {
+    if (wideningDirty) {
+      resolveWidening();
+    }
+    if (widenedType == null) {
       return null;
     }
-    return switch (resultType) {
+    return switch (widenedType) {
       case INT32 -> {
-        int previous = readAsInt(previousValue);
-        int next = readAsInt(nextValueInCurrentColumn);
+        int previous = previousReader.toInt(previousValue);
+        int next = nextReader.toInt(nextValueInCurrentColumn);
         yield new TsPrimitiveType.TsInt((int) (previous + (next - previous) * factor));
       }
       case INT64 -> {
-        long previous = readAsLong(previousValue);
-        long next = readAsLong(nextValueInCurrentColumn);
+        long previous = previousReader.toLong(previousValue);
+        long next = nextReader.toLong(nextValueInCurrentColumn);
         yield new TsPrimitiveType.TsLong((long) (previous + (next - previous) * factor));
       }
       case FLOAT -> {
-        float previous = readAsFloat(previousValue);
-        float next = readAsFloat(nextValueInCurrentColumn);
+        float previous = previousReader.toFloat(previousValue);
+        float next = nextReader.toFloat(nextValueInCurrentColumn);
         yield new TsPrimitiveType.TsFloat((float) (previous + (next - previous) * factor));
       }
       case DOUBLE -> {
-        double previous = previousValue.getDouble();
-        double next = nextValueInCurrentColumn.getDouble();
+        double previous = previousReader.toDouble(previousValue);
+        double next = nextReader.toDouble(nextValueInCurrentColumn);
         yield new TsPrimitiveType.TsDouble(previous + (next - previous) * factor);
       }
       default -> null;
     };
   }
 
-  private static int readAsInt(TsPrimitiveType value) {
-    return switch (value.getDataType()) {
-      case INT32 -> value.getInt();
-      case INT64 -> (int) value.getLong();
-      default -> (int) value.getDouble();
-    };
-  }
-
-  private static long readAsLong(TsPrimitiveType value) {
-    return switch (value.getDataType()) {
-      case INT32 -> value.getInt();
-      case INT64 -> value.getLong();
-      default -> (long) value.getDouble();
-    };
-  }
-
-  private static float readAsFloat(TsPrimitiveType value) {
-    return switch (value.getDataType()) {
-      case INT32 -> value.getInt();
-      case INT64 -> value.getLong();
-      case FLOAT -> value.getFloat();
-      default -> (float) value.getDouble();
-    };
+  /** Resolves the widened result type and the bound readers once when a bound changes. */
+  private void resolveWidening() {
+    wideningDirty = false;
+    widenedType = null;
+    previousReader = null;
+    nextReader = null;
+    if (previousValue == null || nextValueInCurrentColumn == null) {
+      return;
+    }
+    Type previousType = Type.fromTsDataType(previousValue.getDataType());
+    Type nextType = Type.fromTsDataType(nextValueInCurrentColumn.getDataType());
+    TypeEnum resultType =
+        AdditionResolver.checkConditions(List.of(previousType, nextType))
+            .map(Type::getTypeEnum)
+            .orElse(null);
+    if (resultType == null) {
+      return;
+    }
+    switch (resultType) {
+      case INT32, INT64, FLOAT, DOUBLE -> {
+        previousReader = TypeServices.NUMERIC_PRIMITIVE_READER_SERVICE.call(previousType);
+        nextReader = TypeServices.NUMERIC_PRIMITIVE_READER_SERVICE.call(nextType);
+        widenedType = resultType;
+      }
+      default -> {
+        // only numeric pairs are interpolated (DATE/TIMESTAMP pairs stay null)
+      }
+    }
   }
 }

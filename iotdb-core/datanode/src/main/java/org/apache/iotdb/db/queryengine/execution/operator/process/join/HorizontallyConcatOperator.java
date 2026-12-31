@@ -21,6 +21,7 @@ package org.apache.iotdb.db.queryengine.execution.operator.process.join;
 
 import org.apache.iotdb.calc.execution.operator.Operator;
 import org.apache.iotdb.calc.execution.operator.process.AbstractConsumeAllOperator;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 import org.apache.iotdb.commons.queryengine.execution.MemoryEstimationHelper;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.execution.operator.OperatorContext;
@@ -100,7 +101,7 @@ public class HorizontallyConcatOperator extends AbstractConsumeAllOperator {
           if (column.isNull(currTsBlockIndex + row)) {
             valueColumnBuilders[valueBuilderIndex].appendNull();
           } else {
-            valueColumnBuilders[valueBuilderIndex].write(column, currTsBlockIndex + row);
+            ColumnWriteUtils.writeValue(valueColumnBuilders[valueBuilderIndex], column, currTsBlockIndex + row);
           }
         }
         valueBuilderIndex++;

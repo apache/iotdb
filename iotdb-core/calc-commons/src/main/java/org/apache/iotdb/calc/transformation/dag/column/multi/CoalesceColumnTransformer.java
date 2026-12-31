@@ -20,6 +20,7 @@
 package org.apache.iotdb.calc.transformation.dag.column.multi;
 
 import org.apache.iotdb.calc.transformation.dag.column.ColumnTransformer;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
@@ -58,7 +59,7 @@ public class CoalesceColumnTransformer extends MultiColumnTransformer {
     for (Column column : childrenColumns) {
       if (!column.isNull(i)) {
         allNull = false;
-        builder.write(column, i);
+        ColumnWriteUtils.writeValue(builder, column, i);
         break;
       }
     }

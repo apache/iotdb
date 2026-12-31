@@ -22,6 +22,7 @@ package org.apache.iotdb.calc.execution.operator.process.window.partition;
 import org.apache.iotdb.calc.execution.operator.process.function.partition.Slice;
 import org.apache.iotdb.calc.execution.operator.process.window.utils.ColumnList;
 import org.apache.iotdb.calc.i18n.CalcMessages;
+import org.apache.iotdb.calc.utils.ColumnWriteUtils;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.block.column.ColumnBuilder;
@@ -144,7 +145,7 @@ public class Partition {
     int segmentIndex = partitionIndex.getSegmentIndex();
     int offset = partitionIndex.getOffsetInSegment();
     Column column = segments.get(segmentIndex)[channel];
-    builder.write(column, offset);
+    ColumnWriteUtils.writeValue(builder, column, offset);
   }
 
   public static class PartitionIndex {
