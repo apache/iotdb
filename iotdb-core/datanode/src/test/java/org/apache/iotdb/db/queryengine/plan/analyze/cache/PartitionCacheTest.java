@@ -149,7 +149,8 @@ public class PartitionCacheTest {
   public void setUp() throws Exception {
     partitionCache = new PartitionCache();
     partitionCache.updateDatabaseCache(databases);
-    partitionCache.updateSchemaPartitionCache(schemaPartitionTable);
+    partitionCache.updateSchemaPartitionCache(
+        schemaPartitionTable, partitionCache.getSchemaPartitionCacheGeneration());
     partitionCache.updateDataPartitionCache(dataPartitionTable);
     partitionCache.updateGroupIdToReplicaSetMap(100, consensusGroupIdToRegionReplicaSet);
   }

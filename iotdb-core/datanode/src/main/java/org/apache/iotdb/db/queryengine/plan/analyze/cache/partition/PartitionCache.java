@@ -965,16 +965,6 @@ public class PartitionCache {
    *
    * @param schemaPartitionTable database to SeriesPartitionSlot to ConsensusGroupId map
    */
-  public void updateSchemaPartitionCache(
-      final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable) {
-    schemaPartitionCacheLock.writeLock().lock();
-    try {
-      updateSchemaPartitionCacheInternal(schemaPartitionTable);
-    } finally {
-      schemaPartitionCacheLock.writeLock().unlock();
-    }
-  }
-
   public boolean updateSchemaPartitionCache(
       final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable,
       final long expectedGeneration) {
@@ -1147,21 +1137,27 @@ public class PartitionCache {
 
   public DataPartition getCachedDataPartition(
       final Map<String, List<DataPartitionQueryParam>> databaseToQueryParamsMap) {
+    if (databaseToQueryParamsMap.isEmpty()) {
+      return null;
+    }
+    for (final List<DataPartitionQueryParam> params : databaseToQueryParamsMap.values()) {
+      if (params == null || params.isEmpty()) {
+        return null;
+      }
+    }
+
     final Set<TConsensusGroupId> allConsensusGroupIds = new HashSet<>();
-    final Map<TConsensusGroupId, HashSet<TimeSlotRegionInfo>> consensusGroupToTimeSlotMap =
+    final Map<TConsensusGroupId, Set<TimeSlotRegionInfo>> consensusGroupToTimeSlotMap =
         new HashMap<>();
 
     dataPartitionCacheLock.readLock().lock();
     try {
       failIfMetadataLeaseFenced();
-      if (databaseToQueryParamsMap.isEmpty()) {
-        return null;
-      }
       for (final Map.Entry<String, List<DataPartitionQueryParam>> entry :
           databaseToQueryParamsMap.entrySet()) {
         final DataPartitionTable dataPartitionTable =
             dataPartitionCache.getIfPresent(entry.getKey());
-        if (dataPartitionTable == null || entry.getValue() == null || entry.getValue().isEmpty()) {
+        if (dataPartitionTable == null) {
           return null;
         }
         for (final DataPartitionQueryParam param : entry.getValue()) {

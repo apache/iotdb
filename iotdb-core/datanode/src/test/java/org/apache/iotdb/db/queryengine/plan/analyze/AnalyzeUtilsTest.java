@@ -344,6 +344,64 @@ public class AnalyzeUtilsTest {
     assertSame(currentPartition, analysis.getDataPartitionInfo());
   }
 
+  @Test
+  public void testPartitionRevalidationRetriesWithChangedParams() throws Exception {
+    final MPPQueryContext context = new MPPQueryContext(new QueryId("changed_partition_params"));
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final List<DataPartitionQueryParam> initialQueryParams =
+        Collections.singletonList(
+            new DataPartitionQueryParam(
+                IDeviceID.Factory.DEFAULT_FACTORY.create("root.old.d1"),
+                Collections.singletonList(new TTimePartitionSlot(1))));
+    initialQueryParams.get(0).setDatabaseName("root.old");
+    final List<DataPartitionQueryParam> revalidatedQueryParams =
+        Collections.singletonList(
+            new DataPartitionQueryParam(
+                IDeviceID.Factory.DEFAULT_FACTORY.create("root.new.d1"),
+                Collections.singletonList(new TTimePartitionSlot(1))));
+    revalidatedQueryParams.get(0).setDatabaseName("root.new");
+    final DataPartition stalePartition = Mockito.mock(DataPartition.class);
+    final DataPartition revalidatedPartition = Mockito.mock(DataPartition.class);
+    final AtomicInteger cacheProbeCount = new AtomicInteger();
+    final AtomicInteger queryCount = new AtomicInteger();
+    final AnalyzeUtils.DataPartitionQueryFunc partitionQueryFunc =
+        new AnalyzeUtils.DataPartitionQueryFunc() {
+          @Override
+          public DataPartition queryDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            assertSame(initialQueryParams, params);
+            queryCount.incrementAndGet();
+            return stalePartition;
+          }
+
+          @Override
+          public DataPartition getCachedDataPartition(
+              List<DataPartitionQueryParam> params, String userName) {
+            cacheProbeCount.incrementAndGet();
+            return "root.new".equals(params.get(0).getDatabaseName()) ? revalidatedPartition : null;
+          }
+        };
+    final Analysis analysis = new Analysis();
+    final SchemaLockType lockType = SchemaLockType.VALIDATE_VS_DELETION_TREE;
+
+    lockManager.takeReadLock(context, lockType);
+    try {
+      AnalyzeUtils.analyzeDataPartition(
+          analysis,
+          initialQueryParams,
+          "user",
+          partitionQueryFunc,
+          context,
+          () -> revalidatedQueryParams);
+    } finally {
+      lockManager.releaseReadLock(context);
+    }
+
+    assertEquals(1, queryCount.get());
+    assertEquals(2, cacheProbeCount.get());
+    assertSame(revalidatedPartition, analysis.getDataPartitionInfo());
+  }
+
   private static DataPartition invalidateCacheAndReturnStalePartition(
       AtomicLong cacheGeneration, DataPartition stalePartition) {
     cacheGeneration.incrementAndGet();
