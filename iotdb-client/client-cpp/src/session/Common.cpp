@@ -19,6 +19,8 @@
 
 #include "Common.h"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -31,6 +33,57 @@ LogLevelType LOG_LEVEL = LEVEL_WARN;
 
 namespace {
 
+#ifdef _WIN32
+std::string toWindowsTimeZoneRule(const std::string& zoneId) {
+  if (zoneId == "UTC" || zoneId == "Etc/UTC" || zoneId == "GMT") {
+    return "UTC0";
+  }
+  if (zoneId == "Asia/Shanghai") {
+    return "CST-8";
+  }
+  if (zoneId == "Asia/Tokyo") {
+    return "JST-9";
+  }
+
+  if (zoneId.size() >= 3 && (zoneId[0] == '+' || zoneId[0] == '-')) {
+    const std::string offset = zoneId.substr(1);
+    const size_t colon = offset.find(':');
+    const std::string hours = offset.substr(0, colon);
+    const std::string minutes =
+        colon == std::string::npos ? std::string() : offset.substr(colon + 1);
+    const bool validHours =
+        !hours.empty() && hours.size() <= 2 &&
+        std::all_of(hours.begin(), hours.end(), [](unsigned char c) { return std::isdigit(c); });
+    const bool validMinutes =
+        (minutes.empty() ||
+         (minutes.size() == 2 && std::all_of(minutes.begin(), minutes.end(),
+                                             [](unsigned char c) { return std::isdigit(c); })));
+    if (validHours && validMinutes) {
+      // The POSIX TZ offset has the opposite sign from an ISO-8601 UTC offset.
+      return std::string("UTC") + (zoneId[0] == '+' ? "-" : "+") + hours +
+             (minutes.empty() ? "" : ":" + minutes);
+    }
+  }
+  return zoneId;
+}
+#endif
+
+std::string formatUtcOffset(std::time_t time, const std::tm& localTime) {
+  std::tm localAsUtc = localTime;
+#ifdef _WIN32
+  const std::time_t localEpoch = _mkgmtime(&localAsUtc);
+#else
+  const std::time_t localEpoch = timegm(&localAsUtc);
+#endif
+  const long offsetSeconds = static_cast<long>(std::difftime(localEpoch, time));
+  const char sign = offsetSeconds < 0 ? '-' : '+';
+  const long absoluteOffset = offsetSeconds < 0 ? -offsetSeconds : offsetSeconds;
+  std::ostringstream offset;
+  offset << sign << std::setw(2) << std::setfill('0') << absoluteOffset / 3600 << ":"
+         << std::setw(2) << std::setfill('0') << (absoluteOffset % 3600) / 60;
+  return offset.str();
+}
+
 class TimeZoneGuard {
 public:
   explicit TimeZoneGuard(const std::string& zoneId) {
@@ -42,7 +95,8 @@ public:
     hadPreviousZone_ = zone != nullptr;
     previousZone_ = hadPreviousZone_ ? zone : "";
 #ifdef _WIN32
-    _putenv_s("TZ", zoneId.c_str());
+    const std::string windowsZone = toWindowsTimeZoneRule(zoneId);
+    _putenv_s("TZ", windowsZone.c_str());
     _tzset();
 #else
     setenv("TZ", zoneId.c_str(), 1);
@@ -141,13 +195,7 @@ std::string formatDatetime(const std::string& format, const std::string& precisi
                            : precision == "ns" ? 9
                                                : 3)
               << std::setfill('0') << fraction;
-    char offset[8] = {};
-    std::strftime(offset, sizeof(offset), "%z", &tmValue);
-    std::string zoneOffset(offset);
-    if (zoneOffset.size() == 5) {
-      zoneOffset.insert(3, ":");
-    }
-    formatted << zoneOffset;
+    formatted << formatUtcOffset(time, tmValue);
     result = formatted.str();
   } else {
     std::strftime(buffer, sizeof(buffer), format.c_str(), &tmValue);
