@@ -30,10 +30,14 @@ import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertRowStatement;
 
 import org.apache.tsfile.annotations.TableModel;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.type.Type;
+import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -93,6 +97,10 @@ public class PipeConvertedInsertRowStatement extends InsertRowStatement {
 
   @Override
   protected boolean checkAndCastDataType(int columnIndex, TSDataType dataType) {
+    final TSDataType sourceDataType = dataTypes[columnIndex];
+    if (sourceDataType == TSDataType.VARIANT || dataType == TSDataType.VARIANT) {
+      return convertVariantValue(columnIndex, sourceDataType, dataType);
+    }
     if (LOGGER.isInfoEnabled()) {
       PipeLogger.log(
           LOGGER::info,
@@ -104,6 +112,67 @@ public class PipeConvertedInsertRowStatement extends InsertRowStatement {
         ValueConverter.convert(dataTypes[columnIndex], dataType, values[columnIndex]);
     dataTypes[columnIndex] = dataType;
     return true;
+  }
+
+  private boolean convertVariantValue(
+      final int columnIndex, final TSDataType sourceDataType, final TSDataType targetDataType) {
+    final Object sourceValue = values[columnIndex];
+    if (sourceValue == null) {
+      dataTypes[columnIndex] = targetDataType;
+      return true;
+    }
+
+    if (sourceDataType == TSDataType.VARIANT) {
+      if (!(sourceValue instanceof TsPrimitiveType)) {
+        return false;
+      }
+      final TsPrimitiveType variantValue = (TsPrimitiveType) sourceValue;
+      final TSDataType concreteDataType = variantValue.getDataType();
+      if (!isSupportedVariantDataType(concreteDataType)) {
+        return false;
+      }
+      if (targetDataType == TSDataType.VARIANT) {
+        values[columnIndex] = variantValue;
+      } else {
+        if (!isSupportedVariantDataType(targetDataType)) {
+          return false;
+        }
+        values[columnIndex] =
+            ValueConverter.convert(concreteDataType, targetDataType, variantValue.getValue());
+      }
+      dataTypes[columnIndex] = targetDataType;
+      return true;
+    }
+
+    if (targetDataType != TSDataType.VARIANT || !isSupportedVariantDataType(sourceDataType)) {
+      return false;
+    }
+    values[columnIndex] = toVariantValue(sourceDataType, sourceValue);
+    dataTypes[columnIndex] = targetDataType;
+    return true;
+  }
+
+  private static boolean isSupportedVariantDataType(final TSDataType dataType) {
+    return dataType != null
+        && dataType != TSDataType.OBJECT
+        && dataType != TSDataType.UNKNOWN
+        && dataType != TSDataType.VECTOR
+        && dataType != TSDataType.VARIANT;
+  }
+
+  private static TsPrimitiveType toVariantValue(final TSDataType dataType, final Object value) {
+    if (dataType == TSDataType.DATE) {
+      final int encodedDate =
+          value instanceof LocalDate
+              ? DateUtils.parseDateExpressionToInt((LocalDate) value)
+              : ((Number) value).intValue();
+      return new TsPrimitiveType.TsInt(encodedDate, TSDataType.DATE);
+    }
+
+    final Type type = Type.fromTsDataType(dataType);
+    final Object values = type.createArray(1);
+    type.addValue(0, value, values);
+    return type.getValueAsTsPrimitiveType(values, 0);
   }
 
   @Override

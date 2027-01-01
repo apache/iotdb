@@ -31,6 +31,7 @@ import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALByteBufferForTe
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.schema.MeasurementSchema;
 import org.junit.Assert;
 import org.junit.Test;
@@ -42,6 +43,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 public class InsertTabletNodeSerdeTest {
@@ -191,6 +193,60 @@ public class InsertTabletNodeSerdeTest {
           });
       Assert.assertEquals(insertTabletNode, tmpNode);
       Assert.assertTrue(tmpNode.isLastFragment());
+    }
+  }
+
+  @Test
+  public void testVariantWALRangesPreserveSourceRows() throws IOException {
+    VariantArray values = new VariantArray(5);
+    values.setInt(0, 100);
+    values.setLong(1, 999L);
+    values.setDouble(3, 36.5);
+    values.setInt(4, 102);
+    BitMap nulls = new BitMap(5);
+    nulls.mark(2);
+    Binary a = new Binary(new byte[] {'a'});
+    Binary b = new Binary(new byte[] {'b'});
+    Binary c = new Binary(new byte[] {'c'});
+    RelationalInsertTabletNode node =
+        new RelationalInsertTabletNode(
+            new PlanNodeId("p"),
+            new PartialPath("readings", false),
+            true,
+            new String[] {"device_id", "v"},
+            new TSDataType[] {TSDataType.STRING, TSDataType.VARIANT},
+            new MeasurementSchema[] {
+              new MeasurementSchema("device_id", TSDataType.STRING),
+              new MeasurementSchema("v", TSDataType.VARIANT)
+            },
+            new long[] {1, 2, 3, 4, 5},
+            new BitMap[] {null, nulls},
+            new Object[] {new Binary[] {a, c, b, b, a}, values},
+            5,
+            new TsTableColumnCategory[] {TsTableColumnCategory.TAG, TsTableColumnCategory.FIELD});
+    for (List<int[]> ranges :
+        List.of(List.of(new int[] {2, 5}), List.of(new int[] {0, 1}, new int[] {2, 5}))) {
+      ByteBuffer bytes = ByteBuffer.allocate(node.serializedSize(ranges));
+      node.serializeToWAL(new WALByteBufferForTest(bytes), ranges);
+      Assert.assertFalse(bytes.hasRemaining());
+      bytes.flip();
+      Assert.assertEquals(PlanNodeType.RELATIONAL_INSERT_TABLET.getNodeType(), bytes.getShort());
+      RelationalInsertTabletNode restored = RelationalInsertTabletNode.deserializeFromWAL(bytes);
+      Assert.assertFalse(bytes.hasRemaining());
+      VariantArray column = (VariantArray) restored.getColumns()[1];
+      int dest = 0;
+      for (int[] range : ranges) {
+        for (int row = range[0]; row < range[1]; row++, dest++) {
+          Assert.assertEquals(node.getTimes()[row], restored.getTimes()[dest]);
+          Assert.assertEquals(node.getDeviceID(row), restored.getDeviceID(dest));
+          Assert.assertEquals(nulls.isMarked(row), restored.getBitMaps()[1].isMarked(dest));
+          Assert.assertEquals(nulls.isMarked(row), column.isVacant(dest));
+          if (!nulls.isMarked(row)) {
+            Assert.assertEquals(values.getValueType(row), column.getValueType(dest));
+            Assert.assertEquals(values.getObject(row), column.getObject(dest));
+          }
+        }
+      }
     }
   }
 
@@ -641,7 +697,33 @@ public class InsertTabletNodeSerdeTest {
         hashTestNode(TSDataType.FLOAT, new float[] {0.0f}));
   }
 
+  @Test
+  public void testVariantRowsDetermineHashCode() throws IllegalPathException {
+    final VariantArray leftValues = new VariantArray(2);
+    leftValues.setInt(0, 7);
+    leftValues.setDouble(1, 2.5);
+
+    final VariantArray rightValues = new VariantArray(4);
+    rightValues.setInt(0, 7);
+    rightValues.setDouble(1, 2.5);
+    rightValues.setBoolean(2, true);
+
+    final InsertTabletNode left = hashTestNode(TSDataType.VARIANT, leftValues, 2);
+    final InsertTabletNode right = hashTestNode(TSDataType.VARIANT, rightValues, 2);
+    Assert.assertEquals(left, right);
+    Assert.assertEquals(left.hashCode(), right.hashCode());
+
+    final Set<InsertTabletNode> nodes = new HashSet<>();
+    nodes.add(left);
+    Assert.assertTrue(nodes.contains(right));
+  }
+
   private InsertTabletNode hashTestNode(TSDataType type, Object values)
+      throws IllegalPathException {
+    return hashTestNode(type, values, 1);
+  }
+
+  private InsertTabletNode hashTestNode(TSDataType type, Object values, int rowCount)
       throws IllegalPathException {
     return new InsertTabletNode(
         new PlanNodeId("hash"),
@@ -649,9 +731,9 @@ public class InsertTabletNodeSerdeTest {
         false,
         new String[] {"s"},
         new TSDataType[] {type},
-        new long[] {1},
+        rowCount == 1 ? new long[] {1} : new long[] {1, 2},
         null,
         new Object[] {values},
-        1);
+        rowCount);
   }
 }

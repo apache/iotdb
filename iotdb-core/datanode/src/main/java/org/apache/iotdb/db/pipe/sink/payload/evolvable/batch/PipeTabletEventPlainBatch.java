@@ -34,6 +34,7 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.io.IOException;
@@ -348,6 +349,9 @@ public class PipeTabletEventPlainBatch extends PipeTabletEventBatch {
 
   private static Object copyValueList(
       final Object valueList, final TSDataType dataType, final int rowSize) {
+    if (dataType == TSDataType.VARIANT) {
+      return ((VariantArray) valueList).copyOf(rowSize);
+    }
     final Object copiedValueList = Type.fromTsDataType(dataType).createArray(rowSize);
     System.arraycopy(valueList, 0, copiedValueList, 0, rowSize);
     return copiedValueList;

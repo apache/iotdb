@@ -149,7 +149,9 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
   /**
    * This method is used for table device validation and should be invoked after column validation.
    *
-   * <p>When device id is missing, this method will execute auto creation.
+   * <p>When a device is missing, this method creates it. For VARIANT fields it registers non-null
+   * candidate types for unbound fields and fills existing bindings into the arrays returned by
+   * {@link ITableDeviceSchemaValidation#getVariantColumnTypeList()}.
    *
    * <p>When device attribute is missing or different from that stored in IoTDB, the attribute will
    * be auto upsert.

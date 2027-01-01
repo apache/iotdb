@@ -91,11 +91,24 @@ class NumpyTablet(object):
                 if names is None:
                     values[i] = self._copy_blob_column(column)
                     continue
-                if len(names) == 1 and not column.dtype[names[0]].hasobject:
+                if len(names) != 1:
+                    raise TypeError(
+                        "BLOB column must have at most one structured field"
+                    )
+                if column.dtype[names[0]].hasobject:
+                    column = column[names[0]]
+                    values[i] = column
+                else:
                     # NumPy 2.6 requires the byte width that older versions inferred
                     # from the record size. An object field only stores a pointer.
                     dtype = np.dtype((bytes, max(1, column.itemsize)))
-            if column.dtype != dtype:
+            if (
+                data_type == TSDataType.BLOB
+                and column.dtype.kind in "OV"
+                and column.dtype.names is None
+            ):
+                values[i] = self._copy_blob_column(column)
+            elif column.dtype != dtype:
                 values[i] = column.astype(dtype)
 
         self.__values = values

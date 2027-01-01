@@ -109,6 +109,7 @@ import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.utils.TimeDuration;
+import org.apache.tsfile.utils.VariantArray;
 
 import java.nio.ByteBuffer;
 import java.time.ZoneId;
@@ -346,7 +347,8 @@ public class StatementGenerator {
       TSInsertTabletReq insertTabletReq, InsertTabletStatement insertStatement)
       throws IllegalPathException {
     final long startTime = System.nanoTime();
-    TSDataType[] dataTypes = deserializeDataTypes(insertTabletReq.types);
+    TSDataType[] dataTypes =
+        deserializeDataTypes(insertTabletReq.types, insertStatement.getColumnCategories());
     insertStatement.setDataTypes(dataTypes);
 
     if (insertTabletReq.size == 0
@@ -390,6 +392,27 @@ public class StatementGenerator {
 
     insertStatement.setAligned(insertTabletReq.isAligned);
     insertStatement.setWriteToTable(insertTabletReq.isWriteToTable());
+    // RPC bitmaps follow the value blocks, so check the two null representations here.
+    for (int col = 0; col < dataTypes.length; col++) {
+      if (valueAndRemainingBuffer.left[col] instanceof VariantArray values) {
+        for (int row = 0; row < insertTabletReq.size; row++) {
+          TSDataType actualType = values.getValueType(row);
+          if (actualType == TSDataType.OBJECT) {
+            throw new IllegalArgumentException(
+                DataNodeQueryMessages.UNSUPPORTED_DATA_TYPE_2 + actualType);
+          }
+          if ((actualType == null) != insertStatement.isNull(row, col)) {
+            throw new IllegalArgumentException(
+                String.format(
+                    DataNodeQueryMessages
+                        .EXCEPTION_INCONSISTENT_VARIANT_NULL_MARKER_AT_COLUMN_ARG_ROW_ARG_BC1EDF3F,
+                    insertTabletReq.measurements.get(col),
+                    row));
+          }
+        }
+      }
+    }
+
     PERFORMANCE_OVERVIEW_METRICS.recordParseCost(System.nanoTime() - startTime);
     return insertStatement;
   }
@@ -467,7 +490,7 @@ public class StatementGenerator {
         new QueryDataSetUtils.DecodedSizeBudget(QueryDataSetUtils.getMaximumRpcTabletDecodedSize());
     for (int i = 0; i < tabletCount; i++) {
       List<String> measurements = req.measurementsList.get(i);
-      TSDataType[] dataTypes = deserializeDataTypes(req.typesList.get(i));
+      TSDataType[] dataTypes = deserializeDataTypes(req.typesList.get(i), null);
       int rowCount = req.sizeList.get(i);
       if (rowCount == 0 || measurements.isEmpty() || dataTypes.length == 0) {
         continue;
@@ -529,10 +552,19 @@ public class StatementGenerator {
     return statement;
   }
 
-  private static TSDataType[] deserializeDataTypes(List<Integer> serializedDataTypes) {
+  private static TSDataType[] deserializeDataTypes(
+      List<Integer> serializedDataTypes, TsTableColumnCategory[] categories) {
     TSDataType[] dataTypes = new TSDataType[serializedDataTypes.size()];
     for (int i = 0; i < dataTypes.length; i++) {
       dataTypes[i] = TSDataType.deserialize((byte) serializedDataTypes.get(i).intValue());
+      if (dataTypes[i] == TSDataType.VARIANT
+          && (categories == null
+              || i >= categories.length
+              || categories[i] != TsTableColumnCategory.FIELD)) {
+        throw new IllegalArgumentException(
+            DataNodeQueryMessages
+                .EXCEPTION_VARIANT_IS_ONLY_SUPPORTED_FOR_TABLE_FIELD_COLUMNS_59857AD2);
+      }
     }
     return dataTypes;
   }

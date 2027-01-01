@@ -79,6 +79,7 @@ import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.file.metadata.IDeviceID;
+import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -336,44 +337,35 @@ public class AnalyzeUtils {
     } finally {
       PERFORMANCE_OVERVIEW_METRICS.recordScheduleSchemaValidateCost(System.nanoTime() - startTime);
     }
-    boolean hasFailedMeasurement = insertStatement.hasFailedMeasurements();
-    String partialInsertMessage;
-    if (hasFailedMeasurement && !analysis.isFinishQueryAfterAnalyze()) {
-      final List<String> failedMeasurements = new ArrayList<>();
-      final List<String> failedMessages = new ArrayList<>();
-      collectDistinctFailedMeasurementMessages(
-          insertStatement.getFailedMeasurements(),
-          insertStatement.getFailedMessages(),
-          failedMeasurements,
-          failedMessages);
-      partialInsertMessage =
+    Set<Pair<String, String>> variantFailures =
+        insertStatement instanceof InsertTabletStatement tablet
+            ? tablet.getVariantFailures()
+            : Collections.emptySet();
+    if (!analysis.isFinishQueryAfterAnalyze()
+        && (insertStatement.hasFailedMeasurements() || !variantFailures.isEmpty())) {
+      Set<Pair<String, String>> failures =
+          collectDistinctFailedMeasurementMessages(
+              insertStatement.getFailedMeasurements(), insertStatement.getFailedMessages());
+      failures.addAll(variantFailures);
+      String partialInsertMessage =
           String.format(
               DataNodeQueryMessages.MESSAGE_FAIL_TO_INSERT_MEASUREMENTS_ARG_CAUSED_BY_ARG_B9858E6B,
-              failedMeasurements,
-              failedMessages);
+              failures.stream().map(Pair::getLeft).toList(),
+              failures.stream().map(Pair::getRight).toList());
       LOGGER.warn(partialInsertMessage);
       analysis.setFailStatus(
           RpcUtils.getStatus(TSStatusCode.METADATA_ERROR.getStatusCode(), partialInsertMessage));
     }
   }
 
-  private static void collectDistinctFailedMeasurementMessages(
-      List<String> rawFailedMeasurements,
-      List<String> rawFailedMessages,
-      List<String> failedMeasurements,
-      List<String> failedMessages) {
-    final Set<List<String>> distinctFailures = new LinkedHashSet<>();
+  private static Set<Pair<String, String>> collectDistinctFailedMeasurementMessages(
+      List<String> rawFailedMeasurements, List<String> rawFailedMessages) {
+    final Set<Pair<String, String>> distinctFailures = new LinkedHashSet<>();
     for (int i = 0; i < rawFailedMeasurements.size(); i++) {
-      final String failedMeasurement = rawFailedMeasurements.get(i);
       final String failedMessage = i < rawFailedMessages.size() ? rawFailedMessages.get(i) : null;
-      final List<String> failureKey = new ArrayList<>(2);
-      failureKey.add(failedMeasurement);
-      failureKey.add(failedMessage);
-      if (distinctFailures.add(failureKey)) {
-        failedMeasurements.add(failedMeasurement);
-        failedMessages.add(failedMessage);
-      }
+      distinctFailures.add(new Pair<>(rawFailedMeasurements.get(i), failedMessage));
     }
+    return distinctFailures;
   }
 
   public static InsertBaseStatement removeLogicalView(

@@ -313,6 +313,29 @@ public class SessionUtilsTest {
   }
 
   @Test
+  public void testFilterAllNullVariantColumn() {
+    Tablet tablet =
+        new Tablet(
+            "t",
+            Arrays.asList("d", "v"),
+            Arrays.asList(TSDataType.STRING, TSDataType.VARIANT),
+            Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+            2);
+    tablet.addTimestamp(0, 1L);
+    tablet.addValue("d", 0, "a");
+
+    Tablet filtered = SessionUtils.filterNullColumns(tablet);
+    Assert.assertEquals(1, filtered.getSchemas().size());
+    Assert.assertEquals("d", filtered.getSchemas().get(0).getMeasurementName());
+
+    tablet.addTimestamp(1, 2L);
+    tablet.addValue("d", 1, "b");
+    tablet.addValue(1, "v", TSDataType.INT32, 10);
+    Assert.assertSame(tablet, SessionUtils.filterNullColumns(tablet));
+    Assert.assertTrue(tablet.isNull(0, 1));
+  }
+
+  @Test
   public void testFilterNullColumnsActiveRowsWhenBitmapSizedToMaxRowNumber() {
     List<IMeasurementSchema> twoSchemas = new ArrayList<>();
     twoSchemas.add(new MeasurementSchema("s1", TSDataType.INT32));
