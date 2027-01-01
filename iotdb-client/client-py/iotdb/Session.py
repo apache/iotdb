@@ -23,6 +23,7 @@ import re
 import struct
 import sys
 import warnings
+from contextlib import suppress
 from datetime import datetime
 
 from iotdb.utils.SessionDataSet import SessionDataSet
@@ -70,6 +71,10 @@ from .utils.exception import IoTDBConnectionException, RedirectException
 
 logger = logging.getLogger("IoTDB")
 warnings.simplefilter("always", DeprecationWarning)
+
+
+def _same_database(current, target):
+    return current == target or (current or "").lower() == target.lower()
 
 
 def _parse_endpoint_url(endpoint_url):
@@ -361,6 +366,8 @@ class Session(object):
         try:
             if self.__enable_redirection:
                 for connection in self.__endpoint_to_connection.values():
+                    if connection is None:
+                        continue
                     req = TSCloseSessionReq(connection.session_id)
                     connection.close_connection(req)
             else:
@@ -1635,7 +1642,7 @@ class Session(object):
             else:
                 raise IoTDBConnectionException(self.connection_error_msg()) from None
 
-        rpc_utils.verify_success(resp.status)
+        self.__handle_statement_response(sql, resp)
         return SessionDataSet(
             sql=sql,
             column_name_list=resp.columns,
@@ -1674,19 +1681,45 @@ class Session(object):
             else:
                 raise IoTDBConnectionException(self.connection_error_msg()) from None
 
-        previous_db = self.database
+        return self.__handle_statement_response(sql, resp)
+
+    def __handle_statement_response(self, sql, resp):
+        # The server can clear the active database even when the statement fails.
+        if resp.operationType == "dropDB":
+            self.database = None
+
+        result = rpc_utils.verify_success(resp.status)
         if resp.database is not None:
+            previous_database = self.database
             self.database = resp.database
-        if previous_db != self.database and self.__endpoint_to_connection is not None:
-            iterator = iter(self.__endpoint_to_connection.items())
-            for entry in list(iterator):
-                endpoint, connection = entry
-                if connection != self.__default_connection:
-                    try:
-                        connection.change_database(sql)
-                    except Exception as e:
-                        self.__endpoint_to_connection.pop(endpoint)
-        return rpc_utils.verify_success(resp.status)
+            if not _same_database(previous_database, self.database):
+                self.__sync_redirected_connections(sql)
+        elif resp.tableModel is not None:
+            # Query results also report the current dialect.
+            dialect = "table" if resp.tableModel else "tree"
+            if dialect != self.sql_dialect:
+                self.sql_dialect = dialect
+                self.database = None
+                self.__sync_redirected_connections(sql)
+        return result
+
+    def __sync_redirected_connections(self, sql):
+        if self.__endpoint_to_connection is None:
+            return
+        for endpoint, connection in list(self.__endpoint_to_connection.items()):
+            if connection is self.__default_connection:
+                continue
+            if connection is None:
+                self.__endpoint_to_connection.pop(endpoint)
+                continue
+            try:
+                connection.change_database(sql)
+            except Exception:
+                self.__endpoint_to_connection.pop(endpoint)
+                with suppress(Exception):
+                    connection.close_connection(
+                        TSCloseSessionReq(connection.session_id)
+                    )
 
     def execute_statement(self, sql: str, timeout=0):
         request = TSExecuteStatementReq(
@@ -1705,7 +1738,7 @@ class Session(object):
             else:
                 raise IoTDBConnectionException(self.connection_error_msg()) from None
 
-        rpc_utils.verify_success(resp.status)
+        self.__handle_statement_response(sql, resp)
         if resp.columns:
             return SessionDataSet(
                 sql=sql,
@@ -2586,9 +2619,10 @@ class SessionConnection(object):
 
     def change_database(self, sql):
         try:
-            self.client.executeUpdateStatementV2(
+            resp = self.client.executeUpdateStatementV2(
                 TSExecuteStatementReq(self.session_id, sql, self.statement_id)
             )
+            rpc_utils.verify_success(resp.status)
         except TTransport.TException as e:
             raise IoTDBConnectionException(
                 "failed to change database",
