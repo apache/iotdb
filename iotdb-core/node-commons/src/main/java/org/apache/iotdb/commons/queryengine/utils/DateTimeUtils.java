@@ -77,7 +77,7 @@ public class DateTimeUtils {
     }
   }
 
-  private static Function<Long, Long> castTimestampToMs;
+  private static Function<Long, Instant> castTimestampToInstant;
   private static Function<Long, Long> extractTimestampMsPart;
   private static Function<Long, Long> extractTimestampUsPart;
   private static Function<Long, Long> extractTimestampNsPart;
@@ -86,14 +86,14 @@ public class DateTimeUtils {
     switch (timestampPrecision) {
       case "us":
       case "microsecond":
-        castTimestampToMs = timestamp -> timestamp / 1000;
+        castTimestampToInstant = DateTimeUtils::microsecondToInstant;
         extractTimestampMsPart = timestamp -> Math.floorMod(timestamp, 1000_000L) / 1000;
         extractTimestampUsPart = timestamp -> Math.floorMod(timestamp, 1000L);
         extractTimestampNsPart = timestamp -> 0L;
         break;
       case "ns":
       case "nanosecond":
-        castTimestampToMs = timestamp -> timestamp / 1000000;
+        castTimestampToInstant = DateTimeUtils::nanosecondToInstant;
         extractTimestampMsPart = timestamp -> Math.floorMod(timestamp, 1000_000_000L) / 1000_000;
         extractTimestampUsPart = timestamp -> Math.floorMod(timestamp, 1000_000L) / 1000;
         extractTimestampNsPart = timestamp -> Math.floorMod(timestamp, 1000L);
@@ -101,12 +101,21 @@ public class DateTimeUtils {
       case "ms":
       case "millisecond":
       default:
-        castTimestampToMs = timestamp -> timestamp;
+        castTimestampToInstant = Instant::ofEpochMilli;
         extractTimestampMsPart = timestamp -> Math.floorMod(timestamp, 1000L);
         extractTimestampUsPart = timestamp -> 0L;
         extractTimestampNsPart = timestamp -> 0L;
         break;
     }
+  }
+
+  // Instant.ofEpochSecond() normalizes a negative adjustment, so this also holds before 1970-01-01.
+  private static Instant microsecondToInstant(long timestamp) {
+    return Instant.ofEpochSecond(timestamp / 1_000_000L, timestamp % 1_000_000L * 1_000L);
+  }
+
+  private static Instant nanosecondToInstant(long timestamp) {
+    return Instant.ofEpochSecond(0L, timestamp);
   }
 
   public static Function<Long, Long> getExtractTimestampMsPartFunction() {
@@ -668,30 +677,30 @@ public class DateTimeUtils {
   }
 
   public static String convertLongToDate(
-      long timestamp, final String sourcePrecision, final ZoneId zoneId) {
+      final long timestamp, final String sourcePrecision, final ZoneId zoneId) {
+    final Instant instant;
     switch (sourcePrecision) {
       case "ns":
       case "nanosecond":
-        timestamp /= 1000_000;
+        instant = nanosecondToInstant(timestamp);
         break;
       case "us":
       case "microsecond":
-        timestamp /= 1000;
+        instant = microsecondToInstant(timestamp);
         break;
       default:
+        instant = Instant.ofEpochMilli(timestamp);
         break;
     }
-    return LocalDateTime.ofInstant(Instant.ofEpochMilli(timestamp), zoneId).toString();
+    return LocalDateTime.ofInstant(instant, zoneId).toString();
   }
 
   public static LocalDate convertToLocalDate(long timestamp, ZoneId zoneId) {
-    timestamp = castTimestampToMs.apply(timestamp);
-    return Instant.ofEpochMilli(timestamp).atZone(zoneId).toLocalDate();
+    return castTimestampToInstant.apply(timestamp).atZone(zoneId).toLocalDate();
   }
 
   public static ZonedDateTime convertToZonedDateTime(long timestamp, ZoneId zoneId) {
-    timestamp = castTimestampToMs.apply(timestamp);
-    return ZonedDateTime.ofInstant(Instant.ofEpochMilli(timestamp), zoneId);
+    return ZonedDateTime.ofInstant(castTimestampToInstant.apply(timestamp), zoneId);
   }
 
   /** Returns the offset at the current instant. Historical timestamps need their own zone rules. */
