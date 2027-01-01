@@ -19,6 +19,8 @@
 
 package org.apache.iotdb.db.it;
 
+import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
 import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.MultiEnvFactory;
@@ -259,6 +261,7 @@ public class IoTDBShowPipeMemoryIT {
                 + "', 'sink.port'='"
                 + blockedReceiverDataNode.getPort()
                 + "', 'sink.batch.enable'='false')");
+        awaitPipeRunning(historyPipeName);
         blockedReceiver.shutdownDataNode(0);
 
         final DataNodeWrapper realtimeReceiverDataNode = realtimeReceiver.getDataNodeWrapper(0);
@@ -272,6 +275,7 @@ public class IoTDBShowPipeMemoryIT {
                 + "', 'sink.port'='"
                 + realtimeReceiverDataNode.getPort()
                 + "', 'sink.batch.enable'='false')");
+        awaitPipeRunning(realtimePipeName);
         statement.execute("INSERT INTO " + database + ".d(time, s) VALUES (100000, 100000)");
 
         Awaitility.await()
@@ -300,6 +304,30 @@ public class IoTDBShowPipeMemoryIT {
       } finally {
         realtimeReceiver.cleanClusterEnvironment();
       }
+    }
+  }
+
+  private static void awaitPipeRunning(final String pipeName) throws Exception {
+    try (final SyncConfigNodeIServiceClient client =
+        (SyncConfigNodeIServiceClient) EnvFactory.getEnv().getLeaderConfigNodeConnection()) {
+      Awaitility.await()
+          .alias("Pipe " + pipeName + " is running")
+          .pollInterval(100, TimeUnit.MILLISECONDS)
+          .atMost(60, TimeUnit.SECONDS)
+          .untilAsserted(
+              () -> {
+                final boolean running =
+                    client
+                        .showPipe(
+                            new TShowPipeReq()
+                                .setUserName(SessionConfig.DEFAULT_USER)
+                                .setIsTableModel(false))
+                        .getPipeInfoList()
+                        .stream()
+                        .filter(pipe -> pipeName.equals(pipe.getId()))
+                        .anyMatch(pipe -> "RUNNING".equals(pipe.getState()));
+                assertTrue(running);
+              });
     }
   }
 
