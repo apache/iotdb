@@ -19,8 +19,6 @@
 
 #include "Common.h"
 
-#include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -33,6 +31,36 @@ LogLevelType LOG_LEVEL = LEVEL_WARN;
 
 namespace {
 
+// Fixed ISO-8601 offsets (+HH:MM or +HHMM) must be converted into POSIX TZ syntax:
+// POSIX parses the offset with the opposite sign, and a compact "+0800" is not a valid
+// POSIX TZ offset at all. Other zone ids pass through unchanged.
+std::string normalizeFixedOffset(const std::string& zoneId) {
+  if (zoneId.size() != 5 && zoneId.size() != 6) {
+    return zoneId;
+  }
+  if ((zoneId[0] != '+' && zoneId[0] != '-') || (zoneId.size() == 6 && zoneId[3] != ':')) {
+    return zoneId;
+  }
+  const size_t minuteStart = zoneId.size() == 6 ? 4 : 3;
+  for (size_t i = 1; i < zoneId.size(); ++i) {
+    if (i == 3 && zoneId.size() == 6) {
+      continue;
+    }
+    if (zoneId[i] < '0' || zoneId[i] > '9') {
+      return zoneId;
+    }
+  }
+  const int hours = (zoneId[1] - '0') * 10 + (zoneId[2] - '0');
+  const int minutes = (zoneId[minuteStart] - '0') * 10 + (zoneId[minuteStart + 1] - '0');
+  if (hours > 23 || minutes > 59) {
+    return zoneId;
+  }
+  std::ostringstream posixZone;
+  posixZone << "UTC" << (zoneId[0] == '+' ? '-' : '+') << std::setw(2) << std::setfill('0') << hours
+            << ":" << std::setw(2) << std::setfill('0') << minutes;
+  return posixZone.str();
+}
+
 #ifdef _WIN32
 std::string toWindowsTimeZoneRule(const std::string& zoneId) {
   if (zoneId == "UTC" || zoneId == "Etc/UTC" || zoneId == "GMT") {
@@ -43,26 +71,6 @@ std::string toWindowsTimeZoneRule(const std::string& zoneId) {
   }
   if (zoneId == "Asia/Tokyo") {
     return "JST-9";
-  }
-
-  if (zoneId.size() >= 3 && (zoneId[0] == '+' || zoneId[0] == '-')) {
-    const std::string offset = zoneId.substr(1);
-    const size_t colon = offset.find(':');
-    const std::string hours = offset.substr(0, colon);
-    const std::string minutes =
-        colon == std::string::npos ? std::string() : offset.substr(colon + 1);
-    const bool validHours =
-        !hours.empty() && hours.size() <= 2 &&
-        std::all_of(hours.begin(), hours.end(), [](unsigned char c) { return std::isdigit(c); });
-    const bool validMinutes =
-        (minutes.empty() ||
-         (minutes.size() == 2 && std::all_of(minutes.begin(), minutes.end(),
-                                             [](unsigned char c) { return std::isdigit(c); })));
-    if (validHours && validMinutes) {
-      // The POSIX TZ offset has the opposite sign from an ISO-8601 UTC offset.
-      return std::string("UTC") + (zoneId[0] == '+' ? "-" : "+") + hours +
-             (minutes.empty() ? "" : ":" + minutes);
-    }
   }
   return zoneId;
 }
@@ -95,11 +103,12 @@ public:
     hadPreviousZone_ = zone != nullptr;
     previousZone_ = hadPreviousZone_ ? zone : "";
 #ifdef _WIN32
-    const std::string windowsZone = toWindowsTimeZoneRule(zoneId);
+    const std::string windowsZone = toWindowsTimeZoneRule(normalizeFixedOffset(zoneId));
     _putenv_s("TZ", windowsZone.c_str());
     _tzset();
 #else
-    setenv("TZ", zoneId.c_str(), 1);
+    const std::string posixZone = normalizeFixedOffset(zoneId);
+    setenv("TZ", posixZone.c_str(), 1);
     tzset();
 #endif
   }

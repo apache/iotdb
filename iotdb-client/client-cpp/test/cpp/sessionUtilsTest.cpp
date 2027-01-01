@@ -203,7 +203,8 @@ std::unique_ptr<SessionDataSet> variantResult(bool rle) {
 }
 
 std::unique_ptr<SessionDataSet> variantSingleValue(TSDataType::TSDataType type,
-                                                   const std::string& value) {
+                                                   const std::string& value,
+                                                   const std::string& zoneId = "Asia/Shanghai") {
   MyStringBuffer block;
   block.putInt(1);
   block.putChar(TSDataType::VARIANT);
@@ -227,7 +228,7 @@ std::unique_ptr<SessionDataSet> variantSingleValue(TSDataType::TSDataType type,
   std::vector<int32_t> mapping{0};
   return createSessionDataSet("select v from t", {"v"}, {"VARIANT"}, {{"v", 0}}, 1, 1,
                               std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
-                              1, "Asia/Shanghai", 1000, mapping);
+                              1, zoneId, 1000, mapping);
 }
 
 // Builds a single binary value column whose declared type (columnTypeList) differs from the
@@ -391,6 +392,28 @@ TEST_CASE("Timestamp formatter applies default format and precision", "[utils]")
   REQUIRE(formatDatetime("long", "ms", 1700000000123LL, "Asia/Shanghai") == "1700000000123");
   REQUIRE(formatDatetime("default", "us", 1700000000123456LL, "Asia/Shanghai") ==
           "2023-11-15T06:13:20.123456+08:00");
+}
+
+TEST_CASE("Timestamp formatter parses fixed UTC offsets in both forms", "[utils]") {
+  constexpr int64_t timestamp = 1700000000123LL;
+  const std::string plusColon = "2023-11-15T06:13:20.123+08:00";
+  const std::string minusColon = "2023-11-14T17:13:20.123-05:00";
+  REQUIRE(formatDatetime("default", "ms", timestamp, "+08:00") == plusColon);
+  REQUIRE(formatDatetime("default", "ms", timestamp, "+0800") == plusColon);
+  REQUIRE(formatDatetime("default", "ms", timestamp, "-05:00") == minusColon);
+  REQUIRE(formatDatetime("default", "ms", timestamp, "-0500") == minusColon);
+
+  auto plusData = variantSingleValue(TSDataType::TIMESTAMP, "1700000000123", "+0800");
+  auto plusIterator = plusData->getIterator();
+  REQUIRE(plusIterator.next());
+  REQUIRE(plusIterator.getString("v").value() == plusColon);
+  REQUIRE(plusIterator.getStringByIndex(1).value() == plusColon);
+
+  auto minusData = variantSingleValue(TSDataType::TIMESTAMP, "1700000000123", "-0500");
+  auto minusIterator = minusData->getIterator();
+  REQUIRE(minusIterator.next());
+  REQUIRE(minusIterator.getString("v").value() == minusColon);
+  REQUIRE(minusIterator.getStringByIndex(1).value() == minusColon);
 }
 
 TEST_CASE("VariantColumn getBoolean rejects non-boolean values", "[utils]") {
