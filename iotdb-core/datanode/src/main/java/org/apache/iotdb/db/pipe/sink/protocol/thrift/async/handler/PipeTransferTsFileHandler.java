@@ -243,7 +243,9 @@ public class PipeTransferTsFileHandler extends PipeTransferTrackableHandler {
                   PipeTransferTsFileHandler.class.getSimpleName(),
                   readFileBufferSize,
                   PipeMemoryBlockCategory.SINK,
-                  PipeTransferTsFileHandler.class.getSimpleName());
+                  pipeName2WeightMap.size() == 1 && !events.isEmpty()
+                      ? events.get(0)
+                      : PipeTransferTsFileHandler.class.getSimpleName());
       readBuffer = new byte[readFileBufferSize];
     }
 

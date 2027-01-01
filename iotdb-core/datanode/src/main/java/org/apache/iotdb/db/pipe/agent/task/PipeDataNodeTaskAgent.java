@@ -605,6 +605,8 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
       return false;
     }
 
+    PipeDataNodeResourceManager.memory().clearMemoryAllocationState(pipeName, creationTime);
+
     final String taskId = pipeName + "_" + creationTime;
     PipeTsFileToTabletsMetrics.getInstance().deregister(taskId);
     PipeDataNodeSinglePipeMetrics.getInstance().deregister(taskId);
@@ -647,6 +649,7 @@ public class PipeDataNodeTaskAgent extends PipeTaskAgent {
 
     if (Objects.nonNull(pipeMeta)) {
       final long creationTime = pipeMeta.getStaticMeta().getCreationTime();
+      PipeDataNodeResourceManager.memory().clearMemoryAllocationState(pipeName, creationTime);
       final String taskId = pipeName + "_" + creationTime;
       PipeTsFileToTabletsMetrics.getInstance().deregister(taskId);
       PipeDataNodeSinglePipeMetrics.getInstance().deregister(taskId);

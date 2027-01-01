@@ -148,7 +148,7 @@ public class IoTConsensusV2TsFileInsertionEventHandler
                   IoTConsensusV2TsFileInsertionEventHandler.class.getSimpleName(),
                   readFileBufferSize,
                   PipeMemoryBlockCategory.SINK,
-                  IoTConsensusV2TsFileInsertionEventHandler.class.getSimpleName());
+                  event);
       readBuffer = new byte[readFileBufferSize];
     }
 

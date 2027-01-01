@@ -24,6 +24,7 @@ import org.apache.iotdb.commons.pipe.agent.task.stage.PipeTaskStage;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.task.stage.PipeTaskProcessorStage;
 import org.apache.iotdb.db.pipe.agent.task.stage.PipeTaskSourceStage;
+import org.apache.iotdb.db.pipe.resource.PipeDataNodeResourceManager;
 import org.apache.iotdb.pipe.api.PipeExtractor;
 
 import org.slf4j.Logger;
@@ -37,6 +38,7 @@ public class PipeDataNodeTask implements PipeTask {
   private static final Logger LOGGER = LoggerFactory.getLogger(PipeDataNodeTask.class);
 
   private final String pipeName;
+  private final long creationTime;
   private final int regionId;
 
   private final PipeTaskStage sourceStage;
@@ -47,11 +49,13 @@ public class PipeDataNodeTask implements PipeTask {
 
   public PipeDataNodeTask(
       final String pipeName,
+      final long creationTime,
       final int regionId,
       final PipeTaskStage sourceStage,
       final PipeTaskStage processorStage,
       final PipeTaskStage sinkStage) {
     this.pipeName = pipeName;
+    this.creationTime = creationTime;
     this.regionId = regionId;
 
     this.sourceStage = sourceStage;
@@ -79,6 +83,8 @@ public class PipeDataNodeTask implements PipeTask {
   @Override
   public synchronized void drop() {
     final long startTime = System.currentTimeMillis();
+    PipeDataNodeResourceManager.memory()
+        .cancelPendingMemoryAllocations(pipeName, creationTime, regionId);
     sourceStage.drop();
     processorStage.drop();
     sinkStage.drop();
@@ -91,6 +97,8 @@ public class PipeDataNodeTask implements PipeTask {
   @Override
   public synchronized void start() {
     final long startTime = System.currentTimeMillis();
+    PipeDataNodeResourceManager.memory().resumeMemoryAllocations(pipeName, creationTime);
+    PipeDataNodeResourceManager.memory().resumeMemoryAllocations(pipeName, creationTime, regionId);
     final List<PipeTaskStage> startedStages = new ArrayList<>(3);
     try {
       sinkStage.start();
@@ -100,6 +108,9 @@ public class PipeDataNodeTask implements PipeTask {
       sourceStage.start();
       startedStages.add(sourceStage);
     } catch (final RuntimeException | Error e) {
+      PipeDataNodeResourceManager.memory()
+          .cancelPendingMemoryAllocations(pipeName, creationTime, regionId);
+      PipeDataNodeResourceManager.memory().cancelPendingMemoryAllocations(pipeName, creationTime);
       for (int i = startedStages.size() - 1; i >= 0; --i) {
         try {
           startedStages.get(i).stop();
@@ -123,6 +134,9 @@ public class PipeDataNodeTask implements PipeTask {
       sinkStage.awaitFirstExecutionUntil(deadlineNanos);
       processorStage.awaitFirstExecutionUntil(deadlineNanos);
     } catch (final RuntimeException | Error e) {
+      PipeDataNodeResourceManager.memory()
+          .cancelPendingMemoryAllocations(pipeName, creationTime, regionId);
+      PipeDataNodeResourceManager.memory().cancelPendingMemoryAllocations(pipeName, creationTime);
       for (final PipeTaskStage startedStage : List.of(sourceStage, processorStage, sinkStage)) {
         try {
           startedStage.stop();
@@ -139,6 +153,9 @@ public class PipeDataNodeTask implements PipeTask {
   @Override
   public synchronized void stop() {
     final long startTime = System.currentTimeMillis();
+    PipeDataNodeResourceManager.memory()
+        .cancelPendingMemoryAllocations(pipeName, creationTime, regionId);
+    PipeDataNodeResourceManager.memory().cancelPendingMemoryAllocations(pipeName, creationTime);
     if (!sourceStage.isDropped()) {
       sourceStage.stop();
     }

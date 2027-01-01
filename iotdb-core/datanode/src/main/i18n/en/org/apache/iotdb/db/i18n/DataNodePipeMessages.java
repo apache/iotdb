@@ -1415,6 +1415,9 @@ public final class DataNodePipeMessages {
       "forceResize: cannot resize a null or released memory block";
   public static final String FORCERESIZE_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY =
       "forceResize: interrupted while waiting for available memory";
+  public static final String
+      EXCEPTION_PIPE_MEMORY_ALLOCATION_WAS_CANCELLED_BECAUSE_ITS_OWNER_IS_NO_LONGER_ACTIVE_355AA46D =
+          "Pipe memory allocation was cancelled because its owner is no longer active.";
   public static final String INTERRUPTED_WHILE_WAITING_FOR_THE_LOCK =
       "Interrupted while waiting for the lock.";
   public static final String IS_RELEASED_AFTER_THREAD_INTERRUPTION =

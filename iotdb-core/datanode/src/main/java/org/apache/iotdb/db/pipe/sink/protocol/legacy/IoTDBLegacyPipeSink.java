@@ -519,11 +519,12 @@ public class IoTDBLegacyPipeSink implements PipeConnector {
   private void doTransfer(final PipeTsFileInsertionEvent pipeTsFileInsertionEvent)
       throws PipeException, TException, IOException {
     final File tsFile = pipeTsFileInsertionEvent.getTsFile();
-    transportSingleFilePieceByPiece(tsFile);
+    transportSingleFilePieceByPiece(tsFile, pipeTsFileInsertionEvent);
     client.sendPipeData(ByteBuffer.wrap(new TsFilePipeData("", tsFile.getName(), -1).serialize()));
   }
 
-  private void transportSingleFilePieceByPiece(final File file) throws IOException {
+  private void transportSingleFilePieceByPiece(
+      final File file, final PipeTsFileInsertionEvent pipeTsFileInsertionEvent) throws IOException {
     // Cut the file into pieces to send
     long position = 0;
 
@@ -535,7 +536,7 @@ public class IoTDBLegacyPipeSink implements PipeConnector {
                     IoTDBLegacyPipeSink.class.getSimpleName(),
                     readFileBufferSize,
                     PipeMemoryBlockCategory.SINK,
-                    IoTDBLegacyPipeSink.class.getSimpleName());
+                    pipeTsFileInsertionEvent);
         final RandomAccessFile randomAccessFile = new RandomAccessFile(file, "r")) {
       final byte[] buffer = new byte[readFileBufferSize];
       while (true) {

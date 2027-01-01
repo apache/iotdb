@@ -23,6 +23,8 @@ import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalExc
 import org.apache.iotdb.commons.memory.IMemoryBlock;
 import org.apache.iotdb.commons.memory.MemoryBlockType;
 import org.apache.iotdb.commons.pipe.config.PipeConfig;
+import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
+import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.PipeDataNodeAgent;
@@ -44,9 +46,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.WeakHashMap;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 import java.util.function.LongUnaryOperator;
@@ -91,6 +95,20 @@ public class PipeMemoryManager {
       waitingTsFileParserRegionOrderByPipe = new HashMap<>();
   private final ArrayDeque<PipeIdentity> waitingTsFileParserPipeOrder = new ArrayDeque<>();
   private PipeIdentity lastAdmittedWaitingTsFileParserPipe;
+
+  // Requests from pipes that recently acquired more memory sort after requests from pipes that
+  // acquired less. Rebuild the heap whenever a successful admission changes a pipe's priority.
+  private final Map<PipeIdentity, Long> successfulMemoryAllocationBytesByPipe = new HashMap<>();
+  private final Set<PipeIdentity> stoppedMemoryAllocationPipes = new HashSet<>();
+  private final Set<PipeRegionIdentity> stoppedMemoryAllocationPipeRegions = new HashSet<>();
+  private final PriorityQueue<PendingMemoryAllocation> pendingMemoryAllocations =
+      new PriorityQueue<>(
+          Comparator.comparingLong(
+                  (PendingMemoryAllocation request) ->
+                      successfulMemoryAllocationBytesByPipe.getOrDefault(request.pipeIdentity, 0L))
+              .thenComparingLong(request -> request.sequence));
+  private List<PendingMemoryAllocation> orderedPendingMemoryAllocations;
+  private long nextMemoryAllocationRequestSequence;
 
   // Keep zero-sized diagnostic blocks observable while their owner is alive without extending the
   // owner's lifetime. Some parser APIs create temporary zero-sized event blocks that are normally
@@ -889,21 +907,14 @@ public class PipeMemoryManager {
     }
 
     for (int i = 1, size = PIPE_CONFIG.getPipeMemoryAllocateMaxRetries(); i <= size; i++) {
+      throwIfMemoryAllocationStopped(assigner, parent);
       if (isHardEnough4TabletParsing()) {
         break;
       }
-
-      try {
-        Thread.sleep(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
-      } catch (InterruptedException ex) {
-        Thread.currentThread().interrupt();
-        LOGGER.warn(
-            DataNodePipeMessages
-                .FORCEALLOCATEWITHRETRY_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY,
-            ex);
-      }
+      waitForMemoryAllocationRetry(assigner, parent);
     }
 
+    throwIfMemoryAllocationStopped(assigner, parent);
     if (!isHardEnough4TabletParsing()) {
       throw new PipeRuntimeOutOfMemoryCriticalException(
           String.format(
@@ -1021,21 +1032,14 @@ public class PipeMemoryManager {
     }
 
     for (int i = 1, size = PIPE_CONFIG.getPipeMemoryAllocateMaxRetries(); i <= size; i++) {
+      throwIfMemoryAllocationStopped(assigner, parent);
       if (isHardEnough4TsFileSlicing()) {
         break;
       }
-
-      try {
-        Thread.sleep(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
-      } catch (InterruptedException ex) {
-        Thread.currentThread().interrupt();
-        LOGGER.warn(
-            DataNodePipeMessages
-                .FORCEALLOCATEWITHRETRY_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY,
-            ex);
-      }
+      waitForMemoryAllocationRetry(assigner, parent);
     }
 
+    throwIfMemoryAllocationStopped(assigner, parent);
     if (!isHardEnough4TsFileSlicing()) {
       throw new PipeRuntimeOutOfMemoryCriticalException(
           String.format(
@@ -1152,31 +1156,72 @@ public class PipeMemoryManager {
       return registerMemoryBlock(name, sizeInBytes, type, category, assigner, parent);
     }
 
-    final int memoryAllocateMaxRetries = PIPE_CONFIG.getPipeMemoryAllocateMaxRetries();
-    for (int i = 1; i <= memoryAllocateMaxRetries; i++) {
-      if (getTotalNonFloatingMemorySizeInBytes() - memoryBlock.getUsedMemoryInBytes()
-          >= sizeInBytes) {
-        return registerMemoryBlock(name, sizeInBytes, type, category, assigner, parent);
-      }
-
-      try {
-        tryShrinkUntilFreeMemorySatisfy(sizeInBytes);
-        this.wait(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        LOGGER.warn(
-            DataNodePipeMessages.FORCEALLOCATE_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY, e);
-      }
+    final PipeIdentity pipeIdentity = getPipeIdentity(assigner, parent);
+    final Integer pipeRegionId = getPipeRegionId(assigner, parent);
+    if (isMemoryAllocationStopped(pipeIdentity, pipeRegionId)) {
+      throw createMemoryAllocationCancellationException();
     }
 
-    throw new PipeRuntimeOutOfMemoryCriticalException(
-        String.format(
-            DataNodePipeMessages
-                .PIPE_EXCEPTION_FORCEALLOCATE_FAILED_TO_ALLOCATE_MEMORY_AFTER_D_RETRIES_44EF7AE7,
-            memoryAllocateMaxRetries,
-            getTotalNonFloatingMemorySizeInBytes(),
-            memoryBlock.getUsedMemoryInBytes(),
-            sizeInBytes));
+    if (pendingMemoryAllocations.isEmpty()
+        && isMemoryAllocationTypeAllowed(type)
+        && getFreeMemorySizeInBytes() >= sizeInBytes) {
+      return registerMemoryBlock(name, sizeInBytes, type, category, assigner, parent);
+    }
+
+    final PendingMemoryAllocation request =
+        new PendingMemoryAllocation(
+            pipeIdentity,
+            pipeRegionId,
+            null,
+            parent,
+            type,
+            sizeInBytes,
+            nextMemoryAllocationRequestSequence++);
+    pendingMemoryAllocations.add(request);
+    orderedPendingMemoryAllocations = null;
+    final int memoryAllocateMaxRetries = PIPE_CONFIG.getPipeMemoryAllocateMaxRetries();
+    try {
+      for (int i = 1; i <= memoryAllocateMaxRetries; i++) {
+        if (request.cancelled || isMemoryAllocationStopped(pipeIdentity, pipeRegionId)) {
+          throw createMemoryAllocationCancellationException();
+        }
+
+        final PendingMemoryAllocation nextRequest = getNextMemoryAllocationRequest();
+        if (request.cancelled || isMemoryAllocationStopped(pipeIdentity, pipeRegionId)) {
+          throw createMemoryAllocationCancellationException();
+        }
+        if (nextRequest == request) {
+          if (getFreeMemorySizeInBytes() < sizeInBytes) {
+            tryShrinkUntilFreeMemorySatisfy(sizeInBytes);
+          }
+          if (isMemoryAllocationTypeAllowed(type) && getFreeMemorySizeInBytes() >= sizeInBytes) {
+            final PipeMemoryBlock block =
+                registerMemoryBlock(name, sizeInBytes, type, category, assigner, parent);
+            completeMemoryAllocationRequest(request, true, sizeInBytes);
+            return block;
+          }
+        }
+
+        try {
+          this.wait(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          LOGGER.warn(
+              DataNodePipeMessages.FORCEALLOCATE_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY, e);
+        }
+      }
+
+      throw new PipeRuntimeOutOfMemoryCriticalException(
+          String.format(
+              DataNodePipeMessages
+                  .PIPE_EXCEPTION_FORCEALLOCATE_FAILED_TO_ALLOCATE_MEMORY_AFTER_D_RETRIES_44EF7AE7,
+              memoryAllocateMaxRetries,
+              getTotalNonFloatingMemorySizeInBytes(),
+              memoryBlock.getUsedMemoryInBytes(),
+              sizeInBytes));
+    } finally {
+      completeMemoryAllocationRequest(request, false, 0);
+    }
   }
 
   public void forceResize(final PipeMemoryBlock block, final long targetSize) {
@@ -1198,6 +1243,14 @@ public class PipeMemoryManager {
       LOGGER.warn(DataNodePipeMessages.FORCERESIZE_CANNOT_RESIZE_A_NULL_OR_RELEASED);
       return false;
     }
+    if (!PIPE_MEMORY_MANAGEMENT_ENABLED) {
+      return tryResizeInternal(block, targetSize);
+    }
+    if (getResizeMemorySizeInBytes(block, targetSize) > 0
+        && (!pendingMemoryAllocations.isEmpty()
+            || isMemoryAllocationStopped(getPipeIdentity(block), getPipeRegionId(block)))) {
+      return false;
+    }
     return tryResizeInternal(block, targetSize);
   }
 
@@ -1207,33 +1260,347 @@ public class PipeMemoryManager {
       LOGGER.warn(DataNodePipeMessages.FORCERESIZE_CANNOT_RESIZE_A_NULL_OR_RELEASED);
       return;
     }
-
-    if (tryResizeInternal(block, targetSize)) {
+    if (!PIPE_MEMORY_MANAGEMENT_ENABLED) {
+      tryResizeInternal(block, targetSize);
       return;
     }
 
-    final long sizeInBytes =
-        Math.max(Math.max(0, targetSize), getChildMemoryUsageInBytes(block))
-            - block.getMemoryUsageInBytes();
+    final long initialMemorySizeInBytes = getResizeMemorySizeInBytes(block, targetSize);
+    if (initialMemorySizeInBytes <= 0) {
+      tryResizeInternal(block, targetSize);
+      return;
+    }
+
+    final PipeIdentity pipeIdentity = getPipeIdentity(block);
+    final Integer pipeRegionId = getPipeRegionId(block);
+    if (isMemoryAllocationStopped(pipeIdentity, pipeRegionId)) {
+      if (force) {
+        throw createMemoryAllocationCancellationException();
+      }
+      return;
+    }
+    if (pendingMemoryAllocations.isEmpty() && tryResizeInternal(block, targetSize)) {
+      return;
+    }
+
+    final PendingMemoryAllocation request =
+        new PendingMemoryAllocation(
+            pipeIdentity,
+            pipeRegionId,
+            block,
+            null,
+            null,
+            initialMemorySizeInBytes,
+            nextMemoryAllocationRequestSequence++,
+            targetSize);
+    pendingMemoryAllocations.add(request);
+    orderedPendingMemoryAllocations = null;
     final int memoryAllocateMaxRetries = PIPE_CONFIG.getPipeMemoryAllocateMaxRetries();
-    for (int i = 1; i <= memoryAllocateMaxRetries; i++) {
-      try {
-        tryShrinkUntilFreeMemorySatisfy(sizeInBytes);
-        if (tryResizeInternal(block, targetSize)) {
+    try {
+      for (int i = 1; i <= memoryAllocateMaxRetries; i++) {
+        if (request.cancelled || isMemoryAllocationStopped(pipeIdentity, pipeRegionId)) {
+          if (force) {
+            throw createMemoryAllocationCancellationException();
+          }
           return;
         }
-        this.wait(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        LOGGER.warn(
-            DataNodePipeMessages.FORCERESIZE_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY, e);
+        if (block.isReleased()) {
+          return;
+        }
+
+        request.memorySizeInBytes = getResizeMemorySizeInBytes(block, targetSize);
+        final PendingMemoryAllocation nextRequest = getNextMemoryAllocationRequest();
+        if (request.cancelled || isMemoryAllocationStopped(pipeIdentity, pipeRegionId)) {
+          if (force) {
+            throw createMemoryAllocationCancellationException();
+          }
+          return;
+        }
+        if (block.isReleased()) {
+          return;
+        }
+        if (nextRequest == request) {
+          if (request.memorySizeInBytes > 0) {
+            tryShrinkUntilFreeMemorySatisfy(request.memorySizeInBytes);
+          }
+          final long oldSizeInBytes = block.getMemoryUsageInBytes();
+          if (tryResizeInternal(block, targetSize)) {
+            completeMemoryAllocationRequest(
+                request, true, Math.max(0, block.getMemoryUsageInBytes() - oldSizeInBytes));
+            return;
+          }
+        }
+
+        try {
+          this.wait(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          LOGGER.warn(
+              DataNodePipeMessages.FORCERESIZE_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY, e);
+        }
+      }
+
+      if (force) {
+        throw new PipeRuntimeOutOfMemoryCriticalException(
+            getResizeFailureMessage(memoryAllocateMaxRetries, request.memorySizeInBytes));
+      }
+    } finally {
+      completeMemoryAllocationRequest(request, false, 0);
+    }
+  }
+
+  private long getResizeMemorySizeInBytes(final PipeMemoryBlock block, final long targetSize) {
+    return Math.max(
+        0,
+        Math.max(Math.max(0, targetSize), getChildMemoryUsageInBytes(block))
+            - block.getMemoryUsageInBytes());
+  }
+
+  private PipeIdentity getPipeIdentity(final PipeMemoryBlock block) {
+    final PipeMemoryBlock.PipeOwner owner = block == null ? null : block.getPipeOwner();
+    return owner == null ? null : new PipeIdentity(owner.getPipeName(), owner.getCreationTime());
+  }
+
+  private PipeIdentity getPipeIdentity(final Object assigner, final PipeMemoryBlock parent) {
+    if (assigner instanceof EnrichedEvent) {
+      final EnrichedEvent event = (EnrichedEvent) assigner;
+      if (event.getPipeName() != null) {
+        return new PipeIdentity(event.getPipeName(), event.getCreationTime());
+      }
+    }
+    return getPipeIdentity(parent);
+  }
+
+  private Integer getPipeRegionId(final PipeMemoryBlock block) {
+    return block == null ? null : block.getPipeRegionId();
+  }
+
+  private Integer getPipeRegionId(final Object assigner, final PipeMemoryBlock parent) {
+    if (assigner instanceof EnrichedEvent) {
+      final int regionId = ((EnrichedEvent) assigner).getRegionId();
+      if (regionId >= 0) {
+        return regionId;
+      }
+    }
+    return getPipeRegionId(parent);
+  }
+
+  private boolean isMemoryAllocationStopped(
+      final PipeIdentity pipeIdentity, final Integer pipeRegionId) {
+    return pipeIdentity != null
+        && (stoppedMemoryAllocationPipes.contains(pipeIdentity)
+            || (pipeRegionId != null
+                && stoppedMemoryAllocationPipeRegions.contains(
+                    new PipeRegionIdentity(pipeIdentity, Integer.toString(pipeRegionId)))));
+  }
+
+  private CancellationException createMemoryAllocationCancellationException() {
+    return new CancellationException(
+        DataNodePipeMessages
+            .EXCEPTION_PIPE_MEMORY_ALLOCATION_WAS_CANCELLED_BECAUSE_ITS_OWNER_IS_NO_LONGER_ACTIVE_355AA46D);
+  }
+
+  private synchronized void throwIfMemoryAllocationStopped(
+      final Object assigner, final PipeMemoryBlock parent) {
+    if (isMemoryAllocationStopped(
+        getPipeIdentity(assigner, parent), getPipeRegionId(assigner, parent))) {
+      throw createMemoryAllocationCancellationException();
+    }
+  }
+
+  private synchronized void waitForMemoryAllocationRetry(
+      final Object assigner, final PipeMemoryBlock parent) {
+    if (isMemoryAllocationStopped(
+        getPipeIdentity(assigner, parent), getPipeRegionId(assigner, parent))) {
+      throw createMemoryAllocationCancellationException();
+    }
+    try {
+      this.wait(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      LOGGER.warn(
+          DataNodePipeMessages
+              .FORCEALLOCATEWITHRETRY_INTERRUPTED_WHILE_WAITING_FOR_AVAILABLE_MEMORY,
+          e);
+    }
+  }
+
+  private PendingMemoryAllocation getNextMemoryAllocationRequest() {
+    if (pendingMemoryAllocations.isEmpty()) {
+      return null;
+    }
+
+    if (orderedPendingMemoryAllocations == null) {
+      orderedPendingMemoryAllocations = new ArrayList<>(pendingMemoryAllocations);
+      orderedPendingMemoryAllocations.sort(pendingMemoryAllocations.comparator());
+    }
+    final List<PendingMemoryAllocation> cancelledRequests = new ArrayList<>();
+    PendingMemoryAllocation firstRequest = null;
+    PendingMemoryAllocation firstAllocatableRequest = null;
+    for (final PendingMemoryAllocation request : orderedPendingMemoryAllocations) {
+      if (request.cancelled
+          || isMemoryAllocationStopped(request.pipeIdentity, request.pipeRegionId)
+          || (request.block != null && request.block.isReleased())
+          || (request.parent != null && request.parent.isReleased())) {
+        request.cancelled = true;
+        cancelledRequests.add(request);
+        continue;
+      }
+
+      if (firstRequest == null) {
+        firstRequest = request;
+      }
+      if (isMemoryAllocationRequestAllocatable(request)) {
+        firstAllocatableRequest = request;
+        break;
       }
     }
 
-    if (force) {
-      throw new PipeRuntimeOutOfMemoryCriticalException(
-          getResizeFailureMessage(memoryAllocateMaxRetries, sizeInBytes));
+    if (!cancelledRequests.isEmpty()) {
+      pendingMemoryAllocations.removeAll(cancelledRequests);
+      refreshMemoryAllocationQueue();
+      this.notifyAll();
     }
+    // If no request currently fits, let the highest-priority request try to shrink reclaimable
+    // blocks. Otherwise, a smaller request may use available space while a larger request waits.
+    return firstAllocatableRequest == null ? firstRequest : firstAllocatableRequest;
+  }
+
+  private boolean isMemoryAllocationRequestAllocatable(final PendingMemoryAllocation request) {
+    if (request.block == null) {
+      return isMemoryAllocationTypeAllowed(request.memoryBlockType)
+          && getFreeMemorySizeInBytes() >= request.memorySizeInBytes;
+    }
+
+    request.memorySizeInBytes = getResizeMemorySizeInBytes(request.block, request.targetSize);
+    return request.memorySizeInBytes <= 0
+        || (isHardEnoughForResizing(request.block, request.memorySizeInBytes)
+            && getFreeMemorySizeInBytes() >= request.memorySizeInBytes);
+  }
+
+  private boolean isMemoryAllocationTypeAllowed(final PipeMemoryBlockType type) {
+    if (type == PipeMemoryBlockType.TABLET) {
+      return isHardEnough4TabletParsing();
+    }
+    if (type == PipeMemoryBlockType.TS_FILE) {
+      return isHardEnough4TsFileSlicing();
+    }
+    return true;
+  }
+
+  private void completeMemoryAllocationRequest(
+      final PendingMemoryAllocation request,
+      final boolean isSuccessful,
+      final long allocatedMemoryInBytes) {
+    if (!pendingMemoryAllocations.remove(request)) {
+      return;
+    }
+
+    if (isSuccessful && !pendingMemoryAllocations.isEmpty() && allocatedMemoryInBytes > 0) {
+      successfulMemoryAllocationBytesByPipe.merge(
+          request.pipeIdentity, allocatedMemoryInBytes, PipeMemoryManager::safeAdd);
+    }
+    refreshMemoryAllocationQueue();
+    this.notifyAll();
+  }
+
+  private void refreshMemoryAllocationQueue() {
+    orderedPendingMemoryAllocations = null;
+    if (pendingMemoryAllocations.isEmpty()) {
+      successfulMemoryAllocationBytesByPipe.clear();
+      return;
+    }
+
+    final List<PendingMemoryAllocation> requests = new ArrayList<>(pendingMemoryAllocations);
+    pendingMemoryAllocations.clear();
+    pendingMemoryAllocations.addAll(requests);
+  }
+
+  /** Cancels queued memory allocations for a pipe that is stopping. */
+  public synchronized void cancelPendingMemoryAllocations(
+      final String pipeName, final long creationTime) {
+    final PipeIdentity pipeIdentity = new PipeIdentity(pipeName, creationTime);
+    stoppedMemoryAllocationPipes.add(pipeIdentity);
+
+    for (final PendingMemoryAllocation request : new ArrayList<>(pendingMemoryAllocations)) {
+      if (pipeIdentity.equals(request.pipeIdentity)) {
+        request.cancelled = true;
+        pendingMemoryAllocations.remove(request);
+      }
+    }
+    successfulMemoryAllocationBytesByPipe.remove(pipeIdentity);
+    refreshMemoryAllocationQueue();
+    this.notifyAll();
+  }
+
+  /** Allows memory allocations again when a stopped pipe is started. */
+  public synchronized void resumeMemoryAllocations(final String pipeName, final long creationTime) {
+    stoppedMemoryAllocationPipes.remove(new PipeIdentity(pipeName, creationTime));
+  }
+
+  /** Clears allocation state after a pipe is permanently dropped. */
+  public synchronized void clearMemoryAllocationState(
+      final String pipeName, final long creationTime) {
+    final PipeIdentity pipeIdentity = new PipeIdentity(pipeName, creationTime);
+    stoppedMemoryAllocationPipes.remove(pipeIdentity);
+    successfulMemoryAllocationBytesByPipe.remove(pipeIdentity);
+    stoppedMemoryAllocationPipeRegions.removeIf(
+        pipeRegionIdentity -> pipeIdentity.equals(pipeRegionIdentity.pipeIdentity));
+    for (final PendingMemoryAllocation request : new ArrayList<>(pendingMemoryAllocations)) {
+      if (pipeIdentity.equals(request.pipeIdentity)) {
+        request.cancelled = true;
+        pendingMemoryAllocations.remove(request);
+      }
+    }
+    refreshMemoryAllocationQueue();
+    this.notifyAll();
+  }
+
+  /** Cancels queued allocations owned by one region task while that task is being dropped. */
+  public synchronized void cancelPendingMemoryAllocations(
+      final String pipeName, final long creationTime, final int regionId) {
+    final PipeIdentity pipeIdentity = new PipeIdentity(pipeName, creationTime);
+    final PipeRegionIdentity pipeRegionIdentity =
+        new PipeRegionIdentity(pipeIdentity, Integer.toString(regionId));
+    stoppedMemoryAllocationPipeRegions.add(pipeRegionIdentity);
+
+    for (final PendingMemoryAllocation request : new ArrayList<>(pendingMemoryAllocations)) {
+      if (pipeIdentity.equals(request.pipeIdentity)
+          && Objects.equals(regionId, request.pipeRegionId)) {
+        request.cancelled = true;
+        pendingMemoryAllocations.remove(request);
+      }
+    }
+    refreshMemoryAllocationQueue();
+    this.notifyAll();
+  }
+
+  /** Allows memory allocations again when a dropped region task is recreated. */
+  public synchronized void resumeMemoryAllocations(
+      final String pipeName, final long creationTime, final int regionId) {
+    stoppedMemoryAllocationPipeRegions.remove(
+        new PipeRegionIdentity(
+            new PipeIdentity(pipeName, creationTime), Integer.toString(regionId)));
+  }
+
+  private void cancelPendingMemoryAllocationsForBlock(final PipeMemoryBlock block) {
+    boolean hasCancelledRequest = false;
+    for (final PendingMemoryAllocation request : new ArrayList<>(pendingMemoryAllocations)) {
+      if (request.block == block || request.parent == block) {
+        request.cancelled = true;
+        pendingMemoryAllocations.remove(request);
+        hasCancelledRequest = true;
+      }
+    }
+    if (hasCancelledRequest) {
+      refreshMemoryAllocationQueue();
+      this.notifyAll();
+    }
+  }
+
+  @TestOnly
+  synchronized int getWaitingMemoryAllocationCount() {
+    return pendingMemoryAllocations.size();
   }
 
   private boolean tryResizeInternal(final PipeMemoryBlock block, final long targetSize) {
@@ -1385,9 +1752,18 @@ public class PipeMemoryManager {
           name, sizeInBytes, PipeMemoryBlockType.NORMAL, category, assigner, parent);
     }
 
-    if (sizeInBytes == 0
-        || getTotalNonFloatingMemorySizeInBytes() - memoryBlock.getUsedMemoryInBytes()
-            >= sizeInBytes) {
+    if (sizeInBytes == 0) {
+      return registerMemoryBlock(
+          name, sizeInBytes, PipeMemoryBlockType.NORMAL, category, assigner, parent);
+    }
+
+    final PipeIdentity pipeIdentity = getPipeIdentity(assigner, parent);
+    final Integer pipeRegionId = getPipeRegionId(assigner, parent);
+    if (isMemoryAllocationStopped(pipeIdentity, pipeRegionId)) {
+      return registerMemoryBlock(name, 0, PipeMemoryBlockType.NORMAL, category, assigner, parent);
+    }
+
+    if (pendingMemoryAllocations.isEmpty() && getFreeMemorySizeInBytes() >= sizeInBytes) {
       return registerMemoryBlock(
           name, sizeInBytes, PipeMemoryBlockType.NORMAL, category, assigner, parent);
     }
@@ -1396,8 +1772,8 @@ public class PipeMemoryManager {
     final long memoryAllocateMinSizeInBytes = PIPE_CONFIG.getPipeMemoryAllocateMinSizeInBytes();
 
     while (sizeToAllocateInBytes > memoryAllocateMinSizeInBytes) {
-      if (getTotalNonFloatingMemorySizeInBytes() - memoryBlock.getUsedMemoryInBytes()
-          >= sizeToAllocateInBytes) {
+      if (pendingMemoryAllocations.isEmpty()
+          && getFreeMemorySizeInBytes() >= sizeToAllocateInBytes) {
         LOGGER.info(
             DataNodePipeMessages.TRYALLOCATE_ALLOCATED_MEMORY_TOTAL_MEMORY_SIZE_BYTES,
             getTotalNonFloatingMemorySizeInBytes(),
@@ -1414,7 +1790,8 @@ public class PipeMemoryManager {
               memoryAllocateMinSizeInBytes);
     }
 
-    if (tryShrinkUntilFreeMemorySatisfy(sizeToAllocateInBytes)) {
+    if (pendingMemoryAllocations.isEmpty()
+        && tryShrinkUntilFreeMemorySatisfy(sizeToAllocateInBytes)) {
       LOGGER.info(
           DataNodePipeMessages.TRYALLOCATE_ALLOCATED_MEMORY_TOTAL_MEMORY_SIZE_BYTES,
           getTotalNonFloatingMemorySizeInBytes(),
@@ -1442,6 +1819,10 @@ public class PipeMemoryManager {
       return false;
     }
 
+    if (!pendingMemoryAllocations.isEmpty()
+        || isMemoryAllocationStopped(getPipeIdentity(block), getPipeRegionId(block))) {
+      return false;
+    }
     return reserveMemoryForBlock(block, memoryInBytesNeededToBeAllocated);
   }
 
@@ -1748,6 +2129,7 @@ public class PipeMemoryManager {
       return;
     }
 
+    cancelPendingMemoryAllocationsForBlock(block);
     // A parent owns the lifetime of its descendants. Release children first so their bytes are
     // removed from the parent aggregate before the parent itself is released.
     for (final PipeMemoryBlock child : block.getChildrenSnapshot()) {
@@ -2103,6 +2485,57 @@ public class PipeMemoryManager {
     @Override
     public int hashCode() {
       return Objects.hash(pipeName, creationTime);
+    }
+  }
+
+  private static class PendingMemoryAllocation {
+
+    private final PipeIdentity pipeIdentity;
+    private final Integer pipeRegionId;
+    private final PipeMemoryBlock block;
+    private final PipeMemoryBlock parent;
+    private final PipeMemoryBlockType memoryBlockType;
+    private final long sequence;
+    private final long targetSize;
+    private long memorySizeInBytes;
+    private boolean cancelled;
+
+    private PendingMemoryAllocation(
+        final PipeIdentity pipeIdentity,
+        final Integer pipeRegionId,
+        final PipeMemoryBlock block,
+        final PipeMemoryBlock parent,
+        final PipeMemoryBlockType memoryBlockType,
+        final long memorySizeInBytes,
+        final long sequence) {
+      this(
+          pipeIdentity,
+          pipeRegionId,
+          block,
+          parent,
+          memoryBlockType,
+          memorySizeInBytes,
+          sequence,
+          0);
+    }
+
+    private PendingMemoryAllocation(
+        final PipeIdentity pipeIdentity,
+        final Integer pipeRegionId,
+        final PipeMemoryBlock block,
+        final PipeMemoryBlock parent,
+        final PipeMemoryBlockType memoryBlockType,
+        final long memorySizeInBytes,
+        final long sequence,
+        final long targetSize) {
+      this.pipeIdentity = pipeIdentity;
+      this.pipeRegionId = pipeRegionId;
+      this.block = block;
+      this.parent = parent;
+      this.memoryBlockType = memoryBlockType;
+      this.memorySizeInBytes = memorySizeInBytes;
+      this.sequence = sequence;
+      this.targetSize = targetSize;
     }
   }
 

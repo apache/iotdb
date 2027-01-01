@@ -35,7 +35,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -51,13 +53,19 @@ public class PipeMemoryManagerTest {
   private int originalGlobalLimit;
   private int originalPerPipeRegionLimit;
   private long originalParserMemoryInBytes;
+  private int originalMemoryAllocateMaxRetries;
+  private long originalMemoryAllocateRetryIntervalInMs;
 
   @Before
   public void setUp() {
     originalGlobalLimit = commonConfig.getPipeTsFileParserInFlightMaxNum();
     originalPerPipeRegionLimit = commonConfig.getPipeTsFileParserInFlightMaxNumPerPipeRegion();
     originalParserMemoryInBytes = commonConfig.getPipeTsFileParserMemory();
+    originalMemoryAllocateMaxRetries = commonConfig.getPipeMemoryAllocateMaxRetries();
+    originalMemoryAllocateRetryIntervalInMs = commonConfig.getPipeMemoryAllocateRetryIntervalInMs();
     commonConfig.setPipeTsFileParserMemory(1);
+    commonConfig.setPipeMemoryAllocateMaxRetries(200);
+    commonConfig.setPipeMemoryAllocateRetryIntervalInMs(10);
   }
 
   @After
@@ -76,6 +84,179 @@ public class PipeMemoryManagerTest {
     commonConfig.setPipeTsFileParserInFlightMaxNum(originalGlobalLimit);
     commonConfig.setPipeTsFileParserInFlightMaxNumPerPipeRegion(originalPerPipeRegionLimit);
     commonConfig.setPipeTsFileParserMemory(originalParserMemoryInBytes);
+    commonConfig.setPipeMemoryAllocateMaxRetries(originalMemoryAllocateMaxRetries);
+    commonConfig.setPipeMemoryAllocateRetryIntervalInMs(originalMemoryAllocateRetryIntervalInMs);
+  }
+
+  @Test
+  public void testRecentAllocationBytesPrioritizeTheLessServedPipe() throws Exception {
+    final PipeMemoryManager manager = createSmallTestMemoryManager(100);
+    final PipeMemoryBlock blocker = manager.forceAllocate("blocker", 100);
+    final PipeMemoryBlock historicalFirst = manager.forceAllocate("historical-first", 0);
+    final PipeMemoryBlock historicalSecond = manager.forceAllocate("historical-second", 0);
+    final PipeMemoryBlock realtime = manager.forceAllocate("realtime", 0);
+    historicalFirst.setPipeOwner("historical", 1);
+    historicalSecond.setPipeOwner("historical", 1);
+    realtime.setPipeOwner("realtime", 2);
+
+    final List<String> acquisitionOrder = Collections.synchronizedList(new ArrayList<>());
+    final ExecutorService executor = Executors.newFixedThreadPool(3);
+    try {
+      final Future<?> historicalFirstFuture =
+          executor.submit(
+              () -> {
+                manager.forceResize(historicalFirst, 10);
+                acquisitionOrder.add("historical");
+              });
+      awaitWaitingMemoryAllocationCount(manager, 1);
+      final Future<?> historicalSecondFuture =
+          executor.submit(
+              () -> {
+                manager.forceResize(historicalSecond, 10);
+                acquisitionOrder.add("historical");
+              });
+      awaitWaitingMemoryAllocationCount(manager, 2);
+      final Future<?> realtimeFuture =
+          executor.submit(
+              () -> {
+                manager.forceResize(realtime, 10);
+                acquisitionOrder.add("realtime");
+              });
+      awaitWaitingMemoryAllocationCount(manager, 3);
+      manager.forceResize(blocker, 90);
+
+      historicalFirstFuture.get(5, TimeUnit.SECONDS);
+      Assert.assertEquals(List.of("historical"), new ArrayList<>(acquisitionOrder));
+      historicalFirst.close();
+
+      realtimeFuture.get(5, TimeUnit.SECONDS);
+      Assert.assertEquals(List.of("historical", "realtime"), new ArrayList<>(acquisitionOrder));
+      realtime.close();
+
+      historicalSecondFuture.get(5, TimeUnit.SECONDS);
+      Assert.assertEquals(
+          List.of("historical", "realtime", "historical"), new ArrayList<>(acquisitionOrder));
+      Assert.assertEquals(0, manager.getWaitingMemoryAllocationCount());
+    } finally {
+      blocker.close();
+      historicalFirst.close();
+      historicalSecond.close();
+      realtime.close();
+      executor.shutdownNow();
+      Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  public void testStoppedPipeRequestDoesNotBlockOtherAllocations() throws Exception {
+    final PipeMemoryManager manager = createSmallTestMemoryManager(100);
+    final PipeMemoryBlock blocker = manager.forceAllocate("blocker", 100);
+    final PipeMemoryBlock stoppedPipe = manager.forceAllocate("stopped-pipe", 0);
+    final PipeMemoryBlock activePipe = manager.forceAllocate("active-pipe", 0);
+    stoppedPipe.setPipeOwner("stopped", 1);
+    activePipe.setPipeOwner("active", 2);
+
+    final CountDownLatch started = new CountDownLatch(2);
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      final Future<?> stoppedFuture =
+          executor.submit(
+              () -> {
+                started.countDown();
+                manager.forceResize(stoppedPipe, 10);
+              });
+      final Future<?> activeFuture =
+          executor.submit(
+              () -> {
+                started.countDown();
+                manager.forceResize(activePipe, 10);
+              });
+
+      Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
+      awaitWaitingMemoryAllocationCount(manager, 2);
+      manager.cancelPendingMemoryAllocations("stopped", 1);
+
+      assertFutureCancelled(stoppedFuture);
+      Assert.assertEquals(1, manager.getWaitingMemoryAllocationCount());
+      manager.forceResize(blocker, 90);
+      activeFuture.get(5, TimeUnit.SECONDS);
+      Assert.assertEquals(10, activePipe.getMemoryUsageInBytes());
+      Assert.assertEquals(0, manager.getWaitingMemoryAllocationCount());
+    } finally {
+      manager.resumeMemoryAllocations("stopped", 1);
+      blocker.close();
+      stoppedPipe.close();
+      activePipe.close();
+      executor.shutdownNow();
+      Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  @Test
+  public void testClosingQueuedBlockRemovesItsAllocationRequest() throws Exception {
+    final PipeMemoryManager manager = createSmallTestMemoryManager(100);
+    final PipeMemoryBlock blocker = manager.forceAllocate("blocker", 100);
+    final PipeMemoryBlock droppedPipeBlock = manager.forceAllocate("dropped-pipe", 0);
+    final PipeMemoryBlock activePipe = manager.forceAllocate("active-pipe", 0);
+    droppedPipeBlock.setPipeOwner("dropped", 1);
+    activePipe.setPipeOwner("active", 2);
+
+    final CountDownLatch started = new CountDownLatch(2);
+    final ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      final Future<?> droppedFuture =
+          executor.submit(
+              () -> {
+                started.countDown();
+                manager.forceResize(droppedPipeBlock, 10);
+              });
+      final Future<?> activeFuture =
+          executor.submit(
+              () -> {
+                started.countDown();
+                manager.forceResize(activePipe, 10);
+              });
+
+      Assert.assertTrue(started.await(5, TimeUnit.SECONDS));
+      awaitWaitingMemoryAllocationCount(manager, 2);
+      droppedPipeBlock.close();
+
+      assertFutureCancelled(droppedFuture);
+      Assert.assertEquals(1, manager.getWaitingMemoryAllocationCount());
+      manager.forceResize(blocker, 90);
+      activeFuture.get(5, TimeUnit.SECONDS);
+      Assert.assertEquals(10, activePipe.getMemoryUsageInBytes());
+      Assert.assertEquals(0, manager.getWaitingMemoryAllocationCount());
+    } finally {
+      blocker.close();
+      droppedPipeBlock.close();
+      activePipe.close();
+      executor.shutdownNow();
+      Assert.assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+    }
+  }
+
+  private static PipeMemoryManager createSmallTestMemoryManager(final long capacity) {
+    return new PipeMemoryManager(
+        new AtomicLongMemoryBlock("test", null, capacity, MemoryBlockType.DYNAMIC), () -> 0);
+  }
+
+  private static void awaitWaitingMemoryAllocationCount(
+      final PipeMemoryManager manager, final int expected) throws InterruptedException {
+    final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (manager.getWaitingMemoryAllocationCount() != expected && System.nanoTime() < deadline) {
+      Thread.sleep(1);
+    }
+    Assert.assertEquals(expected, manager.getWaitingMemoryAllocationCount());
+  }
+
+  private static void assertFutureCancelled(final Future<?> future) throws Exception {
+    try {
+      future.get(5, TimeUnit.SECONDS);
+      Assert.fail("Expected the pending memory allocation to be cancelled");
+    } catch (final ExecutionException e) {
+      Assert.assertTrue(e.getCause() instanceof CancellationException);
+    }
   }
 
   @Test

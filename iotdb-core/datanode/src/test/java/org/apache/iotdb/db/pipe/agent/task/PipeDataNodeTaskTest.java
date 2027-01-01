@@ -45,6 +45,7 @@ public class PipeDataNodeTaskTest {
         new PipeDataNodeTask(
             "pipe",
             1,
+            1,
             new RecordingStage("source", startedStages),
             new RecordingStage("processor", startedStages),
             new RecordingStage("sink", startedStages));
@@ -61,6 +62,7 @@ public class PipeDataNodeTaskTest {
     final PipeDataNodeTask task =
         new PipeDataNodeTask(
             "pipe",
+            1,
             1,
             new DeadlineRecordingStage("source", new ArrayList<>(), deadlines),
             new DeadlineRecordingStage("processor", new ArrayList<>(), deadlines),
@@ -81,6 +83,7 @@ public class PipeDataNodeTaskTest {
         new PipeDataNodeTask(
             "pipe",
             1,
+            1,
             new RecordingStage("source", stageEvents, new IllegalStateException("failed")),
             new RecordingStage("processor", stageEvents),
             new RecordingStage("sink", stageEvents));
@@ -100,6 +103,7 @@ public class PipeDataNodeTaskTest {
     final PipeDataNodeTask task =
         new PipeDataNodeTask(
             "pipe",
+            1,
             1,
             new RecordingStage("source", stageEvents),
             new RecordingStage("processor", stageEvents),
