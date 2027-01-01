@@ -20,6 +20,9 @@
 package org.apache.iotdb.confignode.i18n;
 
 public final class ConfigNodeMessages {
+  public static final String
+      MESSAGE_ONLY_THE_ADMINISTRATOR_OR_THE_SOURCE_USER_CAN_ALTER_PIPE_ARG_WITHOUT_NEW_SOURCE_CREDENTIALS_85878C74 =
+          "Only the administrator or the source user can alter pipe %s without new source credentials.";
 
   public static final String
       EXCEPTION_DUPLICATE_TOPIC_ATTRIBUTE_KEY_AFTER_TRIMMING_AND_CASE_NORMALIZATION_ARG_4A81A799 =

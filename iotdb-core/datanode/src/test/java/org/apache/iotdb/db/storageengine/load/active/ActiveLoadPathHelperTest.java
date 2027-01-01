@@ -118,9 +118,11 @@ public class ActiveLoadPathHelperTest {
       Assert.assertFalse(
           ActiveLoadPathHelper.parseAttributes(tsFile, pendingDir)
               .containsKey(ActiveLoadPathHelper.USER_KEY));
-      Assert.assertTrue(
-          ActiveLoadPathHelper.hasAttributeSegment(
-              tsFile, pendingDir, ActiveLoadPathHelper.USER_KEY));
+      Assert.assertEquals(
+          "root",
+          ActiveLoadPathHelper.getRawAttributeValue(
+                  tsFile, pendingDir, ActiveLoadPathHelper.USER_KEY)
+              .orElse(null));
     } finally {
       deleteRecursively(pendingDir);
     }

@@ -20,6 +20,7 @@
 package org.apache.iotdb.confignode.manager.pipe.coordinator.task;
 
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
+import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeMeta;
 import org.apache.iotdb.commons.pipe.config.constant.PipeSourceConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
@@ -139,8 +140,15 @@ public class PipeTaskCoordinator {
                   pipeName,
                   pipeName));
     }
-    prepareSourceAuthenticationForAlter(
-        currentPipeMeta.getStaticMeta().getExtractorParameters().getAttribute(), req);
+    if (!prepareSourceAuthenticationForAlter(
+        currentPipeMeta.getStaticMeta().getExtractorParameters(), req)) {
+      return RpcUtils.getStatus(
+          TSStatusCode.NO_PERMISSION,
+          String.format(
+              ConfigNodeMessages
+                  .MESSAGE_ONLY_THE_ADMINISTRATOR_OR_THE_SOURCE_USER_CAN_ALTER_PIPE_ARG_WITHOUT_NEW_SOURCE_CREDENTIALS_85878C74,
+              pipeName));
+    }
     if (!PipeConfigNodeAgent.isPipeDataInsertionEnabled(
         getUpdatedSourceParameters(req, currentPipeMeta))) {
       return pipeDataInsertionDisabledStatus();
@@ -152,73 +160,70 @@ public class PipeTaskCoordinator {
     return status;
   }
 
-  static void prepareSourceAuthenticationForAlter(
-      final Map<String, String> currentSourceAttributes, final TAlterPipeReq request) {
-    if (!request.isSetAlteringUserName()
-        || !request.isSetAlteringUserId()
-        || !request.isSetAlteringCliHostname()) {
-      return;
+  static boolean prepareSourceAuthenticationForAlter(
+      final PipeParameters currentSource, final TAlterPipeReq request) {
+    if (request.isReplaceAllExtractorAttributes) {
+      return true;
     }
 
-    final Map<String, String> updatedSourceAttributes =
+    final Map<String, String> updates =
         new HashMap<>(
             request.getExtractorAttributes() == null
                 ? Collections.emptyMap()
                 : request.getExtractorAttributes());
-    final PipeParameters currentSourceParameters = new PipeParameters(currentSourceAttributes);
-    final PipeParameters updatedSourceParameters = new PipeParameters(updatedSourceAttributes);
-    final boolean isCurrentAuthenticationInjected =
-        currentSourceParameters.getBooleanOrDefault(
-            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
-    final boolean isUpdatedAuthenticationInjected =
-        updatedSourceParameters.getBooleanOrDefault(
-            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
-    final boolean hasUpdatedAuthenticationAttributes =
-        updatedSourceParameters.hasAnyAttributes(
-            PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
-            PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
-            PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
-            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY,
-            PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
-            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY,
-            PipeSourceConstant.EXTRACTOR_IOTDB_USER_ID,
-            PipeSourceConstant.SOURCE_IOTDB_USER_ID,
-            PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME);
-
-    if (!request.isReplaceAllExtractorAttributes
-        && !isCurrentAuthenticationInjected
-        && isUpdatedAuthenticationInjected) {
-      updatedSourceAttributes.keySet().removeIf(PipeTaskCoordinator::isSourceAuthenticationKey);
-      updatedSourceAttributes.remove(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY);
-    } else if (isCurrentAuthenticationInjected
-        && (isUpdatedAuthenticationInjected || !hasUpdatedAuthenticationAttributes)) {
-      updatedSourceAttributes.put(
-          PipeSourceConstant.SOURCE_IOTDB_USER_KEY, request.getAlteringUserName());
-      updatedSourceAttributes.put(
-          PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, request.getAlteringUserName());
-      updatedSourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "");
-      updatedSourceAttributes.put(
-          PipeSourceConstant.SOURCE_IOTDB_USER_ID, String.valueOf(request.getAlteringUserId()));
-      updatedSourceAttributes.put(
-          PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, request.getAlteringCliHostname());
-      updatedSourceAttributes.put(
-          SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString());
+    final boolean injectedUpdate =
+        new PipeParameters(updates)
+            .getBooleanOrDefault(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
+    if (!injectedUpdate
+        && updates.keySet().stream().anyMatch(key -> "password".equals(sourceAttributeName(key)))) {
+      // Explicit credentials are validated by the ALTER procedure after merging.
+      return true;
     }
 
-    request.setExtractorAttributes(updatedSourceAttributes);
+    final boolean injectedSource =
+        currentSource.getBooleanOrDefault(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false);
+    if (injectedSource && !canKeepSourceIdentity(currentSource, request)) {
+      return false;
+    }
+
+    // Leave the stored identity and password to PipeTaskInfo's merge. In particular, a
+    // connector-only change must not turn the operator into the source user.
+    if (injectedUpdate || injectedSource) {
+      updates.keySet().removeIf(PipeTaskCoordinator::isSourceAuthenticationKey);
+      updates.remove(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY);
+    }
+    request.setExtractorAttributes(updates);
+    return true;
+  }
+
+  private static boolean canKeepSourceIdentity(
+      final PipeParameters currentSource, final TAlterPipeReq request) {
+    final String operator = request.getAlteringUserName();
+    return operator != null
+        && (operator.equals(CommonDescriptor.getInstance().getConfig().getAdminName())
+            || operator.equals(
+                currentSource.getStringByKeys(
+                    PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
+                    PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
+                    PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
+                    PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY)));
+  }
+
+  private static String sourceAttributeName(final String attributeKey) {
+    if (attributeKey == null) {
+      return "";
+    }
+    final String key = attributeKey.trim().toLowerCase(Locale.ROOT);
+    for (String prefix : new String[] {"extractor.", "source."}) {
+      if (key.startsWith(prefix)) {
+        return key.substring(prefix.length());
+      }
+    }
+    return key;
   }
 
   private static boolean isSourceAuthenticationKey(final String attributeKey) {
-    if (attributeKey == null) {
-      return false;
-    }
-    String key = attributeKey.trim().toLowerCase(Locale.ROOT);
-    for (String prefix : new String[] {"extractor.", "source."}) {
-      if (key.startsWith(prefix)) {
-        key = key.substring(prefix.length());
-        break;
-      }
-    }
+    final String key = sourceAttributeName(attributeKey);
     return key.equals("user")
         || key.equals("username")
         || key.equals("password")

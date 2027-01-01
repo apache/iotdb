@@ -246,12 +246,8 @@ public final class ActiveLoadPathHelper {
     return attributes;
   }
 
-  public static boolean hasAttributeSegment(
+  static Optional<String> getRawAttributeValue(
       final File file, final File pendingDir, final String key) {
-    if (file == null || key == null || key.isEmpty()) {
-      return false;
-    }
-
     final String prefix = key + SEGMENT_SEPARATOR;
     File current = file.getParentFile();
     while (current != null) {
@@ -259,11 +255,11 @@ public final class ActiveLoadPathHelper {
         break;
       }
       if (current.getName().startsWith(prefix)) {
-        return true;
+        return Optional.of(current.getName().substring(prefix.length()));
       }
       current = current.getParentFile();
     }
-    return false;
+    return Optional.empty();
   }
 
   public static File findPendingDirectory(final File file) {

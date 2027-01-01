@@ -116,33 +116,27 @@ public class ActiveLoadTsFileLoaderTest {
   }
 
   @Test
-  public void testPipeLoadWithoutPersistedUserIdentityIsRejected() throws Exception {
-    final Map<String, String> legacyPipeAttributes =
-        ActiveLoadPathHelper.buildAttributes(
-            null, null, null, null, null, true, AuthorityChecker.SUPER_USER);
-    final File pipeGeneratedDir =
-        ActiveLoadPathHelper.resolveTargetDir(tempDir, legacyPipeAttributes);
-    Assert.assertTrue(pipeGeneratedDir.mkdirs());
-    final File tsFile = new File(pipeGeneratedDir, "legacy-pipe.tsfile");
-    Assert.assertTrue(tsFile.createNewFile());
-    final ActiveLoadPendingQueue.ActiveLoadEntry entry =
-        new ActiveLoadPendingQueue.ActiveLoadEntry(
-            tsFile.getAbsolutePath(), tempDir.getAbsolutePath(), true);
-    final IClientSession session = mock(IClientSession.class);
-    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
-    final Method method =
-        ActiveLoadTsFileLoader.class.getDeclaredMethod(
-            "loadTsFile", ActiveLoadPendingQueue.ActiveLoadEntry.class, IClientSession.class);
-    method.setAccessible(true);
-
-    final TSStatus status = (TSStatus) method.invoke(loader, entry, session);
-
-    Assert.assertEquals(TSStatusCode.NOT_LOGIN.getStatusCode(), status.getCode());
-    verify(session, never()).setUsername(anyString());
+  public void testLegacyPendingFilesKeepTheirPersistedUser() {
+    for (final String user : new String[] {AuthorityChecker.SUPER_USER, "legacyUser"}) {
+      for (final boolean pipeGenerated : new boolean[] {false, true}) {
+        final Map<String, String> legacyAttributes =
+            ActiveLoadPathHelper.buildAttributes(null, null, null, null, null, pipeGenerated, user);
+        final File targetDir =
+            ActiveLoadPathHelper.resolvePipeTransferTargetDir(tempDir, legacyAttributes);
+        final File tsFile = new File(targetDir, "legacy.tsfile");
+        Assert.assertEquals(
+            user,
+            ActiveLoadTsFileLoader.resolveLoadUser(
+                tsFile,
+                tempDir,
+                ActiveLoadPathHelper.parseAttributes(tsFile, tempDir),
+                pipeGenerated));
+      }
+    }
   }
 
   @Test
-  public void testUnmarkedLegacyPipeLoadWithConversionTaskIdIsRejected() throws Exception {
+  public void testUnmarkedLegacyPipeLoadWithConversionTaskIdKeepsUser() {
     final String conversionTaskId = "legacy-unmarked-pipe-task";
     final Map<String, String> legacyPipeAttributes =
         ActiveLoadPathHelper.buildAttributes(
@@ -159,82 +153,68 @@ public class ActiveLoadTsFileLoaderTest {
         new File(
             ActiveLoadPathHelper.resolvePipeTransferTargetDir(tempDir, legacyPipeAttributes),
             ActiveLoadPathHelper.formatPipeTaskTransferDirectoryName(conversionTaskId));
-    Assert.assertTrue(taskDir.mkdirs());
     final File tsFile = new File(taskDir, "legacy-unmarked-pipe.tsfile");
-    Assert.assertTrue(tsFile.createNewFile());
     final Map<String, String> persistedAttributes =
         ActiveLoadPathHelper.parseAttributes(tsFile, tempDir);
     Assert.assertEquals(
         conversionTaskId,
         persistedAttributes.get(ActiveLoadPathHelper.PIPE_CONVERSION_TASK_ID_KEY));
     Assert.assertEquals(
-        AuthorityChecker.SUPER_USER, persistedAttributes.get(ActiveLoadPathHelper.USER_KEY));
-    Assert.assertFalse(
-        persistedAttributes.containsKey(ActiveLoadPathHelper.PIPE_AUTHENTICATED_USER_KEY));
-    final ActiveLoadPendingQueue.ActiveLoadEntry entry =
-        new ActiveLoadPendingQueue.ActiveLoadEntry(
-            tsFile.getAbsolutePath(),
-            tempDir.getAbsolutePath(),
-            false,
-            persistedAttributes.get(ActiveLoadPathHelper.PIPE_CONVERSION_TASK_ID_KEY));
-    final IClientSession session = mock(IClientSession.class);
-    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
-    final Method method =
-        ActiveLoadTsFileLoader.class.getDeclaredMethod(
-            "loadTsFile", ActiveLoadPendingQueue.ActiveLoadEntry.class, IClientSession.class);
-    method.setAccessible(true);
-
-    final TSStatus status = (TSStatus) method.invoke(loader, entry, session);
-
-    Assert.assertEquals(TSStatusCode.NOT_LOGIN.getStatusCode(), status.getCode());
-    verify(session, never()).setUsername(anyString());
+        AuthorityChecker.SUPER_USER,
+        ActiveLoadTsFileLoader.resolveLoadUser(tsFile, tempDir, persistedAttributes, true));
   }
 
   @Test
-  public void testLegacyPipeLoadWithoutPipeFlagsOrTaskIdIsRejected() throws Exception {
-    final Map<String, String> legacyPipeAttributes =
-        ActiveLoadPathHelper.buildAttributes(
-            null, null, null, null, null, null, false, AuthorityChecker.SUPER_USER);
-    final File targetDir =
-        ActiveLoadPathHelper.resolvePipeTransferTargetDir(tempDir, legacyPipeAttributes);
-    Assert.assertTrue(targetDir.mkdirs());
-    final File tsFile = new File(targetDir, "legacy-unmarked-pipe.tsfile");
-    Assert.assertTrue(tsFile.createNewFile());
-    final ActiveLoadPendingQueue.ActiveLoadEntry entry =
-        new ActiveLoadPendingQueue.ActiveLoadEntry(
-            tsFile.getAbsolutePath(), tempDir.getAbsolutePath(), false);
-    final IClientSession session = mock(IClientSession.class);
-    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
-    final Method method =
-        ActiveLoadTsFileLoader.class.getDeclaredMethod(
-            "loadTsFile", ActiveLoadPendingQueue.ActiveLoadEntry.class, IClientSession.class);
-    method.setAccessible(true);
-
-    final TSStatus status = (TSStatus) method.invoke(loader, entry, session);
-
-    Assert.assertEquals(TSStatusCode.NOT_LOGIN.getStatusCode(), status.getCode());
-    verify(session, never()).setUsername(anyString());
+  public void testLegacyRawSuperUserIsOnlyAcceptedWithoutMarkers() throws Exception {
+    final File dir = new File(tempDir, "user-" + AuthorityChecker.SUPER_USER);
+    final File tsFile = new File(dir, "legacy-raw-pipe.tsfile");
+    Assert.assertEquals(
+        AuthorityChecker.SUPER_USER,
+        ActiveLoadTsFileLoader.resolveLoadUser(
+            tsFile, tempDir, ActiveLoadPathHelper.parseAttributes(tsFile, tempDir), true));
+    assertLoadRejected(new File(dir, "authenticated-user-true"), false);
+    assertLoadRejected(new File(tempDir, "user-unknown"), false);
+    assertLoadRejected(tempDir, true);
   }
 
   @Test
-  public void testLegacyRawPipeUserSegmentDoesNotFallBackToRoot() throws Exception {
-    final File targetDir = new File(tempDir, "user-root");
-    Assert.assertTrue(targetDir.mkdirs());
-    final File tsFile = new File(targetDir, "legacy-raw-pipe.tsfile");
+  public void testInvalidOrIncompleteIdentityMarkersAreRejected() throws Exception {
+    final File userDir =
+        ActiveLoadPathHelper.resolveTargetDir(
+            tempDir,
+            ActiveLoadPathHelper.buildAttributes(null, null, null, null, null, false, "pipeUser"));
+    final File authenticated = new File(userDir, "authenticated-user-true");
+    assertLoadRejected(new File(tempDir, "authenticated-user-true"), false);
+    assertLoadRejected(new File(userDir, "authenticated-user-false"), false);
+    assertLoadRejected(new File(userDir, "authenticated-user-"), false);
+    assertLoadRejected(new File(userDir, "pipe-authenticated-user-false"), false);
+    assertLoadRejected(new File(userDir, "pipe-authenticated-user-true"), true);
+    assertLoadRejected(authenticated, true);
+    assertLoadRejected(new File(authenticated, "pipe-authenticated-user-false"), false);
+
+    final File marked =
+        new File(new File(authenticated, "pipe-authenticated-user-true"), "marked.tsfile");
+    Assert.assertEquals(
+        "pipeUser",
+        ActiveLoadTsFileLoader.resolveLoadUser(
+            marked, tempDir, ActiveLoadPathHelper.parseAttributes(marked, tempDir), true));
+  }
+
+  private void assertLoadRejected(final File dir, final boolean isPipeLoad) throws Exception {
+    Files.createDirectories(dir.toPath());
+    final File tsFile = new File(dir, "invalid-identity.tsfile");
     Assert.assertTrue(tsFile.createNewFile());
     final ActiveLoadPendingQueue.ActiveLoadEntry entry =
         new ActiveLoadPendingQueue.ActiveLoadEntry(
-            tsFile.getAbsolutePath(), tempDir.getAbsolutePath(), false);
+            tsFile.getAbsolutePath(), tempDir.getAbsolutePath(), isPipeLoad);
     final IClientSession session = mock(IClientSession.class);
-    final ActiveLoadTsFileLoader loader = new ActiveLoadTsFileLoader();
     final Method method =
         ActiveLoadTsFileLoader.class.getDeclaredMethod(
             "loadTsFile", ActiveLoadPendingQueue.ActiveLoadEntry.class, IClientSession.class);
     method.setAccessible(true);
 
-    final TSStatus status = (TSStatus) method.invoke(loader, entry, session);
-
-    Assert.assertEquals(TSStatusCode.NOT_LOGIN.getStatusCode(), status.getCode());
+    final TSStatus status = (TSStatus) method.invoke(new ActiveLoadTsFileLoader(), entry, session);
+    Assert.assertEquals(dir.toString(), TSStatusCode.NOT_LOGIN.getStatusCode(), status.getCode());
     verify(session, never()).setUsername(anyString());
   }
 

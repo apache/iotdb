@@ -660,17 +660,6 @@ public class ConfigTaskVisitor extends StatementVisitor<IConfigTask, MPPQueryCon
     }
   }
 
-  static void bindSourceAuthenticationToUser(
-      final Map<String, String> sourceAttributes, final String username, final String cliHostname) {
-    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_KEY, username);
-    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, username);
-    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "");
-    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_USER_ID, "-1");
-    sourceAttributes.put(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, cliHostname);
-    sourceAttributes.put(
-        SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString());
-  }
-
   static void bindExplicitSourceAuthentication(
       final Map<String, String> sourceAttributes,
       final String username,

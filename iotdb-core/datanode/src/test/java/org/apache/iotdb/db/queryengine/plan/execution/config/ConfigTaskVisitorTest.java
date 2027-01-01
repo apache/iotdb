@@ -67,31 +67,20 @@ public class ConfigTaskVisitorTest {
   }
 
   @Test
-  public void testPartialSourceAlterRebindsInjectedIdentityToCurrentUser() {
-    final Map<String, String> storedAttributes = new HashMap<>();
-    storedAttributes.put(PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY, "pipeCreator");
-    storedAttributes.put(PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "old-secret");
-    storedAttributes.put(PipeSourceConstant.SOURCE_PATH_KEY, "root.old.**");
+  public void testReplaceSourceUsesCurrentUserWithoutInjectingAnEmptyPassword() {
+    final AlterPipeStatement statement = new AlterPipeStatement(StatementType.ALTER_PIPE);
+    statement.setPipeName("pipe");
+    statement.setReplaceAllExtractorAttributes(true);
+    statement.setExtractorAttributes(
+        new HashMap<>(Map.of(PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.**")));
 
-    final Map<String, String> alterAttributes = new HashMap<>();
-    alterAttributes.put(PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.**");
+    new ConfigTaskVisitor().visitAlterPipe(statement, createContext());
 
-    ConfigTaskVisitor.bindSourceAuthenticationToUser(
-        alterAttributes, "pipeOperator", "client-host");
-    new PipeParameters(storedAttributes)
-        .addOrReplaceEquivalentAttributes(new PipeParameters(alterAttributes));
-
-    final PipeParameters parameters = new PipeParameters(storedAttributes);
+    final PipeParameters parameters = new PipeParameters(statement.getExtractorAttributes());
     Assert.assertEquals(
-        "pipeOperator",
-        parameters.getStringByKeys(
-            PipeSourceConstant.EXTRACTOR_IOTDB_USER_KEY,
-            PipeSourceConstant.SOURCE_IOTDB_USER_KEY,
-            PipeSourceConstant.EXTRACTOR_IOTDB_USERNAME_KEY,
-            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY));
-    Assert.assertEquals(
-        "",
-        parameters.getStringByKeys(
+        "pipeOperator", parameters.getStringByKeys(PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY));
+    Assert.assertFalse(
+        parameters.hasAnyAttributes(
             PipeSourceConstant.EXTRACTOR_IOTDB_PASSWORD_KEY,
             PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY));
     Assert.assertTrue(

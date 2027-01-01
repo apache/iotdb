@@ -84,6 +84,9 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
   private static final String WRITE_MEASUREMENT = "write";
   private static final String LOCALLY_DROPPED_MEASUREMENT = "dropped_by_operator";
   private static final String LOCALLY_DROPPED_WITH_OPTIONS_MEASUREMENT = "dropped_with_options";
+  private static final String LEGACY_MEASUREMENT = "legacy_pending";
+  private static final MeasurementSchema LEGACY_SCHEMA =
+      new MeasurementSchema(LEGACY_MEASUREMENT, TSDataType.INT32, TSEncoding.RLE);
   private static final MeasurementSchema NO_WRITE_SCHEMA =
       new MeasurementSchema(NO_WRITE_MEASUREMENT, TSDataType.INT32, TSEncoding.RLE);
   private static final MeasurementSchema WRITE_SCHEMA =
@@ -189,6 +192,24 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
     // attribute. It is not a receiver handoff, so it must still be loaded with the default user.
     final DataNodeWrapper dataNode = EnvFactory.getEnv().getDataNodeWrapper(0);
     final File attributeDir = new File(getActiveLoadPendingDir(dataNode), "verify-false");
+    stagePendingFile(tsFile, attributeDir);
+
+    assertCountEventually(
+        LOCALLY_DROPPED_WITH_OPTIONS_MEASUREMENT, POINT_COUNT, TimeUnit.SECONDS.toMillis(60));
+  }
+
+  @Test
+  public void testLegacyPipeFileAlreadyPendingAtUpgradeIsLoaded() throws Exception {
+    final File tsFile = new File(tmpDir, "5-0-0-0.tsfile");
+    generateTsFile(tsFile, LEGACY_SCHEMA);
+    final File pendingDir = getActiveLoadPendingDir(EnvFactory.getEnv().getDataNodeWrapper(0));
+    // The previous receiver acknowledged the transfer before the active loader ran.
+    stagePendingFile(tsFile, new File(new File(pendingDir, "user-root"), "pipe-generated-true"));
+    assertCountEventually(LEGACY_MEASUREMENT, POINT_COUNT, TimeUnit.SECONDS.toMillis(60));
+  }
+
+  private static void stagePendingFile(final File tsFile, final File attributeDir)
+      throws IOException {
     Files.createDirectories(attributeDir.toPath());
     final File staging = new File(attributeDir, "staging-" + tsFile.getName() + ".tmp");
     Files.copy(tsFile.toPath(), staging.toPath(), StandardCopyOption.REPLACE_EXISTING);
@@ -196,9 +217,6 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
         staging.toPath(),
         new File(attributeDir, tsFile.getName()).toPath(),
         StandardCopyOption.ATOMIC_MOVE);
-
-    assertCountEventually(
-        LOCALLY_DROPPED_WITH_OPTIONS_MEASUREMENT, POINT_COUNT, TimeUnit.SECONDS.toMillis(60));
   }
 
   private static void prepareSchema() throws Exception {
@@ -222,6 +240,9 @@ public class IoTDBPipeReceiverAsyncLoadAuthIT {
               DEVICE,
               LOCALLY_DROPPED_WITH_OPTIONS_MEASUREMENT,
               LOCALLY_DROPPED_WITH_OPTIONS_SCHEMA.getType()));
+      statement.execute(
+          String.format(
+              "create timeseries %s.%s %s", DEVICE, LEGACY_MEASUREMENT, LEGACY_SCHEMA.getType()));
     }
   }
 
