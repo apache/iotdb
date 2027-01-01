@@ -156,6 +156,135 @@ public class DataExecutionVisitorTest {
   }
 
   @Test
+  public void testInsertRowsPrefersDiskFullOverNonRetryableFailure() throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    final InsertRowsNode insertRowsNode =
+        new InsertRowsNode(
+            new PlanNodeId("mixed-failure"),
+            Arrays.asList(0, 1),
+            Arrays.asList(createInsertRow("first-row", 1L), createInsertRow("second-row", 2L)));
+    Mockito.doAnswer(
+            invocation -> {
+              insertRowsNode
+                  .getResults()
+                  .put(0, new TSStatus(TSStatusCode.OUT_OF_TTL.getStatusCode()));
+              insertRowsNode
+                  .getResults()
+                  .put(1, new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode()));
+              throw new BatchProcessException("injected mixed batch failure");
+            })
+        .when(dataRegion)
+        .insert(insertRowsNode);
+
+    final TSStatus status = new DataExecutionVisitor().visitInsertRows(insertRowsNode, dataRegion);
+
+    Assert.assertEquals(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(), status.getCode());
+  }
+
+  @Test
+  public void testInsertMultiTabletsRetryClearsPreviousDiskFullResult() throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    final InsertMultiTabletsNode insertMultiTabletsNode =
+        new InsertMultiTabletsNode(
+            new PlanNodeId("retry-tablets"),
+            Collections.singletonList(0),
+            Collections.singletonList(createInsertTablet("retry-tablet", 1L)));
+    final AtomicInteger attempts = new AtomicInteger();
+    Mockito.doAnswer(
+            invocation -> {
+              if (attempts.getAndIncrement() == 0) {
+                insertMultiTabletsNode
+                    .getResults()
+                    .put(
+                        0,
+                        new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode())
+                            .setMessage("injected disk full"));
+                throw new BatchProcessException("injected disk full");
+              }
+              Assert.assertTrue(insertMultiTabletsNode.getResults().isEmpty());
+              return null;
+            })
+        .when(dataRegion)
+        .insertTablets(insertMultiTabletsNode);
+
+    final DataExecutionVisitor visitor = new DataExecutionVisitor();
+    final TSStatus failedStatus =
+        visitor.visitInsertMultiTablets(insertMultiTabletsNode, dataRegion);
+    Assert.assertEquals(
+        TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(), failedStatus.getCode());
+
+    final TSStatus recoveredStatus =
+        visitor.visitInsertMultiTablets(insertMultiTabletsNode, dataRegion);
+    Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), recoveredStatus.getCode());
+    Assert.assertEquals(2, attempts.get());
+  }
+
+  @Test
+  public void testInsertRowsOfOneDeviceRetryClearsPreviousDiskFullResult() throws Exception {
+    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
+    final InsertRowsOfOneDeviceNode insertRowsOfOneDeviceNode =
+        new InsertRowsOfOneDeviceNode(
+            new PlanNodeId("retry-rows-one-device"),
+            Collections.singletonList(0),
+            Collections.singletonList(createInsertRow("retry-row", 1L)));
+    final AtomicInteger attempts = new AtomicInteger();
+    Mockito.doAnswer(
+            invocation -> {
+              if (attempts.getAndIncrement() == 0) {
+                insertRowsOfOneDeviceNode
+                    .getResults()
+                    .put(
+                        0,
+                        new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode())
+                            .setMessage("injected disk full"));
+                throw new BatchProcessException("injected disk full");
+              }
+              Assert.assertTrue(insertRowsOfOneDeviceNode.getResults().isEmpty());
+              return null;
+            })
+        .when(dataRegion)
+        .insert(insertRowsOfOneDeviceNode);
+
+    final DataExecutionVisitor visitor = new DataExecutionVisitor();
+    final TSStatus failedStatus =
+        visitor.visitInsertRowsOfOneDevice(insertRowsOfOneDeviceNode, dataRegion);
+    Assert.assertEquals(
+        TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(), failedStatus.getCode());
+
+    final TSStatus recoveredStatus =
+        visitor.visitInsertRowsOfOneDevice(insertRowsOfOneDeviceNode, dataRegion);
+    Assert.assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), recoveredStatus.getCode());
+    Assert.assertEquals(2, attempts.get());
+  }
+
+  private static InsertRowNode createInsertRow(String planNodeId, long time)
+      throws IllegalPathException {
+    return new InsertRowNode(
+        new PlanNodeId(planNodeId),
+        new PartialPath("root.sg.device"),
+        false,
+        new String[] {"s1"},
+        new TSDataType[] {TSDataType.INT64},
+        time,
+        new Object[] {time},
+        false);
+  }
+
+  private static InsertTabletNode createInsertTablet(String planNodeId, long time)
+      throws IllegalPathException {
+    return new InsertTabletNode(
+        new PlanNodeId(planNodeId),
+        new PartialPath("root.sg.device"),
+        false,
+        new String[] {"s1"},
+        new TSDataType[] {TSDataType.INT64},
+        new long[] {time},
+        null,
+        new Object[] {new long[] {time}},
+        1);
+  }
+
+  @Test
   public void testInsertRowSemanticFailureReturnsStatus() throws Exception {
     assertInsertRowFailureReturnsStatus(new SemanticException("injected write failure"));
   }

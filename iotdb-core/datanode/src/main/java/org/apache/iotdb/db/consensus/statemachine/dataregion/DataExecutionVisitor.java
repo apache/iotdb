@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.exception.MetadataLeaseFencedException;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.utils.RetryUtils;
 import org.apache.iotdb.commons.utils.StatusUtils;
 import org.apache.iotdb.db.exception.BatchProcessException;
 import org.apache.iotdb.db.exception.WriteProcessException;
@@ -236,9 +237,12 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
             insertRowNode.getTime(),
             insertRowNode.getMeasurements(),
             failedEntry.getValue());
-        // Return WRITE_PROCESS_REJECT directly for the consensus retry logic
-        if (failedEntry.getValue().getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()) {
-          node.clearResults();
+        // Return retryable failures directly so a preceding non-retryable row cannot hide them.
+        if (isConsensusRetryableStatus(failedEntry.getValue())) {
+          if (failedEntry.getValue().getCode()
+              == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()) {
+            node.clearResults();
+          }
           return failedEntry.getValue();
         }
       }
@@ -253,6 +257,7 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
 
   @Override
   public TSStatus visitInsertMultiTablets(InsertMultiTabletsNode node, DataRegion dataRegion) {
+    node.clearResults();
     try {
       dataRegion.insertTablets(node);
       return StatusUtils.OK;
@@ -275,9 +280,12 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
             insertTabletNode.getTimes()[0],
             insertTabletNode.getMeasurements(),
             failedEntry.getValue());
-        // Return WRITE_PROCESS_REJECT directly for the consensus retry logic
-        if (failedEntry.getValue().getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()) {
-          node.clearResults();
+        // Return retryable failures directly so a preceding non-retryable row cannot hide them.
+        if (isConsensusRetryableStatus(failedEntry.getValue())) {
+          if (failedEntry.getValue().getCode()
+              == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()) {
+            node.clearResults();
+          }
           return failedEntry.getValue();
         }
       }
@@ -293,6 +301,7 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
   @Override
   public TSStatus visitInsertRowsOfOneDevice(
       InsertRowsOfOneDeviceNode node, DataRegion dataRegion) {
+    node.clearResults();
     try {
       dataRegion.insert(node);
       return StatusUtils.OK;
@@ -317,9 +326,12 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
             insertRowNode.getTime(),
             insertRowNode.getMeasurements(),
             failedEntry.getValue());
-        // Return WRITE_PROCESS_REJECT directly for the consensus retry logic
-        if (failedEntry.getValue().getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()) {
-          node.clearResults();
+        // Return retryable failures directly so a preceding non-retryable row cannot hide them.
+        if (isConsensusRetryableStatus(failedEntry.getValue())) {
+          if (failedEntry.getValue().getCode()
+              == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()) {
+            node.clearResults();
+          }
           return failedEntry.getValue();
         }
       }
@@ -408,5 +420,10 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
   @Override
   public TSStatus visitWriteObjectFile(ObjectNode node, DataRegion dataRegion) {
     throw new UnsupportedOperationException();
+  }
+
+  private static boolean isConsensusRetryableStatus(TSStatus status) {
+    return RetryUtils.needRetryForWrite(status.getCode())
+        || status.getCode() == TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode();
   }
 }
