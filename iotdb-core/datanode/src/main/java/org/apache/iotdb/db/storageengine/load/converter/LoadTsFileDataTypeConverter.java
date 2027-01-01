@@ -166,6 +166,13 @@ public class LoadTsFileDataTypeConverter {
   }
 
   public Optional<TSStatus> convertForTableModel(final LoadTsFile loadTsFileTableStatement) {
+    final DataNodeSchemaLockManager lockManager = DataNodeSchemaLockManager.getInstance();
+    final boolean hasTableValidationLock =
+        Objects.nonNull(context)
+            && context.getAcquiredLocks().contains(SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+    if (hasTableValidationLock) {
+      lockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+    }
     boolean isPermitAcquired = false;
     try {
       getTabletConversionSemaphore().acquire();
@@ -192,6 +199,9 @@ public class LoadTsFileDataTypeConverter {
     } finally {
       if (isPermitAcquired) {
         getTabletConversionSemaphore().release();
+      }
+      if (hasTableValidationLock) {
+        lockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
       }
     }
   }

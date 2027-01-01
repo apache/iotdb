@@ -34,6 +34,7 @@ import org.apache.iotdb.db.consensus.DataRegionConsensusImpl;
 import org.apache.iotdb.db.consensus.SchemaRegionConsensusImpl;
 import org.apache.iotdb.db.exception.DataRegionException;
 import org.apache.iotdb.db.exception.metadata.SchemaDirCreationFailureException;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.schemaengine.SchemaEngine;
 import org.apache.iotdb.db.schemaengine.metric.SchemaMetricManager;
 import org.apache.iotdb.db.schemaengine.rescon.CachedSchemaEngineStatistics;
@@ -66,6 +67,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -82,6 +84,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -193,6 +196,71 @@ public class DataNodeRegionManagerDirectBufferLeakTest {
         TSStatusCode.SUCCESS_STATUS.getStatusCode(),
         REGION_MANAGER.deleteDataRegion(regionId).getCode());
     assertEquals(baseline, SystemInfo.getInstance().getDirectBufferMemoryCost());
+  }
+
+  @Test
+  public void tableDataRegionDeletionDoesNotWaitForTreeSchemaReaders() throws Exception {
+    final DataRegionId regionId = new DataRegionId(DATA_REGION_ID);
+    final IConsensus consensus = mock(IConsensus.class);
+    doNothing().when(consensus).createLocalPeer(eq(regionId), anyList());
+    DataRegionConsensusImpl.setInstance(consensus);
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+        REGION_MANAGER.createDataRegion(dataRegionReplicaSet(), "table_drop").getCode());
+    final FutureTask<TSStatus> deletion =
+        new FutureTask<>(() -> REGION_MANAGER.deleteDataRegion(regionId));
+    final Thread worker = new Thread(deletion);
+    final FutureTask<TSStatus> missingDeletion =
+        new FutureTask<>(() -> REGION_MANAGER.deleteDataRegion(regionId));
+    final Thread missingWorker = new Thread(missingDeletion);
+    final TreeDeviceSchemaCacheManager treeCache = TreeDeviceSchemaCacheManager.getInstance();
+
+    treeCache.takeReadLock();
+    try {
+      worker.start();
+      assertEquals(
+          TSStatusCode.SUCCESS_STATUS.getStatusCode(),
+          deletion.get(10, TimeUnit.SECONDS).getCode());
+      missingWorker.start();
+      assertEquals(
+          TSStatusCode.REGION_NOT_EXIST.getStatusCode(),
+          missingDeletion.get(10, TimeUnit.SECONDS).getCode());
+    } finally {
+      treeCache.releaseReadLock();
+      worker.join(TimeUnit.SECONDS.toMillis(10));
+      missingWorker.join(TimeUnit.SECONDS.toMillis(10));
+    }
+    assertFalse(worker.isAlive());
+    assertFalse(missingWorker.isAlive());
+  }
+
+  @Test
+  public void tableDataRegionCreationRollbackDoesNotWaitForTreeSchemaReaders() throws Exception {
+    final DataRegionId regionId = new DataRegionId(DATA_REGION_ID);
+    final IConsensus consensus = mock(IConsensus.class);
+    doThrow(new ConsensusException("injected failure"))
+        .doNothing()
+        .when(consensus)
+        .createLocalPeer(eq(regionId), anyList());
+    DataRegionConsensusImpl.setInstance(consensus);
+    final FutureTask<TSStatus> creation =
+        new FutureTask<>(
+            () -> REGION_MANAGER.createDataRegion(dataRegionReplicaSet(), "table_drop"));
+    final Thread worker = new Thread(creation);
+    final TreeDeviceSchemaCacheManager treeCache = TreeDeviceSchemaCacheManager.getInstance();
+
+    treeCache.takeReadLock();
+    try {
+      worker.start();
+      assertEquals(
+          TSStatusCode.CREATE_REGION_ERROR.getStatusCode(),
+          creation.get(10, TimeUnit.SECONDS).getCode());
+    } finally {
+      treeCache.releaseReadLock();
+      worker.join(TimeUnit.SECONDS.toMillis(10));
+    }
+    assertNull(StorageEngine.getInstance().getDataRegion(regionId));
+    assertFalse(worker.isAlive());
   }
 
   @Test

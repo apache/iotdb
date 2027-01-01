@@ -1292,6 +1292,69 @@ public class IoTDBDatabaseIT {
   }
 
   /**
+   * Dropping a table database must evict its cached schema and preserve the same-named tree data.
+   */
+  @Test
+  public void testDropAndRecreateTableDatabaseWithTreeData() throws SQLException {
+    try (final Connection treeConnection = EnvFactory.getEnv().getConnection();
+        final Statement tree = treeConnection.createStatement();
+        final Connection tableConnection = EnvFactory.getEnv().getTableConnection();
+        final Statement table = tableConnection.createStatement()) {
+      tree.execute("create database root.test");
+      tree.execute("insert into root.test.d1(time, s1) values(1, true)");
+      table.execute("create database test");
+      table.execute(
+          "create table test.t(id tag, attr string attribute, s1 int32 field) with (need_last_cache=true)");
+      table.execute("insert into test.t(time, id, attr, s1) values(1, 'd1', 'old', 42)");
+
+      // Populate attribute and last caches on the read nodes before dropping the database.
+      try (final ResultSet rows =
+          table.executeQuery("select attr, s1 from test.t where id = 'd1'")) {
+        assertTrue(rows.next());
+        assertEquals("old", rows.getString(1));
+        assertEquals(42, rows.getInt(2));
+        assertFalse(rows.next());
+      }
+      try (final ResultSet rows =
+          table.executeQuery("select last(time), last(s1) from test.t where id = 'd1'")) {
+        assertTrue(rows.next());
+        assertEquals(1L, rows.getLong(1));
+        assertEquals(42, rows.getInt(2));
+        assertFalse(rows.next());
+      }
+
+      table.execute("drop database test");
+      table.execute("create database test");
+      final SQLException missingTable =
+          assertThrows(SQLException.class, () -> table.executeQuery("select * from test.t"));
+      assertEquals("550: Table 'test.t' does not exist.", missingTable.getMessage());
+      table.execute(
+          "create table test.t(id tag, attr string attribute, s1 int32 field) with (need_last_cache=true)");
+      table.execute("insert into test.t(time, id, s1) values(0, 'd1', 24)");
+      try (final ResultSet rows =
+          table.executeQuery("select attr, s1 from test.t where id = 'd1'")) {
+        assertTrue(rows.next());
+        assertNull(rows.getString(1));
+        assertEquals(24, rows.getInt(2));
+        assertFalse(rows.next());
+      }
+      try (final ResultSet rows =
+          table.executeQuery("select last(time), last(s1) from test.t where id = 'd1'")) {
+        assertTrue(rows.next());
+        assertEquals(0L, rows.getLong(1));
+        assertEquals(24, rows.getInt(2));
+        assertFalse(rows.next());
+      }
+      try (final ResultSet rows = tree.executeQuery("select s1 from root.test.d1")) {
+        assertTrue(rows.next());
+        assertEquals(1L, rows.getLong(1));
+        assertTrue(rows.getBoolean(2));
+        assertFalse(rows.next());
+      }
+    }
+  }
+
+  /**
    * Create two table databases and verify both COUNT DATABASES and information_schema include
    * exactly these databases plus the built-in information_schema database in their totals.
    */
