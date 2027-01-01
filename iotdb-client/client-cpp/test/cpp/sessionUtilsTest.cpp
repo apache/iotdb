@@ -18,12 +18,14 @@
  */
 
 #include "catch.hpp"
+#include "IoTDBRpcDataSet.h"
 #include "Session.h"
 #include "SessionDataSetFactory.h"
 #include <cmath>
 
 #include <limits>
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace std;
@@ -199,6 +201,34 @@ std::unique_ptr<SessionDataSet> variantResult(bool rle) {
                               std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
                               3, "UTC", 1000, mapping);
 }
+
+std::unique_ptr<SessionDataSet> variantSingleValue(TSDataType::TSDataType type,
+                                                   const std::string& value) {
+  MyStringBuffer block;
+  block.putInt(1);
+  block.putChar(TSDataType::VARIANT);
+  block.putInt(1);
+  block.putChar(static_cast<char>(ColumnEncoding::Int64Array));
+  block.putChar(static_cast<char>(ColumnEncoding::Variant));
+  block.putBool(false);
+  block.putInt64(1);
+  block.putChar(type);
+  if (type == TSDataType::BOOLEAN) {
+    block.putChar(0);
+    block.putBool(value == "true");
+  } else if (type == TSDataType::TIMESTAMP) {
+    block.putChar(2);
+    block.putInt64(std::stoll(value));
+  } else {
+    block.putChar(5);
+    block.putString(value);
+  }
+  block.putChar(static_cast<char>(0xfe));
+  std::vector<int32_t> mapping{0};
+  return createSessionDataSet("select v from t", {"v"}, {"VARIANT"}, {{"v", 0}}, 1, 1,
+                              std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
+                              1, "Asia/Shanghai", 1000, mapping);
+}
 } // namespace
 
 TEST_CASE("Variant values and SQL NULL through both SessionDataSet APIs", "[utils]") {
@@ -236,6 +266,85 @@ TEST_CASE("Variant accessors repeat the inner RLE value", "[utils]") {
     REQUIRE(it.getStringByIndex(1).value() == "42");
   }
   REQUIRE_FALSE(it.next());
+}
+
+TEST_CASE("Variant display uses runtime type formatting", "[utils]") {
+  auto booleanData = variantSingleValue(TSDataType::BOOLEAN, "true");
+  auto booleanIterator = booleanData->getIterator();
+  REQUIRE(booleanIterator.next());
+  REQUIRE(booleanIterator.getString("v").value() == "true");
+
+  auto blobData = variantSingleValue(TSDataType::BLOB, std::string("\x01\x00\xff", 3));
+  auto blobIterator = blobData->getIterator();
+  REQUIRE(blobIterator.next());
+  REQUIRE(blobIterator.getString("v").value() == "0x0100ff");
+  auto blobRow = variantSingleValue(TSDataType::BLOB, std::string("\x01\x00\xff", 3))->next();
+  REQUIRE(blobRow->toString().find("0x0100ff") != std::string::npos);
+
+  std::string objectDescriptor(8, '\0');
+  objectDescriptor[6] = 0x06;
+  objectDescriptor[7] = 0x00;
+  objectDescriptor += "private/server/path";
+  auto objectData = variantSingleValue(TSDataType::OBJECT, objectDescriptor);
+  auto objectIterator = objectData->getIterator();
+  REQUIRE(objectIterator.next());
+  REQUIRE(objectIterator.getString("v").value() == "(Object) 1.50 KB");
+  REQUIRE(objectIterator.getVariant("v").value().stringV.value() == "(Object) 1.50 KB");
+  auto objectRow = variantSingleValue(TSDataType::OBJECT, objectDescriptor)->next();
+  REQUIRE(objectRow->fields.at(0).stringV.value() == "(Object) 1.50 KB");
+  REQUIRE(objectRow->toString().find("private/server/path") == std::string::npos);
+
+  auto timestampData = variantSingleValue(TSDataType::TIMESTAMP, "1700000000123");
+  auto timestampIterator = timestampData->getIterator();
+  REQUIRE(timestampIterator.next());
+  REQUIRE(timestampIterator.getString("v").value() == "2023-11-15T06:13:20.123+08:00");
+  REQUIRE(timestampIterator.getStringByIndex(1).value() == "2023-11-15T06:13:20.123+08:00");
+}
+
+TEST_CASE("Variant RPC getters track NULL and reject OBJECT binary reads", "[utils]") {
+  MyStringBuffer block;
+  block.putInt(2);
+  block.putChar(TSDataType::VARIANT);
+  block.putChar(TSDataType::VARIANT);
+  block.putInt(1);
+  block.putChar(static_cast<char>(ColumnEncoding::Int64Array));
+  block.putChar(static_cast<char>(ColumnEncoding::Variant));
+  block.putChar(static_cast<char>(ColumnEncoding::Variant));
+  block.putBool(false);
+  block.putInt64(1);
+  block.putChar(static_cast<char>(0xff)); // NULL
+  block.putChar(static_cast<char>(0xfe));
+  block.putChar(TSDataType::OBJECT);
+  block.putChar(5);
+  MyStringBuffer descriptor;
+  descriptor.putInt64(1536);
+  block.putString(descriptor.str + "private/server/path");
+  block.putChar(static_cast<char>(0xfe));
+
+  std::vector<int32_t> mapping{0, 1};
+  IoTDBRpcDataSet data("select n, v from t", {"n", "v"}, {"VARIANT", "VARIANT"},
+                       {{"n", 0}, {"v", 1}}, true, false, 1, 1,
+                       std::make_shared<LocalQueryClient>(), 1, {block.str}, 1, 0, "UTC", "default",
+                       1000, mapping);
+  REQUIRE(data.next());
+  REQUIRE(data.getVariant("n").isNull());
+  REQUIRE(data.isLastReadWasNull());
+  REQUIRE(data.getVariantByIndex(2).stringV.value() == "(Object) 1.50 KB");
+  REQUIRE_FALSE(data.isLastReadWasNull());
+  REQUIRE(data.getVariantByIndex(1).isNull());
+  REQUIRE(data.isLastReadWasNull());
+  REQUIRE_FALSE(data.getVariant("v").isNull());
+  REQUIRE_FALSE(data.isLastReadWasNull());
+  REQUIRE_THROWS_AS(data.getBinary("v"), IoTDBException);
+  REQUIRE_THROWS_AS(data.getBinaryByIndex(2), IoTDBException);
+}
+
+TEST_CASE("Timestamp formatter applies default format and precision", "[utils]") {
+  REQUIRE(formatDatetime("default", "ms", 1700000000123LL, "Asia/Shanghai") ==
+          "2023-11-15T06:13:20.123+08:00");
+  REQUIRE(formatDatetime("long", "ms", 1700000000123LL, "Asia/Shanghai") == "1700000000123");
+  REQUIRE(formatDatetime("default", "us", 1700000000123456LL, "Asia/Shanghai") ==
+          "2023-11-15T06:13:20.123456+08:00");
 }
 
 TEST_CASE("VariantColumn getBoolean rejects non-boolean values", "[utils]") {

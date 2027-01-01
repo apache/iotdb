@@ -124,7 +124,11 @@ public interface Record {
    *
    * <p>The other getters of this interface keep working on a VARIANT column with the same
    * conversion rules as the Java client (for example {@code getDouble} promotes numeric values and
-   * {@code getString} renders the text form).
+   * {@code getString} renders the text form). A {@code TIMESTAMP} value is the exception: {@code
+   * getString} renders its epoch text form (the same text as {@code getLong}, for example {@code
+   * "1700000000123"}), because a UDF record has no session time zone or timestamp precision to
+   * format it with; the Java client formats it with the session time zone and precision instead.
+   * Use {@link #getVariant(int)} to read the typed value.
    *
    * @param columnIndex index of the specified column
    * @return the variant value at the specified column in this row, or {@code null} for SQL NULL

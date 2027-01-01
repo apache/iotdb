@@ -38,6 +38,8 @@ std::string getTimePrecision(int32_t timeFactor);
 
 std::string formatDatetime(const std::string& format, const std::string& precision,
                            int64_t timestamp, const std::string& zoneId);
+std::string formatObjectValue(const std::string& value);
+std::string formatBlobValue(const std::string& value);
 
 std::tm convertToTimestamp(int64_t value, int32_t timeFactor);
 std::tm int32ToDate(int32_t value);

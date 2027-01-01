@@ -392,6 +392,12 @@ std::shared_ptr<Binary> IoTDBRpcDataSet::getBinaryByTsBlockColumnIndex(int32_t t
   }
   if (!isNull(tsBlockColumnIndex, tsBlockIndex_)) {
     lastReadWasNull_ = false;
+    const TSDataType::TSDataType dataType = getDataTypeByTsBlockColumnIndex(tsBlockColumnIndex);
+    if (dataType == TSDataType::OBJECT ||
+        (dataType == TSDataType::VARIANT &&
+         getVariantFieldByTsBlockColumnIndex(tsBlockColumnIndex).dataType == TSDataType::OBJECT)) {
+      throw IoTDBException("Cannot read binary from OBJECT value");
+    }
     return curTsBlock_->getColumn(tsBlockColumnIndex)->getBinary(tsBlockIndex_);
   } else {
     lastReadWasNull_ = true;
@@ -429,7 +435,7 @@ IoTDBRpcDataSet::getStringByTsBlockColumnIndexAndDataType(int32_t index,
                                                           TSDataType::TSDataType tsDataType) {
   switch (tsDataType) {
   case TSDataType::BOOLEAN:
-    return std::to_string(curTsBlock_->getColumn(index)->getBoolean(tsBlockIndex_));
+    return curTsBlock_->getColumn(index)->getBoolean(tsBlockIndex_) ? "true" : "false";
   case TSDataType::INT32:
     return std::to_string(curTsBlock_->getColumn(index)->getInt(tsBlockIndex_));
   case TSDataType::INT64:
@@ -443,16 +449,26 @@ IoTDBRpcDataSet::getStringByTsBlockColumnIndexAndDataType(int32_t index,
   case TSDataType::DOUBLE:
     return std::to_string(curTsBlock_->getColumn(index)->getDouble(tsBlockIndex_));
   case TSDataType::TEXT:
-  case TSDataType::STRING:
-  case TSDataType::BLOB: {
+  case TSDataType::STRING: {
     auto binary = curTsBlock_->getColumn(index)->getBinary(tsBlockIndex_);
     return binary->getStringValue();
   }
-  case TSDataType::OBJECT:
-    return curTsBlock_->getColumn(index)->getBinary(tsBlockIndex_)->getStringValue();
-  case TSDataType::VARIANT:
-    return getStringByTsBlockColumnIndexAndDataType(
-        index, getVariantFieldByTsBlockColumnIndex(index).dataType);
+  case TSDataType::BLOB: {
+    auto binary = curTsBlock_->getColumn(index)->getBinary(tsBlockIndex_);
+    return formatBlobValue(binary->getStringValue());
+  }
+  case TSDataType::OBJECT: {
+    auto binary = curTsBlock_->getColumn(index)->getBinary(tsBlockIndex_);
+    const std::string value = binary->getStringValue();
+    return value.rfind("(Object) ", 0) == 0 ? value : formatObjectValue(value);
+  }
+  case TSDataType::VARIANT: {
+    const Field& field = getVariantFieldByTsBlockColumnIndex(index);
+    if (field.dataType == TSDataType::OBJECT) {
+      return field.stringV.is_initialized() ? field.stringV.value() : "null";
+    }
+    return getStringByTsBlockColumnIndexAndDataType(index, field.dataType);
+  }
   case TSDataType::DATE: {
     int32_t value = curTsBlock_->getColumn(index)->getInt(tsBlockIndex_);
     auto date = parseIntToDate(value);
@@ -501,6 +517,7 @@ const Field& IoTDBRpcDataSet::getVariantByIndex(int32_t columnIndex) {
   if (index < 0 || getDataTypeByTsBlockColumnIndex(index) != TSDataType::VARIANT) {
     throw IoTDBException("Column is not VARIANT");
   }
+  lastReadWasNull_ = isNull(index, tsBlockIndex_);
   return getVariantFieldByTsBlockColumnIndex(index);
 }
 
@@ -510,6 +527,7 @@ const Field& IoTDBRpcDataSet::getVariant(const std::string& columnName) {
   if (index < 0 || getDataTypeByTsBlockColumnIndex(index) != TSDataType::VARIANT) {
     throw IoTDBException("Column is not VARIANT");
   }
+  lastReadWasNull_ = isNull(index, tsBlockIndex_);
   return getVariantFieldByTsBlockColumnIndex(index);
 }
 

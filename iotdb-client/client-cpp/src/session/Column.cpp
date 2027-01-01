@@ -543,11 +543,12 @@ std::shared_ptr<Binary> VariantColumn::getBinary(int32_t position) const {
   case TSDataType::TEXT:
   case TSDataType::STRING:
   case TSDataType::BLOB:
-  case TSDataType::OBJECT:
     if (field.stringV.is_initialized()) {
       return toBinary(field.stringV.value());
     }
     break;
+  case TSDataType::OBJECT:
+    throw IoTDBException("Cannot read OBJECT value as binary");
   case TSDataType::DATE:
     if (field.dateV.is_initialized()) {
       return toBinary(field.dateV.value().toIsoExtendedString());

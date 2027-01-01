@@ -38,6 +38,7 @@ import org.apache.commons.cli.DefaultParser;
 import org.apache.commons.cli.Options;
 import org.apache.commons.cli.ParseException;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -371,12 +372,28 @@ public class AbstractCliTest {
   public void testVariantColumnDisplayDelegatesToString() throws Exception {
     IoTDBJDBCResultSet resultSet = mock(IoTDBJDBCResultSet.class);
     when(resultSet.getColumnTypeByIndex(1)).thenReturn(TSDataType.VARIANT);
+    when(resultSet.getObject(1, TsPrimitiveType.class))
+        .thenReturn(
+            TsPrimitiveType.getByType(TSDataType.INT32, 42),
+            TsPrimitiveType.getByType(TSDataType.TIMESTAMP, 1700000000123L),
+            TsPrimitiveType.getByType(TSDataType.TIMESTAMP, 1700000000123L));
     when(resultSet.getString(1)).thenReturn("42");
     // A null VARIANT cell must render as null, not throw.
     when(resultSet.getColumnTypeByIndex(2)).thenReturn(TSDataType.VARIANT);
 
     assertEquals("42", getStringByColumnIndex(resultSet, 1, ZoneId.of("Asia/Shanghai")));
     assertEquals(null, getStringByColumnIndex(resultSet, 2, ZoneId.of("Asia/Shanghai")));
+    String previous = AbstractCli.timeFormat;
+    try {
+      AbstractCli.timeFormat = "long";
+      assertEquals(
+          "1700000000123", getStringByColumnIndex(resultSet, 1, ZoneId.of("Asia/Shanghai")));
+      AbstractCli.timeFormat = "yyyy-MM-dd HH:mm:ss";
+      assertEquals(
+          "2023-11-15 06:13:20", getStringByColumnIndex(resultSet, 1, ZoneId.of("Asia/Shanghai")));
+    } finally {
+      AbstractCli.timeFormat = previous;
+    }
   }
 
   private static String getStringByColumnIndex(

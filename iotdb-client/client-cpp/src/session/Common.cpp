@@ -19,11 +19,61 @@
 
 #include "Common.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <iomanip>
+#include <mutex>
+#include <sstream>
 #include <typeinfo>
 
 LogLevelType LOG_LEVEL = LEVEL_WARN;
+
+namespace {
+
+class TimeZoneGuard {
+public:
+  explicit TimeZoneGuard(const std::string& zoneId) {
+    if (zoneId.empty()) {
+      return;
+    }
+    active_ = true;
+    const char* zone = std::getenv("TZ");
+    hadPreviousZone_ = zone != nullptr;
+    previousZone_ = hadPreviousZone_ ? zone : "";
+#ifdef _WIN32
+    _putenv_s("TZ", zoneId.c_str());
+    _tzset();
+#else
+    setenv("TZ", zoneId.c_str(), 1);
+    tzset();
+#endif
+  }
+
+  ~TimeZoneGuard() {
+    if (!active_) {
+      return;
+    }
+#ifdef _WIN32
+    _putenv_s("TZ", hadPreviousZone_ ? previousZone_.c_str() : "");
+    _tzset();
+#else
+    if (hadPreviousZone_) {
+      setenv("TZ", previousZone_.c_str(), 1);
+    } else {
+      unsetenv("TZ");
+    }
+    tzset();
+#endif
+  }
+
+private:
+  bool active_ = false;
+  bool hadPreviousZone_ = false;
+  std::string previousZone_;
+};
+
+} // namespace
 
 std::string extractExceptionMessage(const std::exception& exception) {
   const char* what = exception.what();
@@ -59,11 +109,85 @@ std::string getTimePrecision(int32_t timeFactor) {
 
 std::string formatDatetime(const std::string& format, const std::string& precision,
                            int64_t timestamp, const std::string& zoneId) {
-  std::time_t time = static_cast<std::time_t>(timestamp);
-  std::tm* tm = std::localtime(&time);
-  char buffer[80];
-  strftime(buffer, sizeof(buffer), format.c_str(), tm);
-  return std::string(buffer);
+  if (format == "long" || format == "number") {
+    return std::to_string(timestamp);
+  }
+  const int64_t factor = precision == "us" ? 1000000 : precision == "ns" ? 1000000000 : 1000;
+  int64_t seconds = timestamp / factor;
+  int64_t fraction = timestamp % factor;
+  if (fraction < 0) {
+    --seconds;
+    fraction += factor;
+  }
+
+  static std::mutex timezoneMutex;
+  std::lock_guard<std::mutex> lock(timezoneMutex);
+  TimeZoneGuard timezoneGuard(zoneId);
+
+  const std::time_t time = static_cast<std::time_t>(seconds);
+  std::tm tmValue{};
+#ifdef _WIN32
+  localtime_s(&tmValue, &time);
+#else
+  localtime_r(&time, &tmValue);
+#endif
+  char buffer[128] = {};
+  std::string result;
+  if (format == "default" || format == "iso8601") {
+    std::strftime(buffer, sizeof(buffer), "%Y-%m-%dT%H:%M:%S", &tmValue);
+    std::ostringstream formatted;
+    formatted << buffer << "."
+              << std::setw(precision == "us"   ? 6
+                           : precision == "ns" ? 9
+                                               : 3)
+              << std::setfill('0') << fraction;
+    char offset[8] = {};
+    std::strftime(offset, sizeof(offset), "%z", &tmValue);
+    std::string zoneOffset(offset);
+    if (zoneOffset.size() == 5) {
+      zoneOffset.insert(3, ":");
+    }
+    formatted << zoneOffset;
+    result = formatted.str();
+  } else {
+    std::strftime(buffer, sizeof(buffer), format.c_str(), &tmValue);
+    result = buffer;
+  }
+
+  return result;
+}
+
+std::string formatBlobValue(const std::string& value) {
+  static const char* hex = "0123456789abcdef";
+  std::string result = "0x";
+  result.reserve(2 + value.size() * 2);
+  for (unsigned char byte : value) {
+    result.push_back(hex[byte >> 4]);
+    result.push_back(hex[byte & 0x0f]);
+  }
+  return result;
+}
+
+std::string formatObjectValue(const std::string& value) {
+  if (value.size() < sizeof(int64_t)) {
+    throw IoTDBException("OBJECT value is missing its length descriptor");
+  }
+  uint64_t length = 0;
+  for (size_t i = 0; i < sizeof(int64_t); ++i) {
+    length = (length << 8) | static_cast<unsigned char>(value[i]);
+  }
+  std::ostringstream formatted;
+  formatted << "(Object) ";
+  if (length < 1024) {
+    formatted << length << " B";
+  } else if (length < 1024 * 1024) {
+    formatted << std::fixed << std::setprecision(2) << length / 1024.0 << " KB";
+  } else if (length < 1024ULL * 1024 * 1024) {
+    formatted << std::fixed << std::setprecision(2) << length / (1024.0 * 1024) << " MB";
+  } else {
+    formatted << std::fixed << std::setprecision(2) << length / (1024.0 * 1024 * 1024) << " GB";
+  }
+  return formatted.str();
 }
 
 std::tm convertToTimestamp(int64_t value, int32_t timeFactor) {

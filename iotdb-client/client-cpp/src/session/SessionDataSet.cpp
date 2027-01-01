@@ -121,6 +121,12 @@ std::string RowRecord::toString() {
       }
       break;
     case TSDataType::BLOB:
+      if (f.isNull()) {
+        ret.append("null");
+      } else {
+        ret.append(formatBlobValue(f.stringV.value()));
+      }
+      break;
     case TSDataType::STRING:
     case TSDataType::TEXT:
       if (f.isNull()) {

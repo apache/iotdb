@@ -39,6 +39,7 @@ import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 import java.io.BufferedReader;
@@ -65,8 +66,19 @@ public abstract class AbstractCli {
   private static final TypeService<SqlValueGetter> SQL_VALUE_GETTER_SERVICE =
       type ->
           switch (type.getTypeEnum()) {
-            case BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TEXT, STRING, OBJECT, VARIANT ->
+            case BOOLEAN, INT32, INT64, FLOAT, DOUBLE, TEXT, STRING, OBJECT ->
                 (resultSet, columnIndex, zoneId) -> resultSet.getString(columnIndex);
+            case VARIANT ->
+                (resultSet, columnIndex, zoneId) -> {
+                  TsPrimitiveType cell = resultSet.getObject(columnIndex, TsPrimitiveType.class);
+                  if (cell == null) {
+                    return null;
+                  }
+                  return cell.getDataType() == TSDataType.TIMESTAMP
+                      ? RpcUtils.formatDatetime(
+                          timeFormat, timestampPrecision, cell.getLong(), zoneId)
+                      : resultSet.getString(columnIndex);
+                };
             case BLOB ->
                 (resultSet, columnIndex, zoneId) -> {
                   byte[] value = resultSet.getBytes(columnIndex);

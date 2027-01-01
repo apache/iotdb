@@ -121,12 +121,21 @@ public class RecordIterator implements Iterator<Record> {
 
     @Override
     public Binary getBinary(int columnIndex) {
+      if (childrenColumns.get(columnIndex).isNull(index)) {
+        return null;
+      }
       org.apache.tsfile.read.common.type.Type type = dataTypes.get(columnIndex);
-      if (type == ObjectType.OBJECT
-          || (type == org.apache.tsfile.read.common.type.VariantType.VARIANT
-              && childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType()
-                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
+      if (type == ObjectType.OBJECT) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+      }
+      if (type == org.apache.tsfile.read.common.type.VariantType.VARIANT) {
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        if (value == null) {
+          return null;
+        }
+        if (value.getDataType() == org.apache.tsfile.enums.TSDataType.OBJECT) {
+          throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+        }
       }
       return getBinarySafely(columnIndex);
     }
@@ -137,17 +146,19 @@ public class RecordIterator implements Iterator<Record> {
 
     @Override
     public String getString(int columnIndex) {
-      Binary binary = childrenColumns.get(columnIndex).getBinary(index);
+      if (childrenColumns.get(columnIndex).isNull(index)) {
+        return null;
+      }
       org.apache.tsfile.read.common.type.Type type = dataTypes.get(columnIndex);
       if (type == org.apache.tsfile.read.common.type.VariantType.VARIANT) {
-        type =
-            org.apache.tsfile.read.common.type.Type.fromTsDataType(
-                childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType());
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        if (value == null) {
+          return null;
+        }
+        type = org.apache.tsfile.read.common.type.Type.fromTsDataType(value.getDataType());
       }
-      if (type == ObjectType.OBJECT
-          || (type == org.apache.tsfile.read.common.type.VariantType.VARIANT
-              && childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType()
-                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
+      Binary binary = childrenColumns.get(columnIndex).getBinary(index);
+      if (type == ObjectType.OBJECT) {
         return BytesUtils.parseObjectByteArrayToString(binary.getValues());
       } else if (type == BLOB) {
         return BytesUtils.parseBlobByteArrayToString(binary.getValues());
@@ -163,25 +174,42 @@ public class RecordIterator implements Iterator<Record> {
 
     @Override
     public TsPrimitiveType getVariant(int columnIndex) {
+      return getVariantValueSafely(columnIndex);
+    }
+
+    /** Returns null for a SQL NULL VARIANT cell before inspecting its runtime type. */
+    private TsPrimitiveType getVariantValueSafely(int columnIndex) {
       Column column = childrenColumns.get(columnIndex);
-      return column.isNull(index) ? null : column.getTsPrimitiveType(index);
+      if (column.isNull(index)) {
+        return null;
+      }
+      return column.getTsPrimitiveType(index);
     }
 
     @Override
     public Object getObject(int columnIndex) {
+      if (childrenColumns.get(columnIndex).isNull(index)) {
+        return null;
+      }
       org.apache.tsfile.read.common.type.Type type = dataTypes.get(columnIndex);
-      if (type == ObjectType.OBJECT
-          || (type == org.apache.tsfile.read.common.type.VariantType.VARIANT
-              && childrenColumns.get(columnIndex).getTsPrimitiveType(index).getDataType()
-                  == org.apache.tsfile.enums.TSDataType.OBJECT)) {
+      if (type == ObjectType.OBJECT) {
         throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+      }
+      if (type == org.apache.tsfile.read.common.type.VariantType.VARIANT) {
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        if (value == null) {
+          return null;
+        }
+        if (value.getDataType() == org.apache.tsfile.enums.TSDataType.OBJECT) {
+          throw new UnsupportedOperationException(OBJECT_ERR_MSG);
+        }
       }
       return childrenColumns.get(columnIndex).getObject(index);
     }
 
     @Override
     public Optional<File> getObjectFile(int columnIndex) {
-      if (getDataType(columnIndex) != Type.OBJECT) {
+      if (!isObjectValue(columnIndex)) {
         throw new UnsupportedOperationException(CalcMessages.CURRENT_COLUMN_IS_NOT_OBJECT_COLUMN);
       }
       return ObjectTypeUtils.getObjectPathFromBinary(getBinarySafely(columnIndex));
@@ -189,11 +217,23 @@ public class RecordIterator implements Iterator<Record> {
 
     @Override
     public long objectLength(int columnIndex) {
-      if (getDataType(columnIndex) != Type.OBJECT) {
+      if (!isObjectValue(columnIndex)) {
         throw new UnsupportedOperationException(CalcMessages.CURRENT_COLUMN_IS_NOT_OBJECT_COLUMN);
       }
       Binary binary = getBinarySafely(columnIndex);
       return ObjectTypeUtils.getObjectLength(binary);
+    }
+
+    private boolean isObjectValue(int columnIndex) {
+      org.apache.tsfile.read.common.type.Type type = dataTypes.get(columnIndex);
+      if (type == ObjectType.OBJECT) {
+        return true;
+      }
+      if (type == org.apache.tsfile.read.common.type.VariantType.VARIANT) {
+        TsPrimitiveType value = getVariantValueSafely(columnIndex);
+        return value != null && value.getDataType() == org.apache.tsfile.enums.TSDataType.OBJECT;
+      }
+      return false;
     }
 
     @Override

@@ -94,6 +94,14 @@ def test_object_summary_and_copy(size, expected):
 
 
 @pytest.mark.parametrize("declared", [TSDataType.OBJECT, TSDataType.VARIANT])
+def test_typed_null_returns_none_sentinel(declared):
+    null_object = Field(declared, None)
+    assert null_object.is_null()
+    assert get_typed_point(null_object) is None
+    assert get_typed_point(null_object, "NULL") == "NULL"
+
+
+@pytest.mark.parametrize("declared", [TSDataType.OBJECT, TSDataType.VARIANT])
 @pytest.mark.parametrize("method", ["next_df", "todf"])
 def test_object_dataframe(declared, method):
     descriptor = struct.pack(">q", 1536) + b"example/path"

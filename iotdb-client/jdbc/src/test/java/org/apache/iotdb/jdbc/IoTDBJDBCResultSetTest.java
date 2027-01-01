@@ -932,6 +932,39 @@ public class IoTDBJDBCResultSetTest {
   }
 
   @Test
+  public void testVariantTypedObject() throws Exception {
+    try (ResultSet rs =
+        executeTableModelQuery(
+            List.of("i", "l", "f", "d", "b", "ts", "dt", "n"),
+            java.util.Collections.nCopies(8, TSDataType.VARIANT),
+            1000,
+            new Object[] {
+              TsPrimitiveType.getByType(TSDataType.INT32, 42),
+              TsPrimitiveType.getByType(TSDataType.INT64, 43L),
+              TsPrimitiveType.getByType(TSDataType.FLOAT, 1.5f),
+              TsPrimitiveType.getByType(TSDataType.DOUBLE, 2.5d),
+              TsPrimitiveType.getByType(TSDataType.BOOLEAN, true),
+              TsPrimitiveType.getByType(TSDataType.TIMESTAMP, 1700000000123L),
+              TsPrimitiveType.getByType(TSDataType.DATE, 20261225),
+              null
+            })) {
+      Assert.assertTrue(rs.next());
+      Object[] expected = {
+        42, 43L, 1.5f, 2.5d, true, new Timestamp(1700000000123L), LocalDate.of(2026, 12, 25)
+      };
+      for (int i = 0; i < expected.length; i++) {
+        Class<?> target = expected[i].getClass();
+        Assert.assertEquals(expected[i], rs.getObject(i + 1, target));
+        Assert.assertFalse(rs.wasNull());
+        Assert.assertNull(rs.getObject("n", target));
+        Assert.assertTrue(rs.wasNull());
+      }
+      Assert.assertEquals(Long.valueOf(42), rs.getObject("i", Long.class));
+      Assert.assertThrows(SQLException.class, () -> rs.getObject("i", Boolean.class));
+    }
+  }
+
+  @Test
   public void testVariantBinaryReads() throws Exception {
     byte[] bytes = {(byte) 0xff, 0, 1};
     byte[] descriptor = ByteBuffer.allocate(12).putLong(1536).putInt(1234).array();

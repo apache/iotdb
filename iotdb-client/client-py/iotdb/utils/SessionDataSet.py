@@ -153,6 +153,9 @@ def result_set_to_pandas(result_set: SessionDataSet) -> pd.DataFrame:
 
 
 def get_typed_point(field: Field, none_value=None):
+    if field.is_null():
+        return none_value
+
     choices = {
         # In Case of Boolean, cast to 0 / 1
         TSDataType.BOOLEAN: lambda f: 1 if f.get_bool_value() else 0,

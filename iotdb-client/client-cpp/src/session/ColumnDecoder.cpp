@@ -343,6 +343,9 @@ std::unique_ptr<Column> VariantColumnDecoder::readColumn(MyStringBuffer& buffer,
         break;
       case 5: {
         std::string value = buffer.getString();
+        if (types[row] == TSDataType::OBJECT) {
+          value = formatObjectValue(value);
+        }
         field.stringV = std::move(value);
         break;
       }

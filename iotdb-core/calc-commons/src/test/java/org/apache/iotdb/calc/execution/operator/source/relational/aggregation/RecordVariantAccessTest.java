@@ -25,6 +25,7 @@ import org.apache.iotdb.udf.api.type.Type;
 
 import org.apache.tsfile.block.column.Column;
 import org.apache.tsfile.enums.TSDataType;
+import org.apache.tsfile.read.common.block.column.RunLengthEncodedColumn;
 import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.read.common.type.IntType;
 import org.apache.tsfile.read.common.type.VariantType;
@@ -33,10 +34,12 @@ import org.apache.tsfile.utils.TsPrimitiveType;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Optional;
 
 /** Record.getVariant on VARIANT columns: TsPrimitiveType carries the runtime type per row. */
 public class RecordVariantAccessTest {
@@ -63,8 +66,110 @@ public class RecordVariantAccessTest {
     Assert.assertEquals("(Object) 42 B", object.getString(0));
     Assert.assertThrows(UnsupportedOperationException.class, () -> object.getBinary(0));
     Assert.assertThrows(UnsupportedOperationException.class, () -> object.getObject(0));
+    Assert.assertEquals(Optional.of(new File("variant-object")), object.getObjectFile(0));
+    Assert.assertEquals(42L, object.objectLength(0));
     Assert.assertEquals("2026-12-25", rows.next().getString(0));
-    Assert.assertNull(rows.next().getVariant(0));
+    Record nullRow = rows.next();
+    Assert.assertTrue(nullRow.isNull(0));
+    Assert.assertNull(nullRow.getVariant(0));
+    Assert.assertNull(nullRow.getObject(0));
+    Assert.assertNull(nullRow.getBinary(0));
+    Assert.assertNull(nullRow.getString(0));
+  }
+
+  @Test
+  public void testNullVariantCellInMixedColumn() {
+    // buildVariantColumn's last row is a SQL NULL inside a mixed VariantColumn.
+    Column column = buildVariantColumn();
+    RecordIterator iterator =
+        new RecordIterator(
+            Collections.singletonList(column),
+            Collections.singletonList(VariantType.VARIANT),
+            column.getPositionCount());
+    for (int i = 0; i < column.getPositionCount() - 1; i++) {
+      iterator.next();
+    }
+    Record row = iterator.next();
+    Assert.assertTrue(row.isNull(0));
+    Assert.assertNull(row.getVariant(0));
+    Assert.assertNull(row.getObject(0));
+    Assert.assertNull(row.getBinary(0));
+    Assert.assertNull(row.getString(0));
+
+    Iterator<Record> sliceIterator =
+        new Slice(
+                0,
+                column.getPositionCount(),
+                new Column[] {column},
+                List.of(0),
+                List.of(),
+                Collections.singletonList(Type.VARIANT))
+            .getRequiredRecordIterator(true);
+    for (int i = 0; i < column.getPositionCount() - 1; i++) {
+      sliceIterator.next();
+    }
+    Record sliceRow = sliceIterator.next();
+    Assert.assertTrue(sliceRow.isNull(0));
+    Assert.assertNull(sliceRow.getVariant(0));
+    Assert.assertNull(sliceRow.getObject(0));
+    Assert.assertNull(sliceRow.getBinary(0));
+    Assert.assertNull(sliceRow.getString(0));
+  }
+
+  @Test
+  public void testNullVariantAllNullRleColumn() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 2);
+    builder.appendNull();
+    builder.appendNull();
+    Column column = builder.build();
+    Assert.assertTrue(column instanceof RunLengthEncodedColumn);
+
+    RecordIterator iterator =
+        new RecordIterator(
+            Collections.singletonList(column), Collections.singletonList(VariantType.VARIANT), 2);
+    for (int i = 0; i < 2; i++) {
+      Record row = iterator.next();
+      Assert.assertTrue(row.isNull(0));
+      Assert.assertNull(row.getVariant(0));
+      Assert.assertNull(row.getObject(0));
+      Assert.assertNull(row.getBinary(0));
+      Assert.assertNull(row.getString(0));
+    }
+
+    Iterator<Record> sliceIterator =
+        new Slice(0, 2, new Column[] {column}, List.of(0), List.of(), List.of(Type.VARIANT))
+            .getRequiredRecordIterator(true);
+    for (int i = 0; i < 2; i++) {
+      Record row = sliceIterator.next();
+      Assert.assertTrue(row.isNull(0));
+      Assert.assertNull(row.getVariant(0));
+      Assert.assertNull(row.getObject(0));
+      Assert.assertNull(row.getBinary(0));
+      Assert.assertNull(row.getString(0));
+    }
+  }
+
+  @Test
+  public void testVariantTimestampStringRepresentation() {
+    // Documented UDF-specific representation: getString renders a TIMESTAMP value as its epoch
+    // text, unlike the Java client which formats it with the session time zone and precision.
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 1);
+    builder.writeLong(TSDataType.TIMESTAMP, 1700000000123L);
+    Column column = builder.build();
+
+    Record iteratorRow =
+        new RecordIterator(
+                Collections.singletonList(column),
+                Collections.singletonList(VariantType.VARIANT),
+                1)
+            .next();
+    Assert.assertEquals("1700000000123", iteratorRow.getString(0));
+
+    Record sliceRow =
+        new Slice(0, 1, new Column[] {column}, List.of(0), List.of(), List.of(Type.VARIANT))
+            .getRequiredRecordIterator(true)
+            .next();
+    Assert.assertEquals("1700000000123", sliceRow.getString(0));
   }
 
   private static Column buildVariantColumn() {
@@ -181,5 +286,20 @@ public class RecordVariantAccessTest {
     Assert.assertEquals(Type.INT32, row.getDataType(0));
     Assert.assertEquals(42, row.getInt(0));
     Assert.assertEquals("42", row.getString(0));
+  }
+
+  @Test
+  public void testRefinedDeclaredTypeReadsNullVariantCell() {
+    VariantColumnBuilder builder = new VariantColumnBuilder(null, 1);
+    builder.appendNull();
+    Column column = builder.build();
+    Record row =
+        new RecordIterator(
+                Collections.singletonList(column), Collections.singletonList(IntType.INT32), 1)
+            .next();
+    Assert.assertTrue(row.isNull(0));
+    Assert.assertNull(row.getBinary(0));
+    Assert.assertNull(row.getObject(0));
+    Assert.assertNull(row.getString(0));
   }
 }

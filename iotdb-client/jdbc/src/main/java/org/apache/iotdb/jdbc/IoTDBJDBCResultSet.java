@@ -814,11 +814,16 @@ public class IoTDBJDBCResultSet implements ResultSet {
     try {
       // Rejects a bad index before getDataType fails on it with an unchecked exception
       ioTDBRpcDataSet.findColumnNameByIndex(columnIndex);
-      final TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      TSDataType dataType = ioTDBRpcDataSet.getDataType(columnIndex);
+      if (dataType == TSDataType.VARIANT) {
+        TsPrimitiveType cell = ioTDBRpcDataSet.getVariant(columnIndex);
+        if (cell == null || type == TsPrimitiveType.class) {
+          return type.cast(cell);
+        }
+        dataType = cell.getDataType();
+      }
       final Object value;
-      if (type == TsPrimitiveType.class && dataType == TSDataType.VARIANT) {
-        value = ioTDBRpcDataSet.getVariant(columnIndex);
-      } else if (type == String.class) {
+      if (type == String.class) {
         value = ioTDBRpcDataSet.getString(columnIndex);
       } else if (type == byte[].class) {
         value = getBytes(columnIndex);
