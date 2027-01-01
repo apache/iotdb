@@ -97,6 +97,13 @@ public final class VariantValidator {
    */
   public static void validateAggregate(String functionName, List<Type> argumentTypes) {
     String name = functionName.toLowerCase(Locale.ENGLISH);
+    // count_if reads a boolean argument and approx_most_frequent reads its value argument;
+    // both need a resolved superType, and count_if's boolean family is checked by the regular
+    // metadata lookup once resolved
+    if ((SqlConstant.COUNT_IF.equals(name) || SqlConstant.APPROX_MOST_FREQUENT.equals(name))
+        && !argumentTypes.isEmpty()) {
+      requireResolvedSuperType(argumentTypes.get(0), "Aggregate function " + functionName);
+    }
     Integer orderablePosition = ORDERABLE_ARGUMENT_POSITIONS.get(name);
     if (orderablePosition != null) {
       checkOrderableArgument(functionName, argumentTypes, orderablePosition);

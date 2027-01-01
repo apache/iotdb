@@ -325,7 +325,15 @@ public class ColumnTransformerBuilder
   public ColumnTransformer visitArithmeticUnary(ArithmeticUnaryExpression node, Context context) {
     switch (node.getSign()) {
       case PLUS:
-        return process(node.getValue(), context);
+        ColumnTransformer child = process(node.getValue(), context);
+        if (node.getValue() instanceof SymbolReference reference
+            && context.typeProvider.isVariantColumnSymbol(Symbol.from(reference))) {
+          // keep the numeric values as the refined type instead of passing the variant column
+          // through with per-row types
+          return new CastFunctionColumnTransformer(
+              child.getType(), child, context.sessionInfo.getZoneId());
+        }
+        return child;
       case MINUS:
         if (!context.cache.containsKey(node)) {
           if (context.hasSeen.containsKey(node)) {

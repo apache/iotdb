@@ -711,10 +711,16 @@ public class TableDeviceSchemaFetcher {
 
     final Binary[] attributeValues =
         attributeColumns.stream().map(attributeMap::get).toArray(Binary[]::new);
+    final List<String> requestedVariantColumns = fetchContext.getVariantColumns();
     final AlignedDeviceEntry deviceEntry =
         Objects.nonNull(requestedVariantColumnIndices) && !requestedVariantColumnIndices.isEmpty()
             ? new VariantAlignedDeviceEntry(
-                deviceID, attributeValues, variantTypes.toArray(new TSDataType[0]))
+                deviceID,
+                attributeValues,
+                Objects.isNull(requestedVariantColumns)
+                    ? new String[0]
+                    : requestedVariantColumns.toArray(new String[0]),
+                variantTypes.toArray(new TSDataType[0]))
             : new AlignedDeviceEntry(deviceID, attributeValues);
     // TODO table metadata: process cases that selected attr columns different from those used for
     // predicate
@@ -936,7 +942,11 @@ public class TableDeviceSchemaFetcher {
           responseVariantTypes[k] = Objects.isNull(type) ? TSDataType.UNKNOWN : type;
         }
         deviceEntry =
-            new VariantAlignedDeviceEntry(deviceID, attributeValues, responseVariantTypes);
+            new VariantAlignedDeviceEntry(
+                deviceID,
+                attributeValues,
+                requestedVariantColumns.toArray(new String[0]),
+                responseVariantTypes);
       } else {
         deviceEntry = new AlignedDeviceEntry(deviceID, attributeValues);
       }

@@ -54,6 +54,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.I
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.LogicalIndexPointer;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ScalarValuePointer;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticBinaryExpression;
+import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticUnaryExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ComparisonExpression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.FunctionCall;
@@ -103,6 +104,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.ArithmeticUnaryExpression.Sign.PLUS;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.SESSION_INFO;
 import static org.apache.iotdb.db.queryengine.plan.relational.analyzer.TestUtils.TEST_MATADATA;
 import static org.apache.tsfile.read.common.type.BinaryType.TEXT;
@@ -547,7 +549,7 @@ public class VariantTypeRefinerTest {
   }
 
   @Test
-  public void testUnionMixedBranchesKeepVariantPlaceholder() {
+  public void testUnionMixedRefinedBranchesRejected() {
     SymbolAllocator symbolAllocator = initialSymbolAllocator();
     Symbol v1 = symbolAllocator.newSymbol("v1", VARIANT);
     Symbol v2 = symbolAllocator.newSymbol("v2", VARIANT);
@@ -560,10 +562,28 @@ public class VariantTypeRefinerTest {
             List.of(output));
     MPPQueryContext queryContext = newQueryContext();
 
+    assertThrows(
+        SemanticException.class,
+        () -> optimize(union, symbolAllocator, newAnalysis(), queryContext));
+  }
+
+  @Test
+  public void testUnionUnresolvedVariantBranchesKeepPlaceholder() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol v1 = symbolAllocator.newSymbol("v1", VARIANT);
+    Symbol v2 = symbolAllocator.newSymbol("v2", VARIANT);
+    Symbol output = symbolAllocator.newSymbol("union_v", VARIANT);
+    UnionNode union =
+        new UnionNode(
+            new PlanNodeId("union"),
+            List.of(scanWithSummary(mixedSummary(), v1), scanWithSummary(mixedSummary(), v2)),
+            ImmutableListMultimap.<Symbol, Symbol>builder().put(output, v1).put(output, v2).build(),
+            List.of(output));
+    MPPQueryContext queryContext = newQueryContext();
+
     optimize(union, symbolAllocator, newAnalysis(), queryContext);
 
     assertSame(VARIANT, symbolType(symbolAllocator, output));
-    assertFalse(queryContext.getTypeProvider().isVariantColumnSymbol(output));
   }
 
   @Test
@@ -649,6 +669,37 @@ public class VariantTypeRefinerTest {
         assertThrows(
             SemanticException.class, () -> optimize(pattern, symbolAllocator, newAnalysis()));
       }
+    }
+  }
+
+  @Test
+  public void testUnaryPlusRequiresNumericSuperType() {
+    // numeric superType passes and refines the output to the refined value type
+    SymbolAllocator numericAllocator = initialSymbolAllocator();
+    Symbol plus = numericAllocator.newSymbol("plus", VARIANT);
+    ProjectNode numericProject =
+        new ProjectNode(
+            new PlanNodeId("project"),
+            scanWithSummary(int64Summary()),
+            new Assignments(
+                ImmutableMap.of(
+                    plus, new ArithmeticUnaryExpression(PLUS, new SymbolReference("v")))));
+    optimize(numericProject, numericAllocator, newAnalysis());
+    assertSame(INT64, symbolType(numericAllocator, plus));
+
+    // non-numeric and unresolved VARIANT superTypes are rejected
+    for (VariantColumnSummary summary : List.of(textSummary(), mixedSummary())) {
+      SymbolAllocator symbolAllocator = initialSymbolAllocator();
+      Symbol plusSymbol = symbolAllocator.newSymbol("plus", VARIANT);
+      ProjectNode project =
+          new ProjectNode(
+              new PlanNodeId("project"),
+              scanWithSummary(summary),
+              new Assignments(
+                  ImmutableMap.of(
+                      plusSymbol, new ArithmeticUnaryExpression(PLUS, new SymbolReference("v")))));
+      assertThrows(
+          SemanticException.class, () -> optimize(project, symbolAllocator, newAnalysis()));
     }
   }
 

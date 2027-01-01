@@ -52,6 +52,7 @@ public class IoTDBResultMetadata implements ResultSetMetaData {
   private static final String DATE = "DATE";
   private static final String TIMESTAMP = "TIMESTAMP";
   private static final String OBJECT = "OBJECT";
+  private static final String VARIANT = "VARIANT";
 
   /** Constructor of IoTDBResultMetadata. */
   public IoTDBResultMetadata(
@@ -241,6 +242,7 @@ public class IoTDBResultMetadata implements ResultSetMetaData {
       case BLOB:
         return Types.BLOB;
       case OBJECT:
+      case VARIANT:
         return Types.OTHER;
       default:
         break;
@@ -266,7 +268,8 @@ public class IoTDBResultMetadata implements ResultSetMetaData {
         || BLOB.equals(typeString)
         || DATE.equals(typeString)
         || TIMESTAMP.equals(typeString)
-        || OBJECT.equals(typeString)) {
+        || OBJECT.equals(typeString)
+        || VARIANT.equals(typeString)) {
       return typeString;
     }
     return null;

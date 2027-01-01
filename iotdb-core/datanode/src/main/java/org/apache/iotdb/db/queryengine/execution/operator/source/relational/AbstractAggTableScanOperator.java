@@ -212,7 +212,12 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
     }
 
     AlignedFullPath alignedPath =
-        constructAlignedPath(deviceEntry, measurementColumnNames, measurementSchemas, allSensors);
+        constructAlignedPath(
+            deviceEntry,
+            measurementColumnNames,
+            AbstractTableScanOperator.resolveMeasurementSchemas(
+                deviceEntry, measurementColumnNames, measurementSchemas),
+            allSensors);
 
     this.seriesScanUtil =
         new AlignedSeriesScanUtil(
@@ -796,7 +801,11 @@ public abstract class AbstractAggTableScanOperator extends AbstractDataSourceOpe
         }
         paths.add(
             constructAlignedPath(
-                deviceEntry, measurementColumnNames, measurementSchemas, allSensors));
+                deviceEntry,
+                measurementColumnNames,
+                AbstractTableScanOperator.resolveMeasurementSchemas(
+                    deviceEntry, measurementColumnNames, measurementSchemas),
+                allSensors));
       }
       currentLease =
           ((OperatorContext) operatorContext).getInstanceContext().initBatchQueryDataSource(paths);

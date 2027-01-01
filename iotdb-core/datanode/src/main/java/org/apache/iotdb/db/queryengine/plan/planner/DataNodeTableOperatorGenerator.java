@@ -1091,7 +1091,11 @@ public class DataNodeTableOperatorGenerator
       } else {
         AlignedFullPath alignedPath =
             constructAlignedPath(
-                deviceEntry, measurementColumnNames, measurementSchemas, allSensors);
+                deviceEntry,
+                measurementColumnNames,
+                AbstractTableScanOperator.resolveMeasurementSchemas(
+                    deviceEntry, measurementColumnNames, measurementSchemas),
+                allSensors);
         ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
       }
     }
@@ -1973,7 +1977,10 @@ public class DataNodeTableOperatorGenerator
                 constructAlignedPath(
                     deviceEntry,
                     parameter.getMeasurementColumnNames(),
-                    parameter.getMeasurementSchemas(),
+                    AbstractTableScanOperator.resolveMeasurementSchemas(
+                        deviceEntry,
+                        parameter.getMeasurementColumnNames(),
+                        parameter.getMeasurementSchemas()),
                     parameter.getAllSensors());
             ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
             unCachedDeviceEntries.add(deviceEntry);
@@ -2073,7 +2080,10 @@ public class DataNodeTableOperatorGenerator
                 constructAlignedPath(
                     deviceEntry,
                     parameter.getMeasurementColumnNames(),
-                    parameter.getMeasurementSchemas(),
+                    AbstractTableScanOperator.resolveMeasurementSchemas(
+                        deviceEntry,
+                        parameter.getMeasurementColumnNames(),
+                        parameter.getMeasurementSchemas()),
                     parameter.getAllSensors());
             ((DataDriverContext) context.getDriverContext()).addPath(alignedPath);
             unCachedDeviceEntries.add(deviceEntry);

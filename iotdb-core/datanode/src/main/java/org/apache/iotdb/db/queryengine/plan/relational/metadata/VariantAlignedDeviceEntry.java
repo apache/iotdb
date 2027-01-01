@@ -31,6 +31,7 @@ import java.nio.ByteBuffer;
 
 import static org.apache.tsfile.utils.ReadWriteIOUtils.readByte;
 import static org.apache.tsfile.utils.ReadWriteIOUtils.readInt;
+import static org.apache.tsfile.utils.ReadWriteIOUtils.readString;
 import static org.apache.tsfile.utils.ReadWriteIOUtils.write;
 
 /**
@@ -42,9 +43,13 @@ import static org.apache.tsfile.utils.ReadWriteIOUtils.write;
  * when the device mixes types, or {@link TSDataType#UNKNOWN} when it cannot be resolved.
  *
  * <p>Wire format (ordinal stays right after the attributes so generic deserialization can dispatch
- * on it): {@code [deviceID][attrs][VARIANT_ALIGNED ordinal][variantCount][type tags]}.
+ * on it): {@code [deviceID][attrs][VARIANT_ALIGNED ordinal][variantCount][name][type tag]...}.
  */
 public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
+
+  // Column names parallel to variantColumnTypes so a reader can resolve a column by name without
+  // depending on the request order of the producing scan.
+  private final String[] variantColumnNames;
 
   // Directly holds the type enums; the serialized form uses one byte per type tag.
   private final TSDataType[] variantColumnTypes;
@@ -52,9 +57,28 @@ public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
   public VariantAlignedDeviceEntry(
       final IDeviceID deviceID,
       final Binary[] attributeColumnValues,
+      final String[] variantColumnNames,
       final TSDataType[] variantColumnTypes) {
     super(deviceID, attributeColumnValues);
+    this.variantColumnNames = variantColumnNames;
     this.variantColumnTypes = variantColumnTypes;
+  }
+
+  public String[] getVariantColumnNames() {
+    return variantColumnNames;
+  }
+
+  /**
+   * Returns the device-level actual type of the named VARIANT column, or {@code null} when the
+   * device entry does not carry that column.
+   */
+  public TSDataType findVariantColumnType(final String columnName) {
+    for (int i = 0; i < variantColumnNames.length; i++) {
+      if (variantColumnNames[i].equals(columnName)) {
+        return variantColumnTypes[i];
+      }
+    }
+    return null;
   }
 
   public TSDataType[] getVariantColumnTypes() {
@@ -86,8 +110,9 @@ public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
     }
     write(DeviceEntryType.VARIANT_ALIGNED.ordinal(), byteBuffer);
     write(variantColumnTypes.length, byteBuffer);
-    for (final TSDataType type : variantColumnTypes) {
-      write(type.getType(), byteBuffer);
+    for (int i = 0; i < variantColumnTypes.length; i++) {
+      write(variantColumnNames[i], byteBuffer);
+      write(variantColumnTypes[i].getType(), byteBuffer);
     }
   }
 
@@ -100,18 +125,22 @@ public final class VariantAlignedDeviceEntry extends AlignedDeviceEntry {
     }
     write(DeviceEntryType.VARIANT_ALIGNED.ordinal(), stream);
     write(variantColumnTypes.length, stream);
-    for (final TSDataType type : variantColumnTypes) {
-      write(type.getType(), stream);
+    for (int i = 0; i < variantColumnTypes.length; i++) {
+      write(variantColumnNames[i], stream);
+      write(variantColumnTypes[i].getType(), stream);
     }
   }
 
   static VariantAlignedDeviceEntry deserialize(
       final IDeviceID deviceID, final Binary[] attributeColumnValues, final ByteBuffer byteBuffer) {
     int count = readInt(byteBuffer);
+    final String[] variantColumnNames = new String[count];
     final TSDataType[] variantColumnTypes = new TSDataType[count];
     for (int i = 0; i < count; i++) {
+      variantColumnNames[i] = readString(byteBuffer);
       variantColumnTypes[i] = TSDataType.deserialize(readByte(byteBuffer));
     }
-    return new VariantAlignedDeviceEntry(deviceID, attributeColumnValues, variantColumnTypes);
+    return new VariantAlignedDeviceEntry(
+        deviceID, attributeColumnValues, variantColumnNames, variantColumnTypes);
   }
 }

@@ -361,8 +361,8 @@ public class TypeServices {
                 case BOOLEAN -> 1;
                 case INT32, FLOAT, DATE -> 4;
                 case INT64, DOUBLE, TIMESTAMP -> 8;
-                case TEXT, STRING, BLOB, OBJECT -> 16;
-                case VARIANT, ROW, UNKNOWN, VECTOR ->
+                case TEXT, STRING, BLOB, OBJECT, VARIANT -> 16;
+                case ROW, UNKNOWN, VECTOR ->
                     throw new UnSupportedDataTypeException(CalcMessages.UNKNOWN_DATATYPE + type)
                         .setChecked(true);
               });
@@ -377,10 +377,10 @@ public class TypeServices {
                     case FLOAT -> ignored -> ReadWriteIOUtils.FLOAT_LEN;
                     case DOUBLE -> ignored -> ReadWriteIOUtils.DOUBLE_LEN;
                     case BOOLEAN -> ignored -> ReadWriteIOUtils.BOOLEAN_LEN;
-                    case TEXT, BLOB, STRING, OBJECT ->
+                    case TEXT, BLOB, STRING, OBJECT, VARIANT ->
                         byteArrayLength ->
                             MIN_OBJECT_HEADER_SIZE + MIN_ARRAY_HEADER_SIZE + byteArrayLength;
-                    case VARIANT, ROW, UNKNOWN, VECTOR ->
+                    case ROW, UNKNOWN, VECTOR ->
                         throw new UnSupportedDataTypeException(type.toString()).setChecked(true);
                   });
 

@@ -29,41 +29,67 @@ import org.apache.tsfile.read.common.type.TypeEnum;
 
 public class BitwiseRightShift2ColumnTransformer extends AbstractBitwise2ColumnTransformer {
 
-  private final Type leftType;
-  private final Type rightType;
   private final TypeEnum leftEnum;
 
   public BitwiseRightShift2ColumnTransformer(
       Type returnType, ColumnTransformer leftTransformer, ColumnTransformer rightTransformer) {
     super(returnType, leftTransformer, rightTransformer);
-    this.leftType = leftTransformer.getType();
-    this.rightType = rightTransformer.getType();
-    this.leftEnum = leftType.getTypeEnum();
+    this.leftEnum = leftTransformer.getType().getTypeEnum();
   }
 
   @Override
   protected void transform(
       Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, boolean[] selection) {
     if (leftEnum == TypeEnum.INT32) {
+      transformInt(leftColumn, rightColumn, columnBuilder, selection);
+    } else {
+      transformLong(leftColumn, rightColumn, columnBuilder, selection);
+    }
+  }
+
+  private void transformInt(
+      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (selection == null) {
       for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
-        if ((selection == null || selection[i])
-            && !leftColumn.isNull(i)
-            && !rightColumn.isNull(i)) {
+        if (!leftColumn.isNull(i) && !rightColumn.isNull(i)) {
           columnBuilder.writeInt(
               BitwiseUtils.bitwiseRightShiftTransform(
-                  leftType.getInt(leftColumn, i), rightType.getLong(rightColumn, i)));
+                  leftColumn.getInt(i), rightColumn.getLong(i)));
         } else {
           columnBuilder.appendNull();
         }
       }
     } else {
       for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
-        if ((selection == null || selection[i])
-            && !leftColumn.isNull(i)
-            && !rightColumn.isNull(i)) {
+        if (selection[i] && !leftColumn.isNull(i) && !rightColumn.isNull(i)) {
+          columnBuilder.writeInt(
+              BitwiseUtils.bitwiseRightShiftTransform(
+                  leftColumn.getInt(i), rightColumn.getLong(i)));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    }
+  }
+
+  private void transformLong(
+      Column leftColumn, Column rightColumn, ColumnBuilder columnBuilder, boolean[] selection) {
+    if (selection == null) {
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if (!leftColumn.isNull(i) && !rightColumn.isNull(i)) {
           columnBuilder.writeLong(
               BitwiseUtils.bitwiseRightShiftTransform(
-                  leftType.getLong(leftColumn, i), rightType.getLong(rightColumn, i)));
+                  leftColumn.getLong(i), rightColumn.getLong(i)));
+        } else {
+          columnBuilder.appendNull();
+        }
+      }
+    } else {
+      for (int i = 0, n = leftColumn.getPositionCount(); i < n; i++) {
+        if (selection[i] && !leftColumn.isNull(i) && !rightColumn.isNull(i)) {
+          columnBuilder.writeLong(
+              BitwiseUtils.bitwiseRightShiftTransform(
+                  leftColumn.getLong(i), rightColumn.getLong(i)));
         } else {
           columnBuilder.appendNull();
         }

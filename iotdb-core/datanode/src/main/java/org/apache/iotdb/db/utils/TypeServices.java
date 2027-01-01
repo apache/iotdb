@@ -106,6 +106,9 @@ import org.apache.tsfile.read.common.BatchData;
 import org.apache.tsfile.read.common.Field;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.column.BinaryColumnBuilder;
+import org.apache.tsfile.read.common.block.column.NullColumn;
+import org.apache.tsfile.read.common.block.column.VariantColumn;
+import org.apache.tsfile.read.common.block.column.VariantColumnBuilder;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.read.filter.basic.Filter;
@@ -118,6 +121,7 @@ import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.ChunkWriterImpl;
@@ -320,8 +324,49 @@ public class TypeServices {
                     };
                   }
                   case OBJECT -> (source, positionCount) -> source;
-                  case VARIANT, ROW, UNKNOWN, VECTOR -> (source, positionCount) -> null;
+                  case VARIANT -> (source, positionCount) -> toVariantColumn(source, positionCount);
+                  case ROW, UNKNOWN, VECTOR -> (source, positionCount) -> null;
                 };
+
+    /**
+     * Wraps a column read with a device's bound scalar type into a VARIANT column, tagging every
+     * non-null value with that scalar type; an all-null column becomes an all-null VARIANT column.
+     */
+    private static Column toVariantColumn(Column source, int positionCount) {
+      if (source instanceof VariantColumn) {
+        return source;
+      }
+      if (source instanceof NullColumn) {
+        return new VariantColumn(new VariantArray(positionCount), positionCount);
+      }
+      TSDataType sourceType = source.getDataType();
+      VariantColumnBuilder builder = new VariantColumnBuilder(null, positionCount);
+      boolean hasNonNullValue = false;
+      for (int i = 0; i < positionCount; i++) {
+        if (source.isNull(i)) {
+          builder.appendNull();
+          continue;
+        }
+        hasNonNullValue = true;
+        switch (sourceType) {
+          case BOOLEAN -> builder.writeBoolean(sourceType, source.getBoolean(i));
+          case INT32, DATE -> builder.writeInt(sourceType, source.getInt(i));
+          case INT64, TIMESTAMP -> builder.writeLong(sourceType, source.getLong(i));
+          case FLOAT -> builder.writeFloat(sourceType, source.getFloat(i));
+          case DOUBLE -> builder.writeDouble(sourceType, source.getDouble(i));
+          case TEXT, STRING, BLOB, OBJECT -> builder.writeBinary(sourceType, source.getBinary(i));
+          default ->
+              throw new UnSupportedDataTypeException(
+                      String.format(
+                          DataNodeQueryMessages.EXCEPTION_UNSUPPORTED_DATA_TYPE_ARG_751BF348,
+                          sourceType))
+                  .setChecked(true);
+        }
+      }
+      return hasNonNullValue
+          ? builder.build()
+          : new VariantColumn(new VariantArray(positionCount), positionCount);
+    }
 
     public static final TypeService<RoundTransformer> ROUND_TRANSFORMER_SERVICE =
         type ->

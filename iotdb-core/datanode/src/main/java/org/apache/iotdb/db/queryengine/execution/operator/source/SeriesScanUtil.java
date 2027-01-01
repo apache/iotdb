@@ -64,6 +64,7 @@ import org.apache.tsfile.read.common.TimeRange;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.read.common.block.TsBlockUtil;
+import org.apache.tsfile.read.common.block.column.NullColumn;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.controller.IChunkLoader;
 import org.apache.tsfile.read.filter.basic.Filter;
@@ -970,6 +971,8 @@ public class SeriesScanUtil implements Accountable {
   }
 
   private TsBlock filterAndPaginateCachedBlock(TsBlock tsBlock) {
+    // convert the device's physical columns to the scan's target types before filtering/copying
+    tsBlock = getTransferedDataTypeTsBlock(tsBlock);
     tsBlock = applyRuntimeFilterToTsBlock(tsBlock);
     if (tsBlock == null || tsBlock.isEmpty()) {
       return null;
@@ -1024,10 +1027,16 @@ public class SeriesScanUtil implements Accountable {
     if (length > 0) {
       for (int i = 0; i < length; i++) {
         TSDataType finalDataType = getTsDataTypeList().get(i);
-        if ((valueColumns[i].getDataType() != finalDataType)
-            && (!SchemaUtils.isUsingSameColumn(valueColumns[i].getDataType(), finalDataType)
-                || (valueColumns[i].getDataType().equals(TSDataType.DATE)
-                    && (finalDataType == TSDataType.STRING || finalDataType == TSDataType.TEXT)))) {
+        // NullColumn does not support getDataType(); treat it as unknown so it is converted
+        TSDataType sourceDataType =
+            valueColumns[i] instanceof NullColumn
+                ? TSDataType.UNKNOWN
+                : valueColumns[i].getDataType();
+        if ((sourceDataType != finalDataType)
+            && (!SchemaUtils.isUsingSameColumn(sourceDataType, finalDataType)
+                || (sourceDataType.equals(TSDataType.DATE)
+                    && (finalDataType == TSDataType.STRING || finalDataType == TSDataType.TEXT))
+                || (finalDataType == TSDataType.VARIANT && sourceDataType == TSDataType.UNKNOWN))) {
           isTypeInconsistent = true;
           break;
         }

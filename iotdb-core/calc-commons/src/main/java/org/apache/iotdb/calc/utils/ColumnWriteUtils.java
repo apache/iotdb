@@ -40,6 +40,10 @@ public class ColumnWriteUtils {
    * or column keeps the original direct write.
    */
   public static void writeValue(ColumnBuilder builder, Column column, int index) {
+    if (column.isNull(index)) {
+      builder.appendNull();
+      return;
+    }
     if (!(builder instanceof VariantColumnBuilder)) {
       builder.write(column, index);
       return;

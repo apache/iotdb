@@ -90,6 +90,7 @@ import static org.apache.ratis.thirdparty.com.google.common.collect.ImmutableLis
 import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 import static org.apache.tsfile.read.common.type.IntType.INT32;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
+import static org.apache.tsfile.read.common.type.VariantType.VARIANT;
 
 public class IrTypeAnalyzer {
 
@@ -228,8 +229,9 @@ public class IrTypeAnalyzer {
     @Override
     public Type visitIfExpression(IfExpression node, Context context) {
       Type conditionType = process(node.getCondition(), context);
+      // a VARIANT placeholder is validated against its refined type by VariantTypeRefiner
       checkArgument(
-          conditionType.equals(BOOLEAN),
+          conditionType.equals(BOOLEAN) || VARIANT.equals(conditionType),
           DataNodeQueryMessages.EXCEPTION_CONDITION_MUST_BE_BOOLEAN_COLON_ARG_806C2960,
           conditionType);
 
@@ -544,6 +546,11 @@ public class IrTypeAnalyzer {
         Type actualType,
         Type expectedType,
         Function<Type, String> errorMsg) {
+      // a VARIANT placeholder is validated against its refined type by VariantTypeRefiner
+      if (BOOLEAN.equals(expectedType) && VARIANT.equals(actualType)) {
+        setExpressionType(expression, actualType);
+        return;
+      }
       if (!TypeCoercionUtils.canCoerceTo(actualType, expectedType)) {
         throw new SemanticException(errorMsg.apply(actualType));
       }

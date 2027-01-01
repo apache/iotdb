@@ -108,6 +108,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static java.util.Objects.requireNonNull;
+import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isUnknownType;
 import static org.apache.iotdb.calc.plan.relational.metadata.CommonMetadataUtils.isVariantType;
 import static org.apache.tsfile.read.common.type.BooleanType.BOOLEAN;
 import static org.apache.tsfile.read.common.type.LongType.INT64;
@@ -284,6 +285,22 @@ public class VariantTypeRefiner implements PlanOptimizer {
           .forEach(
               (symbol, aggregation) -> {
                 aggregation.getArguments().forEach(this::validateExpression);
+                aggregation
+                    .getFilter()
+                    .ifPresent(
+                        filter ->
+                            validateBooleanType(
+                                symbolType(filter),
+                                DataNodeQueryMessages
+                                    .EXCEPTION_CONDITION_MUST_BE_BOOLEAN_COLON_ARG_806C2960));
+                aggregation
+                    .getMask()
+                    .ifPresent(
+                        mask ->
+                            validateBooleanType(
+                                symbolType(mask),
+                                DataNodeQueryMessages
+                                    .EXCEPTION_CONDITION_MUST_BE_BOOLEAN_COLON_ARG_806C2960));
                 refineValueTypedOutput(
                     symbol, aggregation.getResolvedFunction(), aggregation.getArguments());
                 validateAggregate(aggregation);
@@ -361,6 +378,7 @@ public class VariantTypeRefiner implements PlanOptimizer {
     @Override
     public Void visitJoin(JoinNode joinNode, Void ignored) {
       visitPlan(joinNode, null);
+      joinNode.getFilter().ifPresent(this::validatePredicate);
       for (JoinNode.EquiJoinClause criterion : joinNode.getCriteria()) {
         VariantValidator.validateKey(symbolType(criterion.getLeft()), "JOIN");
         VariantValidator.validateKey(symbolType(criterion.getRight()), "JOIN");
@@ -550,26 +568,47 @@ public class VariantTypeRefiner implements PlanOptimizer {
     }
 
     /**
-     * A UNION / INTERSECT / EXCEPT maps each output to one input symbol per child. Refine only when
-     * all branches have the same resolved logical type and agree on whether the physical values
-     * remain VARIANT columns; otherwise retain the VARIANT placeholder for downstream validation.
+     * A UNION / INTERSECT / EXCEPT maps each output to one input symbol per child. Branches that
+     * refine to different types are rejected; branches with the same resolved logical type are
+     * refined, and the output stays a physical VARIANT column only when every branch does.
      */
     private void refineSetOperationOutputs(SetOperationNode node) {
-      for (Symbol output : node.getOutputSymbols()) {
+      String operationName =
+          node.getClass().getSimpleName().replace("Node", "").toUpperCase(Locale.ENGLISH);
+      List<Symbol> outputs = node.getOutputSymbols();
+      for (int outputIndex = 0; outputIndex < outputs.size(); outputIndex++) {
+        Symbol output = outputs.get(outputIndex);
         List<Symbol> inputs = node.getSymbolMapping().get(output);
         if (inputs.isEmpty()) {
           continue;
         }
-        Type commonType = symbolType(inputs.get(0));
-        boolean physicalVariant = queryTypeProvider.isVariantColumnSymbol(inputs.get(0));
-        boolean compatible = commonType != null;
-        for (int i = 1; compatible && i < inputs.size(); i++) {
-          Symbol input = inputs.get(i);
-          compatible =
-              commonType.equals(symbolType(input))
-                  && physicalVariant == queryTypeProvider.isVariantColumnSymbol(input);
+        Type commonType = null;
+        boolean physicalVariant = false;
+        boolean samePhysicalType = true;
+        for (Symbol input : inputs) {
+          Type inputType = symbolType(input);
+          // UNKNOWN (e.g. a NULL literal branch) combines with any type
+          if (inputType == null || isUnknownType(inputType)) {
+            continue;
+          }
+          boolean inputVariant = queryTypeProvider.isVariantColumnSymbol(input);
+          if (commonType == null) {
+            commonType = inputType;
+            physicalVariant = inputVariant;
+          } else {
+            if (!commonType.equals(inputType)) {
+              throw new SemanticException(
+                  String.format(
+                      DataNodeQueryMessages.COLUMN_D_IN_S_QUERY_HAS_INCOMPATIBLE_TYPES_S_S,
+                      outputIndex + 1,
+                      operationName,
+                      commonType.getDisplayName(),
+                      inputType.getDisplayName()));
+            }
+            samePhysicalType &= physicalVariant == inputVariant;
+          }
         }
-        if (!compatible) {
+        if (commonType == null || !samePhysicalType) {
           queryTypeProvider.removeVariantColumnSymbol(output);
           continue;
         }

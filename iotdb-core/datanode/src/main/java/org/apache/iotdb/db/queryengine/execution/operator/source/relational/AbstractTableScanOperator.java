@@ -31,6 +31,7 @@ import org.apache.iotdb.db.queryengine.execution.operator.source.AbstractSeriesS
 import org.apache.iotdb.db.queryengine.execution.operator.source.AlignedSeriesScanUtil;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.parameter.SeriesScanOptions;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.DeviceEntry;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.VariantAlignedDeviceEntry;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.BatchDeviceEntrySource;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.InMemoryDeviceEntrySource;
 import org.apache.iotdb.db.queryengine.plan.statement.component.Ordering;
@@ -43,6 +44,7 @@ import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
+import org.apache.tsfile.write.schema.MeasurementSchema;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -346,7 +348,10 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
         }
         paths.add(
             constructAlignedPath(
-                deviceEntry, measurementColumnNames, measurementSchemas, allSensors));
+                deviceEntry,
+                measurementColumnNames,
+                resolveMeasurementSchemas(deviceEntry, measurementColumnNames, measurementSchemas),
+                allSensors));
       }
       currentLease =
           ((OperatorContext) operatorContext).getInstanceContext().initBatchQueryDataSource(paths);
@@ -401,7 +406,11 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
 
     DeviceEntry deviceEntry = this.deviceEntries.get(this.currentDeviceIndex);
     AlignedFullPath alignedPath =
-        constructAlignedPath(deviceEntry, measurementColumnNames, measurementSchemas, allSensors);
+        constructAlignedPath(
+            deviceEntry,
+            measurementColumnNames,
+            resolveMeasurementSchemas(deviceEntry, measurementColumnNames, measurementSchemas),
+            allSensors);
     this.seriesScanUtil =
         new AlignedSeriesScanUtil(
             alignedPath,
@@ -419,6 +428,42 @@ public abstract class AbstractTableScanOperator extends AbstractSeriesScanOperat
       Set<String> allSensors) {
     return new AlignedFullPath(
         deviceEntry.getDeviceID(), measurementColumnNames, measurementSchemas, allSensors);
+  }
+
+  /**
+   * Substitutes each VARIANT measurement schema with the device's bound physical scalar type, so
+   * the aligned scan reads the concrete chunks (and their statistics) written for that device. A
+   * device without a bound type (all values null) falls back to a scalar type that reads an empty
+   * column; the scan output is converted back into a VARIANT column keeping the device's type tag.
+   */
+  public static List<IMeasurementSchema> resolveMeasurementSchemas(
+      DeviceEntry deviceEntry,
+      List<String> measurementColumnNames,
+      List<IMeasurementSchema> measurementSchemas) {
+    if (!(deviceEntry instanceof VariantAlignedDeviceEntry variantEntry)) {
+      return measurementSchemas;
+    }
+    List<IMeasurementSchema> resolved = null;
+    for (int i = 0; i < measurementSchemas.size(); i++) {
+      IMeasurementSchema schema = measurementSchemas.get(i);
+      if (schema.getType() != TSDataType.VARIANT) {
+        continue;
+      }
+      TSDataType physicalType = variantEntry.findVariantColumnType(measurementColumnNames.get(i));
+      if (physicalType == null
+          || physicalType == TSDataType.VARIANT
+          || physicalType == TSDataType.VECTOR) {
+        continue;
+      }
+      if (physicalType == TSDataType.UNKNOWN) {
+        physicalType = TSDataType.INT32;
+      }
+      if (resolved == null) {
+        resolved = new ArrayList<>(measurementSchemas);
+      }
+      resolved.set(i, new MeasurementSchema(schema.getMeasurementName(), physicalType));
+    }
+    return resolved == null ? measurementSchemas : resolved;
   }
 
   @Override

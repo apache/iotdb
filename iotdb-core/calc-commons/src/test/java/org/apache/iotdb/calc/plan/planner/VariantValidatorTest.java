@@ -93,6 +93,19 @@ public class VariantValidatorTest {
   }
 
   @Test
+  public void testCountIfAndApproxMostFrequentRequireResolvedValueArgument() {
+    VariantValidator.validateAggregate("count_if", List.of(BOOLEAN));
+    assertRejected(() -> VariantValidator.validateAggregate("count_if", List.of(VARIANT)));
+    VariantValidator.validateAggregate("approx_most_frequent", List.of(TEXT, INT32, INT32));
+    assertRejected(
+        () ->
+            VariantValidator.validateAggregate(
+                "approx_most_frequent", List.of(VARIANT, INT32, INT32)));
+    // resolved families are validated by the regular metadata lookup
+    VariantValidator.validateAggregate("count_if", List.of(INT64));
+  }
+
+  @Test
   public void testKeys() {
     VariantValidator.validateKey(INT64, "GROUP BY");
     VariantValidator.validateKey(DOUBLE, "ORDER BY");
