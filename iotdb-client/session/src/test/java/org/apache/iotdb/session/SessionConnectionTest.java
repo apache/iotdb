@@ -24,6 +24,7 @@ import org.apache.iotdb.common.rpc.thrift.TEndPoint;
 import org.apache.iotdb.common.rpc.thrift.TSStatus;
 import org.apache.iotdb.isession.INodeSupplier;
 import org.apache.iotdb.isession.SessionConfig;
+import org.apache.iotdb.isession.SessionDataSet;
 import org.apache.iotdb.rpc.BatchExecutionException;
 import org.apache.iotdb.rpc.DeepCopyRpcTransportFactory;
 import org.apache.iotdb.rpc.IoTDBConnectionException;
@@ -45,6 +46,7 @@ import org.apache.iotdb.service.rpc.thrift.TSDeleteDataReq;
 import org.apache.iotdb.service.rpc.thrift.TSDropSchemaTemplateReq;
 import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementReq;
 import org.apache.iotdb.service.rpc.thrift.TSExecuteStatementResp;
+import org.apache.iotdb.service.rpc.thrift.TSFetchResultsResp;
 import org.apache.iotdb.service.rpc.thrift.TSInsertRecordReq;
 import org.apache.iotdb.service.rpc.thrift.TSInsertRecordsOfOneDeviceReq;
 import org.apache.iotdb.service.rpc.thrift.TSInsertRecordsReq;
@@ -520,6 +522,34 @@ public class SessionConnectionTest {
         System.currentTimeMillis() - 1000 * 60 * 24,
         System.currentTimeMillis(),
         500l);
+  }
+
+  @Test
+  public void testRawDataQueryPreservesFetchSizeAndTimeoutOnFetch() throws Exception {
+    session.setDefaultSessionConnection(sessionConnection);
+    session.setFetchSize(2);
+    TSStatus success = new TSStatus(TSStatusCode.SUCCESS_STATUS.getStatusCode());
+    TSExecuteStatementResp response = new TSExecuteStatementResp(success);
+    response.setQueryId(1L);
+    response.setColumns(Collections.singletonList("root.sg.d1.s1"));
+    response.setDataTypeList(Collections.singletonList("INT32"));
+    response.setQueryResult(Collections.emptyList());
+    response.setMoreData(true);
+    Mockito.when(client.executeRawDataQueryV2(any())).thenReturn(response);
+    Mockito.when(client.fetchResultsV2(any()))
+        .thenReturn(new TSFetchResultsResp(success, false, true));
+
+    try (SessionDataSet dataSet =
+        session.executeRawDataQuery(Collections.singletonList("root.sg.d1.s1"), 0, 100, 1234L)) {
+      Assert.assertFalse(dataSet.hasNext());
+    }
+
+    Mockito.verify(client)
+        .executeRawDataQueryV2(
+            Mockito.argThat(req -> req.getFetchSize() == 2 && req.getTimeout() == 1234L));
+    Mockito.verify(client)
+        .fetchResultsV2(
+            Mockito.argThat(req -> req.getFetchSize() == 2 && req.getTimeout() == 1234L));
   }
 
   @Test
