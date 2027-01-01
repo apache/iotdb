@@ -392,13 +392,11 @@ public class DataNode extends ServerCommandLine implements DataNodeMBean {
     String message;
     if (causes.stream().anyMatch(SSLHandshakeException.class::isInstance)) {
       message = DataNodeMiscMessages.CANNOT_SSL_HANDSHAKE_WITH_CN_LEADER;
-    } else {
-      // Keep the existing non-SSL retry policy.
-      String detail = causes.size() > 2 ? causes.get(2).getMessage() : null;
-      if (detail == null || !detail.contains("IOException")) {
-        return;
-      }
+    } else if (causes.stream().anyMatch(cause -> cause.getClass() == IOException.class)) {
+      // Invalid store formats raise a plain IOException. Network subclasses remain retryable.
       message = DataNodeMiscMessages.CANNOT_CONNECT_TO_CN_LEADER;
+    } else {
+      return;
     }
     StartupException startupFailure = new StartupException(message);
     startupFailure.initCause(failure);
