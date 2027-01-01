@@ -81,7 +81,7 @@ public class IoTDBPipeMemoryQueueIT extends AbstractPipeTableModelDualManualIT {
 
     try (final SyncConfigNodeIServiceClient client =
         (SyncConfigNodeIServiceClient) senderEnv.getLeaderConfigNodeConnection()) {
-      TableModelUtils.createDataBaseAndTable(senderEnv, "memory_queue", "events");
+      TableModelUtils.createDataBaseAndTable(senderEnv, "events", "memory_queue");
 
       final Map<String, String> sourceAttributes = new HashMap<>();
       sourceAttributes.put("capture.table", "true");
