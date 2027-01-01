@@ -275,7 +275,7 @@ public class DataPartition extends Partition {
 
   public String getDatabaseNameByDevice(IDeviceID deviceID) {
     for (String database : dataPartitionMap.keySet()) {
-      if (PathUtils.isStartWith(deviceID, database)) {
+      if (!PathUtils.isTableModelDatabase(database) && PathUtils.isStartWith(deviceID, database)) {
         return database;
       }
     }

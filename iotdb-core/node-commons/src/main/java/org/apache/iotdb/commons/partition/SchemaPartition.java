@@ -99,7 +99,7 @@ public class SchemaPartition extends Partition {
 
   private String getDatabaseByDevice(final IDeviceID deviceID) {
     for (final String database : schemaPartitionMap.keySet()) {
-      if (PathUtils.isStartWith(deviceID, database)) {
+      if (!PathUtils.isTableModelDatabase(database) && PathUtils.isStartWith(deviceID, database)) {
         return database;
       }
     }

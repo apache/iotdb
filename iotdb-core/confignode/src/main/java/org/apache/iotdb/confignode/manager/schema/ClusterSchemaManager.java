@@ -705,7 +705,7 @@ public class ClusterSchemaManager {
    * @return The DatabaseName of the specified Device. Empty String if not exists.
    */
   public String getDatabaseNameByDevice(final IDeviceID deviceID) {
-    final List<String> databases = getDatabaseNames(null);
+    final List<String> databases = getDatabaseNames(false);
     for (final String database : databases) {
       if (PathUtils.isStartWith(deviceID, database)) {
         return database;

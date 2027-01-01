@@ -1292,6 +1292,99 @@ public class IoTDBDatabaseIT {
   }
 
   /**
+   * Create table database {@code root} alongside tree databases {@code root.db} and {@code
+   * root.other}, then verify tree writes persist to the tree databases so normal queries and last
+   * queries stay consistent and region lookups do not fall back to the table {@code root} database.
+   */
+  @Test
+  public void testMixedRootDatabase() throws SQLException {
+    final BaseEnv env = EnvFactory.getEnv();
+    try (final Connection nodeTreeConnection = env.getConnection(env.getDataNodeWrapper(0));
+        final Statement nodeTree = nodeTreeConnection.createStatement();
+        final Connection nodeTableConnection =
+            env.getConnection(
+                env.getDataNodeWrapper(0),
+                SessionConfig.DEFAULT_USER,
+                SessionConfig.DEFAULT_PASSWORD,
+                BaseEnv.TABLE_SQL_DIALECT);
+        final Statement nodeTable = nodeTableConnection.createStatement();
+        final Connection treeConnection = env.getConnection();
+        final Statement tree = treeConnection.createStatement();
+        final Connection tableConnection = env.getTableConnection();
+        final Statement table = tableConnection.createStatement()) {
+      try {
+        nodeTree.execute("create database root.db");
+        nodeTree.execute("create database root.other");
+        nodeTree.execute("create timeseries root.db.d1.s1 INT32");
+        nodeTree.execute("insert into root.db.d1(time, s1) values(1, 1)");
+
+        // Invalidate partition caches so DataNode 0 caches table database "root" before tree DBs.
+        nodeTable.execute("create database root");
+        nodeTable.execute("create database temp_invalidate");
+        nodeTable.execute("drop database temp_invalidate");
+        nodeTable.execute("use root");
+        nodeTable.execute("create table table1(id1 tag, s1 int32)");
+        nodeTable.execute("insert into table1(time, id1, s1) values(1, 't1', 100)");
+
+        // Write on the same DataNode whose PartitionCache now holds table database "root".
+        nodeTree.execute("insert into root.db.d1(time, s1) values(2, 2)");
+        nodeTree.execute("create timeseries root.other.d1.s1 INT32");
+        nodeTree.execute("insert into root.other.d1(time, s1) values(1, 10)");
+        nodeTree.execute("flush");
+
+        TestUtils.assertResultSetEqual(
+            tree.executeQuery("select s1 from root.db.d1"),
+            "Time,root.db.d1.s1,",
+            Arrays.asList("1,1,", "2,2,"));
+        TestUtils.assertResultSetEqual(
+            tree.executeQuery("select last s1 from root.db.d1"),
+            "Time,Timeseries,Value,DataType,",
+            Collections.singleton("2,root.db.d1.s1,2,INT32,"));
+
+        TestUtils.assertResultSetEqual(
+            tree.executeQuery("select s1 from root.other.d1"),
+            "Time,root.other.d1.s1,",
+            Collections.singleton("1,10,"));
+        TestUtils.assertResultSetEqual(
+            tree.executeQuery("select last s1 from root.other.d1"),
+            "Time,Timeseries,Value,DataType,",
+            Collections.singleton("1,root.other.d1.s1,10,INT32,"));
+
+        TestUtils.assertResultSetEqual(
+            table.executeQuery("select id1, s1 from root.table1 where time = 1"),
+            "id1,s1,",
+            Collections.singleton("t1,100,"));
+
+        try (final ResultSet resultSet =
+            tree.executeQuery("show data regionid where device=root.nonexistent.d1")) {
+          assertFalse(resultSet.next());
+        }
+        try (final ResultSet resultSet =
+            tree.executeQuery("show data regionid where device=root.db.d1")) {
+          assertTrue(resultSet.next());
+        }
+
+        // Dropping table database "root" must leave tree database "root.db" data intact.
+        table.execute("drop database root");
+        TestUtils.assertResultSetEqual(
+            tree.executeQuery("select s1 from root.db.d1"),
+            "Time,root.db.d1.s1,",
+            Arrays.asList("1,1,", "2,2,"));
+      } finally {
+        for (final String treeDb : Arrays.asList("root.db", "root.other")) {
+          final boolean exists;
+          try (final ResultSet resultSet = tree.executeQuery("SHOW DATABASES " + treeDb)) {
+            exists = resultSet.next();
+          }
+          if (exists) {
+            tree.execute("DELETE DATABASE " + treeDb);
+          }
+        }
+      }
+    }
+  }
+
+  /**
    * Create two table databases and verify both COUNT DATABASES and information_schema include
    * exactly these databases plus the built-in information_schema database in their totals.
    */
