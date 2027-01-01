@@ -982,6 +982,20 @@ public class PipeMemoryManagerTest {
       final PipeTabletMemoryBlock historyTablet =
           manager.forceAllocateForTabletWithRetry(
               "history-tablet", 268, historyEventBlock, historyEventBlock);
+      Assert.assertThrows(
+          PipeRuntimeOutOfMemoryCriticalException.class,
+          () ->
+              manager.forceAllocate(
+                  "history-parser-over-limit",
+                  33,
+                  PipeMemoryBlockCategory.PARSER,
+                  null,
+                  historyEventBlock));
+      Assert.assertThrows(
+          PipeRuntimeOutOfMemoryCriticalException.class,
+          () ->
+              manager.forceAllocateForTabletWithRetry(
+                  "history-tablet-over-limit", 32, historyEventBlock, historyEventBlock));
       final PipeMemoryBlock historyParserBlock =
           manager.forceAllocate(
               "history-parser", 0, PipeMemoryBlockCategory.PARSER, null, historyEventBlock);
