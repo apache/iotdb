@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.pipe.receiver.visitor;
 
+import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.path.MeasurementPath;
 import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
@@ -318,6 +319,12 @@ public class PipePlanToStatementVisitor implements PlanVisitor<Object, Void> {
 
   @Override
   public Delete visitDeleteData(final RelationalDeleteDataNode node, final Void context) {
+    if (Objects.isNull(node.getModEntries()) || node.getModEntries().isEmpty()) {
+      throw new SemanticException(
+          String.format(
+              DataNodePipeMessages.EXCEPTION_THE_PARAMETER_ARG_MUST_NOT_BE_EMPTY_CDF15003,
+              "tableDeletionEntries"));
+    }
     final Delete statement =
         new Delete(
             new Table(

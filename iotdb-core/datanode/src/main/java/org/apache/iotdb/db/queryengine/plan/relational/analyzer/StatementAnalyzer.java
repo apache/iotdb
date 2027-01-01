@@ -236,6 +236,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.type.UnpivotTypeUnifier;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.InsertBaseStatement;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTableCache;
 import org.apache.iotdb.db.schemaengine.table.DataNodeTreeViewSchemaUtils;
+import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
 import org.apache.iotdb.rpc.RpcUtils;
 import org.apache.iotdb.rpc.TSStatusCode;
 import org.apache.iotdb.udf.api.exception.UDFException;
@@ -1492,12 +1493,32 @@ public class StatementAnalyzer {
     @Override
     public Scope visitDelete(Delete node, Optional<Scope> scope) {
       final Scope ret = Scope.create();
+      final String databaseName = AnalyzeUtils.getDatabaseName(node, queryContext);
+      final String tableName = node.getTable().getName().getSuffix();
+      final Set<String> checkedTableNames = new HashSet<>();
       accessControl.checkCanDeleteFromTable(
           sessionContext.getUserName(),
-          new QualifiedObjectName(
-              AnalyzeUtils.getDatabaseName(node, queryContext),
-              node.getTable().getName().getSuffix()),
+          new QualifiedObjectName(databaseName, tableName),
           queryContext);
+      checkedTableNames.add(tableName);
+
+      final List<TableDeletionEntry> tableDeletionEntries = node.getTableDeletionEntries();
+      if (Objects.nonNull(tableDeletionEntries)) {
+        if (tableDeletionEntries.isEmpty()) {
+          throw new SemanticException(
+              String.format(
+                  DataNodeQueryMessages.ARGUMENT_SHOULD_NOT_BE_EMPTY, "tableDeletionEntries"));
+        }
+        for (final TableDeletionEntry tableDeletionEntry : tableDeletionEntries) {
+          final String entryTableName = tableDeletionEntry.getTableName();
+          if (checkedTableNames.add(entryTableName)) {
+            accessControl.checkCanDeleteFromTable(
+                sessionContext.getUserName(),
+                new QualifiedObjectName(databaseName, entryTableName),
+                queryContext);
+          }
+        }
+      }
       AnalyzeUtils.analyzeDelete(node, queryContext);
 
       analysis.setScope(node, ret);
