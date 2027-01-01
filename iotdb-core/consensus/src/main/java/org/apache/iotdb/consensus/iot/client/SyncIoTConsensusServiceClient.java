@@ -24,7 +24,6 @@ import org.apache.iotdb.commons.client.ClientManager;
 import org.apache.iotdb.commons.client.ThriftClient;
 import org.apache.iotdb.commons.client.factory.ThriftClientFactory;
 import org.apache.iotdb.commons.client.property.ThriftClientProperty;
-import org.apache.iotdb.commons.client.sync.SyncThriftClientWithErrorHandler;
 import org.apache.iotdb.commons.conf.CommonConfig;
 import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.consensus.iot.thrift.IoTConsensusIService;
@@ -33,8 +32,12 @@ import org.apache.iotdb.rpc.TConfigurationConst;
 
 import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
+import org.apache.thrift.TBase;
+import org.apache.thrift.TException;
 import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransportException;
+
+import static org.apache.iotdb.commons.client.sync.SyncThriftClientWithErrorHandler.executeThriftCall;
 
 public class SyncIoTConsensusServiceClient extends IoTConsensusIService.Client
     implements ThriftClient, AutoCloseable {
@@ -75,6 +78,21 @@ public class SyncIoTConsensusServiceClient extends IoTConsensusIService.Client
     if (!getInputProtocol().getTransport().isOpen()) {
       getInputProtocol().getTransport().open();
     }
+  }
+
+  @Override
+  protected void sendBase(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBase(method, args));
+  }
+
+  @Override
+  protected void sendBaseOneway(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBaseOneway(method, args));
+  }
+
+  @Override
+  protected void receiveBase(TBase<?, ?> result, String method) throws TException {
+    executeThriftCall(this, method, () -> super.receiveBase(result, method));
   }
 
   @Override
@@ -121,13 +139,7 @@ public class SyncIoTConsensusServiceClient extends IoTConsensusIService.Client
     public PooledObject<SyncIoTConsensusServiceClient> makeObject(TEndPoint endpoint)
         throws Exception {
       return new DefaultPooledObject<>(
-          SyncThriftClientWithErrorHandler.newErrorHandler(
-              SyncIoTConsensusServiceClient.class,
-              SyncIoTConsensusServiceClient.class.getConstructor(
-                  thriftClientProperty.getClass(), endpoint.getClass(), clientManager.getClass()),
-              thriftClientProperty,
-              endpoint,
-              clientManager));
+          new SyncIoTConsensusServiceClient(thriftClientProperty, endpoint, clientManager));
     }
 
     @Override

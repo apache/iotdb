@@ -33,10 +33,14 @@ import org.apache.iotdb.rpc.TimeoutChangeableTransport;
 
 import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
+import org.apache.thrift.TBase;
+import org.apache.thrift.TException;
 import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransportException;
 
 import java.net.SocketException;
+
+import static org.apache.iotdb.commons.client.sync.SyncThriftClientWithErrorHandler.executeThriftCall;
 
 public class SyncAINodeClient extends IAINodeRPCService.Client
     implements ThriftClient, AutoCloseable {
@@ -97,6 +101,21 @@ public class SyncAINodeClient extends IAINodeRPCService.Client
   }
 
   @Override
+  protected void sendBase(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBase(method, args));
+  }
+
+  @Override
+  protected void sendBaseOneway(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBaseOneway(method, args));
+  }
+
+  @Override
+  protected void receiveBase(TBase<?, ?> result, String method) throws TException {
+    executeThriftCall(this, method, () -> super.receiveBase(result, method));
+  }
+
+  @Override
   public void close() throws Exception {
     clientManager.returnClient(endpoint, this);
   }
@@ -137,13 +156,7 @@ public class SyncAINodeClient extends IAINodeRPCService.Client
     @Override
     public PooledObject<SyncAINodeClient> makeObject(TEndPoint endpoint) throws Exception {
       return new DefaultPooledObject<>(
-          SyncThriftClientWithErrorHandler.newErrorHandler(
-              SyncAINodeClient.class,
-              SyncAINodeClient.class.getConstructor(
-                  thriftClientProperty.getClass(), endpoint.getClass(), clientManager.getClass()),
-              thriftClientProperty,
-              endpoint,
-              clientManager));
+          new SyncAINodeClient(thriftClientProperty, endpoint, clientManager));
     }
 
     @Override

@@ -36,6 +36,8 @@ import org.apache.commons.pool2.PooledObject;
 import org.apache.commons.pool2.impl.DefaultPooledObject;
 import org.apache.ratis.thirdparty.com.google.common.io.Closer;
 import org.apache.ratis.thirdparty.com.google.common.net.InetAddresses;
+import org.apache.thrift.TBase;
+import org.apache.thrift.TException;
 import org.apache.thrift.transport.TSocket;
 import org.apache.thrift.transport.TTransport;
 import org.apache.thrift.transport.TTransportException;
@@ -58,6 +60,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.security.GeneralSecurityException;
 import java.util.concurrent.atomic.AtomicReference;
+
+import static org.apache.iotdb.commons.client.sync.SyncThriftClientWithErrorHandler.executeThriftCall;
 
 public class SyncDataNodeMPPDataExchangeServiceClient extends MPPDataExchangeService.Client
     implements ThriftClient, AutoCloseable {
@@ -252,6 +256,21 @@ public class SyncDataNodeMPPDataExchangeServiceClient extends MPPDataExchangeSer
   }
 
   @Override
+  protected void sendBase(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBase(method, args));
+  }
+
+  @Override
+  protected void sendBaseOneway(String method, TBase<?, ?> args) throws TException {
+    executeThriftCall(this, method, () -> super.sendBaseOneway(method, args));
+  }
+
+  @Override
+  protected void receiveBase(TBase<?, ?> result, String method) throws TException {
+    executeThriftCall(this, method, () -> super.receiveBase(result, method));
+  }
+
+  @Override
   public void close() {
     clientManager.returnClient(endpoint, this);
   }
@@ -300,10 +319,7 @@ public class SyncDataNodeMPPDataExchangeServiceClient extends MPPDataExchangeSer
     public PooledObject<SyncDataNodeMPPDataExchangeServiceClient> makeObject(TEndPoint endpoint)
         throws Exception {
       return new DefaultPooledObject<>(
-          SyncThriftClientWithErrorHandler.newErrorHandler(
-              SyncDataNodeMPPDataExchangeServiceClient.class,
-              SyncDataNodeMPPDataExchangeServiceClient.class.getDeclaredConstructor(
-                  ThriftClientProperty.class, TEndPoint.class, ClientManager.class, boolean.class),
+          new SyncDataNodeMPPDataExchangeServiceClient(
               thriftClientProperty,
               endpoint,
               clientManager,

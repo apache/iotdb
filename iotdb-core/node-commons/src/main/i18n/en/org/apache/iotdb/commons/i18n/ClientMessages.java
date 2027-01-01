@@ -102,8 +102,6 @@ public final class ClientMessages {
   public static final String LOG_MAY_CAUSE_RESOURCE_LEAK_PLEASE_CHECK_YOUR_CODE_DD730191 = "This may cause resource leak, please check your code.";
   public static final String EXCEPTION_UNSUPPORTED_REQUEST_TYPE_2030CDC7 = "unsupported request type ";
   public static final String EXCEPTION_PLEASE_SET_IT_ASYNCREQUESTMANAGER_INITACTIONMAPBUILDER_0F039A93 = ", please set it in AsyncRequestManager::initActionMapBuilder()";
-  public static final String EXCEPTION_ERROR_CALLING_METHOD_C04E5A63 = "Error in calling method ";
-  public static final String EXCEPTION_BECAUSE_ACD0B1C8 = ", because: ";
   public static final String LOG_PIPE_CONNECTION_TIMEOUT_ADJUSTED_ARG_MS_ARG_MINS_6D126A53 = "Pipe connection timeout is adjusted to {} ms ({} mins)";
   public static final String LOG_BODY_SIZE_REQUEST_TOO_LARGE_REQUEST_WILL_SLICED_ORIGIN_REQ_35E73788 = "The body size of the request is too large. The request will be sliced. Origin req: {}-{}. ";
   public static final String LOG_REQUEST_BODY_SIZE_ARG_THRESHOLD_ARG_69B1BE00 = "Request body size: {}, threshold: {}";

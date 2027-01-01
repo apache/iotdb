@@ -30,6 +30,8 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.exception.QueryTimeoutException;
 
 import org.apache.thrift.TException;
+import org.apache.thrift.protocol.TBinaryProtocol;
+import org.apache.thrift.protocol.TMessage;
 import org.junit.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -46,6 +48,7 @@ import java.time.Duration;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertThrows;
@@ -56,7 +59,9 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 public class MPPDataExchangeClientManagerTest {
   @Test
@@ -184,6 +189,74 @@ public class MPPDataExchangeClientManagerTest {
     } finally {
       manager.close();
     }
+  }
+
+  @Test
+  public void brokenPipeOnSendClearsEndpointOnce() throws Exception {
+    assertRpcFailure(true, new TException(new SocketException("Broken pipe")));
+  }
+
+  @Test
+  public void timeoutOnReceiveOnlyInvalidatesBorrowedClient() throws Exception {
+    assertRpcFailure(false, new TException(new SocketTimeoutException()));
+  }
+
+  private void assertRpcFailure(boolean failOnSend, TException failure) throws Exception {
+    MPPDataExchangeClientManager manager = mock(MPPDataExchangeClientManager.class);
+    ThriftClientProperty property = mock(ThriftClientProperty.class);
+    when(property.getConnectionTimeoutMs()).thenReturn(5000);
+    when(property.getProtocolFactory())
+        .thenReturn(
+            transport ->
+                new TBinaryProtocol(transport) {
+                  @Override
+                  public void writeMessageBegin(TMessage message) throws TException {
+                    if (failOnSend) {
+                      throw failure;
+                    }
+                    super.writeMessageBegin(message);
+                  }
+
+                  @Override
+                  public TMessage readMessageBegin() throws TException {
+                    throw failure;
+                  }
+                });
+    var factory = new SyncDataNodeMPPDataExchangeServiceClient.Factory(manager, property);
+    try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      TEndPoint endpoint =
+          new TEndPoint(server.getInetAddress().getHostAddress(), server.getLocalPort());
+      var pooled = factory.makeObject(endpoint);
+      var client = pooled.getObject();
+      try (client) {
+        client.prepare(Long.MAX_VALUE);
+        try (Socket peer = server.accept()) {
+          TException rpc = assertThrows(TException.class, () -> client.getDataBlock(null));
+          assertTrue(rpc.getMessage().contains("getDataBlock"));
+          assertSame(failure, rpc.getCause());
+          assertFalse(client.getInputProtocol().getTransport().isOpen());
+          assertFalse(factory.validateObject(endpoint, pooled));
+          verify(manager, failOnSend ? times(1) : never()).clear(endpoint);
+        }
+      }
+      verify(manager).returnClient(endpoint, client);
+    }
+  }
+
+  @Test
+  public void localCloseFailureDoesNotInvalidateConnection() throws Exception {
+    MPPDataExchangeClientManager manager = mock(MPPDataExchangeClientManager.class);
+    var factory =
+        new SyncDataNodeMPPDataExchangeServiceClient.Factory(
+            manager, new ThriftClientProperty.Builder().build());
+    TEndPoint endpoint = new TEndPoint("127.0.0.1", 10740);
+    var pooled = factory.makeObject(endpoint);
+    var client = pooled.getObject();
+    IllegalStateException failure = new IllegalStateException();
+    doThrow(failure).when(manager).returnClient(endpoint, client);
+    assertSame(failure, assertThrows(IllegalStateException.class, client::close));
+    assertTrue(factory.validateObject(endpoint, pooled));
+    verify(manager, never()).clear(endpoint);
   }
 
   @Test

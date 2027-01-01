@@ -25,8 +25,10 @@ import org.apache.iotdb.commons.client.property.ThriftClientProperty;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.thrift.TException;
+import org.apache.thrift.transport.TTransportException;
 import org.junit.Test;
 
+import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -34,6 +36,8 @@ import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
@@ -207,6 +211,21 @@ public class AbstractConfigNodeClientTest {
       verify(client, times(2)).connect(eq(THIRD), anyInt());
       verify(client, times(6)).connect(any(), anyInt());
     }
+  }
+
+  @Test
+  public void testConnectionRefusedIsResolvedOnceAfterBothPasses() throws TException {
+    TestConfigNodeClient client = newClient(Collections.singletonList(FIRST));
+    client.configLeader = null;
+    clearInvocations(client);
+    ConnectException refused = new ConnectException("Connection refused");
+    doThrow(new TTransportException(refused)).when(client).connect(any(), anyInt());
+
+    TException failure = assertThrows(TException.class, client::connectAndSync);
+    assertSame(refused, failure.getCause());
+    verify(client, times(2)).connect(eq(FIRST), anyInt());
+    verify(client).invalidate();
+    verify(client).invalidateAll();
   }
 
   @Test
