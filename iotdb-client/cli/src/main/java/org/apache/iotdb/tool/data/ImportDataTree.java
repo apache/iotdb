@@ -262,7 +262,7 @@ public class ImportDataTree extends AbstractImportData {
                         value,
                         type);
                   } else {
-                    measurements.add(header.replace(deviceId + '.', ""));
+                    measurements.add(measurement);
                     types.add(type);
                     values.add(valueTrans);
                     pointSize.getAndIncrement();

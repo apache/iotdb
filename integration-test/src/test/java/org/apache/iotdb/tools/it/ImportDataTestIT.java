@@ -182,6 +182,41 @@ public class ImportDataTestIT extends AbstractScriptIT {
   }
 
   @Test
+  public void testTimeAlignedCsvPreservesQuotedMeasurement() throws Exception {
+    String header =
+        "Time,root.csv_names.d.`root.csv_names.d.temp`(INT32),root.csv_names.d.temp(INT32)";
+    Path csv = folder.newFile("measurements.csv").toPath();
+    Files.write(csv, List.of(header, "1,11,", "2,,22"));
+    assertEquals(CODE_OK, importPath(csv));
+
+    Files.write(csv, List.of(header, "3,33,", "4,,44"));
+    ProcessBuilder builder =
+        new ProcessBuilder(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-cp",
+            libPath,
+            ImportData.class.getName(),
+            "-h",
+            ip,
+            "-p",
+            port,
+            "-u",
+            SessionConfig.DEFAULT_USER,
+            "-pw",
+            SessionConfig.DEFAULT_PASSWORD,
+            "-ft",
+            "csv",
+            "-s",
+            csv.toString());
+    testOutput(builder, null, CODE_OK);
+
+    resultSetEqualTest(
+        "SELECT `root.csv_names.d.temp`, temp FROM root.csv_names.d ORDER BY TIME",
+        "Time,root.csv_names.d.`root.csv_names.d.temp`,root.csv_names.d.temp,",
+        new String[] {"1,11,null,", "2,null,22,", "3,33,null,", "4,null,44,"});
+  }
+
+  @Test
   public void testSqlFailureDirectoryPreservesSourcePaths() throws IOException {
     Path source = folder.newFolder("source").toPath();
     Path first = Files.createDirectory(source.resolve("a")).resolve("data.sql");
