@@ -19,6 +19,7 @@
 
 package org.apache.iotdb.db.queryengine.plan.relational.planner.optimizations;
 
+import org.apache.iotdb.calc.plan.planner.TableOperatorGenerator;
 import org.apache.iotdb.calc.plan.planner.VariantValidator;
 import org.apache.iotdb.calc.utils.constant.SqlConstant;
 import org.apache.iotdb.commons.exception.SemanticException;
@@ -42,6 +43,7 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Interse
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LinearFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MarkDistinctNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Measure;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MergeSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.NextFillNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
@@ -102,6 +104,7 @@ import org.apache.tsfile.read.common.type.Type;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -270,10 +273,24 @@ public class VariantTypeRefiner implements PlanOptimizer {
                       pointers,
                       DataNodeQueryMessages
                           .EXPRESSION_DEFINING_A_LABEL_MUST_BE_BOOLEAN_ACTUAL_TYPE_S));
-      node.getMeasures()
-          .values()
-          .forEach(
-              measure -> validatePatternPointers(measure.getExpressionAndValuePointers(), null));
+      Map<Symbol, Measure> refinedMeasures = null;
+      for (Map.Entry<Symbol, Measure> entry : node.getMeasures().entrySet()) {
+        Measure measure = entry.getValue();
+        Type measureType = validatePatternPointers(measure.getExpressionAndValuePointers(), null);
+        if (measureType != null && !VARIANT.equals(measureType)) {
+          refineSymbol(entry.getKey(), measureType, true);
+          if (refinedMeasures == null) {
+            refinedMeasures = new LinkedHashMap<>(node.getMeasures());
+          }
+          refinedMeasures.put(
+              entry.getKey(), new Measure(measure.getExpressionAndValuePointers(), measureType));
+        } else if (refinedMeasures != null) {
+          refinedMeasures.put(entry.getKey(), measure);
+        }
+      }
+      if (refinedMeasures != null) {
+        node.setMeasures(refinedMeasures);
+      }
       return null;
     }
 
@@ -507,37 +524,42 @@ public class VariantTypeRefiner implements PlanOptimizer {
     }
 
     /**
-     * Validates a MATCH_RECOGNIZE expression (DEFINE / MEASURES) with the assignment symbols
-     * retyped from their value pointers: a scalar pointer takes the refined type of its input
-     * symbol, instead of the analyze-time VARIANT placeholder it was allocated with.
+     * Validates a MATCH_RECOGNIZE expression (DEFINE / MEASURES) and refines its assignment symbols
+     * from their value pointers: a scalar pointer takes the refined type of its input symbol, and
+     * an aggregate assignment takes the refined return type of the aggregate, instead of the
+     * analyze-time VARIANT placeholder. Returns the refined type of the expression.
      */
-    private void validatePatternPointers(
+    private Type validatePatternPointers(
         ExpressionAndValuePointers pointers, String booleanMessage) {
-      Map<Symbol, Type> overrides = new HashMap<>();
+      // Resolve non-aggregate assignments first so aggregate arguments referencing them see the
+      // refined types.
       for (ExpressionAndValuePointers.Assignment assignment : pointers.getAssignments()) {
-        Type type = patternAssignmentType(assignment);
-        if (type != null) {
-          overrides.put(assignment.getSymbol(), type);
+        if (!(assignment.getValuePointer() instanceof AggregationValuePointer)) {
+          refinePatternAssignment(assignment.getSymbol(), patternAssignmentType(assignment));
         }
       }
-      TypeProvider previousProvider = currentTypeProvider;
-      if (!overrides.isEmpty()) {
-        TypeProvider overlay = new TypeProvider(new HashMap<>(typeProvider.allTableModelTypes()));
-        overrides.forEach(overlay::putTableModelType);
-        currentTypeProvider = overlay;
+      for (ExpressionAndValuePointers.Assignment assignment : pointers.getAssignments()) {
+        if (assignment.getValuePointer() instanceof AggregationValuePointer aggregationPointer) {
+          refinePatternAssignment(
+              assignment.getSymbol(), validatePatternAggregation(aggregationPointer));
+        }
       }
-      try {
-        validateExpression(pointers.getExpression(), booleanMessage);
-        validatePatternAssignments(pointers);
-      } finally {
-        currentTypeProvider = previousProvider;
+      return validateExpression(pointers.getExpression(), booleanMessage);
+    }
+
+    private void refinePatternAssignment(Symbol symbol, Type type) {
+      if (type != null && !VARIANT.equals(type) && typeProvider.isSymbolExist(symbol)) {
+        symbolAllocator.setType(symbol, type);
       }
     }
 
     private Type patternAssignmentType(ExpressionAndValuePointers.Assignment assignment) {
       ValuePointer pointer = assignment.getValuePointer();
       if (pointer instanceof ScalarValuePointer scalarPointer) {
-        return symbolType(scalarPointer.getInputSymbol());
+        Type inputType = symbolType(scalarPointer.getInputSymbol());
+        // an unresolved VARIANT scalar pointer cannot be evaluated by the pattern computation
+        VariantValidator.requireResolvedSuperType(inputType, "Pattern expression");
+        return inputType;
       }
       if (pointer instanceof MatchNumberValuePointer) {
         return INT64;
@@ -545,26 +567,29 @@ public class VariantTypeRefiner implements PlanOptimizer {
       if (pointer instanceof ClassifierValuePointer) {
         return STRING;
       }
-      if (pointer instanceof AggregationValuePointer aggregationPointer) {
-        String functionName =
-            aggregationPointer.getFunction().getSignature().getName().toLowerCase(Locale.ENGLISH);
-        if (VALUE_TYPE_AGGREGATES.contains(functionName)
-            && !aggregationPointer.getArguments().isEmpty()) {
-          return expressionType(aggregationPointer.getArguments().get(0));
-        }
-      }
       return symbolType(assignment.getSymbol());
     }
 
-    private void validatePatternAssignments(ExpressionAndValuePointers pointers) {
-      for (ExpressionAndValuePointers.Assignment assignment : pointers.getAssignments()) {
-        if (assignment.getValuePointer() instanceof AggregationValuePointer aggregation) {
-          aggregation.getArguments().forEach(this::validateExpression);
-          validateAggregateFunction(
-              aggregation.getFunction().getSignature().getName(),
-              argumentSymbolTypes(aggregation.getArguments()));
-        }
+    /**
+     * Validates the arguments and function of a pattern aggregate pointer and returns its refined
+     * result type; raw-value aggregates keep their analyze-time type.
+     */
+    private Type validatePatternAggregation(AggregationValuePointer aggregationPointer) {
+      String functionName = aggregationPointer.getFunction().getSignature().getName();
+      List<Type> argumentTypes = new ArrayList<>(aggregationPointer.getArguments().size());
+      for (Expression argument : aggregationPointer.getArguments()) {
+        argumentTypes.add(validateExpression(argument));
       }
+      validateAggregateFunction(functionName, argumentTypes);
+      String lowerName = functionName.toLowerCase(Locale.ENGLISH);
+      if (TableOperatorGenerator.isVariantUnrefinedAggregate(lowerName)
+          || !TableBuiltinAggregationFunction.getBuiltInAggregateFunctionName()
+              .contains(lowerName)) {
+        return null;
+      }
+      // reuse the aggregation return type rules: value-type aggregates follow argument 0, the
+      // others use their statically known result type
+      return context.getMetadata().getFunctionReturnType(functionName, argumentTypes);
     }
 
     /**

@@ -673,6 +673,103 @@ public class VariantTypeRefinerTest {
   }
 
   @Test
+  public void testPatternMeasureRefinedAndUnresolvedVariantScalarRejected() {
+    LogicalIndexPointer pointer = new LogicalIndexPointer(Collections.emptySet(), true, true, 0, 0);
+    for (VariantColumnSummary summary : List.of(int64Summary(), mixedSummary())) {
+      SymbolAllocator symbolAllocator = initialSymbolAllocator();
+      Symbol ptr = symbolAllocator.newSymbol("ptr", VARIANT);
+      Symbol measureSymbol = symbolAllocator.newSymbol("m", VARIANT);
+      ExpressionAndValuePointers measurePointers =
+          new ExpressionAndValuePointers(
+              new SymbolReference(ptr.getName()),
+              ImmutableList.of(
+                  new ExpressionAndValuePointers.Assignment(
+                      ptr, new ScalarValuePointer(pointer, V))));
+      PatternRecognitionNode pattern =
+          new PatternRecognitionNode(
+              new PlanNodeId("pattern"),
+              scanWithSummary(summary),
+              Collections.emptyList(),
+              Optional.empty(),
+              Optional.empty(),
+              ImmutableMap.of(measureSymbol, new Measure(measurePointers, VARIANT)),
+              RowsPerMatch.ONE,
+              Collections.emptySet(),
+              SkipToPosition.PAST_LAST,
+              new IrLabel("A"),
+              ImmutableMap.of(new IrLabel("A"), ExpressionAndValuePointers.TRUE));
+      if (summary.getSuperType() == null) {
+        assertThrows(
+            SemanticException.class, () -> optimize(pattern, symbolAllocator, newAnalysis()));
+        continue;
+      }
+      OutputNode output =
+          new OutputNode(
+              new PlanNodeId("output"), pattern, List.of("m"), ImmutableList.of(measureSymbol));
+      Analysis analysis = newAnalysis();
+      DatasetHeader header =
+          new DatasetHeader(
+              new ArrayList<>(List.of(new ColumnHeader("m", TSDataType.VARIANT))), false);
+      analysis.setRespDatasetHeader(header);
+
+      optimize(output, symbolAllocator, analysis);
+
+      assertSame(INT64, symbolType(symbolAllocator, measureSymbol));
+      assertSame(INT64, pattern.getMeasures().get(measureSymbol).getType());
+      assertEquals(TSDataType.INT64, header.getColumnHeaders().get(0).getColumnType());
+    }
+  }
+
+  @Test
+  public void testPatternAggregateAssignmentRefined() {
+    LogicalIndexPointer pointer = new LogicalIndexPointer(Collections.emptySet(), true, true, 0, 0);
+    for (Map.Entry<String, Type> function :
+        Map.<String, Type>of("min", INT64, "avg", DOUBLE).entrySet()) {
+      SymbolAllocator symbolAllocator = initialSymbolAllocator();
+      Symbol ptr = symbolAllocator.newSymbol("ptr", VARIANT);
+      Symbol agg = symbolAllocator.newSymbol("agg", VARIANT);
+      Symbol measure = symbolAllocator.newSymbol("m", VARIANT);
+      ResolvedFunction resolvedFunction =
+          aggregation(function.getKey(), List.of(VARIANT), Collections.emptyList())
+              .getResolvedFunction();
+      AggregationValuePointer aggPointer =
+          new AggregationValuePointer(
+              resolvedFunction,
+              new AggregationLabelSet(Collections.emptySet(), true),
+              List.of(new SymbolReference(ptr.getName())),
+              Optional.empty(),
+              Optional.empty());
+      ExpressionAndValuePointers measurePointers =
+          new ExpressionAndValuePointers(
+              new SymbolReference(agg.getName()),
+              ImmutableList.of(
+                  new ExpressionAndValuePointers.Assignment(
+                      ptr, new ScalarValuePointer(pointer, V)),
+                  new ExpressionAndValuePointers.Assignment(agg, aggPointer)));
+      PatternRecognitionNode pattern =
+          new PatternRecognitionNode(
+              new PlanNodeId("pattern"),
+              scanWithSummary(int64Summary()),
+              Collections.emptyList(),
+              Optional.empty(),
+              Optional.empty(),
+              ImmutableMap.of(measure, new Measure(measurePointers, VARIANT)),
+              RowsPerMatch.ONE,
+              Collections.emptySet(),
+              SkipToPosition.PAST_LAST,
+              new IrLabel("A"),
+              ImmutableMap.of(new IrLabel("A"), ExpressionAndValuePointers.TRUE));
+
+      optimize(pattern, symbolAllocator, newAnalysis());
+
+      assertSame(INT64, symbolType(symbolAllocator, ptr));
+      assertSame(function.getValue(), symbolType(symbolAllocator, agg));
+      assertSame(function.getValue(), symbolType(symbolAllocator, measure));
+      assertSame(function.getValue(), pattern.getMeasures().get(measure).getType());
+    }
+  }
+
+  @Test
   public void testUnaryPlusRequiresNumericSuperType() {
     // numeric superType passes and refines the output to the refined value type
     SymbolAllocator numericAllocator = initialSymbolAllocator();

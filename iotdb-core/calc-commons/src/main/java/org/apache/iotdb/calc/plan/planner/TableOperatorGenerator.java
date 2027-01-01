@@ -241,6 +241,11 @@ public abstract class TableOperatorGenerator<
   private static final Set<String> VARIANT_UNREFINED_AGGREGATES =
       Set.of("first", "last", "mode", "first_by", "last_by", "count", "count_all", "count_if");
 
+  /** Whether the aggregate carries its value raw instead of building it from the superType. */
+  public static boolean isVariantUnrefinedAggregate(String functionName) {
+    return VARIANT_UNREFINED_AGGREGATES.contains(functionName.toLowerCase(Locale.ENGLISH));
+  }
+
   /**
    * Aggregates carrying their returned value (argument 0) raw but comparing their key (argument 1),
    * which is therefore built with the refined superType like min/max.
@@ -1861,7 +1866,8 @@ public abstract class TableOperatorGenerator<
       List<Integer> argumentChannels,
       PatternAggregationTracker patternAggregationTracker,
       MemoryReservationManager memoryReservationManager,
-      ITableTypeProvider typeProvider) {
+      ITableTypeProvider typeProvider,
+      Type outputType) {
     String functionName = resolvedFunction.getSignature().getName();
     List<TSDataType> originalArgumentTypes =
         resolveAggregationArgumentTypes(
@@ -1876,10 +1882,23 @@ public abstract class TableOperatorGenerator<
             originalArgumentTypes,
             memoryReservationManager);
 
+    // Mirror the accumulator's refined argument types in the signature used by PatternAggregator to
+    // build the argument and result columns; the output type is the refined type of the assignment
+    // symbol when known.
     BoundSignature signature = resolvedFunction.getSignature();
+    List<Type> refinedArgumentTypes = new ArrayList<>(originalArgumentTypes.size());
+    for (TSDataType argumentType : originalArgumentTypes) {
+      refinedArgumentTypes.add(InternalTypeManager.fromTSDataType(argumentType));
+    }
+    Type returnType = signature.getReturnType();
+    if (outputType != null && !CommonMetadataUtils.isVariantType(outputType)) {
+      returnType = outputType;
+    }
+    BoundSignature refinedSignature =
+        new BoundSignature(signature.getName(), returnType, refinedArgumentTypes);
 
     return new PatternAggregator(
-        signature, accumulator, argumentChannels, patternAggregationTracker);
+        refinedSignature, accumulator, argumentChannels, patternAggregationTracker);
   }
 
   @Override
@@ -2039,6 +2058,11 @@ public abstract class TableOperatorGenerator<
               new PatternAggregationTracker(
                   labels, aggregationPointer.getSetDescriptor().isRunning());
 
+          Symbol assignmentSymbol = assignment.getSymbol();
+          Type outputType =
+              typeProvider.isSymbolExist(assignmentSymbol)
+                  ? typeProvider.getTableModelType(assignmentSymbol)
+                  : null;
           PatternAggregator variableRecognizerAggregator =
               buildPatternAggregator(
                   resolvedFunction,
@@ -2046,7 +2070,8 @@ public abstract class TableOperatorGenerator<
                   valueChannels,
                   patternAggregationTracker,
                   context.getMemoryReservationManager(),
-                  context.getTableTypeProvider());
+                  typeProvider,
+                  outputType);
 
           variableRecognizerAggregatorBuilder.add(variableRecognizerAggregator);
 
@@ -2135,6 +2160,11 @@ public abstract class TableOperatorGenerator<
               new PatternAggregationTracker(
                   labels, aggregationPointer.getSetDescriptor().isRunning());
 
+          Symbol assignmentSymbol = assignment.getSymbol();
+          Type outputType =
+              typeProvider.isSymbolExist(assignmentSymbol)
+                  ? typeProvider.getTableModelType(assignmentSymbol)
+                  : null;
           PatternAggregator measurePatternAggregator =
               buildPatternAggregator(
                   resolvedFunction,
@@ -2142,7 +2172,8 @@ public abstract class TableOperatorGenerator<
                   valueChannels,
                   patternAggregationTracker,
                   context.getMemoryReservationManager(),
-                  context.getTableTypeProvider());
+                  typeProvider,
+                  outputType);
 
           measurePatternAggregatorBuilder.add(measurePatternAggregator);
 

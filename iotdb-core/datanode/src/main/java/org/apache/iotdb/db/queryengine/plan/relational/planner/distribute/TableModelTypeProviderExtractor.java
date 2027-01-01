@@ -30,13 +30,16 @@ import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GapFill
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.GroupNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.JoinNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.LimitNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.Measure;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.MergeSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OffsetNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.OutputNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.PatternRecognitionNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.ProjectNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.SortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.StreamSortNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.planner.node.TopKNode;
+import org.apache.iotdb.commons.queryengine.plan.relational.planner.rowpattern.ExpressionAndValuePointers;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.Expression;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.SymbolReference;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
@@ -299,6 +302,27 @@ public class TableModelTypeProviderExtractor {
     public Void visitOffset(OffsetNode node, Void context) {
       node.getChild().accept(this, context);
       return null;
+    }
+
+    @Override
+    public Void visitPatternRecognition(PatternRecognitionNode node, Void context) {
+      visitPlan(node, context);
+      // pattern assignment symbols are internal to the node; register their refined types so the
+      // BE operator generator can resolve pointer and aggregate argument types
+      for (Measure measure : node.getMeasures().values()) {
+        putPatternAssignments(measure.getExpressionAndValuePointers());
+      }
+      node.getVariableDefinitions().values().forEach(this::putPatternAssignments);
+      return null;
+    }
+
+    private void putPatternAssignments(ExpressionAndValuePointers pointers) {
+      for (ExpressionAndValuePointers.Assignment assignment : pointers.getAssignments()) {
+        Symbol symbol = assignment.getSymbol();
+        if (feTypeProvider.isSymbolExist(symbol)) {
+          beTypeProvider.putTableModelType(symbol, feTypeProvider.getTableModelType(symbol));
+        }
+      }
     }
 
     @Override
