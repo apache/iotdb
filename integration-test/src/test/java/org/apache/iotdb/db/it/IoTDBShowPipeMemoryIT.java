@@ -21,6 +21,7 @@ package org.apache.iotdb.db.it;
 
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
 import org.apache.iotdb.confignode.rpc.thrift.TShowPipeReq;
+import org.apache.iotdb.db.it.utils.TestUtils;
 import org.apache.iotdb.isession.SessionConfig;
 import org.apache.iotdb.it.env.EnvFactory;
 import org.apache.iotdb.it.env.MultiEnvFactory;
@@ -45,6 +46,7 @@ import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -278,19 +280,12 @@ public class IoTDBShowPipeMemoryIT {
         awaitPipeRunning(realtimePipeName);
         statement.execute("INSERT INTO " + database + ".d(time, s) VALUES (100000, 100000)");
 
-        Awaitility.await()
-            .atMost(60, TimeUnit.SECONDS)
-            .untilAsserted(
-                () -> {
-                  try (Connection receiverConnection =
-                          realtimeReceiver.getConnection(BaseEnv.TREE_SQL_DIALECT);
-                      Statement receiverStatement = receiverConnection.createStatement();
-                      ResultSet resultSet =
-                          receiverStatement.executeQuery("SELECT COUNT(s) FROM " + database)) {
-                    assertTrue(resultSet.next());
-                    assertEquals(1, resultSet.getLong(1));
-                  }
-                });
+        TestUtils.assertDataEventuallyOnEnv(
+            realtimeReceiver,
+            "SELECT s FROM " + database + ".d",
+            "Time," + database + ".d.s,",
+            Collections.singleton("100000,100000,"),
+            60);
       } finally {
         try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TREE_SQL_DIALECT);
             Statement statement = connection.createStatement()) {
