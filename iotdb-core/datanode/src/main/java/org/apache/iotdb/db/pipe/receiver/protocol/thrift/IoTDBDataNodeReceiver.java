@@ -29,6 +29,7 @@ import org.apache.iotdb.commons.exception.DiskSpaceInsufficientException;
 import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
+import org.apache.iotdb.commons.exception.auth.AccessDeniedException;
 import org.apache.iotdb.commons.exception.pipe.PipeRuntimeOutOfMemoryCriticalException;
 import org.apache.iotdb.commons.i18n.PipeMessages;
 import org.apache.iotdb.commons.log.LoggerPeriodicalLogReducer;
@@ -52,6 +53,7 @@ import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferFil
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferFileSealReqV2;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferPipeReceiverRuntimeInfoCleanupReq;
 import org.apache.iotdb.commons.pipe.sink.payload.thrift.request.PipeTransferSliceReq;
+import org.apache.iotdb.commons.queryengine.plan.relational.metadata.QualifiedObjectName;
 import org.apache.iotdb.commons.schema.column.ColumnHeaderConstant;
 import org.apache.iotdb.commons.utils.PathUtils;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
@@ -104,6 +106,7 @@ import org.apache.iotdb.db.queryengine.plan.planner.LocalExecutionPlanner;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.view.AlterLogicalViewNode;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
 import org.apache.iotdb.db.queryengine.plan.relational.security.TreeAccessCheckContext;
+import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.CreateOrUpdateDevice;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.PipeEnriched;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.parser.SqlParser;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
@@ -2216,6 +2219,24 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       if (!isLoggedInSession(clientSession)) {
         // Without a logged in session the statement can not be authorized, so fail closed.
         return getNotLoggedInStatus();
+      }
+
+      // A CreateOrUpdateDevice node mutates table device attributes just like UPDATE, but the
+      // analyzer has no INSERT check for it: its in-server callers (INSERT and LOAD) already
+      // checked. The pipe receiver is also reachable by a client that holds no INSERT privilege.
+      if (statement instanceof CreateOrUpdateDevice) {
+        final CreateOrUpdateDevice createOrUpdateDevice = (CreateOrUpdateDevice) statement;
+        try {
+          AuthorityChecker.getAccessControl()
+              .checkCanInsertIntoTable(
+                  clientSession.getUsername(),
+                  new QualifiedObjectName(
+                      createOrUpdateDevice.getDatabase(), createOrUpdateDevice.getTable()),
+                  AuthorityChecker.createIAuditEntity(clientSession.getUsername(), clientSession));
+        } catch (final AccessDeniedException e) {
+          return new TSStatus(TSStatusCode.NO_PERMISSION.getStatusCode())
+              .setMessage(e.getMessage());
+        }
       }
 
       final TSStatus result =
