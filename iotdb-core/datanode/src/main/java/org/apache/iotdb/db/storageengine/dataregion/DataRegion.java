@@ -5729,16 +5729,9 @@ public class DataRegion implements IDataRegionForQuery {
         if (!noFailure) {
           // for each error
           TSStatus firstStatus = null;
-          TSStatus retryableStatus = null;
           for (TSStatus status : results) {
             if (status.getCode() != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
               firstStatus = status;
-              if (retryableStatus == null
-                  && (RetryUtils.needRetryForWrite(status.getCode())
-                      || status.getCode()
-                          == TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode())) {
-                retryableStatus = status;
-              }
             }
             // return WRITE_PROCESS_REJECT directly for the consensus retry logic
             if (status.getCode() == TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode()) {
@@ -5747,9 +5740,7 @@ public class DataRegion implements IDataRegionForQuery {
                   StorageEngineMessages.REJECTED_INSERTING_MULTI_TABLETS);
             }
           }
-          insertMultiTabletsNode
-              .getResults()
-              .put(i, retryableStatus == null ? firstStatus : retryableStatus);
+          insertMultiTabletsNode.getResults().put(i, firstStatus);
         }
       }
       updateTsFileProcessorMetric(insertMultiTabletsNode, infoForMetrics);

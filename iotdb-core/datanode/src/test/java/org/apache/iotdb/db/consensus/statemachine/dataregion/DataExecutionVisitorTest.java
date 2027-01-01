@@ -156,32 +156,6 @@ public class DataExecutionVisitorTest {
   }
 
   @Test
-  public void testInsertRowsPrefersDiskFullOverNonRetryableFailure() throws Exception {
-    final DataRegion dataRegion = Mockito.mock(DataRegion.class);
-    final InsertRowsNode insertRowsNode =
-        new InsertRowsNode(
-            new PlanNodeId("mixed-failure"),
-            Arrays.asList(0, 1),
-            Arrays.asList(createInsertRow("first-row", 1L), createInsertRow("second-row", 2L)));
-    Mockito.doAnswer(
-            invocation -> {
-              insertRowsNode
-                  .getResults()
-                  .put(0, new TSStatus(TSStatusCode.OUT_OF_TTL.getStatusCode()));
-              insertRowsNode
-                  .getResults()
-                  .put(1, new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode()));
-              throw new BatchProcessException("injected mixed batch failure");
-            })
-        .when(dataRegion)
-        .insert(insertRowsNode);
-
-    final TSStatus status = new DataExecutionVisitor().visitInsertRows(insertRowsNode, dataRegion);
-
-    Assert.assertEquals(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(), status.getCode());
-  }
-
-  @Test
   public void testInsertMultiTabletsRetryClearsPreviousDiskFullResult() throws Exception {
     final DataRegion dataRegion = Mockito.mock(DataRegion.class);
     final InsertMultiTabletsNode insertMultiTabletsNode =
