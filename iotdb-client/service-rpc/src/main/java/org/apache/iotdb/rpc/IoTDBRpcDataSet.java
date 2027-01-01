@@ -696,6 +696,7 @@ public class IoTDBRpcDataSet {
     checkRecord();
     // to keep compatibility, tree model should return a long value for time column
     if (tsBlockColumnIndex == -1) {
+      lastReadWasNull = false;
       return String.valueOf(curTsBlock.getTimeByIndex(tsBlockIndex));
     }
     if (isNull(tsBlockColumnIndex, tsBlockIndex)) {

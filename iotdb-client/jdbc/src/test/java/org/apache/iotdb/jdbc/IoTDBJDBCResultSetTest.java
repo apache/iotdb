@@ -701,6 +701,23 @@ public class IoTDBJDBCResultSetTest {
         .getDataType();
   }
 
+  @Test
+  public void testGetStringOnTimeColumnClearsWasNull() throws Exception {
+    try (ResultSet resultSet = executeAndFetchTreeModelResultSet()) {
+      Assert.assertTrue(resultSet.next());
+
+      Assert.assertNull(resultSet.getString("root.vehicle.d0.s0"));
+      Assert.assertTrue(resultSet.wasNull());
+      Assert.assertEquals("2", resultSet.getString("Time"));
+      Assert.assertFalse(resultSet.wasNull());
+
+      Assert.assertNull(resultSet.getString(4));
+      Assert.assertTrue(resultSet.wasNull());
+      Assert.assertEquals("2", resultSet.getString(1));
+      Assert.assertFalse(resultSet.wasNull());
+    }
+  }
+
   /**
    * The tree-model time pseudo-column is addressed by a negative TsBlock column index. getLong,
    * getString and getObject handle it; the strictly-typed getters used to fall through to
