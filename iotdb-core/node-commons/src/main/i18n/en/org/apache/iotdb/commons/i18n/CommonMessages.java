@@ -500,4 +500,7 @@ public final class CommonMessages {
   public static final String
       EXCEPTION_PATTERN_MATCHING_THRESHOLD_MUST_BE_GREATER_THAN_0_BUT_WAS_ARG_793E5A4D =
           "pattern_matching_threshold must be greater than 0, but was %d.";
+  public static final String
+      LOG_IGNORING_INVALID_ZSTD_COMPRESSION_LEVEL_ARG_KEEPING_LEVEL_ARG_3536FD6F =
+          "Ignoring invalid zstd_compression_level '{}'. Keeping level {}.";
 }

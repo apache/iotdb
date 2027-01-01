@@ -20,6 +20,7 @@
 package org.apache.iotdb.db.conf;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
+import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.TrimProperties;
 
 import org.apache.tsfile.common.conf.TSFileDescriptor;
@@ -40,14 +41,22 @@ public class PatternMatchingThresholdHotReloadTest {
 
     try {
       final TrimProperties updatedProps = new TrimProperties();
+      updatedProps.setProperty(KEY, "15000");
+      descriptor.loadProperties(updatedProps);
+      Assert.assertEquals(15000, conf.getPatternMatchingThreshold());
+      Assert.assertEquals(
+          15000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
+
       updatedProps.setProperty(KEY, "25000");
       descriptor.loadHotModifiedProps(updatedProps);
+      Assert.assertEquals("25000", ConfigurationFileUtils.getAppliedProperties().get(KEY));
       Assert.assertEquals(25000, conf.getPatternMatchingThreshold());
       Assert.assertEquals(
           25000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
 
       // Removing the property on reload restores the default (1000000) in both configs.
       descriptor.loadHotModifiedProps(new TrimProperties());
+      Assert.assertEquals("1000000", ConfigurationFileUtils.getAppliedProperties().get(KEY));
       Assert.assertEquals(1000000, conf.getPatternMatchingThreshold());
       Assert.assertEquals(
           1000000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
@@ -60,12 +69,14 @@ public class PatternMatchingThresholdHotReloadTest {
         Assert.assertThrows(
             QueryProcessException.class, () -> descriptor.loadHotModifiedProps(invalidProps));
       }
+      Assert.assertEquals("25000", ConfigurationFileUtils.getAppliedProperties().get(KEY));
       Assert.assertEquals(25000, conf.getPatternMatchingThreshold());
       Assert.assertEquals(
           25000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
     } finally {
       conf.setPatternMatchingThreshold(originalConfValue);
       TSFileDescriptor.getInstance().getConfig().setPatternMatchingThreshold(originalTsFileValue);
+      ConfigurationFileUtils.updateAppliedProperties(KEY, Integer.toString(originalConfValue));
     }
   }
 }

@@ -20,6 +20,7 @@
 package org.apache.iotdb.confignode.conf;
 
 import org.apache.iotdb.commons.conf.CommonConfig;
+import org.apache.iotdb.commons.conf.ConfigurationFileUtils;
 import org.apache.iotdb.commons.conf.TrimProperties;
 
 import org.apache.tsfile.common.conf.TSFileDescriptor;
@@ -47,21 +48,25 @@ public class PatternMatchingThresholdHotReloadTest {
     final File confDir = temporaryFolder.newFolder();
     Files.writeString(
         confDir.toPath().resolve(CommonConfig.SYSTEM_CONFIG_NAME),
-        "cn_seed_config_node=127.0.0.1:10710\n",
+        "cn_seed_config_node=127.0.0.1:10710\npattern_matching_threshold=15000\n",
         StandardCharsets.UTF_8);
     System.setProperty(ConfigNodeConstant.CONFIGNODE_CONF, confDir.getAbsolutePath());
 
     try {
       final ConfigNodeDescriptor descriptor = ConfigNodeDescriptor.getInstance();
+      Assert.assertEquals(
+          15000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
 
       final TrimProperties updatedProps = new TrimProperties();
       updatedProps.setProperty(KEY, "35000");
       descriptor.loadHotModifiedProps(updatedProps);
+      Assert.assertEquals("35000", ConfigurationFileUtils.getAppliedProperties().get(KEY));
       Assert.assertEquals(
           35000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
 
       // Removing the property on reload restores the default (1000000).
       descriptor.loadHotModifiedProps(new TrimProperties());
+      Assert.assertEquals("1000000", ConfigurationFileUtils.getAppliedProperties().get(KEY));
       Assert.assertEquals(
           1000000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
 
@@ -72,10 +77,12 @@ public class PatternMatchingThresholdHotReloadTest {
         invalidProps.setProperty(KEY, badValue);
         Assert.assertThrows(IOException.class, () -> descriptor.loadHotModifiedProps(invalidProps));
       }
+      Assert.assertEquals("35000", ConfigurationFileUtils.getAppliedProperties().get(KEY));
       Assert.assertEquals(
           35000, TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
     } finally {
       TSFileDescriptor.getInstance().getConfig().setPatternMatchingThreshold(originalTsFileValue);
+      ConfigurationFileUtils.updateAppliedProperties(KEY, Integer.toString(originalTsFileValue));
       if (originalConf == null) {
         System.clearProperty(ConfigNodeConstant.CONFIGNODE_CONF);
       } else {

@@ -292,6 +292,9 @@ public class CommonDescriptor {
     PipeDescriptor.loadPipeProps(config, properties, false);
     loadSubscriptionProps(properties);
 
+    loadPatternMatchingThreshold(properties);
+    loadZstdCompressionLevel(properties);
+
     config.setSchemaEngineMode(
         properties.getProperty("schema_engine_mode", String.valueOf(config.getSchemaEngineMode())));
 
@@ -568,7 +571,26 @@ public class CommonDescriptor {
             properties.getProperty(
                 "subscription_consensus_idle_safe_time_barrier_interval_ms",
                 String.valueOf(config.getSubscriptionConsensusIdleSafeTimeBarrierIntervalMs()))));
-    loadPatternMatchingThreshold(properties);
+  }
+
+  /** Keep the current level when the configured value is malformed or outside the ZSTD range. */
+  public void loadZstdCompressionLevel(TrimProperties properties) throws IOException {
+    final String key = "zstd_compression_level";
+    final String value =
+        properties.getProperty(key, ConfigurationFileUtils.getConfigurationDefaultValue(key));
+    final TSFileConfig tsFileConfig = TSFileDescriptor.getInstance().getConfig();
+    try {
+      tsFileConfig.setZstdCompressionLevel(Integer.parseInt(value));
+    } catch (IllegalArgumentException e) {
+      LOGGER.warn(
+          CommonMessages.LOG_IGNORING_INVALID_ZSTD_COMPRESSION_LEVEL_ARG_KEEPING_LEVEL_ARG_3536FD6F,
+          value,
+          tsFileConfig.getZstdCompressionLevel());
+      // Keep the invalid value out of SHOW CONFIGURATION and the file written by SET CONFIGURATION.
+      properties.remove(key);
+    }
+    ConfigurationFileUtils.updateAppliedProperties(
+        key, Integer.toString(tsFileConfig.getZstdCompressionLevel()));
   }
 
   static float parseSubscriptionCacheMemoryUsagePercentage(final String value) throws IOException {
@@ -627,6 +649,8 @@ public class CommonDescriptor {
     TSFileDescriptor.getInstance()
         .getConfig()
         .setPatternMatchingThreshold(patternMatchingThreshold);
+    ConfigurationFileUtils.updateAppliedProperties(
+        "pattern_matching_threshold", Integer.toString(patternMatchingThreshold));
     return patternMatchingThreshold;
   }
 

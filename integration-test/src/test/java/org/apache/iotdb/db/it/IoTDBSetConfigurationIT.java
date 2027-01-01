@@ -121,6 +121,51 @@ public class IoTDBSetConfigurationIT {
   }
 
   @Test
+  public void testHotReloadZstdCompressionLevel() throws Exception {
+    String key = "zstd_compression_level";
+    int dataNodeId = EnvFactory.getEnv().getConfigNodeWrapperList().size();
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      assertAppliedConfiguration(dataNodeId, key, "22");
+      statement.execute("CREATE DATABASE root.zstd_level");
+      try {
+        statement.execute(
+            "CREATE TIMESERIES root.zstd_level.d.s WITH DATATYPE=INT32, ENCODING=PLAIN, COMPRESSOR=ZSTD");
+        statement.execute("INSERT INTO root.zstd_level.d(time,s) VALUES (1,11)");
+        statement.execute("FLUSH root.zstd_level");
+
+        statement.execute("SET CONFIGURATION \"zstd_compression_level\"=\"3\"");
+        assertAppliedConfiguration(0, key, "3");
+        assertAppliedConfiguration(dataNodeId, key, "3");
+        for (String invalid : Arrays.asList("23", "abc")) {
+          statement.execute("SET CONFIGURATION \"zstd_compression_level\"=\"" + invalid + "\"");
+          assertAppliedConfiguration(0, key, "3");
+          assertAppliedConfiguration(dataNodeId, key, "3");
+          for (AbstractNodeWrapper node : EnvFactory.getEnv().getNodeWrapperList()) {
+            assertTrue(checkConfigFileContains(node, key + "=3"));
+            assertFalse(checkConfigFileContains(node, key + "=" + invalid));
+          }
+        }
+
+        statement.execute("INSERT INTO root.zstd_level.d(time,s) VALUES (2,22)");
+        statement.execute("FLUSH root.zstd_level");
+        try (ResultSet rows =
+            statement.executeQuery("SELECT s FROM root.zstd_level.d ORDER BY TIME")) {
+          for (int time = 1; time <= 2; time++) {
+            assertTrue(rows.next());
+            assertEquals(time, rows.getLong(1));
+            assertEquals(time * 11, rows.getInt(2));
+          }
+          assertFalse(rows.next());
+        }
+      } finally {
+        statement.execute("SET CONFIGURATION \"zstd_compression_level\"=\"22\"");
+        statement.execute("DELETE DATABASE root.zstd_level");
+      }
+    }
+  }
+
+  @Test
   public void testHotReloadHeartbeatInterval() {
     try (Connection connection = EnvFactory.getEnv().getConnection();
         Statement statement = connection.createStatement()) {

@@ -982,6 +982,7 @@ public class ConfigNodeDescriptor {
     // JVMCommonUtils where the ReadOnly disk guard actually consumes it.
     commonDescriptor.loadHotModifiedDiskSpaceWarningThreshold(properties);
     commonDescriptor.loadPatternMatchingThreshold(properties);
+    commonDescriptor.loadZstdCompressionLevel(properties);
     loadHotModifiedProcedureConfig(properties);
     loadPipeHotModifiedProp(properties);
     loadAdditionalProperties(properties);

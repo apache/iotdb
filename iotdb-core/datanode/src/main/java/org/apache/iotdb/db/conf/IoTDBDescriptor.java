@@ -1000,7 +1000,6 @@ public class IoTDBDescriptor {
         .setDfsClientFailoverProxyProvider(
             properties.getProperty(
                 "dfs_client_failover_proxy_provider", conf.getDfsClientFailoverProxyProvider()));
-    conf.setPatternMatchingThreshold(commonDescriptor.loadPatternMatchingThreshold(properties));
     TSFileDescriptor.getInstance()
         .getConfig()
         .setUseKerberos(
@@ -1067,6 +1066,8 @@ public class IoTDBDescriptor {
 
     // Commons
     commonDescriptor.loadCommonProps(properties);
+    conf.setPatternMatchingThreshold(
+        TSFileDescriptor.getInstance().getConfig().getPatternMatchingThreshold());
     commonDescriptor.initCommonConfigDir(conf.getSystemDir());
 
     loadWALProps(properties);
@@ -2295,6 +2296,7 @@ public class IoTDBDescriptor {
       loadAutoCreateSchemaProps(properties, startUp);
 
       // update tsfile-format config
+      commonDescriptor.loadZstdCompressionLevel(properties);
       loadTsFileProps(properties);
       // update cluster name
       conf.setClusterName(
