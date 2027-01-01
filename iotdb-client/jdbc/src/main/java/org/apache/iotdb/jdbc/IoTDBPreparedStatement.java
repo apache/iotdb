@@ -1064,36 +1064,15 @@ public class IoTDBPreparedStatement extends IoTDBStatement implements PreparedSt
       return;
     }
     checkParameterIndex(parameterIndex);
-    try {
-      ZonedDateTime zonedDateTime = null;
-      long time = x.getTime();
-      String timeprecision = client.getProperties().getTimestampPrecision();
-      switch (timeprecision.toLowerCase()) {
-        case "ms":
-          break;
-        case "us":
-          time = time * 1000;
-          break;
-        case "ns":
-          time = time * 1000000;
-          break;
-        default:
-          break;
-      }
-      if (cal != null) {
-        zonedDateTime =
-            ZonedDateTime.ofInstant(
-                Instant.ofEpochMilli(time), ZoneId.of(cal.getTimeZone().getID()));
-      } else {
-        zonedDateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(time), super.zoneId);
-      }
-      setParameter(parameterIndex, zonedDateTime.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
-    } catch (TException e) {
-      logger.error(
-          String.format(
-              JdbcMessages.LOG_SET_TIME_ERROR_IOTDB_PREPARED_STATEMENT_ARG_AAAACB25,
-              e.getMessage()));
+    ZonedDateTime zonedDateTime = null;
+    if (cal != null) {
+      zonedDateTime =
+          ZonedDateTime.ofInstant(
+              Instant.ofEpochMilli(x.getTime()), ZoneId.of(cal.getTimeZone().getID()));
+    } else {
+      zonedDateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(x.getTime()), super.zoneId);
     }
+    setParameter(parameterIndex, zonedDateTime.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME));
   }
 
   @Override
