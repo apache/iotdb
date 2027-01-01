@@ -46,6 +46,7 @@ import org.apache.iotdb.db.queryengine.common.schematree.ISchemaTree;
 import org.apache.iotdb.db.queryengine.plan.analyze.Analysis;
 import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
 import org.apache.iotdb.db.queryengine.plan.analyze.schema.ISchemaFetcher;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.Metadata;
 import org.apache.iotdb.db.queryengine.plan.relational.sql.ast.LoadTsFile;
 import org.apache.iotdb.db.queryengine.plan.statement.crud.LoadTsFileStatement;
@@ -60,10 +61,13 @@ import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.file.metadata.IDeviceID;
 import org.apache.tsfile.file.metadata.StringArrayDeviceID;
 import org.apache.tsfile.file.metadata.TableSchema;
+import org.apache.tsfile.file.metadata.TimeseriesMetadata;
+import org.apache.tsfile.file.metadata.statistics.Statistics;
 import org.apache.tsfile.read.TsFileSequenceReader;
 import org.apache.tsfile.read.TsFileSequenceReaderTimeseriesMetadataIterator;
 import org.apache.tsfile.read.common.Path;
 import org.apache.tsfile.read.common.type.TypeFactory;
+import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.write.TsFileWriter;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.record.Tablet;
@@ -81,6 +85,7 @@ import java.io.File;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.time.ZoneId;
 import java.util.Arrays;
@@ -89,6 +94,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -96,7 +102,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -587,6 +595,20 @@ public class LoadTsFileAnalyzerTest {
   }
 
   @Test
+  public void testTableSchemaCacheDefersVariantColumnTypeValidation() throws Exception {
+    final LoadTsFileTableSchemaCache schemaCache = createTableSchemaCache(true);
+    try {
+      final Method verifyTableDataTypeMethod = getVerifyTableDataTypeMethod();
+      verifyTableDataTypeMethod.invoke(
+          schemaCache, createTableSchema(TSDataType.VARIANT), createTableSchema(TSDataType.INT32));
+      verifyTableDataTypeMethod.invoke(
+          schemaCache, createTableSchema(TSDataType.INT32), createTableSchema(TSDataType.VARIANT));
+    } finally {
+      schemaCache.close();
+    }
+  }
+
+  @Test
   public void testTableSchemaCacheShouldNotThrowMismatchWhenSkippingDataTypeVerification()
       throws Exception {
     final LoadTsFileTableSchemaCache schemaCache = createTableSchemaCache(false);
@@ -598,6 +620,244 @@ public class LoadTsFileAnalyzerTest {
               createTableSchema(TSDataType.BOOLEAN));
     } finally {
       schemaCache.close();
+    }
+  }
+
+  @Test
+  public void testLoadPassesPhysicalTypesForNewDevicesAcrossMetadataBatches() throws Exception {
+    final File file = File.createTempFile("load-variant-devices", ".tsfile");
+    final MPPQueryContext context = createTableQueryContext("variant_devices", "db", true);
+    final Metadata metadata = mock(Metadata.class);
+    try {
+      final List<IMeasurementSchema> fields =
+          List.of(
+              new MeasurementSchema("tag1", TSDataType.STRING),
+              new MeasurementSchema("s1", TSDataType.VARIANT),
+              new MeasurementSchema("s2", TSDataType.VARIANT));
+      try (final TsFileIOWriter writer = new TsFileIOWriter(file)) {
+        writer
+            .getSchema()
+            .registerTableSchema(
+                new TableSchema(
+                    "table1",
+                    fields,
+                    List.of(ColumnCategory.TAG, ColumnCategory.FIELD, ColumnCategory.FIELD)));
+        final List<IMeasurementSchema> physicalColumns =
+            List.of(
+                fields.get(0),
+                new MeasurementSchema("s1", TSDataType.INT64),
+                new MeasurementSchema("s2", TSDataType.DOUBLE));
+        writeDevice(writer, physicalColumns, new String[] {"table1", "new"}, false);
+        writeDevice(writer, physicalColumns, new String[] {"table1", "empty"}, true);
+        writer.startChunkGroup(new StringArrayDeviceID(new String[] {"table1", "sparse"}));
+        final AlignedChunkWriterImpl chunk =
+            new AlignedChunkWriterImpl(List.of(new MeasurementSchema("s1", TSDataType.INT32)));
+        chunk.getTimeChunkWriter().write(100L);
+        chunk.getValueChunkWriterByIndex(0).write(100L, 7, false);
+        chunk.writeToFileWriter(writer);
+        writer.endChunkGroup();
+        writer.endFile();
+      }
+
+      // The target field order differs from the order in the file.
+      when(metadata.validateTableHeaderSchema4TsFile(
+              eq("db"), any(), eq(context), anyBoolean(), eq(true), any(AtomicBoolean.class)))
+          .thenReturn(
+              Optional.of(
+                  new org.apache.iotdb.commons.queryengine.plan.relational.metadata.TableSchema(
+                      "table1",
+                      List.of(
+                          new ColumnSchema(
+                              "tag1",
+                              TypeFactory.getType(TSDataType.STRING),
+                              false,
+                              TsTableColumnCategory.TAG),
+                          new ColumnSchema(
+                              "s2",
+                              TypeFactory.getType(TSDataType.VARIANT),
+                              false,
+                              TsTableColumnCategory.FIELD),
+                          new ColumnSchema(
+                              "s1",
+                              TypeFactory.getType(TSDataType.VARIANT),
+                              false,
+                              TsTableColumnCategory.FIELD)))));
+      final LoadTsFile statement =
+          LoadTsFile.createUnchecked(null, file.getAbsolutePath(), Collections.emptyMap())
+              .setDatabase("db");
+      final Map<String, TSDataType[]> candidates = new HashMap<>();
+      doAnswer(
+              invocation -> {
+                final ITableDeviceSchemaValidation request = invocation.getArgument(0);
+                Assert.assertEquals("db", request.getDatabase());
+                Assert.assertEquals("table1", request.getTableName());
+                Assert.assertEquals(List.of("s2", "s1"), request.getVariantColumnNameList());
+                final List<Object[]> ids = request.getDeviceIdList();
+                final List<TSDataType[]> rows = request.getVariantColumnTypeList();
+                Assert.assertEquals(ids.size(), rows.size());
+                for (int i = 0; i < ids.size(); i++) {
+                  Assert.assertEquals(1, ids.get(i).length);
+                  candidates.put((String) ids.get(i)[0], rows.get(i));
+                }
+                return null;
+              })
+          .when(metadata)
+          .validateDeviceSchema(any(), eq(context));
+      try (final LoadTsFileAnalyzer analyzer = new LoadTsFileAnalyzer(statement, false, context);
+          final TsFileSequenceReader reader = new TsFileSequenceReader(file.getAbsolutePath())) {
+        injectTableSchemaCache(
+            analyzer, new LoadTsFileTableSchemaCache(metadata, context, false, true));
+        final Method method =
+            LoadTsFileAnalyzer.class.getDeclaredMethod(
+                "doAnalyzeSingleTableFile",
+                File.class,
+                TsFileSequenceReader.class,
+                TsFileSequenceReaderTimeseriesMetadataIterator.class,
+                Map.class);
+        method.setAccessible(true);
+        method.invoke(
+            analyzer,
+            file,
+            reader,
+            new TsFileSequenceReaderTimeseriesMetadataIterator(reader, false, 1),
+            reader.getTableSchemaMap());
+      }
+      verify(metadata).validateDeviceSchema(any(), eq(context));
+      Assert.assertEquals(3, candidates.size());
+      Assert.assertArrayEquals(
+          new TSDataType[] {TSDataType.DOUBLE, TSDataType.INT64}, candidates.get("new"));
+      Assert.assertArrayEquals(new TSDataType[] {null, TSDataType.INT32}, candidates.get("sparse"));
+      Assert.assertArrayEquals(new TSDataType[] {null, null}, candidates.get("empty"));
+    } finally {
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
+      Files.deleteIfExists(file.toPath());
+    }
+  }
+
+  @Test
+  public void testLoadChecksExistingVariantBindingAfterValidation() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.INT64, true);
+  }
+
+  @Test
+  public void testLoadRejectsUnresolvedVariantBindingForNonNullSource() {
+    for (final boolean verifyTypes : new boolean[] {true, false}) {
+      for (final TSDataType binding : new TSDataType[] {TSDataType.UNKNOWN, null}) {
+        final LoadAnalyzeTypeMismatchException exception =
+            Assert.assertThrows(
+                LoadAnalyzeTypeMismatchException.class,
+                () -> assertLoadDeviceValidation(TSDataType.VARIANT, binding, verifyTypes));
+        Assert.assertTrue(exception.getMessage().contains("device1"));
+        Assert.assertTrue(exception.getMessage().contains("s1"));
+      }
+    }
+  }
+
+  @Test
+  public void testLoadAllowsUnresolvedVariantBindingForNullOnlySource() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, null, true, TSDataType.INT32, false);
+  }
+
+  @Test
+  public void testLoadDoesNotSendObjectAsVariantCandidate() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, null, true, TSDataType.OBJECT, true);
+  }
+
+  @Test
+  public void testLoadRejectsIncompatibleVariantBinding() {
+    final LoadAnalyzeTypeMismatchException mismatch =
+        Assert.assertThrows(
+            LoadAnalyzeTypeMismatchException.class,
+            () -> assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.BOOLEAN, true));
+    Assert.assertTrue(mismatch.getMessage().contains("device1"));
+    Assert.assertTrue(mismatch.getMessage().contains("s1"));
+    Assert.assertTrue(mismatch.getMessage().contains("INT32"));
+    Assert.assertTrue(mismatch.getMessage().contains("BOOLEAN"));
+  }
+
+  @Test
+  public void testLoadSendsVariantTypesEvenWhenVerificationIsDisabled() throws Exception {
+    assertLoadDeviceValidation(TSDataType.VARIANT, TSDataType.BOOLEAN, false);
+  }
+
+  @Test
+  public void testLoadDoesNotSendVariantTypesForOrdinaryColumns() throws Exception {
+    assertLoadDeviceValidation(TSDataType.INT64, null, true);
+  }
+
+  private void assertLoadDeviceValidation(
+      final TSDataType fieldType, final TSDataType existingBinding, final boolean verifyTypes)
+      throws Exception {
+    assertLoadDeviceValidation(fieldType, existingBinding, verifyTypes, TSDataType.INT32, true);
+  }
+
+  private void assertLoadDeviceValidation(
+      final TSDataType fieldType,
+      final TSDataType existingBinding,
+      final boolean verifyTypes,
+      final TSDataType sourceType,
+      final boolean hasValue)
+      throws Exception {
+    final Metadata metadata = mock(Metadata.class);
+    final MPPQueryContext context = createTableQueryContext("variant_validation", "db", true);
+    final LoadTsFileTableSchemaCache cache =
+        new LoadTsFileTableSchemaCache(metadata, context, false, verifyTypes);
+    try {
+      cache.setDatabase("db");
+      cache.setTableSchemaMap(
+          new HashMap<>(
+              Map.of(
+                  "table1",
+                  new TableSchema(
+                      "table1",
+                      List.of(
+                          new MeasurementSchema("tag1", TSDataType.STRING),
+                          new MeasurementSchema("s1", TSDataType.INT32)),
+                      List.of(ColumnCategory.TAG, ColumnCategory.FIELD)))));
+      when(metadata.validateTableHeaderSchema4TsFile(
+              eq("db"), any(), eq(context), anyBoolean(), eq(true), any(AtomicBoolean.class)))
+          .thenReturn(Optional.of(createTableSchema(fieldType)));
+      doAnswer(
+              invocation -> {
+                final ITableDeviceSchemaValidation request = invocation.getArgument(0);
+                Assert.assertArrayEquals(
+                    new String[] {"device1"}, request.getDeviceIdList().get(0));
+                if (fieldType == TSDataType.VARIANT) {
+                  Assert.assertEquals(List.of("s1"), request.getVariantColumnNameList());
+                  final TSDataType[] row = request.getVariantColumnTypeList().get(0);
+                  final TSDataType expectedCandidate =
+                      hasValue && sourceType != TSDataType.OBJECT ? sourceType : null;
+                  Assert.assertArrayEquals(new TSDataType[] {expectedCandidate}, row);
+                  request.setVariantColumnType(0, 0, existingBinding);
+                  Assert.assertEquals(existingBinding, row[0]);
+                } else {
+                  Assert.assertTrue(request.getVariantColumnNameList().isEmpty());
+                  Assert.assertTrue(request.getVariantColumnTypeList().isEmpty());
+                }
+                return null;
+              })
+          .when(metadata)
+          .validateDeviceSchema(any(), eq(context));
+
+      final TimeseriesMetadata measurement = new TimeseriesMetadata();
+      measurement.setMeasurementId("s1");
+      measurement.setTsDataType(sourceType);
+      final Statistics<?> stats = Statistics.getStatsByType(sourceType);
+      if (hasValue) {
+        if (sourceType == TSDataType.OBJECT) {
+          stats.update(1L, new Binary("object".getBytes(StandardCharsets.UTF_8)));
+        } else {
+          stats.update(1L, 7);
+        }
+      }
+      measurement.setStatistics(stats);
+      cache.autoCreateAndVerify(
+          new StringArrayDeviceID(new String[] {"table1", "device1"}), List.of(measurement));
+      cache.flush();
+      verify(metadata).validateDeviceSchema(any(), eq(context));
+    } finally {
+      cache.close();
+      DataNodeSchemaLockManager.getInstance().releaseReadLock(context);
     }
   }
 
@@ -913,7 +1173,7 @@ public class LoadTsFileAnalyzerTest {
   }
 
   private void injectTableSchemaCache(
-      final LoadTsFileAnalyzer analyzer, final TrackingLoadTsFileTableSchemaCache schemaCache)
+      final LoadTsFileAnalyzer analyzer, final LoadTsFileTableSchemaCache schemaCache)
       throws Exception {
     final Field tableSchemaCacheField =
         LoadTsFileAnalyzer.class.getDeclaredField("tableSchemaCache");
@@ -1053,7 +1313,8 @@ public class LoadTsFileAnalyzerTest {
     }
 
     @Override
-    public void autoCreateAndVerify(final IDeviceID device) {
+    public void autoCreateAndVerify(
+        final IDeviceID device, final List<TimeseriesMetadata> measurements) {
       verifiedDevices.add(Arrays.asList(device.getSegments()));
     }
 

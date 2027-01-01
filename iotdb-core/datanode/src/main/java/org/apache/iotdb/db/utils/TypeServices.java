@@ -3115,7 +3115,16 @@ public class TypeServices {
                     Arrays.fill(values, Binary.EMPTY_VALUE);
                     return values;
                   };
-              case OBJECT, ROW, VARIANT, UNKNOWN, VECTOR ->
+              case VARIANT ->
+                  size -> {
+                    final VariantArray values = new VariantArray(size);
+                    if (size > 0) {
+                      // clear advances the logical row count even when every slot is vacant.
+                      values.clear(size - 1);
+                    }
+                    return values;
+                  };
+              case OBJECT, ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(type.getTypeEnum().name())
                       .setChecked(true);
             };
@@ -3227,15 +3236,6 @@ public class TypeServices {
     public static final TypeService<ArrayPrefixHasher> ARRAY_PREFIX_HASHER_SERVICE =
         type ->
             switch (type.getTypeEnum()) {
-              case VARIANT ->
-                  (column, rowCount) -> {
-                    VariantArray values = (VariantArray) column;
-                    int hash = 1;
-                    for (int i = 0; i < rowCount; i++) {
-                      hash = 31 * hash + values.hashRow(i);
-                    }
-                    return hash;
-                  };
               case INT32 ->
                   (column, rowCount) -> {
                     int[] values = (int[]) column;
@@ -3307,6 +3307,15 @@ public class TypeServices {
                       for (int i = 0; i < rowCount; i++) {
                         hash = 31 * hash + Integer.hashCode(values[i]);
                       }
+                    }
+                    return hash;
+                  };
+              case VARIANT ->
+                  (column, rowCount) -> {
+                    final VariantArray values = (VariantArray) column;
+                    int hash = 1;
+                    for (int i = 0; i < rowCount; i++) {
+                      hash = 31 * hash + values.hashRow(i);
                     }
                     return hash;
                   };
@@ -3894,6 +3903,7 @@ public class TypeServices {
         PIPE_INSERT_EVENT_VALUE_LIST_TYPE_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> ignored -> type;
                   case BOOLEAN,
                       INT32,
                       INT64,
@@ -3908,7 +3918,7 @@ public class TypeServices {
                   case DATE ->
                       isDateStoredAsLocalDate ->
                           isDateStoredAsLocalDate ? type : Type.fromTsDataType(TSDataType.INT32);
-                  case ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case ROW, UNKNOWN, VECTOR ->
                       ignored -> {
                         throw new UnSupportedDataTypeException(
                                 DataNodePipeMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
@@ -4073,6 +4083,34 @@ public class TypeServices {
           : value;
     }
 
+    @FunctionalInterface
+    public interface VariantValueCopier {
+      void copy(VariantArray source, int row, Object target, int index);
+    }
+
+    public static final TypeService<VariantValueCopier> VARIANT_VALUE_COPIER_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN ->
+                  (source, row, target, index) ->
+                      ((boolean[]) target)[index] = source.getBoolean(row);
+              case INT32, DATE ->
+                  (source, row, target, index) -> ((int[]) target)[index] = source.getInt(row);
+              case INT64, TIMESTAMP ->
+                  (source, row, target, index) -> ((long[]) target)[index] = source.getLong(row);
+              case FLOAT ->
+                  (source, row, target, index) -> ((float[]) target)[index] = source.getFloat(row);
+              case DOUBLE ->
+                  (source, row, target, index) ->
+                      ((double[]) target)[index] = source.getDouble(row);
+              case TEXT, BLOB, STRING ->
+                  (source, row, target, index) ->
+                      ((Binary[]) target)[index] = source.getBinary(row);
+              case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+                  throw new UnSupportedDataTypeException(type.getTypeEnum().name())
+                      .setChecked(true);
+            };
+
     public static final TypeService<TabletValueColumnFilter>
         PIPE_TABLET_VALUE_COLUMN_FILTER_SERVICE =
             type ->
@@ -4092,7 +4130,8 @@ public class TypeServices {
                               nullValueColumnBitmap);
                   case DATE -> Pipe::filterDateValueColumn;
                   case TEXT, BLOB, STRING -> Pipe::filterBinaryValueColumn;
-                  case OBJECT, ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case VARIANT -> Pipe::filterVariantValueColumn;
+                  case OBJECT, ROW, UNKNOWN, VECTOR ->
                       (originValueColumn,
                           rowIndexList,
                           isSingleOriginValueColumn,
@@ -4105,6 +4144,33 @@ public class TypeServices {
                                 type.getTypeEnum()));
                       };
                 };
+
+    private static VariantArray filterVariantValueColumn(
+        final Object originValueColumn,
+        final List<Integer> rowIndexList,
+        final boolean isSingleOriginValueColumn,
+        final BitMap originNullValueColumnBitmap,
+        final BitMap nullValueColumnBitmap) {
+      final VariantArray values = new VariantArray(rowIndexList.size());
+      if (isSingleOriginValueColumn) {
+        if (!rowIndexList.isEmpty()) {
+          values.setValue(0, (TsPrimitiveType) originValueColumn);
+        }
+        return values;
+      }
+
+      final VariantArray source = (VariantArray) originValueColumn;
+      for (int i = 0; i < rowIndexList.size(); i++) {
+        final int row = rowIndexList.get(i);
+        if (isNullValue(originNullValueColumnBitmap, row) || source.isVacant(row)) {
+          nullValueColumnBitmap.mark(i);
+          values.clear(i);
+        } else {
+          values.appendFrom(source, row);
+        }
+      }
+      return values;
+    }
 
     private static Object filterPrimitiveValueColumn(
         final Type type,
@@ -4217,6 +4283,7 @@ public class TypeServices {
       PIPE_FIELD_TABLET_VALUE_WRITER_SERVICE.check();
       PIPE_TS_PRIMITIVE_TABLET_VALUE_WRITER_SERVICE.check();
       PIPE_BATCH_DATA_TABLET_VALUE_WRITER_SERVICE.check();
+      VARIANT_VALUE_COPIER_SERVICE.check();
       PIPE_TABLET_VALUE_COLUMN_FILTER_SERVICE.check();
     }
 

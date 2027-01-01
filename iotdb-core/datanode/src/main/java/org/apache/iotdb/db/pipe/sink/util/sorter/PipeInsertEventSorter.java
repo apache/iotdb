@@ -26,6 +26,7 @@ import org.apache.iotdb.db.utils.TypeServices;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 
 import java.lang.reflect.Array;
@@ -133,7 +134,22 @@ public class PipeInsertEventSorter {
       final Type type,
       final BitMap originalBitMap,
       final BitMap deDuplicatedBitMap) {
-    final Object deDuplicatedValues = type.createArray(Array.getLength(valueList));
+    final Object deDuplicatedValues;
+    if (valueList instanceof VariantArray) {
+      final VariantArray sourceValues = (VariantArray) valueList;
+      final VariantArray targetValues = new VariantArray(deDuplicatedSize);
+      for (int i = 0; i < deDuplicatedSize; ++i) {
+        final int sourceIndex = getLastNonnullIndex(i, originalBitMap, deDuplicatedBitMap);
+        if (deDuplicatedBitMap != null && deDuplicatedBitMap.isMarked(i)) {
+          targetValues.clear(i);
+        } else {
+          targetValues.appendFrom(sourceValues, sourceIndex);
+        }
+      }
+      return targetValues;
+    }
+
+    deDuplicatedValues = type.createArray(Array.getLength(valueList));
     for (int i = 0; i < deDuplicatedSize; i++) {
       type.copyArrayElement(
           valueList,

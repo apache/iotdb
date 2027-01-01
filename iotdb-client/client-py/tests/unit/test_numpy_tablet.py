@@ -116,10 +116,26 @@ def test_numpy_tablet_single_field_blob_records(id_type):
     assert tablet.get_binary_values() == expected.get_binary_values()
 
 
+def test_numpy_tablet_single_field_object_blob_records():
+    records = np.array(
+        [(b"longer than a pointer",), (b"c\x00de",)], dtype=[("payload", object)]
+    )
+    column = records[["payload"]]
+    tablet = NumpyTablet("root.sg.d", ["s"], [TSDataType.BLOB], [column], np.array([1, 2]))
+    records["payload"] = b"changed"
+    expected = Tablet(
+        "root.sg.d",
+        ["s"],
+        [TSDataType.BLOB],
+        [[b"longer than a pointer"], [b"c\x00de"]],
+        [1, 2],
+    )
+    assert tablet.get_binary_values() == expected.get_binary_values()
+
+
 @pytest.mark.parametrize(
     "column",
     [
-        np.array([(b"longer than a pointer",)], dtype=[("payload", object)]),
         np.array([(1, b"ab")], dtype=[("id", "i4"), ("payload", "S4")]),
     ],
 )
