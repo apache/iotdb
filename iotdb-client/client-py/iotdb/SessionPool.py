@@ -104,6 +104,8 @@ class SessionPool(object):
                 client_key=self.__pool_config.client_key,
                 connection_timeout_in_ms=self.__pool_config.connection_timeout_in_ms,
             )
+            # Set the limit on this instance before open() can call reconnect().
+            session.RETRY_NUM = self.__pool_config.max_retry
             session.sql_dialect = self.sql_dialect
             session.database = self.database
 
