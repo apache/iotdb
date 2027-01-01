@@ -174,7 +174,8 @@ public class SymbolMapper {
         ImmutableList.of(),
         node.getStep(),
         node.getHashSymbol().map(this::map),
-        node.getGroupIdSymbol().map(this::map));
+        node.getGroupIdSymbol().map(this::map),
+        map(node.getOutputGroupingKeys()));
   }
 
   public AggregationNode.Aggregation map(AggregationNode.Aggregation aggregation) {

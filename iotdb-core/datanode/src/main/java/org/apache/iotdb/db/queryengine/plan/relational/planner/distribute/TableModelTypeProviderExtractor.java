@@ -147,19 +147,17 @@ public class TableModelTypeProviderExtractor {
     @Override
     public Void visitAggregation(AggregationNode node, Void context) {
       node.getChild().accept(this, context);
-      node.getAggregations()
-          .forEach(
-              (k, v) -> beTypeProvider.putTableModelType(k, feTypeProvider.getTableModelType(k)));
+      node.getAggregations().keySet().forEach(k -> putSymbol(k, null));
+      // The input grouping keys are read raw (a variant column stays marked below the node); the
+      // materialized output grouping keys are new symbols without a variant column mark.
       node.getGroupingKeys()
           .forEach(
               k -> {
-                if ((!beTypeProvider.isSymbolExist(k))) {
-                  beTypeProvider.putTableModelType(k, feTypeProvider.getTableModelType(k));
+                if (!beTypeProvider.isSymbolExist(k)) {
+                  putSymbol(k, null);
                 }
-                // a variant grouping key is materialized to its refined superType by the
-                // aggregation, so the symbol is no longer a physical variant column above it
-                beTypeProvider.removeVariantColumnSymbol(k);
               });
+      node.getOutputGroupingKeys().forEach(k -> putSymbol(k, null));
       return null;
     }
 

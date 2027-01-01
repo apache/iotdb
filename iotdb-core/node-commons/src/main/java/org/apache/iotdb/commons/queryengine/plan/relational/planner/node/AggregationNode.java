@@ -62,6 +62,9 @@ public class AggregationNode extends SingleChildProcessNode {
   private final Step step;
   private final Optional<Symbol> hashSymbol;
   private final Optional<Symbol> groupIdSymbol;
+  // output symbols of the grouping keys; usually the input grouping key itself, but a materialized
+  // VARIANT grouping key uses a new symbol so the raw input symbol stays a variant column below
+  private final List<Symbol> outputGroupingKeys;
   private final List<Symbol> outputs;
 
   public static AggregationNode singleAggregation(
@@ -89,6 +92,30 @@ public class AggregationNode extends SingleChildProcessNode {
       Step step,
       Optional<Symbol> hashSymbol,
       Optional<Symbol> groupIdSymbol) {
+    this(
+        id,
+        source,
+        aggregations,
+        groupingSets,
+        preGroupedSymbols,
+        step,
+        hashSymbol,
+        groupIdSymbol,
+        ImmutableList.copyOf(
+            requireNonNull(groupingSets, QueryMessages.EXCEPTION_GROUPINGSETS_IS_NULL_8EE6D9BF)
+                .getGroupingKeys()));
+  }
+
+  public AggregationNode(
+      PlanNodeId id,
+      PlanNode source,
+      Map<Symbol, Aggregation> aggregations,
+      GroupingSetDescriptor groupingSets,
+      List<Symbol> preGroupedSymbols,
+      Step step,
+      Optional<Symbol> hashSymbol,
+      Optional<Symbol> groupIdSymbol,
+      List<Symbol> outputGroupingKeys) {
     super(id);
     this.child = source;
     this.aggregations =
@@ -125,8 +152,14 @@ public class AggregationNode extends SingleChildProcessNode {
             .EXCEPTION_PRE_MINUS_GROUPED_SYMBOLS_MUST_BE_A_SUBSET_OF_THE_GROUPING_KEYS_AFC6C33D);
     this.preGroupedSymbols = ImmutableList.copyOf(preGroupedSymbols);
 
+    requireNonNull(outputGroupingKeys, QueryMessages.EXCEPTION_GROUPINGKEYS_IS_NULL_90D11F0C);
+    checkArgument(
+        outputGroupingKeys.size() == groupingSets.getGroupingKeys().size(),
+        QueryMessages.EXCEPTION_GROUPING_COLUMNS_DOES_NOT_CONTAIN_GROUPID_COLUMN_83976C83);
+    this.outputGroupingKeys = ImmutableList.copyOf(outputGroupingKeys);
+
     ImmutableList.Builder<Symbol> outputs = ImmutableList.builder();
-    outputs.addAll(groupingSets.getGroupingKeys());
+    outputs.addAll(this.outputGroupingKeys);
     hashSymbol.ifPresent(outputs::add);
     outputs.addAll(aggregations.keySet());
 
@@ -135,6 +168,10 @@ public class AggregationNode extends SingleChildProcessNode {
 
   public List<Symbol> getGroupingKeys() {
     return groupingSets.getGroupingKeys();
+  }
+
+  public List<Symbol> getOutputGroupingKeys() {
+    return outputGroupingKeys;
   }
 
   public GroupingSetDescriptor getGroupingSets() {
@@ -174,7 +211,15 @@ public class AggregationNode extends SingleChildProcessNode {
   @Override
   public PlanNode clone() {
     return new AggregationNode(
-        id, null, aggregations, groupingSets, preGroupedSymbols, step, hashSymbol, groupIdSymbol);
+        id,
+        null,
+        aggregations,
+        groupingSets,
+        preGroupedSymbols,
+        step,
+        hashSymbol,
+        groupIdSymbol,
+        outputGroupingKeys);
   }
 
   @Override
@@ -242,13 +287,20 @@ public class AggregationNode extends SingleChildProcessNode {
         && Objects.equals(groupingSets, that.groupingSets)
         && Objects.equals(step, that.step)
         && Objects.equals(hashSymbol, that.hashSymbol)
-        && Objects.equals(groupIdSymbol, that.groupIdSymbol);
+        && Objects.equals(groupIdSymbol, that.groupIdSymbol)
+        && Objects.equals(outputGroupingKeys, that.outputGroupingKeys);
   }
 
   @Override
   public int hashCode() {
     return Objects.hash(
-        super.hashCode(), aggregations, groupingSets, step, hashSymbol, groupIdSymbol);
+        super.hashCode(),
+        aggregations,
+        groupingSets,
+        step,
+        hashSymbol,
+        groupIdSymbol,
+        outputGroupingKeys);
   }
 
   @Override
@@ -274,6 +326,29 @@ public class AggregationNode extends SingleChildProcessNode {
     if (groupIdSymbol.isPresent()) {
       Symbol.serialize(groupIdSymbol.get(), byteBuffer);
     }
+    serializeOutputGroupingKeys(byteBuffer);
+  }
+
+  private void serializeOutputGroupingKeys(ByteBuffer byteBuffer) {
+    boolean distinct = !outputGroupingKeys.equals(groupingSets.getGroupingKeys());
+    ReadWriteIOUtils.write(distinct, byteBuffer);
+    if (distinct) {
+      ReadWriteIOUtils.write(outputGroupingKeys.size(), byteBuffer);
+      for (Symbol symbol : outputGroupingKeys) {
+        Symbol.serialize(symbol, byteBuffer);
+      }
+    }
+  }
+
+  private void serializeOutputGroupingKeys(DataOutputStream stream) throws IOException {
+    boolean distinct = !outputGroupingKeys.equals(groupingSets.getGroupingKeys());
+    ReadWriteIOUtils.write(distinct, stream);
+    if (distinct) {
+      ReadWriteIOUtils.write(outputGroupingKeys.size(), stream);
+      for (Symbol symbol : outputGroupingKeys) {
+        Symbol.serialize(symbol, stream);
+      }
+    }
   }
 
   @Override
@@ -298,6 +373,7 @@ public class AggregationNode extends SingleChildProcessNode {
     if (groupIdSymbol.isPresent()) {
       Symbol.serialize(groupIdSymbol.get(), stream);
     }
+    serializeOutputGroupingKeys(stream);
   }
 
   public static AggregationNode deserialize(ByteBuffer byteBuffer) {
@@ -321,6 +397,14 @@ public class AggregationNode extends SingleChildProcessNode {
     if (ReadWriteIOUtils.readBool(byteBuffer)) {
       groupIdSymbol = Optional.of(Symbol.deserialize(byteBuffer));
     }
+    List<Symbol> outputGroupingKeys = groupingSetDescriptor.getGroupingKeys();
+    if (ReadWriteIOUtils.readBool(byteBuffer)) {
+      int keyCount = ReadWriteIOUtils.readInt(byteBuffer);
+      outputGroupingKeys = new ArrayList<>(keyCount);
+      while (keyCount-- > 0) {
+        outputGroupingKeys.add(Symbol.deserialize(byteBuffer));
+      }
+    }
     PlanNodeId planNodeId = PlanNodeId.deserialize(byteBuffer);
     return new AggregationNode(
         planNodeId,
@@ -330,7 +414,8 @@ public class AggregationNode extends SingleChildProcessNode {
         preGroupedSymbols,
         step,
         hashSymbol,
-        groupIdSymbol);
+        groupIdSymbol,
+        outputGroupingKeys);
   }
 
   @Override
@@ -341,8 +426,7 @@ public class AggregationNode extends SingleChildProcessNode {
   public boolean producesDistinctRows() {
     return aggregations.isEmpty()
         && !groupingSets.getGroupingKeys().isEmpty()
-        && outputs.size() == groupingSets.getGroupingKeys().size()
-        && outputs.containsAll(new HashSet<>(groupingSets.getGroupingKeys()));
+        && outputs.size() == groupingSets.getGroupingKeys().size();
   }
 
   public boolean isStreamable() {
@@ -711,6 +795,7 @@ public class AggregationNode extends SingleChildProcessNode {
     private Step step;
     private Optional<Symbol> hashSymbol;
     private Optional<Symbol> groupIdSymbol;
+    private List<Symbol> outputGroupingKeys;
 
     public Builder(AggregationNode node) {
       requireNonNull(node, QueryMessages.EXCEPTION_NODE_IS_NULL_C1479F4A);
@@ -722,6 +807,7 @@ public class AggregationNode extends SingleChildProcessNode {
       this.step = node.getStep();
       this.hashSymbol = node.getHashSymbol();
       this.groupIdSymbol = node.getGroupIdSymbol();
+      this.outputGroupingKeys = node.getOutputGroupingKeys();
     }
 
     public Builder setId(PlanNodeId id) {
@@ -770,6 +856,11 @@ public class AggregationNode extends SingleChildProcessNode {
       return this;
     }
 
+    public Builder setOutputGroupingKeys(List<Symbol> outputGroupingKeys) {
+      this.outputGroupingKeys = outputGroupingKeys;
+      return this;
+    }
+
     public AggregationNode build() {
       return new AggregationNode(
           id,
@@ -779,7 +870,8 @@ public class AggregationNode extends SingleChildProcessNode {
           preGroupedSymbols,
           step,
           hashSymbol,
-          groupIdSymbol);
+          groupIdSymbol,
+          outputGroupingKeys);
     }
   }
 }

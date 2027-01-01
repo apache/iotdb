@@ -2151,7 +2151,8 @@ public class TableDistributedPlanGenerator
                               intermediate.getPreGroupedSymbols(),
                               intermediate.getStep(),
                               intermediate.getHashSymbol(),
-                              intermediate.getGroupIdSymbol());
+                              intermediate.getGroupIdSymbol(),
+                              intermediate.getOutputGroupingKeys());
                       if (physicalAggregation.isStreamable() && childOrdering != null) {
                         nodeOrderingMap.put(planNodeId, expectedOrderingSchema);
                       }
@@ -2202,7 +2203,8 @@ public class TableDistributedPlanGenerator
                           intermediate.getPreGroupedSymbols(),
                           intermediate.getStep(),
                           intermediate.getHashSymbol(),
-                          intermediate.getGroupIdSymbol());
+                          intermediate.getGroupIdSymbol(),
+                          intermediate.getOutputGroupingKeys());
                   if (node.isStreamable() && childOrdering != null) {
                     nodeOrderingMap.put(planNodeId, expectedOrderingSchema);
                   }

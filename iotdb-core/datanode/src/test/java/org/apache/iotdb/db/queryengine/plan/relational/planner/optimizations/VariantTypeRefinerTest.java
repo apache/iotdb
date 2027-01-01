@@ -964,7 +964,7 @@ public class VariantTypeRefinerTest {
   }
 
   @Test
-  public void testGroupKeyMaterializedSymbolDropsVariantColumnMark() {
+  public void testGroupKeyMaterializedAsDistinctSymbolKeepingRawMark() {
     SymbolAllocator symbolAllocator = initialSymbolAllocator();
     Symbol countAll = new Symbol("count_all");
     symbolAllocator.newSymbol(
@@ -987,12 +987,123 @@ public class VariantTypeRefinerTest {
             Optional.empty());
     MPPQueryContext queryContext = newQueryContext();
 
-    optimize(aggregationNode, symbolAllocator, newAnalysis(), queryContext);
+    PlanNode result = optimize(aggregationNode, symbolAllocator, newAnalysis(), queryContext);
 
-    // the aggregation materializes the group key to its superType, so operators above it must not
-    // treat the symbol as a physical variant column
-    assertSame(INT64, symbolType(symbolAllocator, V));
-    assertFalse(queryContext.getTypeProvider().isVariantColumnSymbol(V));
+    assertTrue(result instanceof AggregationNode);
+    AggregationNode rewritten = (AggregationNode) result;
+    // the raw group key symbol stays a variant column below the aggregation
+    assertSame(V, rewritten.getGroupingKeys().get(0));
+    assertTrue(queryContext.getTypeProvider().isVariantColumnSymbol(V));
+    // the aggregation exposes the materialized group key through a new typed symbol
+    Symbol materializedKey = rewritten.getOutputGroupingKeys().get(0);
+    assertFalse(V.equals(materializedKey));
+    assertSame(INT64, symbolType(symbolAllocator, materializedKey));
+    assertFalse(queryContext.getTypeProvider().isVariantColumnSymbol(materializedKey));
+    assertSame(materializedKey, rewritten.getOutputSymbols().get(0));
+  }
+
+  @Test
+  public void testGroupKeyMaterializationSurvivesAggregationSplit() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol countAll = symbolAllocator.newSymbol("count_all", INT64);
+    Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+    aggregations.put(
+        countAll, aggregation("count", Collections.emptyList(), Collections.emptyList()));
+    AggregationNode aggregationNode =
+        new AggregationNode(
+            new PlanNodeId("aggregation"),
+            scanWithSummary(int64Summary()),
+            aggregations,
+            AggregationNode.singleGroupingSet(ImmutableList.of(V)),
+            Collections.emptyList(),
+            AggregationNode.Step.SINGLE,
+            Optional.empty(),
+            Optional.empty());
+    MPPQueryContext queryContext = newQueryContext();
+    PlanNode result = optimize(aggregationNode, symbolAllocator, newAnalysis(), queryContext);
+    AggregationNode rewritten = (AggregationNode) result;
+    Symbol materializedKey = rewritten.getOutputGroupingKeys().get(0);
+
+    org.apache.tsfile.utils.Pair<AggregationNode, AggregationNode> split =
+        Util.split(rewritten, symbolAllocator, new QueryId("split"));
+
+    AggregationNode partial = split.right;
+    AggregationNode finalNode = split.left;
+    assertSame(V, partial.getGroupingKeys().get(0));
+    Symbol intermediateKey = partial.getOutputGroupingKeys().get(0);
+    assertFalse(intermediateKey.equals(V));
+    assertFalse(intermediateKey.equals(materializedKey));
+    assertSame(intermediateKey, finalNode.getGroupingKeys().get(0));
+    assertSame(materializedKey, finalNode.getOutputGroupingKeys().get(0));
+    assertSame(materializedKey, finalNode.getOutputSymbols().get(0));
+  }
+
+  @Test
+  public void testMaterializedGroupKeyReplacesReferencesAboveOnly() {
+    SymbolAllocator symbolAllocator = initialSymbolAllocator();
+    Symbol aliasBelow = symbolAllocator.newSymbol("alias_below", VARIANT);
+    Symbol countAll = symbolAllocator.newSymbol("count_all", INT64);
+    Symbol aliasAbove = symbolAllocator.newSymbol("alias_above", VARIANT);
+    Map<Symbol, AggregationNode.Aggregation> aggregations = new LinkedHashMap<>();
+    aggregations.put(
+        countAll, aggregation("count", Collections.emptyList(), Collections.emptyList()));
+
+    DeviceTableScanNode scan = scanWithSummary(int64Summary());
+    ProjectNode projectBelow =
+        new ProjectNode(
+            new PlanNodeId("project_below"),
+            scan,
+            new Assignments(ImmutableMap.of(aliasBelow, new SymbolReference("v"))));
+    AggregationNode aggregationNode =
+        new AggregationNode(
+            new PlanNodeId("aggregation"),
+            projectBelow,
+            aggregations,
+            AggregationNode.singleGroupingSet(ImmutableList.of(aliasBelow)),
+            Collections.emptyList(),
+            AggregationNode.Step.SINGLE,
+            Optional.empty(),
+            Optional.empty());
+    ProjectNode projectAbove =
+        new ProjectNode(
+            new PlanNodeId("project_above"),
+            aggregationNode,
+            new Assignments(
+                ImmutableMap.of(
+                    aliasAbove,
+                    new ArithmeticBinaryExpression(
+                        ArithmeticBinaryExpression.Operator.ADD,
+                        new SymbolReference("alias_below"),
+                        new LongLiteral("1")))));
+    OutputNode output =
+        new OutputNode(
+            new PlanNodeId("output"),
+            projectAbove,
+            List.of("alias_above", "count_all"),
+            ImmutableList.of(aliasAbove, countAll));
+    MPPQueryContext queryContext = newQueryContext();
+
+    PlanNode result = optimize(output, symbolAllocator, newAnalysis(), queryContext);
+
+    Symbol materializedKey =
+        symbolAllocator.getTypes().allTableModelTypes().keySet().stream()
+            .filter(symbol -> symbol.getName().startsWith("alias_below$mat"))
+            .findFirst()
+            .orElseThrow();
+    // below the aggregation the alias remains a variant column
+    assertTrue(queryContext.getTypeProvider().isVariantColumnSymbol(aliasBelow));
+    assertFalse(queryContext.getTypeProvider().isVariantColumnSymbol(materializedKey));
+    // above the aggregation the reference to the raw alias is rewritten to the typed symbol
+    OutputNode rewrittenOutput = (OutputNode) result;
+    ProjectNode rewrittenProjectAbove = (ProjectNode) rewrittenOutput.getChild();
+    Expression aboveValue = rewrittenProjectAbove.getAssignments().get(aliasAbove);
+    assertTrue(aboveValue instanceof ArithmeticBinaryExpression);
+    Expression aboveLeft = ((ArithmeticBinaryExpression) aboveValue).getLeft();
+    assertTrue(aboveLeft instanceof SymbolReference);
+    assertEquals(materializedKey.getName(), ((SymbolReference) aboveLeft).getName());
+    AggregationNode rewrittenAggregation = (AggregationNode) rewrittenProjectAbove.getChild();
+    assertEquals(materializedKey, rewrittenAggregation.getOutputGroupingKeys().get(0));
+    assertFalse(queryContext.getTypeProvider().isVariantColumnSymbol(aliasAbove));
   }
 
   @Test

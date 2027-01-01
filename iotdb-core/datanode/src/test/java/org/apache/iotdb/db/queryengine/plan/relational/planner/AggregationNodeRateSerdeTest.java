@@ -89,4 +89,47 @@ public class AggregationNodeRateSerdeTest {
     assertTrue(
         deserializedAggregationNode.getAggregations().get(output).isInputOrderedByTimeAscending());
   }
+
+  @Test
+  public void testOutputGroupingKeysSurviveSerialization() throws Exception {
+    Symbol groupKey = new Symbol("v");
+    Symbol outputGroupKey = new Symbol("v$mat");
+    Symbol output = new Symbol("count_all");
+    ResolvedFunction count =
+        new ResolvedFunction(
+            new BoundSignature(
+                "count",
+                TypeFactory.getType(TSDataType.INT64),
+                ImmutableList.of(TypeFactory.getType(TSDataType.INT64))),
+            new FunctionId("count"),
+            FunctionKind.AGGREGATE,
+            true,
+            FunctionNullability.getAggregationFunctionNullability(1));
+    AggregationNode node =
+        new AggregationNode(
+            new PlanNodeId("aggregation"),
+            null,
+            ImmutableMap.of(
+                output,
+                new AggregationNode.Aggregation(
+                    count,
+                    ImmutableList.of(new SymbolReference("v")),
+                    false,
+                    Optional.empty(),
+                    Optional.empty(),
+                    Optional.empty())),
+            AggregationNode.singleGroupingSet(ImmutableList.of(groupKey)),
+            Collections.emptyList(),
+            AggregationNode.Step.SINGLE,
+            Optional.empty(),
+            Optional.empty(),
+            ImmutableList.of(outputGroupKey));
+
+    AggregationNode deserialized =
+        (AggregationNode) PlanNodeDeserializeHelper.deserialize(node.serializeToByteBuffer());
+
+    assertEquals(ImmutableList.of(groupKey), deserialized.getGroupingKeys());
+    assertEquals(ImmutableList.of(outputGroupKey), deserialized.getOutputGroupingKeys());
+    assertEquals(outputGroupKey, deserialized.getOutputSymbols().get(0));
+  }
 }

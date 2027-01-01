@@ -25,6 +25,7 @@ import org.apache.iotdb.calc.utils.constant.SqlConstant;
 import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.common.SessionInfo;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNode;
+import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.PlanNodeId;
 import org.apache.iotdb.commons.queryengine.plan.planner.plan.node.TableScanNode;
 import org.apache.iotdb.commons.queryengine.plan.relational.analyzer.NodeRef;
 import org.apache.iotdb.commons.queryengine.plan.relational.function.FunctionKind;
@@ -170,7 +171,13 @@ public class VariantTypeRefiner implements PlanOptimizer {
   @Override
   public PlanNode optimize(PlanNode plan, Context context) {
     if (context.getQueryContext().hasVariantColumn()) {
-      plan.accept(new Refiner(context), null);
+      Refiner refiner = new Refiner(context);
+      plan.accept(refiner, null);
+      if (!refiner.symbolReplacements.isEmpty()) {
+        plan =
+            new UnaliasSymbolReferences(context.getMetadata())
+                .replaceSymbols(plan, refiner.symbolReplacements);
+      }
     }
     return plan;
   }
@@ -189,6 +196,14 @@ public class VariantTypeRefiner implements PlanOptimizer {
     // Computed outputs whose type was re-inferred; raw VARIANT column outputs are not included
     // and keep their analyzed VARIANT type in the response header.
     private final Set<Symbol> refinedSymbols = new HashSet<>();
+
+    // Grouping keys materialized to their superType by an AggregationNode; once materialized the
+    // original symbol is no longer a variant column for the operators above the aggregation.
+    private final Set<Symbol> materializedSymbols = new HashSet<>();
+
+    // Aggregation output grouping key replacements: old raw variant symbol -> new materialized
+    // symbol, applied to the plan above the aggregation after refinement.
+    private final Map<PlanNodeId, Map<Symbol, Symbol>> symbolReplacements = new HashMap<>();
 
     private Refiner(PlanOptimizer.Context context) {
       this.context = context;
@@ -325,13 +340,25 @@ public class VariantTypeRefiner implements PlanOptimizer {
       for (Symbol groupingKey : aggregationNode.getGroupingKeys()) {
         VariantValidator.validateKey(symbolType(groupingKey), "GROUP BY");
       }
-      // a variant column group key is materialized with its declared (refined) type, so the
-      // response header follows the superType like the other computed outputs, and the symbol is
-      // no longer a physical variant column above this node
+      // A variant column group key is materialized with its declared (refined) type by the
+      // aggregation. Keep the input symbol marked as a physical variant column (it is read raw
+      // below the node), and expose the materialized output through a new symbol so the operators
+      // above the node see a typed column while the raw symbol stays untouched below.
       for (Symbol groupingKey : aggregationNode.getGroupingKeys()) {
-        if (queryTypeProvider.isVariantColumnSymbol(groupingKey)) {
-          refinedSymbols.add(groupingKey);
-          queryTypeProvider.removeVariantColumnSymbol(groupingKey);
+        if (queryTypeProvider.isVariantColumnSymbol(groupingKey)
+            && !materializedSymbols.contains(groupingKey)) {
+          Type refinedType = symbolType(groupingKey);
+          if (refinedType != null && !VARIANT.equals(refinedType)) {
+            Symbol materializedKey =
+                symbolAllocator.newSymbol(groupingKey.getName(), refinedType, "mat");
+            symbolReplacements
+                .computeIfAbsent(aggregationNode.getPlanNodeId(), id -> new HashMap<>())
+                .put(groupingKey, materializedKey);
+            materializedSymbols.add(groupingKey);
+            // the response header uses the materialized output symbol after the replacement pass
+            refinedSymbols.add(groupingKey);
+            refinedSymbols.add(materializedKey);
+          }
         }
       }
       return null;
@@ -862,7 +889,8 @@ public class VariantTypeRefiner implements PlanOptimizer {
                   // an alias is not a computed output, so the response header keeps its analyzed
                   // VARIANT type
                   Symbol source = Symbol.from(reference);
-                  if (queryTypeProvider.isVariantColumnSymbol(source)) {
+                  if (queryTypeProvider.isVariantColumnSymbol(source)
+                      && !materializedSymbols.contains(source)) {
                     // the alias passes the variant column through
                     queryTypeProvider.putVariantColumnSymbol(symbol);
                   }

@@ -38,6 +38,7 @@ import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Pair;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -97,25 +98,58 @@ public class Util {
               Optional.empty()));
     }
 
+    List<Symbol> groupingKeys = node.getGroupingKeys();
+    List<Symbol> outputGroupingKeys = node.getOutputGroupingKeys();
+    AggregationNode.GroupingSetDescriptor partialGroupingSets = node.getGroupingSets();
+    AggregationNode.GroupingSetDescriptor finalGroupingSets = node.getGroupingSets();
+    List<Symbol> partialOutputGroupingKeys = groupingKeys;
+    List<Symbol> finalOutputGroupingKeys = outputGroupingKeys;
+    List<Symbol> finalPreGroupedSymbols = node.getPreGroupedSymbols();
+    if (!outputGroupingKeys.equals(groupingKeys)) {
+      // The grouping key is materialized to a typed column by the aggregation; keep the raw input
+      // symbol below the partial aggregation and propagate a distinct typed symbol to the final
+      // aggregation and above.
+      List<Symbol> intermediateGroupingKeys = new ArrayList<>(groupingKeys.size());
+      for (int i = 0; i < groupingKeys.size(); i++) {
+        Symbol outputKey = outputGroupingKeys.get(i);
+        intermediateGroupingKeys.add(
+            symbolAllocator.newSymbol(
+                outputKey.getName(),
+                symbolAllocator.getTypes().getTableModelType(outputKey),
+                "partial"));
+      }
+      partialGroupingSets =
+          AggregationNode.groupingSets(
+              groupingKeys, node.getGroupingSetCount(), node.getGlobalGroupingSets());
+      finalGroupingSets =
+          AggregationNode.groupingSets(
+              intermediateGroupingKeys, node.getGroupingSetCount(), node.getGlobalGroupingSets());
+      partialOutputGroupingKeys = intermediateGroupingKeys;
+      finalOutputGroupingKeys = outputGroupingKeys;
+      finalPreGroupedSymbols = ImmutableList.of();
+    }
+
     return new Pair<>(
         new AggregationNode(
             node.getPlanNodeId(),
             null,
             finalAggregation,
-            node.getGroupingSets(),
-            node.getPreGroupedSymbols(),
+            finalGroupingSets,
+            finalPreGroupedSymbols,
             FINAL,
             node.getHashSymbol(),
-            node.getGroupIdSymbol()),
+            node.getGroupIdSymbol(),
+            finalOutputGroupingKeys),
         new AggregationNode(
             queryId.genPlanNodeId(),
             null,
             intermediateAggregation,
-            node.getGroupingSets(),
+            partialGroupingSets,
             node.getPreGroupedSymbols(),
             node.getStep() == SINGLE ? PARTIAL : INTERMEDIATE,
             node.getHashSymbol(),
-            node.getGroupIdSymbol()));
+            node.getGroupIdSymbol(),
+            partialOutputGroupingKeys));
   }
 
   /**
