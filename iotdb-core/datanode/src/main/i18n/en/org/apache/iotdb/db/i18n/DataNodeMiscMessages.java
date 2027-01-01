@@ -2038,4 +2038,7 @@ public final class DataNodeMiscMessages {
   public static final String
       EXCEPTION_DECODED_TABLET_ALLOCATION_ARG_BYTES_EXCEEDS_REMAINING_BUDGET_ARG_BYTES_E1B36295 =
           "Decoded tablet allocation %s bytes exceeds remaining budget %s bytes";
+  public static final String
+      EXCEPTION_INVALID_MQTT_MAX_CONNECTION_VALUE_ARG_EXPECTED_A_POSITIVE_INTEGER_2A2D09AD =
+          "Invalid mqtt_max_connection value '%s'. Expected a positive integer.";
 }

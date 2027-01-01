@@ -42,6 +42,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -85,8 +87,11 @@ public final class MqttSessionRegistry {
   private final LongConsumer queryCleanup;
   private final long cleanupDelayMillis;
   private final long connectCompletionTimeoutMillis;
+  private final int maxConnection;
   private final ScheduledExecutorService cleanupExecutor;
   private final AtomicLong nextGenerationId = new AtomicLong();
+  private final AtomicInteger connectionCount = new AtomicInteger();
+  private final AtomicBoolean shuttingDown = new AtomicBoolean();
   private final ConcurrentHashMap<String, ClientSessions> clientIdToSessions =
       new ConcurrentHashMap<>();
 
@@ -101,7 +106,8 @@ public final class MqttSessionRegistry {
         currentToken,
         queryId -> Coordinator.getInstance().cleanupQueryExecution(queryId),
         DEFAULT_CLEANUP_DELAY_MILLIS,
-        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS,
+        config.getMqttMaxConnection());
   }
 
   MqttSessionRegistry(
@@ -115,7 +121,8 @@ public final class MqttSessionRegistry {
         null,
         queryCleanup,
         cleanupDelayMillis,
-        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS);
+        DEFAULT_CONNECT_COMPLETION_TIMEOUT_MILLIS,
+        Integer.MAX_VALUE);
   }
 
   MqttSessionRegistry(
@@ -125,12 +132,31 @@ public final class MqttSessionRegistry {
       LongConsumer queryCleanup,
       long cleanupDelayMillis,
       long connectCompletionTimeoutMillis) {
+    this(
+        sessionManager,
+        sqlDialect,
+        currentToken,
+        queryCleanup,
+        cleanupDelayMillis,
+        connectCompletionTimeoutMillis,
+        Integer.MAX_VALUE);
+  }
+
+  MqttSessionRegistry(
+      SessionManager sessionManager,
+      SqlDialect sqlDialect,
+      Function<String, String> currentToken,
+      LongConsumer queryCleanup,
+      long cleanupDelayMillis,
+      long connectCompletionTimeoutMillis,
+      int maxConnection) {
     this.sessionManager = sessionManager;
     this.sqlDialect = sqlDialect;
     this.currentToken = currentToken;
     this.queryCleanup = queryCleanup;
     this.cleanupDelayMillis = cleanupDelayMillis;
     this.connectCompletionTimeoutMillis = connectCompletionTimeoutMillis;
+    this.maxConnection = maxConnection;
     this.cleanupExecutor =
         Executors.newSingleThreadScheduledExecutor(
             runnable -> {
@@ -185,27 +211,92 @@ public final class MqttSessionRegistry {
    * for this login and must be the same reference that Moquette later passes to the interceptor
    * callbacks.
    *
-   * @return true if the session was created, false if the login failed
+   * @return true if the session was created, false if login failed or the MQTT connection limit was
+   *     reached
    */
   public boolean login(String clientId, String username, String password) {
-    MqttClientSession session = createAndLoginSession(clientId, username, password);
-    if (session == null) {
+    AtomicReference<SlotReservation> reservationRef = new AtomicReference<>();
+    AtomicBoolean connectionLimitReached = new AtomicBoolean();
+    clientIdToSessions.compute(
+        clientId,
+        (ignored, sessions) -> {
+          if (shuttingDown.get()) {
+            return sessions;
+          }
+          ConnectionSlot connectionSlot =
+              sessions == null ? null : sessions.retainConnectionSlot(username);
+          if (connectionSlot == null) {
+            if (!tryAcquireConnectionSlot()) {
+              connectionLimitReached.set(true);
+              LOG.warn(
+                  MqttMessages
+                      .LOG_MQTT_CONNECTION_LIMIT_REACHED_FOR_CLIENT_ARG_MAXIMUM_CONNECTIONS_ARG_5ABA712C,
+                  clientId,
+                  maxConnection);
+              return sessions;
+            }
+            connectionSlot = new ConnectionSlot(connectionCount);
+          }
+          SlotReservation reservation = new SlotReservation(username, connectionSlot);
+          ClientSessions result = sessions == null ? new ClientSessions() : sessions;
+          result.addReservation(reservation);
+          reservationRef.set(reservation);
+          return result;
+        });
+    if (connectionLimitReached.get()) {
       return false;
     }
+    SlotReservation reservation = reservationRef.get();
+    if (reservation == null) {
+      return false;
+    }
+    // The shutdown check inside the compute block may have raced with a concurrent shutdown.
+    if (shuttingDown.get()) {
+      releaseReservation(clientId, reservation);
+      return false;
+    }
+
+    // Logging in validates the password and may contact the ConfigNode, so it must not run while
+    // holding the per-client map lock. The reservation already owns a connection slot and lets
+    // overlapping logins for the same client ID and user share it.
+    MqttClientSession session;
+    try {
+      session = createAndLoginSession(clientId, username, password);
+    } catch (RuntimeException | Error e) {
+      releaseReservation(clientId, reservation);
+      throw e;
+    }
+    if (session == null) {
+      releaseReservation(clientId, reservation);
+      return false;
+    }
+
     AtomicReference<SessionGeneration> generationRef = new AtomicReference<>();
     clientIdToSessions.compute(
         clientId,
         (ignored, sessions) -> {
           ClientSessions result = sessions == null ? new ClientSessions() : sessions;
+          if (!result.removeReservation(reservation)) {
+            // The registry was shut down and already released the reservation's slot.
+            return result.isEmpty() ? null : result;
+          }
           // Allocate the ID under the per-client compute lock so deque order, which callers treat
           // as generation order, always matches the monotonically increasing ID order.
           SessionGeneration newGeneration =
-              new SessionGeneration(nextGenerationId.incrementAndGet(), session, username);
+              new SessionGeneration(
+                  nextGenerationId.incrementAndGet(),
+                  session,
+                  username,
+                  reservation.connectionSlot);
           result.add(newGeneration);
           generationRef.set(newGeneration);
           return result;
         });
     SessionGeneration generation = generationRef.get();
+    if (generation == null) {
+      closeSession(session);
+      return false;
+    }
     try {
       cleanupExecutor.schedule(
           () -> cleanupIncompleteConnection(clientId, generation),
@@ -215,6 +306,30 @@ public final class MqttSessionRegistry {
       cleanupGeneration(clientId, generation);
       return false;
     }
+    return true;
+  }
+
+  private void releaseReservation(String clientId, SlotReservation reservation) {
+    boolean[] removed = new boolean[1];
+    clientIdToSessions.computeIfPresent(
+        clientId,
+        (ignored, sessions) -> {
+          removed[0] = sessions.removeReservation(reservation);
+          return sessions.isEmpty() ? null : sessions;
+        });
+    if (removed[0]) {
+      reservation.connectionSlot.release();
+    }
+  }
+
+  private boolean tryAcquireConnectionSlot() {
+    int currentCount;
+    do {
+      currentCount = connectionCount.get();
+      if (currentCount >= maxConnection) {
+        return false;
+      }
+    } while (!connectionCount.compareAndSet(currentCount, currentCount + 1));
     return true;
   }
 
@@ -285,6 +400,7 @@ public final class MqttSessionRegistry {
             () -> reconcileConfirmed(clientId, sessions, List.of(candidate), null),
             connectCompletionTimeoutMillis);
       } else if (!candidate.matchesConnectToken(owner) && sessions.disconnectActive(candidate)) {
+        candidate.releaseConnectionSlot();
         scheduleCleanup(() -> cleanupGeneration(clientId, candidate));
       }
     }
@@ -346,6 +462,7 @@ public final class MqttSessionRegistry {
     if (generation == null) {
       return;
     }
+    generation.releaseConnectionSlot();
     scheduleCleanup(() -> cleanupGeneration(clientId, generation));
     // The replacement can disconnect before its own CONNECT callback is delivered.
     if (!generation.active) {
@@ -362,6 +479,7 @@ public final class MqttSessionRegistry {
           return sessions.isEmpty() ? null : sessions;
         });
     if (removed[0]) {
+      generation.releaseConnectionSlot();
       closeSession(generation.session);
     }
   }
@@ -406,14 +524,24 @@ public final class MqttSessionRegistry {
 
   /** Stops pending cleanup tasks and closes all remaining sessions. */
   public void shutdown() {
+    shuttingDown.set(true);
     cleanupExecutor.shutdownNow();
-    List<MqttClientSession> sessions = new ArrayList<>();
-    for (ClientSessions clientSessions : clientIdToSessions.values()) {
-      sessions.addAll(clientSessions.removeAll());
+    List<SessionGeneration> generations = new ArrayList<>();
+    List<SlotReservation> reservations = new ArrayList<>();
+    for (String clientId : new ArrayList<>(clientIdToSessions.keySet())) {
+      clientIdToSessions.computeIfPresent(
+          clientId,
+          (ignored, sessions) -> {
+            sessions.detachAll(generations, reservations);
+            return null;
+          });
     }
-    clientIdToSessions.clear();
-    for (MqttClientSession session : sessions) {
-      closeSession(session);
+    for (SessionGeneration generation : generations) {
+      generation.releaseConnectionSlot();
+      closeSession(generation.session);
+    }
+    for (SlotReservation reservation : reservations) {
+      reservation.connectionSlot.release();
     }
   }
 
@@ -421,15 +549,29 @@ public final class MqttSessionRegistry {
     private final long id;
     private final MqttClientSession session;
     private final String connectToken;
+    private final ConnectionSlot connectionSlot;
+    private final AtomicBoolean connectionSlotReleased = new AtomicBoolean();
     private boolean active;
     private boolean disconnected;
     private boolean cleanDisconnectNotified;
     private boolean connectionLostNotified;
 
-    private SessionGeneration(long id, MqttClientSession session, String connectToken) {
+    private SessionGeneration(
+        long id, MqttClientSession session, String connectToken, ConnectionSlot connectionSlot) {
       this.id = id;
       this.session = session;
       this.connectToken = connectToken;
+      this.connectionSlot = connectionSlot;
+    }
+
+    private void releaseConnectionSlot() {
+      if (connectionSlotReleased.compareAndSet(false, true)) {
+        connectionSlot.release();
+      }
+    }
+
+    private boolean retainConnectionSlot() {
+      return !connectionSlotReleased.get() && connectionSlot.tryRetain();
     }
 
     private boolean matchesConnectToken(String token) {
@@ -452,8 +594,46 @@ public final class MqttSessionRegistry {
     }
   }
 
+  /** A connection slot held by a login that has not created its session generation yet. */
+  private static final class SlotReservation {
+    private final String username;
+    private final ConnectionSlot connectionSlot;
+
+    private SlotReservation(String username, ConnectionSlot connectionSlot) {
+      this.username = username;
+      this.connectionSlot = connectionSlot;
+    }
+  }
+
+  private static final class ConnectionSlot {
+    private final AtomicInteger connectionCount;
+    private final AtomicInteger references = new AtomicInteger(1);
+
+    private ConnectionSlot(AtomicInteger connectionCount) {
+      this.connectionCount = connectionCount;
+    }
+
+    private boolean tryRetain() {
+      int currentReferences;
+      do {
+        currentReferences = references.get();
+        if (currentReferences == 0) {
+          return false;
+        }
+      } while (!references.compareAndSet(currentReferences, currentReferences + 1));
+      return true;
+    }
+
+    private void release() {
+      if (references.decrementAndGet() == 0) {
+        connectionCount.decrementAndGet();
+      }
+    }
+  }
+
   private static final class ClientSessions {
     private final Deque<SessionGeneration> generations = new ArrayDeque<>();
+    private final List<SlotReservation> reservations = new ArrayList<>();
 
     // A delayed CONNECT can arrive after the newer generation has already been removed.
     private boolean overlapped;
@@ -461,6 +641,35 @@ public final class MqttSessionRegistry {
     private synchronized void add(SessionGeneration generation) {
       overlapped |= !generations.isEmpty();
       generations.addLast(generation);
+    }
+
+    private synchronized void addReservation(SlotReservation reservation) {
+      reservations.add(reservation);
+    }
+
+    private synchronized boolean removeReservation(SlotReservation reservation) {
+      return reservations.remove(reservation);
+    }
+
+    private synchronized ConnectionSlot retainConnectionSlot(String username) {
+      var iterator = generations.descendingIterator();
+      while (iterator.hasNext()) {
+        SessionGeneration generation = iterator.next();
+        // A slot may only be shared by overlapping logins for the same authenticated user.
+        if (!generation.disconnected
+            && username.equals(generation.session.getUsername())
+            && generation.retainConnectionSlot()) {
+          return generation.connectionSlot;
+        }
+      }
+      // An in-progress login has no generation yet; share its reserved slot only with overlapping
+      // logins for the same authenticated user.
+      for (SlotReservation reservation : reservations) {
+        if (username.equals(reservation.username) && reservation.connectionSlot.tryRetain()) {
+          return reservation.connectionSlot;
+        }
+      }
+      return null;
     }
 
     private synchronized MqttClientSession getCurrentSession() {
@@ -568,16 +777,15 @@ public final class MqttSessionRegistry {
     }
 
     private synchronized boolean isEmpty() {
-      return generations.isEmpty();
+      return generations.isEmpty() && reservations.isEmpty();
     }
 
-    private synchronized List<MqttClientSession> removeAll() {
-      List<MqttClientSession> sessions = new ArrayList<>(generations.size());
-      for (SessionGeneration generation : generations) {
-        sessions.add(generation.session);
-      }
+    private synchronized void detachAll(
+        List<SessionGeneration> detachedGenerations, List<SlotReservation> detachedReservations) {
+      detachedGenerations.addAll(generations);
       generations.clear();
-      return sessions;
+      detachedReservations.addAll(reservations);
+      reservations.clear();
     }
   }
 }

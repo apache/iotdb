@@ -2495,6 +2495,14 @@ mqtt_port=1883
 # Datatype: int
 mqtt_handler_pool_size=1
 
+# Maximum number of simultaneous MQTT connections accepted by this DataNode. Must be positive.
+# When the limit is reached, a connection with a new client ID is rejected. A client that
+# reconnects with an existing client ID and the same authenticated user takes over that client's
+# connection slot.
+# effectiveMode: restart
+# Datatype: int
+mqtt_max_connection=1000
+
 # the mqtt message payload formatter.
 # effectiveMode: restart
 # Options: [json, line]

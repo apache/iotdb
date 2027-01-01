@@ -58,6 +58,8 @@ public interface DataNodeConfig {
 
   DataNodeConfig setMqttHandlerPoolSize(int mqttHandlerPoolSize);
 
+  DataNodeConfig setMqttMaxConnection(int mqttMaxConnection);
+
   DataNodeConfig setLoadLastCacheStrategy(String strategyName);
 
   DataNodeConfig setCacheLastValuesForLoad(boolean cacheLastValuesForLoad);

@@ -87,5 +87,8 @@ public final class MqttMessages {
   public static final String EXCEPTION_FAILED_TO_BIND_MOQUETTE_INTERNAL_SESSION_LOOKUP_FOR_MQTT_CONNECTION_CLEANUP_79E207C8 = "绑定用于 MQTT 连接清理的 Moquette 内部会话查询失败。";
   public static final String EXCEPTION_FAILED_TO_QUERY_MOQUETTE_SESSION_STATE_FOR_MQTT_CLIENT_ARG_77525A73 = "查询 MQTT 客户端 %s 的 Moquette 会话状态失败。";
   public static final String LOG_FAILED_TO_CHECK_THE_MQTT_CONNECTION_FOR_CLIENT_ARG_RETRYING_CLEANUP_9D645EE3 = "检查 MQTT 客户端 {} 的连接时出错，将重试清理。";
+  public static final String
+      LOG_MQTT_CONNECTION_LIMIT_REACHED_FOR_CLIENT_ARG_MAXIMUM_CONNECTIONS_ARG_5ABA712C =
+          "MQTT 客户端 {} 已达到连接数上限，最大连接数为 {}。";
 
 }

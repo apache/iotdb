@@ -1987,4 +1987,7 @@ public final class DataNodeMiscMessages {
   public static final String
       EXCEPTION_THE_FIRST_RESPONSE_OF_A_FRAGMENTED_FAST_LAST_RESULT_MUST_NOT_BE_COMPLETE_DEF121D5 =
           "分片的 Fast LAST 结果的首个响应不能是完整的";
+  public static final String
+      EXCEPTION_INVALID_MQTT_MAX_CONNECTION_VALUE_ARG_EXPECTED_A_POSITIVE_INTEGER_2A2D09AD =
+          "mqtt_max_connection 的值 '%s' 无效，应为正整数。";
 }

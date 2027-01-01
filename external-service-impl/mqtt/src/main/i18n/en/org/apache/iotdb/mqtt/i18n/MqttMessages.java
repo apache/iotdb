@@ -101,5 +101,8 @@ public final class MqttMessages {
   public static final String EXCEPTION_FAILED_TO_BIND_MOQUETTE_INTERNAL_SESSION_LOOKUP_FOR_MQTT_CONNECTION_CLEANUP_79E207C8 = "Failed to bind Moquette internal session lookup for MQTT connection cleanup.";
   public static final String EXCEPTION_FAILED_TO_QUERY_MOQUETTE_SESSION_STATE_FOR_MQTT_CLIENT_ARG_77525A73 = "Failed to query Moquette session state for MQTT client %s.";
   public static final String LOG_FAILED_TO_CHECK_THE_MQTT_CONNECTION_FOR_CLIENT_ARG_RETRYING_CLEANUP_9D645EE3 = "Failed to check the MQTT connection for client {}. Retrying cleanup.";
+  public static final String
+      LOG_MQTT_CONNECTION_LIMIT_REACHED_FOR_CLIENT_ARG_MAXIMUM_CONNECTIONS_ARG_5ABA712C =
+          "MQTT connection limit reached for client {}. Maximum connections: {}.";
 
 }
