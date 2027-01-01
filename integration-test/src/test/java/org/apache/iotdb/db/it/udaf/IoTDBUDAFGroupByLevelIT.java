@@ -84,6 +84,8 @@ public class IoTDBUDAFGroupByLevelIT {
           "CREATE FUNCTION count_udaf AS 'org.apache.iotdb.db.query.udf.example.UDAFCount'");
       statement.execute(
           "CREATE FUNCTION sum_udaf AS 'org.apache.iotdb.db.query.udf.example.UDAFSum'");
+      statement.execute(
+          "CREATE FUNCTION count_range_udaf AS 'org.apache.iotdb.db.query.udf.example.UDAFCountRange'");
     } catch (SQLException throwable) {
       fail(throwable.getMessage());
     }
@@ -490,6 +492,67 @@ public class IoTDBUDAFGroupByLevelIT {
         Assert.assertEquals(countUDAF("root.*.*.status"), metaData.getColumnName(1));
         Assert.assertEquals(2, metaData.getColumnCount());
       }
+    }
+  }
+
+  @Test
+  public void UDAFGroupByLevelWithAttributesTest() throws SQLException {
+    try (Connection connection = EnvFactory.getEnv().getConnection();
+        Statement statement = connection.createStatement()) {
+      try (ResultSet resultSet =
+          statement.executeQuery(
+              "SELECT count_range_udaf(temperature, \"min\"=\"50\") "
+                  + "FROM root.sg1.* "
+                  + "GROUP BY LEVEL=1")) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(
+            "2", resultSet.getString("count_range_udaf(root.sg1.*.temperature, \"min\"=\"50\")"));
+        Assert.assertFalse(resultSet.next());
+      }
+
+      try (ResultSet resultSet =
+          statement.executeQuery(
+              "SELECT count_range_udaf(temperature, \"min\"=\"50\", \"max\"=\"100\") "
+                  + "FROM root.*.* "
+                  + "GROUP BY LEVEL=0")) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals(
+            "4",
+            resultSet.getString(
+                "count_range_udaf(root.*.*.temperature, \"min\"=\"50\", \"max\"=\"100\")"));
+        Assert.assertFalse(resultSet.next());
+      }
+
+      try (ResultSet resultSet =
+          statement.executeQuery(
+              "SELECT count_range_udaf(temperature, \"min\"=\"50\") AS ge_50, "
+                  + "count_range_udaf(temperature, \"max\"=\"50\") AS le_50 "
+                  + "FROM root.sg1.* "
+                  + "GROUP BY LEVEL=1")) {
+        Assert.assertTrue(resultSet.next());
+        Assert.assertEquals("2", resultSet.getString("ge_50"));
+        Assert.assertEquals("3", resultSet.getString("le_50"));
+        Assert.assertFalse(resultSet.next());
+      }
+
+      String[] expectedSliding =
+          new String[] {"0,0", "100,1", "200,2", "300,1", "400,0", "500,1", "600,2", "700,1"};
+      int cnt = 0;
+      try (ResultSet resultSet =
+          statement.executeQuery(
+              "SELECT count_range_udaf(temperature, \"min\"=\"40\") "
+                  + "FROM root.sg1.* "
+                  + "GROUP BY ([0, 800), 200ms, 100ms), LEVEL=1")) {
+        while (resultSet.next()) {
+          String actual =
+              resultSet.getString(ColumnHeaderConstant.TIME)
+                  + ","
+                  + resultSet.getString("count_range_udaf(root.sg1.*.temperature, \"min\"=\"40\")");
+          Assert.assertEquals(expectedSliding[cnt], actual);
+          cnt++;
+        }
+      }
+      Assert.assertEquals(expectedSliding.length, cnt);
     }
   }
 }
