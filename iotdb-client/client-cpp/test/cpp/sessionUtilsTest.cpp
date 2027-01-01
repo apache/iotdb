@@ -324,10 +324,12 @@ TEST_CASE("Variant display uses runtime type formatting", "[utils]") {
 TEST_CASE("Declared BLOB and OBJECT values stay consistent across both SessionDataSet APIs",
           "[utils]") {
   const std::string blob("\x01\x00\xff", 3);
-  auto blobIterator = declaredBinaryValue("BLOB", blob)->getIterator();
+  auto blobData = declaredBinaryValue("BLOB", blob);
+  auto blobIterator = blobData->getIterator();
   REQUIRE(blobIterator.next());
   REQUIRE(blobIterator.getString("v").value() == "0x0100ff");
-  auto blobRow = declaredBinaryValue("BLOB", blob)->next();
+  auto blobRowData = declaredBinaryValue("BLOB", blob);
+  auto blobRow = blobRowData->next();
   REQUIRE(blobRow->fields.at(0).stringV.value() == blob);
   REQUIRE(blobRow->toString().find("0x0100ff") != std::string::npos);
   REQUIRE(blobRow->toString().find("0x3078") == std::string::npos);
@@ -335,10 +337,12 @@ TEST_CASE("Declared BLOB and OBJECT values stay consistent across both SessionDa
   std::string objectDescriptor(8, '\0');
   objectDescriptor[6] = 0x06; // big-endian length 1536
   objectDescriptor += "private/server/path";
-  auto objectIterator = declaredBinaryValue("OBJECT", objectDescriptor)->getIterator();
+  auto objectData = declaredBinaryValue("OBJECT", objectDescriptor);
+  auto objectIterator = objectData->getIterator();
   REQUIRE(objectIterator.next());
   REQUIRE(objectIterator.getString("v").value() == "(Object) 1.50 KB");
-  auto objectRow = declaredBinaryValue("OBJECT", objectDescriptor)->next();
+  auto objectRowData = declaredBinaryValue("OBJECT", objectDescriptor);
+  auto objectRow = objectRowData->next();
   REQUIRE(objectRow->fields.at(0).stringV.value() == "(Object) 1.50 KB");
   REQUIRE(objectRow->toString().find("private/server/path") == std::string::npos);
 }
