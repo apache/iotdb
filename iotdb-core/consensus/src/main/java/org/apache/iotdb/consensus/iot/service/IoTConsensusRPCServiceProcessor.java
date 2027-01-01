@@ -97,13 +97,6 @@ public class IoTConsensusRPCServiceProcessor implements IoTConsensusIService.Ifa
       status.setMessage(message);
       return new TSyncLogEntriesRes(Collections.singletonList(status));
     }
-    if (impl.isReadOnly()) {
-      String message = ConsensusMessages.SYNC_LOG_SYSTEM_READ_ONLY;
-      LOGGER.error(message);
-      TSStatus status = new TSStatus(TSStatusCode.SYSTEM_READ_ONLY.getStatusCode());
-      status.setMessage(message);
-      return new TSyncLogEntriesRes(Collections.singletonList(status));
-    }
     if (!impl.isActive()) {
       String message =
           String.format(

@@ -748,6 +748,50 @@ public class IoTConsensusShutdownTest {
   }
 
   @Test
+  public void testReadOnlyRejectsLocalWriteButAllowsReplicaApply() throws Exception {
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(), stateMachine.write(insertRow(1)).getCode());
+
+    InsertRowNode replicaInsert = insertRow(2);
+    replicaInsert.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SUCCESS_STATUS.getStatusCode(), stateMachine.write(replicaInsert).getCode());
+  }
+
+  @Test
+  public void testStorageReadOnlyStillRejectsReplicaApply() throws Exception {
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.DISK_FULL);
+
+    InsertRowNode replicaInsert = insertRow(1);
+    replicaInsert.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(), stateMachine.write(replicaInsert).getCode());
+  }
+
+  @Test
+  public void testStorageReadOnlyAfterManualStillRejectsReplicaApply() throws Exception {
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.DISK_FULL);
+
+    InsertRowNode replicaInsert = insertRow(1);
+    replicaInsert.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(), stateMachine.write(replicaInsert).getCode());
+
+    commonConfig.setNodeStatus(NodeStatus.Running);
+    commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+    commonConfig.handleUnrecoverableError(new IOException("injected storage failure"));
+
+    InsertRowNode replicaInsertAfterUnrecoverableError = insertRow(2);
+    replicaInsertAfterUnrecoverableError.markAsGeneratedByRemoteConsensusLeader();
+    assertEquals(
+        TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(),
+        stateMachine.write(replicaInsertAfterUnrecoverableError).getCode());
+  }
+
+  @Test
   public void testAsyncWriteAfterTsFileFlushIsRecoveredWhenWalCloses() throws Exception {
     writeAndAssertSuccess(1);
     commonConfig.setNodeStatus(NodeStatus.ReadOnly);
@@ -840,9 +884,10 @@ public class IoTConsensusShutdownTest {
     }
 
     @Override
-    protected void checkIoTConsensusWriteAllowed() throws WriteProcessRejectException {
+    protected void checkIoTConsensusWriteAllowed(boolean generatedByRemoteConsensusLeader)
+        throws WriteProcessRejectException {
       if (!bypassWriteChecks) {
-        super.checkIoTConsensusWriteAllowed();
+        super.checkIoTConsensusWriteAllowed(generatedByRemoteConsensusLeader);
       }
     }
   }

@@ -115,8 +115,6 @@ public final class ConsensusMessages {
       "共识组 ID %s 与 %s 请求不匹配";
   public static final String UNEXPECTED_CONSENSUS_GROUP_ID_FOR_SYNC_LOG =
       "共识组 ID %s 与 TSyncLogEntriesReq 不匹配，大小为 %s";
-  public static final String SYNC_LOG_SYSTEM_READ_ONLY =
-      "系统为只读模式，无法同步日志。";
   public static final String PEER_INACTIVE_NOT_READY =
       "Peer 处于非活跃状态，无法接收同步日志请求，%s，DataNode ID：%s";
   public static final String PEER_INACTIVE_NOT_READY_WRITE =

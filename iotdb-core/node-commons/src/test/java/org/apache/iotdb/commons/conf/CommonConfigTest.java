@@ -119,6 +119,33 @@ public class CommonConfigTest {
   }
 
   @Test
+  public void testStorageFailureRemainsActiveWhenManualReasonHasPriority() {
+    CommonConfig config = new CommonConfig();
+    AtomicBoolean diskAvailable = new AtomicBoolean(false);
+    config.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.MANUAL);
+    config.setReadOnlyForDiskFull("system", diskAvailable::get);
+
+    Assert.assertEquals(NodeStatus.MANUAL, config.getStatusReason());
+    Assert.assertTrue(config.isReadOnlyDueToStorageFailure());
+    Assert.assertTrue(config.isReadOnlyForDiskFull());
+
+    diskAvailable.set(true);
+    config.tryRecoverFromDiskFull();
+
+    Assert.assertEquals(NodeStatus.ReadOnly, config.getNodeStatus());
+    Assert.assertEquals(NodeStatus.MANUAL, config.getStatusReason());
+    Assert.assertFalse(config.isReadOnlyDueToStorageFailure());
+
+    config.setNodeStatusWithReason(
+        NodeStatus.ReadOnly, NodeStatus.UNRECOVERABLE_ERROR + ", injected storage failure");
+    Assert.assertEquals(NodeStatus.MANUAL, config.getStatusReason());
+    Assert.assertTrue(config.isReadOnlyDueToStorageFailure());
+
+    config.setNodeStatus(NodeStatus.Running);
+    Assert.assertFalse(config.isReadOnlyDueToStorageFailure());
+  }
+
+  @Test
   public void testStoppingOverridesUnrecoverableError() {
     CommonConfig config = new CommonConfig();
 

@@ -33,7 +33,6 @@ import org.apache.iotdb.consensus.common.request.IndexedConsensusRequest;
 import org.apache.iotdb.consensus.config.IoTConsensusConfig;
 import org.apache.iotdb.consensus.config.UserDataTransferAuditClassifier;
 import org.apache.iotdb.consensus.exception.ConsensusGroupModifyPeerException;
-import org.apache.iotdb.consensus.i18n.ConsensusMessages;
 import org.apache.iotdb.consensus.iot.log.ConsensusReqReader;
 import org.apache.iotdb.consensus.iot.logdispatcher.LogDispatcher;
 import org.apache.iotdb.consensus.iot.util.FakeConsensusReqReader;
@@ -424,7 +423,7 @@ public class IoTConsensusServerImplTest {
   }
 
   @Test
-  public void testSyncLogBecomesReadOnlyWhileWaiting() throws Exception {
+  public void testSyncLogContinuesWhenReadOnlyWhileWaiting() throws Exception {
     final ScheduledExecutorService backgroundTaskService =
         Executors.newSingleThreadScheduledExecutor();
     final AtomicBoolean readOnly = new AtomicBoolean();
@@ -475,36 +474,73 @@ public class IoTConsensusServerImplTest {
       syncLogThread.join(TimeUnit.SECONDS.toMillis(15));
       assertFalse(syncLogThread.isAlive());
       assertEquals(2, status.get().getSubStatusSize());
-      assertEquals(
-          TSStatusCode.SYSTEM_READ_ONLY.getStatusCode(),
-          status.get().getSubStatus().get(0).getCode());
-      assertEquals(
-          ConsensusMessages.SYNC_LOG_SYSTEM_READ_ONLY,
-          status.get().getSubStatus().get(0).getMessage());
-      assertEquals(
-          TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode(),
-          status.get().getSubStatus().get(1).getCode());
-      assertTrue(stateMachine.getRequestSet().isEmpty());
-      assertEquals(0, server.getEffectiveSafePhysicalTime(1));
-
-      // The sender must be able to retry the complete batch after the replica becomes writable.
-      readOnly.set(false);
-      server.reloadConsensusConfig(
-          IoTConsensusConfig.newBuilder()
-              .setReplication(
-                  IoTConsensusConfig.Replication.newBuilder()
-                      .setMaxPendingBatchesNum(1)
-                      .setMaxWaitingTimeForWaitBatchInMs(100)
-                      .build())
-              .build());
-      final TSStatus retryStatus = server.syncLog(1, request);
       assertTrue(
-          retryStatus.getSubStatus().stream()
+          status.get().getSubStatus().stream()
               .allMatch(s -> s.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()));
       assertEquals(2, stateMachine.getRequestSet().size());
     } finally {
       syncLogThread.interrupt();
       syncLogThread.join(TimeUnit.SECONDS.toMillis(5));
+      backgroundTaskService.shutdownNow();
+    }
+  }
+
+  @Test
+  public void testSyncLogRetriesDiskFullBatchWithoutAdvancingSafeTime() throws Exception {
+    final ScheduledExecutorService backgroundTaskService =
+        Executors.newSingleThreadScheduledExecutor();
+    final AtomicBoolean diskFull = new AtomicBoolean(true);
+    final TestStateMachine stateMachine =
+        new TestStateMachine() {
+          @Override
+          public TSStatus write(IConsensusRequest request) {
+            return diskFull.get()
+                ? new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode())
+                : super.write(request);
+          }
+        };
+    final Peer thisNode = new Peer(new DataRegionId(1), 0, new TEndPoint("127.0.0.1", 6667));
+    final IoTConsensusServerImpl server =
+        new IoTConsensusServerImpl(
+            temporaryFolder.getRoot().getAbsolutePath(),
+            null,
+            DirectoryStrategyType.SEQUENCE_STRATEGY,
+            thisNode,
+            Collections.singletonList(thisNode),
+            stateMachine,
+            backgroundTaskService,
+            null,
+            null,
+            IoTConsensusConfig.newBuilder().build());
+    final DeserializedBatchIndexedConsensusRequest request =
+        new DeserializedBatchIndexedConsensusRequest(1, 2, 2, 1, 2);
+    for (int index = 1; index <= 2; index++) {
+      request.add(
+          new IndexedConsensusRequest(
+              index, index, Collections.singletonList(new TestEntry(index, thisNode))));
+    }
+
+    try {
+      TSStatus status = server.syncLog(1, request);
+      assertEquals(2, status.getSubStatusSize());
+      assertEquals(
+          TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode(),
+          status.getSubStatus().get(0).getCode());
+      assertEquals(
+          TSStatusCode.WRITE_PROCESS_REJECT.getStatusCode(),
+          status.getSubStatus().get(1).getCode());
+      assertEquals(0, server.getEffectiveSafePhysicalTime(1));
+      assertTrue(stateMachine.getRequestSet().isEmpty());
+
+      diskFull.set(false);
+      status = server.syncLog(1, request);
+      assertTrue(
+          status.getSubStatus().stream()
+              .allMatch(s -> s.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()));
+      assertEquals(2, stateMachine.getRequestSet().size());
+      assertEquals(2, server.getEffectiveSafePhysicalTime(1));
+    } finally {
+      server.stop();
       backgroundTaskService.shutdownNow();
     }
   }

@@ -117,8 +117,6 @@ public final class ConsensusMessages {
       "unexpected consensusGroupId %s for %s request";
   public static final String UNEXPECTED_CONSENSUS_GROUP_ID_FOR_SYNC_LOG =
       "unexpected consensusGroupId %s for TSyncLogEntriesReq which size is %s";
-  public static final String SYNC_LOG_SYSTEM_READ_ONLY =
-      "fail to sync logEntries because system is read-only.";
   public static final String PEER_INACTIVE_NOT_READY =
       "Peer is inactive and not ready to receive sync log request, %s, DataNode Id: %s";
   public static final String PEER_INACTIVE_NOT_READY_WRITE =

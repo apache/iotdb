@@ -343,13 +343,14 @@ public class LogCompressionTest {
   }
 
   @Test
-  public void testProcessorRejectsBeforeDeserializeAndDecodesWithSendingDisabled()
+  public void testProcessorRejectsCorruptBeforeDeserializeAndAcceptsSyncWhenReadOnly()
       throws Exception {
     IoTConsensus consensus = mock(IoTConsensus.class);
     IoTConsensusServerImpl impl = mock(IoTConsensusServerImpl.class);
     IStateMachine stateMachine = mock(IStateMachine.class);
     when(consensus.getImpl(new DataRegionId(5))).thenReturn(impl);
     when(impl.isActive()).thenReturn(true);
+    when(impl.isReadOnly()).thenReturn(true);
     // Decoder support must not depend on the sending codec (default NONE).
     when(impl.getConfig()).thenReturn(IoTConsensusConfig.newBuilder().build());
     when(impl.getIoTConsensusServerMetrics()).thenReturn(mock(IoTConsensusServerMetrics.class));

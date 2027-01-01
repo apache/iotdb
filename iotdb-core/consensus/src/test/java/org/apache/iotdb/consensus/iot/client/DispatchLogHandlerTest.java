@@ -35,6 +35,7 @@ import org.apache.iotdb.consensus.iot.logdispatcher.LogDispatcherThreadMetrics;
 import org.apache.iotdb.consensus.iot.logdispatcher.SyncStatus;
 import org.apache.iotdb.consensus.iot.thrift.TLogEntry;
 import org.apache.iotdb.consensus.iot.thrift.TSyncLogEntriesRes;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.thrift.TApplicationException;
 import org.junit.Rule;
@@ -195,6 +196,48 @@ public class DispatchLogHandlerTest {
   @Test
   public void testExplicitDecodeErrorOverridesNonRetryStatus() throws Exception {
     verifyCompressionFailure(false);
+  }
+
+  @Test
+  public void testDiskFullStatusRetriesWithoutAdvancingSyncIndex() throws Exception {
+    IoTConsensusConfig config = IoTConsensusConfig.newBuilder().build();
+    Peer peer = new Peer(new DataRegionId(1), 2, TARGET);
+    IndexController controller =
+        new IndexController(directory.newFolder().getAbsolutePath(), peer, 0, 500);
+    SyncStatus status = new SyncStatus(controller, config);
+    Batch batch = createBatch(false);
+    LogDispatcherThread thread = mock(LogDispatcherThread.class);
+    IoTConsensusServerImpl impl = mock(IoTConsensusServerImpl.class);
+    ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
+    when(thread.getConfig()).thenReturn(config);
+    when(thread.getPeer()).thenReturn(peer);
+    when(thread.getSyncStatus()).thenReturn(status);
+    when(thread.getImpl()).thenReturn(impl);
+    when(impl.getBackgroundTaskService()).thenReturn(scheduler);
+    when(impl.getUserDataTransferAuditHandler()).thenReturn(UserDataTransferAuditHandler.NO_OP);
+    status.addNextBatch(batch);
+    try {
+      DispatchLogHandler handler =
+          new DispatchLogHandler(thread, mock(LogDispatcherThreadMetrics.class), batch);
+      handler.onComplete(
+          new TSyncLogEntriesRes(
+              Collections.singletonList(
+                  new TSStatus(TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode()))));
+
+      assertEquals(0, controller.getCurrentIndex());
+      assertFalse(batch.isSynced());
+      assertTrue(status.hasPendingBatches());
+      ArgumentCaptor<Runnable> retry = ArgumentCaptor.forClass(Runnable.class);
+      verify(scheduler).schedule(retry.capture(), anyLong(), eq(TimeUnit.MILLISECONDS));
+      retry.getValue().run();
+      verify(thread).sendBatchAsync(same(batch), same(handler));
+
+      handler.onComplete(new TSyncLogEntriesRes(Collections.singletonList(new TSStatus(200))));
+      assertEquals(1, controller.getCurrentIndex());
+      assertFalse(status.hasPendingBatches());
+    } finally {
+      status.free();
+    }
   }
 
   private void verifyCompressionFailure(boolean protocolError) throws Exception {

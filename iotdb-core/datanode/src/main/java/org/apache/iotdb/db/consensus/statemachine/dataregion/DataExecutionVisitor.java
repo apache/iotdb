@@ -211,6 +211,9 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
 
   @Override
   public TSStatus visitInsertRows(InsertRowsNode node, DataRegion dataRegion) {
+    // Consensus can retry the same deserialized request after a storage failure. Clear results
+    // from the previous attempt before applying the whole batch again.
+    node.clearResults();
     try {
       dataRegion.insert(node);
       return StatusUtils.OK;
@@ -250,6 +253,7 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
 
   @Override
   public TSStatus visitInsertMultiTablets(InsertMultiTabletsNode node, DataRegion dataRegion) {
+    node.clearResults();
     try {
       dataRegion.insertTablets(node);
       return StatusUtils.OK;
@@ -290,6 +294,7 @@ public class DataExecutionVisitor implements PlanVisitor<TSStatus, DataRegion> {
   @Override
   public TSStatus visitInsertRowsOfOneDevice(
       InsertRowsOfOneDeviceNode node, DataRegion dataRegion) {
+    node.clearResults();
     try {
       dataRegion.insert(node);
       return StatusUtils.OK;

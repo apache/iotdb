@@ -186,6 +186,11 @@ public class CommonConfig {
    */
   private volatile String statusReason = null;
 
+  /** Storage failures remain active even when a higher-priority ReadOnly reason is displayed. */
+  private volatile boolean diskFullStorageFailure;
+
+  private volatile boolean unrecoverableStorageFailure;
+
   private volatile boolean isStopping = false;
 
   // Only failed sources are retained. Directory initialization uses its folder list as the key;
@@ -878,7 +883,15 @@ public class CommonConfig {
   }
 
   public synchronized boolean isReadOnlyForDiskFull() {
-    return status == NodeStatus.ReadOnly && NodeStatus.DISK_FULL.equals(statusReason);
+    return status == NodeStatus.ReadOnly && diskFullStorageFailure;
+  }
+
+  /**
+   * Whether a storage failure still requires writes and replica applies to wait for recovery. This
+   * is independent of {@link #getStatusReason()}, which may report a higher-priority reason.
+   */
+  public boolean isReadOnlyDueToStorageFailure() {
+    return status == NodeStatus.ReadOnly && (diskFullStorageFailure || unrecoverableStorageFailure);
   }
 
   /** Called after the aggregate disk-space check passes. */
@@ -896,7 +909,11 @@ public class CommonConfig {
     if (recoveryChecks.stream().allMatch(BooleanSupplier::getAsBoolean)) {
       synchronized (this) {
         if (recoveryVersion == diskFullRecoveryVersion && isReadOnlyForDiskFull()) {
-          setNodeStatus(NodeStatus.Running);
+          diskFullStorageFailure = false;
+          diskFullRecoveryChecks.clear();
+          if (NodeStatus.DISK_FULL.equals(statusReason)) {
+            setNodeStatus(NodeStatus.Running);
+          }
         }
       }
     }
@@ -910,9 +927,17 @@ public class CommonConfig {
   public synchronized void setNodeStatusWithReason(NodeStatus newStatus, String newReason) {
     if (newStatus == NodeStatus.ReadOnly && NodeStatus.DISK_FULL.equals(newReason)) {
       diskFullRecoveryVersion++;
+      diskFullStorageFailure = true;
+    }
+    if (newStatus == NodeStatus.ReadOnly
+        && newReason != null
+        && newReason.startsWith(NodeStatus.UNRECOVERABLE_ERROR)) {
+      unrecoverableStorageFailure = true;
     }
     if (newStatus != NodeStatus.ReadOnly) {
       diskFullRecoveryChecks.clear();
+      diskFullStorageFailure = false;
+      unrecoverableStorageFailure = false;
       newReason = null;
     } else if (status == NodeStatus.ReadOnly) {
       newReason = NodeStatus.transitionReadOnlyReason(statusReason, newReason);

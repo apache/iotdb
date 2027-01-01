@@ -2779,7 +2779,14 @@ public class DataNodeInternalRPCServiceImpl implements IDataNodeRPCService.Iface
             RamUsageEstimator.humanReadableUnits((long) totalDisk),
             freeDiskRatio,
             commonConfig.getDiskSpaceWarningThreshold());
-        commonConfig.setNodeStatusWithReason(NodeStatus.ReadOnly, NodeStatus.DISK_FULL);
+        commonConfig.setReadOnlyForDiskFull(
+            "system",
+            () -> {
+              double currentAvailable = systemMetrics.getSystemDiskAvailableSpace();
+              double currentTotal = systemMetrics.getSystemDiskTotalSpace();
+              return currentTotal == 0
+                  || currentAvailable / currentTotal >= commonConfig.getDiskSpaceWarningThreshold();
+            });
       } else {
         commonConfig.tryRecoverFromDiskFull();
       }

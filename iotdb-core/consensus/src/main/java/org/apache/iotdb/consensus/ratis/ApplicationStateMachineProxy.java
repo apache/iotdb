@@ -145,8 +145,11 @@ public class ApplicationStateMachineProxy extends BaseStateMachine {
     final IConsensusRequest deserializedRequest =
         applicationStateMachine.deserializeRequest(applicationRequest);
 
+    // A follower must keep applying committed log entries while read-only so it can catch up.
+    // New local writes remain rejected by RatisConsensus.write().
+    final boolean allowApplyWhileReadOnly = !isLeader;
     Message ret;
-    waitUntilSystemAllowApply();
+    waitUntilSystemAllowApply(allowApplyWhileReadOnly);
     do {
       try {
         if (!isLeader) {
@@ -157,6 +160,24 @@ public class ApplicationStateMachineProxy extends BaseStateMachine {
             && waitBeforeRetry()) {
           continue;
         }
+        if (result.getCode() == TSStatusCode.DISK_SPACE_INSUFFICIENT.getStatusCode()
+            && !Utils.isStopping()) {
+          if (Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly)) {
+            if (waitUntilSystemAllowApply(allowApplyWhileReadOnly)) {
+              continue;
+            }
+          } else if (waitBeforeRetry()) {
+            continue;
+          }
+          ret = new ResponseMessage(result);
+          break;
+        }
+        if ((result.getCode() == TSStatusCode.SYSTEM_READ_ONLY.getStatusCode()
+                || result.getCode() == TSStatusCode.WRITE_PROCESS_ERROR.getStatusCode())
+            && Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly)
+            && waitUntilSystemAllowApply(allowApplyWhileReadOnly)) {
+          continue;
+        }
         ret = new ResponseMessage(result);
         break;
       } catch (Throwable rte) {
@@ -165,7 +186,8 @@ public class ApplicationStateMachineProxy extends BaseStateMachine {
             new ResponseMessage(
                 new TSStatus(TSStatusCode.INTERNAL_SERVER_ERROR.getStatusCode())
                     .setMessage(RatisMessages.INTERNAL_ERROR_STATEMACHINE_RUNTIME_EXCEPTION + rte));
-        if (!Utils.stallApply(consensusGroupType) || !waitUntilSystemAllowApply()) {
+        if (!Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly)
+            || !waitUntilSystemAllowApply(allowApplyWhileReadOnly)) {
           break;
         }
       }
@@ -188,10 +210,10 @@ public class ApplicationStateMachineProxy extends BaseStateMachine {
   /**
    * @return true if the wait completed normally, false if interrupted
    */
-  private boolean waitUntilSystemAllowApply() {
+  boolean waitUntilSystemAllowApply(final boolean allowApplyWhileReadOnly) {
     try {
       Retriable.attemptUntilTrue(
-          () -> !Utils.stallApply(consensusGroupType),
+          () -> !Utils.stallApply(consensusGroupType, allowApplyWhileReadOnly),
           TimeDuration.ONE_MINUTE,
           "waitUntilSystemAllowApply",
           logger);
