@@ -23,9 +23,13 @@
 #include "SessionDataSetFactory.h"
 #include <cmath>
 
+#include <atomic>
+#include <cstdlib>
+#include <ctime>
 #include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace std;
@@ -414,6 +418,57 @@ TEST_CASE("Timestamp formatter parses fixed UTC offsets in both forms", "[utils]
   REQUIRE(minusIterator.next());
   REQUIRE(minusIterator.getString("v").value() == minusColon);
   REQUIRE(minusIterator.getStringByIndex(1).value() == minusColon);
+}
+
+TEST_CASE("Timestamp formatting does not alter the process time zone", "[utils]") {
+  const char* previousZone = std::getenv("TZ");
+  const bool hadPreviousZone = previousZone != nullptr;
+  const std::string savedZone = hadPreviousZone ? previousZone : "";
+#ifdef _WIN32
+  _putenv_s("TZ", "UTC0");
+  _tzset();
+#else
+  setenv("TZ", "UTC", 1);
+  tzset();
+#endif
+
+  std::atomic<bool> keepChecking{true};
+  std::atomic<bool> sawUnexpectedZone{false};
+  std::thread formatter([&keepChecking]() {
+    for (int i = 0; i < 5000; ++i) {
+      formatDatetime("default", "ms", 1700000000000LL, "Asia/Shanghai");
+    }
+    keepChecking.store(false);
+  });
+  std::thread observer([&keepChecking, &sawUnexpectedZone]() {
+    while (keepChecking.load()) {
+      const std::time_t timestamp = 1700000000;
+      std::tm localTime{};
+#ifdef _WIN32
+      localtime_s(&localTime, &timestamp);
+#else
+      localtime_r(&timestamp, &localTime);
+#endif
+      if (localTime.tm_hour != 22) {
+        sawUnexpectedZone.store(true);
+      }
+    }
+  });
+  formatter.join();
+  observer.join();
+
+#ifdef _WIN32
+  _putenv_s("TZ", hadPreviousZone ? savedZone.c_str() : "");
+  _tzset();
+#else
+  if (hadPreviousZone) {
+    setenv("TZ", savedZone.c_str(), 1);
+  } else {
+    unsetenv("TZ");
+  }
+  tzset();
+#endif
+  REQUIRE_FALSE(sawUnexpectedZone.load());
 }
 
 TEST_CASE("VariantColumn getBoolean rejects non-boolean values", "[utils]") {
