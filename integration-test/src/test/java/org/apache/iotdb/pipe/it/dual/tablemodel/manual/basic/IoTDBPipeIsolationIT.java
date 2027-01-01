@@ -20,6 +20,7 @@
 package org.apache.iotdb.pipe.it.dual.tablemodel.manual.basic;
 
 import org.apache.iotdb.commons.client.sync.SyncConfigNodeIServiceClient;
+import org.apache.iotdb.commons.conf.IoTDBConstant;
 import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TCreatePipeReq;
@@ -163,19 +164,22 @@ public class IoTDBPipeIsolationIT extends AbstractPipeTableModelSharedClusterIT 
                       .setIsReplaceAllExtractorAttributes(false)
                       .setIsTableModel(false))
               .getCode());
+      // A direct ConfigNode request has no SQL session to supply the altering user.
+      final TAlterPipeReq treeAlter =
+          new TAlterPipeReq(
+                  treePipeName, Collections.emptyMap(), Collections.emptyMap(), false, false)
+              .setExtractorAttributes(Collections.emptyMap())
+              .setIsReplaceAllExtractorAttributes(false)
+              .setIsTableModel(false);
+      Assert.assertEquals(
+          TSStatusCode.NO_PERMISSION.getStatusCode(), client.alterPipe(treeAlter).getCode());
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
           client
               .alterPipe(
-                  new TAlterPipeReq(
-                          treePipeName,
-                          Collections.emptyMap(),
-                          Collections.emptyMap(),
-                          false,
-                          false)
-                      .setExtractorAttributes(Collections.emptyMap())
-                      .setIsReplaceAllExtractorAttributes(false)
-                      .setIsTableModel(false))
+                  treeAlter
+                      .setAlteringUserId(IoTDBConstant.SUPER_USER_ID)
+                      .setAlteringUserName(SessionConfig.DEFAULT_USER))
               .getCode());
       Assert.assertEquals(
           TSStatusCode.SUCCESS_STATUS.getStatusCode(),
@@ -189,7 +193,9 @@ public class IoTDBPipeIsolationIT extends AbstractPipeTableModelSharedClusterIT 
                           false)
                       .setExtractorAttributes(Collections.emptyMap())
                       .setIsReplaceAllExtractorAttributes(false)
-                      .setIsTableModel(true))
+                      .setIsTableModel(true)
+                      .setAlteringUserId(IoTDBConstant.SUPER_USER_ID)
+                      .setAlteringUserName(SessionConfig.DEFAULT_USER))
               .getCode());
 
       // Drop pipe

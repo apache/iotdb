@@ -27,6 +27,7 @@ import java.io.DataOutputStream;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 public class TopicConfigTest {
@@ -366,6 +367,26 @@ public class TopicConfigTest {
         "source.capture.tree",
         TopicProperty.getDuplicatePipeAttributeKey(
             Map.of("source.capture.tree", "true", "extractor.capture.tree", "false")));
+  }
+
+  @Test
+  public void testDuplicateCaptureTreeAliasesAreDeduplicatedOnDeserialization() {
+    for (final boolean extractorFirst : new boolean[] {true, false}) {
+      for (final boolean captureTree : new boolean[] {true, false}) {
+        final Map<String, String> attributes = new LinkedHashMap<>();
+        if (extractorFirst) {
+          attributes.put("extractor.capture.tree", String.valueOf(captureTree));
+        }
+        attributes.put("source.capture.tree", String.valueOf(!captureTree));
+        attributes.put("extractor.capture.tree", String.valueOf(captureTree));
+
+        final Map<String, String> normalized =
+            TopicProperty.normalizePipeAttributesForDeserialization(attributes);
+        Assert.assertEquals(
+            Map.of("extractor.capture.tree", String.valueOf(captureTree)), normalized);
+        Assert.assertNull(TopicProperty.getDuplicatePipeAttributeKey(normalized));
+      }
+    }
   }
 
   @Test

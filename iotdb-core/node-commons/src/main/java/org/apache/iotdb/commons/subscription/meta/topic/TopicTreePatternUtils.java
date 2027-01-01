@@ -101,14 +101,18 @@ public final class TopicTreePatternUtils {
     final Map<String, String> inclusionAttributes = new HashMap<>(sourceAttributes);
     for (final String key : new ArrayList<>(sourceAttributes.keySet())) {
       final String reducedKey = reduceAttributeKey(key);
-      if ("path.exclusion".equals(reducedKey) || "pattern.exclusion".equals(reducedKey)) {
+      final boolean isPrefixExclusion = "pattern.exclusion".equals(reducedKey);
+      if (isPrefixExclusion || "path.exclusion".equals(reducedKey)) {
         final String value = sourceAttributes.get(key);
         if (value != null && !value.trim().isEmpty()) {
           exclusionPatterns.add(
               TreePattern.parsePatternFromString(
                   value,
                   isTreeModelDataAllowedToBeCaptured,
-                  pattern -> new IoTDBTreePattern(isTreeModelDataAllowedToBeCaptured, pattern)));
+                  pattern ->
+                      isPrefixExclusion
+                          ? new PrefixTreePattern(isTreeModelDataAllowedToBeCaptured, pattern)
+                          : new IoTDBTreePattern(isTreeModelDataAllowedToBeCaptured, pattern)));
         }
         inclusionAttributes.remove(key);
       }

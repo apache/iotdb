@@ -174,7 +174,10 @@ public enum TopicProperty {
     }
     attributes.forEach(
         (key, value) -> {
-          if (fromKey(key) != null) {
+          final TopicProperty property = fromKey(key);
+          if (property != null
+              && property != SOURCE_CAPTURE_TREE
+              && property != EXTRACTOR_CAPTURE_TREE) {
             normalizedAttributes.put(key, value);
             return;
           }
@@ -231,10 +234,15 @@ public enum TopicProperty {
     if (key == null) {
       return 0;
     }
+    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
+    // Match VisibilityUtils: an explicit extractor.capture.tree takes precedence over the
+    // source.capture.tree default injected when creating a tree view.
+    if (EXTRACTOR_CAPTURE_TREE.getKey().equals(normalizedKey)) {
+      return key.equals(normalizedKey) ? 5 : 4;
+    }
     if (key.equals(identity)) {
       return 3;
     }
-    final String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
     if (normalizedKey.equals(identity)) {
       return 2;
     }

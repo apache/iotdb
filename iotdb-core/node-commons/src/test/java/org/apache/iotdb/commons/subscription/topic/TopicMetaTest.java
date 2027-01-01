@@ -323,6 +323,72 @@ public class TopicMetaTest {
   }
 
   @Test
+  public void testTopicPatternMatchesEachMeasurementOnItsOwnDevice() {
+    final TreePattern pattern =
+        TopicTreePatternUtils.parsePatternFromTopicConfig(
+            new TopicConfig(Map.of(TopicConstant.PATTERN_KEY, "root.db.d1.s1,root.db.d2.s2")));
+    final StringArrayDeviceID d1 = new StringArrayDeviceID("root.db.d1");
+    final StringArrayDeviceID d2 = new StringArrayDeviceID("root.db.d2");
+
+    Assert.assertTrue(pattern.matchesMeasurement(d1, "s1"));
+    Assert.assertTrue(pattern.matchesMeasurement(d1, "s11"));
+    Assert.assertFalse(pattern.matchesMeasurement(d1, "s2"));
+    Assert.assertTrue(pattern.matchesMeasurement(d2, "s2"));
+    Assert.assertFalse(pattern.matchesMeasurement(d2, "s1"));
+  }
+
+  @Test
+  public void testTopicDevicePrefixDoesNotMatchOtherDevices() {
+    final TreePattern pattern =
+        TopicTreePatternUtils.parsePatternFromTopicConfig(
+            new TopicConfig(Map.of(TopicConstant.PATTERN_KEY, "root.db.d1.s1,root.db.d2")));
+
+    Assert.assertFalse(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d1"), "s2"));
+    Assert.assertTrue(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d2"), "s2"));
+  }
+
+  @Test
+  public void testTopicExclusionPreservesSameMeasurementOnOtherDevices() {
+    final TopicConfig topicConfig =
+        new TopicConfig(
+            Map.of(
+                TopicConstant.PATTERN_KEY,
+                "INCLUSION(root.db.d1.s1, root.db.d2.s1), EXCLUSION(root.db.d2.s1)"));
+    final TreePattern pattern = TopicTreePatternUtils.parsePatternFromTopicConfig(topicConfig);
+
+    Assert.assertTrue(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d1"), "s1"));
+    Assert.assertFalse(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d2"), "s1"));
+  }
+
+  @Test
+  public void testTopicPatternAndPathExclusionsMatchInConsensusAndPipe() {
+    final TopicMeta topic =
+        new TopicMeta(
+            "topic",
+            1L,
+            Map.of(
+                TopicConstant.PATTERN_KEY,
+                "INCLUSION(root.db), EXCLUSION(root.db.d2)",
+                "source.pattern.exclusion",
+                "root.db.d3",
+                "source.path.exclusion",
+                "root.db.d4.s1"));
+    final TreePattern consensusPattern =
+        TopicTreePatternUtils.parsePatternFromTopicConfig(topic.getConfig());
+    final TreePattern pipePattern =
+        TreePattern.parsePipePatternFromSourceParameters(
+            new PipeParameters(topic.generateExtractorAttributes("subscriber")));
+
+    for (final TreePattern pattern : List.of(consensusPattern, pipePattern)) {
+      Assert.assertTrue(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d1"), "s1"));
+      Assert.assertFalse(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d2"), "s1"));
+      Assert.assertFalse(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d3"), "s1"));
+      Assert.assertFalse(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d4"), "s1"));
+      Assert.assertTrue(pattern.matchesMeasurement(new StringArrayDeviceID("root.db.d4"), "s11"));
+    }
+  }
+
+  @Test
   public void testTopicTreePatternKeepsPrefixSemanticsForPatternWrapper() throws Exception {
     final TopicConfig topicConfig =
         new TopicConfig(

@@ -927,6 +927,9 @@ struct TAlterPipeReq {
     7: optional bool isReplaceAllExtractorAttributes
     8: optional bool ifExistsCondition
     9: optional bool isTableModel
+    10: optional i64 alteringUserId
+    11: optional string alteringUserName
+    12: optional string alteringCliHostname
 }
 
 struct TStartPipeReq {
