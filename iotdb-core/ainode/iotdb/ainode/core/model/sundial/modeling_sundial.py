@@ -22,6 +22,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from transformers import Cache, DynamicCache, PreTrainedModel
+from transformers import initialization as init
 from transformers.activations import ACT2FN
 from transformers.modeling_attn_mask_utils import _prepare_4d_causal_attention_mask
 from transformers.modeling_outputs import (
@@ -87,10 +88,13 @@ class SundialRotaryEmbedding(torch.nn.Module):
         self.dim = dim
         self.max_position_embeddings = max_position_embeddings
         self.base = base
+        self._reset_cache(device)
+
+    def _reset_cache(self, device):
         inv_freq = 1.0 / (
             self.base
             ** (
-                torch.arange(0, self.dim, 2, dtype=torch.int64).float().to(device)
+                torch.arange(0, self.dim, 2, device=device, dtype=torch.int64).float()
                 / self.dim
             )
         )
@@ -98,7 +102,7 @@ class SundialRotaryEmbedding(torch.nn.Module):
 
         # Build here to make `torch.jit.trace` work.
         self._set_cos_sin_cache(
-            seq_len=max_position_embeddings,
+            seq_len=self.max_position_embeddings,
             device=self.inv_freq.device,
             dtype=torch.get_default_dtype(),
         )
@@ -277,15 +281,17 @@ class SundialPreTrainedModel(PreTrainedModel):
     _supports_cache_class = True
 
     def _init_weights(self, module):
+        # Transformers skips parameters already loaded by from_pretrained.
         std = self.config.initializer_range
         if isinstance(module, torch.nn.Linear):
-            module.weight.data.normal_(mean=0.0, std=std)
+            init.normal_(module.weight, mean=0.0, std=std)
             if module.bias is not None:
-                module.bias.data.zero_()
+                init.zeros_(module.bias)
         elif isinstance(module, torch.nn.Embedding):
-            module.weight.data.normal_(mean=0.0, std=std)
-            if module.padding_idx is not None:
-                module.weight.data[module.padding_idx].zero_()
+            super()._init_weights(module)
+        elif isinstance(module, SundialRotaryEmbedding):
+            # Non-persistent buffers are absent from the checkpoint.
+            module._reset_cache(module.inv_freq.device)
 
 
 class SundialModel(SundialPreTrainedModel):
