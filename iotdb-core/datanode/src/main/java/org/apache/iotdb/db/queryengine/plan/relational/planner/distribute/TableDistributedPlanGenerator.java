@@ -2152,7 +2152,7 @@ public class TableDistributedPlanGenerator
                               intermediate.getStep(),
                               intermediate.getHashSymbol(),
                               intermediate.getGroupIdSymbol(),
-                              intermediate.getOutputGroupingKeys());
+                              intermediate.getGroupingKeysMapping());
                       if (physicalAggregation.isStreamable() && childOrdering != null) {
                         nodeOrderingMap.put(planNodeId, expectedOrderingSchema);
                       }
@@ -2204,7 +2204,7 @@ public class TableDistributedPlanGenerator
                           intermediate.getStep(),
                           intermediate.getHashSymbol(),
                           intermediate.getGroupIdSymbol(),
-                          intermediate.getOutputGroupingKeys());
+                          intermediate.getGroupingKeysMapping());
                   if (node.isStreamable() && childOrdering != null) {
                     nodeOrderingMap.put(planNodeId, expectedOrderingSchema);
                   }

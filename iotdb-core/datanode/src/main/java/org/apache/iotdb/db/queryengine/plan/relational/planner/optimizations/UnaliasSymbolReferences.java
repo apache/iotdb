@@ -84,7 +84,6 @@ import org.apache.ratis.thirdparty.com.google.common.collect.ListMultimap;
 import org.apache.ratis.thirdparty.com.google.common.collect.Sets;
 
 import java.util.AbstractMap.SimpleEntry;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
@@ -215,11 +214,17 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
           .forEach(
               (symbol, aggregation) ->
                   aggregations.put(mapper.map(symbol), mapper.map(aggregation)));
-      List<Symbol> outputGroupingKeys = new ArrayList<>(node.getGroupingKeys().size());
+      List<Symbol> groupingKeys = mapper.mapAndDistinct(node.getGroupingKeys());
+      Map<Symbol, Symbol> groupingKeysMapping = new LinkedHashMap<>();
       for (Symbol key : node.getGroupingKeys()) {
         Symbol mappedKey = mapper.map(key);
-        outputGroupingKeys.add(
-            replacements.getOrDefault(key, replacements.getOrDefault(mappedKey, mappedKey)));
+        Symbol existingOutputKey = node.getGroupingKeysMapping().get(key);
+        Symbol mappedOutputKey = mapper.map(existingOutputKey == null ? key : existingOutputKey);
+        Symbol outputKey =
+            replacements.getOrDefault(key, replacements.getOrDefault(mappedKey, mappedOutputKey));
+        if (!outputKey.equals(mappedKey)) {
+          groupingKeysMapping.put(mappedKey, outputKey);
+        }
       }
       AggregationNode rewrittenAggregation =
           new AggregationNode(
@@ -227,14 +232,12 @@ public class UnaliasSymbolReferences implements PlanOptimizer {
               rewrittenSource.getRoot(),
               aggregations,
               AggregationNode.groupingSets(
-                  mapper.mapAndDistinct(node.getGroupingKeys()),
-                  node.getGroupingSetCount(),
-                  node.getGlobalGroupingSets()),
+                  groupingKeys, node.getGroupingSetCount(), node.getGlobalGroupingSets()),
               mapper.map(node.getPreGroupedSymbols()),
               node.getStep(),
               node.getHashSymbol().map(mapper::map),
               node.getGroupIdSymbol().map(mapper::map),
-              outputGroupingKeys);
+              groupingKeysMapping);
       replacements.forEach(mapping::put);
       return new PlanAndMappings(rewrittenAggregation, mapping);
     }

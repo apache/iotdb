@@ -566,6 +566,8 @@ public final class QueryMessages {
   public static final String EXCEPTION_SOURCE_IS_NULL_45946547 = "source is null";
   public static final String EXCEPTION_STEP_IS_NULL_F83262DA = "step is null";
   public static final String EXCEPTION_GROUPIDSYMBOL_IS_NULL_BFD3763D = "groupIdSymbol is null";
+  public static final String EXCEPTION_GROUPINGKEYSMAPPING_IS_NULL_F65FFE60 = "groupingKeysMapping is null";
+  public static final String EXCEPTION_GROUPINGKEYSMAPPING_CONTAINS_SYMBOLS_THAT_ARE_NOT_GROUPING_KEYS_ARG_A8C05603 = "groupingKeysMapping contains symbols that are not grouping keys: %s";
   public static final String EXCEPTION_GROUPING_COLUMNS_DOES_NOT_CONTAIN_GROUPID_COLUMN_83976C83 = "Grouping columns does not contain groupId column";
   public static final String EXCEPTION_ORDER_BY_DOES_NOT_SUPPORT_DISTRIBUTED_AGGREGATION_05109B26 = "ORDER BY does not support distributed aggregation";
   public static final String EXCEPTION_PRE_MINUS_GROUPED_SYMBOLS_MUST_BE_A_SUBSET_OF_THE_GROUPING_KEYS_AFC6C33D = "Pre-grouped symbols must be a subset of the grouping keys";

@@ -567,6 +567,8 @@ public final class QueryMessages {
   public static final String EXCEPTION_SOURCE_IS_NULL_45946547 = "source 不能为空";
   public static final String EXCEPTION_STEP_IS_NULL_F83262DA = "step 不能为空";
   public static final String EXCEPTION_GROUPIDSYMBOL_IS_NULL_BFD3763D = "groupIdSymbol 不能为空";
+  public static final String EXCEPTION_GROUPINGKEYSMAPPING_IS_NULL_F65FFE60 = "groupingKeysMapping 不能为空";
+  public static final String EXCEPTION_GROUPINGKEYSMAPPING_CONTAINS_SYMBOLS_THAT_ARE_NOT_GROUPING_KEYS_ARG_A8C05603 = "groupingKeysMapping 包含不是 grouping keys 的 symbol: %s";
   public static final String EXCEPTION_GROUPING_COLUMNS_DOES_NOT_CONTAIN_GROUPID_COLUMN_83976C83 = "Grouping columns 不包含 groupId column";
   public static final String EXCEPTION_ORDER_BY_DOES_NOT_SUPPORT_DISTRIBUTED_AGGREGATION_05109B26 = "ORDER BY 不支持分布式聚合";
   public static final String EXCEPTION_PRE_MINUS_GROUPED_SYMBOLS_MUST_BE_A_SUBSET_OF_THE_GROUPING_KEYS_AFC6C33D = "pre-grouped symbols 必须是 grouping keys 的子集";
