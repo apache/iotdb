@@ -152,11 +152,9 @@ public final class TabletColumnUtils {
       // would later mark every row null, including values that this reader has already written.
       tablet.initBitMaps();
       bitMaps = tablet.getBitMaps();
-      for (int i = 0; i < bitMaps.length; ++i) {
-        if (i != columnIndex) {
-          bitMaps[i] = null;
-        }
-      }
+      // Preserve the sparse bitmap convention for columns without nulls.
+      Arrays.fill(bitMaps, 0, columnIndex, null);
+      Arrays.fill(bitMaps, columnIndex + 1, bitMaps.length, null);
     }
     if (bitMaps[columnIndex] == null) {
       bitMaps[columnIndex] = new BitMap(tablet.getMaxRowNumber());

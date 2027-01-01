@@ -51,6 +51,7 @@ import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.IChunkWriter;
@@ -1662,40 +1663,24 @@ public abstract class AlignedTVList extends TVList {
     }
 
     while (idx < end) {
-      int inputRemaining = end - idx;
       int arrayIdx = rowCount / ARRAY_SIZE;
       int elementIdx = rowCount % ARRAY_SIZE;
-      int internalRemaining = ARRAY_SIZE - elementIdx;
-      if (internalRemaining >= inputRemaining) {
-        // the remaining inputs can fit the last array, copy all remaining inputs into last array
-        System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, inputRemaining);
-        arrayCopy(value, bitMaps, results, destColumns, idx, arrayIdx, elementIdx, inputRemaining);
-        for (int i = 0; i < inputRemaining; i++) {
-          if (indices != null) {
-            indices.get(arrayIdx)[elementIdx + i] = rowCount;
-          }
-          rowCount++;
+      int length = Math.min(end - idx, ARRAY_SIZE - elementIdx);
+      // Check failures once per block, shared by all columns and the null bitmap update.
+      TSStatus[] failures =
+          results != null && containsFailedStatus(results, idx, length) ? results : null;
+      System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, length);
+      arrayCopy(value, bitMaps, failures, destColumns, idx, arrayIdx, elementIdx, length);
+      if (indices != null) {
+        for (int i = 0; i < length; i++) {
+          indices.get(arrayIdx)[elementIdx + i] = rowCount + i;
         }
-        markNullBitmapRange(
-            value, bitMaps, results, destColumns, idx, elementIdx, inputRemaining, arrayIdx);
-        recordWrittenSegment(destColumns, arrayIdx, elementIdx, inputRemaining);
-        break;
-      } else {
-        // the remaining inputs cannot fit the last array, fill the last array and create a new
-        // one and enter the next loop
-        System.arraycopy(time, idx, timestamps.get(arrayIdx), elementIdx, internalRemaining);
-        arrayCopy(
-            value, bitMaps, results, destColumns, idx, arrayIdx, elementIdx, internalRemaining);
-        for (int i = 0; i < internalRemaining; i++) {
-          if (indices != null) {
-            indices.get(arrayIdx)[elementIdx + i] = rowCount;
-          }
-          rowCount++;
-        }
-        markNullBitmapRange(
-            value, bitMaps, results, destColumns, idx, elementIdx, internalRemaining, arrayIdx);
-        recordWrittenSegment(destColumns, arrayIdx, elementIdx, internalRemaining);
-        idx += internalRemaining;
+      }
+      rowCount += length;
+      markNullBitmapRange(value, bitMaps, failures, destColumns, idx, elementIdx, length, arrayIdx);
+      recordWrittenSegment(destColumns, arrayIdx, elementIdx, length);
+      idx += length;
+      if (idx < end) {
         checkExpansion();
       }
     }
@@ -1839,10 +1824,12 @@ public abstract class AlignedTVList extends TVList {
     long reclaimedBinaryBytes = 0;
     if (dataTypes.get(columnIndex).isBinary()) {
       Binary[] oldValues = (Binary[]) valueArray;
-      Binary[] newValues = (Binary[]) input;
       for (int offset = 0; offset < length; offset++) {
         Binary oldValue = oldValues[elementIndex + offset];
-        Binary newValue = newValues[inputIndex + offset];
+        Binary newValue =
+            input instanceof VariantArray source
+                ? source.getBinary(inputIndex + offset)
+                : ((Binary[]) input)[inputIndex + offset];
         if (oldValue != null) {
           long oldValueSize = getBinarySize(oldValue);
           reclaimedBinaryBytes += oldValueSize;
@@ -1853,7 +1840,11 @@ public abstract class AlignedTVList extends TVList {
         }
       }
     }
-    System.arraycopy(input, inputIndex, valueArray, elementIndex, length);
+    if (input instanceof VariantArray source) {
+      source.copyTo(inputIndex, valueArray, elementIndex, length);
+    } else {
+      System.arraycopy(input, inputIndex, valueArray, elementIndex, length);
+    }
     if (nulls != null) {
       nulls.unmarkRange(elementIndex, length);
     }
@@ -1882,10 +1873,7 @@ public abstract class AlignedTVList extends TVList {
       int arrayIndex) {
 
     /* 1. Build result-level bitmap (1 = failure row) */
-    BitMap resultBitMap =
-        results != null && containsFailedStatus(results, idx, len)
-            ? buildResultBitMap(results, idx, elementIdx, len)
-            : null;
+    BitMap resultBitMap = results == null ? null : buildResultBitMap(results, idx, elementIdx, len);
 
     int columnCount = getColumnCount(destColumns);
     for (int j = 0; j < columnCount; j++) {
@@ -1962,16 +1950,42 @@ public abstract class AlignedTVList extends TVList {
       int remaining) {
     int columnCount = getColumnCount(destColumns);
     for (int i = 0; i < columnCount; i++) {
-      if (value[i] == null || !containsNonNullValue(bitMaps, results, i, idx, remaining)) {
+      if (value[i] == null) {
+        continue;
+      }
+      BitMap mask = bitMaps == null ? null : bitMaps[i];
+      boolean dense = results == null && (mask == null || !mask.isRangeAnyMarked(idx, remaining));
+      if (!dense && !containsNonNullValue(mask, results, idx, remaining)) {
         continue;
       }
       int columnIndex = getColumnIndex(destColumns, i);
       Object targetArray = getOrCreateValueArray(columnIndex, arrayIndex, elementIndex);
+      if (value[i] instanceof VariantArray source) {
+        if (dense) {
+          source.copyTo(idx, targetArray, elementIndex, remaining);
+        } else {
+          copySparseVariant(
+              source,
+              mask,
+              results,
+              idx,
+              targetArray,
+              elementIndex,
+              remaining,
+              dataTypes.get(columnIndex));
+        }
+        if (targetArray instanceof Binary[] binaries) {
+          for (int j = elementIndex; j < elementIndex + remaining; j++) {
+            if (binaries[j] != null) {
+              memoryBinaryChunkSize[columnIndex] += getBinarySize(binaries[j]);
+            }
+          }
+        }
+        continue;
+      }
       if (dataTypes.get(columnIndex).isBinary()) {
-        BitMap inputBitMap = bitMaps == null ? null : bitMaps[i];
         Binary[] binaryValues = (Binary[]) targetArray;
-        if ((inputBitMap == null || !inputBitMap.isRangeAnyMarked(idx, remaining))
-            && (results == null || !containsFailedStatus(results, idx, remaining))) {
+        if (dense) {
           System.arraycopy(value[i], idx, targetArray, elementIndex, remaining);
           for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
             if (binaryValues[elementIndex + valueIndex] != null) {
@@ -1983,7 +1997,7 @@ public abstract class AlignedTVList extends TVList {
           Binary[] inputValues = (Binary[]) value[i];
           for (int valueIndex = 0; valueIndex < remaining; valueIndex++) {
             int inputIndex = idx + valueIndex;
-            boolean isNull = inputBitMap != null && inputBitMap.isMarked(inputIndex);
+            boolean isNull = mask != null && mask.isMarked(inputIndex);
             boolean isFailed = results != null && containsFailedStatus(results, inputIndex, 1);
             if (isNull || isFailed) {
               binaryValues[elementIndex + valueIndex] = null;
@@ -2002,14 +2016,31 @@ public abstract class AlignedTVList extends TVList {
     }
   }
 
-  private static boolean containsNonNullValue(
-      BitMap[] bitMaps, TSStatus[] results, int columnIndex, int start, int length) {
-    BitMap bitMap = bitMaps == null ? null : bitMaps[columnIndex];
-    boolean containsNull = bitMap != null && bitMap.isRangeAnyMarked(start, length);
-    boolean containsFailure = results != null && containsFailedStatus(results, start, length);
-    if (!containsNull && !containsFailure) {
-      return true;
+  private static void copySparseVariant(
+      VariantArray source,
+      BitMap mask,
+      TSStatus[] results,
+      int start,
+      Object target,
+      int offset,
+      int length,
+      TSDataType type) {
+    TypeServices.VariantValueCopier copier =
+        TypeServices.StorageEngine.VARIANT_VALUE_COPIER.call(Type.fromTsDataType(type));
+    for (int i = 0; i < length; i++) {
+      int row = start + i;
+      if ((mask != null && mask.isMarked(row))
+          || (results != null
+              && results[row] != null
+              && results[row].code != TSStatusCode.SUCCESS_STATUS.getStatusCode())) {
+        continue;
+      }
+      copier.copy(source, row, target, offset + i);
     }
+  }
+
+  private static boolean containsNonNullValue(
+      BitMap bitMap, TSStatus[] results, int start, int length) {
     for (int i = start; i < start + length; i++) {
       boolean isNull =
           (bitMap != null && bitMap.isMarked(i))

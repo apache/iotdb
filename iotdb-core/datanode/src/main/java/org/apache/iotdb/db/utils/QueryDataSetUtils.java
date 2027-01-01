@@ -38,6 +38,7 @@ import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.BytesUtils;
 import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.PublicBAOS;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 
 import java.io.DataInputStream;
@@ -45,6 +46,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 
@@ -593,9 +595,10 @@ public class QueryDataSetUtils {
     }
     validateRowCount(size, Integer.MAX_VALUE);
 
-    if (decodedSizeBudget.maximumSize != Long.MAX_VALUE) {
-      // RPC requests have a finite budget, so validate and account for each column before its
-      // values are allocated. The unlimited overload validates the whole buffer before decoding.
+    if (decodedSizeBudget.maximumSize != Long.MAX_VALUE
+        || Arrays.asList(types).contains(TSDataType.VARIANT)) {
+      // VARIANT blocks have variable-length groups. Decode them incrementally so the next
+      // column starts at the actual end of the block even when the budget is unlimited.
       return readTabletValuesFromBufferWithIncrementalValidation(
           buffer, types, columns, size, decodedSizeBudget);
     }
@@ -641,7 +644,9 @@ public class QueryDataSetUtils {
     Object[] values = new Object[columns];
     for (int columnIndex = 0; columnIndex < columns; columnIndex++) {
       TSDataType type = types[columnIndex];
-      if (type.isBinary()) {
+      if (type == TSDataType.VARIANT) {
+        values[columnIndex] = VariantArray.deserialize(buffer, size);
+      } else if (type.isBinary()) {
         values[columnIndex] = readBinaryValuesFromBuffer(buffer, type, size, decodedSizeBudget);
       } else {
         long allocationSize = getTabletColumnArrayAllocationSize(type, size);
@@ -700,6 +705,9 @@ public class QueryDataSetUtils {
   }
 
   private static long getMinimumMemoryBytesPerValue(TSDataType type) {
+    if (type == TSDataType.VARIANT) {
+      return Byte.BYTES + Integer.BYTES;
+    }
     if (type.isBinary()) {
       // Account for each value's reference, Binary wrapper, and empty byte array.
       return ARRAY_REFERENCE_SIZE + BINARY_INSTANCE_SIZE_ESTIMATE + ARRAY_HEADER_SIZE;
