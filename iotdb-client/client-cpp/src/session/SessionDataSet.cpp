@@ -326,8 +326,13 @@ shared_ptr<RowRecord> SessionDataSet::constructRowRecordFromValueArray() {
       case TSDataType::TEXT:
       case TSDataType::BLOB:
       case TSDataType::STRING:
-      case TSDataType::OBJECT:
+        // BLOB stays raw here so RowRecord::toString formats it exactly once, matching the
+        // pre-existing RowRecord field contract.
         field.stringV = impl_->iotdbRpcDataSet_->getBinary(columnName)->getStringValue();
+        break;
+      case TSDataType::OBJECT:
+        // getBinary rejects OBJECT values, so reuse the formatted string representation.
+        field.stringV = impl_->iotdbRpcDataSet_->getString(columnName);
         break;
       default:
         throw UnSupportedDataTypeException("Data type is not supported.");

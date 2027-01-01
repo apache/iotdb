@@ -229,6 +229,26 @@ std::unique_ptr<SessionDataSet> variantSingleValue(TSDataType::TSDataType type,
                               std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
                               1, "Asia/Shanghai", 1000, mapping);
 }
+
+// Builds a single binary value column whose declared type (columnTypeList) differs from the
+// TsBlock header type, mirroring how the server serializes declared BLOB/OBJECT columns as TEXT.
+std::unique_ptr<SessionDataSet> declaredBinaryValue(const std::string& declaredType,
+                                                    const std::string& value) {
+  MyStringBuffer block;
+  block.putInt(1);
+  block.putChar(TSDataType::TEXT);
+  block.putInt(1);
+  block.putChar(static_cast<char>(ColumnEncoding::Int64Array));
+  block.putChar(static_cast<char>(ColumnEncoding::BinaryArray));
+  block.putBool(false);
+  block.putInt64(1);
+  block.putBool(false);
+  block.putString(value);
+  std::vector<int32_t> mapping{0};
+  return createSessionDataSet("select v from t", {"v"}, {declaredType}, {{"v", 0}}, 1, 1,
+                              std::make_shared<LocalQueryClient>(), 1, {block.str}, true, 0, false,
+                              1, "UTC", 1000, mapping);
+}
 } // namespace
 
 TEST_CASE("Variant values and SQL NULL through both SessionDataSet APIs", "[utils]") {
@@ -299,6 +319,28 @@ TEST_CASE("Variant display uses runtime type formatting", "[utils]") {
   REQUIRE(timestampIterator.next());
   REQUIRE(timestampIterator.getString("v").value() == "2023-11-15T06:13:20.123+08:00");
   REQUIRE(timestampIterator.getStringByIndex(1).value() == "2023-11-15T06:13:20.123+08:00");
+}
+
+TEST_CASE("Declared BLOB and OBJECT values stay consistent across both SessionDataSet APIs",
+          "[utils]") {
+  const std::string blob("\x01\x00\xff", 3);
+  auto blobIterator = declaredBinaryValue("BLOB", blob)->getIterator();
+  REQUIRE(blobIterator.next());
+  REQUIRE(blobIterator.getString("v").value() == "0x0100ff");
+  auto blobRow = declaredBinaryValue("BLOB", blob)->next();
+  REQUIRE(blobRow->fields.at(0).stringV.value() == blob);
+  REQUIRE(blobRow->toString().find("0x0100ff") != std::string::npos);
+  REQUIRE(blobRow->toString().find("0x3078") == std::string::npos);
+
+  std::string objectDescriptor(8, '\0');
+  objectDescriptor[6] = 0x06; // big-endian length 1536
+  objectDescriptor += "private/server/path";
+  auto objectIterator = declaredBinaryValue("OBJECT", objectDescriptor)->getIterator();
+  REQUIRE(objectIterator.next());
+  REQUIRE(objectIterator.getString("v").value() == "(Object) 1.50 KB");
+  auto objectRow = declaredBinaryValue("OBJECT", objectDescriptor)->next();
+  REQUIRE(objectRow->fields.at(0).stringV.value() == "(Object) 1.50 KB");
+  REQUIRE(objectRow->toString().find("private/server/path") == std::string::npos);
 }
 
 TEST_CASE("Variant RPC getters track NULL and reject OBJECT binary reads", "[utils]") {
