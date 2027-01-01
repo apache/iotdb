@@ -19,10 +19,15 @@
 
 package org.apache.iotdb.db.pipe.event.common.tablet;
 
+import org.apache.iotdb.commons.auth.entity.PrivilegeType;
+import org.apache.iotdb.commons.exception.IllegalPathException;
+import org.apache.iotdb.commons.path.PartialPath;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.utils.TestOnly;
+import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.row.PipeRow;
 import org.apache.iotdb.db.pipe.event.common.row.PipeRowCollector;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
@@ -32,6 +37,7 @@ import org.apache.iotdb.pipe.api.access.Row;
 import org.apache.iotdb.pipe.api.collector.RowCollector;
 import org.apache.iotdb.pipe.api.collector.TabletCollector;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
+import org.apache.iotdb.pipe.api.exception.PipeException;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
@@ -381,14 +387,14 @@ public class TabletInsertionDataContainer {
       final PipePattern pattern,
       final Integer[] originColumnIndex2FilteredColumnIndexMapperList) {
     final int originColumnSize = originMeasurementList.length;
+    final List<Integer> patternMatchedIndexes = new ArrayList<>();
 
     // case 1: for example, pattern is root.a.b or pattern is null and device is root.a.b.c
     // in this case, all data can be matched without checking the measurements
     if (Objects.isNull(pattern) || pattern.isRoot() || pattern.coversDevice(deviceId)) {
-      int filteredCount = 0;
       for (int i = 0; i < originColumnSize; i++) {
         if (originMeasurementList[i] != null) {
-          originColumnIndex2FilteredColumnIndexMapperList[i] = filteredCount++;
+          patternMatchedIndexes.add(i);
         }
       }
     }
@@ -396,8 +402,6 @@ public class TabletInsertionDataContainer {
     // case 2: for example, pattern is root.a.b.c and device is root.a.b
     // in this case, we need to check the full path
     else if (pattern.mayOverlapWithDevice(deviceId)) {
-      int filteredCount = 0;
-
       for (int i = 0; i < originColumnSize; i++) {
         final String measurement = originMeasurementList[i];
 
@@ -407,10 +411,84 @@ public class TabletInsertionDataContainer {
         }
 
         if (pattern.matchesMeasurement(deviceId, measurement)) {
-          originColumnIndex2FilteredColumnIndexMapperList[i] = filteredCount++;
+          patternMatchedIndexes.add(i);
         }
       }
     }
+
+    final List<Integer> unauthorizedIndexes =
+        getUnauthorizedColumnIndexes(originMeasurementList, patternMatchedIndexes);
+    if (!unauthorizedIndexes.isEmpty()
+        && sourceEvent instanceof EnrichedEvent
+        && !((EnrichedEvent) sourceEvent).isSkipIfNoPrivileges()) {
+      throw new PipeException(
+          String.format(
+              DataNodePipeMessages
+                  .EXCEPTION_SOURCE_USER_ARG_DOES_NOT_HAVE_READ_DATA_PRIVILEGE_FOR_MEASUREMENTS_ARG_EDB6295A,
+              ((EnrichedEvent) sourceEvent).getSourceUserEntity() == null
+                  ? "<unknown>"
+                  : ((EnrichedEvent) sourceEvent).getSourceUserEntity().getUsername(),
+              unauthorizedIndexes.stream()
+                  .map(index -> deviceId + "." + originMeasurementList[index])
+                  .collect(Collectors.toList())));
+    }
+
+    final boolean[] unauthorizedColumnMask;
+    if (unauthorizedIndexes.isEmpty()) {
+      unauthorizedColumnMask = null;
+    } else {
+      unauthorizedColumnMask = new boolean[originColumnSize];
+      for (final int unauthorizedIndex : unauthorizedIndexes) {
+        unauthorizedColumnMask[unauthorizedIndex] = true;
+      }
+    }
+
+    int filteredCount = 0;
+    for (final int index : patternMatchedIndexes) {
+      if (unauthorizedColumnMask == null || !unauthorizedColumnMask[index]) {
+        originColumnIndex2FilteredColumnIndexMapperList[index] = filteredCount++;
+      }
+    }
+  }
+
+  private List<Integer> getUnauthorizedColumnIndexes(
+      final String[] originMeasurementList, final List<Integer> patternMatchedIndexes) {
+    if (!(sourceEvent instanceof EnrichedEvent)
+        || !((EnrichedEvent) sourceEvent).isSourcePrivilegeCheckEnabled()
+        || patternMatchedIndexes.isEmpty()) {
+      return Collections.emptyList();
+    }
+
+    final EnrichedEvent enrichedSourceEvent = (EnrichedEvent) sourceEvent;
+    if (enrichedSourceEvent.getSourceUserEntity() == null
+        || enrichedSourceEvent.getSourceUserEntity().getUsername() == null) {
+      return new ArrayList<>(patternMatchedIndexes);
+    }
+    final String username = enrichedSourceEvent.getSourceUserEntity().getUsername();
+    if (AuthorityChecker.SUPER_USER.equals(username)) {
+      return Collections.emptyList();
+    }
+
+    final List<PartialPath> paths = new ArrayList<>(patternMatchedIndexes.size());
+    try {
+      final PartialPath devicePath = new PartialPath(deviceId);
+      for (final int index : patternMatchedIndexes) {
+        paths.add(devicePath.concatAsMeasurementPath(originMeasurementList[index]));
+      }
+    } catch (final IllegalPathException e) {
+      throw new PipeException(
+          DataNodePipeMessages
+              .EXCEPTION_FAILED_TO_CONSTRUCT_A_SOURCE_MEASUREMENT_PATH_FOR_PRIVILEGE_CHECKING_D0954F1D,
+          e);
+    }
+    final List<Integer> deniedPathIndexes =
+        AuthorityChecker.checkFullPathListPermission(
+            username, paths, PrivilegeType.READ_DATA.ordinal());
+    final List<Integer> deniedColumnIndexes = new ArrayList<>(deniedPathIndexes.size());
+    for (final int deniedPathIndex : deniedPathIndexes) {
+      deniedColumnIndexes.add(patternMatchedIndexes.get(deniedPathIndex));
+    }
+    return deniedColumnIndexes;
   }
 
   private List<Integer> generateRowIndexList(final long[] originTimestampColumn) {

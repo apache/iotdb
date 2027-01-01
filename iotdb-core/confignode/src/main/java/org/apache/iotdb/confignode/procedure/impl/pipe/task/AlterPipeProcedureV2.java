@@ -31,6 +31,7 @@ import org.apache.iotdb.commons.pipe.agent.task.meta.PipeRuntimeMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStaticMeta;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeStatus;
 import org.apache.iotdb.commons.pipe.agent.task.meta.PipeTaskMeta;
+import org.apache.iotdb.commons.pipe.config.constant.SystemConstant;
 import org.apache.iotdb.commons.schema.SchemaConstant;
 import org.apache.iotdb.commons.utils.TestOnly;
 import org.apache.iotdb.confignode.conf.ConfigNodeDescriptor;
@@ -131,6 +132,8 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
       return false;
     }
 
+    checkAndEnrichSourceAuthentication(env, alterPipeRequest.getExtractorAttributes());
+
     final PipeManager pipeManager = env.getConfigManager().getPipeManager();
     pipeManager
         .getPipePluginCoordinator()
@@ -141,6 +144,16 @@ public class AlterPipeProcedureV2 extends AbstractOperatePipeProcedureV2 {
             alterPipeRequest.getConnectorAttributes());
 
     return true;
+  }
+
+  static void checkAndEnrichSourceAuthentication(
+      final ConfigNodeProcedureEnv env, final Map<String, String> sourceAttributes) {
+    if (sourceAttributes == null
+        || new PipeParameters(sourceAttributes)
+            .getBooleanOrDefault(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, false)) {
+      return;
+    }
+    CreatePipeProcedureV2.checkAndEnrichSourceAuthentication(env, sourceAttributes);
   }
 
   @Override

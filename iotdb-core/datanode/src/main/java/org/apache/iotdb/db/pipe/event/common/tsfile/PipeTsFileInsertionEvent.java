@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.event.EnrichedEvent;
 import org.apache.iotdb.commons.pipe.resource.log.PipeLogger;
 import org.apache.iotdb.commons.pipe.resource.ref.PipePhantomReferenceManager.PipeEventResource;
+import org.apache.iotdb.db.auth.AuthorityChecker;
 import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.agent.task.subtask.processor.PipeProcessorSubtaskExecutionGuard;
 import org.apache.iotdb.db.pipe.agent.task.subtask.processor.PipeProcessorSubtaskYieldException;
@@ -134,6 +135,7 @@ public class PipeTsFileInsertionEvent extends EnrichedEvent
   // False when generated tablet events should wait for an external progress report.
   private volatile boolean shouldReportGeneratedEventsOnCommit = true;
   private String tsFileParser;
+  private boolean shouldParse4Privilege;
 
   public PipeTsFileInsertionEvent(final TsFileResource resource, final boolean isLoaded) {
     // The modFile must be copied before the event is assigned to the listening pipes
@@ -341,6 +343,19 @@ public class PipeTsFileInsertionEvent extends EnrichedEvent
 
   public boolean isWithMod() {
     return isWithMod;
+  }
+
+  @Override
+  public void throwIfNoPrivilege() {
+    if (isSourcePrivilegeCheckEnabled()
+        && (getSourceUserEntity() == null
+            || !AuthorityChecker.SUPER_USER.equals(getSourceUserEntity().getUsername()))) {
+      shouldParse4Privilege = true;
+    }
+  }
+
+  public boolean shouldParse4Privilege() {
+    return shouldParse4Privilege;
   }
 
   // If the previous "isWithMod" is false, the modFile has been set to "null", then the isWithMod

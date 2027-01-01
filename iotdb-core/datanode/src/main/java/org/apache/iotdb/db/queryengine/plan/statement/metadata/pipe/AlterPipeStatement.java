@@ -37,6 +37,9 @@ import java.util.Map;
 public class AlterPipeStatement extends Statement implements IConfigStatement {
 
   private String pipeName;
+  private long alteringUserId;
+  private String alteringUserName;
+  private String alteringCliHostname;
   private boolean ifExistsCondition;
   private Map<String, String> extractorAttributes;
   private Map<String, String> processorAttributes;
@@ -51,6 +54,18 @@ public class AlterPipeStatement extends Statement implements IConfigStatement {
 
   public String getPipeName() {
     return pipeName;
+  }
+
+  public long getAlteringUserId() {
+    return alteringUserId;
+  }
+
+  public String getAlteringUserName() {
+    return alteringUserName;
+  }
+
+  public String getAlteringCliHostname() {
+    return alteringCliHostname;
   }
 
   public boolean hasIfExistsCondition() {
@@ -83,6 +98,18 @@ public class AlterPipeStatement extends Statement implements IConfigStatement {
 
   public void setPipeName(String pipeName) {
     this.pipeName = pipeName;
+  }
+
+  public void setAlteringUserId(long alteringUserId) {
+    this.alteringUserId = alteringUserId;
+  }
+
+  public void setAlteringUserName(String alteringUserName) {
+    this.alteringUserName = alteringUserName;
+  }
+
+  public void setAlteringCliHostname(String alteringCliHostname) {
+    this.alteringCliHostname = alteringCliHostname;
   }
 
   public void setIfExists(boolean ifExistsCondition) {

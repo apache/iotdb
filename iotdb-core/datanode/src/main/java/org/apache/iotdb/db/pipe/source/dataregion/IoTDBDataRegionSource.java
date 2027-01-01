@@ -24,6 +24,8 @@ import org.apache.iotdb.commons.pipe.agent.task.PipeTaskAgent;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.IoTDBPipePatternOperations;
 import org.apache.iotdb.commons.pipe.datastructure.pattern.PipePattern;
 import org.apache.iotdb.commons.pipe.source.IoTDBSource;
+import org.apache.iotdb.db.auth.AuthorityChecker;
+import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.pipe.event.common.heartbeat.PipeHeartbeatEvent;
 import org.apache.iotdb.db.pipe.metric.overview.PipeDataNodeSinglePipeMetrics;
 import org.apache.iotdb.db.pipe.metric.overview.PipeTsFileToTabletsMetrics;
@@ -44,6 +46,7 @@ import org.apache.iotdb.pipe.api.event.Event;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TabletInsertionEvent;
 import org.apache.iotdb.pipe.api.event.dml.insertion.TsFileInsertionEvent;
 import org.apache.iotdb.pipe.api.exception.PipeException;
+import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.tsfile.utils.Pair;
 import org.slf4j.Logger;
@@ -450,6 +453,7 @@ public class IoTDBDataRegionSource extends IoTDBSource {
     }
 
     if (Objects.nonNull(event)) {
+      bindSourceAuthentication(event);
       if (event instanceof TabletInsertionEvent) {
         PipeDataRegionSourceMetrics.getInstance().markTabletEvent(taskID);
       } else if (event instanceof TsFileInsertionEvent) {
@@ -460,6 +464,19 @@ public class IoTDBDataRegionSource extends IoTDBSource {
     }
 
     return event;
+  }
+
+  @Override
+  protected void login(final String password) {
+    if (AuthorityChecker.checkUser(userName, password, true).getCode()
+            != TSStatusCode.SUCCESS_STATUS.getStatusCode()
+        && AuthorityChecker.checkUser(userName, password).getCode()
+            != TSStatusCode.SUCCESS_STATUS.getStatusCode()) {
+      throw new PipeException(
+          String.format(
+              DataNodePipeMessages.EXCEPTION_FAILED_TO_CHECK_SOURCE_PASSWORD_FOR_PIPE_ARG_F10E130C,
+              pipeName));
+    }
   }
 
   @Override

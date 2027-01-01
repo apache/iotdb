@@ -343,24 +343,81 @@ public class ActiveLoadTsFileLoader {
     PipeTsFileConversionTaskManager.enter(conversionTaskId);
     try {
       ActiveLoadPathHelper.applyAttributesToStatement(attributes, statement, isVerify);
-      final String userName =
-          attributes.getOrDefault(ActiveLoadPathHelper.USER_KEY, AuthorityChecker.SUPER_USER);
-      session.setUsername(userName);
-
-      final TSStatus result =
-          executeStatement(
-              entry.isGeneratedByPipe() ? new PipeEnrichedStatement(statement) : statement,
-              session);
-      if (result.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
-          || result.getCode() == TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
-        PipeTsFileConversionTaskManager.markSuccess(conversionTaskId);
-      } else {
-        PipeTsFileConversionTaskManager.markPaused(conversionTaskId, result);
+      final boolean isPipeLoad =
+          entry.isGeneratedByPipe()
+              || statement.isGeneratedByPipe()
+              || conversionTaskId != null
+              || attributes.containsKey(ActiveLoadPathHelper.PIPE_AUTHENTICATED_USER_KEY);
+      final String userName = resolveLoadUser(tsFile, pendingDir, attributes, isPipeLoad);
+      if (userName == null) {
+        return new TSStatus(TSStatusCode.NOT_LOGIN.getStatusCode())
+            .setMessage(
+                StorageEngineMessages
+                    .MESSAGE_THE_PERSISTED_USER_IDENTITY_FOR_ACTIVE_LOAD_COULD_NOT_BE_RESOLVED_EC5F5564);
       }
-      return result;
+      session.setUsername(userName);
+      session.setLogin(isPipeLoad);
+      try {
+        final TSStatus result =
+            executeStatement(
+                entry.isGeneratedByPipe() ? new PipeEnrichedStatement(statement) : statement,
+                session);
+        if (result.getCode() == TSStatusCode.SUCCESS_STATUS.getStatusCode()
+            || result.getCode() == TSStatusCode.REDIRECTION_RECOMMEND.getStatusCode()) {
+          PipeTsFileConversionTaskManager.markSuccess(conversionTaskId);
+        } else {
+          PipeTsFileConversionTaskManager.markPaused(conversionTaskId, result);
+        }
+        return result;
+      } finally {
+        session.setLogin(false);
+        session.setUsername(null);
+      }
     } finally {
       PipeTsFileConversionTaskManager.leave();
     }
+  }
+
+  static String resolveLoadUser(
+      final File tsFile,
+      final File pendingDir,
+      final Map<String, String> attributes,
+      final boolean isPipeLoad) {
+    final String userName = attributes.get(ActiveLoadPathHelper.USER_KEY);
+    // Invalid markers are omitted by parseAttributes. Check the path before treating a file as
+    // legacy.
+    final boolean hasPipeMarker =
+        ActiveLoadPathHelper.getRawAttributeValue(
+                tsFile, pendingDir, ActiveLoadPathHelper.PIPE_AUTHENTICATED_USER_KEY)
+            .isPresent();
+    if (hasPipeMarker
+        || ActiveLoadPathHelper.getRawAttributeValue(
+                tsFile, pendingDir, ActiveLoadPathHelper.AUTHENTICATED_USER_KEY)
+            .isPresent()) {
+      if (!Boolean.TRUE
+              .toString()
+              .equals(attributes.get(ActiveLoadPathHelper.AUTHENTICATED_USER_KEY))
+          || ((isPipeLoad || hasPipeMarker)
+              && !Boolean.TRUE
+                  .toString()
+                  .equals(attributes.get(ActiveLoadPathHelper.PIPE_AUTHENTICATED_USER_KEY)))) {
+        return null;
+      }
+      return userName;
+    }
+
+    // Older pending files have no markers. Keep the persisted user, including the old raw
+    // superuser directory. Only locally dropped files may omit the user altogether.
+    if (userName != null) {
+      return userName;
+    }
+    final Optional<String> rawUser =
+        ActiveLoadPathHelper.getRawAttributeValue(
+            tsFile, pendingDir, ActiveLoadPathHelper.USER_KEY);
+    if (rawUser.isPresent()) {
+      return AuthorityChecker.SUPER_USER.equals(rawUser.get()) ? AuthorityChecker.SUPER_USER : null;
+    }
+    return isPipeLoad ? null : AuthorityChecker.SUPER_USER;
   }
 
   private TSStatus executeStatement(final Statement statement, final IClientSession session) {
