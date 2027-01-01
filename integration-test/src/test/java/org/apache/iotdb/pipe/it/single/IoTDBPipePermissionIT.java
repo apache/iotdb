@@ -206,6 +206,38 @@ public class IoTDBPipePermissionIT extends AbstractPipeSingleIT {
   }
 
   @Test
+  public void testPartialAlterKeepsInjectedSourceUser() throws Exception {
+    final String password = "PipeAlter@123456";
+    try (final Connection adminConnection = env.getConnection();
+        final Statement admin = adminConnection.createStatement()) {
+      for (final String user : new String[] {"pipe_creator", "pipe_operator"}) {
+        admin.execute("CREATE USER " + user + " '" + password + "'");
+        admin.execute("GRANT SYSTEM ON root.** TO USER " + user);
+      }
+      try (final Connection creatorConnection = env.getConnection("pipe_creator", password);
+          final Statement creator = creatorConnection.createStatement();
+          final Connection operatorConnection = env.getConnection("pipe_operator", password);
+          final Statement operator = operatorConnection.createStatement()) {
+        creator.execute(
+            "CREATE PIPE identity_pipe WITH SOURCE ('source.pattern'='root.before') "
+                + "WITH SINK ('sink'='write-back-sink')");
+        final String alterSink = "ALTER PIPE identity_pipe MODIFY SINK ('skipif'='no-privileges')";
+        admin.execute(alterSink);
+        creator.execute("ALTER PIPE identity_pipe MODIFY SOURCE ('source.pattern'='root.after')");
+        final SQLException denied =
+            Assert.assertThrows(SQLException.class, () -> operator.execute(alterSink));
+        assertEquals(TSStatusCode.NO_PERMISSION.getStatusCode(), denied.getErrorCode());
+        try (final ResultSet result = admin.executeQuery("SHOW PIPE identity_pipe")) {
+          assertTrue(result.next());
+          final String source = result.getString("PipeSource");
+          assertTrue(source, source.contains("username=pipe_creator"));
+          assertTrue(source, source.contains("root.after"));
+        }
+      }
+    }
+  }
+
+  @Test
   public void testSinkPermission() {
     TestUtils.executeNonQuery(env, "create user `thulab` 'StrngPsWd@623451'", null);
 

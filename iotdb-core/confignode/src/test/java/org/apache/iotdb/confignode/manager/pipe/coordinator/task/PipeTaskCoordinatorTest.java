@@ -32,6 +32,7 @@ import org.apache.iotdb.confignode.persistence.pipe.PipeTaskInfo;
 import org.apache.iotdb.confignode.rpc.thrift.TAlterPipeReq;
 import org.apache.iotdb.confignode.rpc.thrift.TStartPipeReq;
 import org.apache.iotdb.consensus.ConsensusFactory;
+import org.apache.iotdb.pipe.api.customizer.parameter.PipeParameters;
 import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.junit.After;
@@ -137,37 +138,87 @@ public class PipeTaskCoordinatorTest {
     Assert.assertFalse(pipeTaskInfo.isPipeExisted("p", isTableModel));
   }
 
+  private PipeTaskInfo createPipeTaskInfo(final Map<String, String> source) {
+    final PipeTaskInfo info = new PipeTaskInfo();
+    source.put("inclusion", "schema");
+    source.put(
+        SystemConstant.SQL_DIALECT_KEY,
+        isTableModel
+            ? SystemConstant.SQL_DIALECT_TABLE_VALUE
+            : SystemConstant.SQL_DIALECT_TREE_VALUE);
+    info.createPipe(
+        new CreatePipePlanV2(
+            new PipeStaticMeta("p", 1L, source, new HashMap<>(), new HashMap<>()),
+            new PipeRuntimeMeta()));
+    return info;
+  }
+
+  private Map<String, String> injectedSource() {
+    return new HashMap<>(
+        Map.of(
+            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "pipeCreator",
+            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "hashed-password",
+            PipeSourceConstant.SOURCE_IOTDB_USER_ID, "10000",
+            PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, "creator-host",
+            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString()));
+  }
+
   @Test
-  public void testAlterRebindsInjectedSourceAuthenticationToCurrentUser() {
-    final Map<String, String> currentSourceAttributes =
-        new HashMap<>(
-            Map.of(
-                PipeSourceConstant.SOURCE_IOTDB_USER_KEY, "pipeCreator",
-                PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "pipeCreator",
-                PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "",
-                PipeSourceConstant.SOURCE_IOTDB_USER_ID, "0",
-                PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME, "creator-host",
-                SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.TRUE.toString()));
+  public void testConnectorOnlyAlterKeepsInjectedSourceForCreatorAndAdmin() {
+    final Map<String, String> source = injectedSource();
+    final PipeTaskInfo info = createPipeTaskInfo(source);
+    for (final boolean admin : new boolean[] {false, true}) {
+      final TAlterPipeReq request =
+          alterRequest(false)
+              .setExtractorAttributes(new HashMap<>())
+              .setConnectorAttributes(new HashMap<>(Map.of("connector.ip", "localhost")))
+              .setAlteringUserId(admin ? 0L : 10000L)
+              .setAlteringUserName(admin ? "root" : "pipeCreator");
+
+      Assert.assertTrue(
+          PipeTaskCoordinator.prepareSourceAuthenticationForAlter(
+              new PipeParameters(source), request));
+      Assert.assertTrue(request.getExtractorAttributes().isEmpty());
+      info.checkAndUpdateRequestBeforeAlterPipe(request);
+      Assert.assertEquals(source, request.getExtractorAttributes());
+    }
+  }
+
+  @Test
+  public void testAlterRejectsAnotherUserKeepingInjectedSource() {
+    final PipeTaskCoordinator current =
+        new PipeTaskCoordinator(configManager, createPipeTaskInfo(injectedSource()));
     final TAlterPipeReq request =
         alterRequest(false)
             .setExtractorAttributes(new HashMap<>())
+            .setConnectorAttributes(new HashMap<>(Map.of("connector.ip", "localhost")))
             .setAlteringUserId(10001L)
-            .setAlteringUserName("pipeOperator")
-            .setAlteringCliHostname("operator-host");
-
-    PipeTaskCoordinator.prepareSourceAuthenticationForAlter(currentSourceAttributes, request);
+            .setAlteringUserName("pipeOperator");
 
     Assert.assertEquals(
-        "pipeOperator",
-        request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_USER_KEY));
+        TSStatusCode.NO_PERMISSION.getStatusCode(), current.alterPipe(request).getCode());
+    request.putToExtractorAttributes(PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.**");
     Assert.assertEquals(
-        "10001", request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_USER_ID));
-    Assert.assertEquals(
-        "operator-host",
-        request.getExtractorAttributes().get(PipeSourceConstant.SOURCE_IOTDB_CLI_HOSTNAME));
-    Assert.assertEquals(
-        Boolean.TRUE.toString(),
-        request.getExtractorAttributes().get(SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY));
+        TSStatusCode.NO_PERMISSION.getStatusCode(), current.alterPipe(request).getCode());
+    verifyNoMoreInteractions(configManager);
+  }
+
+  @Test
+  public void testAlterAllowsExplicitSourceCredentialsInsteadOfInjectedIdentity() {
+    final Map<String, String> updates =
+        Map.of(
+            PipeSourceConstant.SOURCE_IOTDB_USERNAME_KEY, "pipeOperator",
+            PipeSourceConstant.SOURCE_IOTDB_PASSWORD_KEY, "new-password",
+            SystemConstant.SOURCE_AUTHENTICATION_INJECTED_KEY, Boolean.FALSE.toString());
+    final TAlterPipeReq request =
+        alterRequest(false)
+            .setExtractorAttributes(new HashMap<>(updates))
+            .setAlteringUserId(10001L)
+            .setAlteringUserName("pipeOperator");
+    Assert.assertTrue(
+        PipeTaskCoordinator.prepareSourceAuthenticationForAlter(
+            new PipeParameters(injectedSource()), request));
+    Assert.assertEquals(updates, request.getExtractorAttributes());
   }
 
   @Test
@@ -195,7 +246,13 @@ public class PipeTaskCoordinatorTest {
             .setAlteringUserName("pipeOperator")
             .setAlteringCliHostname("operator-host");
 
-    PipeTaskCoordinator.prepareSourceAuthenticationForAlter(currentSourceAttributes, request);
+    Assert.assertTrue(
+        PipeTaskCoordinator.prepareSourceAuthenticationForAlter(
+            new PipeParameters(currentSourceAttributes), request));
+    Assert.assertEquals(
+        Map.of(PipeSourceConstant.SOURCE_PATH_KEY, "root.sg.**"), request.getExtractorAttributes());
+
+    createPipeTaskInfo(currentSourceAttributes).checkAndUpdateRequestBeforeAlterPipe(request);
 
     Assert.assertEquals(
         "pipeReader",
