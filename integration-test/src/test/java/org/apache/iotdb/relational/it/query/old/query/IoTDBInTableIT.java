@@ -191,50 +191,55 @@ public abstract class IoTDBInTableIT extends IoTDBOldQueryITBase {
   }
 
   @Test
+  public void testFloatingPointInWithIntegerLiterals() {
+    // OR can be rewritten to IN even when the predicate is inside CASE or an aggregate.
+    tableResultSetEqualTest(
+        "SELECT CASE WHEN s3 = 18 OR s3 = 27 THEN 1 ELSE 0 END AS rewritten, "
+            + "CASE WHEN s3 IN (18, 27) THEN 1 ELSE 0 END AS direct_hit, "
+            + "s3 IN (18, 27) AS ints, s3 IN (18, 20.5) AS mixed FROM table1 ORDER BY time",
+        new String[] {"rewritten", "direct_hit", "ints", "mixed"},
+        new String[] {"0,0,false,false,", "0,0,false,true,", "0,0,false,false,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT count(device) AS n, sum(CASE WHEN s4 = 21 OR s4 = 30 THEN 1 ELSE 0 END) AS hits "
+            + "FROM table1 GROUP BY device ORDER BY device",
+        new String[] {"n", "hits"},
+        new String[] {"1,0.0,", "1,0.0,", "1,0.0,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT x IN (1, 2) AS double_hit, CAST(y AS FLOAT) IN (1, 2) AS float_hit, "
+            + "y NOT IN (1, CAST(2 AS INT64)) AS miss, "
+            + "x IN (-2, -2, 1, NULL) AS nullable_hit FROM dynamic_in ORDER BY time",
+        new String[] {"double_hit", "float_hit", "miss", "nullable_hit"},
+        new String[] {
+          "true,true,false,true,",
+          "false,false,true,true,",
+          "true,true,false,true,",
+          "false,null,null,null,"
+        },
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "SELECT x FROM dynamic_in WHERE CAST(x AS FLOAT) NOT IN (1, 2) ORDER BY time",
+        new String[] {"x"},
+        new String[] {"-2.0,", "99.0,"},
+        DATABASE_NAME);
+    tableResultSetEqualTest(
+        "select count(*) from table1 where s3 in (18, 27)",
+        new String[] {"_col0"},
+        new String[] {"0,"},
+        DATABASE_NAME);
+  }
+
+  @Test
   public void testInExpressionTypeMismatch() {
-    // In expression context (not pushed down into the table scan filter) the IN transformer
-    // casts every list item to the column type. Items of a different literal kind cannot be
-    // converted there and must be reported as a semantic error instead of a raw
-    // ClassCastException. Shapes follow the originally reported failures:
-    //   CASE WHEN temperature = 18 OR temperature = 27 THEN ... (normalized to IN (18, 27))
-    //   COUNT(DISTINCT CASE WHEN temperature = 18 OR temperature = 27 THEN ...)
-    //   SUM(CASE WHEN temperature = 21 OR temperature = 30 THEN ...)
-    String intToFloat =
-        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
-            + ": "
-            + String.format(
-                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "FLOAT");
-    String intToDouble =
-        TSStatusCode.SEMANTIC_ERROR.getStatusCode()
-            + ": "
-            + String.format(
-                CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "DOUBLE");
     String doubleToInt64 =
         TSStatusCode.SEMANTIC_ERROR.getStatusCode()
             + ": "
             + String.format(
                 CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "DOUBLE", "INT64");
     tableAssertTestFail(
-        "select case when s3 = 18 or s3 = 27 then 1 else 0 end from table1",
-        intToFloat,
-        DATABASE_NAME);
-    tableAssertTestFail(
-        "select case when s3 in (18, 27) then 1 else 0 end from table1", intToFloat, DATABASE_NAME);
-    tableAssertTestFail(
-        "select count(device), sum(case when s4 = 21 or s4 = 30 then 1 else 0 end) from table1 group by device",
-        intToDouble,
-        DATABASE_NAME);
-    tableAssertTestFail("select s3 in (18, 27) from table1", intToFloat, DATABASE_NAME);
-    tableAssertTestFail("select s3 in (18, 27.5) from table1", intToFloat, DATABASE_NAME);
-    tableAssertTestFail(
         "select case when s2 in (1.5, 2.5) then 1 else 0 end from table1",
         doubleToInt64,
-        DATABASE_NAME);
-    // Pushed down as a table scan filter, the items are converted by column type. Unchanged.
-    tableResultSetEqualTest(
-        "select count(*) from table1 where s3 in (18, 27)",
-        new String[] {"_col0"},
-        new String[] {"0,"},
         DATABASE_NAME);
   }
 

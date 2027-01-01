@@ -40,14 +40,18 @@ import org.apache.iotdb.rpc.TSStatusCode;
 
 import org.apache.ratis.thirdparty.com.google.common.collect.ImmutableList;
 import org.apache.tsfile.block.column.Column;
+import org.apache.tsfile.block.column.ColumnBuilder;
 import org.apache.tsfile.common.conf.TSFileConfig;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.TsBlock;
 import org.apache.tsfile.read.common.block.TsBlockBuilder;
+import org.apache.tsfile.read.common.block.column.TimeColumn;
+import org.apache.tsfile.read.common.type.DoubleType;
 import org.apache.tsfile.read.common.type.FloatType;
 import org.apache.tsfile.read.common.type.IntType;
 import org.apache.tsfile.read.common.type.LongType;
 import org.apache.tsfile.read.common.type.StringType;
+import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.Binary;
 import org.junit.Test;
 
@@ -120,10 +124,46 @@ public class ColumnTransformerBuilderTest {
   }
 
   @Test
+  public void testFloatingPointInWithMixedNumericLiterals() {
+    // Just above the midpoint between two floats. The scan filter rounds to double first,
+    // landing on the midpoint, then rounds to the lower float.
+    long lower = 1L << 53;
+    long value = lower + (1L << 29) + 1;
+    List<Literal> literals =
+        List.of(
+            new LongLiteral("18"),
+            new LongLiteral(Long.toString(value)),
+            new FloatLiteral("1.5"),
+            new DoubleLiteral("27.5"));
+    assertInMatchesOnlyFirst(FloatType.FLOAT, literals, (float) lower, Math.nextUp((float) lower));
+    assertInMatchesOnlyFirst(
+        DoubleType.DOUBLE, literals, (double) value, Math.nextUp((double) value));
+  }
+
+  private static void assertInMatchesOnlyFirst(
+      Type type, List<Literal> literals, Object match, Object miss) {
+    ColumnBuilder column = type.createColumnBuilder(2);
+    column.writeObject(match);
+    column.writeObject(miss);
+    IdentityColumnTransformer input = new IdentityColumnTransformer(type, 0);
+    input.addReferenceCount();
+    input.initFromTsBlock(
+        new TsBlock(new TimeColumn(2, new long[2]), new Column[] {column.build()}));
+    ColumnTransformer in =
+        ColumnTransformerBuilder.constructInColumnTransformerForTest(
+            type, List.of(input), literals);
+    in.addReferenceCount();
+    in.tryEvaluate();
+    Column result = in.getColumn();
+    assertFalse(result.isNull(0));
+    assertTrue(result.getBoolean(0));
+    assertFalse(result.isNull(1));
+    assertFalse(result.getBoolean(1));
+  }
+
+  @Test
   public void testInTransformerMismatchReportsSpecificConversion() {
-    // A FLOAT value column with INT literals throws ClassCastException inside the IN
-    // transformer; the builder must convert it into a semantic error naming the specific
-    // conversion instead of leaking the raw cast failure.
+    // The first literal is valid. Report the incompatible string that follows it.
     Throwable e =
         assertThrows(
             SemanticException.class,
@@ -131,14 +171,14 @@ public class ColumnTransformerBuilderTest {
                 ColumnTransformerBuilder.constructInColumnTransformerForTest(
                     FloatType.FLOAT,
                     NO_VALUE_TRANSFORMERS,
-                    ImmutableList.of(new LongLiteral("18"), new LongLiteral("27"))));
+                    ImmutableList.of(new LongLiteral("18"), new StringLiteral("invalid"))));
     // The raw ClassCastException must be converted into a semantic error (701), so that it is
     // reported as a user-facing query error instead of an internal failure.
     assertTrue(e instanceof SemanticException);
     assertEquals(
         TSStatusCode.SEMANTIC_ERROR.getStatusCode(), ((SemanticException) e).getErrorCode());
     assertEquals(
-        String.format(CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "INT32", "FLOAT"),
+        String.format(CalcMessages.IN_LIST_LITERAL_CANNOT_BE_CONVERTED_TO_TYPE, "STRING", "FLOAT"),
         e.getMessage());
   }
 
