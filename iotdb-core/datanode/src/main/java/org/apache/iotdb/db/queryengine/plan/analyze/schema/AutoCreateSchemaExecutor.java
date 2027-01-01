@@ -38,8 +38,11 @@ import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.common.schematree.ClusterSchemaTree;
 import org.apache.iotdb.db.queryengine.plan.Coordinator;
 import org.apache.iotdb.db.queryengine.plan.analyze.ClusterPartitionFetcher;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.execution.ExecutionResult;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.metadata.write.MeasurementGroup;
+import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.queryengine.plan.statement.Statement;
 import org.apache.iotdb.db.queryengine.plan.statement.internal.InternalBatchActivateTemplateStatement;
 import org.apache.iotdb.db.queryengine.plan.statement.internal.InternalCreateMultiTimeSeriesStatement;
@@ -83,22 +86,50 @@ class AutoCreateSchemaExecutor {
     this.schemaFetcher = schemaFetcher;
   }
 
-  private ExecutionResult executeStatement(Statement statement, MPPQueryContext context) {
+  ExecutionResult executeStatement(Statement statement, MPPQueryContext context) {
     if (context != null) {
       context.checkSchemaModificationAllowed();
     }
 
-    return coordinator.executeForTreeModel(
-        statement,
-        SessionManager.getInstance().requestQueryId(),
-        context == null ? null : context.getSession(),
-        "",
-        ClusterPartitionFetcher.getInstance(),
-        schemaFetcher,
-        // Never timeout for write statement
-        Long.MAX_VALUE,
-        false,
-        false);
+    // ConfigNode can synchronously invalidate the cache during schema partition creation.
+    // Drop every cache read hold before the validation locks and restore them in acquisition order.
+    final TreeDeviceSchemaCacheManager schemaCache = TreeDeviceSchemaCacheManager.getInstance();
+    final int cacheReadHolds = schemaCache.getReadHoldCount();
+    for (int i = 0; i < cacheReadHolds; i++) {
+      schemaCache.releaseReadLock();
+    }
+    final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+    final boolean treeLockReleased =
+        schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+    final boolean tableLockReleased =
+        schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+    if (treeLockReleased || tableLockReleased) {
+      // AnalyzeUtils must revalidate even when the subsequent data-partition lookup is a cache hit.
+      context.markSchemaValidationLockReleased();
+    }
+    try {
+      return coordinator.executeForTreeModel(
+          statement,
+          SessionManager.getInstance().requestQueryId(),
+          context == null ? null : context.getSession(),
+          "",
+          ClusterPartitionFetcher.getInstance(),
+          schemaFetcher,
+          // Never timeout for write statement
+          Long.MAX_VALUE,
+          false,
+          false);
+    } finally {
+      if (treeLockReleased) {
+        schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      }
+      if (tableLockReleased) {
+        schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      }
+      for (int i = 0; i < cacheReadHolds; i++) {
+        schemaCache.takeReadLock();
+      }
+    }
   }
 
   // Auto create the missing measurements and merge them into given schemaTree

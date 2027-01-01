@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.conf.CommonDescriptor;
 import org.apache.iotdb.commons.partition.DataPartition;
 import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
 import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.analyze.IPartitionFetcher;
 
 import org.apache.tsfile.file.metadata.IDeviceID;
@@ -50,12 +51,18 @@ class DataPartitionBatchFetcher {
       CommonDescriptor.getInstance().getConfig().getTTimePartitionSlotTransmitLimit();
 
   private final IPartitionFetcher fetcher;
+  private final MPPQueryContext queryContext;
   private volatile String database;
 
   DataPartitionBatchFetcher(final IPartitionFetcher fetcher) {
+    this(fetcher, null);
+  }
+
+  DataPartitionBatchFetcher(final IPartitionFetcher fetcher, final MPPQueryContext queryContext) {
     this.fetcher =
         Objects.requireNonNull(
             fetcher, DataNodeQueryMessages.EXCEPTION_FETCHER_CANNOT_BE_NULL_6C143C90);
+    this.queryContext = queryContext;
   }
 
   void setDatabase(final String database) {
@@ -92,7 +99,8 @@ class DataPartitionBatchFetcher {
           slotList.subList(fromIndex, toIndex);
 
       final List<DataPartitionQueryParam> queryParams = toQueryParams(batchSlots, currentDatabase);
-      final DataPartition dataPartition = fetcher.getOrCreateDataPartition(queryParams, userName);
+      final DataPartition dataPartition =
+          fetcher.getOrCreateDataPartition(queryParams, userName, queryContext);
 
       if (dataPartition == null) {
         throw new IllegalStateException(

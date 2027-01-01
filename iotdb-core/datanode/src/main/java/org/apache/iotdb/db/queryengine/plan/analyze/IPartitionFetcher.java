@@ -25,6 +25,7 @@ import org.apache.iotdb.commons.partition.DataPartitionQueryParam;
 import org.apache.iotdb.commons.partition.SchemaNodeManagementPartition;
 import org.apache.iotdb.commons.partition.SchemaPartition;
 import org.apache.iotdb.commons.path.PathPatternTree;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.mpp.rpc.thrift.TRegionRouteReq;
 
@@ -54,6 +55,11 @@ public interface IPartitionFetcher {
    * schemaPartition does not exist, then automatically create.
    */
   SchemaPartition getOrCreateSchemaPartition(PathPatternTree patternTree, String userName);
+
+  default SchemaPartition getOrCreateSchemaPartition(
+      PathPatternTree patternTree, String userName, MPPQueryContext context) {
+    return getOrCreateSchemaPartition(patternTree, userName);
+  }
 
   /**
    * Get data partition, used in query scenarios.
@@ -101,6 +107,44 @@ public interface IPartitionFetcher {
   DataPartition getOrCreateDataPartition(
       final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName);
 
+  /** Get or create a data partition with the query context for validation-lock coordination. */
+  default DataPartition getOrCreateDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams,
+      final String userName,
+      final MPPQueryContext context) {
+    return getOrCreateDataPartition(dataPartitionQueryParams, userName);
+  }
+
+  default DataPartition getCachedDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+    return null;
+  }
+
+  default long getDataPartitionCacheGeneration() {
+    return -1;
+  }
+
+  default AnalyzeUtils.DataPartitionQueryFunc getOrCreateDataPartitionQueryFunc() {
+    return new AnalyzeUtils.DataPartitionQueryFunc() {
+      @Override
+      public DataPartition queryDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return IPartitionFetcher.this.getOrCreateDataPartition(dataPartitionQueryParams, userName);
+      }
+
+      @Override
+      public DataPartition getCachedDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return IPartitionFetcher.this.getCachedDataPartition(dataPartitionQueryParams, userName);
+      }
+
+      @Override
+      public long getPartitionCacheGeneration() {
+        return IPartitionFetcher.this.getDataPartitionCacheGeneration();
+      }
+    };
+  }
+
   /** Get schema partition and matched nodes according to path pattern tree. */
   default SchemaNodeManagementPartition getSchemaNodeManagementPartition(
       PathPatternTree patternTree, PathPatternTree scope, boolean needAuditDB) {
@@ -129,6 +173,14 @@ public interface IPartitionFetcher {
    */
   SchemaPartition getOrCreateSchemaPartition(
       final String database, final List<IDeviceID> deviceIDs, final String userName);
+
+  default SchemaPartition getOrCreateSchemaPartition(
+      final String database,
+      final List<IDeviceID> deviceIDs,
+      final String userName,
+      final MPPQueryContext context) {
+    return getOrCreateSchemaPartition(database, deviceIDs, userName);
+  }
 
   /**
    * For data query with completed id.

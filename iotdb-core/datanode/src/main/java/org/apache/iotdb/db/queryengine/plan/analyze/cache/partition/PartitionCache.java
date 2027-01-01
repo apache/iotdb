@@ -28,6 +28,7 @@ import org.apache.iotdb.commons.audit.IAuditEntity;
 import org.apache.iotdb.commons.client.IClientManager;
 import org.apache.iotdb.commons.client.exception.ClientManagerException;
 import org.apache.iotdb.commons.consensus.ConfigRegionId;
+import org.apache.iotdb.commons.exception.IllegalPathException;
 import org.apache.iotdb.commons.exception.IoTDBRuntimeException;
 import org.apache.iotdb.commons.exception.MetadataException;
 import org.apache.iotdb.commons.exception.MetadataLeaseFencedException.LeaseFencedRetryPolicy;
@@ -63,6 +64,9 @@ import org.apache.iotdb.db.protocol.client.ConfigNodeClientManager;
 import org.apache.iotdb.db.protocol.client.ConfigNodeInfo;
 import org.apache.iotdb.db.protocol.session.IClientSession;
 import org.apache.iotdb.db.protocol.session.SessionManager;
+import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.DataNodeSchemaLockManager;
+import org.apache.iotdb.db.queryengine.plan.analyze.lock.SchemaLockType;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.cache.TreeDeviceSchemaCacheManager;
 import org.apache.iotdb.db.schemaengine.lease.MetadataLeaseManager;
 import org.apache.iotdb.db.schemaengine.schemaregion.utils.MetaUtils;
@@ -118,6 +122,12 @@ public class PartitionCache {
 
   /** the latest time when groupIdToReplicaSetMap updated. */
   private final AtomicLong latestUpdateTime = new AtomicLong(0);
+
+  /** Changes whenever data partition entries are invalidated. */
+  private final AtomicLong dataPartitionCacheGeneration = new AtomicLong(0);
+
+  /** Changes whenever schema partition entries are invalidated. */
+  private final AtomicLong schemaPartitionCacheGeneration = new AtomicLong(0);
 
   /** TConsensusGroupId -> TRegionReplicaSet */
   private final Map<TConsensusGroupId, TRegionReplicaSet> groupIdToReplicaSetMap = new HashMap<>();
@@ -514,6 +524,22 @@ public class PartitionCache {
     }
   }
 
+  private static boolean hasWildcard(final IDeviceID deviceID) {
+    for (int i = 0; i < deviceID.segmentNum(); i++) {
+      final Object segment = deviceID.segment(i);
+      if (segment instanceof String && ((String) segment).contains("*")) {
+        // A quoted star is literal. The first segment can contain several path nodes.
+        try {
+          return new PartialPath(deviceID).hasWildcard();
+        } catch (final IllegalPathException e) {
+          // Only serve explicit, well-formed paths from the cache.
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /**
    * get database map in three try
    *
@@ -533,13 +559,9 @@ public class PartitionCache {
       final String userName,
       final boolean isTableModel) {
     if (!isAutoCreate) {
-      // TODO: avoid IDeviceID contains "*"
-      // miss when deviceId contains *
       for (final IDeviceID deviceID : deviceIDs) {
-        for (int i = 0; i < deviceID.segmentNum(); i++) {
-          if (((String) deviceID.segment(i)).contains("*")) {
-            return;
-          }
+        if (hasWildcard(deviceID)) {
+          return;
         }
       }
     }
@@ -591,9 +613,23 @@ public class PartitionCache {
   @TableModel
   public void checkAndAutoCreateDatabase(
       final String database, final boolean isAutoCreate, final String userName) {
+    checkAndAutoCreateDatabase(database, isAutoCreate, userName, null);
+  }
+
+  @TableModel
+  public void checkAndAutoCreateDatabase(
+      final String database,
+      final boolean isAutoCreate,
+      final String userName,
+      final MPPQueryContext context) {
     failIfMetadataLeaseFenced();
     boolean isExisted = containsDatabase(database);
     if (!isExisted) {
+      final DataNodeSchemaLockManager schemaLockManager = DataNodeSchemaLockManager.getInstance();
+      final boolean treeLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+      final boolean tableLockReleased =
+          schemaLockManager.releaseReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
       try {
         // try to fetch database from config node when miss
         fetchDatabaseAndUpdateCache(true);
@@ -608,6 +644,13 @@ public class PartitionCache {
                 DataNodeQueryMessages
                     .QUERY_EXCEPTION_AN_ERROR_OCCURRED_WHEN_EXECUTING_GETDEVICETODATABASE_S_CCA611CC,
                 e.getMessage()));
+      } finally {
+        if (treeLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TREE);
+        }
+        if (tableLockReleased) {
+          schemaLockManager.takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+        }
       }
     }
   }
@@ -922,24 +965,38 @@ public class PartitionCache {
    *
    * @param schemaPartitionTable database to SeriesPartitionSlot to ConsensusGroupId map
    */
-  public void updateSchemaPartitionCache(
-      final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable) {
+  public boolean updateSchemaPartitionCache(
+      final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable,
+      final long expectedGeneration) {
     schemaPartitionCacheLock.writeLock().lock();
     try {
-      for (final Map.Entry<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> entry1 :
-          schemaPartitionTable.entrySet()) {
-        final String databaseName = entry1.getKey();
-        SchemaPartitionTable result = schemaPartitionCache.getIfPresent(databaseName);
-        if (null == result) {
-          result = new SchemaPartitionTable();
-          schemaPartitionCache.put(databaseName, result);
-        }
-        final Map<TSeriesPartitionSlot, TConsensusGroupId> seriesPartitionSlotTConsensusGroupIdMap =
-            result.getSchemaPartitionMap();
-        seriesPartitionSlotTConsensusGroupIdMap.putAll(entry1.getValue());
+      if (schemaPartitionCacheGeneration.get() != expectedGeneration) {
+        return false;
       }
+      updateSchemaPartitionCacheInternal(schemaPartitionTable);
+      return true;
     } finally {
       schemaPartitionCacheLock.writeLock().unlock();
+    }
+  }
+
+  public long getSchemaPartitionCacheGeneration() {
+    return schemaPartitionCacheGeneration.get();
+  }
+
+  private void updateSchemaPartitionCacheInternal(
+      final Map<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> schemaPartitionTable) {
+    for (final Map.Entry<String, Map<TSeriesPartitionSlot, TConsensusGroupId>> entry1 :
+        schemaPartitionTable.entrySet()) {
+      final String databaseName = entry1.getKey();
+      SchemaPartitionTable result = schemaPartitionCache.getIfPresent(databaseName);
+      if (null == result) {
+        result = new SchemaPartitionTable();
+        schemaPartitionCache.put(databaseName, result);
+      }
+      final Map<TSeriesPartitionSlot, TConsensusGroupId> seriesPartitionSlotTConsensusGroupIdMap =
+          result.getSchemaPartitionMap();
+      seriesPartitionSlotTConsensusGroupIdMap.putAll(entry1.getValue());
     }
   }
 
@@ -947,6 +1004,7 @@ public class PartitionCache {
   public void invalidAllSchemaPartitionCache() {
     schemaPartitionCacheLock.writeLock().lock();
     try {
+      schemaPartitionCacheGeneration.incrementAndGet();
       schemaPartitionCache.invalidateAll();
     } finally {
       schemaPartitionCacheLock.writeLock().unlock();
@@ -1075,6 +1133,104 @@ public class PartitionCache {
     } finally {
       dataPartitionCacheLock.readLock().unlock();
     }
+  }
+
+  public DataPartition getCachedDataPartition(
+      final Map<String, List<DataPartitionQueryParam>> databaseToQueryParamsMap) {
+    if (databaseToQueryParamsMap.isEmpty()) {
+      return null;
+    }
+    for (final List<DataPartitionQueryParam> params : databaseToQueryParamsMap.values()) {
+      if (params == null || params.isEmpty()) {
+        return null;
+      }
+    }
+
+    final Set<TConsensusGroupId> allConsensusGroupIds = new HashSet<>();
+    final Map<TConsensusGroupId, Set<TimeSlotRegionInfo>> consensusGroupToTimeSlotMap =
+        new HashMap<>();
+
+    dataPartitionCacheLock.readLock().lock();
+    try {
+      failIfMetadataLeaseFenced();
+      for (final Map.Entry<String, List<DataPartitionQueryParam>> entry :
+          databaseToQueryParamsMap.entrySet()) {
+        final DataPartitionTable dataPartitionTable =
+            dataPartitionCache.getIfPresent(entry.getKey());
+        if (dataPartitionTable == null) {
+          return null;
+        }
+        for (final DataPartitionQueryParam param : entry.getValue()) {
+          if (param == null
+              || param.getDeviceID() == null
+              || param.getTimePartitionSlotList().isEmpty()) {
+            return null;
+          }
+          final TSeriesPartitionSlot seriesPartitionSlot =
+              partitionExecutor.getSeriesPartitionSlot(param.getDeviceID());
+          final SeriesPartitionTable seriesPartitionTable =
+              dataPartitionTable.getDataPartitionMap().get(seriesPartitionSlot);
+          if (seriesPartitionTable == null) {
+            return null;
+          }
+          for (final TTimePartitionSlot timePartitionSlot : param.getTimePartitionSlotList()) {
+            if (timePartitionSlot == null) {
+              return null;
+            }
+            final List<TConsensusGroupId> consensusGroupIds =
+                seriesPartitionTable.getSeriesPartitionMap().get(timePartitionSlot);
+            if (consensusGroupIds == null || consensusGroupIds.isEmpty()) {
+              return null;
+            }
+            for (final TConsensusGroupId consensusGroupId : consensusGroupIds) {
+              allConsensusGroupIds.add(consensusGroupId);
+              consensusGroupToTimeSlotMap
+                  .computeIfAbsent(consensusGroupId, key -> new HashSet<>())
+                  .add(
+                      new TimeSlotRegionInfo(
+                          entry.getKey(), seriesPartitionSlot, timePartitionSlot));
+            }
+          }
+        }
+      }
+    } finally {
+      dataPartitionCacheLock.readLock().unlock();
+    }
+
+    if (allConsensusGroupIds.isEmpty()) {
+      return null;
+    }
+    final Map<TConsensusGroupId, TRegionReplicaSet> cachedReplicaSets = new HashMap<>();
+    regionReplicaSetLock.readLock().lock();
+    try {
+      for (final TConsensusGroupId consensusGroupId : allConsensusGroupIds) {
+        final TRegionReplicaSet replicaSet = groupIdToReplicaSetMap.get(consensusGroupId);
+        if (replicaSet == null) {
+          return null;
+        }
+        cachedReplicaSets.put(consensusGroupId, replicaSet);
+      }
+    } finally {
+      regionReplicaSetLock.readLock().unlock();
+    }
+
+    final Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TRegionReplicaSet>>>>
+        dataPartitionMap = new HashMap<>();
+    for (final TConsensusGroupId consensusGroupId : allConsensusGroupIds) {
+      final TRegionReplicaSet replicaSet = cachedReplicaSets.get(consensusGroupId);
+      for (final TimeSlotRegionInfo info : consensusGroupToTimeSlotMap.get(consensusGroupId)) {
+        dataPartitionMap
+            .computeIfAbsent(info.databaseName, key -> new HashMap<>())
+            .computeIfAbsent(info.seriesPartitionSlot, key -> new HashMap<>())
+            .computeIfAbsent(info.timePartitionSlot, key -> new ArrayList<>())
+            .add(replicaSet);
+      }
+    }
+    if (logger.isDebugEnabled()) {
+      logger.debug(DataNodeQueryMessages.CACHE_HIT, CacheMetrics.DATA_PARTITION_CACHE_NAME);
+    }
+    cacheMetrics.record(true, CacheMetrics.DATA_PARTITION_CACHE_NAME);
+    return new DataPartition(dataPartitionMap, seriesSlotExecutorName, seriesPartitionSlotNum);
   }
 
   public DataPartition getDataPartition(
@@ -1206,45 +1362,71 @@ public class PartitionCache {
           dataPartitionTable) {
     dataPartitionCacheLock.writeLock().lock();
     try {
-      for (Map.Entry<
-              String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
-          entry1 : dataPartitionTable.entrySet()) {
-        String databaseName = entry1.getKey();
-        if (null != databaseName) {
-          DataPartitionTable result = dataPartitionCache.getIfPresent(databaseName);
-          boolean needToUpdateCache = (null == result);
-          if (needToUpdateCache) {
-            result = new DataPartitionTable();
-          }
-          Map<TSeriesPartitionSlot, SeriesPartitionTable>
-              seriesPartitionSlotSeriesPartitionTableMap = result.getDataPartitionMap();
-          for (Map.Entry<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>
-              entry2 : entry1.getValue().entrySet()) {
-            TSeriesPartitionSlot seriesPartitionSlot = entry2.getKey();
-            if (null != seriesPartitionSlot) {
-              SeriesPartitionTable seriesPartitionTable;
-              if (!seriesPartitionSlotSeriesPartitionTableMap.containsKey(seriesPartitionSlot)) {
-                // if device not exists, then add new seriesPartitionTable
-                seriesPartitionTable = new SeriesPartitionTable(entry2.getValue());
-                seriesPartitionSlotSeriesPartitionTableMap.put(
-                    seriesPartitionSlot, seriesPartitionTable);
-              } else {
-                // if device exists, then merge
-                seriesPartitionTable =
-                    seriesPartitionSlotSeriesPartitionTableMap.get(seriesPartitionSlot);
-                Map<TTimePartitionSlot, List<TConsensusGroupId>> result3 =
-                    seriesPartitionTable.getSeriesPartitionMap();
-                result3.putAll(entry2.getValue());
-              }
-            }
-          }
-          if (needToUpdateCache) {
-            dataPartitionCache.put(databaseName, result);
-          }
-        }
-      }
+      updateDataPartitionCacheInternal(dataPartitionTable);
     } finally {
       dataPartitionCacheLock.writeLock().unlock();
+    }
+  }
+
+  public boolean updateDataPartitionCache(
+      Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
+          dataPartitionTable,
+      final long expectedGeneration) {
+    dataPartitionCacheLock.writeLock().lock();
+    try {
+      if (dataPartitionCacheGeneration.get() != expectedGeneration) {
+        return false;
+      }
+      updateDataPartitionCacheInternal(dataPartitionTable);
+      return true;
+    } finally {
+      dataPartitionCacheLock.writeLock().unlock();
+    }
+  }
+
+  public long getDataPartitionCacheGeneration() {
+    return dataPartitionCacheGeneration.get();
+  }
+
+  private void updateDataPartitionCacheInternal(
+      Map<String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
+          dataPartitionTable) {
+    for (Map.Entry<
+            String, Map<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>>
+        entry1 : dataPartitionTable.entrySet()) {
+      String databaseName = entry1.getKey();
+      if (null != databaseName) {
+        DataPartitionTable result = dataPartitionCache.getIfPresent(databaseName);
+        boolean needToUpdateCache = (null == result);
+        if (needToUpdateCache) {
+          result = new DataPartitionTable();
+        }
+        Map<TSeriesPartitionSlot, SeriesPartitionTable> seriesPartitionSlotSeriesPartitionTableMap =
+            result.getDataPartitionMap();
+        for (Map.Entry<TSeriesPartitionSlot, Map<TTimePartitionSlot, List<TConsensusGroupId>>>
+            entry2 : entry1.getValue().entrySet()) {
+          TSeriesPartitionSlot seriesPartitionSlot = entry2.getKey();
+          if (null != seriesPartitionSlot) {
+            SeriesPartitionTable seriesPartitionTable;
+            if (!seriesPartitionSlotSeriesPartitionTableMap.containsKey(seriesPartitionSlot)) {
+              // if device not exists, then add new seriesPartitionTable
+              seriesPartitionTable = new SeriesPartitionTable(entry2.getValue());
+              seriesPartitionSlotSeriesPartitionTableMap.put(
+                  seriesPartitionSlot, seriesPartitionTable);
+            } else {
+              // if device exists, then merge
+              seriesPartitionTable =
+                  seriesPartitionSlotSeriesPartitionTableMap.get(seriesPartitionSlot);
+              Map<TTimePartitionSlot, List<TConsensusGroupId>> result3 =
+                  seriesPartitionTable.getSeriesPartitionMap();
+              result3.putAll(entry2.getValue());
+            }
+          }
+        }
+        if (needToUpdateCache) {
+          dataPartitionCache.put(databaseName, result);
+        }
+      }
     }
   }
 
@@ -1252,6 +1434,7 @@ public class PartitionCache {
   public void invalidAllDataPartitionCache() {
     dataPartitionCacheLock.writeLock().lock();
     try {
+      dataPartitionCacheGeneration.incrementAndGet();
       dataPartitionCache.invalidateAll();
     } finally {
       dataPartitionCacheLock.writeLock().unlock();

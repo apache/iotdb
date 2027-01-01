@@ -20,6 +20,9 @@
 package org.apache.iotdb.db.i18n;
 
 public final class DataNodeQueryMessages {
+  public static final String
+      EXCEPTION_SCHEMA_CHANGED_WHILE_LOAD_WAS_RESOLVING_DATA_PARTITIONS_RETRY_THE_LOAD_STATEMENT_66108275 =
+          "LOAD 解析数据分区期间 Schema 已发生变化，请重试 LOAD 语句。";
 
   public static final String
       EXCEPTION_NO_EXTERNAL_PIPE_PLUGIN_NAMED_ARG_IS_VISIBLE_IN_THE_CURRENT_SQL_DIALECT_18B83801 =

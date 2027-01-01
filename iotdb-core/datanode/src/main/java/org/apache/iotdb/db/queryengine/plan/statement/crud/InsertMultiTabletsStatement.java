@@ -63,6 +63,47 @@ public class InsertMultiTabletsStatement extends InsertBaseStatement {
   }
 
   @Override
+  protected Object captureSchemaValidationStateAdditional() {
+    final List<InsertBaseStatement.SchemaValidationState> childStates =
+        insertTabletStatementList == null
+            ? null
+            : insertTabletStatementList.stream()
+                .map(InsertBaseStatement::captureSchemaValidationState)
+                .collect(Collectors.toList());
+    return new SchemaValidationStateAdditional(
+        insertTabletStatementList == null ? null : new ArrayList<>(insertTabletStatementList),
+        childStates);
+  }
+
+  @Override
+  protected void restoreSchemaValidationStateAdditional(final Object state) {
+    final SchemaValidationStateAdditional additionalState = (SchemaValidationStateAdditional) state;
+    insertTabletStatementList =
+        additionalState.insertTabletStatementList == null
+            ? null
+            : new ArrayList<>(additionalState.insertTabletStatementList);
+    if (insertTabletStatementList != null && additionalState.childStates != null) {
+      for (int i = 0; i < insertTabletStatementList.size(); i++) {
+        insertTabletStatementList
+            .get(i)
+            .restoreSchemaValidationState(additionalState.childStates.get(i));
+      }
+    }
+  }
+
+  private static final class SchemaValidationStateAdditional {
+    private final List<InsertTabletStatement> insertTabletStatementList;
+    private final List<InsertBaseStatement.SchemaValidationState> childStates;
+
+    private SchemaValidationStateAdditional(
+        final List<InsertTabletStatement> insertTabletStatementList,
+        final List<InsertBaseStatement.SchemaValidationState> childStates) {
+      this.insertTabletStatementList = insertTabletStatementList;
+      this.childStates = childStates;
+    }
+  }
+
+  @Override
   public List<PartialPath> getDevicePaths() {
     List<PartialPath> partialPaths = new ArrayList<>();
     for (InsertTabletStatement insertTabletStatement : insertTabletStatementList) {

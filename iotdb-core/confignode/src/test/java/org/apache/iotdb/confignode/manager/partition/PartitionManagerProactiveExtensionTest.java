@@ -45,6 +45,9 @@ import org.apache.iotdb.confignode.manager.consensus.ConsensusManager;
 import org.apache.iotdb.confignode.manager.load.LoadManager;
 import org.apache.iotdb.confignode.manager.schema.ClusterSchemaManager;
 import org.apache.iotdb.confignode.persistence.partition.PartitionInfo;
+import org.apache.iotdb.confignode.procedure.ProcedureExecutor;
+import org.apache.iotdb.confignode.procedure.env.ConfigNodeProcedureEnv;
+import org.apache.iotdb.confignode.procedure.impl.partition.DataPartitionTableIntegrityCheckProcedure;
 import org.apache.iotdb.confignode.rpc.thrift.TDatabaseSchema;
 import org.apache.iotdb.confignode.rpc.thrift.TTimeSlotList;
 import org.apache.iotdb.rpc.RpcUtils;
@@ -62,10 +65,16 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
@@ -634,6 +643,65 @@ public class PartitionManagerProactiveExtensionTest {
     doReturn(failure).when(procedureManager).createRegionGroups(eq(type), any());
     assertEquals(failure, extend(DATABASE, slots(0)));
     assertEquals(0, partitionInfo.getRegionGroupCount(DATABASE, type));
+  }
+
+  @Test
+  public void testRegionCreationDoesNotHoldPartitionManagerMonitor() throws Exception {
+    assumeTrue(type == TConsensusGroupType.DataRegion);
+    configureDataPartitionConsensusAndAllocation();
+
+    CountDownLatch callbackAcquiredMonitor = new CountDownLatch(1);
+    CountDownLatch integrityCheckFinished = new CountDownLatch(1);
+    AtomicBoolean acquiredBeforeProcedureReturned = new AtomicBoolean();
+    AtomicBoolean integrityCheckFinishedBeforeCreation = new AtomicBoolean();
+    AtomicReference<TSStatus> integrityCheckStatus = new AtomicReference<>();
+    AtomicReference<Thread> callbackThread = new AtomicReference<>();
+    ProcedureExecutor<ConfigNodeProcedureEnv> procedureExecutor = mock(ProcedureExecutor.class);
+    when(procedureManager.getExecutor()).thenReturn(procedureExecutor);
+    doAnswer(
+            invocation -> {
+              Thread callback =
+                  new Thread(
+                      () -> {
+                        synchronized (partitionManager) {
+                          callbackAcquiredMonitor.countDown();
+                        }
+                      });
+              callbackThread.set(callback);
+              callback.start();
+              acquiredBeforeProcedureReturned.set(
+                  callbackAcquiredMonitor.await(1, TimeUnit.SECONDS));
+              Thread integrityCheckThread =
+                  new Thread(
+                      () -> {
+                        try {
+                          integrityCheckStatus.set(
+                              partitionManager.dataPartitionTableIntegrityCheck());
+                        } finally {
+                          integrityCheckFinished.countDown();
+                        }
+                      });
+              integrityCheckThread.start();
+              integrityCheckFinishedBeforeCreation.set(
+                  integrityCheckFinished.await(100, TimeUnit.MILLISECONDS));
+              partitionInfo.createRegionGroups(invocation.getArgument(1));
+              return RpcUtils.SUCCESS_STATUS;
+            })
+        .when(procedureManager)
+        .createRegionGroups(eq(type), any());
+
+    assertSuccess(
+        partitionManager
+            .getOrCreateDataPartition(
+                new GetOrCreateDataPartitionPlan(
+                    Collections.singletonMap(DATABASE, dataRequest(0, 0))))
+            .getStatus());
+    callbackThread.get().join(1000);
+    assertTrue(acquiredBeforeProcedureReturned.get());
+    assertTrue(integrityCheckFinished.await(1, TimeUnit.SECONDS));
+    assertFalse(integrityCheckFinishedBeforeCreation.get());
+    assertEquals(TSStatusCode.SUCCESS_STATUS.getStatusCode(), integrityCheckStatus.get().getCode());
+    verify(procedureExecutor).submitProcedure(any(DataPartitionTableIntegrityCheckProcedure.class));
   }
 
   @Test

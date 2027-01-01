@@ -144,6 +144,7 @@ public class MPPQueryContext implements IAuditEntity {
   private Filter globalTimeFilter;
 
   private final Set<SchemaLockType> acquiredLocks = new HashSet<>();
+  private final AtomicBoolean schemaValidationLockReleased = new AtomicBoolean();
 
   // Determines the explanation mode for the query:
   // - NONE: Normal query execution without explanation
@@ -610,6 +611,14 @@ public class MPPQueryContext implements IAuditEntity {
 
   public boolean addAcquiredLock(final SchemaLockType lockType) {
     return acquiredLocks.add(lockType);
+  }
+
+  public void markSchemaValidationLockReleased() {
+    schemaValidationLockReleased.set(true);
+  }
+
+  public boolean consumeSchemaValidationLockReleased() {
+    return schemaValidationLockReleased.getAndSet(false);
   }
 
   // used for tree model

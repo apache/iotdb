@@ -30,9 +30,14 @@ import org.apache.iotdb.confignode.manager.load.cache.LoadCache;
 import org.apache.iotdb.confignode.manager.load.subscriber.RegionGroupStatisticsChangeEvent;
 
 import org.apache.tsfile.utils.Pair;
+import org.junit.Assert;
 import org.junit.Test;
 
 import java.util.Collections;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -64,6 +69,27 @@ public class RouteBalancerFlowTest {
       verify(loadManager, times(1)).forceUpdateConsensusGroupCache(Collections.emptyMap());
     } finally {
       config.setLeaderDistributionPolicy(originalPolicy);
+    }
+  }
+
+  @Test
+  public void testWaitForPriorityUpdateReturnsWhenRegionGroupIsDeleted() throws Exception {
+    RouteBalancer routeBalancer = new RouteBalancer(mock(IManager.class));
+    TConsensusGroupId regionGroupId = new TConsensusGroupId(TConsensusGroupType.SchemaRegion, 2);
+    AtomicInteger existenceChecks = new AtomicInteger();
+    ExecutorService executor = Executors.newSingleThreadExecutor();
+
+    try {
+      executor
+          .submit(
+              () ->
+                  routeBalancer.waitForPriorityUpdate(
+                      Collections.singletonList(regionGroupId),
+                      ignored -> existenceChecks.getAndIncrement() == 0))
+          .get(5, TimeUnit.SECONDS);
+      Assert.assertTrue(existenceChecks.get() >= 2);
+    } finally {
+      executor.shutdownNow();
     }
   }
 }

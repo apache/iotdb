@@ -162,6 +162,7 @@ public class IoTDBInsertMultiRowIT {
       fail();
     } catch (SQLException e) {
       assertTrue(
+          "Expected METADATA_ERROR but got " + e.getMessage(),
           e.getMessage().contains(Integer.toString(TSStatusCode.METADATA_ERROR.getStatusCode())));
     }
     try (Statement st2 = connection.createStatement()) {
@@ -170,6 +171,18 @@ public class IoTDBInsertMultiRowIT {
           "INSERT INTO root.t1.d1(timestamp, s1) VALUES (6, 10),(7,12),(8,14),(9,160),(10,null),(11,58)");
     } catch (SQLException e) {
       fail();
+    }
+  }
+
+  @Test
+  public void testInsertSingleRowWithNullAndNonNullMeasurement() {
+    try (Statement statement = connection.createStatement()) {
+      statement.execute("insert into root.t1.d100.wt01(timestamp, s1, s2) values(100, null, 1)");
+      fail();
+    } catch (SQLException e) {
+      assertTrue(
+          "Expected METADATA_ERROR but got " + e.getMessage(),
+          e.getMessage().contains(Integer.toString(TSStatusCode.METADATA_ERROR.getStatusCode())));
     }
   }
 

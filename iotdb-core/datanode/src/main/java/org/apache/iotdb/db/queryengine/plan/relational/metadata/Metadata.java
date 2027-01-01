@@ -38,6 +38,7 @@ import org.apache.iotdb.commons.schema.table.InsertNodeMeasurementInfo;
 import org.apache.iotdb.commons.udf.builtin.relational.TableBuiltinWindowFunction;
 import org.apache.iotdb.db.exception.load.LoadAnalyzeTableColumnDisorderException;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
+import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.fetcher.TableHeaderSchemaValidator;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSet;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.spill.DeviceEntryDataSetResult;
@@ -168,6 +169,27 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
     throw new UnsupportedOperationException();
   }
 
+  default DataPartition getCachedDataPartition(
+      final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+    return null;
+  }
+
+  default AnalyzeUtils.DataPartitionQueryFunc getOrCreateDataPartitionQueryFunc() {
+    return new AnalyzeUtils.DataPartitionQueryFunc() {
+      @Override
+      public DataPartition queryDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return Metadata.this.getOrCreateDataPartition(dataPartitionQueryParams, userName);
+      }
+
+      @Override
+      public DataPartition getCachedDataPartition(
+          final List<DataPartitionQueryParam> dataPartitionQueryParams, final String userName) {
+        return Metadata.this.getCachedDataPartition(dataPartitionQueryParams, userName);
+      }
+    };
+  }
+
   // ======================== Table Model Schema Partition Interface ========================
   /**
    * Get or create schema partition, used in data insertion with enable_auto_create_schema is true.
@@ -179,6 +201,14 @@ public interface Metadata extends ITypeMetadata, ITableFunctionFactory {
    */
   SchemaPartition getOrCreateSchemaPartition(
       final String database, final List<IDeviceID> deviceIDList, final String userName);
+
+  default SchemaPartition getOrCreateSchemaPartition(
+      final String database,
+      final List<IDeviceID> deviceIDList,
+      final String userName,
+      final MPPQueryContext context) {
+    return getOrCreateSchemaPartition(database, deviceIDList, userName);
+  }
 
   /**
    * For data query with completed id.

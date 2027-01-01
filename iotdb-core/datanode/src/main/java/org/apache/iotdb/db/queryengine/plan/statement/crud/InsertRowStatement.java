@@ -132,6 +132,45 @@ public class InsertRowStatement extends InsertBaseStatement implements ISchemaVa
   }
 
   @Override
+  protected Object captureSchemaValidationStateAdditional() {
+    return new SchemaValidationStateAdditional(
+        values == null ? null : values.clone(),
+        measurementIsAligned == null ? null : measurementIsAligned.clone(),
+        deviceID,
+        isNeedInferType);
+  }
+
+  @Override
+  protected void restoreSchemaValidationStateAdditional(final Object state) {
+    final SchemaValidationStateAdditional additionalState = (SchemaValidationStateAdditional) state;
+    values = additionalState.values == null ? null : additionalState.values.clone();
+    measurementIsAligned =
+        additionalState.measurementIsAligned == null
+            ? null
+            : additionalState.measurementIsAligned.clone();
+    deviceID = additionalState.deviceID;
+    isNeedInferType = additionalState.isNeedInferType;
+  }
+
+  private static final class SchemaValidationStateAdditional {
+    private final Object[] values;
+    private final boolean[] measurementIsAligned;
+    private final IDeviceID deviceID;
+    private final boolean isNeedInferType;
+
+    private SchemaValidationStateAdditional(
+        final Object[] values,
+        final boolean[] measurementIsAligned,
+        final IDeviceID deviceID,
+        final boolean isNeedInferType) {
+      this.values = values;
+      this.measurementIsAligned = measurementIsAligned;
+      this.deviceID = deviceID;
+      this.isNeedInferType = isNeedInferType;
+    }
+  }
+
+  @Override
   public void setColumnCategories(TsTableColumnCategory[] columnCategories) {
     super.setColumnCategories(columnCategories);
     deviceID = null;

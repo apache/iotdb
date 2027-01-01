@@ -566,6 +566,7 @@ public class TableHeaderSchemaValidator {
       }
       DataNodeSchemaLockManager.getInstance()
           .takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      context.markSchemaValidationLockReleased();
     } catch (final ExecutionException e) {
       throw new RuntimeException(e);
     } catch (final InterruptedException e) {
@@ -629,6 +630,7 @@ public class TableHeaderSchemaValidator {
       }
       DataNodeSchemaLockManager.getInstance()
           .takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      context.markSchemaValidationLockReleased();
     } catch (final ExecutionException | InterruptedException e) {
       LOGGER.warn(DataNodeQueryMessages.AUTO_ADD_TABLE_COLUMN_FAILED, e);
       throw new RuntimeException(e);
@@ -659,6 +661,7 @@ public class TableHeaderSchemaValidator {
       }
       DataNodeSchemaLockManager.getInstance()
           .takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      context.markSchemaValidationLockReleased();
     } catch (final ExecutionException e) {
       throw new RuntimeException(e);
     } catch (final InterruptedException e) {
@@ -877,6 +880,7 @@ public class TableHeaderSchemaValidator {
       }
       DataNodeSchemaLockManager.getInstance()
           .takeReadLock(context, SchemaLockType.VALIDATE_VS_DELETION_TABLE);
+      context.markSchemaValidationLockReleased();
     } catch (final ExecutionException | InterruptedException e) {
       LOGGER.warn(DataNodeQueryMessages.AUTO_ADD_TABLE_COLUMN_FAILED, e);
       throw new RuntimeException(e);

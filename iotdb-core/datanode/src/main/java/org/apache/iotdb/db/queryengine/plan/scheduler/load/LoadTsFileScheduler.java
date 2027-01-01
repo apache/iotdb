@@ -349,7 +349,7 @@ public class LoadTsFileScheduler implements IScheduler {
     this.failedTsFileNodeIndexes = new ArrayList<>();
     this.fragmentId = distributedQueryPlan.getRootSubPlan().getPlanFragment().getId();
     this.dispatcher = new LoadTsFileDispatcherImpl(clientManager, isGeneratedByPipe);
-    this.partitionFetcher = new DataPartitionBatchFetcher(partitionFetcher);
+    this.partitionFetcher = new DataPartitionBatchFetcher(partitionFetcher, queryContext);
     this.isGeneratedByPipe = isGeneratedByPipe;
     this.memoryBlock = LoadTsFileMemoryManager.getInstance().allocateDataCacheMemoryBlock();
     this.consensusSubmitter = new LoadConsensusSubmitter(clientManager);

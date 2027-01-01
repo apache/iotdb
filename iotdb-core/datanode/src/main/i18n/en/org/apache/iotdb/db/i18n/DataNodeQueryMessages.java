@@ -5153,4 +5153,8 @@ public final class DataNodeQueryMessages {
   public static final String
       EXCEPTION_QUERY_READ_LEASE_TIMED_OUT_FOR_REGION_ARG_WITH_PIN_ARG_3C03684B =
           "Query read lease timed out for region %d with pin %s.";
+
+  public static final String
+      EXCEPTION_SCHEMA_CHANGED_WHILE_LOAD_WAS_RESOLVING_DATA_PARTITIONS_RETRY_THE_LOAD_STATEMENT_66108275 =
+          "Schema changed while LOAD was resolving data partitions. Retry the LOAD statement.";
 }

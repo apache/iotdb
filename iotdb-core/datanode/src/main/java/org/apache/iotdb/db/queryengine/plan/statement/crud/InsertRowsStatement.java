@@ -110,6 +110,64 @@ public class InsertRowsStatement extends InsertBaseStatement {
     this.insertRowStatementList = insertRowStatementList;
   }
 
+  @Override
+  protected Object captureSchemaValidationStateAdditional() {
+    final List<InsertBaseStatement.SchemaValidationState> childStates =
+        insertRowStatementList == null
+            ? null
+            : insertRowStatementList.stream()
+                .map(InsertBaseStatement::captureSchemaValidationState)
+                .collect(Collectors.toList());
+    final List<InsertRowStatement> schemaValidatedRows =
+        schemaValidatedRowStatementList == null
+            ? null
+            : new ArrayList<>(schemaValidatedRowStatementList);
+    return new SchemaValidationStateAdditional(
+        insertRowStatementList == null ? null : new ArrayList<>(insertRowStatementList),
+        childStates,
+        schemaValidatedRows,
+        uniformTargets);
+  }
+
+  @Override
+  protected void restoreSchemaValidationStateAdditional(final Object state) {
+    final SchemaValidationStateAdditional additionalState = (SchemaValidationStateAdditional) state;
+    insertRowStatementList =
+        additionalState.insertRowStatementList == null
+            ? null
+            : new ArrayList<>(additionalState.insertRowStatementList);
+    if (insertRowStatementList != null && additionalState.childStates != null) {
+      for (int i = 0; i < insertRowStatementList.size(); i++) {
+        insertRowStatementList
+            .get(i)
+            .restoreSchemaValidationState(additionalState.childStates.get(i));
+      }
+    }
+    schemaValidatedRowStatementList =
+        additionalState.schemaValidatedRowStatementList == null
+            ? null
+            : new ArrayList<>(additionalState.schemaValidatedRowStatementList);
+    uniformTargets = additionalState.uniformTargets;
+  }
+
+  private static final class SchemaValidationStateAdditional {
+    private final List<InsertRowStatement> insertRowStatementList;
+    private final List<InsertBaseStatement.SchemaValidationState> childStates;
+    private final List<InsertRowStatement> schemaValidatedRowStatementList;
+    private final boolean uniformTargets;
+
+    private SchemaValidationStateAdditional(
+        final List<InsertRowStatement> insertRowStatementList,
+        final List<InsertBaseStatement.SchemaValidationState> childStates,
+        final List<InsertRowStatement> schemaValidatedRowStatementList,
+        final boolean uniformTargets) {
+      this.insertRowStatementList = insertRowStatementList;
+      this.childStates = childStates;
+      this.schemaValidatedRowStatementList = schemaValidatedRowStatementList;
+      this.uniformTargets = uniformTargets;
+    }
+  }
+
   public boolean isUniformTargets() {
     return uniformTargets;
   }

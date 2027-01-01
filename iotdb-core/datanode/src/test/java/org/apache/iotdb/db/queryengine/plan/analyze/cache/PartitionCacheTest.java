@@ -149,7 +149,8 @@ public class PartitionCacheTest {
   public void setUp() throws Exception {
     partitionCache = new PartitionCache();
     partitionCache.updateDatabaseCache(databases);
-    partitionCache.updateSchemaPartitionCache(schemaPartitionTable);
+    partitionCache.updateSchemaPartitionCache(
+        schemaPartitionTable, partitionCache.getSchemaPartitionCacheGeneration());
     partitionCache.updateDataPartitionCache(dataPartitionTable);
     partitionCache.updateGroupIdToReplicaSetMap(100, consensusGroupIdToRegionReplicaSet);
   }
@@ -241,6 +242,40 @@ public class PartitionCacheTest {
         partitionCache.getDeviceToDatabase(
             oneDeviceList, false, false, AuthorityChecker.SUPER_USER);
     assertEquals(0, deviceToStorageGroupMap.size());
+  }
+
+  @Test
+  public void testDatabaseLookupDistinguishesQuotedStarsFromWildcards() {
+    final IDeviceID quotedDevice = Factory.DEFAULT_FACTORY.create("root.sg1.`a*().b`");
+    final IDeviceID quotedPrefix = Factory.DEFAULT_FACTORY.create("root.sg2.`*`.d1");
+    final Map<IDeviceID, String> databasesByDevice =
+        partitionCache.getDeviceToDatabase(
+            Arrays.asList(quotedDevice, quotedPrefix), true, false, AuthorityChecker.SUPER_USER);
+    assertEquals("root.sg1", databasesByDevice.get(quotedDevice));
+    assertEquals("root.sg2", databasesByDevice.get(quotedPrefix));
+
+    for (String pattern : Arrays.asList("root.sg1.d*", "root.sg1.*.d1", "root.sg1.*d.d1")) {
+      assertTrue(
+          partitionCache
+              .getDeviceToDatabase(
+                  Collections.singletonList(Factory.DEFAULT_FACTORY.create(pattern)),
+                  false,
+                  false,
+                  AuthorityChecker.SUPER_USER)
+              .isEmpty());
+    }
+  }
+
+  @Test
+  public void testStorageGroupCacheHandlesNullTableDeviceSegments() {
+    final IDeviceID tableDevice =
+        Factory.DEFAULT_FACTORY.create(new String[] {"table1", null, "device1"});
+
+    final Map<IDeviceID, String> deviceToStorageGroupMap =
+        partitionCache.getDeviceToDatabase(
+            Collections.singletonList(tableDevice), false, false, AuthorityChecker.SUPER_USER);
+
+    assertTrue(deviceToStorageGroupMap.isEmpty());
   }
 
   @Test
@@ -467,6 +502,46 @@ public class PartitionCacheTest {
         assertNull(dataPartition);
       }
     }
+  }
+
+  @Test
+  public void testRejectsDataPartitionCacheUpdateFromBeforeInvalidation() {
+    final IDeviceID deviceID = Factory.DEFAULT_FACTORY.create(getDeviceName(getDatabaseName(0), 0));
+    final Map<String, List<DataPartitionQueryParam>> searchMap =
+        getDatabaseToQueryParamsMap(getDatabaseName(0), deviceID, false);
+    final long generationBeforeInvalidation = partitionCache.getDataPartitionCacheGeneration();
+
+    partitionCache.invalidAllDataPartitionCache();
+
+    assertFalse(
+        partitionCache.updateDataPartitionCache(dataPartitionTable, generationBeforeInvalidation));
+    assertNull(partitionCache.getDataPartition(searchMap));
+
+    assertTrue(
+        partitionCache.updateDataPartitionCache(
+            dataPartitionTable, partitionCache.getDataPartitionCacheGeneration()));
+    assertNotNull(partitionCache.getDataPartition(searchMap));
+  }
+
+  @Test
+  public void testRejectsSchemaPartitionCacheUpdateFromBeforeInvalidation() {
+    final String databaseName = getDatabaseName(0);
+    final IDeviceID deviceID = Factory.DEFAULT_FACTORY.create(getDeviceName(databaseName, 0));
+    final Map<String, List<IDeviceID>> searchMap =
+        Collections.singletonMap(databaseName, Collections.singletonList(deviceID));
+    final long generationBeforeInvalidation = partitionCache.getSchemaPartitionCacheGeneration();
+
+    partitionCache.invalidAllSchemaPartitionCache();
+
+    assertFalse(
+        partitionCache.updateSchemaPartitionCache(
+            schemaPartitionTable, generationBeforeInvalidation));
+    assertNull(partitionCache.getSchemaPartition(searchMap));
+
+    assertTrue(
+        partitionCache.updateSchemaPartitionCache(
+            schemaPartitionTable, partitionCache.getSchemaPartitionCacheGeneration()));
+    assertNotNull(partitionCache.getSchemaPartition(searchMap));
   }
 
   /**

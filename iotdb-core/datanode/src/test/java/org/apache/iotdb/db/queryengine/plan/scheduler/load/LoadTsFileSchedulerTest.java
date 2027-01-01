@@ -216,7 +216,9 @@ public class LoadTsFileSchedulerTest {
     final IPartitionFetcher partitionFetcher = mock(IPartitionFetcher.class);
     Mockito.when(
             partitionFetcher.getOrCreateDataPartition(
-                Mockito.<DataPartitionQueryParam>anyList(), Mockito.anyString()))
+                Mockito.<DataPartitionQueryParam>anyList(),
+                Mockito.anyString(),
+                Mockito.same(queryContext)))
         .thenThrow(
             new StatementAnalyzeException(
                 "partition query failed", new ClientManagerException("pool failure")));
@@ -236,7 +238,10 @@ public class LoadTsFileSchedulerTest {
     Assert.assertTrue(stateMachine.getFailureMessage().contains("partition-failed.tsfile"));
     Assert.assertFalse(stateMachine.getFailureMessage().contains("uncertain LOAD outcome"));
     Mockito.verify(partitionFetcher)
-        .getOrCreateDataPartition(Mockito.<DataPartitionQueryParam>anyList(), Mockito.anyString());
+        .getOrCreateDataPartition(
+            Mockito.<DataPartitionQueryParam>anyList(),
+            Mockito.anyString(),
+            Mockito.same(queryContext));
   }
 
   @Test
