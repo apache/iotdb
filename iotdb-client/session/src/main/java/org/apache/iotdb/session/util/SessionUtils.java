@@ -91,7 +91,8 @@ public class SessionUtils {
     int rowSize = tablet.getRowSize();
     for (IMeasurementSchema schema : schemas) {
       valueOccupation +=
-          calOccupationOfOneColumn(schema.getType(), tablet.getValues(), columnIndex, rowSize);
+          SessionTypeServices.tabletColumnOccupationCalculator(schema.getType())
+              .calculate(tablet, columnIndex, rowSize);
       columnIndex++;
     }
 
@@ -107,12 +108,6 @@ public class SessionUtils {
       }
     }
     return valueOccupation;
-  }
-
-  private static int calOccupationOfOneColumn(
-      TSDataType dataType, Object[] values, int columnIndex, int rowSize) {
-    return SessionTypeServices.tabletColumnOccupationCalculator(dataType)
-        .calculate(values, columnIndex, rowSize);
   }
 
   public static ByteBuffer getValueBuffer(

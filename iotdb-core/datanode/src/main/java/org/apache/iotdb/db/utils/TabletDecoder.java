@@ -31,6 +31,7 @@ import org.apache.tsfile.file.metadata.enums.TSEncoding;
 import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.VariantArray;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -206,6 +207,9 @@ public class TabletDecoder {
     TSDataType dataType = dataTypes[columnIndex];
     TSEncoding encoding = columnEncodings.get(columnIndex + 1);
 
+    if (dataType == TSDataType.VARIANT && encoding == TSEncoding.PLAIN) {
+      return VariantArray.deserialize(uncompressed, rowSize);
+    }
     if (encoding == TSEncoding.PLAIN && dataType.isBinary()) {
       return QueryDataSetUtils.readBinaryValuesFromBuffer(
           uncompressed, dataType, rowSize, decodedSizeBudget);

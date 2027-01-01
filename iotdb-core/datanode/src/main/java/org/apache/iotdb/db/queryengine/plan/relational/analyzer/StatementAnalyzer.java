@@ -6382,6 +6382,11 @@ public class StatementAnalyzer {
 
       final TsTable table =
           DataNodeTableCache.getInstance().getTable(node.getDatabase(), node.getTableName());
+      node.setVariantColumnNames(
+          new ArrayList<>(table.getAttributeAndVariantColumnInfo().variantColumnIndexMap.keySet()));
+      // Rebuild the column header list so the VARIANT columns resolved above are included
+      node.setColumnHeaderList();
+
       if (!node.parseRawExpression(
           table,
           table.getColumnList().stream()

@@ -48,7 +48,8 @@ public class ChunkDirectTabletReaderTypeTest {
             TSDataType.TEXT,
             TSDataType.STRING,
             TSDataType.BLOB,
-            TSDataType.OBJECT)) {
+            TSDataType.OBJECT,
+            TSDataType.VARIANT)) {
       try (final ChunkDirectTabletReader reader = createReader(dataType)) {
         Assert.assertFalse(reader.hasCurrentRow());
       }

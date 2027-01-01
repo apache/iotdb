@@ -819,14 +819,16 @@ public class TableHeaderSchemaValidator {
         break;
       case FIELD:
         schema =
-            dataType != TSDataType.UNKNOWN
+            dataType != TSDataType.UNKNOWN && dataType != TSDataType.VARIANT
                 ? new FieldColumnSchema(
                     columnName,
                     dataType,
                     getDefaultEncoding(dataType),
                     TSFileDescriptor.getInstance().getConfig().getCompressor(dataType))
-                // Unknown appears only for tree view field when the type needs auto-detection
+                // 1. Unknown appears only for tree view field when the type needs auto-detection
                 // Skip encoding & compressors because view query does not need these
+
+                // 2. Variant do not specify encoding,
                 : new FieldColumnSchema(columnName, dataType);
         if (Objects.nonNull(from)) {
           TreeViewSchema.setOriginalName(schema, from);
@@ -905,11 +907,13 @@ public class TableHeaderSchemaValidator {
         case FIELD:
           final TSDataType dataType = InternalTypeManager.getTSDataType(inputColumn.getType());
           columnSchemaList.add(
-              new FieldColumnSchema(
-                  inputColumn.getName(),
-                  dataType,
-                  getDefaultEncoding(dataType),
-                  TSFileDescriptor.getInstance().getConfig().getCompressor(dataType)));
+              dataType == TSDataType.VARIANT
+                  ? new FieldColumnSchema(inputColumn.getName(), dataType)
+                  : new FieldColumnSchema(
+                      inputColumn.getName(),
+                      dataType,
+                      getDefaultEncoding(dataType),
+                      TSFileDescriptor.getInstance().getConfig().getCompressor(dataType)));
           break;
         case TIME:
           // Do nothing, cause the time column shall never be appended to the existing table

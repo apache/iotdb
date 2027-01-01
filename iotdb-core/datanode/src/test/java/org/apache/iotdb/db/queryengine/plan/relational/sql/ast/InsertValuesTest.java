@@ -26,6 +26,7 @@ import org.apache.iotdb.commons.queryengine.common.SqlDialect;
 import org.apache.iotdb.commons.queryengine.plan.relational.type.InternalTypeManager;
 import org.apache.iotdb.commons.schema.table.TsTable;
 import org.apache.iotdb.commons.schema.table.TsTableInternalRPCUtil;
+import org.apache.iotdb.commons.schema.table.column.AttributeColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.FieldColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TagColumnSchema;
 import org.apache.iotdb.commons.schema.table.column.TimeColumnSchema;
@@ -225,7 +226,6 @@ public class InsertValuesTest {
     InsertValues insert = parse(" VALUES (1,'a','bad'), (2,'b','ok'), (3,'a',7), (4,'a',NULL)");
     insert.materialize(plannerContext, session);
     InsertRowsStatement statement = insert.getInnerTreeStatement();
-    InsertRowStatement rejected = statement.getInsertRowStatementList().get(0);
     insert.validateDeviceSchema(
         new TableMetadataImpl() {
           @Override
@@ -238,13 +238,14 @@ public class InsertValuesTest {
           }
         },
         null);
-    assertEquals(List.of("value"), rejected.getFailedMeasurements());
     List<InsertRowStatement> rows = statement.getInsertRowStatementList();
-    assertEquals(List.of(2L, 3L, 4L), rows.stream().map(InsertRowStatement::getTime).toList());
-    assertEquals(TSDataType.STRING, rows.get(0).getDataTypes()[1]);
-    assertEquals(7L, rows.get(1).getValues()[1]);
-    assertEquals(TSDataType.INT64, rows.get(2).getDataTypes()[1]);
-    assertNull(rows.get(2).getValues()[1]);
+    assertEquals(List.of(1L, 2L, 3L, 4L), rows.stream().map(InsertRowStatement::getTime).toList());
+    assertEquals(List.of("value"), rows.get(0).getFailedMeasurements());
+    assertNull(rows.get(0).getValues()[1]);
+    assertEquals(TSDataType.STRING, rows.get(1).getDataTypes()[1]);
+    assertEquals(7L, rows.get(2).getValues()[1]);
+    assertEquals(TSDataType.INT64, rows.get(3).getDataTypes()[1]);
+    assertNull(rows.get(3).getValues()[1]);
   }
 
   @Test
@@ -275,12 +276,46 @@ public class InsertValuesTest {
 
     InsertRowsStatement statement = insert.getInnerTreeStatement();
     List<InsertRowStatement> rows = statement.getInsertRowStatementList();
-    assertEquals(3, rows.size());
+    assertEquals(4, rows.size());
+    assertEquals(4L, rows.get(3).getTime());
+    assertNull(rows.get(3).getValues()[1]);
+    assertNull(rows.get(3).getValues()[2]);
     assertEquals(4, statement.getFailedMeasurementNumber());
     assertEquals(List.of("v1"), rows.get(1).getFailedMeasurements());
     assertEquals(3.0d, rows.get(1).getValues()[2]);
     assertEquals(List.of("v2"), rows.get(2).getFailedMeasurements());
     assertEquals(4, rows.get(2).getValues()[1]);
+  }
+
+  @Test
+  public void testAllVariantValuesFailAndStillUpdateAttributes() {
+    cacheTable(
+        new TsTable(
+            TABLE,
+            ImmutableList.of(
+                new TimeColumnSchema("time", TSDataType.TIMESTAMP),
+                new TagColumnSchema("device_id", TSDataType.STRING),
+                new AttributeColumnSchema("site", TSDataType.STRING),
+                new FieldColumnSchema("value", TSDataType.VARIANT))));
+    InsertValues insert = parse(" VALUES (1,'a','west','bad'), (2,'a','east','bad')");
+    insert.materialize(plannerContext, session);
+    InsertRowsStatement statement = insert.getInnerTreeStatement();
+    insert.validateDeviceSchema(
+        new TableMetadataImpl() {
+          @Override
+          public void validateDeviceSchema(
+              ITableDeviceSchemaValidation request, MPPQueryContext context) {
+            request.setVariantColumnType(0, 0, TSDataType.INT32);
+            request.validateVariantValues();
+            assertEquals("east", request.getAttributeValueList().get(0)[0].toString());
+            assertEquals(2, statement.getFailedMeasurementNumber());
+          }
+        },
+        null);
+    assertEquals(2, statement.getInsertRowStatementList().size());
+    for (InsertRowStatement row : statement.getInsertRowStatementList()) {
+      assertNull(row.getValues()[2]);
+    }
   }
 
   @Test

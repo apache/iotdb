@@ -28,6 +28,7 @@ import org.apache.iotdb.db.i18n.DataNodePipeMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.PlanVisitor;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.RelationalDeleteDataNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceAttributeUpdateNode;
 import org.apache.iotdb.db.storageengine.dataregion.modification.TableDeletionEntry;
 
@@ -56,6 +57,18 @@ public class PipePlanTablePrivilegeParseVisitor
   @Override
   public Optional<PlanNode> visitCreateOrUpdateTableDevice(
       final CreateOrUpdateTableDeviceNode node, final IAuditEntity auditEntity) {
+    return AuthorityChecker.getAccessControl()
+            .checkCanSelectFromTable4Pipe(
+                auditEntity.getUsername(),
+                new QualifiedObjectName(node.getDatabase(), node.getTableName()),
+                auditEntity)
+        ? Optional.of(node)
+        : Optional.empty();
+  }
+
+  @Override
+  public Optional<PlanNode> visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode node, final IAuditEntity auditEntity) {
     return AuthorityChecker.getAccessControl()
             .checkCanSelectFromTable4Pipe(
                 auditEntity.getUsername(),

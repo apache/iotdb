@@ -135,6 +135,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.TreeDeviceVi
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.TreeNonAlignedDeviceViewScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.ConstructTableDevicesBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.CreateOrUpdateTableDeviceVariantNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDeviceNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.DeleteTableDevicesInBlackListNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.RollbackTableDevicesBlackListNode;
@@ -145,6 +146,7 @@ import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.Table
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryCountNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableDeviceQueryScanNode;
 import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableNodeLocationAddNode;
+import org.apache.iotdb.db.queryengine.plan.relational.planner.node.schema.TableVariantColumnDropNode;
 
 @SuppressWarnings("java:S6539") // suppress "Monster class" warning
 public interface PlanVisitor<R, C> extends ICoreQueryPlanVisitor<R, C> {
@@ -533,6 +535,11 @@ public interface PlanVisitor<R, C> extends ICoreQueryPlanVisitor<R, C> {
     return visitPlan(node, context);
   }
 
+  default R visitCreateOrUpdateTableDeviceVariant(
+      final CreateOrUpdateTableDeviceVariantNode node, final C context) {
+    return visitPlan(node, context);
+  }
+
   default R visitTableDeviceAttributeUpdate(
       final TableDeviceAttributeUpdateNode node, final C context) {
     return visitPlan(node, context);
@@ -565,6 +572,10 @@ public interface PlanVisitor<R, C> extends ICoreQueryPlanVisitor<R, C> {
 
   default R visitTableAttributeColumnDrop(
       final TableAttributeColumnDropNode node, final C context) {
+    return visitPlan(node, context);
+  }
+
+  default R visitTableVariantColumnDrop(final TableVariantColumnDropNode node, final C context) {
     return visitPlan(node, context);
   }
 

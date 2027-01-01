@@ -118,6 +118,7 @@ import org.apache.tsfile.utils.Pair;
 import org.apache.tsfile.utils.RamUsageEstimator;
 import org.apache.tsfile.utils.ReadWriteIOUtils;
 import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.ChunkWriterImpl;
@@ -1788,10 +1789,10 @@ public class TypeServices {
     public static final TypeService<Integer> TABLET_MINIMUM_SERIALIZED_BYTES_PER_VALUE_SERVICE =
         type ->
             switch (type.getTypeEnum()) {
-              case BOOLEAN -> Byte.BYTES;
+              case BOOLEAN, VARIANT -> Byte.BYTES;
               case INT32, DATE, FLOAT, TEXT, BLOB, STRING, OBJECT -> Integer.BYTES;
               case INT64, TIMESTAMP, DOUBLE -> Long.BYTES;
-              case ROW, VARIANT, UNKNOWN, VECTOR ->
+              case ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(
                           String.format(
                               DataNodeQueryMessages
@@ -1820,6 +1821,7 @@ public class TypeServices {
         INSERT_TABLET_SERIALIZED_COLUMN_SIZE_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> type::serializedSize;
                   case BOOLEAN -> (column, start, end) -> (end - start) * Byte.BYTES;
                   case INT32, DATE, FLOAT -> (column, start, end) -> (end - start) * Integer.BYTES;
                   case INT64, TIMESTAMP, DOUBLE ->
@@ -1837,7 +1839,7 @@ public class TypeServices {
                         }
                         return size;
                       };
-                  case ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case ROW, UNKNOWN, VECTOR ->
                       (column, start, end) -> {
                         throw new UnSupportedDataTypeException(
                             String.format(
@@ -1851,6 +1853,7 @@ public class TypeServices {
         RAW_ARRAY_BYTE_BUFFER_SERIALIZER_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> type::serializeArray;
                   case BOOLEAN, INT32, DATE, INT64, TIMESTAMP, FLOAT, DOUBLE ->
                       type::serializeArray;
                   case TEXT, BLOB, STRING, OBJECT ->
@@ -1865,7 +1868,7 @@ public class TypeServices {
                           }
                         }
                       };
-                  case ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case ROW, UNKNOWN, VECTOR ->
                       throw new UnSupportedDataTypeException(type.getTypeEnum().name())
                           .setChecked(true);
                 };
@@ -1874,6 +1877,7 @@ public class TypeServices {
         RAW_ARRAY_OUTPUT_STREAM_SERIALIZER_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> type::serializeArray;
                   case BOOLEAN, INT32, DATE, INT64, TIMESTAMP, FLOAT, DOUBLE ->
                       type::serializeArray;
                   case TEXT, BLOB, STRING, OBJECT ->
@@ -1888,7 +1892,7 @@ public class TypeServices {
                           }
                         }
                       };
-                  case ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case ROW, UNKNOWN, VECTOR ->
                       throw new UnSupportedDataTypeException(type.getTypeEnum().name())
                           .setChecked(true);
                 };
@@ -1948,9 +1952,41 @@ public class TypeServices {
     public static final TypeService<Boolean> TABLET_PLAIN_FAST_PATH_SERVICE =
         type ->
             switch (type.getTypeEnum()) {
-              case BOOLEAN, DATE, INT32, TIMESTAMP, INT64, FLOAT, DOUBLE, STRING, BLOB, TEXT ->
+              case BOOLEAN,
+                  DATE,
+                  INT32,
+                  TIMESTAMP,
+                  INT64,
+                  FLOAT,
+                  DOUBLE,
+                  STRING,
+                  BLOB,
+                  TEXT,
+                  VARIANT ->
                   true;
-              case VARIANT, ROW, VECTOR, UNKNOWN, OBJECT -> false;
+              case ROW, VECTOR, UNKNOWN, OBJECT -> false;
+            };
+
+    public static final TypeService<VariantValueCopier> VARIANT_VALUE_COPIER =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN ->
+                  (source, row, target, dest) ->
+                      ((boolean[]) target)[dest] = source.getBoolean(row);
+              case INT32, DATE ->
+                  (source, row, target, dest) -> ((int[]) target)[dest] = source.getInt(row);
+              case INT64, TIMESTAMP ->
+                  (source, row, target, dest) -> ((long[]) target)[dest] = source.getLong(row);
+              case FLOAT ->
+                  (source, row, target, dest) -> ((float[]) target)[dest] = source.getFloat(row);
+              case DOUBLE ->
+                  (source, row, target, dest) -> ((double[]) target)[dest] = source.getDouble(row);
+              case TEXT, BLOB, STRING ->
+                  (source, row, target, dest) -> ((Binary[]) target)[dest] = source.getBinary(row);
+              case OBJECT, VARIANT, ROW, UNKNOWN, VECTOR ->
+                  throw new UnSupportedDataTypeException(
+                          DataNodeQueryMessages.UNSUPPORTED_DATA_TYPE_2 + type.getTypeEnum())
+                      .setChecked(true);
             };
 
     public static final TypeService<AlignedTVListColumnWriter>
@@ -2395,6 +2431,7 @@ public class TypeServices {
               case FLOAT -> IoTDBConfig::getDefaultFloatEncoding;
               case DOUBLE -> IoTDBConfig::getDefaultDoubleEncoding;
               case TEXT, BLOB, STRING, OBJECT -> IoTDBConfig::getDefaultTextEncoding;
+              // Only a logical table declaration. Physical columns get the device's encoding.
               case VARIANT -> config -> TSEncoding.PLAIN;
               case ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(
@@ -2930,10 +2967,11 @@ public class TypeServices {
     public static final TypeService<IntFunction<Object>> PRIMITIVE_ARRAY_ALLOCATOR_SERVICE =
         type ->
             switch (type.getTypeEnum()) {
+              case VARIANT -> type::createArray;
               case BOOLEAN, INT32, INT64, TIMESTAMP, FLOAT, DOUBLE, TEXT, BLOB, STRING, OBJECT ->
                   type::createArray;
               case DATE -> Type.fromTsDataType(TSDataType.INT32)::createArray;
-              case ROW, VARIANT, UNKNOWN, VECTOR ->
+              case ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(type.getTypeEnum().name())
                       .setChecked(true);
             };
@@ -3077,7 +3115,16 @@ public class TypeServices {
                     Arrays.fill(values, Binary.EMPTY_VALUE);
                     return values;
                   };
-              case OBJECT, ROW, VARIANT, UNKNOWN, VECTOR ->
+              case VARIANT ->
+                  size -> {
+                    final VariantArray values = new VariantArray(size);
+                    if (size > 0) {
+                      // clear advances the logical row count even when every slot is vacant.
+                      values.clear(size - 1);
+                    }
+                    return values;
+                  };
+              case OBJECT, ROW, UNKNOWN, VECTOR ->
                   throw new UnSupportedDataTypeException(type.getTypeEnum().name())
                       .setChecked(true);
             };
@@ -3142,6 +3189,7 @@ public class TypeServices {
         RAW_ARRAY_BYTE_BUFFER_DESERIALIZER_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> type::deserializeArray;
                   case BOOLEAN, INT32, INT64, TIMESTAMP, FLOAT, DOUBLE -> type::deserializeArray;
                   case TEXT, BLOB, STRING, OBJECT ->
                       (buffer, size) -> {
@@ -3153,7 +3201,7 @@ public class TypeServices {
                         return values;
                       };
                   case DATE -> Type.fromTsDataType(TSDataType.INT32)::deserializeArray;
-                  case ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case ROW, UNKNOWN, VECTOR ->
                       throw new UnSupportedDataTypeException(type.getTypeEnum().name())
                           .setChecked(true);
                 };
@@ -3162,6 +3210,7 @@ public class TypeServices {
         RAW_ARRAY_INPUT_STREAM_DESERIALIZER_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> type::deserializeArray;
                   case BOOLEAN, INT32, INT64, TIMESTAMP, FLOAT, DOUBLE -> type::deserializeArray;
                   case TEXT, BLOB, STRING, OBJECT ->
                       (stream, size) -> {
@@ -3173,7 +3222,7 @@ public class TypeServices {
                         return values;
                       };
                   case DATE -> Type.fromTsDataType(TSDataType.INT32)::deserializeArray;
-                  case ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case ROW, UNKNOWN, VECTOR ->
                       throw new UnSupportedDataTypeException(type.getTypeEnum().name())
                           .setChecked(true);
                 };
@@ -3261,7 +3310,16 @@ public class TypeServices {
                     }
                     return hash;
                   };
-              case VARIANT, ROW, VECTOR, UNKNOWN -> (column, rowCount) -> Objects.hashCode(column);
+              case VARIANT ->
+                  (column, rowCount) -> {
+                    final VariantArray values = (VariantArray) column;
+                    int hash = 1;
+                    for (int i = 0; i < rowCount; i++) {
+                      hash = 31 * hash + values.hashRow(i);
+                    }
+                    return hash;
+                  };
+              case ROW, VECTOR, UNKNOWN -> (column, rowCount) -> Objects.hashCode(column);
             };
 
     public static final TypeService<ArrayValueGetter> ARRAY_VALUE_GETTER_SERVICE =
@@ -3286,6 +3344,7 @@ public class TypeServices {
       RAW_ARRAY_BYTE_BUFFER_SERIALIZER_SERVICE.check();
       RAW_ARRAY_OUTPUT_STREAM_SERIALIZER_SERVICE.check();
       TABLET_PLAIN_FAST_PATH_SERVICE.check();
+      VARIANT_VALUE_COPIER.check();
       ALIGNED_TV_LIST_COLUMN_WRITER_SERVICE.check();
       TV_LIST_ARRAY_WRITER_SERVICE.check();
       TV_LIST_OBJECT_WRITER_SERVICE.check();
@@ -3844,6 +3903,7 @@ public class TypeServices {
         PIPE_INSERT_EVENT_VALUE_LIST_TYPE_SERVICE =
             type ->
                 switch (type.getTypeEnum()) {
+                  case VARIANT -> ignored -> type;
                   case BOOLEAN,
                       INT32,
                       INT64,
@@ -3858,7 +3918,7 @@ public class TypeServices {
                   case DATE ->
                       isDateStoredAsLocalDate ->
                           isDateStoredAsLocalDate ? type : Type.fromTsDataType(TSDataType.INT32);
-                  case ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case ROW, UNKNOWN, VECTOR ->
                       ignored -> {
                         throw new UnSupportedDataTypeException(
                                 DataNodePipeMessages.UNSUPPORTED_DATA_TYPE + type.getTypeEnum())
@@ -4023,6 +4083,34 @@ public class TypeServices {
           : value;
     }
 
+    @FunctionalInterface
+    public interface VariantValueCopier {
+      void copy(VariantArray source, int row, Object target, int index);
+    }
+
+    public static final TypeService<VariantValueCopier> VARIANT_VALUE_COPIER_SERVICE =
+        type ->
+            switch (type.getTypeEnum()) {
+              case BOOLEAN ->
+                  (source, row, target, index) ->
+                      ((boolean[]) target)[index] = source.getBoolean(row);
+              case INT32, DATE ->
+                  (source, row, target, index) -> ((int[]) target)[index] = source.getInt(row);
+              case INT64, TIMESTAMP ->
+                  (source, row, target, index) -> ((long[]) target)[index] = source.getLong(row);
+              case FLOAT ->
+                  (source, row, target, index) -> ((float[]) target)[index] = source.getFloat(row);
+              case DOUBLE ->
+                  (source, row, target, index) ->
+                      ((double[]) target)[index] = source.getDouble(row);
+              case TEXT, BLOB, STRING ->
+                  (source, row, target, index) ->
+                      ((Binary[]) target)[index] = source.getBinary(row);
+              case OBJECT, ROW, UNKNOWN, VECTOR, VARIANT ->
+                  throw new UnSupportedDataTypeException(type.getTypeEnum().name())
+                      .setChecked(true);
+            };
+
     public static final TypeService<TabletValueColumnFilter>
         PIPE_TABLET_VALUE_COLUMN_FILTER_SERVICE =
             type ->
@@ -4042,7 +4130,8 @@ public class TypeServices {
                               nullValueColumnBitmap);
                   case DATE -> Pipe::filterDateValueColumn;
                   case TEXT, BLOB, STRING -> Pipe::filterBinaryValueColumn;
-                  case OBJECT, ROW, VARIANT, UNKNOWN, VECTOR ->
+                  case VARIANT -> Pipe::filterVariantValueColumn;
+                  case OBJECT, ROW, UNKNOWN, VECTOR ->
                       (originValueColumn,
                           rowIndexList,
                           isSingleOriginValueColumn,
@@ -4055,6 +4144,33 @@ public class TypeServices {
                                 type.getTypeEnum()));
                       };
                 };
+
+    private static VariantArray filterVariantValueColumn(
+        final Object originValueColumn,
+        final List<Integer> rowIndexList,
+        final boolean isSingleOriginValueColumn,
+        final BitMap originNullValueColumnBitmap,
+        final BitMap nullValueColumnBitmap) {
+      final VariantArray values = new VariantArray(rowIndexList.size());
+      if (isSingleOriginValueColumn) {
+        if (!rowIndexList.isEmpty()) {
+          values.setValue(0, (TsPrimitiveType) originValueColumn);
+        }
+        return values;
+      }
+
+      final VariantArray source = (VariantArray) originValueColumn;
+      for (int i = 0; i < rowIndexList.size(); i++) {
+        final int row = rowIndexList.get(i);
+        if (isNullValue(originNullValueColumnBitmap, row) || source.isVacant(row)) {
+          nullValueColumnBitmap.mark(i);
+          values.clear(i);
+        } else {
+          values.appendFrom(source, row);
+        }
+      }
+      return values;
+    }
 
     private static Object filterPrimitiveValueColumn(
         final Type type,
@@ -4167,6 +4283,7 @@ public class TypeServices {
       PIPE_FIELD_TABLET_VALUE_WRITER_SERVICE.check();
       PIPE_TS_PRIMITIVE_TABLET_VALUE_WRITER_SERVICE.check();
       PIPE_BATCH_DATA_TABLET_VALUE_WRITER_SERVICE.check();
+      VARIANT_VALUE_COPIER_SERVICE.check();
       PIPE_TABLET_VALUE_COLUMN_FILTER_SERVICE.check();
     }
 
@@ -4426,6 +4543,11 @@ public class TypeServices {
         BitMap bitMap,
         int arrayOffset,
         int pointsInSegment);
+  }
+
+  @FunctionalInterface
+  public interface VariantValueCopier {
+    void copy(VariantArray source, int row, Object target, int dest);
   }
 
   @FunctionalInterface

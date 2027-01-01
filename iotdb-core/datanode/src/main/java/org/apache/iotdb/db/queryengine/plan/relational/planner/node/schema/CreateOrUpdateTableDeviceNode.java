@@ -49,17 +49,18 @@ import static org.apache.iotdb.db.storageengine.dataregion.memtable.DeviceIDFact
 
 public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISchemaRegionPlan {
 
-  private final String database;
+  // Package-private so subclasses (e.g. CreateOrUpdateTableDeviceVariantNode) share the layout
+  final String database;
 
-  private final String tableName;
+  final String tableName;
 
-  private final List<Object[]> deviceIdList;
+  final List<Object[]> deviceIdList;
 
-  private final List<String> attributeNameList;
+  final List<String> attributeNameList;
 
-  private final List<Object[]> attributeValueList;
+  final List<Object[]> attributeValueList;
 
-  private TRegionReplicaSet regionReplicaSet;
+  TRegionReplicaSet regionReplicaSet;
 
   private transient List<IDeviceID> partitionKeyList;
 
@@ -172,6 +173,18 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
   @Override
   protected void serializeAttributes(final ByteBuffer byteBuffer) {
     PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE.serialize(byteBuffer);
+    writeAttributes(byteBuffer);
+  }
+
+  @Override
+  protected void serializeAttributes(final DataOutputStream stream) throws IOException {
+    PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE.serialize(stream);
+    writeAttributes(stream);
+  }
+
+  // Shared by the subclasses that extend the layout with extra trailing fields before the plan node
+  // id
+  protected void writeAttributes(final ByteBuffer byteBuffer) {
     ReadWriteIOUtils.write(database, byteBuffer);
     ReadWriteIOUtils.write(tableName, byteBuffer);
     ReadWriteIOUtils.write(deviceIdList.size(), byteBuffer);
@@ -196,9 +209,7 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
     }
   }
 
-  @Override
-  protected void serializeAttributes(final DataOutputStream stream) throws IOException {
-    PlanNodeType.CREATE_OR_UPDATE_TABLE_DEVICE.serialize(stream);
+  protected void writeAttributes(final DataOutputStream stream) throws IOException {
     ReadWriteIOUtils.write(database, stream);
     ReadWriteIOUtils.write(tableName, stream);
     ReadWriteIOUtils.write(deviceIdList.size(), stream);
@@ -222,7 +233,29 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
     }
   }
 
-  public static CreateOrUpdateTableDeviceNode deserialize(final ByteBuffer buffer) {
+  protected static final class CommonAttributes {
+
+    final String database;
+    final String tableName;
+    final List<Object[]> deviceIdList;
+    final List<String> attributeNameList;
+    final List<Object[]> attributeValueList;
+
+    CommonAttributes(
+        final String database,
+        final String tableName,
+        final List<Object[]> deviceIdList,
+        final List<String> attributeNameList,
+        final List<Object[]> attributeValueList) {
+      this.database = database;
+      this.tableName = tableName;
+      this.deviceIdList = deviceIdList;
+      this.attributeNameList = attributeNameList;
+      this.attributeValueList = attributeValueList;
+    }
+  }
+
+  protected static CommonAttributes readAttributes(final ByteBuffer buffer) {
     final String database = ReadWriteIOUtils.readString(buffer);
     final String tableName = ReadWriteIOUtils.readString(buffer);
     final int deviceNum = ReadWriteIOUtils.readInt(buffer);
@@ -251,13 +284,23 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
       }
       attributeValueList.add(deviceAttributeValues);
     }
-    final PlanNodeId planNodeId = PlanNodeId.deserialize(buffer);
-    return new CreateOrUpdateTableDeviceNode(
-        planNodeId, database, tableName, deviceIdList, attributeNameList, attributeValueList);
+    return new CommonAttributes(
+        database, tableName, deviceIdList, attributeNameList, attributeValueList);
   }
 
-  @Override
-  public List<WritePlanNode> splitByPartition(final IAnalysis analysis) {
+  public static CreateOrUpdateTableDeviceNode deserialize(final ByteBuffer buffer) {
+    final CommonAttributes attributes = readAttributes(buffer);
+    final PlanNodeId planNodeId = PlanNodeId.deserialize(buffer);
+    return new CreateOrUpdateTableDeviceNode(
+        planNodeId,
+        attributes.database,
+        attributes.tableName,
+        attributes.deviceIdList,
+        attributes.attributeNameList,
+        attributes.attributeValueList);
+  }
+
+  protected Map<TRegionReplicaSet, List<Integer>> partitionDeviceIndices(final IAnalysis analysis) {
     final Map<TRegionReplicaSet, List<Integer>> splitMap = new HashMap<>();
     final List<IDeviceID> partitionKeyList = getPartitionKeyList();
     for (int i = 0; i < partitionKeyList.size(); i++) {
@@ -268,6 +311,12 @@ public class CreateOrUpdateTableDeviceNode extends WritePlanNode implements ISch
               .getSchemaRegionReplicaSet(database, partitionKeyList.get(i));
       splitMap.computeIfAbsent(regionReplicaSet, k -> new ArrayList<>()).add(i);
     }
+    return splitMap;
+  }
+
+  @Override
+  public List<WritePlanNode> splitByPartition(final IAnalysis analysis) {
+    final Map<TRegionReplicaSet, List<Integer>> splitMap = partitionDeviceIndices(analysis);
     final List<WritePlanNode> result = new ArrayList<>(splitMap.size());
     for (final Map.Entry<TRegionReplicaSet, List<Integer>> entry : splitMap.entrySet()) {
       final List<Object[]> subDeviceIdList = new ArrayList<>(entry.getValue().size());

@@ -26,6 +26,7 @@ import org.apache.iotdb.db.schemaengine.metric.SchemaRegionMemMetric;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaEngineStatistics;
 import org.apache.iotdb.db.schemaengine.rescon.MemSchemaRegionStatistics;
 import org.apache.iotdb.db.schemaengine.schemaregion.mtree.impl.mem.MTreeBelowDatabaseMemoryImpl;
+import org.apache.iotdb.db.schemaengine.schemaregion.variantcolumn.VariantColumnStore;
 
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.read.common.block.column.BooleanColumn;
@@ -62,9 +63,17 @@ public class DeviceBlackListConstructorTest {
             new SchemaRegionMemMetric(statistics, "root.db"));
     final AtomicInteger pointer = new AtomicInteger();
     tree.createOrUpdateTableDevice(
-        "t", new String[] {"d1"}, pointer::getAndIncrement, ignored -> {});
+        "t",
+        new String[] {"d1"},
+        pointer::getAndIncrement,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
     tree.createOrUpdateTableDevice(
-        "t", new String[] {"d2"}, pointer::getAndIncrement, ignored -> {});
+        "t",
+        new String[] {"d2"},
+        pointer::getAndIncrement,
+        () -> VariantColumnStore.NULL_POINTER,
+        ignored -> {});
     assertEquals(2, statistics.getTableDevicesNumber("t"));
 
     final PartialPath allDevices = new PartialPath("root.db.t.*");
@@ -95,7 +104,7 @@ public class DeviceBlackListConstructorTest {
     }
     final AtomicInteger deleted = new AtomicInteger();
     tree.deleteTableDevicesInBlackList(
-        allDevices, ignored -> deleted.incrementAndGet(), ignored -> {});
+        allDevices, ignored -> deleted.incrementAndGet(), ignored -> {}, ignored -> {});
     assertEquals(2, deleted.get());
     assertEquals(0, statistics.getTableDevicesNumber("t"));
   }

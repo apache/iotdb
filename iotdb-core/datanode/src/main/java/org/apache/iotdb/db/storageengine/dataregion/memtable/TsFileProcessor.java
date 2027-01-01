@@ -101,6 +101,7 @@ import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.Pair;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.writer.RestorableTsFileIOWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -723,9 +724,21 @@ public class TsFileProcessor {
       throws WriteProcessException {
 
     ensureMemTable(infoForMetrics);
-    workMemTable.get().checkDataType(insertTabletNode);
     List<List<Pair<IDeviceID, Integer>>> deviceEndOffsetPairsList =
         splitTabletByDevice(insertTabletNode, rangeList);
+    if (insertTabletNode instanceof RelationalInsertTabletNode tablet) {
+      // A conflicting type in a different file must not trigger a flush here.
+      for (int i = 0; i < rangeList.size(); i++) {
+        tablet.checkDataType(
+            workMemTable.get(),
+            rangeList.get(i)[0],
+            deviceEndOffsetPairsList.get(i),
+            noFailure ? null : results);
+      }
+    } else {
+      workMemTable.get().checkDataType(insertTabletNode);
+    }
+
     AlignedTVListRamCostSnapshot alignedRamCostSnapshot =
         takeAlignedTVListRamCostSnapshotFromDeviceRanges(
             workMemTable.get(), insertTabletNode, deviceEndOffsetPairsList);
@@ -1114,9 +1127,19 @@ public class TsFileProcessor {
             && !state.unsorted
             && (state.workingList == null
                 || (state.workingList.isSorted() && state.workingList.getIndices() == null));
-    long appendBytes = estimateAppendedArrayBytes(tablet, start, end, results, state);
-    long overwriteBytes = 0;
     TSDataType[] types = tablet.getDataTypes();
+    // Resolve physical types for this device without mutating the shared tablet.
+    for (int i = 0; types != null && i < types.length; i++) {
+      if (types[i] == TSDataType.VARIANT && tablet.getColumns()[i] instanceof VariantArray values) {
+        if (types == tablet.getDataTypes()) {
+          types = types.clone();
+        }
+        types[i] =
+            MemUtils.getVariantType(values, tablet.getBitMapIfPresent(i), results, start, end);
+      }
+    }
+    long appendBytes = estimateAppendedArrayBytes(tablet, types, start, end, results, state);
+    long overwriteBytes = 0;
     String[] measurements = tablet.getMeasurements();
     Object[] columns = tablet.getColumns();
     BitMap[] bitMaps = tablet.getBitMaps();
@@ -1138,7 +1161,9 @@ public class TsFileProcessor {
       }
       if (types[i].isBinary()) {
         delta.binaryBytes +=
-            MemUtils.getBinaryColumnSize((Binary[]) columns[i], start, end, results, nulls);
+            columns[i] instanceof VariantArray values
+                ? MemUtils.getBinaryColumnSize(values, nulls, start, end, results)
+                : MemUtils.getBinaryColumnSize((Binary[]) columns[i], start, end, results, nulls);
       }
     }
     // The index reservation must survive an overwrite if a later range triggers the sort.
@@ -1150,12 +1175,12 @@ public class TsFileProcessor {
   // bitmaps already reserved by earlier ranges, including a block filled exactly to its end.
   private static long estimateAppendedArrayBytes(
       InsertTabletNode tablet,
+      TSDataType[] types,
       int start,
       int end,
       TSStatus[] results,
       AlignedMemoryReservationState.DeviceState state) {
     int blockSize = PrimitiveArrayManager.ARRAY_SIZE;
-    TSDataType[] types = tablet.getDataTypes();
     String[] measurements = tablet.getMeasurements();
     BitMap[] bitMaps = tablet.getBitMaps();
     int rows = end - start;

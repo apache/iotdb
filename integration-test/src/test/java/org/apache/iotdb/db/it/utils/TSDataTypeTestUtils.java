@@ -78,7 +78,7 @@ public class TSDataTypeTestUtils {
   /**
    * Get all supported TSDataType values (filters out unsupported types).
    *
-   * <p>This method filters out VECTOR, UNKNOWN, and any other types returned by {@link
+   * <p>This method filters out VECTOR, UNKNOWN, VARIANT, and any other types returned by {@link
    * #getUnsupportedTypes()}.
    *
    * @return Set of supported TSDataType values

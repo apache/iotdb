@@ -3559,6 +3559,12 @@ public final class DataNodeQueryMessages {
   public static final String
       MESSAGE_DATA_TYPE_MISMATCH_FOR_COLUMN_ARG_IN_TABLE_ARG_TYPE_IN_TSFILE_ARG_TYPE_IN_IOTDB_ARG_ECAD0C63 =
           "列 %s 在表 %s 中的数据类型不匹配，TsFile 中的类型：%s，IoTDB 中的类型：%s";
+  public static final String
+      MESSAGE_VARIANT_DATA_TYPE_MISMATCH_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_SOURCE_TYPE_ARG_TARGET_TYPE_ARG_FA2F8E06 =
+          "设备 %s 在表 %s 的 VARIANT 列 %s 数据类型不匹配：源类型为 %s，目标类型为 %s";
+  public static final String
+      EXCEPTION_VARIANT_TYPE_BINDING_WAS_NOT_RESOLVED_AFTER_SCHEMA_VALIDATION_FOR_DEVICE_ARG_IN_TABLE_ARG_COLUMN_ARG_BE6E437C =
+          "设备 %s 在表 %s 的 VARIANT 列 %s 经 Schema 验证后仍未确定类型绑定";
   public static final String MESSAGE_FAILED_TO_PROCESS_DATA_REGION_ARG_507E9689 =
       "处理 DataRegion 失败：%s";
   public static final String MESSAGE_FETCH_DEVICE_FOR_INSERT_E0AF591F = "为插入获取设备";
@@ -5853,4 +5859,19 @@ public final class DataNodeQueryMessages {
 
   public static final String EXCEPTION_VARIANT_COLUMN_INDEX_OUT_OF_RANGE_ARG_8DF49927 =
       "Variant 列索引越界：%s";
+  public static final String EXCEPTION_VARIANT_IS_ONLY_SUPPORTED_FOR_TABLE_FIELD_COLUMNS_59857AD2 =
+      "仅表模型的 FIELD 列支持 VARIANT 类型";
+
+  public static final String EXCEPTION_INCONSISTENT_VARIANT_NULL_MARKER_AT_COLUMN_ARG_ROW_ARG_BC1EDF3F =
+      "VARIANT 列 %s 第 %d 行的空值标记与位图不一致";
+
+  public static final String VARIANT_COLUMN_NOT_ALLOWED_IN_VIEW_BE5AA71C =
+      "视图不支持创建 variant 列。";
+
+  public static final String EXCEPTION_COLUMN_ARG_IS_NOT_A_VARIANT_COLUMN_OF_TABLE_ARG_929B64B3 =
+      "列 %s 不是表 %s 的 variant 列";
+
+  public static final String
+      EXCEPTION_THE_TABLE_SCHEMA_HAS_CHANGED_PLEASE_RETRY_LATER_265CE324 =
+          "表结构已发生变化，请稍后重试。";
 }

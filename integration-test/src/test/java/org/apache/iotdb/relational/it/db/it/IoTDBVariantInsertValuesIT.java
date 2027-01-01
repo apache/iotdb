@@ -54,7 +54,6 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -82,7 +81,7 @@ public class IoTDBVariantInsertValuesIT {
     EnvFactory.getEnv().cleanClusterEnvironment();
   }
 
-  private record Point(String device, long time, TSDataType type, Object value) {}
+  record Point(String device, long time, TSDataType type, Object value) {}
 
   @Test
   public void testStoredValuesAndTableSchema() throws Exception {
@@ -127,7 +126,7 @@ public class IoTDBVariantInsertValuesIT {
       statement.execute("INSERT INTO samples VALUES (3001,'a','old',NULL,NULL)");
 
       // Device a uses DOUBLE and INT64. Device b uses STRING and TIMESTAMP.
-      // At t=3005 only v fails. At t=3006 both fields fail, so site must stay 'east'.
+      // At t=3005 only v fails. At t=3006 both fields fail but site still updates.
       SQLException error =
           assertThrows(
               SQLException.class,
@@ -138,7 +137,7 @@ public class IoTDBVariantInsertValuesIT {
                           + "(3003,'ready','b',CAST(1000 AS TIMESTAMP),'south'),"
                           + "(3004,37,'a',2,NULL),"
                           + "(3005,'bad','a',CASE WHEN false THEN 2147483648 ELSE CAST(7 AS INT32) END,'east'),"
-                          + "(3006,'bad','a','bad','old')"));
+                          + "(3006,'bad','a','bad','west')"));
       assertTrue(
           error.getMessage(),
           error
@@ -147,7 +146,8 @@ public class IoTDBVariantInsertValuesIT {
       assertTrue(error.getMessage(), error.getMessage().contains("a.v"));
       assertTrue(error.getMessage(), error.getMessage().contains("a.aux"));
       try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM samples")) {
-        TestUtils.assertResultSetEqualUnordered(devices, "d,site,", List.of("a,east,", "b,south,"));
+        TestUtils.assertResultSetEqualUnordered(
+            devices, "d,site,v,aux,", List.of("a,west,DOUBLE,INT64,", "b,south,STRING,TIMESTAMP,"));
       }
       statement.execute("FLUSH");
     }
@@ -158,7 +158,8 @@ public class IoTDBVariantInsertValuesIT {
             new Point("a", 3002, TSDataType.DOUBLE, 36.5d),
             new Point("b", 3003, TSDataType.STRING, new Binary("ready", StandardCharsets.UTF_8)),
             new Point("a", 3004, TSDataType.DOUBLE, 37.0d),
-            new Point("a", 3005, TSDataType.DOUBLE, null)),
+            new Point("a", 3005, TSDataType.DOUBLE, null),
+            new Point("a", 3006, TSDataType.DOUBLE, null)),
         readPoints("samples", "v"));
     assertEquals(
         Set.of(
@@ -166,7 +167,8 @@ public class IoTDBVariantInsertValuesIT {
             new Point("a", 3002, TSDataType.INT64, 1L),
             new Point("b", 3003, TSDataType.TIMESTAMP, 1000L),
             new Point("a", 3004, TSDataType.INT64, 2L),
-            new Point("a", 3005, TSDataType.INT64, 7L)),
+            new Point("a", 3005, TSDataType.INT64, 7L),
+            new Point("a", 3006, TSDataType.INT64, null)),
         readPoints("samples", "aux"));
   }
 
@@ -209,10 +211,15 @@ public class IoTDBVariantInsertValuesIT {
 
   private static Set<Point> readPoints(String table, String column, TSDataType declaredType)
       throws IOException {
+    return readPoints(DATABASE, table, column, declaredType);
+  }
+
+  static Set<Point> readPoints(
+      String database, String table, String column, TSDataType declaredType) throws IOException {
     // Read physical chunks directly so the assertions do not depend on VARIANT query support.
     Set<Point> points = new HashSet<>();
     for (boolean sequence : new boolean[] {true, false}) {
-      for (Path file : DeletionTestUtils.getClosedTsFiles(DATABASE, sequence)) {
+      for (Path file : DeletionTestUtils.getClosedTsFiles(database, sequence)) {
         readPoints(file, table, column, declaredType, points);
       }
     }
@@ -285,7 +292,8 @@ public class IoTDBVariantInsertValuesIT {
                 .getMessage()
                 .startsWith(String.valueOf(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode())));
         try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM conflicts")) {
-          assertFalse(devices.next());
+          TestUtils.assertResultSetEqualUnordered(
+              devices, "d,site,v,", List.of("a,null,INT32,", "b,null,DOUBLE,"));
         }
 
         statement.execute("INSERT INTO conflicts VALUES (4,'a','before',NULL)");
@@ -301,9 +309,8 @@ public class IoTDBVariantInsertValuesIT {
                 .getMessage()
                 .startsWith(String.valueOf(TSStatusCode.DATA_TYPE_MISMATCH.getStatusCode())));
         try (ResultSet devices = statement.executeQuery("SHOW DEVICES FROM conflicts")) {
-          assertTrue(devices.next());
-          assertEquals("before", devices.getString("site"));
-          assertFalse(devices.next());
+          TestUtils.assertResultSetEqualUnordered(
+              devices, "d,site,v,", List.of("a,after,INT32,", "b,null,DOUBLE,"));
         }
       } finally {
         statement.execute("SET CONFIGURATION enable_partial_insert='true'");
@@ -331,7 +338,7 @@ public class IoTDBVariantInsertValuesIT {
               .startsWith(String.valueOf(TSStatusCode.METADATA_ERROR.getStatusCode())));
       assertTrue(error.getMessage(), error.getMessage().contains("a.v"));
 
-      // A failed FIELD is different from an explicit NULL, which retains its timestamp.
+      // Both a conflicting value and an explicit NULL retain their timestamps.
       statement.execute("CREATE TABLE single_field (d STRING TAG, v VARIANT FIELD)");
       SQLException rowError =
           assertThrows(
@@ -355,7 +362,10 @@ public class IoTDBVariantInsertValuesIT {
             new Point("b", 3, TSDataType.INT32, 22)),
         readPoints("mixed", "temp", TSDataType.INT32));
     assertEquals(
-        Set.of(new Point("c", 4, TSDataType.INT32, 5), new Point("c", 6, TSDataType.INT32, null)),
+        Set.of(
+            new Point("c", 4, TSDataType.INT32, 5),
+            new Point("c", 5, TSDataType.INT32, null),
+            new Point("c", 6, TSDataType.INT32, null)),
         readPoints("single_field", "v"));
   }
 }

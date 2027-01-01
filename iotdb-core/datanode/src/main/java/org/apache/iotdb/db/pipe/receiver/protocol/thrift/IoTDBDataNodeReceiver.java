@@ -1202,6 +1202,8 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
       }
     }
 
+    // TODO: the sender does not seal the variant column snapshot file yet, so the 4th path is
+    //  absent until the snapshot transfer is wired up
     final SRStatementGenerator generator =
         SchemaRegionSnapshotParser.translate2Statements(
             Paths.get(fileAbsolutePaths.get(0)),
@@ -1210,6 +1212,9 @@ public class IoTDBDataNodeReceiver extends IoTDBFileReceiver {
                 : null,
             fileAbsolutePaths.size() > 2 && Objects.nonNull(fileAbsolutePaths.get(2))
                 ? Paths.get(fileAbsolutePaths.get(2))
+                : null,
+            fileAbsolutePaths.size() > 3 && Objects.nonNull(fileAbsolutePaths.get(3))
+                ? Paths.get(fileAbsolutePaths.get(3))
                 : null,
             databasePath);
     final Set<StatementType> executionTypes =

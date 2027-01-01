@@ -25,7 +25,9 @@ import org.apache.iotdb.db.pipe.sink.util.sorter.PipeTreeModelTabletEventSorter;
 import org.apache.tsfile.enums.ColumnCategory;
 import org.apache.tsfile.enums.TSDataType;
 import org.apache.tsfile.utils.Binary;
+import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.record.Tablet;
 import org.apache.tsfile.write.schema.IMeasurementSchema;
 import org.apache.tsfile.write.schema.MeasurementSchema;
@@ -229,6 +231,85 @@ public class PipeTabletEventSorterTest {
   @Test
   public void testTableModelSort1() {
     doTableModelTest1();
+  }
+
+  @Test
+  public void testTableModelVariantSortAndDeduplicate() {
+    final VariantArray values = new VariantArray(4);
+    values.setInt(0, 10);
+    values.setDouble(1, 20.5);
+    values.setLong(2, 30L);
+    values.setInt(3, 40);
+    final BitMap nulls = new BitMap(4);
+    nulls.mark(2);
+    final Tablet tablet =
+        new Tablet(
+            "variant_table",
+            Arrays.asList(
+                new MeasurementSchema("device", TSDataType.STRING),
+                new MeasurementSchema("value", TSDataType.VARIANT)),
+            Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+            new long[] {3, 1, 2, 1},
+            new Object[] {
+              new Binary[] {
+                new Binary("d0".getBytes(StandardCharsets.UTF_8)),
+                new Binary("d0".getBytes(StandardCharsets.UTF_8)),
+                new Binary("d0".getBytes(StandardCharsets.UTF_8)),
+                new Binary("d0".getBytes(StandardCharsets.UTF_8))
+              },
+              values
+            },
+            new BitMap[] {null, nulls},
+            4);
+
+    new PipeTableModelTabletEventSorter(tablet).sortAndDeduplicateByDevIdTimestamp();
+
+    Assert.assertArrayEquals(new long[] {1, 2, 3}, Arrays.copyOf(tablet.getTimestamps(), 3));
+    final VariantArray sorted = (VariantArray) tablet.getValues()[1];
+    Assert.assertEquals(TSDataType.INT32, sorted.getValueType(0));
+    Assert.assertEquals(40, sorted.getInt(0));
+    Assert.assertTrue(sorted.isVacant(1));
+    Assert.assertTrue(tablet.getBitMaps()[1].isMarked(1));
+    Assert.assertEquals(TSDataType.INT32, sorted.getValueType(2));
+    Assert.assertEquals(10, sorted.getInt(2));
+  }
+
+  @Test
+  public void testTableModelVariantSortByTimestamp() {
+    final VariantArray values = new VariantArray(3);
+    values.setInt(0, 30);
+    values.setDouble(1, 10.5);
+    values.setLong(2, 20L);
+    final Tablet tablet =
+        new Tablet(
+            "variant_table",
+            Arrays.asList(
+                new MeasurementSchema("device", TSDataType.STRING),
+                new MeasurementSchema("value", TSDataType.VARIANT)),
+            Arrays.asList(ColumnCategory.TAG, ColumnCategory.FIELD),
+            new long[] {3, 1, 2},
+            new Object[] {
+              new Binary[] {
+                new Binary("d0".getBytes(StandardCharsets.UTF_8)),
+                new Binary("d0".getBytes(StandardCharsets.UTF_8)),
+                new Binary("d0".getBytes(StandardCharsets.UTF_8))
+              },
+              values
+            },
+            null,
+            3);
+
+    new PipeTableModelTabletEventSorter(tablet).sortByTimestampIfNecessary();
+
+    Assert.assertArrayEquals(
+        new long[] {1, 2, 3}, Arrays.copyOf(tablet.getTimestamps(), tablet.getRowSize()));
+    final VariantArray sorted = (VariantArray) tablet.getValues()[1];
+    Assert.assertEquals(TSDataType.DOUBLE, sorted.getValueType(0));
+    Assert.assertEquals(10.5, sorted.getDouble(0), 0.0);
+    Assert.assertEquals(TSDataType.INT64, sorted.getValueType(1));
+    Assert.assertEquals(20L, sorted.getLong(1));
+    Assert.assertEquals(TSDataType.INT32, sorted.getValueType(2));
+    Assert.assertEquals(30, sorted.getInt(2));
   }
 
   public void doTableModelTest(final boolean hasDuplicates, final boolean isUnSorted) {

@@ -598,6 +598,8 @@ public class DataNodeTableCache implements ITableCache {
           && databaseTableMap.get(database).containsKey(tableName)) {
         final TsTable copyTable = new TsTable(databaseTableMap.get(database).get(tableName));
         copyTable.removeColumnSchema(columnName);
+        // Explicitly drop the cached column info so the shifted VARIANT column indices are rebuilt
+        copyTable.invalidateAttributeAndVariantColumnInfo();
         databaseTableMap.get(database).put(tableName, copyTable);
       }
       if (specialStatusMap.containsKey(database)
@@ -606,6 +608,7 @@ public class DataNodeTableCache implements ITableCache {
         if (Objects.nonNull(tableVersionPair.getLeft())) {
           final TsTable copyTable = new TsTable(tableVersionPair.getLeft());
           copyTable.removeColumnSchema(columnName);
+          copyTable.invalidateAttributeAndVariantColumnInfo();
           tableVersionPair.setLeft(copyTable);
         }
         tableVersionPair.setRight(specialStatusVersion.incrementAndGet());

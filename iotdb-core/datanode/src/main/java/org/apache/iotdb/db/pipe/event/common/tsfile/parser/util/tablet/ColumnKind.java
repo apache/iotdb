@@ -29,6 +29,8 @@ import org.apache.tsfile.read.common.type.service.TypeService;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
 import org.apache.tsfile.utils.DateUtils;
+import org.apache.tsfile.utils.TsPrimitiveType;
+import org.apache.tsfile.utils.VariantArray;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
@@ -116,6 +118,11 @@ enum ColumnKind {
         decoder.readLong(buffer);
       }
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final ValuePageState state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsLong(state.decoder.readLong(state.buffer), dataType);
+    }
   },
   INT {
     @Override
@@ -169,6 +176,11 @@ enum ColumnKind {
       for (int row = 0; row < count; ++row) {
         decoder.readInt(buffer);
       }
+    }
+
+    @Override
+    TsPrimitiveType readVariantValue(final ValuePageState state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsInt(state.decoder.readInt(state.buffer), dataType);
     }
   },
   FLOAT(Float.BYTES) {
@@ -243,6 +255,11 @@ enum ColumnKind {
         decoder.readFloat(buffer);
       }
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final ValuePageState state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsFloat(state.decoder.readFloat(state.buffer));
+    }
   },
   DOUBLE(Double.BYTES) {
     @Override
@@ -315,6 +332,11 @@ enum ColumnKind {
       for (int row = 0; row < count; ++row) {
         decoder.readDouble(buffer);
       }
+    }
+
+    @Override
+    TsPrimitiveType readVariantValue(final ValuePageState state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsDouble(state.decoder.readDouble(state.buffer));
     }
   },
   BOOLEAN(1) {
@@ -395,6 +417,11 @@ enum ColumnKind {
         decoder.readBoolean(buffer);
       }
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final ValuePageState state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsBoolean(state.decoder.readBoolean(state.buffer));
+    }
   },
   BINARY {
     @Override
@@ -464,6 +491,11 @@ enum ColumnKind {
     boolean allocatesPerCell() {
       return true;
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final ValuePageState state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsBinary(state.decoder.readBinary(state.buffer), dataType);
+    }
   },
   DATE {
     @Override
@@ -523,6 +555,11 @@ enum ColumnKind {
     boolean allocatesPerCell() {
       return true;
     }
+
+    @Override
+    TsPrimitiveType readVariantValue(final ValuePageState state, final TSDataType dataType) {
+      return new TsPrimitiveType.TsInt(state.decoder.readInt(state.buffer), TSDataType.DATE);
+    }
   };
 
   private final int plainWidth;
@@ -536,6 +573,29 @@ enum ColumnKind {
   }
 
   abstract void decode(ValuePageState state, Object values, int offset, int count);
+
+  abstract TsPrimitiveType readVariantValue(ValuePageState state, TSDataType dataType);
+
+  void decodeVariant(
+      final ValuePageState state,
+      final Object values,
+      final int offset,
+      final int count,
+      final TSDataType valueDataType,
+      final BitMap nullMarks) {
+    final VariantArray target = (VariantArray) values;
+    final byte[] nullBitmap = state.nullBitmap;
+    int position = state.position;
+    for (int row = 0; row < count; ++row, ++position) {
+      if (!state.hasNulls || ValuePageState.isValuePresent(nullBitmap, position)) {
+        target.setValue(offset + row, readVariantValue(state, valueDataType));
+      } else {
+        target.clear(offset + row);
+        nullMarks.mark(offset + row);
+      }
+    }
+    state.position = position;
+  }
 
   final void decodeWithNulls(
       final ValuePageState state,

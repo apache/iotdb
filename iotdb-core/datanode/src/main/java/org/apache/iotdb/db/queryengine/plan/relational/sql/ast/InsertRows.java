@@ -20,10 +20,8 @@
 package org.apache.iotdb.db.queryengine.plan.relational.sql.ast;
 
 import org.apache.iotdb.calc.exception.QueryProcessException;
-import org.apache.iotdb.commons.exception.SemanticException;
 import org.apache.iotdb.commons.queryengine.plan.relational.sql.ast.IAstVisitor;
 import org.apache.iotdb.commons.schema.table.column.TsTableColumnCategory;
-import org.apache.iotdb.db.i18n.DataNodeQueryMessages;
 import org.apache.iotdb.db.queryengine.common.MPPQueryContext;
 import org.apache.iotdb.db.queryengine.plan.analyze.AnalyzeUtils;
 import org.apache.iotdb.db.queryengine.plan.relational.metadata.ITableDeviceSchemaValidation;
@@ -139,7 +137,6 @@ public class InsertRows extends WrappedInsertStatement {
                 validation.collectVariantTypes();
               }
               metadata.validateDeviceSchema(validation, context);
-              validation.bindVariantValues();
             });
   }
 
@@ -266,59 +263,11 @@ public class InsertRows extends WrappedInsertStatement {
       if (variantColumns.isEmpty()) {
         return;
       }
-      // Only rows with a valid field may update device attributes.
-      if (!attributeColumnNameList.isEmpty()) {
-        deviceAttributeValueMap.values().forEach(Map::clear);
-      }
-      boolean anyValidRow = false;
       for (InsertRowStatement row : getInnerTreeStatement().getInsertRowStatementList()) {
         TSDataType[] types = variantTypes.get(row.getTableDeviceID());
-        boolean valid = false;
         for (int c = 0; c < variantColumns.size(); c++) {
-          valid |= row.validateVariantType(variantColumns.get(c), types[c]);
+          row.validateAndBindVariantType(variantColumns.get(c), types[c]);
         }
-        if (valid || hasOtherField(row)) {
-          anyValidRow = true;
-          if (!attributeColumnNameList.isEmpty()) {
-            add(createTableSchemaValidation(row));
-          }
-        }
-      }
-      if (!anyValidRow) {
-        throw new SemanticException(
-            DataNodeQueryMessages.NO_COLUMN_OTHER_THAN_TIME_PRESENT_PLEASE_CHECK);
-      }
-    }
-
-    private boolean hasOtherField(InsertRowStatement row) {
-      for (int i = 0; i < row.getMeasurements().length; i++) {
-        if (row.isColumnPresent(i)
-            && row.getColumnCategories()[i] == TsTableColumnCategory.FIELD
-            && !variantColumns.contains(i)) {
-          return true;
-        }
-      }
-      return false;
-    }
-
-    private void bindVariantValues() {
-      if (variantColumns.isEmpty()) {
-        return;
-      }
-      InsertRowsStatement values = getInnerTreeStatement();
-      List<InsertRowStatement> rows = values.getInsertRowStatementList();
-      boolean hasFailures = false;
-      for (InsertRowStatement row : rows) {
-        // Each device can have a different type for the same VARIANT field.
-        TSDataType[] types = variantTypes.get(row.getTableDeviceID());
-        for (int c = 0; c < variantColumns.size(); c++) {
-          // c indexes only VARIANT fields. Map it back to the column index in the full row.
-          row.bindVariantType(variantColumns.get(c), types[c]);
-        }
-        hasFailures |= row.hasFailedMeasurements();
-      }
-      if (hasFailures) {
-        values.removeRowsWithoutValidFields();
       }
     }
 

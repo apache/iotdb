@@ -25,6 +25,7 @@ import org.apache.iotdb.db.conf.IoTDBDescriptor;
 import org.apache.iotdb.db.exception.DataTypeInconsistentException;
 import org.apache.iotdb.db.i18n.DataNodeMiscMessages;
 import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertNode;
+import org.apache.iotdb.db.queryengine.plan.planner.plan.node.write.InsertTabletNode;
 import org.apache.iotdb.db.storageengine.dataregion.wal.buffer.IWALByteBufferView;
 import org.apache.iotdb.db.storageengine.dataregion.wal.utils.WALWriteUtils;
 import org.apache.iotdb.db.utils.MemUtils;
@@ -44,6 +45,7 @@ import org.apache.tsfile.read.common.type.Type;
 import org.apache.tsfile.read.filter.basic.Filter;
 import org.apache.tsfile.utils.Binary;
 import org.apache.tsfile.utils.BitMap;
+import org.apache.tsfile.utils.VariantArray;
 import org.apache.tsfile.write.UnSupportedDataTypeException;
 import org.apache.tsfile.write.chunk.AlignedChunkWriterImpl;
 import org.apache.tsfile.write.chunk.IChunkWriter;
@@ -407,7 +409,10 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
               }
             }
           }
-          Binary newValue = ((Binary[]) columnValues[position])[rowIndex];
+          Binary newValue =
+              columnValues[position] instanceof VariantArray values
+                  ? values.getBinary(rowIndex)
+                  : ((Binary[]) columnValues[position])[rowIndex];
           if (newValue != null) {
             chunkGroupMemSizeDelta += MemUtils.getBinarySize(newValue);
           }
@@ -1540,17 +1545,30 @@ public class AlignedWritableMemChunk extends AbstractWritableMemChunk {
   }
 
   public void checkDataType(InsertNode node) throws DataTypeInconsistentException {
-    for (MeasurementSchema incomingSchema : node.getMeasurementSchemas()) {
-      if (incomingSchema == null) {
+    checkDataType(node, 0, 0, null);
+  }
+
+  public void checkDataType(InsertNode node, int start, int end, TSStatus[] results)
+      throws DataTypeInconsistentException {
+    MeasurementSchema[] schemas = node.getMeasurementSchemas();
+    for (int i = 0; i < schemas.length; i++) {
+      if (!node.isValidMeasurement(i)) {
         continue;
       }
-
+      MeasurementSchema incomingSchema = schemas[i];
       Integer index = measurementIndexMap.get(incomingSchema.getMeasurementName());
       if (index != null) {
         IMeasurementSchema existingSchema = schemaList.get(index);
-        if (existingSchema.getType() != incomingSchema.getType()) {
-          throw new DataTypeInconsistentException(
-              existingSchema.getType(), incomingSchema.getType());
+        TSDataType incoming = incomingSchema.getType();
+        if (incoming == TSDataType.VARIANT
+            && start < end
+            && node instanceof InsertTabletNode tablet
+            && tablet.getColumns()[i] instanceof VariantArray values) {
+          incoming =
+              MemUtils.getVariantType(values, tablet.getBitMapIfPresent(i), results, start, end);
+        }
+        if (incoming != null && existingSchema.getType() != incoming) {
+          throw new DataTypeInconsistentException(existingSchema.getType(), incoming);
         }
       }
     }

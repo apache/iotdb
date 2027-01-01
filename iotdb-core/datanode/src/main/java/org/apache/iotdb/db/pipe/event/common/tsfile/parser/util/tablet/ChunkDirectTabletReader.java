@@ -63,6 +63,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
   private final Chunk timeChunk;
   private final List<Chunk> valueChunks;
+  private final TSDataType[] fieldDataTypes;
+  private final TSDataType[] valueDataTypes;
   private final ColumnKind[] columnKinds;
   private final int fieldCount;
   private final int deviceIdSize;
@@ -107,6 +109,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
     this.fieldCount = fieldDataTypes.size();
     this.deviceIdSize = deviceIdSize;
     this.rowRetention = rowRetention;
+    this.fieldDataTypes = new TSDataType[fieldCount];
+    this.valueDataTypes = new TSDataType[fieldCount];
 
     this.timeChunkHeader = timeChunk.getHeader();
     this.encryptParam = timeChunk.getEncryptParam();
@@ -134,8 +138,19 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       anyDeleted |= !valueDeletions[i].isEmpty();
       valueDeletionRuns[i] = new RowRuns();
       pageStates[i] = new ValuePageState();
-      columnKinds[i] = ColumnKind.of(fieldDataTypes.get(i));
-      if (columnKinds[i] == ColumnKind.BINARY) {
+      this.fieldDataTypes[i] = fieldDataTypes.get(i);
+      valueDataTypes[i] =
+          this.fieldDataTypes[i] == TSDataType.VARIANT && valueChunk != null
+              ? valueChunkHeaders[i].getDataType()
+              : this.fieldDataTypes[i];
+      if (valueChunk == null && this.fieldDataTypes[i] == TSDataType.VARIANT) {
+        // An all-null VARIANT column has no physical chunk type to decode.
+        columnKinds[i] = null;
+      } else {
+        // Even absent chunks must reject unsupported non-VARIANT schema types.
+        columnKinds[i] = ColumnKind.of(valueDataTypes[i]);
+      }
+      if (this.fieldDataTypes[i] == TSDataType.VARIANT || columnKinds[i] == ColumnKind.BINARY) {
         ++binaryCount;
       }
     }
@@ -146,7 +161,7 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       binaryFields = new int[binaryCount];
       int write = 0;
       for (int i = 0; i < fieldCount; ++i) {
-        if (columnKinds[i] == ColumnKind.BINARY) {
+        if (this.fieldDataTypes[i] == TSDataType.VARIANT || columnKinds[i] == ColumnKind.BINARY) {
           binaryFields[write++] = i;
         }
       }
@@ -571,7 +586,17 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
 
     if (pageDenseNoDeletions) {
       for (int i = 0; i < fieldCount; ++i) {
-        columnKinds[i].decode(pageStates[i], tabletValues[deviceIdSize + i], destRowIndex, count);
+        if (fieldDataTypes[i] == TSDataType.VARIANT) {
+          columnKinds[i].decodeVariant(
+              pageStates[i],
+              tabletValues[deviceIdSize + i],
+              destRowIndex,
+              count,
+              valueDataTypes[i],
+              null);
+        } else {
+          columnKinds[i].decode(pageStates[i], tabletValues[deviceIdSize + i], destRowIndex, count);
+        }
       }
       tablet.setRowSize(destRowIndex + count);
       return;
@@ -592,20 +617,40 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       final ColumnKind kind = columnKinds[i];
       final RowRuns deletions = valueDeletionRuns[i];
       if (!pageHasValueDeletions || deletions.isEmpty()) {
-        decodeSlice(tablet, columnValues, columnIndex, state, kind, destRowIndex, decodable);
-      } else if (kind.allocatesPerCell()) {
+        decodeSlice(
+            tablet,
+            columnValues,
+            columnIndex,
+            state,
+            kind,
+            fieldDataTypes[i],
+            valueDataTypes[i],
+            destRowIndex,
+            decodable);
+      } else if (fieldDataTypes[i] == TSDataType.VARIANT || kind.allocatesPerCell()) {
         decodeSkippingDeletedRuns(
             tablet,
             columnValues,
             columnIndex,
             state,
             kind,
+            fieldDataTypes[i],
+            valueDataTypes[i],
             from,
             destRowIndex,
             decodable,
             deletions);
       } else {
-        decodeSlice(tablet, columnValues, columnIndex, state, kind, destRowIndex, decodable);
+        decodeSlice(
+            tablet,
+            columnValues,
+            columnIndex,
+            state,
+            kind,
+            fieldDataTypes[i],
+            valueDataTypes[i],
+            destRowIndex,
+            decodable);
         markDeletedRuns(
             tablet, columnValues, columnIndex, from, destRowIndex, decodable, deletions);
       }
@@ -628,8 +673,20 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       final int columnIndex,
       final ValuePageState state,
       final ColumnKind kind,
+      final TSDataType fieldDataType,
+      final TSDataType valueDataType,
       final int destOffset,
       final int count) {
+    if (fieldDataType == TSDataType.VARIANT) {
+      kind.decodeVariant(
+          state,
+          columnValues,
+          destOffset,
+          count,
+          valueDataType,
+          state.hasNulls ? TabletColumnUtils.nullMarks(tablet, columnIndex) : null);
+      return;
+    }
     if (state.hasNulls) {
       kind.decodeWithNulls(
           state, columnValues, destOffset, count, TabletColumnUtils.nullMarks(tablet, columnIndex));
@@ -644,6 +701,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
       final int columnIndex,
       final ValuePageState state,
       final ColumnKind kind,
+      final TSDataType fieldDataType,
+      final TSDataType valueDataType,
       final int from,
       final int destRowIndex,
       final int decodable,
@@ -666,6 +725,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
             columnIndex,
             state,
             kind,
+            fieldDataType,
+            valueDataType,
             destRowIndex + (pos - from),
             delStart - pos);
       }
@@ -682,6 +743,8 @@ public final class ChunkDirectTabletReader extends AbstractDirectTabletReader {
           columnIndex,
           state,
           kind,
+          fieldDataType,
+          valueDataType,
           destRowIndex + (pos - from),
           segmentEnd - pos);
     }

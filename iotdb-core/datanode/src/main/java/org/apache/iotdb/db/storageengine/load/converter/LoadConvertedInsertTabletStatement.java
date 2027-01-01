@@ -53,6 +53,10 @@ public class LoadConvertedInsertTabletStatement extends PipeConvertedInsertTable
       return false;
     }
 
+    if (dataTypes[columnIndex] == TSDataType.VARIANT || dataType == TSDataType.VARIANT) {
+      return super.checkAndCastDataType(columnIndex, dataType);
+    }
+
     if (dataType.isCompatible(dataTypes[columnIndex])) {
       return originalCheckAndCastDataType(columnIndex, dataType);
     }
