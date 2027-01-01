@@ -232,6 +232,11 @@ public class PipeDescriptor {
             properties.getProperty(
                 "pipe_total_floating_memory_proportion",
                 String.valueOf(defaultConfig.getPipeTotalFloatingMemoryProportion()))));
+    config.setPipeMemoryMaxUsagePerPipePercentage(
+        Double.parseDouble(
+            properties.getProperty(
+                "pipe_memory_max_usage_per_pipe_percentage",
+                String.valueOf(defaultConfig.getPipeMemoryMaxUsagePerPipePercentage()))));
 
     config.setIsPipeEnableMemoryChecked(
         Boolean.parseBoolean(

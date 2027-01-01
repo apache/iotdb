@@ -506,6 +506,14 @@ public class MppSharedCommonConfig implements CommonConfig {
   }
 
   @Override
+  public CommonConfig setPipeMemoryMaxUsagePerPipePercentage(
+      double pipeMemoryMaxUsagePerPipePercentage) {
+    dnConfig.setPipeMemoryMaxUsagePerPipePercentage(pipeMemoryMaxUsagePerPipePercentage);
+    cnConfig.setPipeMemoryMaxUsagePerPipePercentage(pipeMemoryMaxUsagePerPipePercentage);
+    return this;
+  }
+
+  @Override
   public CommonConfig setIsPipeEnableMemoryCheck(boolean isPipeEnableMemoryCheck) {
     dnConfig.setIsPipeEnableMemoryCheck(isPipeEnableMemoryCheck);
     cnConfig.setIsPipeEnableMemoryCheck(isPipeEnableMemoryCheck);

@@ -83,6 +83,10 @@ public class IoTDBShowPipeMemoryIT {
   @BeforeClass
   public static void setUp() throws Exception {
     EnvFactory.getEnv().getConfig().getCommonConfig().setEnforceStrongPassword(false);
+    // Use the minimum safe watermark to make parser and tablet admission deterministic in the
+    // historical-versus-realtime regression below.
+    EnvFactory.getEnv().getConfig().getCommonConfig().setPipeMemoryManagementEnabled(true);
+    EnvFactory.getEnv().getConfig().getCommonConfig().setPipeMemoryMaxUsagePerPipePercentage(0.0);
     // Reserve enough pipe memory for both pipes and the shared caches in the small test JVM.
     EnvFactory.getEnv().getConfig().getDataNodeConfig().setDataNodeMemoryProportion("3:3:1:1:9:0");
     EnvFactory.getEnv().initClusterEnvironment();
@@ -200,6 +204,102 @@ public class IoTDBShowPipeMemoryIT {
       }
     } finally {
       receiver.cleanClusterEnvironment();
+    }
+  }
+
+  @Test
+  public void testHistoricalPipeWatermarkLeavesMemoryForRealtimePipe() throws Exception {
+    final String database = "root.pipe_memory_watermark";
+    final String historyPipeName = "history_watermark";
+    final String realtimePipeName = "realtime_watermark";
+    MultiEnvFactory.createEnv(2);
+    final BaseEnv blockedReceiver = MultiEnvFactory.getEnv(0);
+    final BaseEnv realtimeReceiver = MultiEnvFactory.getEnv(1);
+    blockedReceiver.getConfig().getCommonConfig().setIsPipeEnableMemoryCheck(false);
+    realtimeReceiver.getConfig().getCommonConfig().setIsPipeEnableMemoryCheck(false);
+    blockedReceiver.initClusterEnvironment(1, 1);
+    realtimeReceiver.initClusterEnvironment(1, 1);
+
+    try {
+      for (final BaseEnv receiver : Arrays.asList(blockedReceiver, realtimeReceiver)) {
+        try (Connection connection = receiver.getConnection(BaseEnv.TREE_SQL_DIALECT);
+            Statement statement = connection.createStatement()) {
+          statement.execute("CREATE DATABASE " + database);
+          statement.execute("CREATE TIMESERIES " + database + ".d.s INT64");
+        }
+      }
+
+      try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TREE_SQL_DIALECT);
+          Statement statement = connection.createStatement()) {
+        statement.execute("CREATE DATABASE " + database);
+        statement.execute("CREATE TIMESERIES " + database + ".d.s INT64");
+
+        // Multiple flushed files keep the historical pipe busy after its receiver is stopped.
+        for (int file = 0; file < 8; file++) {
+          final StringBuilder insert =
+              new StringBuilder("INSERT INTO ").append(database).append(".d(time, s) VALUES ");
+          for (int row = 0; row < 1000; row++) {
+            if (row > 0) {
+              insert.append(',');
+            }
+            final long timestamp = file * 1000L + row;
+            insert.append('(').append(timestamp).append(',').append(timestamp).append(')');
+          }
+          statement.execute(insert.toString());
+          statement.execute("FLUSH");
+        }
+
+        final DataNodeWrapper blockedReceiverDataNode = blockedReceiver.getDataNodeWrapper(0);
+        statement.execute(
+            "CREATE PIPE "
+                + historyPipeName
+                + " WITH SOURCE ('source.history.enable'='true', 'source.realtime.enable'='false')"
+                + " WITH SINK ('sink'='iotdb-thrift-sync-sink', 'sink.ip'='"
+                + blockedReceiverDataNode.getIp()
+                + "', 'sink.port'='"
+                + blockedReceiverDataNode.getPort()
+                + "', 'sink.batch.enable'='false')");
+        blockedReceiver.shutdownDataNode(0);
+
+        final DataNodeWrapper realtimeReceiverDataNode = realtimeReceiver.getDataNodeWrapper(0);
+        statement.execute(
+            "CREATE PIPE "
+                + realtimePipeName
+                + " WITH SOURCE ('source.history.enable'='false', 'source.realtime.enable'='true',"
+                + " 'source.realtime.mode'='forced-log') WITH SINK ('sink'='iotdb-thrift-sync-sink',"
+                + " 'sink.ip'='"
+                + realtimeReceiverDataNode.getIp()
+                + "', 'sink.port'='"
+                + realtimeReceiverDataNode.getPort()
+                + "', 'sink.batch.enable'='false')");
+        statement.execute("INSERT INTO " + database + ".d(time, s) VALUES (100000, 100000)");
+
+        Awaitility.await()
+            .atMost(60, TimeUnit.SECONDS)
+            .untilAsserted(
+                () -> {
+                  try (Connection receiverConnection =
+                          realtimeReceiver.getConnection(BaseEnv.TREE_SQL_DIALECT);
+                      Statement receiverStatement = receiverConnection.createStatement();
+                      ResultSet resultSet =
+                          receiverStatement.executeQuery("SELECT COUNT(s) FROM " + database)) {
+                    assertTrue(resultSet.next());
+                    assertEquals(1, resultSet.getLong(1));
+                  }
+                });
+      } finally {
+        try (Connection connection = EnvFactory.getEnv().getConnection(BaseEnv.TREE_SQL_DIALECT);
+            Statement statement = connection.createStatement()) {
+          statement.execute("DROP PIPE IF EXISTS " + historyPipeName);
+          statement.execute("DROP PIPE IF EXISTS " + realtimePipeName);
+        }
+      }
+    } finally {
+      try {
+        blockedReceiver.cleanClusterEnvironment();
+      } finally {
+        realtimeReceiver.cleanClusterEnvironment();
+      }
     }
   }
 

@@ -490,6 +490,15 @@ public class MppCommonConfig extends MppBaseConfig implements CommonConfig {
   }
 
   @Override
+  public CommonConfig setPipeMemoryMaxUsagePerPipePercentage(
+      double pipeMemoryMaxUsagePerPipePercentage) {
+    setProperty(
+        "pipe_memory_max_usage_per_pipe_percentage",
+        String.valueOf(pipeMemoryMaxUsagePerPipePercentage));
+    return this;
+  }
+
+  @Override
   public CommonConfig setIsPipeEnableMemoryCheck(boolean isPipeEnableMemoryCheck) {
     setProperty("pipe_enable_memory_checked", String.valueOf(isPipeEnableMemoryCheck));
     return this;

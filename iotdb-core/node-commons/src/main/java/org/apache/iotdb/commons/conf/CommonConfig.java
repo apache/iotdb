@@ -258,6 +258,9 @@ public class CommonConfig {
   // can be borrowed by non-floating Pipe allocations.
   private volatile double pipeTotalFloatingMemoryProportion = 0.5;
 
+  // Maximum proportion of non-floating Pipe memory one pipe may use for TsFile parsing and tablets.
+  private volatile double pipeMemoryMaxUsagePerPipePercentage = 0.3;
+
   // Check if memory check is enabled for Pipe
   private boolean isPipeEnableMemoryCheck = true;
 
@@ -1243,6 +1246,28 @@ public class CommonConfig {
     logger.info(
         ConfigMessages.LOG_PIPETOTALFLOATINGMEMORYPROPORTION_SET_ARG_FDCA8082,
         pipeTotalFloatingMemoryProportion);
+  }
+
+  public double getPipeMemoryMaxUsagePerPipePercentage() {
+    return pipeMemoryMaxUsagePerPipePercentage;
+  }
+
+  public void setPipeMemoryMaxUsagePerPipePercentage(
+      final double pipeMemoryMaxUsagePerPipePercentage) {
+    if (!Double.isFinite(pipeMemoryMaxUsagePerPipePercentage)
+        || pipeMemoryMaxUsagePerPipePercentage < 0
+        || pipeMemoryMaxUsagePerPipePercentage > 1) {
+      throw new IllegalArgumentException(
+          "pipe_memory_max_usage_per_pipe_percentage must be in [0, 1]");
+    }
+    if (this.pipeMemoryMaxUsagePerPipePercentage == pipeMemoryMaxUsagePerPipePercentage) {
+      return;
+    }
+    this.pipeMemoryMaxUsagePerPipePercentage = pipeMemoryMaxUsagePerPipePercentage;
+    logger.info(
+        ConfigMessages.CONFIG_SET_TO,
+        "pipeMemoryMaxUsagePerPipePercentage",
+        pipeMemoryMaxUsagePerPipePercentage);
   }
 
   public int getPipeSourceAssignerDisruptorRingBufferSize() {

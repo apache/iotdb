@@ -205,6 +205,83 @@ public class PipeMemoryManager {
     return reservedTsFileParserCount * getTsFileParserMemorySizeInBytes();
   }
 
+  private long getReservedTsFileParserMemorySizeInBytes(final PipeIdentity pipeIdentity) {
+    return safeMultiply(
+        reservedTsFileParserCountByPipe.getOrDefault(pipeIdentity, 0),
+        getTsFileParserMemorySizeInBytes());
+  }
+
+  private long getPipeMemoryWatermarkInBytes(final long totalNonFloatingMemorySizeInBytes) {
+    final long configuredWatermarkInBytes =
+        (long)
+            (totalNonFloatingMemorySizeInBytes
+                * PIPE_CONFIG.getPipeMemoryMaxUsagePerPipePercentage());
+    final long minimumWatermarkInBytes =
+        safeAdd(
+            getTsFileParserMemorySizeInBytes(),
+            Math.max(0, PIPE_CONFIG.getPipeDataStructureTabletSizeInBytes()));
+    return Math.min(
+        Math.max(0, totalNonFloatingMemorySizeInBytes),
+        Math.max(configuredWatermarkInBytes, minimumWatermarkInBytes));
+  }
+
+  private boolean isEnoughForPipeMemory(
+      final PipeIdentity pipeIdentity,
+      final PipeMemoryBlockCategory category,
+      final long extraMemoryInBytes,
+      final long extraReservedParserMemoryInBytes,
+      final long totalNonFloatingMemorySizeInBytes) {
+    if (!PIPE_MEMORY_MANAGEMENT_ENABLED || pipeIdentity == null) {
+      return true;
+    }
+
+    final PipeMemoryUsage pipeMemoryUsage = pipeMemoryUsageByIdentity.get(pipeIdentity);
+    long parserMemoryUsageInBytes =
+        pipeMemoryUsage == null ? 0 : pipeMemoryUsage.get(PipeMemoryBlockCategory.PARSER);
+    long tabletMemoryUsageInBytes =
+        pipeMemoryUsage == null ? 0 : pipeMemoryUsage.get(PipeMemoryBlockCategory.TABLET);
+    if (category == PipeMemoryBlockCategory.PARSER) {
+      parserMemoryUsageInBytes = safeAdd(parserMemoryUsageInBytes, extraMemoryInBytes);
+    } else if (category == PipeMemoryBlockCategory.TABLET) {
+      tabletMemoryUsageInBytes = safeAdd(tabletMemoryUsageInBytes, extraMemoryInBytes);
+    }
+
+    final long reservedParserMemoryInBytes =
+        safeAdd(
+            getReservedTsFileParserMemorySizeInBytes(pipeIdentity),
+            extraReservedParserMemoryInBytes);
+    final long parserMemoryInUseInBytes =
+        Math.max(parserMemoryUsageInBytes, reservedParserMemoryInBytes);
+    final long totalPipeMemoryUsageInBytes =
+        safeAdd(tabletMemoryUsageInBytes, parserMemoryInUseInBytes);
+    return totalPipeMemoryUsageInBytes
+        <= getPipeMemoryWatermarkInBytes(totalNonFloatingMemorySizeInBytes);
+  }
+
+  private boolean isEnoughForPipeMemory(
+      final PipeMemoryBlock block, final long extraMemoryInBytes) {
+    if (extraMemoryInBytes <= 0 || block == null) {
+      return true;
+    }
+    final PipeMemoryBlock.PipeOwner pipeOwner = block.getPipeOwner();
+    final PipeMemoryBlockCategory category = getParserOrTabletMemoryCategory(block);
+    return pipeOwner == null
+        || category == null
+        || isEnoughForPipeMemory(
+            new PipeIdentity(pipeOwner.getPipeName(), pipeOwner.getCreationTime()),
+            category,
+            extraMemoryInBytes,
+            0,
+            getTotalNonFloatingMemorySizeInBytes());
+  }
+
+  private static long safeMultiply(final long value, final long multiplier) {
+    if (value <= 0 || multiplier <= 0) {
+      return 0;
+    }
+    return value > Long.MAX_VALUE / multiplier ? Long.MAX_VALUE : value * multiplier;
+  }
+
   private boolean isEnough4TabletParsingWithReservedParserMemory(
       final long extraMemoryInBytes, final long totalNonFloatingMemorySizeInBytes) {
     final double tabletMemoryWithParserMemory =
@@ -292,6 +369,13 @@ public class PipeMemoryManager {
     if (!isSoftMemoryEnough
         && !isHardEnough4TabletParsingWithReservedParserMemory(
             parserMemorySizeInBytes, totalNonFloatingMemorySizeInBytes)) {
+      PipeResourceMetrics.getInstance()
+          .recordTsFileParserAdmissionReject(TsFileParserAdmissionRejectReason.MEMORY);
+      return false;
+    }
+
+    if (!isEnoughForPipeMemory(
+        pipeIdentity, null, 0, parserMemorySizeInBytes, totalNonFloatingMemorySizeInBytes)) {
       PipeResourceMetrics.getInstance()
           .recordTsFileParserAdmissionReject(TsFileParserAdmissionRejectReason.MEMORY);
       return false;
@@ -466,6 +550,7 @@ public class PipeMemoryManager {
       final long totalNonFloatingMemorySizeInBytes) {
     final List<TsFileParserMemoryReservation> eligibleRequests = new ArrayList<>();
     final Map<PipeRegionIdentity, Integer> selectedRequestsByPipeRegion = new HashMap<>();
+    final Map<PipeIdentity, Integer> selectedParserReservationsByPipe = new HashMap<>();
     final Set<PipeIdentity> selectedPipes = new HashSet<>();
     final Set<Runnable> selectedWorkers = new HashSet<>();
     PipeIdentity lastSelectedPipe = lastAdmittedWaitingTsFileParserPipe;
@@ -490,8 +575,10 @@ public class PipeMemoryManager {
               !isSoftMemoryEnough,
               lastSelectedPipe,
               selectedRequestsByPipeRegion,
+              selectedParserReservationsByPipe,
               selectedPipes,
               selectedWorkers,
+              totalNonFloatingMemorySizeInBytes,
               true);
       final PipeRegionIdentity nextRegionWhenNoOtherPipeIsEligible =
           nextPipeRegion == null
@@ -500,8 +587,10 @@ public class PipeMemoryManager {
                   !isSoftMemoryEnough,
                   lastSelectedPipe,
                   selectedRequestsByPipeRegion,
+                  selectedParserReservationsByPipe,
                   selectedPipes,
                   selectedWorkers,
+                  totalNonFloatingMemorySizeInBytes,
                   false)
               : nextPipeRegion;
       if (nextRegionWhenNoOtherPipeIsEligible == null) {
@@ -523,6 +612,8 @@ public class PipeMemoryManager {
         selectedWorkers.add(request.wakeUpCallback);
       }
       selectedRequestsByPipeRegion.merge(nextRegionWhenNoOtherPipeIsEligible, 1, Integer::sum);
+      selectedParserReservationsByPipe.merge(
+          nextRegionWhenNoOtherPipeIsEligible.pipeIdentity, 1, Integer::sum);
       selectedPipes.add(nextRegionWhenNoOtherPipeIsEligible.pipeIdentity);
       lastSelectedPipe = nextRegionWhenNoOtherPipeIsEligible.pipeIdentity;
     }
@@ -534,8 +625,10 @@ public class PipeMemoryManager {
       final boolean requirePipeWithoutReservedParser,
       final PipeIdentity lastSelectedPipe,
       final Map<PipeRegionIdentity, Integer> selectedRequestsByPipeRegion,
+      final Map<PipeIdentity, Integer> selectedParserReservationsByPipe,
       final Set<PipeIdentity> selectedPipes,
       final Set<Runnable> selectedWorkers,
+      final long totalNonFloatingMemorySizeInBytes,
       final boolean requireUnselectedPipe) {
     PipeRegionIdentity firstEligiblePipeRegion = null;
     boolean hasVisitedLastAdmittedPipe = lastSelectedPipe == null;
@@ -559,6 +652,16 @@ public class PipeMemoryManager {
       final ArrayDeque<PipeRegionIdentity> regionOrder =
           waitingTsFileParserRegionOrderByPipe.get(pipeIdentity);
       if (regionOrder == null) {
+        continue;
+      }
+      final int selectedParserReservationCount =
+          selectedParserReservationsByPipe.getOrDefault(pipeIdentity, 0);
+      if (!isEnoughForPipeMemory(
+          pipeIdentity,
+          null,
+          0,
+          safeMultiply(selectedParserReservationCount + 1L, getTsFileParserMemorySizeInBytes()),
+          totalNonFloatingMemorySizeInBytes)) {
         continue;
       }
       PipeRegionIdentity eligiblePipeRegion = null;
@@ -1156,7 +1259,17 @@ public class PipeMemoryManager {
     for (int i = 1; i <= memoryAllocateMaxRetries; i++) {
       if (getTotalNonFloatingMemorySizeInBytes() - memoryBlock.getUsedMemoryInBytes()
           >= sizeInBytes) {
-        return registerMemoryBlock(name, sizeInBytes, type, category, assigner, parent);
+        final PipeMemoryBlock block =
+            registerMemoryBlock(name, sizeInBytes, type, category, assigner, parent);
+        if (sizeInBytes <= 0 || block.getMemoryUsageInBytes() >= sizeInBytes) {
+          return block;
+        }
+        final boolean pipeWatermarkExceeded = !isEnoughForPipeMemory(block, sizeInBytes);
+        release(block);
+        if (pipeWatermarkExceeded) {
+          throw new PipeRuntimeOutOfMemoryCriticalException(
+              getResizeFailureMessage(0, sizeInBytes));
+        }
       }
 
       try {
@@ -1208,6 +1321,17 @@ public class PipeMemoryManager {
       return;
     }
 
+    final long normalizedTargetSize =
+        Math.max(Math.max(0, targetSize), getChildMemoryUsageInBytes(block));
+    final long extraMemoryInBytes = normalizedTargetSize - block.getMemoryUsageInBytes();
+    if (extraMemoryInBytes > 0 && !isEnoughForPipeMemory(block, extraMemoryInBytes)) {
+      if (force) {
+        throw new PipeRuntimeOutOfMemoryCriticalException(
+            getResizeFailureMessage(0, extraMemoryInBytes));
+      }
+      return;
+    }
+
     if (tryResizeInternal(block, targetSize)) {
       return;
     }
@@ -1220,6 +1344,16 @@ public class PipeMemoryManager {
       try {
         tryShrinkUntilFreeMemorySatisfy(sizeInBytes);
         if (tryResizeInternal(block, targetSize)) {
+          return;
+        }
+        final long retryExtraMemoryInBytes =
+            Math.max(Math.max(0, targetSize), getChildMemoryUsageInBytes(block))
+                - block.getMemoryUsageInBytes();
+        if (retryExtraMemoryInBytes > 0 && !isEnoughForPipeMemory(block, retryExtraMemoryInBytes)) {
+          if (force) {
+            throw new PipeRuntimeOutOfMemoryCriticalException(
+                getResizeFailureMessage(0, retryExtraMemoryInBytes));
+          }
           return;
         }
         this.wait(PIPE_CONFIG.getPipeMemoryAllocateRetryIntervalInMs());
@@ -1262,6 +1396,9 @@ public class PipeMemoryManager {
     }
 
     final long sizeInBytes = normalizedTargetSize - oldSize;
+    if (!isEnoughForPipeMemory(block, sizeInBytes)) {
+      return false;
+    }
     // Dynamically resized data-structure blocks must obey the same admission thresholds as blocks
     // allocated with a non-zero initial size. Otherwise they can exhaust the pool and prevent
     // downstream consumers from allocating the memory needed to release them.
@@ -1560,6 +1697,9 @@ public class PipeMemoryManager {
   private boolean reserveMemoryForBlock(final PipeMemoryBlock block, final long sizeInBytes) {
     if (sizeInBytes <= 0 || block == null || block.isReleased()) {
       return sizeInBytes == 0 && block != null && !block.isReleased();
+    }
+    if (PIPE_MEMORY_MANAGEMENT_ENABLED && !isEnoughForPipeMemory(block, sizeInBytes)) {
+      return false;
     }
     if (PIPE_MEMORY_MANAGEMENT_ENABLED
         && getTotalNonFloatingMemorySizeInBytes() - memoryBlock.getUsedMemoryInBytes()

@@ -57,6 +57,8 @@ public final class PipeMessages {
           "PipeDataStructureTsFileMemoryBlockAllocationRejectThreshold: {}";
   public static final String CONFIG_PIPE_TOTAL_FLOATING_MEMORY_PROPORTION =
       "PipeTotalFloatingMemoryProportion: {}";
+  public static final String CONFIG_PIPE_MEMORY_MAX_USAGE_PER_PIPE_PERCENTAGE =
+      "PipeMemoryMaxUsagePerPipePercentage: {}";
   public static final String CONFIG_IS_PIPE_ENABLE_MEMORY_CHECK =
       "IsPipeEnableMemoryCheck: {}";
   public static final String CONFIG_PIPE_TSFILE_PARSER_MEMORY = "PipeTsFileParserMemory: {}";
